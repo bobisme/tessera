@@ -1,0 +1,32 @@
+use std.task as task
+use std.segmented as ragged
+
+keep(state, item) : Seq Int × Int → Seq Int ←
+  _ ← task.yield()
+  state
+
+increment(x) : Int → Int ←
+  _ ← task.yield()
+  x + 1
+
+add(state, item) : Int × Int → Int ←
+  _ ← task.yield()
+  state + item
+
+reduce(values, offsets, unit) : Seq Int × Seq Int × Unit → Seq Int ←
+  match ragged.fromFlat(offsets, values)
+    Ok(parts) → ragged.reduce(add, 0, parts)
+    Err(_) → values
+
+run(values, offsets, unit) ←
+  parked ← task.spawn(unit ↦ map(increment, values), [])
+  _ ← task.yield()
+  _ ← task.cancel(parked)
+  _ ← task.join(parked)
+  mapped ← task.spawn(unit ↦ map(increment, values), [])
+  scanned ← task.spawn(unit ↦ scan(keep, values, values), [])
+  segmented ← task.spawn(reduce(values, offsets), [])
+  (task.join(mapped), task.join(scanned), task.join(segmented))
+
+pub main(values, offsets) : Seq Int × Seq Int → (Option (Seq Int), Option (Seq (Seq Int)), Option (Seq Int)) ←
+  task.scope(run(values, offsets))

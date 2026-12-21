@@ -33,6 +33,9 @@ pub use git::Fetch;
 pub use link::Linked;
 pub use link::OrderedPlan;
 pub(crate) mod bounded_read;
+#[cfg(target_os = "linux")]
+#[path = "directory_provider/atomic.rs"]
+mod directory_atomic;
 mod directory_provider;
 pub(crate) mod http;
 mod network;

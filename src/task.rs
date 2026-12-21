@@ -9,6 +9,8 @@ use std::{
 
 pub(crate) mod fifo;
 
+pub(crate) const MAX_CHILDREN: usize = 256;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Wait {
     pub(crate) channel: u64,
@@ -52,6 +54,7 @@ enum State<J, V> {
     Ready(J),
     Waiting(J, Wait),
     Sleeping(J, Timer),
+    JoiningGroup(J, u64),
     Running { cancel: bool },
     Finished(Option<V>),
     Joined,
@@ -68,6 +71,10 @@ pub(crate) struct Scope<J, V> {
     children: Vec<Child<J, V>>,
     ready: VecDeque<usize>,
     cancelled_timers: Vec<Timer>,
+    cancelled_jobs: Vec<(usize, Path, J)>,
+    // Only internal group tickets may be recycled; user-visible tickets
+    // must remain invalid after joining a child.
+    reusable: Option<Vec<usize>>,
     primary: Option<(Path, ExecutionFailure)>,
     secondary: BTreeMap<Path, ExecutionFailure>,
 }
@@ -80,13 +87,30 @@ impl<J, V> Scope<J, V> {
             children: Vec::new(),
             ready: VecDeque::new(),
             cancelled_timers: Vec::new(),
+            cancelled_jobs: Vec::new(),
+            reusable: None,
             primary: None,
             secondary: BTreeMap::new(),
         }
     }
 
+    pub(crate) fn new_group(id: u64, owner: Path) -> Self {
+        Self {
+            reusable: Some(Vec::new()),
+            ..Self::new(id, owner)
+        }
+    }
+
     pub(crate) fn spawn(&mut self, path: Path, job: J) -> Result<Ticket, ExecutionFailure> {
-        const MAX_CHILDREN: usize = 256;
+        let child = Child {
+            path,
+            state: State::Ready(job),
+        };
+        if let Some(slot) = self.reusable.as_mut().and_then(Vec::pop) {
+            self.children[slot] = child;
+            self.ready.push_back(slot);
+            return Ok(Ticket(self.id, slot));
+        }
         if self.children.len() == MAX_CHILDREN {
             return Err(ExecutionFailure::new(
                 FailureClass::ResourceLimit,
@@ -95,10 +119,7 @@ impl<J, V> Scope<J, V> {
             ));
         }
         let slot = self.children.len();
-        self.children.push(Child {
-            path,
-            state: State::Ready(job),
-        });
+        self.children.push(child);
         self.ready.push_back(slot);
         Ok(Ticket(self.id, slot))
     }
@@ -167,6 +188,25 @@ impl<J, V> Scope<J, V> {
         child.state = State::Sleeping(job, timer);
     }
 
+    pub(crate) fn park_group(&mut self, slot: usize, job: J, group: u64) {
+        let child = &mut self.children[slot];
+        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.state = State::JoiningGroup(job, group);
+    }
+
+    pub(crate) fn wake_group(&mut self, slot: usize, group: u64) {
+        let child = &mut self.children[slot];
+        if matches!(child.state, State::JoiningGroup(_, id) if id == group) {
+            let State::JoiningGroup(job, _) =
+                std::mem::replace(&mut child.state, State::Finished(None))
+            else {
+                unreachable!()
+            };
+            child.state = State::Ready(job);
+            self.ready.push_back(slot);
+        }
+    }
+
     pub(crate) fn wake_timers(&mut self, timers: &[Timer]) {
         for (slot, child) in self.children.iter_mut().enumerate() {
             if matches!(&child.state, State::Sleeping(_, timer) if timers.binary_search(timer).is_ok())
@@ -184,6 +224,12 @@ impl<J, V> Scope<J, V> {
 
     pub(crate) fn take_cancelled_timers(&mut self) -> Vec<Timer> {
         std::mem::take(&mut self.cancelled_timers)
+    }
+
+    pub(crate) fn take_cancelled_jobs(&mut self) -> Vec<(usize, Path, J)> {
+        let mut jobs = std::mem::take(&mut self.cancelled_jobs);
+        jobs.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        jobs
     }
 
     pub(crate) fn sleeping(&self) -> bool {
@@ -207,9 +253,12 @@ impl<J, V> Scope<J, V> {
     }
 
     pub(crate) fn waiting(&self) -> bool {
-        self.children
-            .iter()
-            .any(|child| matches!(child.state, State::Waiting(..) | State::Sleeping(..)))
+        self.children.iter().any(|child| {
+            matches!(
+                child.state,
+                State::Waiting(..) | State::Sleeping(..) | State::JoiningGroup(..)
+            )
+        })
     }
 
     pub(crate) fn cancelled(&self, slot: usize) -> bool {
@@ -236,6 +285,14 @@ impl<J, V> Scope<J, V> {
         self.fail(self.owner.clone(), failure);
     }
 
+    pub(crate) fn cleanup_failed(&mut self, failure: ExecutionFailure) {
+        if let Some((_, primary)) = &mut self.primary {
+            primary.push_cleanup(failure);
+        } else {
+            self.owner_failed(failure);
+        }
+    }
+
     fn fail(&mut self, path: Path, failure: ExecutionFailure) {
         if self.primary.is_some() {
             self.secondary.insert(path, failure);
@@ -246,25 +303,28 @@ impl<J, V> Scope<J, V> {
     }
 
     pub(crate) fn cancel_all(&mut self) {
-        for child in &mut self.children {
-            if let Some(timer) = Self::request_cancel(child) {
-                self.cancelled_timers.push(timer);
-            }
+        for slot in 0..self.children.len() {
+            self.request_cancel(slot);
         }
     }
 
-    fn request_cancel(child: &mut Child<J, V>) -> Option<Timer> {
+    fn request_cancel(&mut self, slot: usize) {
+        let child = &mut self.children[slot];
         match &mut child.state {
-            State::Ready(_) | State::Waiting(..) => child.state = State::Finished(None),
-            State::Sleeping(_, timer) => {
-                let timer = *timer;
-                child.state = State::Finished(None);
-                return Some(timer);
-            }
             State::Running { cancel } => *cancel = true,
             State::Finished(_) | State::Joined => {}
+            _ => {
+                let job = match std::mem::replace(&mut child.state, State::Finished(None)) {
+                    State::Ready(job) | State::Waiting(job, _) | State::JoiningGroup(job, _) => job,
+                    State::Sleeping(job, timer) => {
+                        self.cancelled_timers.push(timer);
+                        job
+                    }
+                    _ => unreachable!(),
+                };
+                self.cancelled_jobs.push((slot, child.path.clone(), job));
+            }
         }
-        None
     }
 
     fn owned_child(
@@ -287,21 +347,10 @@ impl<J, V> Scope<J, V> {
         ))
     }
 
-    pub(crate) fn cancel(
-        &mut self,
-        owner: &Path,
-        ticket: Ticket,
-    ) -> Result<Option<Path>, ExecutionFailure> {
-        let child = self.owned_child(owner, ticket, "cancel")?;
-        let stopped = matches!(
-            child.state,
-            State::Ready(_) | State::Waiting(..) | State::Sleeping(..)
-        )
-        .then(|| child.path.clone());
-        if let Some(timer) = Self::request_cancel(child) {
-            self.cancelled_timers.push(timer);
-        }
-        Ok(stopped)
+    pub(crate) fn cancel(&mut self, owner: &Path, ticket: Ticket) -> Result<(), ExecutionFailure> {
+        self.owned_child(owner, ticket, "cancel")?;
+        self.request_cancel(ticket.1);
+        Ok(())
     }
 
     pub(crate) fn join_ready(
@@ -325,6 +374,9 @@ impl<J, V> Scope<J, V> {
         Ok(if let State::Finished(value) = &mut child.state {
             let value = value.take();
             child.state = State::Joined;
+            if let Some(reusable) = &mut self.reusable {
+                reusable.push(ticket.1);
+            }
             Some(value)
         } else {
             None

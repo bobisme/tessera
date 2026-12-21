@@ -1,0 +1,9 @@
+use std.parse
+
+type Decoded ← Result parse.FrameMatch parse.Error
+type Report ← ⟨fused: Decoded ∥ reference: Decoded ∥ obligation: Result Bool parse.Error⟩
+
+main(source, payload, limit) : Bytes × Bytes × Int → Report ←
+  format ← ⟨prefix: encodeUtf8("<[") ∥ payloadWidth: 2 ∥ suffix: encodeUtf8("]>")⟩
+  obligation ← parse.frameRoundTrip(format, limit)
+  ⟨fused: parse.parseFrame(format, limit, source) ∥ reference: parse.parseFrameReference(format, limit, source) ∥ obligation: obligation(payload)⟩

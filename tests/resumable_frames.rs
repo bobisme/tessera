@@ -44,6 +44,121 @@ fn sequential_fixture(name: &str, entry: &str) -> tessera::modules::Linked {
 }
 
 #[test]
+fn nested_concurrent_map_limits_active_children_and_replays_out_of_order_completion() {
+    let linked = fixture("concurrent-map.tes");
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().timer().stdout();
+    let run = |world: &mut World, inspect| {
+        world.run(&plan, "[[6,2,1]]", inspect, &grants, &grants, &grants)
+    };
+    let mut world = World::new(config(11));
+    let inspected = run(&mut world, true).unwrap().0;
+    assert!(
+        inspected.ends_with("⟨result: ([60, 20, 10], \"right\")⟩"),
+        "{inspected}"
+    );
+    assert!(
+        inspected.contains("task frame (child scope wait)"),
+        "{inspected}"
+    );
+    let output = world.stdout();
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.starts_with("start"))
+            .count(),
+        3
+    );
+    assert!(
+        output.find("done 2").unwrap() < output.find("start 1").unwrap(),
+        "{output}"
+    );
+    assert!(
+        output.find("done 1").unwrap() < output.find("done 6").unwrap(),
+        "{output}"
+    );
+    assert_eq!(world.now(), 6);
+    let mut replay = World::new_replay(config(99), world.task_choices().to_vec());
+    assert_eq!(run(&mut replay, true).unwrap().0, inspected);
+    assert_eq!(replay.transitions(), world.transitions());
+}
+
+#[test]
+fn group_deadline_cancels_nested_children_and_releases_their_resources() {
+    let linked = fixture("concurrent-deadline.tes");
+    let plan = simulation::compile(&linked).unwrap();
+    let mut config = config(4);
+    config.providers.insert(ProviderVersion::ReadFilesV1);
+    config.files.insert("input".into(), "abc".into());
+    let mut world = World::new(config);
+    let grants = EffectGrants::default()
+        .timer()
+        .monotonic_clock()
+        .stdout()
+        .read("input");
+    let (value, _) = world
+        .run(&plan, "", false, &grants, &grants, &grants)
+        .unwrap();
+    assert_eq!(value, "⟨result: None⟩");
+    assert_eq!(world.now(), 5);
+    assert_eq!(world.released_files(), 1);
+    assert_eq!(world.stdout(), "");
+    assert!(world.advance_to_next_timer().unwrap().is_empty());
+}
+
+#[test]
+fn cancelling_an_explicit_child_also_joins_its_nested_group() {
+    let linked = sequential_fixture(
+        "concurrent-deadline.tes",
+        r#"run(unit) ←
+  deadline ← clock.after(clock.monotonicNow(), clock.nanoseconds(5))
+  child ← task.spawn(nested, ["fs.readFile", "io.stdout", "time.timer"])
+  task.joinUntil(child, deadline).value
+
+main() : () → Option Unit ← task.scope(run)"#,
+    );
+    let plan = simulation::compile(&linked).unwrap();
+    let mut config = config(4);
+    config.providers.insert(ProviderVersion::ReadFilesV1);
+    config.files.insert("input".into(), "abc".into());
+    let mut world = World::new(config);
+    let grants = EffectGrants::default()
+        .timer()
+        .monotonic_clock()
+        .stdout()
+        .read("input");
+    let (value, _) = world
+        .run(&plan, "", false, &grants, &grants, &grants)
+        .unwrap();
+    assert_eq!(value, "⟨result: None⟩");
+    assert_eq!(world.now(), 5);
+    assert_eq!(world.released_files(), 1);
+    assert_eq!(world.stdout(), "");
+    assert!(world.advance_to_next_timer().unwrap().is_empty());
+}
+
+#[test]
+fn checked_failure_cancels_siblings_and_does_not_start_more_map_items() {
+    let linked = fixture("concurrent-failure.tes");
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().timer().stdout();
+    let run = |world: &mut World| world.run(&plan, "[[6,2,1]]", false, &grants, &grants, &grants);
+    let mut world = World::new(config(11));
+    let Err(Stop::Failed(failure)) = run(&mut world) else {
+        panic!("expected checked child failure");
+    };
+    assert_eq!(failure.class, FailureClass::Arithmetic);
+    assert!(failure.message.contains("task root/1"), "{failure}");
+    assert!(failure.declaration.is_some());
+    assert!(!world.stdout().contains("start 1"), "{}", world.stdout());
+    assert_eq!(world.now(), 2);
+    assert!(world.advance_to_next_timer().unwrap().is_empty());
+    let mut replay = World::new_replay(config(99), world.task_choices().to_vec());
+    assert_eq!(run(&mut replay), Err(Stop::Failed(failure)));
+    assert_eq!(replay.transitions(), world.transitions());
+}
+
+#[test]
 fn nested_map_sleeps_keep_iteration_state_without_replaying_callback_prefixes() {
     let linked = fixture("resumable-map.tes");
     let direct = sequential_fixture(

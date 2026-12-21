@@ -252,10 +252,10 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     let root = build.path();
     fs::write(
         root.join("effects.tes"),
-        include_str!("fixtures/application/host-array.tes"),
+        "use std.io (printError)\nmain(text) : String → Result Unit IOError ← printError(text)\n",
     )
     .unwrap();
-    for (target, operation) in [("cpu", "readText"), ("cuda", "build")] {
+    for (target, operation) in [("cpu", "printError"), ("cuda", "build")] {
         let output = cli(
             root,
             &[

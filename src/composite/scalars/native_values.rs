@@ -117,6 +117,9 @@ pub(super) fn emit_text(
         Trim => format!(
             "{{ let Scalar::String(text) = &v{src} else {{ unreachable!() }}; Scalar::String(text.trim_matches(word_whitespace).into()) }}"
         ),
+        ConcatSeq if *kind == Kind::Bytes => checked(format!(
+            "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_bytes(parts) }}"
+        )),
         ConcatSeq => format!(
             "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_seq(parts) }}"
         ),

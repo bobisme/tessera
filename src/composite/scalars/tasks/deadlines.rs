@@ -45,7 +45,7 @@ fn timer_error(step: &Step, error: ProviderError) -> Exit {
     resources::cleanup_failure(step, step.op.name(), error).into()
 }
 
-fn sample(
+pub(super) fn sample(
     provider: &mut EffectBindings<'_>,
     step: &Step,
     deadline: &Instant,

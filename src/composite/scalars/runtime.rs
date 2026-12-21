@@ -219,17 +219,22 @@ impl Kind {
         )
     }
 
-    pub(super) fn native_value(&self) -> bool {
+    pub(super) fn native_value(&self, ordered: bool) -> bool {
+        let supported = |kind: &Kind| kind.native_value(ordered);
         match self {
-            Self::Tuple(items) => items.iter().all(Self::native_value),
-            Self::Record(fields) => fields.iter().all(|(_, kind)| kind.native_value()),
+            Self::Tuple(items) => items.iter().all(supported),
+            Self::Record(fields) => fields.iter().all(|(_, kind)| supported(kind)),
             Self::Dense(el, _)
             | Self::Seq(el)
             | Self::Set(el)
             | Self::Option(el)
-            | Self::Transition(el) => el.native_value(),
-            Self::Map(a, b) | Self::Result(a, b) => a.native_value() && b.native_value(),
-            Self::Applied(_, args) => args.iter().all(Self::native_value),
+            | Self::Transition(el) => supported(el),
+            Self::Map(a, b) | Self::Result(a, b) => supported(a) && supported(b),
+            Self::Stream(item, error) => {
+                ordered && matches!((&**item, &**error), (Self::Bytes, Self::IoError))
+            }
+            Self::Applied(_, args) => args.iter().all(supported),
+            Self::IoError | Self::Path | Self::NativeString => ordered,
             Self::Nominal(_)
             | Self::ErrorSet(_)
             | Self::String
@@ -769,6 +774,8 @@ pub(crate) enum Binary {
     GreaterEqual,
 }
 
+pub(super) const DIVISION_BY_ZERO: &str = "DivisionByZero";
+
 impl Binary {
     pub(super) fn checked_int(self, left: i64, right: i64) -> Result<i64, String> {
         match self {
@@ -813,7 +820,7 @@ impl Binary {
             (Kind::Result(..), Int(x), Int(y)) if matches!(self, Self::QuotientResult) => {
                 Ok(match x.checked_div(y) {
                     Some(value) => Scalar::ok(Int(value)),
-                    None if y == 0 => Scalar::Result(Err(String("DivisionByZero".into()).into())),
+                    None if y == 0 => Scalar::Result(Err(String(DIVISION_BY_ZERO.into()).into())),
                     None => Scalar::Result(Err(String("Overflow".into()).into())),
                 })
             }

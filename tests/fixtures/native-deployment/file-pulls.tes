@@ -1,0 +1,11 @@
+use std.fs (streamFile)
+
+pull(total, path) ←
+  chunks ← takeUpTo(1, streamFile(2, path))?
+  Ok(total + length(chunks[0]))
+
+main(paths) : Seq String → Result Int IOError ← tryFold(pull, 0, paths)
+
+zero(path) : String → Result (Seq Bytes) IOError ← takeUpTo(0, streamFile(2, path))
+
+cancel(path) : String → Unit ← cancelStream(streamFile(2, path))

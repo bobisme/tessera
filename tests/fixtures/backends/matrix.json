@@ -1,4 +1,15 @@
 {
+  "structured_task_groups": {
+    "source": "tests/fixtures/tasks/concurrent-pair.tes",
+    "dependencies": ["stdlib/1/task.tes"],
+    "input": "[[1,2,3]]"
+  },
+  "structured_task_capture": {
+    "source": "tests/fixtures/tasks/concurrent-invalid-capture.tes",
+    "dependencies": ["stdlib/1/task.tes"],
+    "input": "",
+    "reject": {"all": {"line": 5, "reason": "cannot capture task resources"}}
+  },
   "helpers": {
     "source": "tests/fixtures/backends/repeated-helper.tes",
     "input": "1 2 3",
@@ -234,6 +245,16 @@
       "editor": {"line": 1, "reason": "common arm type, got Seq Int and Seq String"}
     }
   },
+  "parse_frame": {
+    "source": "tests/fixtures/backends/parse-frame.tes",
+    "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
+    "input": "[{\"prefix\":[60,91],\"payloadWidth\":2,\"suffix\":[93,62]},6,[0,255],[60,91,0,255,93,62]]"
+  },
+  "parse_frame_invalid": {
+    "source": "tests/fixtures/backends/parse-frame-invalid.tes",
+    "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
+    "input": "[[60,91,0,255,93,33],[255],6]"
+  },
   "seq_transforms": {
     "source": "tests/fixtures/seq-transforms.tes",
     "dependencies": ["stdlib/1/seq.tes"],
@@ -351,6 +372,17 @@
   "parcel_history": {
     "source": "examples/parcel-history.tes",
     "dependencies": ["stdlib/1/test.tes", "stdlib/1/machine.tes", "stdlib/1/random.tes"]
+  },
+  "execution_limits": {
+    "source": "examples/execution-limits.tes",
+    "input": "[[7,8,9]]",
+    "interpreter_flags": ["--max-work=19", "--max-memory=18", "--require-termination"]
+  },
+  "execution_exhaustion": {
+    "source": "examples/execution-limits.tes",
+    "input": "[[7,8,9]]",
+    "interpreter_flags": ["--max-memory=17"],
+    "reject": {"interpreter": {"line": 4, "reason": "memory_units limit exceeded"}}
   },
   "loop_progress": {
     "source": "examples/loop-progress.tes",

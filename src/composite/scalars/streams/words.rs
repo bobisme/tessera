@@ -1,11 +1,5 @@
-use super::super::{
-    Scalar,
-    table_storage::{Key, Table},
-};
+use super::{Key, Scalar, Table, lowercase_word, word_whitespace};
 use crate::modules::IoError;
-use icu_casemap::CaseMapper;
-use icu_locale_core::LanguageIdentifier;
-use icu_properties::{CodePointSetData, props::WhiteSpace};
 
 enum LimitError {
     WordTooLong,
@@ -101,7 +95,7 @@ impl WordCounter {
         if self.limit_error.is_some() {
             return;
         }
-        if CodePointSetData::new::<WhiteSpace>().contains(ch) {
+        if word_whitespace(ch) {
             self.finish_word();
         } else if self.word_len == self.word_limit {
             self.limit_error = Some(LimitError::WordTooLong);
@@ -115,12 +109,13 @@ impl WordCounter {
         if self.word_len == 0 || self.limit_error.is_some() {
             return;
         }
-        let lower = CaseMapper::new().lowercase_to_string(&self.word, &LanguageIdentifier::UNKNOWN);
+        let lower = lowercase_word(&self.word);
         if lower.chars().count() > self.word_limit {
             self.limit_error = Some(LimitError::WordTooLong);
             return;
         }
-        let key = Key::String(lower.as_ref().into());
+        let lower: &str = lower.as_ref();
+        let key = Key::String(lower.into());
         if self.counts.len() == self.key_limit && self.counts.get(&key).is_none() {
             self.limit_error = Some(LimitError::TooManyKeys);
             return;
@@ -153,7 +148,10 @@ impl WordCounter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use icu_properties::props::{CaseIgnorable, Cased};
+    use icu_properties::{
+        CodePointSetData,
+        props::{CaseIgnorable, Cased, WhiteSpace},
+    };
 
     #[test]
     fn whitespace_terminates_root_lowercase_context() {

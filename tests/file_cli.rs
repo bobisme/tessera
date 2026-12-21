@@ -278,15 +278,44 @@ main() : () → Result (Seq Bytes) IOError ←
     assert_eq!(error["class"], "missing_provider");
     assert_eq!(error["operation"], "fs.readFile");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+    let binary = root.path().join("stream");
+    let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .arg("build")
         .arg(&program)
         .arg("-o")
-        .arg(root.path().join("stream"))
+        .arg(&binary)
         .arg("--json")
         .output()
         .unwrap();
-    assert_eq!(failure(&output)["class"], "unsupported_target");
+    if cfg!(all(
+        target_arch = "x86_64",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    )) {
+        assert!(build.status.success(), "{build:?}");
+        for (grant, path) in [
+            (Some(grant), native),
+            (Some(OsStr::new("--read=data-�")), native),
+            (Some(OsStr::new("--read=alias")), OsStr::new("alias")),
+        ] {
+            let interpreted = launch(true, grant, path);
+            let compiled = Command::new(&binary)
+                .arg(fs_root(&files))
+                .args(["--args", "--json"])
+                .args(grant)
+                .arg("--")
+                .arg(path)
+                .output()
+                .unwrap();
+            assert_eq!(compiled.status, interpreted.status);
+            assert_eq!(compiled.stdout, interpreted.stdout);
+            if !compiled.status.success() {
+                assert_eq!(failure(&compiled), failure(&interpreted));
+            }
+        }
+    } else {
+        assert_eq!(failure(&build)["class"], "unsupported_target");
+    }
 }
 
 const WORD_COUNT: &str = "std-word-count-cli.tes";

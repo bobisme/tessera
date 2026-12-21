@@ -179,8 +179,9 @@ impl Cursor {
     pub(super) fn new(
         step: &super::Step,
         repeat: &Repeat,
-        values: &[Scalar],
+        run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Self, Exit> {
+        let values = &run.values;
         let count = match &values[step.src] {
             Scalar::Int(n) => {
                 let n = u64::try_from(*n).map_err(|_| {
@@ -206,16 +207,20 @@ impl Cursor {
             }
         }
         let capacity = match repeat.kind {
-            Repetition::SegmentScan => count as usize,
-            Repetition::SegmentReduce => offsets(&values[repeat.offsets.unwrap()]).len() - 1,
-            _ => 0,
+            Repetition::Scan if run.meter.tracks_memory() => Some(count as usize),
+            Repetition::SegmentScan => Some(count as usize),
+            Repetition::SegmentReduce => Some(offsets(&values[repeat.offsets.unwrap()]).len() - 1),
+            _ => None,
         };
+        if let Some(capacity) = capacity {
+            run.meter.allocate(step, super::limits::buffer(capacity))?;
+        }
         Ok(Self {
             index: 0,
             count,
             segment: 1,
             measure: None,
-            output: Vec::with_capacity(capacity),
+            output: Vec::with_capacity(capacity.unwrap_or(0)),
         })
     }
 
@@ -223,11 +228,11 @@ impl Cursor {
         &mut self,
         step: &super::Step,
         repeat: &Repeat,
-        values: &mut [Scalar],
+        run: &mut Evaluation<'_, '_, '_>,
         recycle: bool,
-    ) -> Advance {
-        let state = seed(repeat, values);
-        self.next(step, repeat, values, state, false, recycle)
+    ) -> Result<Advance, Exit> {
+        let state = seed(repeat, &run.values);
+        self.next(step, repeat, run, state, false, recycle)
     }
 
     pub(super) fn complete(
@@ -235,10 +240,10 @@ impl Cursor {
         step: &super::Step,
         repeat: &Repeat,
         plan: &Plan,
-        values: &mut [Scalar],
+        run: &mut Evaluation<'_, '_, '_>,
         recycle: bool,
     ) -> Result<Advance, Exit> {
-        let next = &values[repeat.body.result];
+        let next = &run.values[repeat.body.result];
         let (next, stop) = if repeat.kind.takes_transition() {
             let Scalar::Transition { stop, state } = next else {
                 unreachable!("checked transition");
@@ -275,42 +280,53 @@ impl Cursor {
         if matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan) {
             self.output.push(next.clone());
         }
-        Ok(self.next(step, repeat, values, next, stop, recycle))
+        self.next(step, repeat, run, next, stop, recycle)
     }
 
     fn next(
         &mut self,
         step: &super::Step,
         repeat: &Repeat,
-        values: &mut [Scalar],
+        run: &mut Evaluation<'_, '_, '_>,
         mut state: Scalar,
         stop: bool,
         recycle: bool,
-    ) -> Advance {
+    ) -> Result<Advance, Exit> {
         if let Some(id) = repeat.offsets {
-            while let Some(end) = offsets(&values[id]).get(self.segment) {
-                if self.index < offset(end).unwrap() as u64 {
+            loop {
+                let positions = offsets(&run.values[id]);
+                let Some(end) = positions.get(self.segment) else {
+                    break;
+                };
+                let end = offset(end).unwrap() as u64;
+                if self.index == offset(&positions[self.segment - 1]).unwrap() as u64 {
+                    // Empty segments are also distinct iteration entries.
+                    run.enter_iteration(step)?;
+                }
+                if self.index < end {
                     break;
                 }
                 if repeat.kind == Repetition::SegmentReduce {
                     self.output.push(state.clone());
                 }
                 self.segment += 1;
-                if self.segment < offsets(&values[id]).len()
+                if self.segment < offsets(&run.values[id]).len()
                     && (self.index < self.count || repeat.kind == Repetition::SegmentReduce)
                 {
-                    state = seed(repeat, values);
+                    state = seed(repeat, &run.values);
                 }
             }
         }
         if stop || self.index == self.count {
-            return Advance::Done(match repeat.kind {
+            return Ok(Advance::Done(match repeat.kind {
                 kind if kind.collects() => Scalar::Seq(std::mem::take(&mut self.output).into()),
                 Repetition::LoopFuel if stop => Scalar::ok(state),
                 Repetition::LoopFuel => Scalar::Result(Err(state.into())),
                 _ => state,
-            });
+            }));
         }
+        run.enter_iteration(step)?;
+        let values = &mut run.values;
         self.measure = (repeat.kind == Repetition::LoopDecreasing).then(|| measure(&state));
         if let Some(id) = repeat.state {
             let previous = std::mem::replace(&mut values[id], state);
@@ -322,7 +338,7 @@ impl Cursor {
             values[id] = collections::major_item(&values[step.src], self.index as usize)
                 .expect("index is within repetition input");
         }
-        Advance::Invoke
+        Ok(Advance::Invoke)
     }
 
     /// Slots needed by the driver (as distinct from callback captures).
@@ -400,9 +416,9 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let step = &self.steps[i];
-        let mut cursor = Cursor::new(step, repeat, &run.values)?;
+        let mut cursor = Cursor::new(step, repeat, run)?;
         if let Some(&(site, op)) = self.data.segments.get(&i)
-            && self.data_optimizations::<RECORD>(run)
+            && self.data_optimizations(run)
         {
             let mut prefixes = cursor.output;
             let offsets = offsets(&run.values[repeat.offsets.unwrap()]);
@@ -435,15 +451,14 @@ impl Plan {
         }
         // Only recycle a map result defined by this iteration. A returned
         // capture can be an earlier slot outside the body, even another map.
-        let recycle =
-            !RECORD && !run.reference && run.output.is_none() && self.recycles_map(repeat);
-        let mut next = cursor.start(step, repeat, &mut run.values, recycle);
+        let recycle = run.optimize && self.recycles_map(repeat);
+        let mut next = cursor.start(step, repeat, run, recycle)?;
         loop {
             match next {
                 Advance::Done(value) => return Ok(value),
                 Advance::Invoke => {
                     self.evaluate_steps::<RECORD>(repeat.body.steps.clone(), run, record)?;
-                    next = cursor.complete(step, repeat, self, &mut run.values, recycle)?;
+                    next = cursor.complete(step, repeat, self, run, recycle)?;
                 }
             }
         }

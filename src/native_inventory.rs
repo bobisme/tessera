@@ -37,6 +37,33 @@ pub(crate) fn report(
             system_libraries.insert(library);
         }
     }
+    let read = components.contains("directory_bounded_read")
+        || components.contains("directory_file_stream");
+    let write = components.contains("directory_atomic_replacement");
+    let storage = if read || write {
+        let mut access = Vec::new();
+        if read {
+            access.push("read");
+        }
+        if write {
+            access.push("atomic_replace");
+        }
+        let filesystems: &[_] = if write {
+            &["ext-family", "XFS", "Btrfs"]
+        } else {
+            &[]
+        };
+        vec![serde_json::json!({
+            "provider": "directory",
+            "binding": "--fs-root=DIR",
+            "access": access,
+            "grants": "exact keys: --read=KEY and --write=KEY",
+            "kernel": "openat2 with regular-only opens",
+            "atomic_replacement_filesystems": filesystems,
+        })]
+    } else {
+        Vec::new()
+    };
     let mut report = serde_json::json!({
         "version": 1,
         "artifact": destination,
@@ -48,7 +75,7 @@ pub(crate) fn report(
         "elf_interpreter": elf_interpreter,
         "system_libraries": system_libraries,
         "external_services": [],
-        "storage": [],
+        "storage": storage,
     });
     if let Some(policy) = numerical_policy {
         report["numerical_policy"] = policy.into();

@@ -1,0 +1,7 @@
+use std.task as task
+
+run(unit) : Unit → (Option Int, Int) ←
+  fifo ← task.channel(1, 0)
+  task.both(unit ↦ task.receive(fifo.receiver), unit ↦ 42, [])
+
+main() : () → (Option Int, Int) ← task.scope(run)

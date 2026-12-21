@@ -1,0 +1,6 @@
+use std.task as task
+
+double(x) : Int → Int ← x * 2
+
+main(items) : Seq Int → (String, Seq Int) ←
+  task.both(unit ↦ "doubled", unit ↦ task.mapConcurrent(2, double, items, []), [])

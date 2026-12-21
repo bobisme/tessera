@@ -267,7 +267,63 @@ fn native_grouped_gradients_adamw_and_resume_match_host() {
 #[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
 fn isolated_training_and_heterogeneous_apps() {
     heterogeneous_cases(true);
+    ordered_batch(true);
     training_cases(true);
+}
+
+#[test]
+fn ordered_batch_checks_extents_before_publishing_stdout() {
+    ordered_batch(false);
+}
+
+fn ordered_batch(isolated: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.tes"),
+        include_str!("fixtures/heterogeneous-products/batch.tes"),
+    )
+    .unwrap();
+    let report = inventory(root, &[]);
+    for component in ["scalar_symbolic_extents", "process_stdout"] {
+        assert!(
+            report["runtime_components"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component))
+        );
+    }
+    for (input, valid) in [
+        (
+            include_str!("fixtures/heterogeneous-products/full.json"),
+            true,
+        ),
+        (
+            include_str!("fixtures/heterogeneous-products/bad-extent.json"),
+            false,
+        ),
+    ] {
+        let reference = run(
+            &mut cli(root, &["run", "main.tes", "--stdout", "--json"]),
+            input,
+        );
+        let native = run(
+            deployed(root, &report, isolated).args(["--stdout", "--json"]),
+            input,
+        );
+        if valid {
+            let actual = success(native);
+            assert!(actual.contains("accepted batch"));
+            assert_eq!(actual, success(reference));
+        } else {
+            let actual = failure(native);
+            let expected = failure(reference);
+            assert_eq!(actual["class"], "precondition");
+            for key in ["class", "operation", "message", "declaration"] {
+                assert_eq!(actual[key], expected[key], "{key}");
+            }
+        }
+    }
 }
 
 fn training_cases(isolated: bool) {
@@ -460,6 +516,26 @@ fn rejects_ambiguous_policy_gpu_and_unsupported_objective_before_linking() {
             .unwrap(),
     );
     assert_eq!(error["operation"], "grad");
+    assert!(!root.join("app").exists());
+}
+
+#[test]
+fn ordered_build_rejects_training_before_loading_the_group_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.tes"),
+        include_str!("fixtures/native-deployment/file-pulls.tes"),
+    )
+    .unwrap();
+    let error = failure(
+        cli(root, &["build", "main.tes", "-o", "app", "--json"])
+            .args(OPTIONS)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(error["class"], "unsupported_target", "{error}");
+    assert!(error["message"].as_str().unwrap().contains("ordered CPU"));
     assert!(!root.join("app").exists());
 }
 

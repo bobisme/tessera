@@ -244,7 +244,7 @@ impl TextOp {
             (Self::Index, Bytes) => Kind::BYTE,
             (Self::Index, Seq(_) | Dense(..)) => value.element().expect("collection element"),
             (Self::Slice, String | Bytes | Seq(_)) => value.clone(),
-            (Self::ConcatSeq, Seq(part)) if matches!(part.as_ref(), Seq(_)) => {
+            (Self::ConcatSeq, Seq(part)) if matches!(part.as_ref(), Seq(_) | Bytes) => {
                 part.as_ref().clone()
             }
             (Self::BadSegmentOffset, Seq(_)) => Kind::Option(Kind::INT.into()),
@@ -361,6 +361,9 @@ impl TextOp {
                     super::repetition::invalid_offset(&offsets, items.len())
                         .map(|index| Int(index as i64).into()),
                 )
+            }
+            (Self::ConcatSeq, Seq(parts)) if *kind == Kind::Bytes => {
+                value_ops::concat_bytes(parts)?
             }
             (Self::ConcatSeq, Seq(parts)) => value_ops::concat_seq(parts),
             (Self::Index, _) => value_ops::index(value, &extra.next().expect("checked offset"))?,

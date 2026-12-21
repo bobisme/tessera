@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod channels;
 mod deadlines;
 mod frames;
+mod groups;
 use channels::Channels;
 use frames::Frame;
 pub(super) use frames::Lowering;
@@ -72,6 +73,7 @@ impl TaskOp {
                 })
             }
             Self::Yield => Ok(Kind::Unit),
+            _ => unreachable!("group task lowered separately"),
         }
     }
 }
@@ -81,6 +83,7 @@ struct Job {
     frame: Frame,
     ceiling: BTreeSet<Capability>,
     next_child: u64,
+    group: Option<u64>,
 }
 
 #[derive(Default)]
@@ -90,17 +93,21 @@ struct Actor {
     running: Option<(u64, usize)>,
     owned_scope: Option<u64>,
     ceiling: Option<BTreeSet<Capability>>,
+    group: Option<u64>,
 }
 
 #[derive(Default)]
 pub(super) struct Tasks {
     next_scope: u64,
     scopes: BTreeMap<u64, Scope<Job, Scalar>>,
+    scope_parents: BTreeMap<u64, (u64, usize)>,
     actor: Actor,
     active: usize,
     channels: Channels,
     timed_scopes: BTreeSet<u64>,
     network_deadline: Option<SocketDeadline>,
+    groups: BTreeMap<u64, groups::Group>,
+    last_dispatched: Option<u64>,
 }
 
 impl Tasks {
@@ -129,22 +136,31 @@ impl Tasks {
         for scope in self.scopes.values_mut() {
             scope.wake_timers(timers);
         }
+        self.wake_group_timers(timers);
     }
 
     pub(super) fn check_cancelled(&self) -> Result<(), Exit> {
+        self.check_running_cancelled()?;
         if self
             .actor
-            .running
-            .is_some_and(|(id, slot)| self.scopes[&id].cancelled(slot))
-            || self
-                .actor
-                .owned_scope
-                .is_some_and(|id| self.scopes[&id].failed())
+            .owned_scope
+            .is_some_and(|id| self.scopes[&id].failed())
         {
             Err(Exit::Cancelled)
         } else {
             Ok(())
         }
+    }
+
+    fn check_running_cancelled(&self) -> Result<(), Exit> {
+        let mut actor = self.actor.running;
+        while let Some((scope, slot)) = actor {
+            if self.scopes[&scope].cancelled(slot) || self.group_expired(scope) {
+                return Err(Exit::Cancelled);
+            }
+            actor = self.scope_parents.get(&scope).copied();
+        }
+        Ok(())
     }
 
     fn owned(&self, operation: &'static str) -> Result<u64, ExecutionFailure> {
@@ -164,6 +180,15 @@ impl Tasks {
         body: Block,
         captured: Vec<(usize, Scalar)>,
     ) -> Result<Ticket, ExecutionFailure> {
+        let ceiling = self.delegate("spawn", rights)?;
+        self.start_child(id, "spawn", ceiling, body, captured)
+    }
+
+    fn delegate(
+        &self,
+        operation: &str,
+        rights: &[Scalar],
+    ) -> Result<BTreeSet<Capability>, ExecutionFailure> {
         let mut ceiling = BTreeSet::new();
         for name in rights {
             let Scalar::String(name) = name else {
@@ -172,7 +197,7 @@ impl Tasks {
             let capability = Capability::named(name).ok_or_else(|| {
                 ExecutionFailure::new(
                     FailureClass::Precondition,
-                    "spawn",
+                    operation,
                     format!("unknown task capability '{name}'"),
                 )
             })?;
@@ -185,6 +210,17 @@ impl Tasks {
                 ceiling.insert(capability);
             }
         }
+        Ok(ceiling)
+    }
+
+    fn start_child(
+        &mut self,
+        id: u64,
+        operation: &str,
+        ceiling: BTreeSet<Capability>,
+        body: Block,
+        captured: Vec<(usize, Scalar)>,
+    ) -> Result<Ticket, ExecutionFailure> {
         let path = self
             .actor
             .path
@@ -192,20 +228,19 @@ impl Tasks {
             .ok_or_else(|| {
                 ExecutionFailure::new(
                     FailureClass::ResourceLimit,
-                    "spawn",
+                    operation,
                     "task path exceeds depth 64",
                 )
             })?;
         self.actor.next_child += 1;
-        self.scopes.get_mut(&id).unwrap().spawn(
-            path,
-            Job {
-                frame: Frame::new(&body, captured),
-                body,
-                ceiling,
-                next_child: 0,
-            },
-        )
+        let job = Job {
+            frame: Frame::new(&body, captured),
+            body,
+            ceiling,
+            next_child: 0,
+            group: None,
+        };
+        self.scopes.get_mut(&id).unwrap().spawn(path, job)
     }
 }
 
@@ -216,27 +251,16 @@ impl Plan {
         step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<(), Exit> {
-        let owning_scope = run.tasks.scopes.get_mut(&scope).unwrap();
-        let stopped = owning_scope.cancel(&run.tasks.actor.path, ticket)?;
-        if let Some(provider) = run.provider.as_deref_mut() {
-            for timer in owning_scope.take_cancelled_timers() {
-                provider.cancel_task_timer(timer);
-            }
-        }
+        run.tasks
+            .scopes
+            .get_mut(&scope)
+            .unwrap()
+            .cancel(&run.tasks.actor.path, ticket)?;
         let mut cleanup =
             run.tasks
                 .channels
                 .receiver_exit(ticket, step, run.provider.as_deref_mut());
-        if let Some(path) = stopped {
-            if let Some(provider) = run.provider.as_deref_mut() {
-                provider.close_task_sockets(&path);
-            }
-            cleanup.extend(run.tasks.channels.release_owner(
-                &path,
-                step,
-                run.provider.as_deref_mut(),
-            ));
-        }
+        cleanup.extend(Self::drain_cancelled(scope, step, run));
         let channels = &run.tasks.channels;
         run.tasks
             .scopes
@@ -247,6 +271,41 @@ impl Plan {
             Some(failure) => Err(failure.into()),
             None => Ok(()),
         }
+    }
+
+    fn drain_cancelled(
+        id: u64,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Vec<ExecutionFailure> {
+        let scope = run.tasks.scopes.get_mut(&id).unwrap();
+        let timers = scope.take_cancelled_timers();
+        let jobs = scope.take_cancelled_jobs();
+        if let Some(provider) = run.provider.as_deref_mut() {
+            for timer in timers {
+                provider.cancel_task_timer(timer);
+            }
+        }
+        let mut cleanup = Vec::new();
+        for (slot, path, job) in jobs {
+            if let Some(group) = job.group {
+                cleanup.extend(Self::abort_group(group, step, run));
+            }
+            if let Some(provider) = run.provider.as_deref_mut() {
+                provider.close_task_sockets(&path);
+            }
+            cleanup.extend(run.tasks.channels.receiver_exit(
+                Ticket(id, slot),
+                step,
+                run.provider.as_deref_mut(),
+            ));
+            cleanup.extend(run.tasks.channels.release_owner(
+                &path,
+                step,
+                run.provider.as_deref_mut(),
+            ));
+        }
+        cleanup
     }
 
     pub(super) fn eval_task<const RECORD: bool>(
@@ -344,10 +403,15 @@ impl Plan {
             TaskOp::Yield => {
                 if run.task_checkpoint.is_some()
                     && run.tasks.actor.owned_scope.is_none()
-                    && run
+                    && (run
                         .provider
                         .as_ref()
                         .is_some_and(|provider| provider.schedules_tasks())
+                        || run
+                            .tasks
+                            .actor
+                            .running
+                            .is_some_and(|(id, _)| run.tasks.groups.contains_key(&id)))
                 {
                     return Err(Exit::Yielded);
                 }
@@ -378,6 +442,7 @@ impl Plan {
                 }
                 Ok(Scalar::Unit)
             }
+            _ => unreachable!("group task lowered separately"),
         }
     }
 
@@ -399,6 +464,9 @@ impl Plan {
         let id = run.tasks.next_scope;
         run.tasks.next_scope += 1;
         let previous = run.tasks.actor.owned_scope.replace(id);
+        if let Some(parent) = run.tasks.actor.running {
+            run.tasks.scope_parents.insert(id, parent);
+        }
         run.tasks
             .scopes
             .insert(id, Scope::new(id, run.tasks.actor.path.clone()));
@@ -414,7 +482,13 @@ impl Plan {
                 run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
                 Err(Exit::Cancelled)
             }
-            Err(Exit::Blocked(_) | Exit::Paused | Exit::Yielded | Exit::Sleeping(_)) => {
+            Err(
+                Exit::Blocked(_)
+                | Exit::Paused
+                | Exit::Yielded
+                | Exit::Sleeping(_)
+                | Exit::JoiningGroup(_),
+            ) => {
                 unreachable!("a scope owner drives its own children")
             }
         };
@@ -426,24 +500,33 @@ impl Plan {
                     run.tasks.scopes.get_mut(&id).unwrap().owner_failed(failure);
                     break;
                 }
+                Err(Exit::Cancelled) => {
+                    run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
+                    result = Err(Exit::Cancelled);
+                    break;
+                }
                 Err(_) => unreachable!("dispatch only returns a checked failure"),
             }
         }
-        let mut scope = run.tasks.scopes.remove(&id).unwrap();
-        if scope.waiting() {
-            scope.owner_failed(deadlock("scope"));
-        }
-        if let Some(provider) = run.provider.as_deref_mut() {
-            provider.close_scope_sockets(id);
-            for timer in scope.take_cancelled_timers() {
-                provider.cancel_task_timer(timer);
-            }
+        if run.tasks.scopes[&id].waiting() {
+            run.tasks
+                .scopes
+                .get_mut(&id)
+                .unwrap()
+                .owner_failed(deadlock("scope"));
         }
         let step = &self.steps[body.steps.end];
-        let cleanup = run
-            .tasks
-            .channels
-            .close_scope(id, step, run.provider.as_deref_mut());
+        let mut cleanup = Self::drain_cancelled(id, step, run);
+        let scope = run.tasks.scopes.remove(&id).unwrap();
+        run.tasks.scope_parents.remove(&id);
+        if let Some(provider) = run.provider.as_deref_mut() {
+            provider.close_scope_sockets(id);
+        }
+        cleanup.extend(
+            run.tasks
+                .channels
+                .close_scope(id, step, run.provider.as_deref_mut()),
+        );
         run.tasks.actor.owned_scope = previous;
         run.tasks.active -= 1;
         if let Err(mut failure) = scope.finish() {
@@ -484,44 +567,93 @@ impl Plan {
             .provider
             .as_ref()
             .is_some_and(|provider| provider.schedules_tasks());
-        let job = if virtual_turn {
+        let (id, job) = if virtual_turn {
             let provider = run.provider.as_deref_mut().unwrap();
-            let scope = run.tasks.scopes.get_mut(&id).unwrap();
-            for timer in scope.take_cancelled_timers() {
-                provider.cancel_task_timer(timer);
-            }
             let timers = provider.admit_task_timers(false, deadline)?;
             run.tasks.wake_timers(&timers);
+            run.tasks.check_running_cancelled()?;
+            let mut scopes = run.tasks.dispatch_scopes(id);
             while advance
-                && run.tasks.scopes[&id].sleeping()
-                && !run.tasks.scopes[&id].has_runnable()
+                && scopes.iter().any(|scope| {
+                    run.tasks.scopes[scope].sleeping() || run.tasks.group_timer_pending(*scope)
+                })
+                && !scopes
+                    .iter()
+                    .any(|scope| run.tasks.scopes[scope].has_runnable())
             {
-                let timers = provider.admit_task_timers(true, deadline)?;
+                let timers = run
+                    .provider
+                    .as_deref_mut()
+                    .unwrap()
+                    .admit_task_timers(true, deadline)?;
                 if timers.is_empty() {
                     break;
                 }
                 run.tasks.wake_timers(&timers);
+                run.tasks.check_running_cancelled()?;
+                scopes = run.tasks.dispatch_scopes(id);
             }
-            let scope = run.tasks.scopes.get_mut(&id).unwrap();
-            let (paths, slots): (Vec<_>, Vec<_>) = scope.runnable().into_iter().unzip();
+            let mut runnable = Vec::new();
+            for &scope in &scopes {
+                runnable.extend(
+                    run.tasks.scopes[&scope]
+                        .runnable()
+                        .into_iter()
+                        .map(|(path, slot)| (path, (scope, slot))),
+                );
+            }
+            runnable.sort_unstable();
+            let (paths, slots): (Vec<_>, Vec<_>) = runnable.into_iter().unzip();
             if paths.is_empty() {
                 return Ok(false);
             }
             let selected = run.provider.as_deref_mut().unwrap().choose_task(paths)?;
-            let slot = *slots.get(selected).ok_or_else(|| {
+            let &(scope, slot) = slots.get(selected).ok_or_else(|| {
                 ExecutionFailure::new(
                     FailureClass::Diagnostic,
                     "task.schedule",
                     "provider chose a non-runnable task",
                 )
             })?;
-            Some(scope.take_runnable(slot))
+            (
+                scope,
+                run.tasks
+                    .scopes
+                    .get_mut(&scope)
+                    .unwrap()
+                    .take_runnable(slot),
+            )
         } else {
-            run.tasks.scopes.get_mut(&id).unwrap().next()
+            let mut scopes = run.tasks.dispatch_scopes(id);
+            if let Some(last) = run.tasks.last_dispatched {
+                scopes.sort_by_key(|&scope| (scope <= last, scope));
+            }
+            let Some((scope, job)) = scopes.into_iter().find_map(|scope| {
+                run.tasks
+                    .scopes
+                    .get_mut(&scope)
+                    .unwrap()
+                    .next()
+                    .map(|job| (scope, job))
+            }) else {
+                return Ok(false);
+            };
+            run.tasks.last_dispatched = Some(scope);
+            (scope, job)
         };
-        let Some((slot, path, mut job)) = job else {
-            return Ok(false);
+        let (slot, path, mut job) = job;
+        let network_deadline = match run.tasks.child_network_deadline(id) {
+            Ok(deadline) => deadline,
+            Err(failure) => {
+                run.tasks
+                    .scopes
+                    .get_mut(&id)
+                    .unwrap()
+                    .yield_ready(slot, job);
+                return Err(failure.into());
+            }
         };
+        let network_deadline = std::mem::replace(&mut run.tasks.network_deadline, network_deadline);
         let actor = std::mem::replace(
             &mut run.tasks.actor,
             Actor {
@@ -529,6 +661,7 @@ impl Plan {
                 next_child: job.next_child,
                 running: Some((id, slot)),
                 ceiling: Some(job.ceiling.clone()),
+                group: job.group,
                 ..Actor::default()
             },
         );
@@ -539,8 +672,10 @@ impl Plan {
             provider.replace_task_ceiling(Some(job.ceiling.clone()))
         });
         run.tasks.active += 1;
-        let exit = self.resume_task::<RECORD>(&mut job.frame, virtual_turn, run, record);
+        let scheduled = virtual_turn || run.tasks.groups.contains_key(&id);
+        let exit = self.resume_task::<RECORD>(&mut job.frame, scheduled, run, record);
         run.tasks.active -= 1;
+        run.tasks.network_deadline = network_deadline;
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.set_task_path(&actor.path);
             provider.replace_task_ceiling(saved_ceiling);
@@ -548,6 +683,10 @@ impl Plan {
         run.values = values;
         let exited = std::mem::replace(&mut run.tasks.actor, actor);
         job.next_child = exited.next_child;
+        job.group = exited.group;
+        if !virtual_turn {
+            run.tasks.host_group_turn(id);
+        }
         let mut outcome = match exit {
             Ok(value) => Ok(Some(value)),
             Err(Exit::Return(value)) => Ok(Some(value)),
@@ -573,6 +712,14 @@ impl Plan {
                     .sleep(slot, job, timer);
                 return Ok(true);
             }
+            Err(Exit::JoiningGroup(group)) => {
+                run.tasks
+                    .scopes
+                    .get_mut(&id)
+                    .unwrap()
+                    .park_group(slot, job, group);
+                return Ok(true);
+            }
         };
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.close_task_sockets(&exited.path);
@@ -582,6 +729,9 @@ impl Plan {
             run.tasks
                 .channels
                 .receiver_exit(Ticket(id, slot), step, run.provider.as_deref_mut());
+        if let Some(group) = job.group {
+            cleanup.extend(Self::abort_group(group, step, run));
+        }
         cleanup.extend(run.tasks.channels.release_owner(
             &exited.path,
             step,
@@ -600,10 +750,25 @@ impl Plan {
                 _ => outcome = Err(channels::combine_failures(cleanup).expect("nonempty cleanup")),
             }
         }
+        run.tasks
+            .scopes
+            .get_mut(&id)
+            .unwrap()
+            .complete(slot, outcome);
+        for failure in Self::drain_cancelled(id, step, run) {
+            run.tasks
+                .scopes
+                .get_mut(&id)
+                .unwrap()
+                .cleanup_failed(failure);
+        }
         let channels = &run.tasks.channels;
-        let scope = run.tasks.scopes.get_mut(&id).unwrap();
-        scope.wake(|wait| channels.ready(wait));
-        scope.complete(slot, outcome);
+        run.tasks
+            .scopes
+            .get_mut(&id)
+            .unwrap()
+            .wake(|wait| channels.ready(wait));
+        run.tasks.signal_group(id);
         Ok(true)
     }
 

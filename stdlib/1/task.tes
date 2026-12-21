@@ -13,6 +13,18 @@ pub cancel(ticket) ← ?
 ## Give the next ready sibling a turn and check cancellation.
 pub yield() ← ?
 
+## Start two deferred Unit callbacks in a child scope; return results left to right.
+pub both(left, right, rights) ← ?
+
+## Join both children or cancel the group at a monotonic deadline.
+pub bothUntil(left, right, rights, deadline) ← ?
+
+## Apply a callback with at most limit active children and return results in input order.
+pub mapConcurrent(limit, body, items, rights) ← ?
+
+## Map concurrently or cancel the group at a monotonic deadline.
+pub mapConcurrentUntil(limit, body, items, rights, deadline) ← ?
+
 ## Create a scope-owned FIFO. The sample fixes the message type.
 pub channel(capacity, sample) ← ?
 

@@ -23,10 +23,12 @@ pub(in crate::composite::scalars) struct Lowering {
 
 impl Lowering {
     pub(in crate::composite::scalars) fn new(steps: &[Step]) -> Self {
-        if !steps
-            .iter()
-            .any(|step| matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _)))
-        {
+        if !steps.iter().any(|step| {
+            matches!(
+                step.op,
+                ScalarOp::Task(TaskOp::Spawn, _) | ScalarOp::TaskGroup(_)
+            )
+        }) {
             return Self::default();
         }
         let mut lowering = Self::default();
@@ -52,7 +54,12 @@ impl Lowering {
                 }),
                 _ => false,
             };
-            if control || matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _)) {
+            if control
+                || matches!(
+                    step.op,
+                    ScalarOp::Task(TaskOp::Spawn, _) | ScalarOp::TaskGroup(_)
+                )
+            {
                 for block in step.op.nested() {
                     lowering.statements(steps, block);
                 }
@@ -63,6 +70,7 @@ impl Lowering {
                     || matches!(
                         step.op,
                         ScalarOp::Task(TaskOp::Yield, _)
+                            | ScalarOp::TaskGroup(_)
                             | ScalarOp::Channel(ChannelOp::Send | ChannelOp::Receive, _)
                             | ScalarOp::Host(HostOp::Time(TimeOp::Sleep | TimeOp::SleepUntil), _)
                     ),
@@ -155,7 +163,7 @@ enum Phase {
 fn parked(exit: &Exit) -> bool {
     matches!(
         exit,
-        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Paused | Exit::Yielded
+        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Paused | Exit::Yielded | Exit::JoiningGroup(_)
     )
 }
 
@@ -190,6 +198,7 @@ impl Plan {
                     Exit::Sleeping(_) => "timer wait",
                     Exit::Yielded => "yield",
                     Exit::Paused => "scheduler turn",
+                    Exit::JoiningGroup(_) => "child scope wait",
                     _ => unreachable!("parked continuation"),
                 };
                 write!(
@@ -234,7 +243,7 @@ impl Plan {
             let prior = region.retry || region.control.is_some();
             if !prior
                 && !scheduled
-                && run.allows_folding::<RECORD>()
+                && run.optimize
                 && let Some(value) = self.folds.value(i + 1)
             {
                 run.values[i + 1] = value.into();
@@ -245,6 +254,8 @@ impl Plan {
                 record(ScalarEvent::Expression(i, Progress::Enter(None)));
             }
             let result = (|| {
+                // A resumed control keeps its earlier work and payload
+                // reservation. Its new callback entries are metered below.
                 if !prior {
                     self.begin_step(i, run)?;
                 }
@@ -263,7 +274,8 @@ impl Plan {
                     result
                 }
             })();
-            region.retry = matches!(&result, Err(Exit::Blocked(_))) && region.control.is_none();
+            region.retry = matches!(&result, Err(Exit::Blocked(_) | Exit::JoiningGroup(_)))
+                && region.control.is_none();
             match result {
                 Err(exit @ (Exit::Sleeping(_) | Exit::Yielded)) if region.control.is_none() => {
                     self.finish_step::<RECORD>(i, Ok(Scalar::Unit), run, record)?;
@@ -343,8 +355,8 @@ impl Plan {
                     (mapper, Phase::MapErr)
                 }
                 ScalarOp::Repeat(repeat) => {
-                    let mut cursor = Cursor::new(step, repeat, &run.values)?;
-                    match cursor.start(step, repeat, &mut run.values, false) {
+                    let mut cursor = Cursor::new(step, repeat, run)?;
+                    match cursor.start(step, repeat, run, false)? {
                         Advance::Done(value) => return Ok(value),
                         Advance::Invoke => (&repeat.body, Phase::Repeat(cursor)),
                     }
@@ -354,16 +366,22 @@ impl Plan {
                         ScalarOp::TryFold { seed, .. } => run.values[*seed].clone(),
                         _ => Scalar::Unit,
                     };
-                    let count = linear_items(&run.values[step.src]).len() as u64;
+                    let count = linear_items(&run.values[step.src]).len();
                     if count == 0 {
                         return Ok(loop_result(&step.op, seed, Vec::new()));
                     }
+                    let capacity =
+                        if run.meter.tracks_memory() && matches!(step.op, ScalarOp::Map { .. }) {
+                            count
+                        } else {
+                            0
+                        };
                     (
-                        self.loop_item(i, 0, seed, run),
+                        self.loop_item(i, 0, seed, run)?,
                         Phase::Loop {
                             index: 0,
-                            count,
-                            output: Vec::new(),
+                            count: count as u64,
+                            output: Vec::with_capacity(capacity),
                         },
                     )
                 }
@@ -436,14 +454,14 @@ impl Plan {
                     if stop || *index == *count {
                         break Ok(loop_result(&step.op, state, std::mem::take(output)));
                     }
-                    control.body = Region::new(self.loop_item(i, *index, state, run));
+                    control.body = Region::new(self.loop_item(i, *index, state, run)?);
                 }
                 Phase::Repeat(cursor) => {
                     let ScalarOp::Repeat(repeat) = &step.op else {
                         unreachable!("lowered repetition");
                     };
                     result?;
-                    match cursor.complete(step, repeat, self, &mut run.values, false)? {
+                    match cursor.complete(step, repeat, self, run, false)? {
                         Advance::Done(value) => break Ok(value),
                         Advance::Invoke => control.body = Region::new(&repeat.body),
                     }
@@ -486,9 +504,10 @@ impl Plan {
         index: u64,
         state: Scalar,
         run: &mut Evaluation<'_, '_, '_>,
-    ) -> &Block {
+    ) -> Result<&Block, Exit> {
         let step = &self.steps[i];
-        match &step.op {
+        run.enter_iteration(step)?;
+        Ok(match &step.op {
             ScalarOp::Map { item, body, .. } => {
                 run.values[*item] = linear_items(&run.values[step.src])[index as usize].clone();
                 body
@@ -503,7 +522,7 @@ impl Plan {
                 body
             }
             _ => unreachable!("lowered repetition"),
-        }
+        })
     }
 
     fn loop_next(
@@ -612,7 +631,7 @@ impl Plan {
     }
 }
 
-fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
     let reads_source = !matches!(
         &step.op,
         ScalarOp::Argument(_)
@@ -632,6 +651,7 @@ fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
             | ScalarOp::FoldState
             | ScalarOp::Stream(super::super::StreamOp::Item | super::super::StreamOp::State)
     ) && !matches!(&step.op, ScalarOp::Host(host, _) if host.arity() == 0)
+        && !matches!(&step.op, ScalarOp::TaskGroup(group) if !group.op.maps())
         && !matches!(&step.op, ScalarOp::Origin(op @ origins::Op::Scope { .. }) if op.capability().is_none());
     reads_source
         .then_some(step.src)

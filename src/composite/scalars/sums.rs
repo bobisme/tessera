@@ -22,8 +22,8 @@ fn mapped_accumulators_reuse_only_unretained_states() {
         let source = format!(
             "main : Seq Int × Seq Int → {ty}\nadvance(state, amount) ← state → map(x ↦ x + amount)\nmain(seed, xs) ← {op}(advance, seed, xs)"
         );
-        let program = crate::composite::Program::parse(&source).unwrap();
-        let plan = program.scalars.as_ref().unwrap();
+        let mut program = crate::composite::Program::parse(&source).unwrap();
+        let plan = program.scalars.as_mut().unwrap();
         let raw = "[[1,2],[1,2,3,4]]";
         REUSED.set(0);
         let reference = plan.run_ordered(raw, false, None, true, false).unwrap();
@@ -42,6 +42,18 @@ fn mapped_accumulators_reuse_only_unretained_states() {
                 .unwrap_err(),
             failure
         );
+        plan.require_verified_optimizations();
+        REUSED.set(0);
+        assert_eq!(
+            plan.run_ordered(raw, false, None, false, false).unwrap(),
+            reference
+        );
+        assert_eq!(
+            plan.run_ordered(bad, false, None, false, false)
+                .unwrap_err(),
+            failure
+        );
+        assert_eq!(REUSED.get(), 0);
     }
 }
 
@@ -213,10 +225,7 @@ impl Plan {
         // A repeated block may leave its previous output in this SSA
         // destination. Its operands (including the mapper) precede this
         // definition. Snapshotting the input above also pins any alias.
-        if !RECORD
-            && !run.reference
-            && run.output.is_none()
-            && !self.has_secret_data
+        if run.optimize
             && let Scalar::Seq(mut previous) =
                 std::mem::replace(&mut run.values[index + 1], Scalar::Unit)
             && previous.len() == items.len()
@@ -232,6 +241,7 @@ impl Plan {
         }
         let mut output = Vec::with_capacity(items.len());
         for value in items.iter() {
+            run.enter_iteration(&self.steps[index])?;
             run.values[item] = value.clone();
             output.push(self.eval_boundary::<RECORD>(body, run, record)?);
         }
@@ -260,7 +270,9 @@ impl Plan {
                 provider: None,
                 files: Default::default(),
                 reference: false,
+                optimize: true,
                 worker: true,
+                meter: Default::default(),
                 tasks: Default::default(),
                 task_checkpoint: None,
             };
@@ -301,6 +313,7 @@ impl Plan {
         let items = linear_items(&run.values[step.src]).clone();
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
         for item in items.iter() {
+            run.enter_iteration(step)?;
             run.values[*state_slot] = state.as_ref().clone();
             run.values[*item_slot] = item.clone();
             let result = self.eval_boundary::<RECORD>(body, run, record)?;

@@ -15,6 +15,8 @@ mod contract;
 pub mod crypto;
 mod failure;
 pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
+mod execution_limits;
+pub use execution_limits::ExecutionLimits;
 pub mod indexed;
 mod inference;
 #[cfg(feature = "durable-sqlite")]

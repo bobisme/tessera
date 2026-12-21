@@ -9,6 +9,18 @@ use std::{
 };
 
 mod words;
+use super::table_storage::{Key, Table};
+
+fn word_whitespace(ch: char) -> bool {
+    use icu_properties::{CodePointSetData, props::WhiteSpace};
+    CodePointSetData::new::<WhiteSpace>().contains(ch)
+}
+
+fn lowercase_word(word: &str) -> std::borrow::Cow<'_, str> {
+    use icu_casemap::CaseMapper;
+    use icu_locale_core::LanguageIdentifier;
+    CaseMapper::new().lowercase_to_string(word, &LanguageIdentifier::UNKNOWN)
+}
 
 /// The continuation owns the producer state, including any resource guards.
 /// End and failure drop it; yielding moves it to the next pull.

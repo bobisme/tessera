@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -76,9 +77,11 @@ SUITES = {
 
 
 def execute(command, *, tests=False, proof=False):
+    # The selection gate requires a fresh check even on a warm developer host.
+    env = {**os.environ, "TESSERA_CACHE_DIR": "off"} if proof else None
     try:
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                errors="replace", timeout=1800)
+                                errors="replace", timeout=1800, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return {"status": "internal error", "diagnostic": str(error)}
     row = {"command": command, "status": "passed" if result.returncode == 0 else "failed"}
@@ -149,12 +152,16 @@ def main():
              "--manifest", str(manifest)], cwd=ROOT))
     report.update(checks=checks, gpu_execution=gpu)
     failures = [name for name, check in checks.items() if check["status"] != "passed"]
+    required_cpu = {"statistics"}
+    if (sys.platform == "linux" and platform.machine() == "x86_64"
+            and platform.libc_ver()[0] == "glibc"):
+        required_cpu.update(("streaming", "store"))
     for name, fixture in report["fixtures"].items():
         for tool, cell in fixture["tools"].items():
             if "expected_rejection" in cell:
                 passed = cell["matches_expectation"]
             elif tool in ("cpu_build", "gpu_lowering") and not (
-                    tool == "cpu_build" and name == "statistics"):
+                    tool == "cpu_build" and name in required_cpu):
                 passed = cell["status"] in ("accepted", "unsupported")
             else:
                 passed = cell["status"] == "accepted"

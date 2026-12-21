@@ -4,9 +4,17 @@ use std::{path::Path, process::Command};
 
 /// Start with an empty filesystem and a private network. Only the binary,
 /// loader and explicitly listed libraries are available, even by absolute path.
+#[allow(dead_code)] // Used by native_deployment; native_ordered mounts data.
 pub fn command(binary: &Path, inventory: &Value) -> Command {
+    command_with_storage(binary, inventory, None)
+}
+
+pub fn command_with_storage(binary: &Path, inventory: &Value, storage: Option<&Path>) -> Command {
     assert_eq!(inventory["external_services"], json!([]));
-    assert_eq!(inventory["storage"], json!([]));
+    assert_eq!(
+        inventory["storage"].as_array().unwrap().len(),
+        usize::from(storage.is_some())
+    );
     let loader = inventory["elf_interpreter"].as_str().unwrap();
     assert_eq!(loader, "/lib64/ld-linux-x86-64.so.2");
     let mut cmd = Command::new("bwrap");
@@ -44,6 +52,18 @@ pub fn command(binary: &Path, inventory: &Value) -> Command {
         cmd.arg("--ro-bind")
             .arg(host)
             .arg(format!("/runtime/{name}"));
+    }
+    if let Some(storage) = storage {
+        let flag = if inventory["storage"][0]["access"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("atomic_replace"))
+        {
+            "--bind"
+        } else {
+            "--ro-bind"
+        };
+        cmd.arg(flag).arg(storage).arg("/data");
     }
     cmd.arg("--ro-bind").arg(binary).args([
         "/app",

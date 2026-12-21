@@ -32,8 +32,10 @@ pub use folding::FoldBudget;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
+mod limits;
 pub(crate) mod machine;
 mod native_control;
+mod native_effects;
 mod native_values;
 mod network;
 mod order;
@@ -82,6 +84,9 @@ impl Kind {
             Self::Map(a, b) => format!("Kind::Map(({}).into(), ({}).into())", a.rust(), b.rust()),
             Self::Result(a, b) => {
                 format!("Kind::Result(({}).into(), ({}).into())", a.rust(), b.rust())
+            }
+            Self::Stream(a, b) => {
+                format!("Kind::Stream(({}).into(), ({}).into())", a.rust(), b.rust())
             }
             Self::Tuple(items) => {
                 let items = items.iter().map(Self::rust).collect::<Vec<_>>().join(", ");
@@ -647,6 +652,7 @@ pub(crate) enum ScalarOp {
     Interpolate(Vec<Interpolation>),
     Host(HostOp, [Option<usize>; 2]),
     Task(TaskOp, Option<Block>),
+    TaskGroup(TaskGroup),
     Channel(ChannelOp, Option<usize>),
     Origin(origins::Op),
     WithFile {
@@ -701,9 +707,22 @@ pub(crate) enum ScalarOp {
     },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct TaskGroup {
+    pub(crate) op: TaskOp,
+    pub(crate) bodies: Vec<Block>,
+    pub(crate) rights: usize,
+    pub(crate) limit: Option<usize>,
+    pub(crate) item: Option<usize>,
+    pub(crate) deadline: Option<usize>,
+}
+
 impl ScalarOp {
     pub(crate) fn effect(&self) -> Option<&'static str> {
-        if matches!(self, Self::Task(..) | Self::Channel(..)) {
+        if matches!(
+            self,
+            Self::Task(..) | Self::TaskGroup(_) | Self::Channel(..)
+        ) {
             return Some("task.schedule");
         }
         match self {
@@ -812,6 +831,7 @@ impl ScalarOp {
             Self::Chain(links) => links,
             Self::Match(branch) => &branch.blocks,
             Self::Task(_, body) => body.as_slice(),
+            Self::TaskGroup(group) => &group.bodies,
             Self::Boundary(block)
             | Self::Contract {
                 predicate: block, ..
@@ -835,6 +855,7 @@ impl ScalarOp {
             Self::Binary(_, rhs) => extra[0] = Some(*rhs),
             Self::Text(_, args) | Self::Host(_, args) => extra[..2].copy_from_slice(args),
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
+            Self::TaskGroup(group) => extra = [Some(group.rights), group.limit, group.deadline],
             Self::Channel(_, arg) => extra[0] = *arg,
             Self::Origin(op) => extra[0] = op.operand(),
             Self::Select { arms, .. } => {
@@ -858,6 +879,7 @@ impl ScalarOp {
             | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
             Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
+            Self::TaskGroup(group) => (&[][..], group.bodies.as_slice()),
             _ => (&[][..], &[][..]),
         };
         extra
@@ -1049,6 +1071,7 @@ impl ScalarOp {
             Self::Task(op, ref body) => {
                 op.kind(&slots[src], body.as_ref().map(|body| &slots[body.result]))?
             }
+            Self::TaskGroup(ref group) => group.kind(&slots[src], slots)?,
             Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
             Self::Origin(ref op) => op.kind(&slots[src], slots)?,
             Self::WithFile { ref body, .. } => {
@@ -1235,6 +1258,7 @@ impl ScalarOp {
             Self::Interpolate(_) => "interpolation",
             Self::Host(op, _) => op.name(),
             Self::Task(op, _) => op.name(),
+            Self::TaskGroup(group) => group.op.name(),
             Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
             Self::Origin(op) => op.name(),
@@ -1303,6 +1327,7 @@ pub(crate) struct Plan {
     ordering: Option<order::Ordering>,
     continuations: tasks::Lowering,
     data: data_plan::DataPlan,
+    strict_optimization: bool,
     folds: folding::Folds,
     lints: Vec<String>,
 }
@@ -1319,6 +1344,12 @@ type Evaluated = (
     Option<Result<(), crate::simulation::ReturnedError>>,
 );
 
+#[derive(Default)]
+struct EvaluationMode {
+    reference: bool,
+    limits: crate::ExecutionLimits,
+}
+
 struct Evaluation<'inputs, 'provider, 'grants> {
     inputs: &'inputs [Scalar],
     values: Vec<Scalar>,
@@ -1327,31 +1358,16 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     provider: Option<&'provider mut EffectBindings<'grants>>,
     files: BTreeMap<usize, Box<dyn ScopedFile>>,
     reference: bool,
+    optimize: bool,
     tasks: tasks::Tasks,
     task_checkpoint: Option<usize>,
     worker: bool,
+    meter: limits::Meter,
 }
 
 impl Evaluation<'_, '_, '_> {
-    fn allows_folding<const RECORD: bool>(&self) -> bool {
-        !RECORD
-            && !self.reference
-            && self.output.is_none()
-            && self
-                .provider
-                .as_ref()
-                .is_none_or(|provider| !provider.requires_source_steps())
-    }
-
-    fn parallel<const RECORD: bool>(&self) -> bool {
-        !RECORD
-            && !self.reference
-            && !self.worker
-            && self.output.is_none()
-            && self
-                .provider
-                .as_ref()
-                .is_none_or(|provider| !provider.requires_source_steps())
+    fn parallel(&self) -> bool {
+        self.optimize && !self.worker
     }
 }
 
@@ -1363,6 +1379,7 @@ enum Exit {
     Paused,
     Yielded,
     Sleeping(crate::simulation::Timer),
+    JoiningGroup(u64),
 }
 
 impl From<ExecutionFailure> for Exit {
@@ -1380,7 +1397,8 @@ impl Exit {
             | Self::Blocked(_)
             | Self::Paused
             | Self::Yielded
-            | Self::Sleeping(_) => None,
+            | Self::Sleeping(_)
+            | Self::JoiningGroup(_) => None,
         }
     }
 }
@@ -1629,6 +1647,28 @@ fn collection_contexts(
             ScalarOp::Boundary(block) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Scope, Some(block)) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Spawn, _) => set(step.src, Some(Kind::seq(Kind::String))),
+            ScalarOp::TaskGroup(group) => {
+                set(group.rights, Some(Kind::seq(Kind::String)));
+                let hint = if group.op.timed() {
+                    match hint {
+                        Some(Kind::Option(value)) => Some(value.as_ref().clone()),
+                        _ => None,
+                    }
+                } else {
+                    hint
+                };
+                match hint {
+                    Some(Kind::Seq(value)) if group.op.maps() => {
+                        set(group.bodies[0].result, Some(value.as_ref().clone()));
+                    }
+                    Some(Kind::Tuple(values)) if !group.op.maps() => {
+                        for (body, value) in group.bodies.iter().zip(values.iter()) {
+                            set(body.result, Some(value.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             ScalarOp::WithFile { body, .. } => set(body.result, hint),
             ScalarOp::MapErr { mapper, .. } => {
                 if let Some(Kind::Result(_, error)) = hint {
@@ -1693,6 +1733,7 @@ impl Plan {
             .find_map(|step| match step.op {
                 ScalarOp::Host(op, _) => Some(op.name()),
                 ScalarOp::Task(op, _) => Some(op.name()),
+                ScalarOp::TaskGroup(ref group) => Some(group.op.name()),
                 ScalarOp::Channel(op, _) => Some(op.name()),
                 ScalarOp::Origin(origins::Op::Scope { intrinsic, .. }) => Some(intrinsic.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
@@ -1933,6 +1974,11 @@ impl Plan {
                     ));
                 }
             }
+            if let ScalarOp::TaskGroup(group) = op {
+                group
+                    .check_children(src, previous, &slots, linked)
+                    .map_err(|message| format!("line {line}: {message}"))?;
+            }
             if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
                 && slots[*item].has_net_handle(linked)
             {
@@ -1946,9 +1992,12 @@ impl Plan {
                 ));
             }
             if let ScalarOp::Origin(origins::Op::Scope { body, .. }) = op
-                && previous[body.steps.clone()]
-                    .iter()
-                    .any(|step| matches!(step.op, ScalarOp::Task(..) | ScalarOp::Channel(..)))
+                && previous[body.steps.clone()].iter().any(|step| {
+                    matches!(
+                        step.op,
+                        ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
+                    )
+                })
             {
                 return Err(format!(
                     "line {line}: origin scope callbacks cannot schedule tasks"
@@ -2205,6 +2254,7 @@ impl Plan {
             signature: graph.span(line),
             ordering: None,
             data: data_plan::DataPlan::default(),
+            strict_optimization: false,
             folds,
             lints,
         };
@@ -2259,6 +2309,8 @@ impl Plan {
 
     pub(crate) fn describe(&self) -> String {
         let mut text = self.inferred_signature();
+        let refusal = self.optimization_refusal(None, Default::default(), false);
+        let optimize = refusal.is_none();
         for (i, kind) in self
             .slots
             .iter()
@@ -2296,6 +2348,12 @@ impl Plan {
                             write!(text, " (callback result %{})", body.result).unwrap();
                         }
                     }
+                    ScalarOp::TaskGroup(group) => {
+                        write!(text, " = {} [task.schedule]", group.op.name()).unwrap();
+                        for body in &group.bodies {
+                            write!(text, " (callback result %{})", body.result).unwrap();
+                        }
+                    }
                     ScalarOp::Channel(op, arg) => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                         if let Some(arg) = arg {
@@ -2323,7 +2381,7 @@ impl Plan {
                         write!(text, " (repeat region 0 → %{})", repeat.body.result).unwrap();
                         if matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan) {
                             text.push_str(" (retains each prefix)");
-                        } else if self.recycles_map(repeat) {
+                        } else if optimize && self.recycles_map(repeat) {
                             text.push_str(" (can reuse exclusive previous map buffer)");
                         }
                         if repeat.kind.segmented() {
@@ -2333,7 +2391,8 @@ impl Plan {
                                 "offset count - 1, including empty segments"
                             };
                             write!(text, " [rows = {cardinality}; materialized output]").unwrap();
-                            if self.data.enabled
+                            if optimize
+                                && self.data.enabled
                                 && let Some((site, op)) = self.data.segments.get(&(i - 1))
                             {
                                 write!(
@@ -2414,8 +2473,8 @@ impl Plan {
                             };
                             write!(text, " [rows ≤ {cardinality}; materialized, no row budget]")
                                 .unwrap();
-                            if self.data.enabled
-                                && !self.has_secret_data
+                            if optimize
+                                && self.data.enabled
                                 && let Some((min, width)) =
                                     origins::dense_domain(&self.slots[*right])
                             {
@@ -2426,7 +2485,10 @@ impl Plan {
                         }
                         if matches!(op, origins::Op::Select(_)) {
                             text.push_str(" [rows ≤ input]");
-                            if self.data.enabled && self.data.selected.contains(&(i - 1)) {
+                            if optimize
+                                && self.data.enabled
+                                && self.data.selected.contains(&(i - 1))
+                            {
                                 text.push_str(" [selection pushed into ordered predicate scan; no mask buffer]");
                             } else {
                                 text.push_str(" [materialized mask]");
@@ -2477,7 +2539,7 @@ impl Plan {
                             .unwrap()
                     }
                     ScalarOp::Map { body, parallel, .. } => {
-                        let scheduling = if *parallel {
+                        let scheduling = if *parallel && optimize {
                             "CPU workers, ordered outcomes"
                         } else {
                             "ordered"
@@ -2492,7 +2554,12 @@ impl Plan {
                         .unwrap()
                     }
                     ScalarOp::ParSum => {
-                        write!(text, " = parSum %{} (checked prefixes)", step.src).unwrap()
+                        let scheduling = if optimize {
+                            "checked prefixes"
+                        } else {
+                            "ordered"
+                        };
+                        write!(text, " = parSum %{} ({scheduling})", step.src).unwrap()
                     }
                     ScalarOp::TryFold { seed, body, .. } => write!(
                         text,
@@ -2507,7 +2574,15 @@ impl Plan {
                 }
             }
         }
-        self.folds.explain(&self.steps, &mut text);
+        if let Some(reason) = refusal {
+            write!(
+                text,
+                "\nScalar optimization refused: {reason}.\n  Ordered execution; no speculative folding, buffer reuse, data fusion, dense index selection, ranked-call fast path, or CPU worker dispatch."
+            )
+            .unwrap();
+        } else {
+            self.folds.explain(&self.steps, &mut text);
+        }
         for lint in &self.lints {
             write!(text, "\n{lint}").unwrap();
         }
@@ -2571,7 +2646,7 @@ impl Plan {
             .ordering
             .as_ref()
             .filter(|order| !run.reference && order.contains(&range));
-        let allow_folding = run.allows_folding::<RECORD>();
+        let allow_folding = run.optimize;
         let reference = order.is_none().then(|| self.block_steps(range.clone()));
         let planned = order
             .into_iter()
@@ -2607,6 +2682,7 @@ impl Plan {
 
     fn begin_step(&self, i: usize, run: &mut Evaluation<'_, '_, '_>) -> Result<(), Exit> {
         let step = &self.steps[i];
+        run.meter.step(step, self.slots.len(), &run.values)?;
         if run.worker
             && let Some(effect) = step.op.effect()
         {
@@ -2687,10 +2763,7 @@ impl Plan {
                 }),
             ScalarOp::ArrayCall(call, args) => {
                 return call
-                    .run(
-                        args.iter().map(|&id| &values[id]),
-                        !run.reference && run.output.is_none(),
-                    )
+                    .run(args.iter().map(|&id| &values[id]), run.optimize)
                     .map_err(|mut failure| {
                         failure.related = failure
                             .related
@@ -2928,14 +3001,17 @@ impl Plan {
             ScalarOp::Task(op, body) => {
                 return self.eval_task::<RECORD>(*op, body.as_ref(), step, run, record);
             }
+            ScalarOp::TaskGroup(group) => {
+                return self.eval_group::<RECORD>(group, step, run, record);
+            }
             ScalarOp::Channel(op, arg) => {
                 return self.eval_channel::<RECORD>(i, *op, *arg, run, record);
             }
             ScalarOp::Origin(op) => {
-                if self.data.elided_masks.contains(&i) && self.data_optimizations::<RECORD>(run) {
+                if self.data.elided_masks.contains(&i) && self.data_optimizations(run) {
                     return Ok(Scalar::Unit);
                 }
-                if self.data.selected.contains(&i) && self.data_optimizations::<RECORD>(run) {
+                if self.data.selected.contains(&i) && self.data_optimizations(run) {
                     return Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit));
                 }
                 return self.eval_origin::<RECORD>(op, step, run, record);
@@ -3000,7 +3076,7 @@ impl Plan {
                 parallel,
             } => {
                 if let Some(&select) = self.data.filters.get(&i)
-                    && self.data_optimizations::<RECORD>(run)
+                    && self.data_optimizations(run)
                 {
                     let items = sums::linear_items(&values[step.src]).clone();
                     let mut selected = Vec::new();
@@ -3013,7 +3089,7 @@ impl Plan {
                     run.values[select + 1] = Scalar::Seq(selected.into());
                     return Ok(Scalar::Unit);
                 }
-                if *parallel && run.parallel::<RECORD>() {
+                if *parallel && run.parallel() {
                     let items = sums::linear_items(&values[step.src]).clone();
                     if items.len() > 1 {
                         return self.eval_par_map(&items, *item, body, run);
@@ -3022,7 +3098,7 @@ impl Plan {
                 return self.eval_map::<RECORD>(i, *item, body, run, record);
             }
             ScalarOp::ParSum => {
-                let workers = if run.parallel::<RECORD>() {
+                let workers = if run.parallel() {
                     crate::parallel::Workers::available()
                 } else {
                     crate::parallel::Workers::serial()
@@ -3157,6 +3233,10 @@ impl ScalarOp {
 }
 
 impl Plan {
+    pub(crate) fn require_verified_optimizations(&mut self) {
+        self.strict_optimization = true;
+    }
+
     pub(crate) fn disable_data_optimizations(&mut self) {
         self.data.enabled = false;
     }
@@ -3173,6 +3253,7 @@ impl Plan {
         let (host, extra) = match step.op {
             ScalarOp::Host(op, _) => (Some(op), None),
             ScalarOp::Channel(op, _) => (Some(HostOp::Channel(op)), None),
+            ScalarOp::TaskGroup(ref group) => (Some(HostOp::Task(group.op)), None),
             ScalarOp::Origin(ref op) => (None, op.capability()),
             ScalarOp::WithFile { .. }
             | ScalarOp::ReadUpTo { .. }
@@ -3183,9 +3264,12 @@ impl Plan {
     }
 
     pub(crate) fn has_task_scheduling(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| matches!(step.op, ScalarOp::Task(..) | ScalarOp::Channel(..)))
+        self.steps.iter().any(|step| {
+            matches!(
+                step.op,
+                ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
+            )
+        })
     }
 
     pub(crate) fn preflight(
@@ -3275,7 +3359,7 @@ impl Plan {
     fn preflight_tasks(&self) -> Result<(), ExecutionFailure> {
         // A spawn follows its deferred body in the graph. Walking backwards
         // visits each enclosing delegation before reaching a provider step.
-        let mut tasks: Vec<(&Range<usize>, Vec<Capability>)> = Vec::new();
+        let mut tasks: Vec<(Range<usize>, Vec<Capability>)> = Vec::new();
         for (index, step) in self.steps.iter().enumerate().rev() {
             while tasks.last().is_some_and(|(range, _)| index < range.start) {
                 tasks.pop();
@@ -3295,8 +3379,18 @@ impl Plan {
                     return Err(failure);
                 }
             }
-            if let ScalarOp::Task(TaskOp::Spawn, Some(body)) = &step.op {
-                let rights = match step.src.checked_sub(1).map(|slot| &self.steps[slot].op) {
+            let delegation = match &step.op {
+                ScalarOp::Task(TaskOp::Spawn, Some(body)) => {
+                    Some((step.src, body.steps.start..body.steps.end))
+                }
+                ScalarOp::TaskGroup(group) => Some((
+                    group.rights,
+                    group.bodies[0].steps.start..group.bodies.last().unwrap().steps.end,
+                )),
+                _ => None,
+            };
+            if let Some((rights, range)) = delegation {
+                let rights = match rights.checked_sub(1).map(|slot| &self.steps[slot].op) {
                     Some(ScalarOp::Collection(items)) => items
                         .iter()
                         .filter_map(|item| match self.literal(*item) {
@@ -3306,7 +3400,7 @@ impl Plan {
                         .collect(),
                     _ => Vec::new(),
                 };
-                tasks.push((&body.steps, rights));
+                tasks.push((range, rights));
             }
         }
         Ok(())
@@ -3324,11 +3418,23 @@ impl Plan {
         reference: bool,
         entry: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.run_limited(raw, inspect, provider, reference, entry, Default::default())
+    }
+
+    pub(crate) fn run_limited(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: Option<&mut EffectBindings<'_>>,
+        reference: bool,
+        entry: bool,
+        limits: crate::ExecutionLimits,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.run_evaluation::<false, _>(
             Input::Launcher(raw),
             inspect,
             provider,
-            reference,
+            EvaluationMode { reference, limits },
             |_| {},
             |run| self.render(run, entry, false),
         )
@@ -3344,7 +3450,7 @@ impl Plan {
             Input::Simulation(args),
             false,
             Some(provider),
-            false,
+            Default::default(),
             |_| {},
             |run| self.render(run, false, true),
         )
@@ -3365,7 +3471,7 @@ impl Plan {
             Input::Machine(inputs),
             false,
             None,
-            false,
+            Default::default(),
             |event| {
                 if let ScalarEvent::MatchSelected(step, arm) = event
                     && let ScalarOp::Match(branch) = &self.steps[step].op
@@ -3389,7 +3495,10 @@ impl Plan {
             Input::Launcher(raw),
             inspect,
             provider,
-            reference,
+            EvaluationMode {
+                reference,
+                ..Default::default()
+            },
             record,
             |run| self.render(run, false, false),
         )
@@ -3415,7 +3524,7 @@ impl Plan {
             Input::Launcher(raw),
             false,
             provider,
-            false,
+            Default::default(),
             |_| {},
             |run| {
                 self.check_entry_result(&run.values)?;
@@ -3467,7 +3576,7 @@ impl Plan {
         input: Input<'_>,
         inspect: bool,
         provider: Option<&mut EffectBindings<'_>>,
-        reference: bool,
+        mode: EvaluationMode,
         mut record: impl FnMut(ScalarEvent),
         finish: impl FnOnce(Evaluation<'_, '_, '_>) -> Result<T, ExecutionFailure>,
     ) -> Result<T, ExecutionFailure> {
@@ -3508,6 +3617,12 @@ impl Plan {
             )));
         }
         let (inputs, output_kinds) = inputs?;
+        let optimize = !mode.reference
+            && self
+                .optimization_refusal(provider.as_deref(), mode.limits, inspect || RECORD)
+                .is_none();
+        let mut meter = limits::Meter::new(mode.limits);
+        meter.admit(self.slots.len(), &inputs, self.signature.as_ref())?;
         let mut values = vec![Scalar::Unit; self.slots.len()];
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
         let mut run = Evaluation {
@@ -3517,10 +3632,12 @@ impl Plan {
             output: inspect.then(String::new),
             provider,
             files: BTreeMap::new(),
-            reference,
+            reference: mode.reference || mode.limits.enabled(),
+            optimize,
             tasks: tasks::Tasks::default(),
             task_checkpoint: None,
             worker: false,
+            meter,
         };
         if RECORD {
             record(ScalarEvent::Entry(Progress::Enter(None)));
@@ -3535,7 +3652,13 @@ impl Plan {
             Ok(()) => {}
             Err(Exit::Failure(failure)) => return Err(failure),
             Err(Exit::Cancelled) => unreachable!("root execution cannot be cancelled"),
-            Err(Exit::Blocked(_) | Exit::Paused | Exit::Yielded | Exit::Sleeping(_)) => {
+            Err(
+                Exit::Blocked(_)
+                | Exit::Paused
+                | Exit::Yielded
+                | Exit::Sleeping(_)
+                | Exit::JoiningGroup(_),
+            ) => {
                 unreachable!("root execution is not resumable")
             }
             Err(Exit::Return(value)) => {
@@ -3778,6 +3901,9 @@ impl Plan {
                     let Kind::Dense(_, shape) = kind else { unreachable!("checked stack type") };
                     write!(code, "{{let Scalar::Seq(items) = &v{src} else {{ unreachable!() }}; pack(items, &{shape:?}, true, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?}}").unwrap();
                 }
+                ScalarOp::Text(..) if native_effects::word_report(step, &self.slots[src]) => {
+                    write!(code, "ordered::serialize_word_counts(&v{src})").unwrap();
+                }
                 ScalarOp::Text(op, args) => {
                     native_values::emit_text(code, *op, src, *args, kind, &site, class);
                 }
@@ -3813,8 +3939,10 @@ impl Plan {
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
                 | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) =>
                     self.rust_control(i, code, functions, sites, boundary),
-                ScalarOp::Host(..)
-                | ScalarOp::Task(..) | ScalarOp::Channel(..) | ScalarOp::Stream(_) | ScalarOp::Contract { .. }
+                ScalarOp::Host(..) | ScalarOp::Stream(_) =>
+                    native_effects::emit_step(code, step, &site),
+                ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
+                | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Origin(_)
@@ -3854,6 +3982,15 @@ impl Plan {
         &self,
         sites: &super::native::Sites<'_>,
     ) -> Result<super::native::CpuArtifact, String> {
+        self.rust_with_bindings(sites, None)
+    }
+
+    fn rust_with_bindings(
+        &self,
+        sites: &super::native::Sites<'_>,
+        packages: Option<&[EffectGrants]>,
+    ) -> Result<super::native::CpuArtifact, String> {
+        let ordered = packages.is_some();
         if let Some(step) = self.steps.iter().find(|step| {
             matches!(
                 step.op,
@@ -3872,28 +4009,30 @@ impl Plan {
             );
         }
         let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
-        if self
-            .inputs
-            .iter()
-            .chain(&self.slots)
-            .chain(&self.output_kinds)
-            .any(|kind| !kind.native_value())
+        if self.inputs.iter().any(|kind| !kind.native_value(false))
+            || self
+                .slots
+                .iter()
+                .chain(&self.output_kinds)
+                .any(|kind| !kind.native_value(ordered))
             || self.steps.iter().any(|step| {
-                matches!(
+                (matches!(
                     step.op,
                     ScalarOp::Host(..)
                         | ScalarOp::Task(..)
+                        | ScalarOp::TaskGroup(_)
                         | ScalarOp::Channel(..)
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::Origin(_)
                         | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Stream(_)
                         | ScalarOp::Contract { .. }
-                ) || matches!(&step.op, ScalarOp::Repeat(repeat)
+                ) && !(ordered && native_effects::supports(&step.op)))
+                    || matches!(&step.op, ScalarOp::Repeat(repeat)
                     if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
                         | Repetition::For | Repetition::Scan | Repetition::Iterate))
                     || matches!(&step.op, ScalarOp::Construct(ctor, _)
-                    if ctor.checked_payload.iter().any(|kind| !kind.native_value()))
+                    if ctor.checked_payload.iter().any(|kind| !kind.native_value(ordered)))
             })
         {
             return Err(
@@ -3901,7 +4040,12 @@ impl Plan {
             );
         }
         if let Some(op) = self.steps.iter().find_map(|step| match step.op {
-            ScalarOp::Text(op, _) if !native_values::supports_text(op) => Some(op),
+            ScalarOp::Text(op, _)
+                if !native_values::supports_text(op)
+                    && !(ordered && native_effects::word_report(step, &self.slots[step.src])) =>
+            {
+                Some(op)
+            }
             _ => None,
         }) {
             return Err(format!(
@@ -3920,11 +4064,17 @@ impl Plan {
                 call.rust(&mut artifact, index);
             }
         }
+        if ordered {
+            native_effects::include_host(&mut artifact);
+        } else {
+            artifact.rust.push_str(
+                "type IoDiagnostic = std::convert::Infallible;\n\
+                 mod streams { pub type Stream = std::convert::Infallible; }\n",
+            );
+        }
         let code = &mut artifact.rust;
         code.push_str(
-            "// Standalone scalar kernels cannot construct provider-only values.\n\
-             type IoDiagnostic = std::convert::Infallible;\n\
-             mod random {\n\
+            "mod random {\n\
                  pub type KeyValue = std::convert::Infallible;\n\
                  pub type RandomError = std::convert::Infallible;\n\
              }\n\
@@ -3932,9 +4082,6 @@ impl Plan {
                  pub type EntropyError = std::convert::Infallible;\n\
                  pub type SecretBytes = std::convert::Infallible;\n\
                  pub type SigningKey = std::convert::Infallible;\n\
-             }\n\
-             mod streams {\n\
-                 pub type Stream = std::convert::Infallible;\n\
              }\n",
         );
         let json_primitives = self
@@ -3985,6 +4132,9 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         {
             native_values::include_tables(&mut artifact);
         }
+        if ordered {
+            native_effects::include_scalars(&mut artifact, self);
+        }
         let code = &mut artifact.rust;
         let whitespace =
             icu_properties::CodePointSetData::new::<icu_properties::props::WhiteSpace>()
@@ -3997,9 +4147,16 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "fn word_whitespace(ch: char) -> bool {{ matches!(ch as u32, {whitespace}) }}"
         )
         .unwrap();
-        code.push_str(
-            "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
-        );
+        let host = if ordered {
+            ", mut host: &mut crate::modules::Bindings<'_>"
+        } else {
+            ""
+        };
+        writeln!(
+            code,
+            "\npub fn run(raw: &str{host}) -> Result<(String, Vec<String>), NativeFailure> {{"
+        )
+        .unwrap();
         let n = self.inputs.len();
         let output_kinds = self.extent_signature.as_ref().map_or_else(
             || self.output_kinds.iter().map(Kind::rust).collect(),
@@ -4086,7 +4243,20 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             writeln!(code, "check_value(&v{id}, &{kind}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;").unwrap();
         }
         if let Some(id) = entry_result {
-            writeln!(code, "if let Scalar::Result(Err(error)) = &v{id} {{ return Err({site}.fail(FailureClass::ReturnedError, format!(\"entry returned Err({{error}})\"))); }}").unwrap();
+            let failure = if ordered {
+                let error_set = matches!(self.output_kinds.as_slice(),
+                    [Kind::Result(_, err)] if matches!(err.as_ref(), Kind::ErrorSet(_)));
+                format!("ordered::entry_error(error, {site}, {error_set})")
+            } else {
+                format!(
+                    "{site}.fail(FailureClass::ReturnedError, format!(\"entry returned Err({{error}})\"))"
+                )
+            };
+            writeln!(
+                code,
+                "if let Scalar::Result(Err(error)) = &v{id} {{ return Err({failure}); }}"
+            )
+            .unwrap();
         }
         let fields = crate::products::render_outputs(
             &self.outputs,
@@ -4095,10 +4265,15 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         );
         writeln!(
             code,
-            "Ok((format!({:?}), warnings))\n}}\n{functions}\n}}",
+            "Ok((format!({:?}), warnings))\n}}\n{functions}",
             fields
         )
         .unwrap();
+        if let Some(packages) = packages {
+            native_effects::driver(&mut artifact, self, sites, packages);
+            return Ok(artifact);
+        }
+        artifact.rust.push_str("}\n");
         artifact.include("scalar_driver", &[
             r#"
 pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {

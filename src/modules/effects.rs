@@ -310,6 +310,7 @@ impl Serialize for Witness {
 // about a future binding. The task scheduler has its own suspension points.
 fn host_suspension(op: HostOp) -> Option<&'static str> {
     match op {
+        HostOp::Task(op) if op.group() => Some("task.schedule"),
         HostOp::Task(TaskOp::Scope | TaskOp::Join | TaskOp::Cancel | TaskOp::Yield)
         | HostOp::Channel(
             ChannelOp::Send
@@ -1186,16 +1187,15 @@ impl Project {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.suspension.insert(reason, cause);
                 }
-                if matches!(
-                    op,
-                    super::HostOp::Task(super::TaskOp::Scope | super::TaskOp::Spawn)
-                ) {
-                    let cause = analysis.cause(&definition.name, None);
-                    analysis.defer(Deferred::Invoke {
-                        callee: Value::Parameter(0),
-                        args: vec![Value::Data],
-                        cause,
-                    });
+                if let HostOp::Task(task) = op {
+                    for &callback in task.callbacks() {
+                        let cause = analysis.cause(&definition.name, None);
+                        analysis.defer(Deferred::Invoke {
+                            callee: Value::Parameter(callback),
+                            args: vec![Value::Data],
+                            cause,
+                        });
+                    }
                 }
                 let callback = match op {
                     super::HostOp::WithFile => Some(2),

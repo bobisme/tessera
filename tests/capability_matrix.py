@@ -135,10 +135,11 @@ def expected(cell, expectation):
 def probe(bin_path, fixture, work):
     path = fixture["source"]
     dims = ["--dims", fixture["dims"]] if "dims" in fixture else []
+    interpreter_flags = fixture.get("interpreter_flags", [])
     stdin = fixture.get("input", "").encode()
     cmds = {
         "type": ["type", path],
-        "interpreter": ["run", path, "-", *dims, "--json"],
+        "interpreter": ["run", path, "-", *dims, *interpreter_flags, "--json"],
         "plan": ["plan", path],
         "check": ["check", path, "--no-lean"],
         "cpu_build": ["build", path, "--target", "cpu", "-o", work / "cpu", "--json"],
@@ -146,6 +147,8 @@ def probe(bin_path, fixture, work):
     }
     results = {}
     for tool, (target, policy) in POLICIES.items():
+        if tool == "interpreter" and interpreter_flags:
+            policy = "checked run " + " ".join(interpreter_flags)
         try:
             if tool == "editor":
                 cell = editor(bin_path, path)

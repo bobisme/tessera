@@ -2851,10 +2851,14 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
         start: usize,
     ) -> Result<Operand, String> {
+        if op.group() {
+            return self.task_group(op, args, site, start);
+        }
         let input = match op {
             TaskOp::Scope | TaskOp::Yield => Operand::Slot(0),
             TaskOp::Spawn => self.scalar_value(args[1].0, &site)?,
             TaskOp::Join | TaskOp::Cancel => self.scalar_value(args[0].0, &site)?,
+            _ => unreachable!("group task lowered separately"),
         };
         let block = if matches!(op, TaskOp::Scope | TaskOp::Spawn) {
             let (callback, callback_site) = args[0].clone();
@@ -2872,6 +2876,70 @@ impl<'a> Parser<'a> {
             None
         };
         self.scalar(input, ScalarOp::Task(op, block), site)
+    }
+
+    fn task_group(
+        &mut self,
+        op: TaskOp,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        use crate::composite::scalars::TaskGroup;
+        let rights_index = if op.maps() { 3 } else { 2 };
+        let rights = self
+            .scalar_value(args[rights_index].0, &site)?
+            .slot(site.line)?;
+        let deadline = if op.timed() {
+            Some(
+                self.scalar_value(args[rights_index + 1].0, &site)?
+                    .slot(site.line)?,
+            )
+        } else {
+            None
+        };
+        let (input, limit) = if op.maps() {
+            (
+                self.scalar_value(args[2].0, &site)?,
+                Some(self.scalar_value(args[0].0, &site)?.slot(site.line)?),
+            )
+        } else {
+            (Operand::Slot(0), None)
+        };
+        let mut item = None;
+        let mut bodies = Vec::new();
+        for &index in op.callbacks() {
+            let (callback, callback_site) = args[index].clone();
+            if self.borrows_file(callback) {
+                return Err(format!(
+                    "line {}: {} cannot capture a scoped file borrow",
+                    callback_site.line,
+                    op.name()
+                ));
+            }
+            bodies.push(self.lazy_block(|p| {
+                let argument = if op.maps() {
+                    let argument = p.scalar(input, ScalarOp::MapItem, site.clone())?;
+                    item = Some(argument.slot(site.line)?);
+                    argument
+                } else {
+                    p.scalar(Operand::Slot(0), ScalarOp::unit(), site.clone())?
+                };
+                p.invoke_sum_callback(callback, &[argument], start, callback_site)
+            })?);
+        }
+        self.scalar(
+            input,
+            ScalarOp::TaskGroup(TaskGroup {
+                op,
+                bodies,
+                rights,
+                limit,
+                item,
+                deadline,
+            }),
+            site,
+        )
     }
 
     fn map_array(

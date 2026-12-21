@@ -1,0 +1,23 @@
+use std.fs (tryReadText)
+use std.io (printOrFail)
+
+constant() ← if true then 6 × 7 else quotient(1, 0)
+step(base, n) ← if n < 0 then quotient(base, 0) else base + n
+
+main(ns) : Seq Int → Seq Int ←
+  base ← constant()
+  _ ← printOrFail("before")
+  result ← parMap(step(base), ns)
+  _ ← printOrFail("after")
+  result
+
+carry() : () → Int ←
+  _ ← if false then discard(tryReadText("untaken")) else ()
+  _ ← discard(tryReadText("fixture"))
+  _ ← discard(tryReadText("fixture"))
+  constant()
+
+leak() : () → Result String IOError ← tryReadText("fixture")
+
+untrusted(flag) : Bool → Unit ←
+  if flag then discard(tryReadText("fixture")) else ()

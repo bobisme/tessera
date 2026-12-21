@@ -1,0 +1,9 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+mark(x) ←
+  _ ← print("must not start")
+  x
+
+main(limit, items) : Int × Seq Int → Seq Int ←
+  task.mapConcurrent(limit, mark, items, ["io.stdout"])

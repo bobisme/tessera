@@ -68,6 +68,30 @@ pub(super) fn concat_seq(parts: &[Scalar]) -> Scalar {
     )
 }
 
+pub(super) fn concat_bytes(parts: &[Scalar]) -> Result<Scalar, String> {
+    if let [only] = parts {
+        return Ok(only.clone());
+    }
+    let chunks = parts.iter().map(|part| {
+        let Scalar::Bytes(chunk) = part else {
+            unreachable!("checked byte sequence");
+        };
+        chunk
+    });
+    let size = chunks
+        .clone()
+        .try_fold(0usize, |size, chunk| size.checked_add(chunk.len()))
+        .ok_or("concatenated bytes exceed capacity")?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size)
+        .map_err(|_| "concatenated bytes exceed capacity")?;
+    for chunk in chunks {
+        bytes.extend_from_slice(chunk);
+    }
+    Ok(Scalar::Bytes(bytes.into()))
+}
+
 fn linear_result(template: &Scalar, items: Vec<Scalar>) -> Scalar {
     match template {
         Scalar::Seq(_) => Scalar::Seq(items.into()),

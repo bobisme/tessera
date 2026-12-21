@@ -85,6 +85,30 @@ impl OrderedPlan<'_> {
         self.scalar.disable_data_optimizations();
     }
 
+    pub fn cpu_artifact(&self) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
+        self.check_disclosure(false)?;
+        self.scalar
+            .ordered_rust(self.linked, &self.linked.package_grants)
+    }
+
+    /// Refuse optional scalar interpreter transforms without evidence that
+    /// they preserve authority, flow, effects, resources, and failure order.
+    pub fn require_verified_optimizations(&mut self) {
+        self.scalar.require_verified_optimizations();
+    }
+
+    /// Explain why an invocation retains source execution, if it does.
+    /// The answer describes policy, without input or provider payloads.
+    pub fn optimization_refusal(
+        &self,
+        bindings: Option<&EffectBindings<'_>>,
+        limits: crate::ExecutionLimits,
+        observing: bool,
+    ) -> Option<&'static str> {
+        self.scalar
+            .optimization_refusal(bindings, limits, observing)
+    }
+
     pub(crate) fn scalar_plan(&self) -> &scalars::Plan {
         &self.scalar
     }
@@ -174,6 +198,37 @@ impl OrderedPlan<'_> {
         bindings: &mut EffectBindings<'_>,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.execute(raw, inspect, bindings, false, true)
+    }
+
+    /// Check support and any static termination contract before reading input.
+    pub fn check_execution_limits(
+        &self,
+        limits: crate::ExecutionLimits,
+    ) -> Result<(), ExecutionFailure> {
+        self.scalar
+            .check_execution_limits(limits)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
+    /// Run a scalar launcher with one meter shared by the owner and its tasks.
+    pub fn run_entry_limited(
+        &self,
+        raw: &str,
+        inspect: bool,
+        bindings: &mut EffectBindings<'_>,
+        limits: crate::ExecutionLimits,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.check_execution_limits(limits)?;
+        self.with_bindings(bindings, |bindings| {
+            self.scalar.run_limited(
+                raw,
+                inspect,
+                Some(bindings),
+                false,
+                self.linked.has_host_calls() || !inspect && self.linked.is_main(),
+                limits,
+            )
+        })
     }
 
     pub(crate) fn run_simulation(

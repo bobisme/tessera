@@ -1,6 +1,7 @@
 //! Interpreter-only choices over the checked graph. The source graph stays
 //! intact for native capability checks, reference execution and observation.
 use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::BrandRole};
+use crate::{ExecutionLimits, modules::EffectBindings};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -50,17 +51,37 @@ impl DataPlan {
 }
 
 impl Plan {
-    pub(super) fn data_optimizations<const RECORD: bool>(
+    /// Select source execution if any active policy relies on observations
+    /// beyond the values and errors covered by the existing rewrite guards.
+    pub(crate) fn optimization_refusal(
         &self,
-        run: &Evaluation<'_, '_, '_>,
-    ) -> bool {
-        self.data.enabled
-            && !self.has_secret_data
-            && run.parallel::<RECORD>()
-            && run
-                .provider
-                .as_ref()
-                .is_none_or(|provider| !provider.schedules_tasks())
+        bindings: Option<&EffectBindings<'_>>,
+        limits: ExecutionLimits,
+        observing: bool,
+    ) -> Option<&'static str> {
+        if limits.enabled() {
+            Some("execution contracts require source work, allocation, and progress checks")
+        } else if bindings.is_some_and(|bindings| bindings.flow_policy().is_some()) {
+            Some("information-flow policy checks the source graph")
+        } else if self.has_secret_data {
+            Some("classified types require source execution")
+        } else if observing {
+            Some("inspection or recording requires source dispatch")
+        } else if bindings.is_some_and(EffectBindings::requires_source_steps) {
+            Some("provider requires source dispatch")
+        } else if bindings.is_some_and(EffectBindings::schedules_tasks) {
+            Some("provider controls task scheduling")
+        } else if self.strict_optimization {
+            Some(
+                "strict policy requires evidence for authority, flow, effects, resources, and failure order",
+            )
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn data_optimizations(&self, run: &Evaluation<'_, '_, '_>) -> bool {
+        self.data.enabled && run.parallel()
     }
 
     fn filter_steps(&self, select: usize, mask: usize, uses: &[usize]) -> Option<(usize, usize)> {

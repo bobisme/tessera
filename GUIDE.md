@@ -1207,8 +1207,10 @@ operations inside a ranked helper are rejected while planning. A shape mismatch
 that depends on runtime values fails at the call and suppresses later effects.
 Product extents such as `b*c` are unsupported in signatures at this boundary.
 The interpreter executes mixed graphs through the explicit provider API.
-Standalone native `build` rejects provider-backed entries before publishing a
-binary. A pure entry can also build a standalone CPU executable for a mixed
+The [ordered CPU backend](#deploy-the-ordered-cpu-examples) can compile a
+directory read, a pure ranked helper and `printOrFail` in one application.
+It checks input extents before the first output effect. A pure entry can
+also build a standalone CPU executable for a mixed
 pipeline using `words`, `length`, dense literals or `stack`, and ranked calls.
 For an all-`String` entry, both executors read a JSON array of strings from stdin:
 
@@ -1333,16 +1335,18 @@ frequency queries select `vector_ordering`, scalar map and set operations
 select `scalar_collections`, `std.json` selects `scalar_json_primitives`,
 ranked helpers called from scalar code select `array_bridge`, and gradient calculations select
 `array_reverse_mode`. The linker can discard unused routines inside any bundle.
-The standalone CPU build uses neither the Tessera frontend nor the interpreter,
-CUDA, persistent storage, debug collectors, or simulation.
+The standalone CPU build runs without the Tessera frontend, interpreter,
+CUDA, or a daemon. The [ordered CPU examples](#deploy-the-ordered-cpu-examples)
+select directory and process providers; pure applications need none.
 
 The build uses `rustc` and, for the inventory, `readelf` from binutils.
 `elf_interpreter` is the binary's dynamic loader path (or `null`), and
 `system_libraries` lists its direct ELF dependencies. The destination system
 must supply those libraries and their transitive dependencies; the inventory
-does not resolve them or check ABI versions. `external_services` and `storage`
-are empty for the supported CPU entries. The binary reads input from stdin and
-uses the normal output and diagnostic streams. It needs no Tessera executable,
+does not resolve them or check ABI versions. `external_services` is empty for
+these entries; `storage` lists the directory binding, access mode, and kernel
+and filesystem requirements when selected. The executable uses normal output
+and diagnostic streams. It needs no Tessera executable,
 source, or development tools to run. It is built with `target-cpu=native`, so
 use a compatible CPU and OS. The inventory flag rejects non-CPU targets and
 non-Linux hosts; a failed inspection does not publish the binary.
@@ -1353,6 +1357,61 @@ to check a numerical deployment. The test compares successful output and
 checked failures with the interpreter in a private network and a read-only
 filesystem containing only the application, loader and listed libraries.
 Removing libc must prevent startup. The test requires a compatible host CPU.
+
+### Deploy the ordered CPU examples
+
+Build the streaming word counter and single-writer store on x86-64 GNU/Linux.
+Copy each executable and its relevant application data to a compatible host
+with the loader and libraries in its inventory. The deployment does not need
+the `.tes` files, Rust toolchain, Tessera, CUDA, or any daemon.
+
+```sh
+tessera build examples/std-word-count-stream.tes -o word-count \
+  --dependency-inventory > word-count-deps.json
+tessera build examples/persistent-store.tes -o store \
+  --dependency-inventory > store-deps.json
+
+mkdir demo-data
+printf 'A a Β\n' > demo-data/words.txt
+printf '{"x":"1"}\n' > demo-data/store.json
+./word-count --fs-root=demo-data --read=words.txt --args --stdout -- words.txt
+# [["a",2],["β",1]]
+# ⟨result: Ok(())⟩
+
+printf '%s\n' '["put","store.json","x","2"]' |
+  ./store --fs-root=demo-data --read=store.json --write=store.json
+printf '%s\n' '["get","store.json","x",""]' |
+  ./store --fs-root=demo-data --read=store.json
+# ⟨result: Ok(Found("2"))⟩
+```
+
+`--args` binds only the arguments after `--`; `--stdout` binds the language's
+`print` effect. The launcher writes the rendered entry result separately.
+Directory grants name exact keys and intersect any grants declared by the
+linked packages. A write grant does not grant read access. A denied store
+replacement never creates a staging file. Store `put` first reads and
+validates the existing JSON, so an invalid document can fail before the
+replacement is attempted. Add `--json` before `--` for machine-readable
+failures.
+
+The directory provider requires Linux `openat2` with regular-only opens.
+Atomic replacement additionally requires a case-sensitive directory on
+ext-family, XFS, or Btrfs and storage that honors sync. The provider stages
+the new contents, syncs the file, renames, and syncs the directory before
+acknowledging. Keep writers serialized and reserve `.7317-` names for the
+provider. See [Run the single-writer store](#run-the-single-writer-store)
+for the durability outcome and how to initialize a store.
+
+The ordered backend supports `print`, `tryPrint`, `printOrFail`, directory reads, file-backed byte stream
+pulls and cancellation, Unicode word frequencies, atomic replacement,
+arguments and stdout. General stream callbacks, scoped file loans, task
+scheduling, simulation builds, and CUDA lowering of these effects are
+unsupported. `cargo test --locked --offline --test native_ordered` runs
+both applications after removing their source tree and checks denial,
+malformed input, short I/O, failure order, and cleanup. With bubblewrap
+and unprivileged namespaces, run the `ordered_apps_in_clean_cpu_namespace`
+test with `-- --ignored` to allow only the declared loader, libraries,
+executables and data directory.
 
 ## Comments and documentation
 
@@ -2410,7 +2469,7 @@ failure.
 | `windows(width, xs)` | Returns `Ok` with each full window, advancing one item at a time. A width greater than the input length produces `Ok([])`. |
 | `chunks(width, xs)` | Returns `Ok` with disjoint chunks, keeping any final short chunk. |
 | `scanAfter(step, seed, xs)` / `scanWithSeed(step, seed, xs)` | Emits successive fold states. `scanAfter` excludes the seed; `scanWithSeed` includes it first. |
-| `concat(parts)` | Joins `Seq (Seq T)` in outer then inner order, dropping empty parts. |
+| `concat(parts)` | Joins `Seq (Seq T)` or `Seq Bytes` in outer then inner order, dropping empty parts. |
 | `append(left, right)` | Joins two sequences, left before right. |
 
 Both width helpers return `Err(width)` for zero or negative widths,
@@ -2615,6 +2674,96 @@ and the first failure; the library uses ordered scans there.
 ```sh
 tessera run examples/machine-batch.tes
 ```
+
+#### Bound scalar interpreter execution
+
+Set `--max-work=N` and `--max-memory=N` on `run` or `inspect` to limit the
+CPU scalar interpreter. Zero is allowed. Both limits are per invocation and
+shared by the owner and all its children. `--json` reports `resource_limit`,
+the requested and permitted counts, and a source location when available.
+An exact charge up to the limit succeeds; the first charge that would exceed
+it is rejected before executing that step or reserving that payload.
+
+```sh
+echo '[[7,8,9]]' | tessera run examples/execution-limits.tes --max-work=19 --max-memory=18
+echo '[[7,8,9]]' | tessera run examples/execution-limits.tes --max-work=18 --json
+echo '[[7,8,9]]' | tessera run examples/execution-limits.tes --max-memory=17 --json
+echo 3 | tessera run examples/loop-progress.tes --only retries --require-termination
+echo 2 | tessera run tests/fixtures/machine/zero-progress.tes --require-termination --json
+```
+
+- **Work steps** count scalar interpreter dispatches and ordered iteration
+  entries, including an empty callback or segment. An untaken branch or a
+  child cancelled before dispatch spends no work on its body. Source-order
+  execution disables constant folding, buffer reuse, and data fusion under
+  these flags. A paused callback continues after its completed steps and
+  does not charge its enclosing operation or current iteration again.
+  A step is an abstract unit; its internal work can depend on input size.
+- **Memory units** count cumulative logical payload allocation and reservations:
+  one per backing plus one per resident slot, field, element or byte.
+  The three prefixes in the example share the input sequence; only the
+  outer prefix buffer is allocated. Each spawn reserves capture and frame
+  slots before queuing a child, even if it is never dispatched. A child
+  uses the same reservation when it parks or resumes. Existing
+  captured backings are shared. Cancellation discards pending work through
+  the usual task cleanup and does not refund cumulative reservations.
+  These units bound the covered live payload conservatively; they are not
+  allocator bytes, process RSS, or a quota on parsing, diagnostics, output
+  formatting, plan constants, or scheduler metadata.
+- **Static termination** with `--require-termination` checks all potential
+  explicit loops before reading launcher input. The guarded countdown
+  proof above is accepted. An unresolved `loopDecreasing`, a `loopFuel`
+  invocation, or task scheduling fails admission. Finite traversals over
+  admitted data remain allowed. The flag does not prove a successful
+  whole-program result or a numeric work or memory bound. A runtime meter
+  can still run out, and `loopFuel` returning `Err(lastState)` without
+  this flag is a language value, distinct from runtime `resource_limit`.
+
+Scalar values, structural operations, ordered sequence callbacks and basic
+task scopes, spawn, join, yield and cancel are covered. Host effects,
+channels, streams, streaming parser primitives, opaque kernels, parallel maps, ranked arrays and
+operations without a resource model are refused before execution. These
+flags do not control native binaries, replay, simulation, or CUDA.
+
+#### Refuse unverified scalar optimizations
+
+Use `--strict-opt` to run the CPU scalar interpreter without optional
+transforms. `plan --explain --strict-opt` explains the refusal. The normal
+plan shows eligible transforms; it does not establish that they preserve
+authority, information flow, effects, resource contracts and failure order
+together. Strict policy keeps source execution until that evidence exists.
+
+```sh
+tessera plan tests/fixtures/strict-optimization.tes --explain --strict-opt
+echo '[[1,2]]' | tessera run tests/fixtures/strict-optimization.tes --strict-opt --stdout
+echo '[[1,9223372036854775807,-1,4]]' \
+  | tessera run tests/fixtures/strict-optimization.tes --strict-opt --stdout
+```
+
+The failing run prints `before` once, then fails at the addition for the
+second item. It reaches neither the third item's division by zero nor
+the `after` effect. Strict execution keeps the same typing, provider
+grant checks, disclosure checks and checked failures. It runs `parMap`
+and `parSum` serially, with the same source restrictions on callbacks.
+It also disables speculative scalar folding, map-buffer reuse, segmented
+and table fusion, dense join indexes, and optional fast paths inside
+ranked helpers called by scalar code.
+
+An active execution contract, embedded `FlowPolicy`, classified types,
+inspection or recording, or a provider requiring source steps or controlling
+task scheduling also selects source execution. A Rust host can opt in with
+`OrderedPlan::require_verified_optimizations()` and query the applicable
+reason with `OrderedPlan::optimization_refusal(...)`. The reason contains
+no input, provider outcome, or classified value. `--no-data-opt` remains
+the narrower switch for comparing data rewrites.
+
+`--strict-opt` applies to `run`, `inspect` and `plan --explain` for scalar
+entries. It does not cover standalone ranked or integer-graph execution,
+native builds, CUDA, or trace capture. The policy governs optional
+interpreter transforms, not the implementation of each source primitive.
+It establishes no allocator, timing, or side-channel guarantee and does
+not expand the fragment supported by execution contracts or flow policies.
+See the [support matrix](notes/language/capability-matrix.md#optimization-assurance).
 
 #### Generate, shrink and replay histories with `std.test`
 
@@ -3489,6 +3638,53 @@ requires the interpreter's byte builder. The
 [conformance tests](tests/json_conformance.rs) compare both paths across
 chunk boundaries and against the malformed JSON corpus.
 
+### Print and round-trip fixed binary frames with `std.parse`
+
+A `parse.Frame` describes a literal `prefix: Bytes`, a `payloadWidth: Int`
+in bytes, and a literal `suffix: Bytes`. Empty literals and zero-width
+payloads are allowed. The payload can contain any bytes, including
+the framing literals.
+
+* `printFrame(format, limit, payload)` emits the three segments in order.
+* `parseFrame(format, limit, source)` reads one complete frame. It checks
+  both literals in one loop, skips over the opaque payload, and returns
+  the payload and the half-open span of the whole frame.
+* `parseFrameReference(format, limit, source)` reads the same format
+  with the streaming combinators and a fixed-width payload grammar. It
+  visits each byte; both readers copy the payload only after a match.
+* `frameRoundTrip(format, limit)` generates a callable obligation for
+  that description and byte limit. Given a payload, it checks both
+  readers against `Ok(payload)` and the whole-frame span after printing.
+  It returns `Ok(true)` if both agree, `Ok(false)` on a disagreement,
+  or the print error if the payload cannot be represented. This is an
+  executable check for the supplied value.
+
+The `limit` bounds total wire bytes, including framing. Both readers and
+the printer first reject a negative limit (`invalidCapacity`), a negative
+width (`invalidBounds`), or a description too large for the limit
+(`capacityExceeded`), at `[0, 0)`. A reader then rejects input over the
+limit at `[limit, limit + 1)` before checking syntax. The printer rejects
+a wrong payload width (`invalidPayloadLength`) at `[0, 0)` before
+allocating output. These checks bound wire size; callers still provide
+the input as an already materialized byte sequence.
+
+Within the limit, the first wrong literal byte or trailing byte gives
+`mismatch`; missing bytes give `unexpectedEnd` at EOF. The expected label
+identifies `prefix`, `payload byte`, `suffix`, or `end of input`. Syntax
+errors are committed once any byte has matched. The frame API takes a
+single complete `Bytes` value. Both readers keep constant-size scan state
+apart from the input and returned payload. On a successful read the fused
+loop takes one step per literal byte; the reference takes one step per
+wire byte plus EOF.
+
+```sh
+tessera run tests/fixtures/backends/parse-frame.tes - <<<'[{"prefix":[60,91],"payloadWidth":2,"suffix":[93,62]},6,[0,255],[60,91,0,255,93,62]]'
+tessera run tests/fixtures/backends/parse-frame-invalid.tes - <<<'[[60,91,0,255,93,33],[255],6]'
+```
+
+The second fixture reports a suffix mismatch at byte five and a
+print-side payload-width error from the obligation.
+
 ### Round-trip text with ordinary Tessera functions
 
 [`textFormats.tes`](examples/textFormats.tes) reads and writes the
@@ -3788,6 +3984,49 @@ Scope owners still drive their children directly. Scoped file callbacks and
 latent stream pulls do not park their callback stacks. Live providers keep
 their synchronous sleep behavior. Frames are in-memory interpreter state;
 these slot numbers and resume positions are not a checkpoint format.
+
+### Run a task pair or bounded concurrent map
+
+```tessera
+use std.task as task
+
+double(x) : Int → Int ← x * 2
+
+main(items) : Seq Int → (String, Seq Int) ←
+  task.both(unit ↦ "doubled", unit ↦ task.mapConcurrent(2, double, items, []), [])
+```
+
+`task.both(left, right, rights)` starts two deferred `Unit` callbacks in
+a fresh child scope and returns `(leftResult, rightResult)`.
+`task.mapConcurrent(limit, body, items, rights)` takes a sequence or vector and starts
+at most `limit` children at once (`1` to `256`). Finished children free a
+slot for the next item, and results are returned in input order. An empty
+sequence starts no children. A child waiting for a nested group suspends
+while eligible sibling tasks continue.
+
+Rights are capability names shared by the group's callbacks. Each
+delegation intersects the caller's rights with operator, package and
+dependency grants. Task resources, streams and scoped origins cannot
+cross into group callbacks or escape in their results. Callbacks can
+acquire resources in their own scopes.
+
+Pass an absolute monotonic `Instant` as the final argument to
+`task.bothUntil` or `task.mapConcurrentUntil`. They require
+`time.monotonic` and `time.timer`; callback rights are delegated separately.
+They return `Some(results)` on completion before the deadline and `None`
+on expiry (including a tie with pending work). No partial result is
+returned. The first checked failure observed by the scheduler is the
+primary failure and cancels unfinished siblings; a callback's `Err` is
+ordinary result data. The same simulation schedule/replay selects the
+same failure. Cancellation drops suspended descendants, cancels their
+timers and releases their resources before returning.
+
+This is cooperative CPU interpreter scheduling. Live providers may block
+their caller; a deadline does not interrupt an arbitrary synchronous
+provider call. Task groups are rejected before launch under `--max-work`,
+`--max-memory`, or `--require-termination`. In simulation, use a `World` to
+control timers and replay scheduler choices. See the [task fixtures](tests/fixtures/tasks) and run
+`cargo test --locked --offline --test tasks --test resumable_frames`.
 
 ### Run native simulation scenarios
 

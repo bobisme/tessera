@@ -518,6 +518,9 @@ fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<Os
 }
 
 impl EffectGrants {
+    pub(crate) fn native_ceiling(&self) -> (&BTreeSet<OsString>, &BTreeSet<OsString>, bool, bool) {
+        (&self.reads, &self.writes, self.args, self.stdout)
+    }
     pub fn read(mut self, path: impl Into<String>) -> Self {
         self.reads.insert(path.into().into());
         self
@@ -1846,6 +1849,7 @@ impl HostOp {
             Self::Channel(op) if op.timed() => {
                 [Some(Capability::MonotonicClock), self.capability()]
             }
+            Self::Task(op) if op.timed() => [Some(Capability::MonotonicClock), self.capability()],
             _ => [self.capability(), None],
         }
         .into_iter()
@@ -1945,7 +1949,37 @@ host_ops! { TaskOp {
     Join, "join", 1, None;
     Cancel, "cancel", 1, None;
     Yield, "yield", 0, None;
+    Both, "both", 3, None;
+    BothUntil, "bothUntil", 4, Some(Capability::Timer);
+    MapConcurrent, "mapConcurrent", 4, None;
+    MapConcurrentUntil, "mapConcurrentUntil", 5, Some(Capability::Timer);
 } }
+
+impl TaskOp {
+    pub(crate) fn group(self) -> bool {
+        matches!(
+            self,
+            Self::Both | Self::BothUntil | Self::MapConcurrent | Self::MapConcurrentUntil
+        )
+    }
+
+    pub(crate) fn maps(self) -> bool {
+        matches!(self, Self::MapConcurrent | Self::MapConcurrentUntil)
+    }
+
+    pub(crate) fn timed(self) -> bool {
+        matches!(self, Self::BothUntil | Self::MapConcurrentUntil)
+    }
+
+    pub(crate) fn callbacks(self) -> &'static [usize] {
+        match self {
+            Self::Scope | Self::Spawn => &[0],
+            Self::Both | Self::BothUntil => &[0, 1],
+            Self::MapConcurrent | Self::MapConcurrentUntil => &[1],
+            _ => &[],
+        }
+    }
+}
 
 host_ops! { ChannelOp {
     Channel, "channel", 2, None;

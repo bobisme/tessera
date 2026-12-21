@@ -67,11 +67,36 @@ fn host_text_crosses_into_a_checked_ranked_helper() {
         assert_eq!(world.stdout(), "measured 10\n");
     }
     let build = cli(root, &["build", "main.tes", "-o", "native", "--json"], "");
-    assert!(!build.status.success(), "{build:?}");
-    assert!(!root.join("native").exists());
-    let detail: serde_json::Value = serde_json::from_slice(&build.stderr).unwrap();
-    assert_eq!(detail["class"], "unsupported_target");
-    assert_eq!(detail["operation"], "readText");
+    if cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "x86_64"
+    )) {
+        assert!(build.status.success(), "{build:?}");
+        if let Err(error) = tessera::modules::DirectoryProvider::open_root(root) {
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        } else {
+            fs::write(root.join("notes"), "one two").unwrap();
+            let native = run(
+                Command::new(root.join("native")).current_dir(root).args([
+                    "--fs-root=.",
+                    "--read=notes",
+                    "--stdout",
+                ]),
+                r#"["notes"]"#,
+            );
+            assert!(native.status.success(), "{native:?}");
+            assert_eq!(
+                native.stdout,
+                "measured 10\n⟨result: ([9, 1], 10)⟩\n".as_bytes()
+            );
+        }
+    } else {
+        assert!(!build.status.success(), "{build:?}");
+        assert!(!root.join("native").exists());
+        let detail: serde_json::Value = serde_json::from_slice(&build.stderr).unwrap();
+        assert_eq!(detail["class"], "unsupported_target");
+    }
 
     let wrong = source
         .replace(

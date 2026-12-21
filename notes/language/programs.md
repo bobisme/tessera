@@ -274,8 +274,9 @@ distinct from a passing test.
 The JSON report identifies the binary, source dependencies, input, tool
 and policy. The unbound interpreter probes for effectful entries must fail
 on the stated line for the expected missing provider. Their provider-backed
-regressions run separately. The statistics CPU build is required; other
-native builds may explicitly report `unsupported`. A changed rejection,
+regressions run separately. The statistics CPU build is required. On x86-64
+Linux with glibc, the streaming word counter and store must also build.
+Other native builds may explicitly report `unsupported`. A changed rejection,
 internal error, missing proof, failed editor check or failed suite exits
 nonzero. Inspect `failed_gates` and `checks` for the corresponding command
 and diagnostic. Test totals include nested Rust harness summaries.

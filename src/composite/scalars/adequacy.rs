@@ -488,9 +488,11 @@ impl<'a> Search<'a> {
             provider: None,
             files: BTreeMap::new(),
             reference: true,
+            optimize: false,
             tasks: tasks::Tasks::default(),
             task_checkpoint: None,
             worker: false,
+            meter: Default::default(),
         }
     }
 

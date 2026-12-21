@@ -444,7 +444,7 @@ impl Plan {
                 )
             }
             Op::Join(kind, right) => {
-                let optimize = self.data_optimizations::<RECORD>(run);
+                let optimize = self.data_optimizations(run);
                 let domain = optimize
                     .then(|| dense_domain(&self.slots[*right]))
                     .flatten();

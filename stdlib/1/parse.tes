@@ -242,3 +242,125 @@ consumedByte(session, next, input) ←
   match input.byte
     Some(_) → ⟨at: input.at + 1 ∥ state: next ∥ matched: session.matched ∥ failure: session.failure⟩
     None → ⟨at: input.at ∥ state: next ∥ matched: session.matched ∥ failure: Some(problem(input.at, input.at, "unexpectedEnd", [], true))⟩
+
+pub type Frame ← ⟨prefix: Bytes ∥ payloadWidth: Int ∥ suffix: Bytes⟩
+pub type FrameMatch ← ⟨value: Bytes ∥ span: Span⟩
+type FrameLayout ← ⟨payloadStart: Int ∥ payloadEnd: Int ∥ wireEnd: Int⟩
+
+# Subtract from the budget before adding any widths, including Int.MAX.
+frameLayout(format, limit) : Frame × Int → Result FrameLayout Error ←
+  prefixSize ← length(format.prefix)
+  suffixSize ← length(format.suffix)
+  width ← format.payloadWidth
+  match ()
+    _ if limit < 0 → Err(problem(0, 0, "invalidCapacity", [], true))
+    _ if width < 0 → Err(problem(0, 0, "invalidBounds", [], true))
+    _ if prefixSize > limit ∨ width > limit - prefixSize → Err(problem(0, 0, "capacityExceeded", [], true))
+    _ if suffixSize > limit - prefixSize - width → Err(problem(0, 0, "capacityExceeded", [], true))
+    _ → Ok(⟨payloadStart: prefixSize ∥ payloadEnd: prefixSize + width ∥ wireEnd: prefixSize + width + suffixSize⟩)
+
+## Print one fixed-width binary payload with literal framing and a byte budget.
+pub printFrame(format, limit, payload) : Frame × Int × Bytes → Result Bytes Error ←
+  layout ← frameLayout(format, limit)?
+  match length(payload) = layout.payloadEnd - layout.payloadStart
+    true → Ok(joinFrame(format, payload))
+    false → Err(problem(0, 0, "invalidPayloadLength", [], true))
+
+joinFrame(format, payload) : Frame × Bytes → Bytes ←
+  part ← index ↦ framePart(format, payload, index)
+  parts ← map(part, [0,1,2])
+  seq.concat(parts)
+
+framePart(format, payload, index) : Frame × Bytes × Int → Bytes ←
+  match index
+    0 → format.prefix
+    1 → payload
+    _ → format.suffix
+
+frameInput(format, limit, source) : Frame × Int × Bytes → Result FrameLayout Error ←
+  layout ← frameLayout(format, limit)?
+  if length(source) > limit then Err(problem(limit, limit + 1, "capacityExceeded", [], true)) else Ok(layout)
+
+# A reference grammar counts payload bytes, retaining only its span.
+fixedPayload(width) ←
+  (width, fixedPayloadStep, emptyOf(()))
+
+fixedPayloadStep(remaining, input) ←
+  match input.byte
+    _ if remaining = 0 → accept(remaining, (), false)
+    Some(_) if remaining = 1 → accept(0, (), true)
+    Some(_) → advance(remaining - 1)
+    None → Err(expect(input, ["payload byte"]))
+
+## Read a complete fixed frame by composing the streaming grammar combinators.
+pub parseFrameReference(format, limit, source) : Frame × Int × Bytes → Result FrameMatch Error ←
+  match frameInput(format, limit, source)
+    Err(error) → Err(error)
+    Ok(_) → referenceFrame(format, source)
+
+referenceFrame(format, source) ←
+  head ← literal(format.prefix, "prefix")
+  body ← spanned(fixedPayload(format.payloadWidth))
+  tail ← literal(format.suffix, "suffix")
+  fields ← sequence(sequence(head, body), sequence(tail, end(())))
+  parsed ← finish(fields, feed(fields, start(fields), source))?
+  payload ← parsed.value.0.1.span
+  Ok(withSpan(slice(payload.start, payload.end, source), 0, parsed.span.end))
+
+## Read the same frame with one loop over available literal bytes.
+pub parseFrame(format, limit, source) : Frame × Int × Bytes → Result FrameMatch Error ←
+  layout ← frameInput(format, limit, source)?
+  fusedFrame(format, layout, source)
+
+fusedFrame(format, layout, source) ←
+  size ← length(source)
+  prefixCount ← if size < layout.payloadStart then size else layout.payloadStart
+  last ← if size < layout.wireEnd then size else layout.wireEnd
+  suffixCount ← if last < layout.payloadEnd then 0 else last - layout.payloadEnd
+  scanLiteral ← cursor ↦ scanFrameLiteral(format, layout, source, cursor)
+  cursor ← iterate(scanLiteral, prefixCount + suffixCount, (0, noError()))
+  match cursor.1
+    Some(error) → Err(error)
+    None → endFrame(layout, source, size)
+
+scanFrameLiteral(format, layout, source, cursor) ←
+  index ← cursor.0
+  match cursor.1
+    Some(_) → cursor
+    None if index < layout.payloadStart →
+      compareFrameByte(source, cursor, index, format.prefix[index], "prefix")
+    None →
+      offset ← index - layout.payloadStart
+      compareFrameByte(source, cursor, layout.payloadEnd + offset, format.suffix[offset], "suffix")
+
+compareFrameByte(source, cursor, at, expected, label) : Bytes × (Int, Option Error) × Int × Byte × String → (Int, Option Error) ←
+  byte ← source[at]
+  match byte = expected
+    true → (cursor.0 + 1, cursor.1)
+    false → (cursor.0, Some(commit(expect(event(at, Some(byte)), [label]), at > 0)))
+
+endFrame(layout, source, size) ←
+  eof ← event(size, None())
+  match ()
+    _ if size < layout.payloadStart → Err(commit(expect(eof, ["prefix"]), size > 0))
+    _ if size < layout.payloadEnd → Err(commit(expect(eof, ["payload byte"]), size > 0))
+    _ if size < layout.wireEnd → Err(commit(expect(eof, ["suffix"]), size > 0))
+    _ if size > layout.wireEnd →
+      at ← layout.wireEnd
+      Err(commit(expect(event(at, Some(source[at])), ["end of input"]), at > 0))
+    _ → Ok(withSpan(slice(layout.payloadStart, layout.payloadEnd, source), 0, size))
+
+## Generate an executable parse(print(payload)) = Ok(payload) obligation.
+## An unrepresentable payload returns the print error rather than a passing check.
+pub frameRoundTrip(format, limit) ←
+  payload ↦ checkFrameRoundTrip(format, limit, payload)
+
+checkFrameRoundTrip(format, limit, payload) : Frame × Int × Bytes → Result Bool Error ←
+  wire ← printFrame(format, limit, payload)?
+  match (parseFrame(format, limit, wire), parseFrameReference(format, limit, wire))
+    (Ok(fused), Ok(reference)) →
+      Ok(frameMatches(fused, payload, length(wire)) ∧ frameMatches(reference, payload, length(wire)))
+    _ → Ok(false)
+
+frameMatches(parsed, payload, size) ←
+  parsed.value = payload ∧ parsed.span.start = 0 ∧ parsed.span.end = size

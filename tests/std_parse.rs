@@ -187,3 +187,144 @@ fn alternatives_reject_incompatible_result_types() {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn fixed_frames_match_reference_and_generated_round_trips() {
+    let linked = Project::load(fixture("backends/parse-frame.tes"))
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+
+    // Generate binary payloads and vary each segment independently, including
+    // the empty document. Check every point of truncation and literal mutation.
+    for prefix in [b"".as_slice(), b"\xc3\xa9"] {
+        for suffix in [b"".as_slice(), b"\0\xff"] {
+            for width in [0, 1, 2, 17] {
+                let payload: Vec<u8> = (0..width).map(|n| (255 - n * 71) as u8).collect();
+                let wire = [prefix, &payload, suffix].concat();
+                let format = json!({"prefix": prefix, "payloadWidth": width, "suffix": suffix});
+                let limit = wire.len() + 1;
+                let check = |bindings: &mut EffectBindings<'_>, source: &[u8], parsed: String| {
+                    let input = json!([format, limit, payload, source]).to_string();
+                    let (report, _) = plan.run(&input, false, bindings).unwrap();
+                    assert_eq!(
+                        report,
+                        format!(
+                            "⟨wire: Ok({wire:?}), fused: {parsed}, reference: {parsed}, obligation: Ok(true)⟩"
+                        ),
+                        "{input}"
+                    );
+                };
+                check(
+                    &mut bindings,
+                    &wire,
+                    format!(
+                        "Ok(⟨value: {payload:?} ∥ span: ⟨start: 0 ∥ end: {}⟩⟩)",
+                        wire.len()
+                    ),
+                );
+                for at in 0..wire.len() {
+                    let label = if at < prefix.len() {
+                        r#""prefix""#
+                    } else if at < prefix.len() + payload.len() {
+                        r#""payload byte""#
+                    } else {
+                        r#""suffix""#
+                    };
+                    check(
+                        &mut bindings,
+                        &wire[..at],
+                        error(at, at, "unexpectedEnd", label, at > 0),
+                    );
+                    if label != r#""payload byte""# {
+                        let mut changed = wire.clone();
+                        changed[at] ^= 1;
+                        check(
+                            &mut bindings,
+                            &changed,
+                            error(at, at + 1, "mismatch", label, at > 0),
+                        );
+                    }
+                }
+                let mut trailing = wire.clone();
+                trailing.push(0);
+                check(
+                    &mut bindings,
+                    &trailing,
+                    error(
+                        wire.len(),
+                        limit,
+                        "mismatch",
+                        r#""end of input""#,
+                        !wire.is_empty(),
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_frame_limits_and_error_priority_are_checked() {
+    let source = "backends/parse-frame-invalid.tes";
+    let bad_payload = error(0, 0, "invalidPayloadLength", "", true);
+    let wire = [60, 91, 0, 255, 93, 62];
+    for (input, parsed, obligation) in [
+        (
+            json!([[60, 91, 0, 255, 93, 33], [255], 6]),
+            error(5, 6, "mismatch", r#""suffix""#, true),
+            bad_payload.clone(),
+        ),
+        (
+            json!([[33, 91, 0, 255, 93, 62, 0], [255], 6]),
+            error(6, 7, "capacityExceeded", "", true),
+            bad_payload,
+        ),
+        (
+            json!([wire, [0, 255], 5]),
+            error(0, 0, "capacityExceeded", "", true),
+            error(0, 0, "capacityExceeded", "", true),
+        ),
+        (
+            json!([wire, [0, 255], -1]),
+            error(0, 0, "invalidCapacity", "", true),
+            error(0, 0, "invalidCapacity", "", true),
+        ),
+    ] {
+        assert_eq!(
+            run(source, input),
+            format!("⟨fused: {parsed}, reference: {parsed}, obligation: {obligation}⟩")
+        );
+    }
+    for (width, limit, code) in [
+        (-1, -1, "invalidCapacity"),
+        (-1, 0, "invalidBounds"),
+        (i64::MAX, i64::MAX, "capacityExceeded"),
+    ] {
+        let outcome = error(0, 0, code, "", true);
+        assert_eq!(
+            run(
+                "backends/parse-frame.tes",
+                json!([{"prefix": [60], "payloadWidth": width, "suffix": [62]}, limit, [], []]),
+            ),
+            format!(
+                "⟨wire: {outcome}, fused: {outcome}, reference: {outcome}, obligation: {outcome}⟩"
+            )
+        );
+    }
+    let parse_error = error(0, 0, "unexpectedEnd", r#""payload byte""#, false);
+    let print_error = error(0, 0, "invalidPayloadLength", "", true);
+    assert_eq!(
+        run(
+            "backends/parse-frame.tes",
+            json!([{"prefix": [], "payloadWidth": i64::MAX, "suffix": []}, i64::MAX, [], []]),
+        ),
+        format!(
+            "⟨wire: {print_error}, fused: {parse_error}, reference: {parse_error}, obligation: {print_error}⟩"
+        )
+    );
+}

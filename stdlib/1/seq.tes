@@ -1,4 +1,4 @@
-## Join strict sequences in outer then inner order.
+## Join strict sequences or byte chunks in outer then inner order.
 pub concat(parts) ← concatSeq(parts)
 
 ## Append the right sequence to the left.

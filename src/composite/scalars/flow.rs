@@ -153,6 +153,7 @@ impl Plan {
                     graph.inherit(arguments[0], [body.result]);
                 }
                 ScalarOp::Task(..)
+                | ScalarOp::TaskGroup(_)
                 | ScalarOp::Channel(..)
                 | ScalarOp::Stream(..)
                 | ScalarOp::WithFile { .. }

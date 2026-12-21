@@ -66,6 +66,29 @@ fixtures. With Lean 4.36.0, add `-- --include-ignored` to exercise fresh
 proofs and compatible, stale and selectively reused CI receipts. See
 [assurance manifests and assumptions](../../GUIDE.md#inspect-assurance-manifests-and-assumptions).
 
+## Optimization assurance
+
+| Transform | Default CPU scalar interpreter | Strict CPU scalar interpreter | Native CPU / CUDA |
+|---|---|---|---|
+| Speculative folding across control | Folds known checked scalar steps; selected region must be safe to elide | Retains source dispatch | Strict policy unsupported |
+| Buffer and ranked-call reuse | Can recycle unique map buffers and use optional ranked helper fast paths | No optional reuse or ranked-call fast paths | Strict policy unsupported |
+| Segmented arithmetic fusion, predicate pushdown and dense join indexes | Uses checked candidate guards, including ordered callbacks and single-use masks | Materializes the source stages; ordinary hash join index | Strict policy unsupported |
+| `parMap`, `parSum` | Pure workers with ordered outcomes or checked prefixes | Ordered serial evaluation; purity and affine checks still apply | These primitives do not lower natively |
+
+Use `--strict-opt` with scalar `run`, `inspect`, or `plan --explain`.
+Execution contracts and embedded information-flow policies also require
+source execution. This is a conservative fallback, with no transform
+certification, primitive internals audit, timing assurance, or change to
+backend support. See the [guide](../../GUIDE.md#refuse-unverified-scalar-optimizations).
+
+Run `cargo test --offline --locked -j2 --test optimization_policy --test execution_limits`
+for default, strict and source comparisons. The fixtures cover committed
+effects, grant-layer denial, untaken reads, repeated reads, protected
+outputs, untrusted control, first checked failures with declaration spans
+and exact work exhaustion. `cargo test --offline --locked -j2 --lib
+mapped_accumulators_reuse_only_unretained_states` checks buffer reuse and
+retained aliases directly. No CUDA dependency is required.
+
 ## Native dependency inventory
 
 | Build path | Tessera components | Deployment inventory |
@@ -74,7 +97,9 @@ proofs and compatible, stale and selectively reused CI receipts. See
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
 | CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
 | CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets and `std.json` primitives | Same Linux ELF inventory |
-| CPU provider-backed entry | Unsupported by standalone `build`; run with interpreter and explicit grants | No native artifact or inventory |
+| CPU streaming word count | File-backed byte stream, bounded Unicode word counter, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
+| CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
+| CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
 
@@ -90,6 +115,13 @@ declaration/call spans in an imported arithmetic helper. The ignored
 `clean_cpu_namespace` gate also isolates the numerical executable with
 bubblewrap on a host that enables unprivileged namespaces.
 This uses the test host's loader and libraries.
+`cargo test --locked --offline --test native_ordered` checks the executable
+streaming counter and store after removing their build source. It compares
+reference results and failure spans, checks exact-key and package grants,
+and tests short reads, failure priority, staging cleanup after a partial
+write, and release when stopping a pull early. The optional
+`ordered_apps_in_clean_cpu_namespace` gate mounts only the executables,
+declared loader/libraries, and their data directory.
 See the [command guide](../../GUIDE.md#inventory-a-standalone-cpu-binary)
 for inventory scope and deployment requirements.
 
@@ -304,6 +336,23 @@ sequential scans with competing overflows and division by zero.
 python3 tests/capability_matrix.py --fixture machine_batch --fixture machine_effectful_prefix
 ```
 
+### Execution contracts
+
+| Contract | CPU scalar interpreter | Native CPU / CUDA |
+|---|---|---|
+| `--max-work=N` | Source dispatch and ordered iteration meter, shared with child tasks | No contract support |
+| `--max-memory=N` | Cumulative logical payload with shared backing and reservations spanning queued and parked frames | No contract support |
+| `--require-termination` | Static explicit-loop admission; rejects unresolved progress and task scheduling | No contract support |
+
+`cargo test --offline --locked -j2 --test execution_limits` checks exact
+limits, aliasing, resumed callbacks, pending and cancelled children,
+unfused segmented dispatch, unsupported provider waits and parser primitives,
+and acceptance/rejection of static termination. The `execution_limits`
+and `execution_exhaustion` matrix rows apply their flags to the interpreter
+column only; a build of the underlying source carries no contract.
+See [Bound scalar interpreter execution](../../GUIDE.md#bound-scalar-interpreter-execution)
+for units, exclusions, and runnable commands.
+
 ## Bounded byte data probes
 
 These fixtures exercise [`std.bytes`](../../GUIDE.md#read-bounded-binary-data-with-stdbytes)
@@ -354,6 +403,8 @@ on the CPU interpreter and in standalone CPU builds.
 | `parse_stream` | A | A | A | A | A | U | A |
 | `parse_no_progress` | A | A | A | A | A | U | A |
 | `parse_type_error` | R | R | R | R | R | R | R |
+| `parse_frame` | A | A | A | A | A | U | A |
+| `parse_frame_invalid` | A | A | A | A | A | U | A |
 
 `parse_stream` composes typed alternatives, sequencing, bounded repetition,
 and absolute byte spans across chunks. `parse_no_progress` returns a
@@ -363,6 +414,15 @@ rejects alternatives with different result types before execution.
 and explicit EOF. [`json_conformance.rs`](../../tests/json_conformance.rs)
 compares one-shot and chunked JSON against the same corpus, including
 byte offsets and paths for malformed inputs.
+
+[`parse_frame`](../../tests/fixtures/backends/parse-frame.tes) exercises
+[fixed binary frames](../../GUIDE.md#print-and-round-trip-fixed-binary-frames-with-stdparse):
+one description feeds the printer, a fused literal scan, a reference
+grammar, and an executable round-trip obligation. `parse_frame_invalid`
+executes successfully and returns typed errors for a malformed wire and
+an unrepresentable payload. `std_parse.rs` compares complete errors from
+both readers across truncation, first mismatches, trailing bytes and
+budget boundaries, including widths near the integer limit.
 
 ## State machine coverage
 
@@ -485,11 +545,11 @@ scalar signatures.
 
 | Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Pure callbacks compile in input order | Effectful callbacks are unsupported |
-| `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | Higher-order provider-backed streams are unsupported | Higher-order provider-backed streams are unsupported |
-| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | Affine execution unsupported | Affine execution unsupported |
+| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Supported callbacks compile in input order, including supported host effects | Effectful callbacks are unsupported |
+| `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported | Higher-order provider-backed streams are unsupported |
+| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | File streams move once and release opened cursors after EOF, an early stop, or failure. General scoped loans and task-owned resources are unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
-| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Provider-backed entries unsupported | Provider-backed entries unsupported |
+| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact-key grants intersect linked package ceilings. Atomic replacement supports the store protocol; native replay and provider recovery are unsupported. | Provider-backed entries unsupported |
 | Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
@@ -503,9 +563,9 @@ representation restrictions.
 
 [`ErrorSet` and checked `?`](../../GUIDE.md#compose-and-handle-recoverable-errors)
 compose closed sets of inspectable nominal variants in the scalar CPU
-interpreter and standalone CPU builds for pure code. The
+interpreter and standalone CPU builds. The
 [streaming word-count CLI](../../examples/std-word-count-stream.tes) uses the
-same mechanism with providers bound explicitly in the interpreter. CUDA does
+same mechanism with explicitly bound providers in both CPU backends. CUDA does
 not lower these `Result` paths.
 
 ```sh
@@ -544,7 +604,9 @@ unsupported for parameterized variants.
 
 The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
 nonempty batch, an empty batch, and a mismatched mask that fails before the
-entry's stdout effect. `cargo test --test heterogeneous_products` also
+entry's stdout effect. On x86-64 GNU/Linux, `cargo test --test native_training
+ordered_batch` compares the ordered binary with the interpreter and checks
+that a rejected mask leaves stdout empty. `cargo test --test heterogeneous_products` also
 checks a precision error and an output mismatch hidden by an empty outer
 axis. This CPU path does not require CUDA.
 
@@ -585,10 +647,18 @@ provider-backed code.
 |---|---|---|---|
 | In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Simulated timers and yields resume after the operation; blocked channels retry at readiness. | Unsupported | Unsupported |
 | Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Unsupported | Unsupported |
+| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live provider calls remain synchronous. Scalar execution contracts reject task groups before launch. | Unsupported | Unsupported |
 | Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported | Unsupported |
 
 See [resumable task calls](../../GUIDE.md#inspect-resumable-task-calls) for
 examples and limits. Pure direct execution does not allocate task frames.
+Run `cargo test --locked --offline --test tasks --test resumable_frames`
+for [structured task groups](../../GUIDE.md#run-a-task-pair-or-bounded-concurrent-map).
+
+| Task group probe | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `structured_task_groups` | A | A | A | A | U | U | A |
+| `structured_task_capture` | R | R | R | R | R | R | R |
 
 ## Checked refinements
 

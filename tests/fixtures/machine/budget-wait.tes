@@ -1,0 +1,5 @@
+use std.time as time
+
+pub main() : () → Unit ←
+  _ ← time.sleep(time.seconds(1))
+  ()

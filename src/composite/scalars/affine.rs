@@ -222,6 +222,11 @@ impl Check<'_> {
                     }
                     self.block(i, body, floor, true, moves)?;
                 }
+                ScalarOp::TaskGroup(group) => {
+                    for body in &group.bodies {
+                        self.block(i, body, floor.max(body.steps.start), true, moves)?;
+                    }
+                }
                 ScalarOp::Contract { predicate, .. } => {
                     self.block(i, predicate, floor.max(predicate.steps.start), false, moves)?;
                 }

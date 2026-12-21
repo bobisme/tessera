@@ -1,0 +1,4 @@
+keep(state, item) : Seq Int × Int → Seq Int ← state
+
+pub main(xs) : Seq Int → Seq (Seq Int) ←
+  scan(keep, xs, xs)

@@ -1,6 +1,5 @@
-use super::{DirectoryProvider, ReplaceError, ReplaceStage, linux};
+use super::directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage, linux};
 use crate::modules::write_all;
-use rustix::fs::{AtFlags, fstatfs, renameat, unlinkat};
 use std::{
     ffi::{CStr, CString, OsStr},
     fs::File,
@@ -13,10 +12,23 @@ use std::{
 pub(super) const TEMP_PREFIX: &str = ".7317-";
 const FS_CASEFOLD_FL: libc::c_int = 0x4000_0000;
 
-pub(super) fn enable(mut provider: DirectoryProvider) -> io::Result<DirectoryProvider> {
+pub(super) fn reserved(name: &[u8]) -> bool {
+    name.split(|byte| *byte == b'/')
+        .any(|part| part.starts_with(TEMP_PREFIX.as_bytes()))
+}
+
+pub(super) fn enable(provider: &mut DirectoryProvider) -> io::Result<()> {
     // Linux local ext-family filesystems (including ext4), XFS and Btrfs.
     // Remote, stacked, in-memory and unknown filesystems are not supported.
-    let filesystem = fstatfs(&provider.root)?.f_type as u32;
+    let fd = provider.root.as_raw_fd();
+    // SAFETY: statfs is a C record of numeric fields. Zeroing also initializes
+    // any bytes outside the fields returned by fstatfs in the standalone ABI.
+    let mut stat = unsafe { std::mem::zeroed::<libc::statfs>() };
+    // SAFETY: the writable statfs record and borrowed fd live across the call.
+    if unsafe { libc::fstatfs(fd, &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let filesystem = stat.f_type as u32;
     if !matches!(filesystem, 0xef53 | 0x58465342 | 0x9123683e) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -38,7 +50,7 @@ pub(super) fn enable(mut provider: DirectoryProvider) -> io::Result<DirectoryPro
     }
     provider.root.sync_all()?;
     provider.atomic_enabled = true;
-    Ok(provider)
+    Ok(())
 }
 
 pub(super) fn replace(
@@ -56,7 +68,20 @@ pub(super) fn replace(
         .filter(|_| !name.as_bytes().contains(&b'/'))
         .ok_or_else(|| before(Prepare, io::ErrorKind::PermissionDenied.into()))?;
     let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|error| before(Prepare, io::Error::other(error)))?;
+    // SAFETY: getrandom receives the writable nonce buffer. An interruption
+    // or a short result fails before a staging entry can be created.
+    let length =
+        unsafe { libc::syscall(libc::SYS_getrandom, nonce.as_mut_ptr(), nonce.len(), 0u32) };
+    if length != nonce.len() as libc::c_long {
+        return Err(before(
+            Prepare,
+            if length < 0 {
+                io::Error::last_os_error()
+            } else {
+                io::ErrorKind::UnexpectedEof.into()
+            },
+        ));
+    }
     let nonce = u128::from_ne_bytes(nonce);
     let temp = CString::new(format!("{TEMP_PREFIX}{nonce:032x}")).expect("hex temp name");
     replace_entry(&provider.root, &path, &temp, bytes, |_| Ok(()))
@@ -110,12 +135,19 @@ fn replace_entry(
         (Err((stage, error)), closed) => Err((stage, error, closed.err())),
         (Ok(()), Err(error)) => Err((Close, error, None)),
         (Ok(()), Ok(())) => check(Step::BeforeRename(Rename))
-            .and_then(|()| renameat(root, temporary, root, destination).map_err(io::Error::from))
+            .and_then(|()| linux::rename(root, temporary, destination))
             .map_err(|error| (Rename, error, None)),
     };
     if let Err((stage, source, close_error)) = installed {
         let cleanup_error = check(Step::Cleanup)
-            .and_then(|()| unlinkat(root, temporary, AtFlags::empty()).map_err(io::Error::from))
+            .and_then(|()| {
+                // SAFETY: the descriptor is borrowed and the name is NUL-terminated.
+                if unsafe { libc::unlinkat(root.as_raw_fd(), temporary.as_ptr(), 0) } == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            })
             .err();
         // POSIX excludes EIO from the guarantee that a failed rename leaves
         // the destination alone. The staging name can still be cleaned up.
@@ -240,7 +272,7 @@ mod tests {
         assert_eq!(close.to_string(), "close");
         assert_eq!(cleanup.to_string(), "cleanup");
         assert!(matches!(
-            super::super::linux::modeled_replace(error),
+            linux::modeled_replace(error),
             ProviderError::Modeled(IoError::DiskFull)
         ));
         assert_eq!(restarted_read(directory.path()), b"old");

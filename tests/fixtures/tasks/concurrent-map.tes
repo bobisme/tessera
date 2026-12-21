@@ -1,0 +1,14 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+work(delay) ←
+  _ ← print(f"start {delay}")
+  _ ← clock.sleep(clock.nanoseconds(delay))
+  _ ← print(f"done {delay}")
+  delay * 10
+
+mapped(items) ← task.mapConcurrent(2, work, items, ["io.stdout","time.timer"])
+
+main(items) : Seq Int → (Seq Int, String) ←
+  task.both(unit ↦ mapped(items), unit ↦ "right", ["io.stdout","time.timer"])

@@ -2,7 +2,7 @@
 use std::{ffi::OsStr, fs::File, io};
 
 #[cfg(target_os = "linux")]
-mod atomic;
+use super::directory_atomic as atomic;
 
 /// Stage at which a replacement failed before installing the new file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +86,9 @@ impl std::error::Error for ReplaceError {
 /// opens. A failed support check cannot produce a provider.
 pub struct DirectoryProvider {
     #[cfg(target_os = "linux")]
-    root: File,
+    pub(super) root: File,
     #[cfg(target_os = "linux")]
-    atomic_enabled: bool,
+    pub(super) atomic_enabled: bool,
     #[cfg(not(target_os = "linux"))]
     never: std::convert::Infallible,
 }
@@ -98,13 +98,12 @@ impl DirectoryProvider {
     /// special files at the root path.
     #[cfg(target_os = "linux")]
     pub fn open_root(path: &std::path::Path) -> io::Result<Self> {
-        use rustix::fs::{Mode, OFlags, open};
-        let root = open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        Self::new(root.into())
+        use std::os::unix::fs::OpenOptionsExt;
+        let root = File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(path)?;
+        Self::new(root)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -138,13 +137,22 @@ impl DirectoryProvider {
     /// The caller must trust the directory's other writers to leave reserved
     /// temporary entries alone and trust the filesystem and storage to honor
     /// sync. An unsupported filesystem or unsyncable handle fails setup.
-    pub fn with_atomic_replacement(self) -> io::Result<Self> {
+    pub fn with_atomic_replacement(mut self) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         {
-            atomic::enable(self)
+            self.enable_atomic_replacement()?;
+            Ok(self)
         }
         #[cfg(not(target_os = "linux"))]
         match self.never {}
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn enable_atomic_replacement(&mut self) -> io::Result<()> {
+        if !self.atomic_enabled {
+            atomic::enable(self)?;
+        }
+        Ok(())
     }
 
     /// Replace a direct child of the root, with detailed phase diagnostics.
@@ -170,19 +178,18 @@ impl super::EffectProvider for DirectoryProvider {
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
-    use super::{DirectoryProvider, ReplaceError, ReplaceStage, atomic::TEMP_PREFIX};
+pub(super) mod linux {
+    use super::{DirectoryProvider, ReplaceError, ReplaceStage, atomic};
     use crate::modules::{
         Capability, DEFAULT_READ_LIMIT, EffectProvider, IoError, ProviderError, ReadOutput,
         ReadRequest, ScopedFile, bounded_read, write_all,
     };
-    use rustix::fs::{ResolveFlags, fstat, renameat};
     use std::{
         ffi::{CStr, CString, OsStr},
         fs::File,
         io::{self, Read},
         os::fd::{AsRawFd, FromRawFd, IntoRawFd},
-        os::unix::ffi::OsStrExt,
+        os::unix::{ffi::OsStrExt, fs::MetadataExt},
     };
 
     // Linux UAPI values not yet exposed by rustix/libc. `openat2` rejects
@@ -206,14 +213,17 @@ mod linux {
         }
     }
 
-    pub(super) fn open_regular(root: &File, name: &CStr, flags: i32) -> io::Result<File> {
+    pub(in crate::modules) fn open_regular(
+        root: &File,
+        name: &CStr,
+        flags: i32,
+    ) -> io::Result<File> {
         // SAFETY: open_how is an all-integer Linux UAPI struct; zero initializes
         // all fields, including any fields beyond those used here.
         let mut how: libc::open_how = unsafe { std::mem::zeroed() };
         how.flags = OPENAT2_REGULAR | (flags | libc::O_CLOEXEC) as u64;
         how.mode = if flags & libc::O_CREAT != 0 { 0o600 } else { 0 };
-        how.resolve =
-            (ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV).bits();
+        how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_XDEV;
         // SAFETY: the handle is borrowed throughout the call, the C string is
         // NUL-terminated, and the open_how pointer is valid for the given size.
         let fd = unsafe {
@@ -257,7 +267,7 @@ mod linux {
         }
     }
 
-    pub(super) fn modeled_replace(error: ReplaceError) -> ProviderError {
+    pub(in crate::modules) fn modeled_replace(error: ReplaceError) -> ProviderError {
         match error {
             ReplaceError::BeforeRename { stage, source, .. } => {
                 if stage == ReplaceStage::Prepare
@@ -274,13 +284,14 @@ mod linux {
     }
 
     impl DirectoryProvider {
-        pub(super) fn path(&self, name: &OsStr) -> Result<CString, IoError> {
+        pub(in crate::modules) fn path(&self, name: &OsStr) -> Result<CString, IoError> {
             let name = name.as_bytes();
             // Reject alternate spellings so exact grants name exact paths.
-            if name.split(|byte| *byte == b'/').any(|part| {
-                matches!(part, b"" | b"." | b"..")
-                    || (self.atomic_enabled && part.starts_with(TEMP_PREFIX.as_bytes()))
-            }) {
+            if name
+                .split(|byte| *byte == b'/')
+                .any(|part| matches!(part, b"" | b"." | b".."))
+                || (self.atomic_enabled && atomic::reserved(name))
+            {
                 return Err(IoError::Denied);
             }
             CString::new(name).map_err(|_| IoError::Denied)
@@ -291,11 +302,7 @@ mod linux {
             let file = open_regular(&self.root, &name, flags).map_err(modeled)?;
             // Do not read or truncate named hard-link aliases. The operator
             // controls who may create aliases to files while they are in use.
-            if fstat(&file)
-                .map_err(|error| modeled(error.into()))?
-                .st_nlink
-                != 1
-            {
+            if file.metadata().map_err(modeled)?.nlink() != 1 {
                 return Err(IoError::Denied);
             }
             Ok(file)
@@ -370,13 +377,7 @@ mod linux {
                 // directory to still be beneath the authorized root.
                 return Err(IoError::Denied.into());
             }
-            renameat(
-                &self.root,
-                self.path(source)?,
-                &self.root,
-                self.path(destination)?,
-            )
-            .map_err(|error| modeled(error.into()))?;
+            rename(&self.root, &self.path(source)?, &self.path(destination)?).map_err(modeled)?;
             Ok(())
         }
 
@@ -405,7 +406,17 @@ mod linux {
         }
     }
 
-    pub(super) fn close(file: File) -> io::Result<()> {
+    pub(in crate::modules) fn rename(root: &File, from: &CStr, to: &CStr) -> io::Result<()> {
+        let fd = root.as_raw_fd();
+        // SAFETY: the descriptor is borrowed and both names are NUL-terminated.
+        if unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    pub(in crate::modules) fn close(file: File) -> io::Result<()> {
         let fd = file.into_raw_fd();
         // SAFETY: ownership was transferred from File. On Linux close consumes
         // the descriptor even when it reports an error; never retry it.

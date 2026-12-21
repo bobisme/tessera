@@ -29,20 +29,45 @@ impl Site {
             message: message.into(),
             display_line: None,
             counts: None,
+            cleanup: Vec::new(),
+            related: Vec::new(),
+            target: None,
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct NativeFailure {
     site: Site,
     class: FailureClass,
     message: String,
     display_line: Option<usize>,
     counts: Option<(&'static str, usize, usize)>,
+    cleanup: Vec<NativeFailure>,
+    related: Vec<&'static str>,
+    target: Option<&'static str>,
 }
 
 impl NativeFailure {
+    fn with_target(mut self, target: &'static str) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    fn with_related_io(mut self, origin: &Self) -> Self {
+        self.related.extend(
+            [origin.site.declaration, origin.site.call]
+                .into_iter()
+                .filter(|span| !span.is_empty()),
+        );
+        self.cleanup.clone_from(&origin.cleanup);
+        self
+    }
+
+    fn push_cleanup(&mut self, failure: Self) {
+        self.cleanup.push(failure);
+    }
+
     pub fn class(&self) -> FailureClass {
         self.class
     }
@@ -94,6 +119,22 @@ impl NativeFailure {
             )
             .unwrap();
         }
+        if !self.related.is_empty() {
+            write!(out, ",\"related\":[{}]", self.related.join(",")).unwrap();
+        }
+        if let Some(target) = self.target {
+            write!(out, ",\"target\":{}", json_string(target)).unwrap();
+        }
+        if !self.cleanup.is_empty() {
+            out.push_str(",\"cleanup\":[");
+            for (index, failure) in self.cleanup.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                out.push_str(&failure.json());
+            }
+            out.push(']');
+        }
         out.push('}');
         out
     }
@@ -104,7 +145,11 @@ impl std::fmt::Display for NativeFailure {
         if let Some(line) = self.display_line {
             write!(f, "line {line}: ")?;
         }
-        f.write_str(&self.message)
+        f.write_str(&self.message)?;
+        for failure in &self.cleanup {
+            write!(f, "\n  cleanup ({}): {failure}", failure.site.operation)?;
+        }
+        Ok(())
     }
 }
 

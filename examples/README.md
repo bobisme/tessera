@@ -121,6 +121,7 @@ See [Run native tests](../GUIDE.md#run-native-tests).
 |---|---|---|
 | [order-machine.tes](order-machine.tes) | An order state machine with `std.machine`. See [Model state machines](../GUIDE.md#model-state-machines-with-stdmachine). | `tessera run examples/order-machine.tes` |
 | [loop-progress.tes](loop-progress.tes) | Prove a retry countdown and distinguish parser completion, an input handoff and fuel exhaustion. See [Check loop progress and termination](../GUIDE.md#check-loop-progress-and-termination). | `echo '2 3 0' \| tessera run examples/loop-progress.tes` |
+| [execution-limits.tes](execution-limits.tes) | Run a scan whose prefixes alias the input under exact interpreter work and memory limits. | `echo '[[7,8,9]]' \| tessera run examples/execution-limits.tes --max-work=19 --max-memory=18` |
 | [parcel-history.tes](parcel-history.tes) | Reduce a duplicate dispatch to two events. | `tessera run examples/parcel-history.tes --only counterexample` |
 | [machine-batch.tes](machine-batch.tes) | Compare independent histories and edited suffixes with sequential scans. | `tessera run examples/machine-batch.tes` |
 | [persistent-store.tes](persistent-store.tes) with [persistent_store.rs](persistent_store.rs) | A single-writer JSON store with crash-safe replacement, simulated and run against a real directory. See [Run the single-writer store](../GUIDE.md#run-the-single-writer-store). | `tessera sim examples/persistent-store.tes --json` |

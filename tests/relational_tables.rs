@@ -133,14 +133,22 @@ fn predicate_pushdown_preserves_first_failure_and_leaves_shared_or_aligned_masks
         let plan = linked.ordered_plan().unwrap().unwrap();
         let mut disabled = linked.ordered_plan().unwrap().unwrap();
         disabled.disable_data_optimizations();
+        let mut strict = linked.ordered_plan().unwrap().unwrap();
+        strict.require_verified_optimizations();
+        assert!(!strict.explain().contains("selection pushed"));
         assert_eq!(
             plan.explain().contains("selection pushed"),
             optimized,
             "{name}"
         );
+        let output = plan.run("[[-1,2,4]]", false, &mut bindings).unwrap();
         assert_eq!(
-            plan.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
             disabled.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
+            output
+        );
+        assert_eq!(
+            strict.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
+            output
         );
         if name == "shared" {
             continue;
@@ -157,6 +165,10 @@ fn predicate_pushdown_preserves_first_failure_and_leaves_shared_or_aligned_masks
             assert_eq!(
                 failure,
                 disabled.run(input, false, &mut bindings).unwrap_err()
+            );
+            assert_eq!(
+                failure,
+                strict.run(input, false, &mut bindings).unwrap_err()
             );
         }
     }

@@ -30,6 +30,153 @@ fn execute(source: &str, grants: &EffectGrants) -> (Result<String, ExecutionFail
 }
 
 #[test]
+fn group_callbacks_are_deferred_and_rights_are_intersected_at_each_level() {
+    let (result, stdout) = execute(
+        r#"use std.task as task
+use std.io (tryPrint, printOrFail)
+inner(unit) ← task.both(unit ↦ tryPrint("denied"), unit ↦ 7, ["io.stdout"])
+main() : () → ((Result Unit IOError, Int), String) ←
+  value ← task.both(inner, unit ↦ "right", [])
+  _ ← printOrFail("owner")
+  value
+"#,
+        &EffectGrants::default().stdout(),
+    );
+    assert_eq!(result.unwrap(), r#"⟨result: ((Err(Denied), 7), "right")⟩"#);
+    assert_eq!(stdout, "owner\n");
+}
+
+#[test]
+fn task_group_result_types_reach_deferred_lambda_bodies() {
+    let (result, _) = execute(
+        r#"use std.task as task
+step(x) : Int → Int ← x + 1
+main() : () → (Seq Int, Seq Bool) ←
+  task.both(unit ↦ task.mapConcurrent(1, step, [1], []), unit ↦ [], [])
+"#,
+        &EffectGrants::default(),
+    );
+    assert_eq!(result.unwrap(), "⟨result: ([2], [])⟩");
+}
+
+#[test]
+fn concurrent_map_reuses_finished_slots_and_handles_empty_input() {
+    let source = r#"use std.task as task
+main(items) : Seq Int → Seq Int ← task.mapConcurrent(2, x ↦ x + 1, items, [])
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    fs::write(&file, source).unwrap();
+    let linked = Project::load(file).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    for count in [0, 300] {
+        let data = |first: usize| {
+            (first..first + count)
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+        };
+        let input = format!("[[{}]]", data(0).join(","));
+        let expected = format!("⟨result: [{}]⟩", data(1).join(", "));
+        assert_eq!(
+            plan.run_entry(&input, false, &mut bindings).unwrap().0,
+            expected
+        );
+    }
+}
+
+#[test]
+fn concurrent_map_rejects_invalid_limits_before_starting_callbacks() {
+    let linked = Project::load("tests/fixtures/tasks/concurrent-invalid-limit.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    let mut provider = VirtualProvider::default();
+    for input in ["[0,[1]]", "[-1,[1]]", "[257,[1]]"] {
+        let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+        let failure = plan.run_entry(input, false, &mut bindings).unwrap_err();
+        assert_eq!(failure.class, FailureClass::Precondition, "{failure}");
+        assert!(failure.message.contains("between 1 and 256"), "{failure}");
+    }
+    assert!(provider.stdout().is_empty());
+}
+
+#[test]
+fn task_group_rejects_foreign_scope_capture() {
+    let linked = Project::load("tests/fixtures/tasks/concurrent-invalid-capture.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let error = linked
+        .ordered_plan()
+        .err()
+        .expect("accepted capture across scopes");
+    assert!(error.contains("cannot capture task resources"), "{error}");
+}
+
+#[test]
+fn timed_map_joins_before_deadline_and_does_not_admit_more_items_after_expiry() {
+    let (result, stdout) = execute(
+        r#"use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+pause(x) ←
+  _ ← print(f"start {x}")
+  _ ← clock.sleep(clock.nanoseconds(x))
+  x
+main() : () → (Option (Seq Int), Option (Seq Int)) ←
+  first ← clock.after(clock.monotonicNow(), clock.nanoseconds(4))
+  done ← task.mapConcurrentUntil(1, pause, [1, 2], ["io.stdout", "time.timer"], first)
+  second ← clock.after(clock.monotonicNow(), clock.nanoseconds(4))
+  expired ← task.mapConcurrentUntil(1, pause, [5, 3], ["io.stdout", "time.timer"], second)
+  (done, expired)
+"#,
+        &EffectGrants::default().stdout().timer().monotonic_clock(),
+    );
+    assert_eq!(result.unwrap(), "⟨result: (Some([1, 2]), None)⟩");
+    assert_eq!(stdout, "start 1\nstart 2\nstart 5\n");
+}
+
+#[test]
+fn group_effect_summary_includes_every_deferred_callback_and_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(
+        &path,
+        r#"use std.task as task
+use std.io (readText, printOrFail)
+entry(deadline) ← task.bothUntil(unit ↦ readText(1), unit ↦ printOrFail("done"), ["io.stdin", "io.stdout"], deadline)
+main() : () → Unit ← ()
+"#,
+    )
+    .unwrap();
+    let project = Project::load(&path).unwrap();
+    let summary = project
+        .effects(&Target {
+            module: path,
+            definition: Some("entry".into()),
+        })
+        .unwrap();
+    for effect in [
+        "task.schedule",
+        "time.timer",
+        "time.monotonic",
+        "io.stdin",
+        "io.stdout",
+    ] {
+        assert!(
+            summary.inferred.contains(effect),
+            "missing {effect}: {:?}",
+            summary.inferred
+        );
+    }
+}
+
+#[test]
 fn task_schedule_does_not_hide_channel_io_or_timer_effects() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");

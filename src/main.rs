@@ -1067,24 +1067,41 @@ fn build_native(
         )));
     }
     let linked = program_source(source, only, requested, json_failure)?;
-    if let Some(plan) = linked.ordered_plan()? {
-        let operation = plan.first_intrinsic();
-        return Err(ExecutionFailure::unsupported_target(
-            operation,
-            &target,
-            format!("{operation} requires the ordered interpreter"),
-        ));
-    }
-    let graph = linked
-        .composite_program_with_failure()
-        .map_err(|e| linked.execution_failure(e))?;
-    let (code, components) = if let Some(config) = grouped_training {
+    let ordered = linked.ordered_plan()?;
+    let graph = if ordered.is_none() {
+        Some(
+            linked
+                .composite_program_with_failure()
+                .map_err(|e| linked.execution_failure(e))?,
+        )
+    } else {
+        None
+    };
+    let (code, components) = if let Some(plan) = ordered {
+        if target != "cpu" {
+            let operation = plan.first_intrinsic();
+            return Err(ExecutionFailure::unsupported_target(
+                operation,
+                &target,
+                format!("{operation} requires a CPU target"),
+            ));
+        }
+        if profile.is_some() || grouped_training.is_some() {
+            return Err(unsupported(
+                "training does not support ordered CPU builds".into(),
+            ));
+        }
+        let artifact = plan.cpu_artifact()?;
+        (artifact.rust, artifact.runtime_components)
+    } else if let Some(config) = grouped_training {
         let config = fs::read_to_string(&config).map_err(|e| format!("{config}: {e}"))?;
         let artifact = graph
+            .expect("pure graph")
             .linked_cpu_training_artifact(&config, &linked)
             .map_err(|e| linked.execution_failure(e))?;
         (artifact.rust, artifact.runtime_components)
     } else if target != "cpu" {
+        let graph = graph.expect("pure graph");
         if profile.is_some() {
             return Err(unsupported("--train supports only CPU builds".into()));
         }
@@ -1096,6 +1113,7 @@ fn build_native(
         )
     } else {
         use tessera::composite::{NativePlan, Program};
+        let graph = graph.expect("pure graph");
         let plan = if let Some(file) = profile {
             if graph.scalar_inputs() {
                 return Err("training does not support scalar signatures".into());
@@ -1564,7 +1582,24 @@ fn execute(
             return Err("--no-data-opt requires plan --explain".into());
         }
     }
-    let grants = LaunchGrants::take(&mut args, native_args, read_flags)?;
+    let mut grants = LaunchGrants::take(&mut args, native_args, read_flags)?;
+    let strict_opt = args.extract_if(.., |arg| arg == "--strict-opt").count();
+    if strict_opt != 0 {
+        if strict_opt != 1
+            || trace_out.is_some()
+            || args.iter().any(|arg| arg == "--dims")
+            || !matches!(
+                (
+                    args.first().map(String::as_str),
+                    args.get(2).map(String::as_str)
+                ),
+                (Some("run" | "inspect"), _) | (Some("plan"), None | Some("--explain"))
+            )
+        {
+            return Err("--strict-opt is accepted once on scalar run, inspect, or plan --explain, without trace capture or --dims".into());
+        }
+        grants.strict_opt = true;
+    }
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
     }
@@ -1573,6 +1608,13 @@ fn execute(
         && flag == "--dims"
         && rest.len() <= 1
     {
+        if grants.limits.enabled() {
+            return Err(tessera::ExecutionFailure::unsupported_target(
+                "run",
+                "array",
+                "execution contracts require a scalar entry without --dims",
+            ));
+        }
         grants.require_ordered_entry()?;
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         if linked.ordered_plan()?.is_some() {
@@ -1653,6 +1695,8 @@ fn execute(
     );
     let help = [
         help.as_str(),
+        "tessera (run|inspect) SCALAR.tes [INPUT|-] [--max-work=N] [--max-memory=N] [--require-termination] [--json]",
+        "tessera (run|inspect) SCALAR.tes [INPUT|-] --strict-opt\n       tessera plan SCALAR.tes --explain --strict-opt",
         trace_cli::RUN_USAGE,
         trace_cli::CHECK_USAGE,
         trace_cli::QUERY_USAGE,
@@ -1776,6 +1820,8 @@ struct LaunchGrants {
     monotonic: bool,
     wall: bool,
     timer: bool,
+    limits: tessera::ExecutionLimits,
+    strict_opt: bool,
 }
 
 fn native_flag_value<'a>(
@@ -1798,6 +1844,35 @@ impl LaunchGrants {
     ) -> Result<Self, String> {
         let mut grants = Self::default();
         if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
+            for flag in args.extract_if(1.., |arg| {
+                arg.starts_with("--max-work=")
+                    || arg.starts_with("--max-memory=")
+                    || matches!(
+                        arg.as_str(),
+                        "--max-work" | "--max-memory" | "--require-termination"
+                    )
+            }) {
+                if flag == "--require-termination" {
+                    if std::mem::replace(&mut grants.limits.require_termination, true) {
+                        return Err(format!("duplicate flag {flag}"));
+                    }
+                    continue;
+                }
+                let (key, value) = flag
+                    .split_once('=')
+                    .ok_or_else(|| format!("use {flag}=N (a nonnegative integer)"))?;
+                let value = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("{key} requires a nonnegative integer"))?;
+                let limit = if key == "--max-work" {
+                    &mut grants.limits.work
+                } else {
+                    &mut grants.limits.memory
+                };
+                if limit.replace(value).is_some() {
+                    return Err(format!("duplicate flag {key}"));
+                }
+            }
             for flag in read_flags {
                 if let Some(root) = native_flag_value(&flag, "--fs-root=") {
                     if root.is_empty() {
@@ -1891,6 +1966,9 @@ fn launch_ordered(
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::modules::{DirectoryProvider, EffectBindings, EffectGrants, StreamProvider};
 
+    if requested.limits.enabled() {
+        plan.check_execution_limits(requested.limits)?;
+    }
     let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
     if requested.stdin {
@@ -1956,7 +2034,11 @@ fn launch_ordered(
         fs::read_to_string(input)
     }
     .map_err(|e| format!("input {input}: {e}"))?;
-    let (result, warnings) = plan.run_entry(&raw, inspect, &mut bindings)?;
+    let (result, warnings) = if requested.limits.enabled() || requested.strict_opt {
+        plan.run_entry_limited(&raw, inspect, &mut bindings, requested.limits)?
+    } else {
+        plan.run_entry(&raw, inspect, &mut bindings)?
+    };
     for warning in warnings {
         use io::Write;
         let _ = writeln!(io::stderr().lock(), "{warning}");
@@ -1976,6 +2058,37 @@ fn execute_source(
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
+    if grants.limits.enabled() || grants.strict_opt {
+        if trace_out.is_some() {
+            return Err("execution contracts are unavailable with trace capture".into());
+        }
+        let mut plan = match linked.ordered_plan()? {
+            Some(plan) => plan,
+            None => {
+                grants.require_ordered_entry()?;
+                linked.scalar_plan().map_err(|error| {
+                    let target = if grants.strict_opt {
+                        "strict scalar optimization policy"
+                    } else {
+                        "scalar execution contracts"
+                    };
+                    tessera::ExecutionFailure::unsupported_target(&args[0], target, error)
+                })?
+            }
+        };
+        if grants.strict_opt {
+            plan.require_verified_optimizations();
+            if args[0] == "plan" {
+                return Ok(plan.explain());
+            }
+        }
+        return launch_ordered(
+            &plan,
+            args.get(2).map_or("-", String::as_str),
+            args[0] == "inspect",
+            grants,
+        );
+    }
     if let Some(mut plan) = linked.ordered_plan()? {
         if no_data_opt {
             plan.disable_data_optimizations();

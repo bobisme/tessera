@@ -1,0 +1,17 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+slow(unit) ←
+  _ ← task.openFile("input")?
+  _ ← clock.sleep(clock.nanoseconds(12))
+  _ ← print("slow survived")
+  Ok(12)
+
+nested(unit) ←
+  _ ← task.both(slow, unit ↦ 42, ["fs.readFile","io.stdout","time.timer"])
+  print("nested survived")
+
+main() : () → Option (Unit, Unit) ←
+  deadline ← clock.after(clock.monotonicNow(), clock.nanoseconds(5))
+  task.bothUntil(nested, unit ↦ clock.sleep(clock.nanoseconds(5)), ["fs.readFile","io.stdout","time.timer"], deadline)

@@ -1,6 +1,8 @@
 //! Emit lexical Rust blocks for ordered callbacks and Result propagation.
 use super::super::native::Sites;
-use super::{Block, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum, streams};
+use super::{
+    Block, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum, native_effects, streams,
+};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -196,6 +198,13 @@ impl Plan {
                 "#[inline(never)]\nfn match_{i}(mut warnings: &mut Vec<String>"
             )
             .unwrap();
+            if self.steps[start..i]
+                .iter()
+                .any(|step| native_effects::supports(&step.op))
+            {
+                code.push_str(", host");
+                function.push_str(", mut host: &mut crate::modules::Bindings<'_>");
+            }
             for id in captures {
                 write!(code, ", v{id}.clone()").unwrap();
                 write!(function, ", v{id}: Scalar").unwrap();
