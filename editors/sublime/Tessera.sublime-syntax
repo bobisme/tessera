@@ -18,6 +18,7 @@ contexts:
     - include: comments
     - include: literals
     - include: declarations
+    - include: scenarios
     - include: contracts
     - include: fields
     - include: keywords
@@ -111,6 +112,41 @@ contexts:
     - match: '(?<=←)\s*(\?)(?=\s*(?:#.*)?$)'
       captures:
         1: keyword.control.hole.tessera
+
+  scenarios:
+    # `sim "title"` with `setup`, `fault`, `run` and `expect` sections.
+    # `next`, `seed` and the rest are keywords only in these positions;
+    # elsewhere they are ordinary names (`next ← …`).
+    - match: '^sim(?=\s+")'
+      scope: keyword.other.tessera
+    - match: '\bsim(?=\.)'
+      scope: variable.namespace.tessera
+    - match: '^\s+(setup|fault|run|expect)(?=(?:\s+"[^"]*")?\s*(?:#.*)?$)'
+      captures:
+        1: keyword.other.scenario.tessera
+    - match: '^\s+(seed)(?=\s+\d)'
+      captures:
+        1: keyword.other.scenario.tessera
+    - match: '^\s+((?:optional\s+)?(?:task\s+\d+\s+)?(?:next|at\s+\d+))(?=\s+{{ident}}\()'
+      captures:
+        1: keyword.other.scenario.tessera
+    - match: '^\s+(always|after)(?=\s+{{ident}}[.(])'
+      captures:
+        1: keyword.other.scenario.tessera
+    - match: '(?<=\))\s*(fails|with)\b'
+      captures:
+        1: keyword.other.scenario.tessera
+    - match: '(?<=\s)is(?=\s+\p{Lu})'
+      scope: keyword.other.scenario.tessera
+    # `opaque type`, `codec N` under a type, `noSuspend` under `effects`.
+    - match: '\bopaque(?=\s+type\b)'
+      scope: storage.modifier.tessera
+    - match: '^\s+(codec)(?=\s+\d)'
+      captures:
+        1: keyword.other.tessera
+    - match: '^\s+(noSuspend)(?=\s*(?:#.*)?$)'
+      captures:
+        1: keyword.other.tessera
 
   contracts:
     - match: '^\s*(requires|ensures)\b'

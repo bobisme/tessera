@@ -107,6 +107,8 @@ tessera build examples/energy.tes --target cuda-tree -o target/energy
 | [std-word-count-cli.tes](std-word-count-cli.tes), [std-word-count-stream.tes](std-word-count-stream.tes), [std-file-to-text.tes](std-file-to-text.tes) | Command-line programs that read granted files. See [Bind read access on the CLI](../GUIDE.md#bind-read-access-on-the-cli). | see the guide |
 | [std-json.tes](std-json.tes) | Bounded JSON decoding and encoding. See [Bounded JSON](../GUIDE.md#bounded-json). | `echo '["{\"a\":true}"]' \| tessera run examples/std-json.tes` |
 | [textFormats.tes](textFormats.tes), [text-format-roundtrips.tes](text-format-roundtrips.tes) | Parse and print text formats with ordinary functions. See [Round-trip text](../GUIDE.md#round-trip-text-with-ordinary-tessera-functions). | see the guide |
+| [field-count.tes](field-count.tes), [rune-gather.tes](rune-gather.tes) | Count nonempty fields in a record, and gather characters by position from UTF-8 text. | `echo '["a, ,b", ","]' \| tessera run examples/field-count.tes` |
+| [log-markers.tes](log-markers.tes), [log-filter.tes](log-filter.tes), [log-records.tes](log-records.tes), [log-matches.tes](log-matches.tes), [log-selection.tes](log-selection.tes) | Find log lines containing `ERROR`, `WARN` or `FATAL`: flag them, keep them, count matching records in one string, return the matching lines, or count nonempty selected lines. | `echo '[["x ERROR", "ok"]]' \| tessera run examples/log-filter.tes` |
 | [std-attention.tes](std-attention.tes) | Attention from `std.linalg` and `std.nn`, with gradients. | `seq 1 12 \| tessera run examples/std-attention.tes` |
 
 ## Tests
@@ -130,6 +132,7 @@ See [Run native tests](../GUIDE.md#run-native-tests).
 | [machine-batch.tes](machine-batch.tes) | Compare independent histories and edited suffixes with sequential scans. | `tessera run examples/machine-batch.tes` |
 | [persistent-store.tes](persistent-store.tes) with [persistent_store.rs](persistent_store.rs) | A single-writer JSON store with crash-safe replacement, simulated and run against a real directory. See [Run the single-writer store](../GUIDE.md#run-the-single-writer-store). | `tessera sim examples/persistent-store.tes --json` |
 | [replicated-register.tes](replicated-register.tes) | A three-replica register whose merges must keep versions monotone; a Rust driver adds partitions, retries and faults. See [notes/language/programs.md](../notes/language/programs.md). | `cargo test --offline --test replicated_register` |
+| [order_service.tes](order_service.tes), [order_service_duplicate.tes](order_service_duplicate.tes) | A concurrent order service checked against a pure state machine in a simulated world, and a faulty entry that ships an order twice, which the machine oracle catches. See [Validate an order service against a machine](../GUIDE.md#validate-an-order-service-against-a-machine). | `cargo test --offline --test order_service` |
 | [trace-query.tes](trace-query.tes) | Query a recorded run's snapshot in Tessera. See [Record an integer run](../GUIDE.md#record-an-integer-run). | see the guide |
 
 ## Sessions and agents
@@ -160,6 +163,7 @@ Run them with `cargo run --release --example NAME`; each study explains its argu
 | [factor_trial.rs](factor_trial.rs), [transfer.rs](transfer.rs), [retrieval_trial.rs](retrieval_trial.rs) | Factor transfer, circuit transfer and retrieval timing: [shared](../performance/shared/README.md), [circuits](../performance/agents/circuits.md), [retrieval](../performance/retrieval/README.md) |
 | [sliding.rs](sliding.rs) | Sliding recurrences: [state](../performance/state/README.md) |
 | [array_bench.rs](array_bench.rs), [frozen.rs](frozen.rs) | Array and frozen-kernel benchmarks against Rust: [arrays](../performance/arrays/README.md), [frozen](../performance/frozen/README.md) |
+| [field_benchmark.rs](field_benchmark.rs), [rune_benchmark.rs](rune_benchmark.rs), [marker_benchmark.rs](marker_benchmark.rs), [log_filter_benchmark.rs](log_filter_benchmark.rs), [log_records_benchmark.rs](log_records_benchmark.rs), with [bench_support/](bench_support/) for allocation counting | UTF-8 text workloads against hand-written Rust: [fields](../notes/investigations/bn-1dx0/report.md), [rune indexing](../notes/investigations/bn-16ao/report.md), [rune output](../notes/investigations/bn-2d5m/report.md), [markers](../notes/investigations/bn-3ow0/report.md), [filtering](../notes/investigations/bn-2rda/report.md), [record counts](../notes/investigations/bn-17o4/report.md), [matching records](../notes/investigations/bn-zir2/report.md) |
 | [train_attention.rs](train_attention.rs) | Repeated full-batch updates of an attention block from Rust: [ARRAYS.md](../ARRAYS.md) |
 
 ## Input files

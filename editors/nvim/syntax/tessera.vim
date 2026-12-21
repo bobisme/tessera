@@ -19,6 +19,21 @@ syntax keyword tesRepeat for in
 syntax keyword tesWordOperator and or not
 syntax keyword tesAssert assert expectFailure
 syntax keyword tesBoolean true false
+syntax match tesKeyword /\<opaque\ze\s\+type\>/
+syntax match tesKeyword /^\s\+\zscodec\ze\s\+\d/
+syntax match tesKeyword /^\s\+\zsnoSuspend\ze\s*\%(#.*\)\?$/
+
+" Simulation scenarios: `sim "title"`, then `setup`, `fault`, `run` and
+" `expect` sections. Words like `next` and `seed` are keywords only in
+" these positions; elsewhere they are ordinary names (`next ← …`).
+syntax match tesKeyword /^sim\ze\s\+"/
+syntax match tesNamespace /\<sim\ze\./
+syntax match tesScenario /^\s\+\zs\%(setup\|fault\|run\|expect\)\ze\%(\s\+"[^"]*"\)\?\s*\%(#.*\)\?$/
+syntax match tesScenario /^\s\+\zsseed\ze\s\+\d/
+syntax match tesScenario /^\s\+\zs\%(optional\s\+\)\?\%(task\s\+\d\+\s\+\)\?\%(next\|at\s\+\d\+\)\ze\s\+\k\+(/ contains=tesNumber
+syntax match tesScenario /^\s\+\zs\%(always\|after\)\ze\s\+\k\+[.(]/
+syntax match tesScenario /)\s*\zs\%(fails\|with\)\>/
+syntax match tesScenario /\s\zsis\ze\s\+\u/
 
 " Contracts: `requires …` / `ensures …` in a spec block.
 syntax match tesContractKeyword /^\s*\%(requires\|ensures\)\>/ nextgroup=tesContractSubject skipwhite
@@ -104,6 +119,7 @@ highlight default link tesConditional Conditional
 highlight default link tesRepeat Repeat
 highlight default link tesWordOperator Operator
 highlight default link tesAssert Keyword
+highlight default link tesScenario Keyword
 highlight default link tesBoolean Boolean
 highlight default link tesContractKeyword Keyword
 highlight default link tesContractSubject Identifier

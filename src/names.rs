@@ -207,6 +207,8 @@ enum Block {
     Signature,
     /// A `test` or `property`.
     Test,
+    /// A `sim "title"` scenario; see [`resolve_sim`].
+    Sim,
     Other,
 }
 
@@ -256,13 +258,12 @@ fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
             Some(t) if t.text == "use" => Block::Import,
             Some(t) if t.text == "type" || opaque_type(line) => Block::Type,
             Some(t) if matches!(t.text, "test" | "property") => Block::Test,
-            // Scenario directives and run bindings belong to the simulation harness.
             Some(t)
                 if h == 0
                     && t.text == "sim"
                     && line.get(1).is_some_and(|t| t.kind == Lex::Text) =>
             {
-                Block::Other
+                Block::Sim
             }
             Some(t) if h == 0 && matches!(t.text, "requires" | "ensures") && !arrow => {
                 Block::Header
@@ -600,10 +601,62 @@ fn analyze(
                     },
                 );
             }
+            Block::Sim => resolve_sim(lines, &globals, &mut symbols, |text| {
+                free.insert(text.to_owned());
+            }),
             Block::Import | Block::Other => {}
         }
     }
     (symbols, free, lambdas)
+}
+
+/// Resolve a `sim "title"` scenario. Its only references into the module
+/// are `main(…)` calls. A line `name ← …` binds a harness local that later
+/// lines may use. Every other call names harness vocabulary: `sim.…`
+/// helpers, constructors, and the standard operations selected by `next`,
+/// `at` and `after`, which keep their names when an import is aliased.
+fn resolve_sim<'a>(
+    lines: &[Vec<Token<'a>>],
+    globals: &HashMap<&'a str, usize>,
+    symbols: &mut Vec<Symbol>,
+    mut free: impl FnMut(&'a str),
+) {
+    let mut locals: HashMap<&str, usize> = HashMap::new();
+    for line in lines.iter().skip(1) {
+        for (k, t) in line.iter().enumerate() {
+            if !name(t) || k.checked_sub(1).is_some_and(|p| line[p].text == ".") {
+                continue;
+            }
+            let found = if k == 0 && line.get(1).is_some_and(|n| n.text == "←") {
+                locals.insert(t.text, declare(symbols, t, Kind::Binding, false));
+                continue;
+            } else if line.get(k + 1).is_some_and(|n| n.text == "(") {
+                (t.text == "main").then(|| globals.get("main")).flatten()
+            } else {
+                locals.get(t.text)
+            };
+            match found {
+                Some(&s) => symbols[s].references.push(t.span),
+                None => free(t.text),
+            }
+        }
+    }
+}
+
+/// Line ranges of `sim` scenarios, whose harness names `main` and its own
+/// bindings in text as well as in code.
+fn scenario_lines(source: &str) -> Vec<std::ops::Range<usize>> {
+    if !source.contains("sim") {
+        return vec![];
+    }
+    let scanned = source::scan(source);
+    let toks = lex_tokens(source, 0, 0, &scanned.tokens);
+    let tree = syntax_tree::parse_scanned(source, scanned);
+    blocks(&toks, &tree)
+        .into_iter()
+        .filter(|&(block, ..)| block == Block::Sim)
+        .map(|(_, start, end)| start..end)
+        .collect()
 }
 
 #[derive(Default)]
@@ -1318,6 +1371,17 @@ pub fn rename_with(
             symbol.name
         ));
     }
+    let scenarios = scenario_lines(source);
+    if symbol
+        .occurrences()
+        .iter()
+        .any(|sp| scenarios.iter().any(|lines| lines.contains(&sp.line)))
+    {
+        return Err(format!(
+            "'{}' appears in a sim scenario, whose harness refers to it by name; nothing renamed",
+            symbol.name
+        ));
+    }
     if all.iter().any(|s| s.name == new) {
         return Err(format!("'{new}' is already declared in this file"));
     }
@@ -1591,6 +1655,25 @@ mod tests {
         assert!(out.contains("((xs - center)²)"), "{out}");
     }
 
+    const SCENARIO: &str = "use std.fs (replaceFileAtomic as replace)\n\nmain(path, value) ← replace(path, value)\n\nsim \"retry\"\n  fault\n    next replaceFileAtomic(\"x\") fails Unavailable\n  run\n    first ← main(\"x\", [1])\n    sim.acknowledge(\"first\")\n  expect\n    first is Err\n";
+
+    #[test]
+    fn scenarios_call_main_and_bind_harness_names() {
+        let main = symbol(SCENARIO, "main", 0);
+        assert_eq!((main.kind, main.references.len()), (Kind::Definition, 1));
+        let first = symbol(SCENARIO, "first ←", 0);
+        assert_eq!((first.kind, first.references.len()), (Kind::Binding, 1));
+        // `next` selects the standard operation, not the aliased import.
+        assert!(symbol(SCENARIO, "replace)", 0).references.len() == 1);
+        let (_, out) = rename(SCENARIO, 0, 37, "swap").unwrap();
+        assert!(out.contains("next replaceFileAtomic(") && out.contains("← swap(path"));
+        for needle in ["main(path", "first ←"] {
+            let (l, c) = find(SCENARIO, needle, 0);
+            let err = rename(SCENARIO, l, c, "other").unwrap_err();
+            assert!(err.contains("sim scenario"), "{err}");
+        }
+    }
+
     const SHAPES: &str = "type Lookup a ← Missing | Found(a)\n\nscaleBy(k) ← x ↦ x × k\n\npick(fallback, xs) ←\n  match find(xs)\n    Found(x) → x\n    Missing → fallback\n\ntest pick\n  (0, [1]) ⇒ 1\n\nproperty \"scaling keeps length\"\n  for xs : Vec Int n, k : Int\n    assert length (map(xs, (v) ↦ v × k)) = n\n";
 
     #[test]
@@ -1759,8 +1842,11 @@ mod tree_agreement {
             let mut want = vec![];
             declared(&tree, tree.root, &mut want);
             let lines: Vec<&str> = src.lines().collect();
+            // The tree keeps a `sim` scenario as one opaque declaration.
+            let scenarios = scenario_lines(&src);
             let got: Vec<(Kind, Span)> = symbols(&src)
                 .iter()
+                .filter(|s| !scenarios.iter().any(|r| r.contains(&s.declaration.line)))
                 .filter(|s| match s.kind {
                     Kind::Parameter => !lines[s.declaration.line].trim_start().starts_with("for "),
                     Kind::Binding => lines[s.declaration.line][s.declaration.end..]
