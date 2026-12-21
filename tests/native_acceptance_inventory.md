@@ -71,6 +71,14 @@ the suite-level manifest, with its documented CPU-only features. These tests
 build under `native-coverage-suites` inside the Cargo target directory, so
 they cannot replace the CLI built with the Cranelift feature.
 
+The eight ordered-effect cases use `--native-effects` only for the two
+packaged emitters. They require the provider launcher and an inventory
+declaring stdout alone. All four paths receive `--stdout` at execution.
+For bindings, arguments, pipelines and fields, each pair checks an initial
+overflow and a later division failure. Only the committed line may appear.
+Refusing an unsupported result layout blocks that case even if the other
+three contexts agree.
+
 Each case records the commands, exit status, and captured streams (with
 checkout and scratch paths replaced by `<repo>` and `<stage>`).
 Comparisons distinguish exit status, published output and committed effects,

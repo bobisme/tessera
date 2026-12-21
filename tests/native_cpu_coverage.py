@@ -39,6 +39,9 @@ def inventory():
             raise ValueError(f"invalid or duplicate case {name}")
         if "control" in row and set(row["control"]) != set(BACKENDS):
             raise ValueError(f"incomplete backend refusal control in {name}")
+        if "native_effects" in row and (row["native_effects"] is not True
+                                        or row.get("run_args") != ["--stdout"]):
+            raise ValueError(f"expected an explicit stdout-only provider row in {name}")
         if "probe" not in row and "control" not in row and row.get("parity") != "excluded":
             if "input" not in row or "expected" not in row:
                 raise ValueError(f"no executable expectation in {name}")
@@ -177,8 +180,10 @@ def build_backend(tessera, row, source, backend, destination, package):
     if backend in PACKAGED and package is None:
         return {"kind": "unavailable", "reason": "runtime staging failed"}
     entry = ["--only", row["only"]] if "only" in row else []
+    provider = backend in PACKAGED and row.get("native_effects", False)
     result = run([tessera, "build", source, "--backend", backend,
                   *entry, *(package if backend in PACKAGED else []),
+                  *(["--native-effects"] if provider else []),
                   "--dependency-inventory", "--json", "-o", destination], timeout=600)
     published = os.path.lexists(destination)
     cell = {"build": result, "published": published}
@@ -211,9 +216,14 @@ def build_backend(tessera, row, source, backend, destination, package):
                   and artifact_inventory.get("target") == "cpu"
                   and artifact_inventory.get("artifact") == str(destination))
     if identified and backend in PACKAGED:
+        launcher = "native-provider-v1" if provider else "native-launcher-v1"
         identified = (artifact_inventory.get("backend") == backend
-                      and artifact_inventory.get("launcher") == "native-launcher-v1"
+                      and artifact_inventory.get("launcher") == launcher
                       and artifact_inventory.get("runtime_components") == ["cpu-core-v1"])
+        if provider:
+            identified = (identified and artifact_inventory.get("host_effects") == ["io.stdout"]
+                          and artifact_inventory.get("external_services") == []
+                          and artifact_inventory.get("storage") == [])
     elif identified:
         identified = (artifact_inventory.get("backend", "rust") == "rust"
                       and "launcher" not in artifact_inventory)
