@@ -37,6 +37,68 @@ pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
     (module, id, main)
 }
 
+/// `checked.f32_to_i64` returning `(value, failed)`, with a C `main` that
+/// checks each emitted result against the reference evaluator.
+pub(super) fn f32_to_i64_fixture() -> (Module, FunctionId, String) {
+    use std::fmt::Write;
+    let mut module = Module::default();
+    let id = module
+        .declare(
+            "token",
+            Signature {
+                params: vec![Type::F32],
+                results: vec![Type::I64, Type::BOOL],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let results = b.emit(entry, Op::CheckedF32ToI64(input), plain())?;
+            end(b, entry, Terminator::Return(results))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    let mut main = String::from("int main(void) { uint64_t in, out[2], failure[3];\n");
+    let two_63 = -(i64::MIN as f32);
+    for (value, expected) in [
+        (0.0, Some(0)),
+        (-0.0, Some(0)),
+        (1.0, Some(1)),
+        (-1.0, Some(-1)),
+        (8_388_607.0, Some(8_388_607)),
+        (16_777_216.0, Some(16_777_216)),
+        (-two_63, Some(i64::MIN)),
+        (two_63.next_down(), Some(two_63.next_down() as i64)),
+        (0.5, None),
+        (-0.5, None),
+        (8_388_607.5, None),
+        (f32::from_bits(1), None),
+        (two_63, None),
+        ((-two_63).next_down(), None),
+        (f32::MAX, None),
+        (f32::MIN, None),
+    ] {
+        let args = [Constant::F32(f32::to_bits(value)).into()];
+        let run = eval::execute(verified, id, &args, &mut [], eval::Limits::default());
+        let [
+            eval::Value::Scalar(Constant::I64(converted)),
+            eval::Value::Scalar(Constant::Bool(failed)),
+        ] = run.outcome.unwrap()[..]
+        else {
+            unreachable!("conversion fixture results")
+        };
+        assert_eq!((!failed).then_some(converted), expected, "{value:?}");
+        assert!(!failed || converted == 0);
+        writeln!(main, "in = UINT64_C({}); assert(tessera_fn_{}(&in, out, failure) == 0); assert(out[0] == UINT64_C({}) && out[1] == {});",
+            value.to_bits(), id.0, converted as u64, u8::from(failed)).unwrap();
+    }
+    main.push_str("return 0; }\n");
+    (module, id, main)
+}
+
 /// `checked.exp` returning `(value, failed)`, with a C `main` that checks
 /// each emitted result against the reference evaluator (`f64::exp`) bits.
 /// The object imports `exp`; link it with `-lm`.

@@ -209,6 +209,7 @@ impl NativeArray<'_> {
                 Kernel::Sum => Action::Sum,
                 Kernel::SumAxis { .. } => Action::SumAxis,
                 Kernel::Matmul => Action::Matmul,
+                Kernel::Embedding => Action::Embedding,
                 // The launcher runs both reverse kernels with one layout.
                 Kernel::GradientSquare | Kernel::GradientAbs => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
@@ -228,7 +229,12 @@ impl NativeArray<'_> {
             if let Kernel::SumAxis { axis } = stage.kernel {
                 bytes.push(axis as u8);
             }
-            let sites = [stage.sites.arithmetic, stage.sites.accumulation];
+            // An embedding stage has no arithmetic; its one site is the
+            // bad-ID failure, which the launcher classifies by action.
+            let sites = match stage.sites.token {
+                Some(token) => [Some(token), None],
+                None => [stage.sites.arithmetic, stage.sites.accumulation],
+            };
             bytes.push(sites.iter().flatten().count() as u8);
             for (i, site) in sites
                 .into_iter()
@@ -239,11 +245,18 @@ impl NativeArray<'_> {
                 // at the end of their message; vector sum has no lane text.
                 let sample = usize::MAX;
                 append_count(&mut bytes, site.0)?;
-                let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
+                let failure = if stage.sites.token.is_some() {
+                    self.token_failure(index)
+                } else {
+                    self.arithmetic_failure(index, stage.kernel, sample, i == 1)
+                };
                 let lane = sample.to_string();
                 let marker = if matches!(
                     stage.kernel,
-                    Kernel::Matmul | Kernel::GradientSquare | Kernel::GradientAbs
+                    Kernel::Embedding
+                        | Kernel::Matmul
+                        | Kernel::GradientSquare
+                        | Kernel::GradientAbs
                 ) || matches!(self.source, Source::Vector(..))
                     && matches!(stage.kernel, Kernel::Sum)
                 {
@@ -255,7 +268,11 @@ impl NativeArray<'_> {
             }
             if matches!(
                 action,
-                Action::Pointwise | Action::Matmul | Action::SwapAxes | Action::SumAxis
+                Action::Pointwise
+                    | Action::Matmul
+                    | Action::SwapAxes
+                    | Action::SumAxis
+                    | Action::Embedding
             ) {
                 bytes.push(1);
                 let failure = match self.source {

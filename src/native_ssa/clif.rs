@@ -497,6 +497,11 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 flag = Some(failed);
                 value
             }
+            Op::CheckedF32ToI64(value) => {
+                let (value, failed) = f32_to_i64(&mut self.builder, scalar(value));
+                flag = Some(failed);
+                value
+            }
             Op::I64ToF64(value) => self.builder.ins().fcvt_from_sint(F64, scalar(value)),
             Op::WrapAdd(lhs, rhs) => self.builder.ins().iadd(scalar(lhs), scalar(rhs)),
             Op::WrapSub(lhs, rhs) => self.builder.ins().isub(scalar(lhs), scalar(rhs)),
@@ -646,6 +651,28 @@ fn zero(builder: &mut FunctionBuilder<'_>, ty: cranelift_codegen::ir::Type) -> V
         F64 => builder.ins().f64const(Ieee64::with_bits(0)),
         _ => builder.ins().iconst(ty, 0),
     }
+}
+
+/// Range check, then require an exact round trip. This needs no rounding
+/// instruction or libcall on the baseline target: the integer part of an
+/// in-range binary32 value is itself representable in binary32.
+fn f32_to_i64(builder: &mut FunctionBuilder<'_>, x: Value) -> (Value, Value) {
+    let low = builder
+        .ins()
+        .f32const(Ieee32::with_bits((i64::MIN as f32).to_bits()));
+    let high = builder
+        .ins()
+        .f32const(Ieee32::with_bits((-(i64::MIN as f32)).to_bits()));
+    let above = builder.ins().fcmp(FloatCC::GreaterThanOrEqual, x, low);
+    let below = builder.ins().fcmp(FloatCC::LessThan, x, high);
+    let value = builder.ins().fcvt_to_sint_sat(I64, x);
+    let back = builder.ins().fcvt_from_sint(F32, value);
+    let integral = builder.ins().fcmp(FloatCC::Equal, back, x);
+    let in_range = builder.ins().band(above, below);
+    let exact = builder.ins().band(in_range, integral);
+    let failed = builder.ins().icmp_imm(IntCC::Equal, exact, 0);
+    let placeholder = builder.ins().iconst(I64, 0);
+    (builder.ins().select(failed, placeholder, value), failed)
 }
 
 fn checked(builder: &mut FunctionBuilder<'_>, op: Math, lhs: Value, rhs: Value) -> (Value, Value) {

@@ -219,6 +219,7 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Positive => "filter",
         Kernel::Sort => "sort",
         Kernel::Matmul => "matmul",
+        Kernel::Embedding => "embedding",
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::GradientSquare | Kernel::GradientAbs => "reverse-pass",
         Kernel::Exp { .. } => "unary-exp",

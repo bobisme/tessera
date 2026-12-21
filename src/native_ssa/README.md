@@ -44,6 +44,9 @@ function bound by the reference `f64::exp`; the LLVM call site is
 sets `failed` with a zero payload. Only an emitted object that uses it
 imports `exp`, and only then does the packaged link add `-lm`. The
 dependency inventory reports the resulting `libm.so.6`.
+`checked.f32_to_i64` converts an `f32` exactly and produces `(value, failed)`;
+a fractional, non-finite or out-of-range input sets `failed` with a zero
+payload. It needs no rounding instruction or libcall.
 `i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
 It has no warning side effect; use it for an explicit conversion or when
 an implicit operation cannot require a warning.

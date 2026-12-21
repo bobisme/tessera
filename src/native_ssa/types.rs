@@ -202,6 +202,10 @@ pub(crate) enum Op {
     /// payload, as for `Checked`.
     CheckedExp(ValueId),
     I64ToF64(ValueId),
+    /// Exact conversion of a binary32 value to `i64`. Results are
+    /// `(value, failed)`; a fractional, non-finite or unrepresentable input
+    /// sets `failed` with a zero payload. Either signed zero converts to 0.
+    CheckedF32ToI64(ValueId),
     WrapAdd(ValueId, ValueId),
     WrapSub(ValueId, ValueId),
     WrapMul(ValueId, ValueId),

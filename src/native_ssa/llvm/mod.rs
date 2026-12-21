@@ -386,6 +386,28 @@ impl FunctionEmitter<'_, '_> {
                 )
                 .unwrap();
             }
+            Op::CheckedF32ToI64(argument) => {
+                let [value, failed] = results.as_slice() else {
+                    unreachable!("verified checked conversion")
+                };
+                let (value, failed, x) = (Name(*value), Name(*failed), Name(*argument));
+                // `fptosi` is poison out of range, so convert a safe value.
+                // The bounds are -2^63 and 2^63 as binary32 (hex doubles).
+                writeln!(
+                    self.ir,
+                    "  {value}.above = fcmp oge float {x}, 0xC3E0000000000000
+  {value}.below = fcmp olt float {x}, 0x43E0000000000000
+  {value}.range = and i1 {value}.above, {value}.below
+  {value}.safe = select i1 {value}.range, float {x}, float zeroinitializer
+  {value}.raw = fptosi float {value}.safe to i64
+  {value}.back = sitofp i64 {value}.raw to float
+  {value}.integral = fcmp oeq float {value}.back, {x}
+  {value}.exact = and i1 {value}.range, {value}.integral
+  {failed} = xor i1 {value}.exact, true
+  {value} = select i1 {failed}, i64 0, i64 {value}.raw"
+                )
+                .unwrap();
+            }
             Op::I64ToF64(value) => writeln!(
                 self.ir,
                 "  {} = sitofp i64 {} to double",

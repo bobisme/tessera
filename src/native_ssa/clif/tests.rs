@@ -63,6 +63,12 @@ fn converts_signed_integers() {
 }
 
 #[test]
+fn checked_f32_to_i64_rejects_inexact_and_unrepresentable_values() {
+    let (module, id, main) = crate::native_ssa::tests::f32_to_i64_fixture();
+    run_object(&emit(module.verify().unwrap(), &[]).unwrap(), &[id], &main);
+}
+
+#[test]
 fn checked_exp_calls_the_c_library_and_flags_nonfinite_results() {
     let (module, id, main) = crate::native_ssa::tests::exp_fixture();
     let object = emit(module.verify().unwrap(), &[]).unwrap();

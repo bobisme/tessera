@@ -486,6 +486,22 @@ fn converts_signed_integers() {
 }
 
 #[test]
+fn checked_f32_to_i64_matches_the_reference_at_o0_and_o3() {
+    let (module, id, main) = crate::native_ssa::tests::f32_to_i64_fixture();
+    let source = format!(
+        "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n{main}",
+        id.0
+    );
+    with_clang_libraries(
+        tempfile::tempdir().unwrap().path(),
+        module.verify().unwrap(),
+        &[],
+        &source,
+        &[],
+    );
+}
+
+#[test]
 fn checked_exp_calls_the_c_library_at_o0_and_o3() {
     let (module, id, main) = crate::native_ssa::tests::exp_fixture();
     let verified = module.verify().unwrap();

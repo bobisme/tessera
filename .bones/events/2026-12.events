@@ -4276,3 +4276,5 @@
 1797888352219250	tessera-6he	itc:AQ		item.comment	bn-1n5y	{"body":"Packaged evidence for ten suites is in workspace native-suites (uncommitted). Full inventory: target/tmp/full.json. New: native_gap, native_staging, release_tests and located refusal controls in tests/native_cpu_coverage.py; native lowering of abs, compact and grad(sum(abs x)). Remaining gaps: bn-24pz, bn-2qto, bn-28g7, bn-2od6."}	blake3:Z3ohbowqLpElYH6_sotok0fUAbkfU51_zkA9E5D0Bao
 1797885796624252	tessera-og5	itc:AQ		item.move	bn-2w69	{"state":"doing"}	blake3:591hhJgIbbzTkFn-x2trT8qppSTCrdQFYqdFNV57wXk
 1797885796640680	tessera-og5	itc:AQ		item.assign	bn-2w69	{"action":"assign","agent":"tessera-og5"}	blake3:-1GTHBUnY5vfQe4dyatjeB-O9uEdEhdhp2wxEDE8vSo
+1797890092632053	tessera-pi7	itc:AQ		item.move	bn-24pz	{"state":"doing"}	blake3:NseoVlDTM2IWyffxUzF1-fkVvORaIxz7db6-1sI5fHQ
+1797890092636621	tessera-pi7	itc:AQ		item.assign	bn-24pz	{"action":"assign","agent":"tessera-pi7"}	blake3:oL0q43k6FTDDCEuJxOMymSqNkKR7g3h4J_bl6LfybQw

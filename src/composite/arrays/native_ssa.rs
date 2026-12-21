@@ -37,6 +37,8 @@ enum Kernel {
     Positive,
     Sort,
     Matmul,
+    /// Copy the weight row named by each integer-valued F32 token ID.
+    Embedding,
     GradientSquare,
     /// Reverse of `sum (abs x)`: the sign of each element, failing at zero.
     GradientAbs,
@@ -510,6 +512,11 @@ impl<'a> NativeArray<'a> {
         self.vector_failure(index, Op::take_failure(count, len))
     }
 
+    /// The interpreter's failure for a bad token ID. It names no position.
+    fn token_failure(&self, index: usize) -> ExecutionFailure {
+        self.array_failure(index, TensorFailure::bounds("invalid token ID"))
+    }
+
     fn arithmetic_failure(
         &self,
         index: usize,
@@ -595,6 +602,20 @@ impl<'a> NativeArray<'a> {
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
                 scalars.extend([count, depth, inner].map(|n| ssa::Constant::I64(n as i64)));
+                (shape, Some(count))
+            }
+            Kernel::Embedding => {
+                let &[rows, width] = shapes[stage.operands[0]].as_slice() else {
+                    return Err(protocol_error());
+                };
+                let &[tokens] = shapes[stage.operands[1]].as_slice() else {
+                    return Err(protocol_error());
+                };
+                // The reference bounds the result before reading any ID.
+                let shape = vec![tokens, width];
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                scalars.extend([rows, width, tokens].map(|n| ssa::Constant::I64(n as i64)));
                 (shape, Some(count))
             }
             Kernel::Matmul => {
@@ -799,6 +820,14 @@ impl BoundArray<'_, '_> {
                             values.push(Some(value));
                             (values.len() - 1, shape)
                         }
+                        KernelReply::Failed { site, lane } if Some(site) == stage.sites.token => {
+                            let tokens = volume_checked(&shapes[stage.operands[1]])
+                                .expect("bound token IDs");
+                            lane.and_then(|i| usize::try_from(i).ok())
+                                .filter(|&i| i < tokens)
+                                .ok_or_else(protocol_error)?;
+                            return Err(entry.token_failure(index));
+                        }
                         KernelReply::Failed { site, lane }
                             if Some(site) == stage.sites.arithmetic
                                 || Some(site) == stage.sites.accumulation =>
@@ -886,6 +915,8 @@ fn ranked_kernel(
         }
         Length => (Kernel::Length, vec![step.src]),
         Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
+        // Array inputs share one precision, so the F32 table has F32 IDs.
+        Embedding(ids) => (Kernel::Embedding, vec![step.src, ids]),
         Swap(a, b) => (
             Kernel::SwapAxes {
                 axes: [a, b],

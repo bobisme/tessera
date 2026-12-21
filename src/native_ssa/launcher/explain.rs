@@ -127,6 +127,7 @@ fn explain_array(
                     Action::Filter => "filter",
                     Action::Sort => "sort",
                     Action::Matmul => "matmul",
+                    Action::Embedding => "embedding",
                     Action::SwapAxes if stage.axes.is_some_and(|[a, b]| a == b) => "compact-copy",
                     Action::SwapAxes => "swap-axes",
                     Action::GradientSquare if operation == Some("abs") => "gradient-abs",

@@ -294,7 +294,11 @@ Limits of the pure launcher:
   inputs and rank at most eight. Real `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`, `sqrt`,
-  `abs` and `sign` refuse. Vector support is the unrefined integer
+  `abs` and `sign` refuse. F32 `embedding` gathers weight rows for a vector
+  of F32 token IDs. The result extent is bounded first; then every ID is
+  checked in order, including for zero-width rows, and a fractional,
+  negative or too-large ID fails as `bounds`. Gradients through `embedding`
+  refuse. Vector support is the unrefined integer
   `positive`/`sum`/`length`/checked pointwise subset plus checked `take`
   prefix views and `sort` (an SSA heap sort into private staging).
   Top-level `requires`/`ensures` clauses on integer vectors are checked by

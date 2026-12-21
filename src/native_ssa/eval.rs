@@ -304,6 +304,15 @@ fn evaluate(
                 Results::Checked(Constant::F64(0).into(), true)
             }
         }
+        Op::CheckedF32ToI64(value) => {
+            let Value::Scalar(Constant::F32(bits)) = get(*value) else {
+                unreachable!("verified binary32 conversion")
+            };
+            let x = f32::from_bits(bits);
+            let exact = x >= i64::MIN as f32 && x < -(i64::MIN as f32) && x.trunc() == x;
+            let result = if exact { x as i64 } else { 0 };
+            Results::Checked(Constant::I64(result).into(), !exact)
+        }
         Op::I64ToF64(value) => {
             Results::One(Constant::F64((integer(get(*value)) as f64).to_bits()).into())
         }

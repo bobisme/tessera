@@ -667,6 +667,10 @@ fn arithmetic_failure(
     if failure[1] != 1 || failure[2] >= logical_limit as u64 {
         return Err(protocol());
     }
+    // The only embedding site is a bad token ID, which names no position.
+    if matches!(stage.action, Action::Embedding) {
+        return Ok(describe(diagnostic, "bounds", ""));
+    }
     // These reference diagnostics do not name a lane.
     let lane = if matches!(stage.action, Action::Matmul | Action::GradientSquare)
         || vector && matches!(stage.action, Action::Sum)
@@ -734,6 +738,23 @@ fn invoke<T: Cell>(
                 coordinates.extend([axis, a, b].map(|n| n as u64));
             }
             result_shape = axes;
+            count
+        }
+        Action::Embedding => {
+            let [table, ids] = operands else {
+                return Err(protocol());
+            };
+            let (&[rows, width], &[tokens]) = (table.shape.as_slice(), ids.shape.as_slice()) else {
+                return Err(protocol());
+            };
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            // The reference bounds the result before reading any ID.
+            result_shape = vec![tokens, width];
+            let count =
+                volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
+            coordinates.extend([rows, width, tokens].map(|n| n as u64));
+            // Failure lanes are token positions, even for zero-width rows.
+            failure_limit = Some(tokens);
             count
         }
         Action::Matmul => {
@@ -849,6 +870,7 @@ fn invoke<T: Cell>(
             | Action::GradientSquare
             | Action::SumAxis
             | Action::Exp
+            | Action::Embedding
     ) {
         if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
             output = cells;
@@ -887,7 +909,8 @@ fn invoke<T: Cell>(
             | Action::SwapAxes
             | Action::GradientSquare
             | Action::SumAxis
-            | Action::Exp => {}
+            | Action::Exp
+            | Action::Embedding => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
         1 => {

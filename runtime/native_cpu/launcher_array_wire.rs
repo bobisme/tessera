@@ -42,6 +42,8 @@ pub enum Action {
     Exp = 16,
     /// Ascending integer-vector sort into private staging.
     Sort = 17,
+    /// Gather one weight row per integer-valued F32 token ID.
+    Embedding = 18,
 }
 
 impl Action {
@@ -64,6 +66,7 @@ impl Action {
             15 => Self::Take,
             16 => Self::Exp,
             17 => Self::Sort,
+            18 => Self::Embedding,
             _ => return None,
         })
     }
@@ -255,6 +258,7 @@ impl<'a> Array<'a> {
                 }
                 if matches!(action, Action::Slice) && operands != 3
                     || matches!(action, Action::Exp | Action::Sort) && operands != 1
+                    || matches!(action, Action::Embedding) && operands != 2
                     || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
                         && operands != 0
                 {

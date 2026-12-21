@@ -59,7 +59,9 @@ fn uses(program: &Array<'_>) -> Result<Vec<usize>, Refusal> {
                     | Action::Sum
                     | Action::LengthF32
                     | Action::Pointwise
-                    | Action::Exp => {}
+                    | Action::Exp
+                    // A fresh destination; never a reuse candidate itself.
+                    | Action::Embedding => {}
                     _ => return Err(Refusal::Unsupported),
                 }
                 for &slot in &stage.operands {

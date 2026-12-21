@@ -520,6 +520,38 @@ fn ranked_binary_diagnostics_keep_step_then_lane_order() {
 }
 
 #[test]
+fn embedding_gathers_rows_and_stops_at_the_first_bad_token() {
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    let source =
+        "f : Matrix F32 v d × Vec F32 t → Matrix F32 t d\nf(table,ids) ← embedding(table,ids)\n";
+    let table = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let with = |ids: &[f32]| [table.as_slice(), ids].concat();
+    let (got, lanes) = ranked(source, &with(&[2.0, -0.0, 2.0]), "v=3,d=2,t=3", encode);
+    assert_eq!(
+        got,
+        Ok((
+            Value::Dense([5.0, 6.0, 1.0, 2.0, 5.0, 6.0].map(encode).to_vec()),
+            vec![3, 2]
+        ))
+    );
+    assert!(lanes.is_empty());
+    for bad in [-1.0, 3.0, 0.5, f32::MAX] {
+        let (got, lanes) = ranked(source, &with(&[1.0, bad, -1.0]), "v=3,d=2,t=3", encode);
+        assert_eq!(got.unwrap_err().operation.as_deref(), Some("embedding"));
+        assert_eq!(lanes, [Some(1)], "{bad}");
+    }
+    // Zero-width rows and an empty table still check every ID.
+    let (got, lanes) = ranked(source, &[0.0f32, 3.0], "v=3,d=0,t=2", encode);
+    assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
+    assert_eq!(lanes, [Some(1)]);
+    let (got, lanes) = ranked(source, &[0.0f32], "v=0,d=2,t=1", encode);
+    assert_eq!(got.unwrap_err().class, FailureClass::Bounds);
+    assert_eq!(lanes, [Some(0)]);
+    let (got, _) = ranked::<f32>(source, &[], "v=0,d=2,t=0", encode);
+    assert_eq!(got.unwrap().1, [0, 2]);
+}
+
+#[test]
 fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     let encode = |x: f64| Constant::F64(x.to_bits());
     let dense = "f : Matrix Real m n → Matrix Real m n\nf(x) ← exp x\n";

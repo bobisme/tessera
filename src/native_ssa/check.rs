@@ -150,6 +150,10 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.expect(*value, Type::F64)?;
                 vec![Type::F64, Type::BOOL]
             }
+            Op::CheckedF32ToI64(value) => {
+                self.expect(*value, Type::F32)?;
+                vec![Type::I64, Type::BOOL]
+            }
             Op::I64ToF64(value) => {
                 self.expect(*value, Type::I64)?;
                 vec![Type::F64]
