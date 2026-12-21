@@ -1,0 +1,1368 @@
+{"name": "sum", "sample": 0, "backend": "rust", "tag": "build", "ns": 818636531, "rss": 191604, "size": 4565136}
+{"name": "sum", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 27800369, "rss": 19568, "size": 683672}
+{"name": "sum", "sample": 0, "backend": "llvm", "tag": "build", "ns": 69107166, "rss": 84928, "size": 683672}
+{"name": "sum", "sample": 0, "backend": "rust", "tag": "original", "ns": 1380416, "rss": 3204}
+{"name": "sum", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 1092022, "rss": 2676}
+{"name": "sum", "sample": 0, "backend": "llvm", "tag": "original", "ns": 993073, "rss": 2668}
+{"name": "sum", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 391409, "rss": 2144}
+{"name": "sum", "sample": 0, "backend": "llvm", "tag": "held", "ns": 392640, "rss": 2184}
+{"name": "sum", "sample": 0, "backend": "rust", "tag": "held", "ns": 467302, "rss": 2116}
+{"name": "sum", "sample": 0, "backend": "llvm", "tag": "new", "ns": 425901, "rss": 2124}
+{"name": "sum", "sample": 0, "backend": "rust", "tag": "new", "ns": 487684, "rss": 2116}
+{"name": "sum", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 433452, "rss": 2140}
+{"name": "sum", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 26148296, "rss": 19752, "size": 683672}
+{"name": "sum", "sample": 1, "backend": "llvm", "tag": "build", "ns": 75852018, "rss": 84912, "size": 683672}
+{"name": "sum", "sample": 1, "backend": "rust", "tag": "build", "ns": 793141268, "rss": 200524, "size": 4565128}
+{"name": "sum", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 1268868, "rss": 2636}
+{"name": "sum", "sample": 1, "backend": "llvm", "tag": "original", "ns": 1207406, "rss": 2696}
+{"name": "sum", "sample": 1, "backend": "rust", "tag": "original", "ns": 1415629, "rss": 3140}
+{"name": "sum", "sample": 1, "backend": "llvm", "tag": "held", "ns": 423377, "rss": 2184}
+{"name": "sum", "sample": 1, "backend": "rust", "tag": "held", "ns": 486482, "rss": 2180}
+{"name": "sum", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 423426, "rss": 2184}
+{"name": "sum", "sample": 1, "backend": "rust", "tag": "new", "ns": 527493, "rss": 2108}
+{"name": "sum", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 451829, "rss": 2148}
+{"name": "sum", "sample": 1, "backend": "llvm", "tag": "new", "ns": 462595, "rss": 2120}
+{"name": "sum", "sample": 2, "backend": "llvm", "tag": "build", "ns": 72505245, "rss": 84880, "size": 683672}
+{"name": "sum", "sample": 2, "backend": "rust", "tag": "build", "ns": 820429448, "rss": 196936, "size": 4565120}
+{"name": "sum", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 25317136, "rss": 19720, "size": 683672}
+{"name": "sum", "sample": 2, "backend": "llvm", "tag": "original", "ns": 1055577, "rss": 2656}
+{"name": "sum", "sample": 2, "backend": "rust", "tag": "original", "ns": 1259053, "rss": 3140}
+{"name": "sum", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 972181, "rss": 2648}
+{"name": "sum", "sample": 2, "backend": "rust", "tag": "held", "ns": 473872, "rss": 2116}
+{"name": "sum", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 362646, "rss": 2184}
+{"name": "sum", "sample": 2, "backend": "llvm", "tag": "held", "ns": 379751, "rss": 2112}
+{"name": "sum", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 398949, "rss": 2148}
+{"name": "sum", "sample": 2, "backend": "llvm", "tag": "new", "ns": 396145, "rss": 2124}
+{"name": "sum", "sample": 2, "backend": "rust", "tag": "new", "ns": 470568, "rss": 2108}
+{"name": "sum", "sample": 3, "backend": "rust", "tag": "build", "ns": 816025156, "rss": 197908, "size": 4565136}
+{"name": "sum", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 27758036, "rss": 19768, "size": 683672}
+{"name": "sum", "sample": 3, "backend": "llvm", "tag": "build", "ns": 67158897, "rss": 84876, "size": 683672}
+{"name": "sum", "sample": 3, "backend": "rust", "tag": "original", "ns": 1343921, "rss": 3196}
+{"name": "sum", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 1027956, "rss": 2640}
+{"name": "sum", "sample": 3, "backend": "llvm", "tag": "original", "ns": 979222, "rss": 2636}
+{"name": "sum", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 417428, "rss": 2120}
+{"name": "sum", "sample": 3, "backend": "llvm", "tag": "held", "ns": 375875, "rss": 2188}
+{"name": "sum", "sample": 3, "backend": "rust", "tag": "held", "ns": 470347, "rss": 2116}
+{"name": "sum", "sample": 3, "backend": "llvm", "tag": "new", "ns": 420412, "rss": 2148}
+{"name": "sum", "sample": 3, "backend": "rust", "tag": "new", "ns": 486922, "rss": 2116}
+{"name": "sum", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 460182, "rss": 2168}
+{"name": "sum", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 27548161, "rss": 20008, "size": 683672}
+{"name": "sum", "sample": 4, "backend": "llvm", "tag": "build", "ns": 71860466, "rss": 84912, "size": 683672}
+{"name": "sum", "sample": 4, "backend": "rust", "tag": "build", "ns": 811169726, "rss": 201912, "size": 4565120}
+{"name": "sum", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 1153064, "rss": 2704}
+{"name": "sum", "sample": 4, "backend": "llvm", "tag": "original", "ns": 1007806, "rss": 2676}
+{"name": "sum", "sample": 4, "backend": "rust", "tag": "original", "ns": 1300055, "rss": 3144}
+{"name": "sum", "sample": 4, "backend": "llvm", "tag": "held", "ns": 442455, "rss": 2124}
+{"name": "sum", "sample": 4, "backend": "rust", "tag": "held", "ns": 501244, "rss": 2116}
+{"name": "sum", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 382905, "rss": 2120}
+{"name": "sum", "sample": 4, "backend": "rust", "tag": "new", "ns": 493833, "rss": 2180}
+{"name": "sum", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 432059, "rss": 2056}
+{"name": "sum", "sample": 4, "backend": "llvm", "tag": "new", "ns": 420943, "rss": 2124}
+{"name": "sum", "sample": 5, "backend": "llvm", "tag": "build", "ns": 62798060, "rss": 84932, "size": 683672}
+{"name": "sum", "sample": 5, "backend": "rust", "tag": "build", "ns": 767793017, "rss": 200428, "size": 4565120}
+{"name": "sum", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 25130185, "rss": 19684, "size": 683672}
+{"name": "sum", "sample": 5, "backend": "llvm", "tag": "original", "ns": 1056488, "rss": 2696}
+{"name": "sum", "sample": 5, "backend": "rust", "tag": "original", "ns": 1262508, "rss": 3140}
+{"name": "sum", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 997640, "rss": 2656}
+{"name": "sum", "sample": 5, "backend": "rust", "tag": "held", "ns": 454794, "rss": 2116}
+{"name": "sum", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 374734, "rss": 2124}
+{"name": "sum", "sample": 5, "backend": "llvm", "tag": "held", "ns": 378659, "rss": 2124}
+{"name": "sum", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 380742, "rss": 1648}
+{"name": "sum", "sample": 5, "backend": "llvm", "tag": "new", "ns": 394584, "rss": 2168}
+{"name": "sum", "sample": 5, "backend": "rust", "tag": "new", "ns": 447583, "rss": 2116}
+{"name": "sum", "sample": 6, "backend": "rust", "tag": "build", "ns": 768004505, "rss": 199928, "size": 4565136}
+{"name": "sum", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 24177332, "rss": 19720, "size": 683672}
+{"name": "sum", "sample": 6, "backend": "llvm", "tag": "build", "ns": 62408675, "rss": 84844, "size": 683672}
+{"name": "sum", "sample": 6, "backend": "rust", "tag": "original", "ns": 1262097, "rss": 3140}
+{"name": "sum", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 996849, "rss": 2636}
+{"name": "sum", "sample": 6, "backend": "llvm", "tag": "original", "ns": 1098342, "rss": 2648}
+{"name": "sum", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 364438, "rss": 2124}
+{"name": "sum", "sample": 6, "backend": "llvm", "tag": "held", "ns": 361374, "rss": 2196}
+{"name": "sum", "sample": 6, "backend": "rust", "tag": "held", "ns": 453642, "rss": 2116}
+{"name": "sum", "sample": 6, "backend": "llvm", "tag": "new", "ns": 382425, "rss": 2128}
+{"name": "sum", "sample": 6, "backend": "rust", "tag": "new", "ns": 438679, "rss": 2116}
+{"name": "sum", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 376135, "rss": 2164}
+{"name": "sum", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 24082159, "rss": 19644, "size": 683672}
+{"name": "sum", "sample": 7, "backend": "llvm", "tag": "build", "ns": 62492040, "rss": 84784, "size": 683672}
+{"name": "sum", "sample": 7, "backend": "rust", "tag": "build", "ns": 810743295, "rss": 184800, "size": 4565136}
+{"name": "sum", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 1281076, "rss": 2636}
+{"name": "sum", "sample": 7, "backend": "llvm", "tag": "original", "ns": 1346565, "rss": 2700}
+{"name": "sum", "sample": 7, "backend": "rust", "tag": "original", "ns": 1406344, "rss": 3140}
+{"name": "sum", "sample": 7, "backend": "llvm", "tag": "held", "ns": 549216, "rss": 2160}
+{"name": "sum", "sample": 7, "backend": "rust", "tag": "held", "ns": 501454, "rss": 2112}
+{"name": "sum", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 415524, "rss": 2124}
+{"name": "sum", "sample": 7, "backend": "rust", "tag": "new", "ns": 487373, "rss": 2164}
+{"name": "sum", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 448895, "rss": 2208}
+{"name": "sum", "sample": 7, "backend": "llvm", "tag": "new", "ns": 431829, "rss": 2188}
+{"name": "sum", "sample": 8, "backend": "llvm", "tag": "build", "ns": 72958197, "rss": 84880, "size": 683672}
+{"name": "sum", "sample": 8, "backend": "rust", "tag": "build", "ns": 809078793, "rss": 193060, "size": 4565112}
+{"name": "sum", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 26229227, "rss": 19484, "size": 683672}
+{"name": "sum", "sample": 8, "backend": "llvm", "tag": "original", "ns": 1043920, "rss": 2572}
+{"name": "sum", "sample": 8, "backend": "rust", "tag": "original", "ns": 1211251, "rss": 3172}
+{"name": "sum", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 1004441, "rss": 2632}
+{"name": "sum", "sample": 8, "backend": "rust", "tag": "held", "ns": 431449, "rss": 2148}
+{"name": "sum", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 360843, "rss": 2124}
+{"name": "sum", "sample": 8, "backend": "llvm", "tag": "held", "ns": 365910, "rss": 2144}
+{"name": "sum", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 403647, "rss": 2168}
+{"name": "sum", "sample": 8, "backend": "llvm", "tag": "new", "ns": 388324, "rss": 2136}
+{"name": "sum", "sample": 8, "backend": "rust", "tag": "new", "ns": 455605, "rss": 2148}
+{"name": "sum", "sample": 9, "backend": "rust", "tag": "build", "ns": 787527599, "rss": 202444, "size": 4565136}
+{"name": "sum", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 26402888, "rss": 19504, "size": 683672}
+{"name": "sum", "sample": 9, "backend": "llvm", "tag": "build", "ns": 60328097, "rss": 84868, "size": 683672}
+{"name": "sum", "sample": 9, "backend": "rust", "tag": "original", "ns": 1281007, "rss": 3188}
+{"name": "sum", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 990059, "rss": 2636}
+{"name": "sum", "sample": 9, "backend": "llvm", "tag": "original", "ns": 920965, "rss": 2708}
+{"name": "sum", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 367492, "rss": 2124}
+{"name": "sum", "sample": 9, "backend": "llvm", "tag": "held", "ns": 353852, "rss": 2124}
+{"name": "sum", "sample": 9, "backend": "rust", "tag": "held", "ns": 420282, "rss": 2116}
+{"name": "sum", "sample": 9, "backend": "llvm", "tag": "new", "ns": 389125, "rss": 2184}
+{"name": "sum", "sample": 9, "backend": "rust", "tag": "new", "ns": 430147, "rss": 2180}
+{"name": "sum", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 380793, "rss": 2128}
+{"name": "sum", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 24664254, "rss": 20016, "size": 683672}
+{"name": "sum", "sample": 10, "backend": "llvm", "tag": "build", "ns": 63484422, "rss": 84884, "size": 683672}
+{"name": "sum", "sample": 10, "backend": "rust", "tag": "build", "ns": 762507040, "rss": 201964, "size": 4565136}
+{"name": "sum", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 1105572, "rss": 2708}
+{"name": "sum", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1009338, "rss": 2696}
+{"name": "sum", "sample": 10, "backend": "rust", "tag": "original", "ns": 1258822, "rss": 3140}
+{"name": "sum", "sample": 10, "backend": "llvm", "tag": "held", "ns": 358570, "rss": 2060}
+{"name": "sum", "sample": 10, "backend": "rust", "tag": "held", "ns": 438780, "rss": 2172}
+{"name": "sum", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 391248, "rss": 2188}
+{"name": "sum", "sample": 10, "backend": "rust", "tag": "new", "ns": 487313, "rss": 2116}
+{"name": "sum", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 468655, "rss": 2124}
+{"name": "sum", "sample": 10, "backend": "llvm", "tag": "new", "ns": 415645, "rss": 2184}
+{"name": "sum", "sample": 11, "backend": "llvm", "tag": "build", "ns": 62357608, "rss": 84780, "size": 683672}
+{"name": "sum", "sample": 11, "backend": "rust", "tag": "build", "ns": 779707843, "rss": 199852, "size": 4565112}
+{"name": "sum", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 26948879, "rss": 19684, "size": 683672}
+{"name": "sum", "sample": 11, "backend": "llvm", "tag": "original", "ns": 1113574, "rss": 2636}
+{"name": "sum", "sample": 11, "backend": "rust", "tag": "original", "ns": 1335578, "rss": 3204}
+{"name": "sum", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 1096529, "rss": 2708}
+{"name": "sum", "sample": 11, "backend": "rust", "tag": "held", "ns": 536687, "rss": 2108}
+{"name": "sum", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 525390, "rss": 2168}
+{"name": "sum", "sample": 11, "backend": "llvm", "tag": "held", "ns": 482946, "rss": 2148}
+{"name": "sum", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 472571, "rss": 2124}
+{"name": "sum", "sample": 11, "backend": "llvm", "tag": "new", "ns": 483617, "rss": 2124}
+{"name": "sum", "sample": 11, "backend": "rust", "tag": "new", "ns": 550828, "rss": 2116}
+{"name": "squares", "sample": 0, "backend": "rust", "tag": "build", "ns": 883379749, "rss": 194928, "size": 4573064}
+{"name": "squares", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 28163325, "rss": 19996, "size": 687808}
+{"name": "squares", "sample": 0, "backend": "llvm", "tag": "build", "ns": 71263569, "rss": 86372, "size": 683704}
+{"name": "squares", "sample": 0, "backend": "rust", "tag": "original", "ns": 1712635, "rss": 3656}
+{"name": "squares", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 1679255, "rss": 2648}
+{"name": "squares", "sample": 0, "backend": "llvm", "tag": "original", "ns": 1270009, "rss": 3148}
+{"name": "squares", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 442415, "rss": 2160}
+{"name": "squares", "sample": 0, "backend": "llvm", "tag": "held", "ns": 393572, "rss": 2184}
+{"name": "squares", "sample": 0, "backend": "rust", "tag": "held", "ns": 457488, "rss": 2120}
+{"name": "squares", "sample": 0, "backend": "llvm", "tag": "new", "ns": 419320, "rss": 2148}
+{"name": "squares", "sample": 0, "backend": "rust", "tag": "new", "ns": 511379, "rss": 2120}
+{"name": "squares", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 500132, "rss": 2156}
+{"name": "squares", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 26996761, "rss": 19804, "size": 687808}
+{"name": "squares", "sample": 1, "backend": "llvm", "tag": "build", "ns": 76126550, "rss": 86336, "size": 683704}
+{"name": "squares", "sample": 1, "backend": "rust", "tag": "build", "ns": 844188262, "rss": 192280, "size": 4573056}
+{"name": "squares", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 1808499, "rss": 2652}
+{"name": "squares", "sample": 1, "backend": "llvm", "tag": "original", "ns": 1245193, "rss": 3152}
+{"name": "squares", "sample": 1, "backend": "rust", "tag": "original", "ns": 1539194, "rss": 3656}
+{"name": "squares", "sample": 1, "backend": "llvm", "tag": "held", "ns": 396997, "rss": 2124}
+{"name": "squares", "sample": 1, "backend": "rust", "tag": "held", "ns": 504479, "rss": 2152}
+{"name": "squares", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 395555, "rss": 2128}
+{"name": "squares", "sample": 1, "backend": "rust", "tag": "new", "ns": 484478, "rss": 2120}
+{"name": "squares", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 466301, "rss": 2128}
+{"name": "squares", "sample": 1, "backend": "llvm", "tag": "new", "ns": 421354, "rss": 2124}
+{"name": "squares", "sample": 2, "backend": "llvm", "tag": "build", "ns": 79703058, "rss": 86324, "size": 683704}
+{"name": "squares", "sample": 2, "backend": "rust", "tag": "build", "ns": 859038592, "rss": 198540, "size": 4573056}
+{"name": "squares", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 27234789, "rss": 19952, "size": 687808}
+{"name": "squares", "sample": 2, "backend": "llvm", "tag": "original", "ns": 1408868, "rss": 2660}
+{"name": "squares", "sample": 2, "backend": "rust", "tag": "original", "ns": 1693155, "rss": 3656}
+{"name": "squares", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 1683201, "rss": 3152}
+{"name": "squares", "sample": 2, "backend": "rust", "tag": "held", "ns": 476216, "rss": 2168}
+{"name": "squares", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 430708, "rss": 2124}
+{"name": "squares", "sample": 2, "backend": "llvm", "tag": "held", "ns": 398729, "rss": 2156}
+{"name": "squares", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 479290, "rss": 2128}
+{"name": "squares", "sample": 2, "backend": "llvm", "tag": "new", "ns": 460552, "rss": 2184}
+{"name": "squares", "sample": 2, "backend": "rust", "tag": "new", "ns": 526511, "rss": 2188}
+{"name": "squares", "sample": 3, "backend": "rust", "tag": "build", "ns": 858691610, "rss": 200708, "size": 4573056}
+{"name": "squares", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 26700015, "rss": 19840, "size": 687808}
+{"name": "squares", "sample": 3, "backend": "llvm", "tag": "build", "ns": 82346322, "rss": 86292, "size": 683704}
+{"name": "squares", "sample": 3, "backend": "rust", "tag": "original", "ns": 1787327, "rss": 3636}
+{"name": "squares", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 1953578, "rss": 2636}
+{"name": "squares", "sample": 3, "backend": "llvm", "tag": "original", "ns": 1315999, "rss": 2660}
+{"name": "squares", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 489356, "rss": 2128}
+{"name": "squares", "sample": 3, "backend": "llvm", "tag": "held", "ns": 428024, "rss": 2124}
+{"name": "squares", "sample": 3, "backend": "rust", "tag": "held", "ns": 521293, "rss": 2184}
+{"name": "squares", "sample": 3, "backend": "llvm", "tag": "new", "ns": 463397, "rss": 2156}
+{"name": "squares", "sample": 3, "backend": "rust", "tag": "new", "ns": 585410, "rss": 2120}
+{"name": "squares", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 594344, "rss": 2128}
+{"name": "squares", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 27845207, "rss": 19912, "size": 687808}
+{"name": "squares", "sample": 4, "backend": "llvm", "tag": "build", "ns": 83527077, "rss": 86328, "size": 683704}
+{"name": "squares", "sample": 4, "backend": "rust", "tag": "build", "ns": 859105061, "rss": 199780, "size": 4573064}
+{"name": "squares", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 1840647, "rss": 3152}
+{"name": "squares", "sample": 4, "backend": "llvm", "tag": "original", "ns": 1251822, "rss": 2660}
+{"name": "squares", "sample": 4, "backend": "rust", "tag": "original", "ns": 1552905, "rss": 3720}
+{"name": "squares", "sample": 4, "backend": "llvm", "tag": "held", "ns": 399290, "rss": 2148}
+{"name": "squares", "sample": 4, "backend": "rust", "tag": "held", "ns": 445119, "rss": 2184}
+{"name": "squares", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 433612, "rss": 2124}
+{"name": "squares", "sample": 4, "backend": "rust", "tag": "new", "ns": 492921, "rss": 2116}
+{"name": "squares", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 474784, "rss": 2128}
+{"name": "squares", "sample": 4, "backend": "llvm", "tag": "new", "ns": 424178, "rss": 2124}
+{"name": "squares", "sample": 5, "backend": "llvm", "tag": "build", "ns": 108812666, "rss": 84028, "size": 683704}
+{"name": "squares", "sample": 5, "backend": "rust", "tag": "build", "ns": 1269592923, "rss": 200132, "size": 4573048}
+{"name": "squares", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 32744844, "rss": 20228, "size": 687808}
+{"name": "squares", "sample": 5, "backend": "llvm", "tag": "original", "ns": 1513435, "rss": 2628}
+{"name": "squares", "sample": 5, "backend": "rust", "tag": "original", "ns": 1885595, "rss": 3656}
+{"name": "squares", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 2167048, "rss": 2668}
+{"name": "squares", "sample": 5, "backend": "rust", "tag": "held", "ns": 658460, "rss": 2116}
+{"name": "squares", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 562616, "rss": 2160}
+{"name": "squares", "sample": 5, "backend": "llvm", "tag": "held", "ns": 581885, "rss": 2140}
+{"name": "squares", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 653593, "rss": 2128}
+{"name": "squares", "sample": 5, "backend": "llvm", "tag": "new", "ns": 607393, "rss": 2148}
+{"name": "squares", "sample": 5, "backend": "rust", "tag": "new", "ns": 620452, "rss": 2108}
+{"name": "squares", "sample": 6, "backend": "rust", "tag": "build", "ns": 1022739656, "rss": 202288, "size": 4573048}
+{"name": "squares", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 28235604, "rss": 20240, "size": 687808}
+{"name": "squares", "sample": 6, "backend": "llvm", "tag": "build", "ns": 83454067, "rss": 86332, "size": 683704}
+{"name": "squares", "sample": 6, "backend": "rust", "tag": "original", "ns": 1825134, "rss": 3656}
+{"name": "squares", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 1867378, "rss": 3152}
+{"name": "squares", "sample": 6, "backend": "llvm", "tag": "original", "ns": 1308748, "rss": 3144}
+{"name": "squares", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 3744200, "rss": 2168}
+{"name": "squares", "sample": 6, "backend": "llvm", "tag": "held", "ns": 458399, "rss": 2124}
+{"name": "squares", "sample": 6, "backend": "rust", "tag": "held", "ns": 603778, "rss": 2120}
+{"name": "squares", "sample": 6, "backend": "llvm", "tag": "new", "ns": 542525, "rss": 2124}
+{"name": "squares", "sample": 6, "backend": "rust", "tag": "new", "ns": 616266, "rss": 2184}
+{"name": "squares", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 661434, "rss": 2124}
+{"name": "squares", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 34665231, "rss": 20064, "size": 687808}
+{"name": "squares", "sample": 7, "backend": "llvm", "tag": "build", "ns": 85203749, "rss": 85792, "size": 683704}
+{"name": "squares", "sample": 7, "backend": "rust", "tag": "build", "ns": 935675280, "rss": 204216, "size": 4573080}
+{"name": "squares", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 1904864, "rss": 2628}
+{"name": "squares", "sample": 7, "backend": "llvm", "tag": "original", "ns": 1439844, "rss": 3152}
+{"name": "squares", "sample": 7, "backend": "rust", "tag": "original", "ns": 1712014, "rss": 3632}
+{"name": "squares", "sample": 7, "backend": "llvm", "tag": "held", "ns": 465580, "rss": 2120}
+{"name": "squares", "sample": 7, "backend": "rust", "tag": "held", "ns": 505650, "rss": 2184}
+{"name": "squares", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 591970, "rss": 2192}
+{"name": "squares", "sample": 7, "backend": "rust", "tag": "new", "ns": 575084, "rss": 2184}
+{"name": "squares", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 538169, "rss": 2164}
+{"name": "squares", "sample": 7, "backend": "llvm", "tag": "new", "ns": 503747, "rss": 2196}
+{"name": "squares", "sample": 8, "backend": "llvm", "tag": "build", "ns": 84122323, "rss": 86240, "size": 683704}
+{"name": "squares", "sample": 8, "backend": "rust", "tag": "build", "ns": 892026532, "rss": 200240, "size": 4573064}
+{"name": "squares", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 26624161, "rss": 20216, "size": 687808}
+{"name": "squares", "sample": 8, "backend": "llvm", "tag": "original", "ns": 1369779, "rss": 2656}
+{"name": "squares", "sample": 8, "backend": "rust", "tag": "original", "ns": 1680757, "rss": 3656}
+{"name": "squares", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 1714668, "rss": 2632}
+{"name": "squares", "sample": 8, "backend": "rust", "tag": "held", "ns": 471148, "rss": 2120}
+{"name": "squares", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 423577, "rss": 2128}
+{"name": "squares", "sample": 8, "backend": "llvm", "tag": "held", "ns": 397177, "rss": 2152}
+{"name": "squares", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 506492, "rss": 2188}
+{"name": "squares", "sample": 8, "backend": "llvm", "tag": "new", "ns": 432821, "rss": 2124}
+{"name": "squares", "sample": 8, "backend": "rust", "tag": "new", "ns": 513552, "rss": 2076}
+{"name": "squares", "sample": 9, "backend": "rust", "tag": "build", "ns": 867887498, "rss": 200724, "size": 4573064}
+{"name": "squares", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 27346177, "rss": 20336, "size": 687808}
+{"name": "squares", "sample": 9, "backend": "llvm", "tag": "build", "ns": 76623929, "rss": 86352, "size": 683704}
+{"name": "squares", "sample": 9, "backend": "rust", "tag": "original", "ns": 1688679, "rss": 3720}
+{"name": "squares", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 1730602, "rss": 2628}
+{"name": "squares", "sample": 9, "backend": "llvm", "tag": "original", "ns": 1238141, "rss": 2600}
+{"name": "squares", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 436416, "rss": 2128}
+{"name": "squares", "sample": 9, "backend": "llvm", "tag": "held", "ns": 387894, "rss": 2120}
+{"name": "squares", "sample": 9, "backend": "rust", "tag": "held", "ns": 548244, "rss": 2120}
+{"name": "squares", "sample": 9, "backend": "llvm", "tag": "new", "ns": 427402, "rss": 2124}
+{"name": "squares", "sample": 9, "backend": "rust", "tag": "new", "ns": 513602, "rss": 2116}
+{"name": "squares", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 492420, "rss": 2128}
+{"name": "squares", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 27021929, "rss": 20208, "size": 687808}
+{"name": "squares", "sample": 10, "backend": "llvm", "tag": "build", "ns": 75020558, "rss": 86368, "size": 683704}
+{"name": "squares", "sample": 10, "backend": "rust", "tag": "build", "ns": 867973808, "rss": 202744, "size": 4573064}
+{"name": "squares", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 1892426, "rss": 2640}
+{"name": "squares", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1483471, "rss": 2636}
+{"name": "squares", "sample": 10, "backend": "rust", "tag": "original", "ns": 1674228, "rss": 3648}
+{"name": "squares", "sample": 10, "backend": "llvm", "tag": "held", "ns": 446571, "rss": 2124}
+{"name": "squares", "sample": 10, "backend": "rust", "tag": "held", "ns": 486362, "rss": 2120}
+{"name": "squares", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 443687, "rss": 2192}
+{"name": "squares", "sample": 10, "backend": "rust", "tag": "new", "ns": 549797, "rss": 2120}
+{"name": "squares", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 516977, "rss": 2128}
+{"name": "squares", "sample": 10, "backend": "llvm", "tag": "new", "ns": 471169, "rss": 2124}
+{"name": "squares", "sample": 11, "backend": "llvm", "tag": "build", "ns": 76256466, "rss": 86300, "size": 683704}
+{"name": "squares", "sample": 11, "backend": "rust", "tag": "build", "ns": 860042522, "rss": 200612, "size": 4573064}
+{"name": "squares", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 26786985, "rss": 19560, "size": 687808}
+{"name": "squares", "sample": 11, "backend": "llvm", "tag": "original", "ns": 1332453, "rss": 2656}
+{"name": "squares", "sample": 11, "backend": "rust", "tag": "original", "ns": 1567046, "rss": 3656}
+{"name": "squares", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 1669510, "rss": 3152}
+{"name": "squares", "sample": 11, "backend": "rust", "tag": "held", "ns": 463136, "rss": 2208}
+{"name": "squares", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 410647, "rss": 2128}
+{"name": "squares", "sample": 11, "backend": "llvm", "tag": "held", "ns": 431639, "rss": 2124}
+{"name": "squares", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 471439, "rss": 2128}
+{"name": "squares", "sample": 11, "backend": "llvm", "tag": "new", "ns": 472521, "rss": 2168}
+{"name": "squares", "sample": 11, "backend": "rust", "tag": "new", "ns": 493432, "rss": 2120}
+{"name": "energy", "sample": 0, "backend": "rust", "tag": "build", "ns": 817750425, "rss": 200552, "size": 4618152}
+{"name": "energy", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 28006039, "rss": 20320, "size": 683712}
+{"name": "energy", "sample": 0, "backend": "llvm", "tag": "build", "ns": 71898454, "rss": 85980, "size": 683704}
+{"name": "energy", "sample": 0, "backend": "rust", "tag": "original", "ns": 2050083, "rss": 3632}
+{"name": "energy", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 1750862, "rss": 2652}
+{"name": "energy", "sample": 0, "backend": "llvm", "tag": "original", "ns": 1350531, "rss": 3148}
+{"name": "energy", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 443667, "rss": 2184}
+{"name": "energy", "sample": 0, "backend": "llvm", "tag": "held", "ns": 405510, "rss": 2184}
+{"name": "energy", "sample": 0, "backend": "rust", "tag": "held", "ns": 516006, "rss": 2092}
+{"name": "energy", "sample": 0, "backend": "llvm", "tag": "new", "ns": 500933, "rss": 2168}
+{"name": "energy", "sample": 0, "backend": "rust", "tag": "new", "ns": 622646, "rss": 2092}
+{"name": "energy", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 524158, "rss": 2120}
+{"name": "energy", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 26843781, "rss": 20192, "size": 683712}
+{"name": "energy", "sample": 1, "backend": "llvm", "tag": "build", "ns": 68942849, "rss": 85984, "size": 683704}
+{"name": "energy", "sample": 1, "backend": "rust", "tag": "build", "ns": 831424324, "rss": 200640, "size": 4618160}
+{"name": "energy", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 1917633, "rss": 2612}
+{"name": "energy", "sample": 1, "backend": "llvm", "tag": "original", "ns": 1462038, "rss": 2652}
+{"name": "energy", "sample": 1, "backend": "rust", "tag": "original", "ns": 1954308, "rss": 3708}
+{"name": "energy", "sample": 1, "backend": "llvm", "tag": "held", "ns": 425209, "rss": 2124}
+{"name": "energy", "sample": 1, "backend": "rust", "tag": "held", "ns": 619101, "rss": 2188}
+{"name": "energy", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 476316, "rss": 2188}
+{"name": "energy", "sample": 1, "backend": "rust", "tag": "new", "ns": 723187, "rss": 2140}
+{"name": "energy", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 676267, "rss": 2184}
+{"name": "energy", "sample": 1, "backend": "llvm", "tag": "new", "ns": 507683, "rss": 2128}
+{"name": "energy", "sample": 2, "backend": "llvm", "tag": "build", "ns": 74877833, "rss": 86424, "size": 683704}
+{"name": "energy", "sample": 2, "backend": "rust", "tag": "build", "ns": 819442829, "rss": 200600, "size": 4618152}
+{"name": "energy", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 35150450, "rss": 20400, "size": 683712}
+{"name": "energy", "sample": 2, "backend": "llvm", "tag": "original", "ns": 1407216, "rss": 3152}
+{"name": "energy", "sample": 2, "backend": "rust", "tag": "original", "ns": 1898564, "rss": 3628}
+{"name": "energy", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 1740026, "rss": 2624}
+{"name": "energy", "sample": 2, "backend": "rust", "tag": "held", "ns": 509636, "rss": 2124}
+{"name": "energy", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 423066, "rss": 2152}
+{"name": "energy", "sample": 2, "backend": "llvm", "tag": "held", "ns": 385209, "rss": 1664}
+{"name": "energy", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 490257, "rss": 2132}
+{"name": "energy", "sample": 2, "backend": "llvm", "tag": "new", "ns": 442786, "rss": 2192}
+{"name": "energy", "sample": 2, "backend": "rust", "tag": "new", "ns": 533542, "rss": 2144}
+{"name": "energy", "sample": 3, "backend": "rust", "tag": "build", "ns": 831975503, "rss": 200612, "size": 4618152}
+{"name": "energy", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 36016202, "rss": 20212, "size": 683712}
+{"name": "energy", "sample": 3, "backend": "llvm", "tag": "build", "ns": 70858700, "rss": 85940, "size": 683704}
+{"name": "energy", "sample": 3, "backend": "rust", "tag": "original", "ns": 1938374, "rss": 3644}
+{"name": "energy", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 1720908, "rss": 2652}
+{"name": "energy", "sample": 3, "backend": "llvm", "tag": "original", "ns": 1297231, "rss": 2652}
+{"name": "energy", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 407283, "rss": 2184}
+{"name": "energy", "sample": 3, "backend": "llvm", "tag": "held", "ns": 437998, "rss": 2148}
+{"name": "energy", "sample": 3, "backend": "rust", "tag": "held", "ns": 468424, "rss": 2104}
+{"name": "energy", "sample": 3, "backend": "llvm", "tag": "new", "ns": 449516, "rss": 2184}
+{"name": "energy", "sample": 3, "backend": "rust", "tag": "new", "ns": 538349, "rss": 2144}
+{"name": "energy", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 491388, "rss": 2196}
+{"name": "energy", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 27112405, "rss": 20220, "size": 683712}
+{"name": "energy", "sample": 4, "backend": "llvm", "tag": "build", "ns": 72875994, "rss": 85880, "size": 683704}
+{"name": "energy", "sample": 4, "backend": "rust", "tag": "build", "ns": 816980277, "rss": 200676, "size": 4618152}
+{"name": "energy", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 1919717, "rss": 3152}
+{"name": "energy", "sample": 4, "backend": "llvm", "tag": "original", "ns": 1414517, "rss": 2644}
+{"name": "energy", "sample": 4, "backend": "rust", "tag": "original", "ns": 1892726, "rss": 3644}
+{"name": "energy", "sample": 4, "backend": "llvm", "tag": "held", "ns": 402735, "rss": 2152}
+{"name": "energy", "sample": 4, "backend": "rust", "tag": "held", "ns": 487323, "rss": 2156}
+{"name": "energy", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 441544, "rss": 2192}
+{"name": "energy", "sample": 4, "backend": "rust", "tag": "new", "ns": 566511, "rss": 2140}
+{"name": "energy", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 493932, "rss": 2060}
+{"name": "energy", "sample": 4, "backend": "llvm", "tag": "new", "ns": 442906, "rss": 2124}
+{"name": "energy", "sample": 5, "backend": "llvm", "tag": "build", "ns": 73378919, "rss": 86356, "size": 683704}
+{"name": "energy", "sample": 5, "backend": "rust", "tag": "build", "ns": 848560070, "rss": 200580, "size": 4618152}
+{"name": "energy", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 37056256, "rss": 20148, "size": 683712}
+{"name": "energy", "sample": 5, "backend": "llvm", "tag": "original", "ns": 1507767, "rss": 3148}
+{"name": "energy", "sample": 5, "backend": "rust", "tag": "original", "ns": 1974068, "rss": 3676}
+{"name": "energy", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 1751694, "rss": 3148}
+{"name": "energy", "sample": 5, "backend": "rust", "tag": "held", "ns": 537138, "rss": 2152}
+{"name": "energy", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 464509, "rss": 2196}
+{"name": "energy", "sample": 5, "backend": "llvm", "tag": "held", "ns": 444218, "rss": 2160}
+{"name": "energy", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 569826, "rss": 2164}
+{"name": "energy", "sample": 5, "backend": "llvm", "tag": "new", "ns": 499501, "rss": 2148}
+{"name": "energy", "sample": 5, "backend": "rust", "tag": "new", "ns": 586853, "rss": 2092}
+{"name": "energy", "sample": 6, "backend": "rust", "tag": "build", "ns": 845483824, "rss": 202732, "size": 4618152}
+{"name": "energy", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 35718225, "rss": 20148, "size": 683712}
+{"name": "energy", "sample": 6, "backend": "llvm", "tag": "build", "ns": 77748940, "rss": 85972, "size": 683704}
+{"name": "energy", "sample": 6, "backend": "rust", "tag": "original", "ns": 2060057, "rss": 3628}
+{"name": "energy", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 1851314, "rss": 2656}
+{"name": "energy", "sample": 6, "backend": "llvm", "tag": "original", "ns": 1621298, "rss": 3144}
+{"name": "energy", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 448544, "rss": 2124}
+{"name": "energy", "sample": 6, "backend": "llvm", "tag": "held", "ns": 414083, "rss": 2128}
+{"name": "energy", "sample": 6, "backend": "rust", "tag": "held", "ns": 491629, "rss": 2188}
+{"name": "energy", "sample": 6, "backend": "llvm", "tag": "new", "ns": 526902, "rss": 2124}
+{"name": "energy", "sample": 6, "backend": "rust", "tag": "new", "ns": 550868, "rss": 2108}
+{"name": "energy", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 503497, "rss": 2124}
+{"name": "energy", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 27269912, "rss": 20076, "size": 683712}
+{"name": "energy", "sample": 7, "backend": "llvm", "tag": "build", "ns": 72672829, "rss": 86460, "size": 683704}
+{"name": "energy", "sample": 7, "backend": "rust", "tag": "build", "ns": 824912715, "rss": 200516, "size": 4618152}
+{"name": "energy", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 1923573, "rss": 2640}
+{"name": "energy", "sample": 7, "backend": "llvm", "tag": "original", "ns": 1554927, "rss": 2652}
+{"name": "energy", "sample": 7, "backend": "rust", "tag": "original", "ns": 1913067, "rss": 3676}
+{"name": "energy", "sample": 7, "backend": "llvm", "tag": "held", "ns": 686663, "rss": 2188}
+{"name": "energy", "sample": 7, "backend": "rust", "tag": "held", "ns": 520182, "rss": 2140}
+{"name": "energy", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 450408, "rss": 2156}
+{"name": "energy", "sample": 7, "backend": "rust", "tag": "new", "ns": 573763, "rss": 2108}
+{"name": "energy", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 594554, "rss": 2160}
+{"name": "energy", "sample": 7, "backend": "llvm", "tag": "new", "ns": 466932, "rss": 2120}
+{"name": "energy", "sample": 8, "backend": "llvm", "tag": "build", "ns": 72424915, "rss": 85892, "size": 683704}
+{"name": "energy", "sample": 8, "backend": "rust", "tag": "build", "ns": 818251519, "rss": 200652, "size": 4618160}
+{"name": "energy", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 35268509, "rss": 19924, "size": 683712}
+{"name": "energy", "sample": 8, "backend": "llvm", "tag": "original", "ns": 1472474, "rss": 2644}
+{"name": "energy", "sample": 8, "backend": "rust", "tag": "original", "ns": 1888700, "rss": 3660}
+{"name": "energy", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 1734719, "rss": 3148}
+{"name": "energy", "sample": 8, "backend": "rust", "tag": "held", "ns": 531158, "rss": 2092}
+{"name": "energy", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 441885, "rss": 2120}
+{"name": "energy", "sample": 8, "backend": "llvm", "tag": "held", "ns": 428885, "rss": 2112}
+{"name": "energy", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 507503, "rss": 2184}
+{"name": "energy", "sample": 8, "backend": "llvm", "tag": "new", "ns": 464508, "rss": 2124}
+{"name": "energy", "sample": 8, "backend": "rust", "tag": "new", "ns": 565430, "rss": 2204}
+{"name": "energy", "sample": 9, "backend": "rust", "tag": "build", "ns": 834132318, "rss": 200692, "size": 4618136}
+{"name": "energy", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 26740706, "rss": 20316, "size": 683712}
+{"name": "energy", "sample": 9, "backend": "llvm", "tag": "build", "ns": 75012795, "rss": 85924, "size": 683704}
+{"name": "energy", "sample": 9, "backend": "rust", "tag": "original", "ns": 1909441, "rss": 3656}
+{"name": "energy", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 1721979, "rss": 3148}
+{"name": "energy", "sample": 9, "backend": "llvm", "tag": "original", "ns": 1342539, "rss": 2648}
+{"name": "energy", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 395134, "rss": 2124}
+{"name": "energy", "sample": 9, "backend": "llvm", "tag": "held", "ns": 372821, "rss": 2128}
+{"name": "energy", "sample": 9, "backend": "rust", "tag": "held", "ns": 461054, "rss": 2092}
+{"name": "energy", "sample": 9, "backend": "llvm", "tag": "new", "ns": 398078, "rss": 2124}
+{"name": "energy", "sample": 9, "backend": "rust", "tag": "new", "ns": 523578, "rss": 2148}
+{"name": "energy", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 483958, "rss": 2152}
+{"name": "energy", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 26467265, "rss": 20244, "size": 683712}
+{"name": "energy", "sample": 10, "backend": "llvm", "tag": "build", "ns": 83721530, "rss": 85968, "size": 683704}
+{"name": "energy", "sample": 10, "backend": "rust", "tag": "build", "ns": 883839335, "rss": 200576, "size": 4618136}
+{"name": "energy", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 3796519, "rss": 3148}
+{"name": "energy", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1769361, "rss": 3148}
+{"name": "energy", "sample": 10, "backend": "rust", "tag": "original", "ns": 2236423, "rss": 3692}
+{"name": "energy", "sample": 10, "backend": "llvm", "tag": "held", "ns": 410407, "rss": 2196}
+{"name": "energy", "sample": 10, "backend": "rust", "tag": "held", "ns": 584379, "rss": 2132}
+{"name": "energy", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 449566, "rss": 2184}
+{"name": "energy", "sample": 10, "backend": "rust", "tag": "new", "ns": 596637, "rss": 2108}
+{"name": "energy", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 526201, "rss": 2172}
+{"name": "energy", "sample": 10, "backend": "llvm", "tag": "new", "ns": 440763, "rss": 2132}
+{"name": "energy", "sample": 11, "backend": "llvm", "tag": "build", "ns": 77455629, "rss": 86472, "size": 683704}
+{"name": "energy", "sample": 11, "backend": "rust", "tag": "build", "ns": 909733819, "rss": 200628, "size": 4618168}
+{"name": "energy", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 31565290, "rss": 19932, "size": 683712}
+{"name": "energy", "sample": 11, "backend": "llvm", "tag": "original", "ns": 1902411, "rss": 2624}
+{"name": "energy", "sample": 11, "backend": "rust", "tag": "original", "ns": 2159066, "rss": 3680}
+{"name": "energy", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 2407590, "rss": 2652}
+{"name": "energy", "sample": 11, "backend": "rust", "tag": "held", "ns": 700984, "rss": 2108}
+{"name": "energy", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 547233, "rss": 2120}
+{"name": "energy", "sample": 11, "backend": "llvm", "tag": "held", "ns": 842937, "rss": 2196}
+{"name": "energy", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 1788830, "rss": 2124}
+{"name": "energy", "sample": 11, "backend": "llvm", "tag": "new", "ns": 892963, "rss": 2160}
+{"name": "energy", "sample": 11, "backend": "rust", "tag": "new", "ns": 924360, "rss": 2124}
+{"name": "filter", "sample": 0, "backend": "rust", "tag": "build", "ns": 558986830, "rss": 178772, "size": 4535664}
+{"name": "filter", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 34661395, "rss": 17376, "size": 679616}
+{"name": "filter", "sample": 0, "backend": "llvm", "tag": "build", "ns": 81932982, "rss": 85476, "size": 679608}
+{"name": "filter", "sample": 0, "backend": "rust", "tag": "original", "ns": 2921893, "rss": 2628}
+{"name": "filter", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 3845613, "rss": 3148}
+{"name": "filter", "sample": 0, "backend": "llvm", "tag": "original", "ns": 1699906, "rss": 3084}
+{"name": "filter", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 674344, "rss": 2124}
+{"name": "filter", "sample": 0, "backend": "llvm", "tag": "held", "ns": 512070, "rss": 2060}
+{"name": "filter", "sample": 0, "backend": "rust", "tag": "held", "ns": 558931, "rss": 2100}
+{"name": "filter", "sample": 0, "backend": "llvm", "tag": "new", "ns": 709516, "rss": 2184}
+{"name": "filter", "sample": 0, "backend": "rust", "tag": "new", "ns": 624269, "rss": 2100}
+{"name": "filter", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 1519996, "rss": 2184}
+{"name": "filter", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 36101260, "rss": 18008, "size": 679616}
+{"name": "filter", "sample": 1, "backend": "llvm", "tag": "build", "ns": 84661364, "rss": 85496, "size": 679608}
+{"name": "filter", "sample": 1, "backend": "rust", "tag": "build", "ns": 541929363, "rss": 180448, "size": 4535664}
+{"name": "filter", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 2844357, "rss": 3152}
+{"name": "filter", "sample": 1, "backend": "llvm", "tag": "original", "ns": 1525253, "rss": 2652}
+{"name": "filter", "sample": 1, "backend": "rust", "tag": "original", "ns": 1511202, "rss": 2660}
+{"name": "filter", "sample": 1, "backend": "llvm", "tag": "held", "ns": 496757, "rss": 2124}
+{"name": "filter", "sample": 1, "backend": "rust", "tag": "held", "ns": 515225, "rss": 2164}
+{"name": "filter", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 2720460, "rss": 2184}
+{"name": "filter", "sample": 1, "backend": "rust", "tag": "new", "ns": 1386234, "rss": 2100}
+{"name": "filter", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 1089919, "rss": 2164}
+{"name": "filter", "sample": 1, "backend": "llvm", "tag": "new", "ns": 591800, "rss": 2148}
+{"name": "filter", "sample": 2, "backend": "llvm", "tag": "build", "ns": 86927141, "rss": 85484, "size": 679608}
+{"name": "filter", "sample": 2, "backend": "rust", "tag": "build", "ns": 533474160, "rss": 178236, "size": 4535664}
+{"name": "filter", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 30421161, "rss": 17636, "size": 679616}
+{"name": "filter", "sample": 2, "backend": "llvm", "tag": "original", "ns": 1820577, "rss": 2636}
+{"name": "filter", "sample": 2, "backend": "rust", "tag": "original", "ns": 1425653, "rss": 2612}
+{"name": "filter", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 1668749, "rss": 2628}
+{"name": "filter", "sample": 2, "backend": "rust", "tag": "held", "ns": 501134, "rss": 2164}
+{"name": "filter", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 506471, "rss": 2168}
+{"name": "filter", "sample": 2, "backend": "llvm", "tag": "held", "ns": 500252, "rss": 2120}
+{"name": "filter", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 546211, "rss": 2184}
+{"name": "filter", "sample": 2, "backend": "llvm", "tag": "new", "ns": 562285, "rss": 2120}
+{"name": "filter", "sample": 2, "backend": "rust", "tag": "new", "ns": 591450, "rss": 2100}
+{"name": "filter", "sample": 3, "backend": "rust", "tag": "build", "ns": 529705874, "rss": 180336, "size": 4535664}
+{"name": "filter", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 32747197, "rss": 17932, "size": 679616}
+{"name": "filter", "sample": 3, "backend": "llvm", "tag": "build", "ns": 75546399, "rss": 85456, "size": 679608}
+{"name": "filter", "sample": 3, "backend": "rust", "tag": "original", "ns": 1115347, "rss": 2612}
+{"name": "filter", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 1727067, "rss": 2676}
+{"name": "filter", "sample": 3, "backend": "llvm", "tag": "original", "ns": 1694738, "rss": 2640}
+{"name": "filter", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 477228, "rss": 2124}
+{"name": "filter", "sample": 3, "backend": "llvm", "tag": "held", "ns": 509386, "rss": 2060}
+{"name": "filter", "sample": 3, "backend": "rust", "tag": "held", "ns": 488805, "rss": 2096}
+{"name": "filter", "sample": 3, "backend": "llvm", "tag": "new", "ns": 540112, "rss": 2184}
+{"name": "filter", "sample": 3, "backend": "rust", "tag": "new", "ns": 544238, "rss": 2156}
+{"name": "filter", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 583918, "rss": 2136}
+{"name": "filter", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 30194489, "rss": 17848, "size": 679616}
+{"name": "filter", "sample": 4, "backend": "llvm", "tag": "build", "ns": 82268156, "rss": 85380, "size": 679608}
+{"name": "filter", "sample": 4, "backend": "rust", "tag": "build", "ns": 524081108, "rss": 178760, "size": 4535664}
+{"name": "filter", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 4423391, "rss": 2672}
+{"name": "filter", "sample": 4, "backend": "llvm", "tag": "original", "ns": 1677963, "rss": 2628}
+{"name": "filter", "sample": 4, "backend": "rust", "tag": "original", "ns": 1560015, "rss": 2612}
+{"name": "filter", "sample": 4, "backend": "llvm", "tag": "held", "ns": 483787, "rss": 2196}
+{"name": "filter", "sample": 4, "backend": "rust", "tag": "held", "ns": 524348, "rss": 2124}
+{"name": "filter", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 488795, "rss": 2124}
+{"name": "filter", "sample": 4, "backend": "rust", "tag": "new", "ns": 579571, "rss": 2100}
+{"name": "filter", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 589657, "rss": 2124}
+{"name": "filter", "sample": 4, "backend": "llvm", "tag": "new", "ns": 552030, "rss": 2120}
+{"name": "filter", "sample": 5, "backend": "llvm", "tag": "build", "ns": 68108535, "rss": 85452, "size": 679608}
+{"name": "filter", "sample": 5, "backend": "rust", "tag": "build", "ns": 528760043, "rss": 178200, "size": 4535664}
+{"name": "filter", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 31961005, "rss": 17776, "size": 679616}
+{"name": "filter", "sample": 5, "backend": "llvm", "tag": "original", "ns": 1801649, "rss": 2648}
+{"name": "filter", "sample": 5, "backend": "rust", "tag": "original", "ns": 1502749, "rss": 2608}
+{"name": "filter", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 1750042, "rss": 2688}
+{"name": "filter", "sample": 5, "backend": "rust", "tag": "held", "ns": 532771, "rss": 2128}
+{"name": "filter", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 575175, "rss": 2184}
+{"name": "filter", "sample": 5, "backend": "llvm", "tag": "held", "ns": 487393, "rss": 2124}
+{"name": "filter", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 629847, "rss": 2168}
+{"name": "filter", "sample": 5, "backend": "llvm", "tag": "new", "ns": 566011, "rss": 2196}
+{"name": "filter", "sample": 5, "backend": "rust", "tag": "new", "ns": 689937, "rss": 2132}
+{"name": "filter", "sample": 6, "backend": "rust", "tag": "build", "ns": 528387443, "rss": 178296, "size": 4535664}
+{"name": "filter", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 28039499, "rss": 18020, "size": 679616}
+{"name": "filter", "sample": 6, "backend": "llvm", "tag": "build", "ns": 78147069, "rss": 85400, "size": 679608}
+{"name": "filter", "sample": 6, "backend": "rust", "tag": "original", "ns": 1496920, "rss": 2676}
+{"name": "filter", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 1667397, "rss": 2648}
+{"name": "filter", "sample": 6, "backend": "llvm", "tag": "original", "ns": 1708629, "rss": 2660}
+{"name": "filter", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 513742, "rss": 2168}
+{"name": "filter", "sample": 6, "backend": "llvm", "tag": "held", "ns": 484878, "rss": 2124}
+{"name": "filter", "sample": 6, "backend": "rust", "tag": "held", "ns": 555606, "rss": 2164}
+{"name": "filter", "sample": 6, "backend": "llvm", "tag": "new", "ns": 571008, "rss": 2128}
+{"name": "filter", "sample": 6, "backend": "rust", "tag": "new", "ns": 591389, "rss": 2148}
+{"name": "filter", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 580723, "rss": 2184}
+{"name": "filter", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 34316647, "rss": 17916, "size": 679616}
+{"name": "filter", "sample": 7, "backend": "llvm", "tag": "build", "ns": 81990397, "rss": 85436, "size": 679608}
+{"name": "filter", "sample": 7, "backend": "rust", "tag": "build", "ns": 519990067, "rss": 178280, "size": 4535664}
+{"name": "filter", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 1459665, "rss": 2652}
+{"name": "filter", "sample": 7, "backend": "llvm", "tag": "original", "ns": 1306024, "rss": 2656}
+{"name": "filter", "sample": 7, "backend": "rust", "tag": "original", "ns": 1454667, "rss": 2612}
+{"name": "filter", "sample": 7, "backend": "llvm", "tag": "held", "ns": 482115, "rss": 2128}
+{"name": "filter", "sample": 7, "backend": "rust", "tag": "held", "ns": 499111, "rss": 2164}
+{"name": "filter", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 463217, "rss": 2136}
+{"name": "filter", "sample": 7, "backend": "rust", "tag": "new", "ns": 533602, "rss": 2100}
+{"name": "filter", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 518600, "rss": 2144}
+{"name": "filter", "sample": 7, "backend": "llvm", "tag": "new", "ns": 514023, "rss": 2164}
+{"name": "filter", "sample": 8, "backend": "llvm", "tag": "build", "ns": 80764464, "rss": 85620, "size": 679608}
+{"name": "filter", "sample": 8, "backend": "rust", "tag": "build", "ns": 538538256, "rss": 180504, "size": 4535664}
+{"name": "filter", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 32811965, "rss": 18024, "size": 679616}
+{"name": "filter", "sample": 8, "backend": "llvm", "tag": "original", "ns": 1758193, "rss": 2652}
+{"name": "filter", "sample": 8, "backend": "rust", "tag": "original", "ns": 1457210, "rss": 2608}
+{"name": "filter", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 1667598, "rss": 2624}
+{"name": "filter", "sample": 8, "backend": "rust", "tag": "held", "ns": 487443, "rss": 2148}
+{"name": "filter", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 451128, "rss": 2184}
+{"name": "filter", "sample": 8, "backend": "llvm", "tag": "held", "ns": 460953, "rss": 2188}
+{"name": "filter", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 534895, "rss": 2060}
+{"name": "filter", "sample": 8, "backend": "llvm", "tag": "new", "ns": 515425, "rss": 2124}
+{"name": "filter", "sample": 8, "backend": "rust", "tag": "new", "ns": 523397, "rss": 2100}
+{"name": "filter", "sample": 9, "backend": "rust", "tag": "build", "ns": 524315691, "rss": 178260, "size": 4535664}
+{"name": "filter", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 30761151, "rss": 17556, "size": 679616}
+{"name": "filter", "sample": 9, "backend": "llvm", "tag": "build", "ns": 69963034, "rss": 85484, "size": 679608}
+{"name": "filter", "sample": 9, "backend": "rust", "tag": "original", "ns": 1441578, "rss": 2612}
+{"name": "filter", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 1641668, "rss": 2656}
+{"name": "filter", "sample": 9, "backend": "llvm", "tag": "original", "ns": 1537943, "rss": 2656}
+{"name": "filter", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 441293, "rss": 2124}
+{"name": "filter", "sample": 9, "backend": "llvm", "tag": "held", "ns": 413992, "rss": 2188}
+{"name": "filter", "sample": 9, "backend": "rust", "tag": "held", "ns": 418990, "rss": 2148}
+{"name": "filter", "sample": 9, "backend": "llvm", "tag": "new", "ns": 523277, "rss": 2132}
+{"name": "filter", "sample": 9, "backend": "rust", "tag": "new", "ns": 464629, "rss": 2100}
+{"name": "filter", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 586732, "rss": 2184}
+{"name": "filter", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 30107959, "rss": 16980, "size": 679616}
+{"name": "filter", "sample": 10, "backend": "llvm", "tag": "build", "ns": 76249046, "rss": 85480, "size": 679608}
+{"name": "filter", "sample": 10, "backend": "rust", "tag": "build", "ns": 512167706, "rss": 178220, "size": 4535664}
+{"name": "filter", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 1768469, "rss": 2632}
+{"name": "filter", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1639645, "rss": 2636}
+{"name": "filter", "sample": 10, "backend": "rust", "tag": "original", "ns": 1377872, "rss": 2676}
+{"name": "filter", "sample": 10, "backend": "llvm", "tag": "held", "ns": 452090, "rss": 2120}
+{"name": "filter", "sample": 10, "backend": "rust", "tag": "held", "ns": 471288, "rss": 2100}
+{"name": "filter", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 455294, "rss": 2184}
+{"name": "filter", "sample": 10, "backend": "rust", "tag": "new", "ns": 519962, "rss": 2164}
+{"name": "filter", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 516757, "rss": 2160}
+{"name": "filter", "sample": 10, "backend": "llvm", "tag": "new", "ns": 519842, "rss": 2124}
+{"name": "filter", "sample": 11, "backend": "llvm", "tag": "build", "ns": 78915954, "rss": 85604, "size": 679608}
+{"name": "filter", "sample": 11, "backend": "rust", "tag": "build", "ns": 535855122, "rss": 177844, "size": 4535664}
+{"name": "filter", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 26505363, "rss": 18056, "size": 679616}
+{"name": "filter", "sample": 11, "backend": "llvm", "tag": "original", "ns": 1726606, "rss": 3144}
+{"name": "filter", "sample": 11, "backend": "rust", "tag": "original", "ns": 1459104, "rss": 2676}
+{"name": "filter", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 1668989, "rss": 2652}
+{"name": "filter", "sample": 11, "backend": "rust", "tag": "held", "ns": 491369, "rss": 2148}
+{"name": "filter", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 458169, "rss": 2192}
+{"name": "filter", "sample": 11, "backend": "llvm", "tag": "held", "ns": 478860, "rss": 2156}
+{"name": "filter", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 528074, "rss": 2136}
+{"name": "filter", "sample": 11, "backend": "llvm", "tag": "new", "ns": 693042, "rss": 2200}
+{"name": "filter", "sample": 11, "backend": "rust", "tag": "new", "ns": 550117, "rss": 2100}
+{"name": "fused", "sample": 0, "backend": "rust", "tag": "build", "ns": 970620088, "rss": 202812, "size": 4577408}
+{"name": "fused", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 42058448, "rss": 19668, "size": 687952}
+{"name": "fused", "sample": 0, "backend": "llvm", "tag": "build", "ns": 99592274, "rss": 86264, "size": 683856}
+{"name": "fused", "sample": 0, "backend": "rust", "tag": "original", "ns": 3259571, "rss": 4684}
+{"name": "fused", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 4633386, "rss": 4112}
+{"name": "fused", "sample": 0, "backend": "llvm", "tag": "original", "ns": 2252166, "rss": 4176}
+{"name": "fused", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 658109, "rss": 2128}
+{"name": "fused", "sample": 0, "backend": "llvm", "tag": "held", "ns": 491008, "rss": 2124}
+{"name": "fused", "sample": 0, "backend": "rust", "tag": "held", "ns": 597909, "rss": 2184}
+{"name": "fused", "sample": 0, "backend": "llvm", "tag": "new", "ns": 590398, "rss": 2156}
+{"name": "fused", "sample": 0, "backend": "rust", "tag": "new", "ns": 738581, "rss": 2124}
+{"name": "fused", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 894134, "rss": 2152}
+{"name": "fused", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 33550836, "rss": 20228, "size": 687952}
+{"name": "fused", "sample": 1, "backend": "llvm", "tag": "build", "ns": 104286491, "rss": 86364, "size": 683856}
+{"name": "fused", "sample": 1, "backend": "rust", "tag": "build", "ns": 865841236, "rss": 200712, "size": 4577432}
+{"name": "fused", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 4040024, "rss": 4176}
+{"name": "fused", "sample": 1, "backend": "llvm", "tag": "original", "ns": 1809681, "rss": 4108}
+{"name": "fused", "sample": 1, "backend": "rust", "tag": "original", "ns": 2184795, "rss": 4748}
+{"name": "fused", "sample": 1, "backend": "llvm", "tag": "held", "ns": 591269, "rss": 2184}
+{"name": "fused", "sample": 1, "backend": "rust", "tag": "held", "ns": 511359, "rss": 2188}
+{"name": "fused", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 604619, "rss": 2196}
+{"name": "fused", "sample": 1, "backend": "rust", "tag": "new", "ns": 598550, "rss": 2124}
+{"name": "fused", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 769737, "rss": 2200}
+{"name": "fused", "sample": 1, "backend": "llvm", "tag": "new", "ns": 523608, "rss": 2196}
+{"name": "fused", "sample": 2, "backend": "llvm", "tag": "build", "ns": 86932689, "rss": 86816, "size": 683856}
+{"name": "fused", "sample": 2, "backend": "rust", "tag": "build", "ns": 872510574, "rss": 200052, "size": 4577416}
+{"name": "fused", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 27413928, "rss": 19968, "size": 687952}
+{"name": "fused", "sample": 2, "backend": "llvm", "tag": "original", "ns": 1849271, "rss": 4172}
+{"name": "fused", "sample": 2, "backend": "rust", "tag": "original", "ns": 2273569, "rss": 4736}
+{"name": "fused", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 3875487, "rss": 4160}
+{"name": "fused", "sample": 2, "backend": "rust", "tag": "held", "ns": 636867, "rss": 2124}
+{"name": "fused", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 584959, "rss": 2128}
+{"name": "fused", "sample": 2, "backend": "llvm", "tag": "held", "ns": 462415, "rss": 2164}
+{"name": "fused", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 790709, "rss": 2136}
+{"name": "fused", "sample": 2, "backend": "llvm", "tag": "new", "ns": 545600, "rss": 2188}
+{"name": "fused", "sample": 2, "backend": "rust", "tag": "new", "ns": 644659, "rss": 2184}
+{"name": "fused", "sample": 3, "backend": "rust", "tag": "build", "ns": 856401674, "rss": 200152, "size": 4577424}
+{"name": "fused", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 35433837, "rss": 20028, "size": 687952}
+{"name": "fused", "sample": 3, "backend": "llvm", "tag": "build", "ns": 85133644, "rss": 86396, "size": 683856}
+{"name": "fused", "sample": 3, "backend": "rust", "tag": "original", "ns": 2223673, "rss": 4684}
+{"name": "fused", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 3738451, "rss": 3672}
+{"name": "fused", "sample": 3, "backend": "llvm", "tag": "original", "ns": 1685434, "rss": 4160}
+{"name": "fused", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 531089, "rss": 2064}
+{"name": "fused", "sample": 3, "backend": "llvm", "tag": "held", "ns": 409926, "rss": 2148}
+{"name": "fused", "sample": 3, "backend": "rust", "tag": "held", "ns": 464539, "rss": 2124}
+{"name": "fused", "sample": 3, "backend": "llvm", "tag": "new", "ns": 492901, "rss": 2124}
+{"name": "fused", "sample": 3, "backend": "rust", "tag": "new", "ns": 564799, "rss": 2116}
+{"name": "fused", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 739782, "rss": 2128}
+{"name": "fused", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 26175366, "rss": 20268, "size": 687952}
+{"name": "fused", "sample": 4, "backend": "llvm", "tag": "build", "ns": 89584255, "rss": 86828, "size": 683856}
+{"name": "fused", "sample": 4, "backend": "rust", "tag": "build", "ns": 842924941, "rss": 200648, "size": 4577424}
+{"name": "fused", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 4006915, "rss": 4176}
+{"name": "fused", "sample": 4, "backend": "llvm", "tag": "original", "ns": 1751273, "rss": 3640}
+{"name": "fused", "sample": 4, "backend": "rust", "tag": "original", "ns": 2168421, "rss": 4684}
+{"name": "fused", "sample": 4, "backend": "llvm", "tag": "held", "ns": 437317, "rss": 2124}
+{"name": "fused", "sample": 4, "backend": "rust", "tag": "held", "ns": 498740, "rss": 2124}
+{"name": "fused", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 546402, "rss": 2128}
+{"name": "fused", "sample": 4, "backend": "rust", "tag": "new", "ns": 576386, "rss": 2116}
+{"name": "fused", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 759862, "rss": 2156}
+{"name": "fused", "sample": 4, "backend": "llvm", "tag": "new", "ns": 521914, "rss": 2124}
+{"name": "fused", "sample": 5, "backend": "llvm", "tag": "build", "ns": 89959861, "rss": 86816, "size": 683856}
+{"name": "fused", "sample": 5, "backend": "rust", "tag": "build", "ns": 849161238, "rss": 200636, "size": 4577400}
+{"name": "fused", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 35255079, "rss": 19684, "size": 687952}
+{"name": "fused", "sample": 5, "backend": "llvm", "tag": "original", "ns": 1787237, "rss": 3684}
+{"name": "fused", "sample": 5, "backend": "rust", "tag": "original", "ns": 2094820, "rss": 4668}
+{"name": "fused", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 3678371, "rss": 4176}
+{"name": "fused", "sample": 5, "backend": "rust", "tag": "held", "ns": 468885, "rss": 2108}
+{"name": "fused", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 558119, "rss": 2128}
+{"name": "fused", "sample": 5, "backend": "llvm", "tag": "held", "ns": 413933, "rss": 2104}
+{"name": "fused", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 810959, "rss": 2188}
+{"name": "fused", "sample": 5, "backend": "llvm", "tag": "new", "ns": 462406, "rss": 2124}
+{"name": "fused", "sample": 5, "backend": "rust", "tag": "new", "ns": 558560, "rss": 2124}
+{"name": "fused", "sample": 6, "backend": "rust", "tag": "build", "ns": 848037759, "rss": 200696, "size": 4577408}
+{"name": "fused", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 26060013, "rss": 19660, "size": 687952}
+{"name": "fused", "sample": 6, "backend": "llvm", "tag": "build", "ns": 88831973, "rss": 86412, "size": 683856}
+{"name": "fused", "sample": 6, "backend": "rust", "tag": "original", "ns": 2350154, "rss": 4684}
+{"name": "fused", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 3801145, "rss": 3660}
+{"name": "fused", "sample": 6, "backend": "llvm", "tag": "original", "ns": 1672775, "rss": 4172}
+{"name": "fused", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 574073, "rss": 2188}
+{"name": "fused", "sample": 6, "backend": "llvm", "tag": "held", "ns": 413211, "rss": 2120}
+{"name": "fused", "sample": 6, "backend": "rust", "tag": "held", "ns": 478460, "rss": 2112}
+{"name": "fused", "sample": 6, "backend": "llvm", "tag": "new", "ns": 586031, "rss": 2128}
+{"name": "fused", "sample": 6, "backend": "rust", "tag": "new", "ns": 574204, "rss": 2124}
+{"name": "fused", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 745441, "rss": 2108}
+{"name": "fused", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 26995019, "rss": 20172, "size": 687952}
+{"name": "fused", "sample": 7, "backend": "llvm", "tag": "build", "ns": 89724226, "rss": 86916, "size": 683856}
+{"name": "fused", "sample": 7, "backend": "rust", "tag": "build", "ns": 857733026, "rss": 200232, "size": 4577408}
+{"name": "fused", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 4109109, "rss": 4176}
+{"name": "fused", "sample": 7, "backend": "llvm", "tag": "original", "ns": 1794669, "rss": 3680}
+{"name": "fused", "sample": 7, "backend": "rust", "tag": "original", "ns": 2242582, "rss": 4684}
+{"name": "fused", "sample": 7, "backend": "llvm", "tag": "held", "ns": 434623, "rss": 2160}
+{"name": "fused", "sample": 7, "backend": "rust", "tag": "held", "ns": 480733, "rss": 2184}
+{"name": "fused", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 558640, "rss": 2128}
+{"name": "fused", "sample": 7, "backend": "rust", "tag": "new", "ns": 575435, "rss": 2124}
+{"name": "fused", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 769958, "rss": 2136}
+{"name": "fused", "sample": 7, "backend": "llvm", "tag": "new", "ns": 539751, "rss": 2128}
+{"name": "fused", "sample": 8, "backend": "llvm", "tag": "build", "ns": 111395240, "rss": 86364, "size": 683856}
+{"name": "fused", "sample": 8, "backend": "rust", "tag": "build", "ns": 863320307, "rss": 200680, "size": 4577424}
+{"name": "fused", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 26726164, "rss": 20376, "size": 687952}
+{"name": "fused", "sample": 8, "backend": "llvm", "tag": "original", "ns": 1806206, "rss": 4172}
+{"name": "fused", "sample": 8, "backend": "rust", "tag": "original", "ns": 2188220, "rss": 4688}
+{"name": "fused", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 3814836, "rss": 4176}
+{"name": "fused", "sample": 8, "backend": "rust", "tag": "held", "ns": 526181, "rss": 2124}
+{"name": "fused", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 580152, "rss": 2128}
+{"name": "fused", "sample": 8, "backend": "llvm", "tag": "held", "ns": 455926, "rss": 2204}
+{"name": "fused", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 761996, "rss": 2128}
+{"name": "fused", "sample": 8, "backend": "llvm", "tag": "new", "ns": 507824, "rss": 2124}
+{"name": "fused", "sample": 8, "backend": "rust", "tag": "new", "ns": 635375, "rss": 2124}
+{"name": "fused", "sample": 9, "backend": "rust", "tag": "build", "ns": 858339358, "rss": 200132, "size": 4577408}
+{"name": "fused", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 37300974, "rss": 19684, "size": 687952}
+{"name": "fused", "sample": 9, "backend": "llvm", "tag": "build", "ns": 89299308, "rss": 86380, "size": 683856}
+{"name": "fused", "sample": 9, "backend": "rust", "tag": "original", "ns": 2343203, "rss": 4748}
+{"name": "fused", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 3821005, "rss": 4176}
+{"name": "fused", "sample": 9, "backend": "llvm", "tag": "original", "ns": 1649059, "rss": 4108}
+{"name": "fused", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 583137, "rss": 2156}
+{"name": "fused", "sample": 9, "backend": "llvm", "tag": "held", "ns": 435445, "rss": 2060}
+{"name": "fused", "sample": 9, "backend": "rust", "tag": "held", "ns": 528775, "rss": 2124}
+{"name": "fused", "sample": 9, "backend": "llvm", "tag": "new", "ns": 504539, "rss": 2124}
+{"name": "fused", "sample": 9, "backend": "rust", "tag": "new", "ns": 645721, "rss": 2108}
+{"name": "fused", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 744399, "rss": 2136}
+{"name": "fused", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 27320638, "rss": 20028, "size": 687952}
+{"name": "fused", "sample": 10, "backend": "llvm", "tag": "build", "ns": 84014401, "rss": 86364, "size": 683856}
+{"name": "fused", "sample": 10, "backend": "rust", "tag": "build", "ns": 838270564, "rss": 202672, "size": 4577408}
+{"name": "fused", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 3933335, "rss": 3648}
+{"name": "fused", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1722770, "rss": 3676}
+{"name": "fused", "sample": 10, "backend": "rust", "tag": "original", "ns": 2077103, "rss": 4684}
+{"name": "fused", "sample": 10, "backend": "llvm", "tag": "held", "ns": 440743, "rss": 2168}
+{"name": "fused", "sample": 10, "backend": "rust", "tag": "held", "ns": 481835, "rss": 2124}
+{"name": "fused", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 551789, "rss": 2124}
+{"name": "fused", "sample": 10, "backend": "rust", "tag": "new", "ns": 555705, "rss": 2124}
+{"name": "fused", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 744850, "rss": 2192}
+{"name": "fused", "sample": 10, "backend": "llvm", "tag": "new", "ns": 479531, "rss": 2124}
+{"name": "fused", "sample": 11, "backend": "llvm", "tag": "build", "ns": 94680107, "rss": 86404, "size": 683856}
+{"name": "fused", "sample": 11, "backend": "rust", "tag": "build", "ns": 844664758, "rss": 202768, "size": 4577408}
+{"name": "fused", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 26874368, "rss": 19948, "size": 687952}
+{"name": "fused", "sample": 11, "backend": "llvm", "tag": "original", "ns": 1752625, "rss": 4172}
+{"name": "fused", "sample": 11, "backend": "rust", "tag": "original", "ns": 2121079, "rss": 4684}
+{"name": "fused", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 3720985, "rss": 3660}
+{"name": "fused", "sample": 11, "backend": "rust", "tag": "held", "ns": 469677, "rss": 2124}
+{"name": "fused", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 525650, "rss": 2192}
+{"name": "fused", "sample": 11, "backend": "llvm", "tag": "held", "ns": 403206, "rss": 2152}
+{"name": "fused", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 739913, "rss": 2128}
+{"name": "fused", "sample": 11, "backend": "llvm", "tag": "new", "ns": 487402, "rss": 2184}
+{"name": "fused", "sample": 11, "backend": "rust", "tag": "new", "ns": 532320, "rss": 2172}
+{"name": "dot", "sample": 0, "backend": "rust", "tag": "build", "ns": 822050967, "rss": 200440, "size": 4620416}
+{"name": "dot", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 36750057, "rss": 20140, "size": 683712}
+{"name": "dot", "sample": 0, "backend": "llvm", "tag": "build", "ns": 72122291, "rss": 85928, "size": 683704}
+{"name": "dot", "sample": 0, "backend": "rust", "tag": "original", "ns": 2866850, "rss": 5196}
+{"name": "dot", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 2443554, "rss": 4172}
+{"name": "dot", "sample": 0, "backend": "llvm", "tag": "original", "ns": 2177153, "rss": 3676}
+{"name": "dot", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 485911, "rss": 2152}
+{"name": "dot", "sample": 0, "backend": "llvm", "tag": "held", "ns": 472010, "rss": 2124}
+{"name": "dot", "sample": 0, "backend": "rust", "tag": "held", "ns": 557208, "rss": 2108}
+{"name": "dot", "sample": 0, "backend": "llvm", "tag": "new", "ns": 561544, "rss": 2184}
+{"name": "dot", "sample": 0, "backend": "rust", "tag": "new", "ns": 761455, "rss": 2700}
+{"name": "dot", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 625049, "rss": 2148}
+{"name": "dot", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 27056702, "rss": 20448, "size": 683712}
+{"name": "dot", "sample": 1, "backend": "llvm", "tag": "build", "ns": 71332783, "rss": 85924, "size": 683704}
+{"name": "dot", "sample": 1, "backend": "rust", "tag": "build", "ns": 849422261, "rss": 200568, "size": 4620408}
+{"name": "dot", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 2647090, "rss": 3668}
+{"name": "dot", "sample": 1, "backend": "llvm", "tag": "original", "ns": 2205646, "rss": 4108}
+{"name": "dot", "sample": 1, "backend": "rust", "tag": "original", "ns": 2832979, "rss": 5260}
+{"name": "dot", "sample": 1, "backend": "llvm", "tag": "held", "ns": 470478, "rss": 2196}
+{"name": "dot", "sample": 1, "backend": "rust", "tag": "held", "ns": 528345, "rss": 2092}
+{"name": "dot", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 464008, "rss": 2164}
+{"name": "dot", "sample": 1, "backend": "rust", "tag": "new", "ns": 644569, "rss": 2620}
+{"name": "dot", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 581595, "rss": 2184}
+{"name": "dot", "sample": 1, "backend": "llvm", "tag": "new", "ns": 553453, "rss": 2164}
+{"name": "dot", "sample": 2, "backend": "llvm", "tag": "build", "ns": 81925501, "rss": 86472, "size": 683704}
+{"name": "dot", "sample": 2, "backend": "rust", "tag": "build", "ns": 830149004, "rss": 200724, "size": 4620400}
+{"name": "dot", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 35037702, "rss": 19868, "size": 683712}
+{"name": "dot", "sample": 2, "backend": "llvm", "tag": "original", "ns": 2199246, "rss": 4172}
+{"name": "dot", "sample": 2, "backend": "rust", "tag": "original", "ns": 2759409, "rss": 5164}
+{"name": "dot", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 2373048, "rss": 3644}
+{"name": "dot", "sample": 2, "backend": "rust", "tag": "held", "ns": 507914, "rss": 2140}
+{"name": "dot", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 437307, "rss": 2192}
+{"name": "dot", "sample": 2, "backend": "llvm", "tag": "held", "ns": 453522, "rss": 2204}
+{"name": "dot", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 567584, "rss": 2120}
+{"name": "dot", "sample": 2, "backend": "llvm", "tag": "new", "ns": 535295, "rss": 2140}
+{"name": "dot", "sample": 2, "backend": "rust", "tag": "new", "ns": 652571, "rss": 2692}
+{"name": "dot", "sample": 3, "backend": "rust", "tag": "build", "ns": 841805490, "rss": 204884, "size": 4620416}
+{"name": "dot", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 25707963, "rss": 19904, "size": 683712}
+{"name": "dot", "sample": 3, "backend": "llvm", "tag": "build", "ns": 74645414, "rss": 85892, "size": 683704}
+{"name": "dot", "sample": 3, "backend": "rust", "tag": "original", "ns": 2979470, "rss": 5216}
+{"name": "dot", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 2536093, "rss": 4172}
+{"name": "dot", "sample": 3, "backend": "llvm", "tag": "original", "ns": 2124264, "rss": 3680}
+{"name": "dot", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 498078, "rss": 2132}
+{"name": "dot", "sample": 3, "backend": "llvm", "tag": "held", "ns": 593813, "rss": 2144}
+{"name": "dot", "sample": 3, "backend": "rust", "tag": "held", "ns": 581234, "rss": 2144}
+{"name": "dot", "sample": 3, "backend": "llvm", "tag": "new", "ns": 562495, "rss": 2124}
+{"name": "dot", "sample": 3, "backend": "rust", "tag": "new", "ns": 653642, "rss": 2636}
+{"name": "dot", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 607944, "rss": 2196}
+{"name": "dot", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 26281786, "rss": 20424, "size": 683712}
+{"name": "dot", "sample": 4, "backend": "llvm", "tag": "build", "ns": 73407273, "rss": 85920, "size": 683704}
+{"name": "dot", "sample": 4, "backend": "rust", "tag": "build", "ns": 870757421, "rss": 200628, "size": 4620392}
+{"name": "dot", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 2713049, "rss": 3676}
+{"name": "dot", "sample": 4, "backend": "llvm", "tag": "original", "ns": 2266918, "rss": 4172}
+{"name": "dot", "sample": 4, "backend": "rust", "tag": "original", "ns": 2867221, "rss": 5168}
+{"name": "dot", "sample": 4, "backend": "llvm", "tag": "held", "ns": 526411, "rss": 2120}
+{"name": "dot", "sample": 4, "backend": "rust", "tag": "held", "ns": 573042, "rss": 2172}
+{"name": "dot", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 488574, "rss": 2128}
+{"name": "dot", "sample": 4, "backend": "rust", "tag": "new", "ns": 706202, "rss": 2656}
+{"name": "dot", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 652090, "rss": 2124}
+{"name": "dot", "sample": 4, "backend": "llvm", "tag": "new", "ns": 594473, "rss": 2156}
+{"name": "dot", "sample": 5, "backend": "llvm", "tag": "build", "ns": 85437111, "rss": 86420, "size": 683704}
+{"name": "dot", "sample": 5, "backend": "rust", "tag": "build", "ns": 849049973, "rss": 200604, "size": 4620400}
+{"name": "dot", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 25986673, "rss": 20348, "size": 683712}
+{"name": "dot", "sample": 5, "backend": "llvm", "tag": "original", "ns": 2196002, "rss": 3652}
+{"name": "dot", "sample": 5, "backend": "rust", "tag": "original", "ns": 2739188, "rss": 5264}
+{"name": "dot", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 2359368, "rss": 3684}
+{"name": "dot", "sample": 5, "backend": "rust", "tag": "held", "ns": 516947, "rss": 2188}
+{"name": "dot", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 435384, "rss": 2124}
+{"name": "dot", "sample": 5, "backend": "llvm", "tag": "held", "ns": 429366, "rss": 2168}
+{"name": "dot", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 576226, "rss": 2112}
+{"name": "dot", "sample": 5, "backend": "llvm", "tag": "new", "ns": 517828, "rss": 2156}
+{"name": "dot", "sample": 5, "backend": "rust", "tag": "new", "ns": 643728, "rss": 2616}
+{"name": "dot", "sample": 6, "backend": "rust", "tag": "build", "ns": 840798307, "rss": 200636, "size": 4620400}
+{"name": "dot", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 26260114, "rss": 20224, "size": 683712}
+{"name": "dot", "sample": 6, "backend": "llvm", "tag": "build", "ns": 73241483, "rss": 85964, "size": 683704}
+{"name": "dot", "sample": 6, "backend": "rust", "tag": "original", "ns": 3020291, "rss": 5228}
+{"name": "dot", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 2579398, "rss": 4172}
+{"name": "dot", "sample": 6, "backend": "llvm", "tag": "original", "ns": 2198846, "rss": 3672}
+{"name": "dot", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 546191, "rss": 2196}
+{"name": "dot", "sample": 6, "backend": "llvm", "tag": "held", "ns": 453782, "rss": 2208}
+{"name": "dot", "sample": 6, "backend": "rust", "tag": "held", "ns": 677979, "rss": 2204}
+{"name": "dot", "sample": 6, "backend": "llvm", "tag": "new", "ns": 584449, "rss": 2120}
+{"name": "dot", "sample": 6, "backend": "rust", "tag": "new", "ns": 662857, "rss": 2636}
+{"name": "dot", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 608966, "rss": 2128}
+{"name": "dot", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 26499694, "rss": 20604, "size": 683712}
+{"name": "dot", "sample": 7, "backend": "llvm", "tag": "build", "ns": 73444619, "rss": 85956, "size": 683704}
+{"name": "dot", "sample": 7, "backend": "rust", "tag": "build", "ns": 859145262, "rss": 204880, "size": 4620408}
+{"name": "dot", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 2630344, "rss": 3676}
+{"name": "dot", "sample": 7, "backend": "llvm", "tag": "original", "ns": 2146597, "rss": 4108}
+{"name": "dot", "sample": 7, "backend": "rust", "tag": "original", "ns": 2744496, "rss": 5180}
+{"name": "dot", "sample": 7, "backend": "llvm", "tag": "held", "ns": 556086, "rss": 2120}
+{"name": "dot", "sample": 7, "backend": "rust", "tag": "held", "ns": 530969, "rss": 2172}
+{"name": "dot", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 467453, "rss": 2060}
+{"name": "dot", "sample": 7, "backend": "rust", "tag": "new", "ns": 668195, "rss": 2620}
+{"name": "dot", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 593112, "rss": 2168}
+{"name": "dot", "sample": 7, "backend": "llvm", "tag": "new", "ns": 557017, "rss": 2128}
+{"name": "dot", "sample": 8, "backend": "llvm", "tag": "build", "ns": 84503337, "rss": 85908, "size": 683704}
+{"name": "dot", "sample": 8, "backend": "rust", "tag": "build", "ns": 859442258, "rss": 202580, "size": 4620408}
+{"name": "dot", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 35017361, "rss": 20112, "size": 683712}
+{"name": "dot", "sample": 8, "backend": "llvm", "tag": "original", "ns": 2257734, "rss": 4172}
+{"name": "dot", "sample": 8, "backend": "rust", "tag": "original", "ns": 2810586, "rss": 5180}
+{"name": "dot", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 2432557, "rss": 3684}
+{"name": "dot", "sample": 8, "backend": "rust", "tag": "held", "ns": 534113, "rss": 2148}
+{"name": "dot", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 449766, "rss": 2160}
+{"name": "dot", "sample": 8, "backend": "llvm", "tag": "held", "ns": 453082, "rss": 2124}
+{"name": "dot", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 574584, "rss": 2144}
+{"name": "dot", "sample": 8, "backend": "llvm", "tag": "new", "ns": 540203, "rss": 2120}
+{"name": "dot", "sample": 8, "backend": "rust", "tag": "new", "ns": 793182, "rss": 2668}
+{"name": "dot", "sample": 9, "backend": "rust", "tag": "build", "ns": 837368399, "rss": 200796, "size": 4620392}
+{"name": "dot", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 34823840, "rss": 20300, "size": 683712}
+{"name": "dot", "sample": 9, "backend": "llvm", "tag": "build", "ns": 71801598, "rss": 86448, "size": 683704}
+{"name": "dot", "sample": 9, "backend": "rust", "tag": "original", "ns": 2928853, "rss": 5244}
+{"name": "dot", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 2483625, "rss": 3676}
+{"name": "dot", "sample": 9, "backend": "llvm", "tag": "original", "ns": 2083863, "rss": 3696}
+{"name": "dot", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 493031, "rss": 2168}
+{"name": "dot", "sample": 9, "backend": "llvm", "tag": "held", "ns": 463386, "rss": 2184}
+{"name": "dot", "sample": 9, "backend": "rust", "tag": "held", "ns": 611149, "rss": 2156}
+{"name": "dot", "sample": 9, "backend": "llvm", "tag": "new", "ns": 539852, "rss": 2124}
+{"name": "dot", "sample": 9, "backend": "rust", "tag": "new", "ns": 641825, "rss": 2636}
+{"name": "dot", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 575946, "rss": 2160}
+{"name": "dot", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 26035926, "rss": 20352, "size": 683712}
+{"name": "dot", "sample": 10, "backend": "llvm", "tag": "build", "ns": 73144507, "rss": 85892, "size": 683704}
+{"name": "dot", "sample": 10, "backend": "rust", "tag": "build", "ns": 860507371, "rss": 200640, "size": 4620408}
+{"name": "dot", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 2684196, "rss": 3672}
+{"name": "dot", "sample": 10, "backend": "llvm", "tag": "original", "ns": 2325917, "rss": 3660}
+{"name": "dot", "sample": 10, "backend": "rust", "tag": "original", "ns": 3104548, "rss": 5228}
+{"name": "dot", "sample": 10, "backend": "llvm", "tag": "held", "ns": 551169, "rss": 2184}
+{"name": "dot", "sample": 10, "backend": "rust", "tag": "held", "ns": 631619, "rss": 2092}
+{"name": "dot", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 515585, "rss": 2172}
+{"name": "dot", "sample": 10, "backend": "rust", "tag": "new", "ns": 726242, "rss": 2700}
+{"name": "dot", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 649797, "rss": 2124}
+{"name": "dot", "sample": 10, "backend": "llvm", "tag": "new", "ns": 613953, "rss": 2152}
+{"name": "dot", "sample": 11, "backend": "llvm", "tag": "build", "ns": 85543681, "rss": 85932, "size": 683704}
+{"name": "dot", "sample": 11, "backend": "rust", "tag": "build", "ns": 842479905, "rss": 200796, "size": 4620392}
+{"name": "dot", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 27021859, "rss": 19948, "size": 683712}
+{"name": "dot", "sample": 11, "backend": "llvm", "tag": "original", "ns": 2619017, "rss": 4168}
+{"name": "dot", "sample": 11, "backend": "rust", "tag": "original", "ns": 2951287, "rss": 5284}
+{"name": "dot", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 2494600, "rss": 4172}
+{"name": "dot", "sample": 11, "backend": "rust", "tag": "held", "ns": 624459, "rss": 2092}
+{"name": "dot", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 481394, "rss": 2120}
+{"name": "dot", "sample": 11, "backend": "llvm", "tag": "held", "ns": 499531, "rss": 2124}
+{"name": "dot", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 639372, "rss": 2184}
+{"name": "dot", "sample": 11, "backend": "llvm", "tag": "new", "ns": 558910, "rss": 2136}
+{"name": "dot", "sample": 11, "backend": "rust", "tag": "new", "ns": 720533, "rss": 2660}
+{"name": "matmul", "sample": 0, "backend": "rust", "tag": "build", "ns": 960657674, "rss": 202508, "size": 4581528}
+{"name": "matmul", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 28961956, "rss": 18828, "size": 687768}
+{"name": "matmul", "sample": 0, "backend": "llvm", "tag": "build", "ns": 82070930, "rss": 87600, "size": 683672}
+{"name": "matmul", "sample": 0, "backend": "rust", "tag": "original", "ns": 680303, "rss": 2192}
+{"name": "matmul", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 1593055, "rss": 2192}
+{"name": "matmul", "sample": 0, "backend": "llvm", "tag": "original", "ns": 725741, "rss": 2184}
+{"name": "matmul", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 388324, "rss": 2112}
+{"name": "matmul", "sample": 0, "backend": "llvm", "tag": "held", "ns": 357307, "rss": 2184}
+{"name": "matmul", "sample": 0, "backend": "rust", "tag": "held", "ns": 407062, "rss": 2196}
+{"name": "matmul", "sample": 0, "backend": "llvm", "tag": "new", "ns": 357748, "rss": 2144}
+{"name": "matmul", "sample": 0, "backend": "rust", "tag": "new", "ns": 428875, "rss": 2192}
+{"name": "matmul", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 416977, "rss": 2128}
+{"name": "matmul", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 28003965, "rss": 19272, "size": 687768}
+{"name": "matmul", "sample": 1, "backend": "llvm", "tag": "build", "ns": 80680208, "rss": 88156, "size": 683672}
+{"name": "matmul", "sample": 1, "backend": "rust", "tag": "build", "ns": 953934155, "rss": 204100, "size": 4581552}
+{"name": "matmul", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 1706056, "rss": 2200}
+{"name": "matmul", "sample": 1, "backend": "llvm", "tag": "original", "ns": 818481, "rss": 2184}
+{"name": "matmul", "sample": 1, "backend": "rust", "tag": "original", "ns": 673172, "rss": 2176}
+{"name": "matmul", "sample": 1, "backend": "llvm", "tag": "held", "ns": 477048, "rss": 2144}
+{"name": "matmul", "sample": 1, "backend": "rust", "tag": "held", "ns": 459982, "rss": 2192}
+{"name": "matmul", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 421865, "rss": 2188}
+{"name": "matmul", "sample": 1, "backend": "rust", "tag": "new", "ns": 460482, "rss": 2192}
+{"name": "matmul", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 434153, "rss": 2188}
+{"name": "matmul", "sample": 1, "backend": "llvm", "tag": "new", "ns": 403066, "rss": 2060}
+{"name": "matmul", "sample": 2, "backend": "llvm", "tag": "build", "ns": 94985888, "rss": 88140, "size": 683672}
+{"name": "matmul", "sample": 2, "backend": "rust", "tag": "build", "ns": 935241289, "rss": 202112, "size": 4581552}
+{"name": "matmul", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 35379025, "rss": 18112, "size": 687768}
+{"name": "matmul", "sample": 2, "backend": "llvm", "tag": "original", "ns": 733743, "rss": 2188}
+{"name": "matmul", "sample": 2, "backend": "rust", "tag": "original", "ns": 600903, "rss": 2176}
+{"name": "matmul", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 1578463, "rss": 2136}
+{"name": "matmul", "sample": 2, "backend": "rust", "tag": "held", "ns": 387964, "rss": 2192}
+{"name": "matmul", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 359801, "rss": 2172}
+{"name": "matmul", "sample": 2, "backend": "llvm", "tag": "held", "ns": 342966, "rss": 1636}
+{"name": "matmul", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 376607, "rss": 2128}
+{"name": "matmul", "sample": 2, "backend": "llvm", "tag": "new", "ns": 368874, "rss": 2060}
+{"name": "matmul", "sample": 2, "backend": "rust", "tag": "new", "ns": 413111, "rss": 2184}
+{"name": "matmul", "sample": 3, "backend": "rust", "tag": "build", "ns": 940672325, "rss": 202176, "size": 4581544}
+{"name": "matmul", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 35353677, "rss": 18640, "size": 687768}
+{"name": "matmul", "sample": 3, "backend": "llvm", "tag": "build", "ns": 81486100, "rss": 88200, "size": 683672}
+{"name": "matmul", "sample": 3, "backend": "rust", "tag": "original", "ns": 670729, "rss": 2192}
+{"name": "matmul", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 1536791, "rss": 2172}
+{"name": "matmul", "sample": 3, "backend": "llvm", "tag": "original", "ns": 661184, "rss": 2148}
+{"name": "matmul", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 400291, "rss": 2188}
+{"name": "matmul", "sample": 3, "backend": "llvm", "tag": "held", "ns": 342846, "rss": 2164}
+{"name": "matmul", "sample": 3, "backend": "rust", "tag": "held", "ns": 429916, "rss": 2192}
+{"name": "matmul", "sample": 3, "backend": "llvm", "tag": "new", "ns": 361584, "rss": 2164}
+{"name": "matmul", "sample": 3, "backend": "rust", "tag": "new", "ns": 397057, "rss": 2192}
+{"name": "matmul", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 417067, "rss": 2128}
+{"name": "matmul", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 26169047, "rss": 18572, "size": 687768}
+{"name": "matmul", "sample": 4, "backend": "llvm", "tag": "build", "ns": 79564311, "rss": 88132, "size": 683672}
+{"name": "matmul", "sample": 4, "backend": "rust", "tag": "build", "ns": 954223951, "rss": 201904, "size": 4581544}
+{"name": "matmul", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 1617793, "rss": 2192}
+{"name": "matmul", "sample": 4, "backend": "llvm", "tag": "original", "ns": 725101, "rss": 2124}
+{"name": "matmul", "sample": 4, "backend": "rust", "tag": "original", "ns": 594594, "rss": 2180}
+{"name": "matmul", "sample": 4, "backend": "llvm", "tag": "held", "ns": 372110, "rss": 2132}
+{"name": "matmul", "sample": 4, "backend": "rust", "tag": "held", "ns": 437148, "rss": 2184}
+{"name": "matmul", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 435024, "rss": 2188}
+{"name": "matmul", "sample": 4, "backend": "rust", "tag": "new", "ns": 409205, "rss": 2192}
+{"name": "matmul", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 446631, "rss": 2128}
+{"name": "matmul", "sample": 4, "backend": "llvm", "tag": "new", "ns": 392190, "rss": 2124}
+{"name": "matmul", "sample": 5, "backend": "llvm", "tag": "build", "ns": 81942417, "rss": 87640, "size": 683672}
+{"name": "matmul", "sample": 5, "backend": "rust", "tag": "build", "ns": 958750417, "rss": 199748, "size": 4581528}
+{"name": "matmul", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 35846889, "rss": 19076, "size": 687768}
+{"name": "matmul", "sample": 5, "backend": "llvm", "tag": "original", "ns": 830008, "rss": 1628}
+{"name": "matmul", "sample": 5, "backend": "rust", "tag": "original", "ns": 699712, "rss": 2184}
+{"name": "matmul", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 1642260, "rss": 2188}
+{"name": "matmul", "sample": 5, "backend": "rust", "tag": "held", "ns": 406922, "rss": 2192}
+{"name": "matmul", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 460673, "rss": 2172}
+{"name": "matmul", "sample": 5, "backend": "llvm", "tag": "held", "ns": 404248, "rss": 2060}
+{"name": "matmul", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 467473, "rss": 2188}
+{"name": "matmul", "sample": 5, "backend": "llvm", "tag": "new", "ns": 419781, "rss": 2152}
+{"name": "matmul", "sample": 5, "backend": "rust", "tag": "new", "ns": 483336, "rss": 2192}
+{"name": "matmul", "sample": 6, "backend": "rust", "tag": "build", "ns": 985072966, "rss": 187892, "size": 4581528}
+{"name": "matmul", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 26929340, "rss": 18788, "size": 687768}
+{"name": "matmul", "sample": 6, "backend": "llvm", "tag": "build", "ns": 89170624, "rss": 88076, "size": 683672}
+{"name": "matmul", "sample": 6, "backend": "rust", "tag": "original", "ns": 673673, "rss": 2192}
+{"name": "matmul", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 1567687, "rss": 2124}
+{"name": "matmul", "sample": 6, "backend": "llvm", "tag": "original", "ns": 687053, "rss": 2148}
+{"name": "matmul", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 369415, "rss": 2188}
+{"name": "matmul", "sample": 6, "backend": "llvm", "tag": "held", "ns": 354362, "rss": 2164}
+{"name": "matmul", "sample": 6, "backend": "rust", "tag": "held", "ns": 382485, "rss": 2188}
+{"name": "matmul", "sample": 6, "backend": "llvm", "tag": "new", "ns": 379661, "rss": 2196}
+{"name": "matmul", "sample": 6, "backend": "rust", "tag": "new", "ns": 387884, "rss": 2180}
+{"name": "matmul", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 397909, "rss": 2128}
+{"name": "matmul", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 27034878, "rss": 19028, "size": 687768}
+{"name": "matmul", "sample": 7, "backend": "llvm", "tag": "build", "ns": 84057876, "rss": 87580, "size": 683672}
+{"name": "matmul", "sample": 7, "backend": "rust", "tag": "build", "ns": 948473406, "rss": 199468, "size": 4581544}
+{"name": "matmul", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 1628178, "rss": 2140}
+{"name": "matmul", "sample": 7, "backend": "llvm", "tag": "original", "ns": 716578, "rss": 2188}
+{"name": "matmul", "sample": 7, "backend": "rust", "tag": "original", "ns": 606712, "rss": 2192}
+{"name": "matmul", "sample": 7, "backend": "llvm", "tag": "held", "ns": 353181, "rss": 2124}
+{"name": "matmul", "sample": 7, "backend": "rust", "tag": "held", "ns": 374814, "rss": 2176}
+{"name": "matmul", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 372200, "rss": 2128}
+{"name": "matmul", "sample": 7, "backend": "rust", "tag": "new", "ns": 389416, "rss": 2192}
+{"name": "matmul", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 401294, "rss": 2124}
+{"name": "matmul", "sample": 7, "backend": "llvm", "tag": "new", "ns": 352440, "rss": 2160}
+{"name": "matmul", "sample": 8, "backend": "llvm", "tag": "build", "ns": 94289871, "rss": 88044, "size": 683672}
+{"name": "matmul", "sample": 8, "backend": "rust", "tag": "build", "ns": 937597243, "rss": 195864, "size": 4581528}
+{"name": "matmul", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 26315738, "rss": 18552, "size": 687768}
+{"name": "matmul", "sample": 8, "backend": "llvm", "tag": "original", "ns": 832091, "rss": 2120}
+{"name": "matmul", "sample": 8, "backend": "rust", "tag": "original", "ns": 641905, "rss": 2192}
+{"name": "matmul", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 1619245, "rss": 2064}
+{"name": "matmul", "sample": 8, "backend": "rust", "tag": "held", "ns": 424358, "rss": 2192}
+{"name": "matmul", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 397538, "rss": 2128}
+{"name": "matmul", "sample": 8, "backend": "llvm", "tag": "held", "ns": 358629, "rss": 2124}
+{"name": "matmul", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 397017, "rss": 2192}
+{"name": "matmul", "sample": 8, "backend": "llvm", "tag": "new", "ns": 368795, "rss": 2156}
+{"name": "matmul", "sample": 8, "backend": "rust", "tag": "new", "ns": 402816, "rss": 2164}
+{"name": "matmul", "sample": 9, "backend": "rust", "tag": "build", "ns": 955761405, "rss": 194544, "size": 4581552}
+{"name": "matmul", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 36459460, "rss": 19280, "size": 687768}
+{"name": "matmul", "sample": 9, "backend": "llvm", "tag": "build", "ns": 84272489, "rss": 87548, "size": 683672}
+{"name": "matmul", "sample": 9, "backend": "rust", "tag": "original", "ns": 2207739, "rss": 2192}
+{"name": "matmul", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 1565905, "rss": 2192}
+{"name": "matmul", "sample": 9, "backend": "llvm", "tag": "original", "ns": 720834, "rss": 2128}
+{"name": "matmul", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 381484, "rss": 2128}
+{"name": "matmul", "sample": 9, "backend": "llvm", "tag": "held", "ns": 1644702, "rss": 2124}
+{"name": "matmul", "sample": 9, "backend": "rust", "tag": "held", "ns": 413552, "rss": 2192}
+{"name": "matmul", "sample": 9, "backend": "llvm", "tag": "new", "ns": 343697, "rss": 2124}
+{"name": "matmul", "sample": 9, "backend": "rust", "tag": "new", "ns": 392039, "rss": 2192}
+{"name": "matmul", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 424619, "rss": 2128}
+{"name": "matmul", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 26538823, "rss": 19176, "size": 687768}
+{"name": "matmul", "sample": 10, "backend": "llvm", "tag": "build", "ns": 73241284, "rss": 87696, "size": 683672}
+{"name": "matmul", "sample": 10, "backend": "rust", "tag": "build", "ns": 930858001, "rss": 204128, "size": 4581552}
+{"name": "matmul", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 1605124, "rss": 2128}
+{"name": "matmul", "sample": 10, "backend": "llvm", "tag": "original", "ns": 705380, "rss": 2136}
+{"name": "matmul", "sample": 10, "backend": "rust", "tag": "original", "ns": 582035, "rss": 2192}
+{"name": "matmul", "sample": 10, "backend": "llvm", "tag": "held", "ns": 364699, "rss": 2060}
+{"name": "matmul", "sample": 10, "backend": "rust", "tag": "held", "ns": 394123, "rss": 2192}
+{"name": "matmul", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 347372, "rss": 2064}
+{"name": "matmul", "sample": 10, "backend": "rust", "tag": "new", "ns": 360182, "rss": 2128}
+{"name": "matmul", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 368474, "rss": 2128}
+{"name": "matmul", "sample": 10, "backend": "llvm", "tag": "new", "ns": 340683, "rss": 2184}
+{"name": "matmul", "sample": 11, "backend": "llvm", "tag": "build", "ns": 73859432, "rss": 87636, "size": 683672}
+{"name": "matmul", "sample": 11, "backend": "rust", "tag": "build", "ns": 930327724, "rss": 203952, "size": 4581528}
+{"name": "matmul", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 36539730, "rss": 19056, "size": 687768}
+{"name": "matmul", "sample": 11, "backend": "llvm", "tag": "original", "ns": 794224, "rss": 2160}
+{"name": "matmul", "sample": 11, "backend": "rust", "tag": "original", "ns": 608745, "rss": 2192}
+{"name": "matmul", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 1667127, "rss": 2128}
+{"name": "matmul", "sample": 11, "backend": "rust", "tag": "held", "ns": 423156, "rss": 2172}
+{"name": "matmul", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 2328601, "rss": 2196}
+{"name": "matmul", "sample": 11, "backend": "llvm", "tag": "held", "ns": 391619, "rss": 2184}
+{"name": "matmul", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 468254, "rss": 2156}
+{"name": "matmul", "sample": 11, "backend": "llvm", "tag": "new", "ns": 370698, "rss": 2120}
+{"name": "matmul", "sample": 11, "backend": "rust", "tag": "new", "ns": 456667, "rss": 2176}
+{"name": "branch", "sample": 0, "backend": "rust", "tag": "build", "ns": 862401332, "rss": 200316, "size": 4636704}
+{"name": "branch", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 28026009, "rss": 19936, "size": 683672}
+{"name": "branch", "sample": 0, "backend": "llvm", "tag": "build", "ns": 69156731, "rss": 83208, "size": 683672}
+{"name": "branch", "sample": 0, "backend": "rust", "tag": "original", "ns": 459291, "rss": 2104}
+{"name": "branch", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 1249709, "rss": 2152}
+{"name": "branch", "sample": 0, "backend": "llvm", "tag": "original", "ns": 376096, "rss": 2168}
+{"name": "branch", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 388795, "rss": 1628}
+{"name": "branch", "sample": 0, "backend": "llvm", "tag": "held", "ns": 424138, "rss": 2184}
+{"name": "branch", "sample": 0, "backend": "rust", "tag": "held", "ns": 480612, "rss": 2192}
+{"name": "branch", "sample": 0, "backend": "llvm", "tag": "new", "ns": 404458, "rss": 2072}
+{"name": "branch", "sample": 0, "backend": "rust", "tag": "new", "ns": 442875, "rss": 2100}
+{"name": "branch", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 626221, "rss": 2156}
+{"name": "branch", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 27008419, "rss": 19868, "size": 683672}
+{"name": "branch", "sample": 1, "backend": "llvm", "tag": "build", "ns": 66603283, "rss": 82500, "size": 683672}
+{"name": "branch", "sample": 1, "backend": "rust", "tag": "build", "ns": 862197374, "rss": 200200, "size": 4636696}
+{"name": "branch", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 643187, "rss": 1616}
+{"name": "branch", "sample": 1, "backend": "llvm", "tag": "original", "ns": 443657, "rss": 2128}
+{"name": "branch", "sample": 1, "backend": "rust", "tag": "original", "ns": 1941659, "rss": 2152}
+{"name": "branch", "sample": 1, "backend": "llvm", "tag": "held", "ns": 387363, "rss": 2160}
+{"name": "branch", "sample": 1, "backend": "rust", "tag": "held", "ns": 422125, "rss": 2136}
+{"name": "branch", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 654404, "rss": 2144}
+{"name": "branch", "sample": 1, "backend": "rust", "tag": "new", "ns": 436687, "rss": 2184}
+{"name": "branch", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 376266, "rss": 2124}
+{"name": "branch", "sample": 1, "backend": "llvm", "tag": "new", "ns": 345920, "rss": 2132}
+{"name": "branch", "sample": 2, "backend": "llvm", "tag": "build", "ns": 76895698, "rss": 83176, "size": 683672}
+{"name": "branch", "sample": 2, "backend": "rust", "tag": "build", "ns": 876956948, "rss": 200344, "size": 4636696}
+{"name": "branch", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 26629319, "rss": 20116, "size": 683672}
+{"name": "branch", "sample": 2, "backend": "llvm", "tag": "original", "ns": 416947, "rss": 2132}
+{"name": "branch", "sample": 2, "backend": "rust", "tag": "original", "ns": 482015, "rss": 2120}
+{"name": "branch", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 338870, "rss": 1612}
+{"name": "branch", "sample": 2, "backend": "rust", "tag": "held", "ns": 377698, "rss": 2152}
+{"name": "branch", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 317677, "rss": 2060}
+{"name": "branch", "sample": 2, "backend": "llvm", "tag": "held", "ns": 323617, "rss": 2140}
+{"name": "branch", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 310507, "rss": 2156}
+{"name": "branch", "sample": 2, "backend": "llvm", "tag": "new", "ns": 314793, "rss": 1612}
+{"name": "branch", "sample": 2, "backend": "rust", "tag": "new", "ns": 395846, "rss": 2152}
+{"name": "branch", "sample": 3, "backend": "rust", "tag": "build", "ns": 846409246, "rss": 200364, "size": 4636696}
+{"name": "branch", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 34303177, "rss": 19480, "size": 683672}
+{"name": "branch", "sample": 3, "backend": "llvm", "tag": "build", "ns": 65756059, "rss": 83192, "size": 683672}
+{"name": "branch", "sample": 3, "backend": "rust", "tag": "original", "ns": 453011, "rss": 2184}
+{"name": "branch", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 355975, "rss": 2160}
+{"name": "branch", "sample": 3, "backend": "llvm", "tag": "original", "ns": 470457, "rss": 2060}
+{"name": "branch", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 327492, "rss": 1628}
+{"name": "branch", "sample": 3, "backend": "llvm", "tag": "held", "ns": 322775, "rss": 1624}
+{"name": "branch", "sample": 3, "backend": "rust", "tag": "held", "ns": 376616, "rss": 2148}
+{"name": "branch", "sample": 3, "backend": "llvm", "tag": "new", "ns": 313311, "rss": 2124}
+{"name": "branch", "sample": 3, "backend": "rust", "tag": "new", "ns": 370918, "rss": 2152}
+{"name": "branch", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 335214, "rss": 2128}
+{"name": "branch", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 28185700, "rss": 20196, "size": 683672}
+{"name": "branch", "sample": 4, "backend": "llvm", "tag": "build", "ns": 69569082, "rss": 83152, "size": 683672}
+{"name": "branch", "sample": 4, "backend": "rust", "tag": "build", "ns": 931644294, "rss": 200312, "size": 4636696}
+{"name": "branch", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 1111281, "rss": 1628}
+{"name": "branch", "sample": 4, "backend": "llvm", "tag": "original", "ns": 447683, "rss": 2132}
+{"name": "branch", "sample": 4, "backend": "rust", "tag": "original", "ns": 1244542, "rss": 2120}
+{"name": "branch", "sample": 4, "backend": "llvm", "tag": "held", "ns": 475966, "rss": 2184}
+{"name": "branch", "sample": 4, "backend": "rust", "tag": "held", "ns": 1036899, "rss": 2100}
+{"name": "branch", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 433292, "rss": 2184}
+{"name": "branch", "sample": 4, "backend": "rust", "tag": "new", "ns": 913133, "rss": 2152}
+{"name": "branch", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 380252, "rss": 2096}
+{"name": "branch", "sample": 4, "backend": "llvm", "tag": "new", "ns": 842416, "rss": 2176}
+{"name": "branch", "sample": 5, "backend": "llvm", "tag": "build", "ns": 73074383, "rss": 83204, "size": 683672}
+{"name": "branch", "sample": 5, "backend": "rust", "tag": "build", "ns": 899143217, "rss": 200412, "size": 4636696}
+{"name": "branch", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 27197113, "rss": 20136, "size": 683672}
+{"name": "branch", "sample": 5, "backend": "llvm", "tag": "original", "ns": 2485998, "rss": 2148}
+{"name": "branch", "sample": 5, "backend": "rust", "tag": "original", "ns": 445200, "rss": 2092}
+{"name": "branch", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 373732, "rss": 1628}
+{"name": "branch", "sample": 5, "backend": "rust", "tag": "held", "ns": 396706, "rss": 2120}
+{"name": "branch", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 343446, "rss": 2148}
+{"name": "branch", "sample": 5, "backend": "llvm", "tag": "held", "ns": 772962, "rss": 1624}
+{"name": "branch", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 391739, "rss": 1628}
+{"name": "branch", "sample": 5, "backend": "llvm", "tag": "new", "ns": 324298, "rss": 2184}
+{"name": "branch", "sample": 5, "backend": "rust", "tag": "new", "ns": 412661, "rss": 2152}
+{"name": "branch", "sample": 6, "backend": "rust", "tag": "build", "ns": 883170571, "rss": 200252, "size": 4636704}
+{"name": "branch", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 30601812, "rss": 20108, "size": 683672}
+{"name": "branch", "sample": 6, "backend": "llvm", "tag": "build", "ns": 74605144, "rss": 83160, "size": 683672}
+{"name": "branch", "sample": 6, "backend": "rust", "tag": "original", "ns": 545300, "rss": 2104}
+{"name": "branch", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 443687, "rss": 2120}
+{"name": "branch", "sample": 6, "backend": "llvm", "tag": "original", "ns": 405831, "rss": 1560}
+{"name": "branch", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 357197, "rss": 2160}
+{"name": "branch", "sample": 6, "backend": "llvm", "tag": "held", "ns": 383076, "rss": 2164}
+{"name": "branch", "sample": 6, "backend": "rust", "tag": "held", "ns": 454754, "rss": 2120}
+{"name": "branch", "sample": 6, "backend": "llvm", "tag": "new", "ns": 365249, "rss": 2120}
+{"name": "branch", "sample": 6, "backend": "rust", "tag": "new", "ns": 465961, "rss": 2136}
+{"name": "branch", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 418149, "rss": 1628}
+{"name": "branch", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 29485494, "rss": 19948, "size": 683672}
+{"name": "branch", "sample": 7, "backend": "llvm", "tag": "build", "ns": 71643932, "rss": 83708, "size": 683672}
+{"name": "branch", "sample": 7, "backend": "rust", "tag": "build", "ns": 905139613, "rss": 198220, "size": 4636696}
+{"name": "branch", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 466972, "rss": 2184}
+{"name": "branch", "sample": 7, "backend": "llvm", "tag": "original", "ns": 431488, "rss": 1616}
+{"name": "branch", "sample": 7, "backend": "rust", "tag": "original", "ns": 488535, "rss": 2184}
+{"name": "branch", "sample": 7, "backend": "llvm", "tag": "held", "ns": 406331, "rss": 1628}
+{"name": "branch", "sample": 7, "backend": "rust", "tag": "held", "ns": 499801, "rss": 2184}
+{"name": "branch", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 425309, "rss": 2100}
+{"name": "branch", "sample": 7, "backend": "rust", "tag": "new", "ns": 445229, "rss": 2200}
+{"name": "branch", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 386141, "rss": 2132}
+{"name": "branch", "sample": 7, "backend": "llvm", "tag": "new", "ns": 444449, "rss": 1604}
+{"name": "branch", "sample": 8, "backend": "llvm", "tag": "build", "ns": 76891281, "rss": 83220, "size": 683672}
+{"name": "branch", "sample": 8, "backend": "rust", "tag": "build", "ns": 908304541, "rss": 192336, "size": 4636696}
+{"name": "branch", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 40785684, "rss": 20188, "size": 683672}
+{"name": "branch", "sample": 8, "backend": "llvm", "tag": "original", "ns": 406912, "rss": 1632}
+{"name": "branch", "sample": 8, "backend": "rust", "tag": "original", "ns": 406881, "rss": 2152}
+{"name": "branch", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 334954, "rss": 2104}
+{"name": "branch", "sample": 8, "backend": "rust", "tag": "held", "ns": 385490, "rss": 2120}
+{"name": "branch", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 440912, "rss": 2152}
+{"name": "branch", "sample": 8, "backend": "llvm", "tag": "held", "ns": 425920, "rss": 2184}
+{"name": "branch", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 467172, "rss": 1628}
+{"name": "branch", "sample": 8, "backend": "llvm", "tag": "new", "ns": 384818, "rss": 1628}
+{"name": "branch", "sample": 8, "backend": "rust", "tag": "new", "ns": 473562, "rss": 2168}
+{"name": "branch", "sample": 9, "backend": "rust", "tag": "build", "ns": 907749447, "rss": 194216, "size": 4636696}
+{"name": "branch", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 28415975, "rss": 20020, "size": 683672}
+{"name": "branch", "sample": 9, "backend": "llvm", "tag": "build", "ns": 74785385, "rss": 83708, "size": 683672}
+{"name": "branch", "sample": 9, "backend": "rust", "tag": "original", "ns": 501334, "rss": 2100}
+{"name": "branch", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 360302, "rss": 1616}
+{"name": "branch", "sample": 9, "backend": "llvm", "tag": "original", "ns": 363076, "rss": 1612}
+{"name": "branch", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 346631, "rss": 2164}
+{"name": "branch", "sample": 9, "backend": "llvm", "tag": "held", "ns": 327443, "rss": 1628}
+{"name": "branch", "sample": 9, "backend": "rust", "tag": "held", "ns": 388584, "rss": 2152}
+{"name": "branch", "sample": 9, "backend": "llvm", "tag": "new", "ns": 369415, "rss": 2104}
+{"name": "branch", "sample": 9, "backend": "rust", "tag": "new", "ns": 395965, "rss": 2104}
+{"name": "branch", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 341504, "rss": 1632}
+{"name": "branch", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 28259751, "rss": 20360, "size": 683672}
+{"name": "branch", "sample": 10, "backend": "llvm", "tag": "build", "ns": 75748223, "rss": 83152, "size": 683672}
+{"name": "branch", "sample": 10, "backend": "rust", "tag": "build", "ns": 903627380, "rss": 199140, "size": 4636696}
+{"name": "branch", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 450827, "rss": 2132}
+{"name": "branch", "sample": 10, "backend": "llvm", "tag": "original", "ns": 383116, "rss": 2100}
+{"name": "branch", "sample": 10, "backend": "rust", "tag": "original", "ns": 424218, "rss": 2168}
+{"name": "branch", "sample": 10, "backend": "llvm", "tag": "held", "ns": 358479, "rss": 2124}
+{"name": "branch", "sample": 10, "backend": "rust", "tag": "held", "ns": 412430, "rss": 2204}
+{"name": "branch", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 363306, "rss": 1604}
+{"name": "branch", "sample": 10, "backend": "rust", "tag": "new", "ns": 394423, "rss": 2136}
+{"name": "branch", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 354012, "rss": 2112}
+{"name": "branch", "sample": 10, "backend": "llvm", "tag": "new", "ns": 344238, "rss": 2120}
+{"name": "branch", "sample": 11, "backend": "llvm", "tag": "build", "ns": 75246228, "rss": 83156, "size": 683672}
+{"name": "branch", "sample": 11, "backend": "rust", "tag": "build", "ns": 870521102, "rss": 189904, "size": 4636704}
+{"name": "branch", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 26358222, "rss": 20100, "size": 683672}
+{"name": "branch", "sample": 11, "backend": "llvm", "tag": "original", "ns": 391729, "rss": 2160}
+{"name": "branch", "sample": 11, "backend": "rust", "tag": "original", "ns": 393111, "rss": 2104}
+{"name": "branch", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 319600, "rss": 2184}
+{"name": "branch", "sample": 11, "backend": "rust", "tag": "held", "ns": 361443, "rss": 2120}
+{"name": "branch", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 305469, "rss": 2088}
+{"name": "branch", "sample": 11, "backend": "llvm", "tag": "held", "ns": 304818, "rss": 2120}
+{"name": "branch", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 314723, "rss": 2148}
+{"name": "branch", "sample": 11, "backend": "llvm", "tag": "new", "ns": 291298, "rss": 2100}
+{"name": "branch", "sample": 11, "backend": "rust", "tag": "new", "ns": 339381, "rss": 2208}
+{"name": "text", "sample": 0, "backend": "rust", "tag": "build", "ns": 2093551669, "rss": 220080, "size": 4830280}
+{"name": "text", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 35524524, "rss": 20092, "size": 679616}
+{"name": "text", "sample": 0, "backend": "llvm", "tag": "build", "ns": 66782432, "rss": 84348, "size": 679616}
+{"name": "text", "sample": 0, "backend": "rust", "tag": "original", "ns": 933885, "rss": 2640}
+{"name": "text", "sample": 0, "backend": "cranelift", "tag": "original", "ns": 576978, "rss": 2620}
+{"name": "text", "sample": 0, "backend": "llvm", "tag": "original", "ns": 565270, "rss": 2648}
+{"name": "text", "sample": 0, "backend": "cranelift", "tag": "held", "ns": 364929, "rss": 2188}
+{"name": "text", "sample": 0, "backend": "llvm", "tag": "held", "ns": 354193, "rss": 2172}
+{"name": "text", "sample": 0, "backend": "rust", "tag": "held", "ns": 409426, "rss": 2100}
+{"name": "text", "sample": 0, "backend": "llvm", "tag": "new", "ns": 344528, "rss": 2092}
+{"name": "text", "sample": 0, "backend": "rust", "tag": "new", "ns": 388925, "rss": 2120}
+{"name": "text", "sample": 0, "backend": "cranelift", "tag": "new", "ns": 361093, "rss": 2196}
+{"name": "text", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 29057700, "rss": 20324, "size": 679616}
+{"name": "text", "sample": 1, "backend": "llvm", "tag": "build", "ns": 71043880, "rss": 84384, "size": 679616}
+{"name": "text", "sample": 1, "backend": "rust", "tag": "build", "ns": 2027539997, "rss": 219268, "size": 4830280}
+{"name": "text", "sample": 1, "backend": "cranelift", "tag": "original", "ns": 762947, "rss": 2668}
+{"name": "text", "sample": 1, "backend": "llvm", "tag": "original", "ns": 695847, "rss": 2620}
+{"name": "text", "sample": 1, "backend": "rust", "tag": "original", "ns": 1025011, "rss": 2644}
+{"name": "text", "sample": 1, "backend": "llvm", "tag": "held", "ns": 451219, "rss": 2128}
+{"name": "text", "sample": 1, "backend": "rust", "tag": "held", "ns": 443306, "rss": 2152}
+{"name": "text", "sample": 1, "backend": "cranelift", "tag": "held", "ns": 381544, "rss": 2184}
+{"name": "text", "sample": 1, "backend": "rust", "tag": "new", "ns": 406862, "rss": 2116}
+{"name": "text", "sample": 1, "backend": "cranelift", "tag": "new", "ns": 345349, "rss": 2088}
+{"name": "text", "sample": 1, "backend": "llvm", "tag": "new", "ns": 355645, "rss": 2124}
+{"name": "text", "sample": 2, "backend": "llvm", "tag": "build", "ns": 69439938, "rss": 84368, "size": 679616}
+{"name": "text", "sample": 2, "backend": "rust", "tag": "build", "ns": 2047092185, "rss": 208940, "size": 4830272}
+{"name": "text", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 36275904, "rss": 19896, "size": 679616}
+{"name": "text", "sample": 2, "backend": "llvm", "tag": "original", "ns": 646392, "rss": 2620}
+{"name": "text", "sample": 2, "backend": "rust", "tag": "original", "ns": 916167, "rss": 2688}
+{"name": "text", "sample": 2, "backend": "cranelift", "tag": "original", "ns": 542305, "rss": 2696}
+{"name": "text", "sample": 2, "backend": "rust", "tag": "held", "ns": 414403, "rss": 2140}
+{"name": "text", "sample": 2, "backend": "cranelift", "tag": "held", "ns": 348724, "rss": 2196}
+{"name": "text", "sample": 2, "backend": "llvm", "tag": "held", "ns": 343707, "rss": 1628}
+{"name": "text", "sample": 2, "backend": "cranelift", "tag": "new", "ns": 361414, "rss": 2160}
+{"name": "text", "sample": 2, "backend": "llvm", "tag": "new", "ns": 314783, "rss": 2088}
+{"name": "text", "sample": 2, "backend": "rust", "tag": "new", "ns": 372370, "rss": 2116}
+{"name": "text", "sample": 3, "backend": "rust", "tag": "build", "ns": 2081526481, "rss": 206052, "size": 4830272}
+{"name": "text", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 36035753, "rss": 19940, "size": 679616}
+{"name": "text", "sample": 3, "backend": "llvm", "tag": "build", "ns": 74248498, "rss": 84320, "size": 679616}
+{"name": "text", "sample": 3, "backend": "rust", "tag": "original", "ns": 1044401, "rss": 2704}
+{"name": "text", "sample": 3, "backend": "cranelift", "tag": "original", "ns": 645971, "rss": 2604}
+{"name": "text", "sample": 3, "backend": "llvm", "tag": "original", "ns": 596447, "rss": 2708}
+{"name": "text", "sample": 3, "backend": "cranelift", "tag": "held", "ns": 384989, "rss": 2172}
+{"name": "text", "sample": 3, "backend": "llvm", "tag": "held", "ns": 441154, "rss": 2184}
+{"name": "text", "sample": 3, "backend": "rust", "tag": "held", "ns": 473041, "rss": 2120}
+{"name": "text", "sample": 3, "backend": "llvm", "tag": "new", "ns": 384528, "rss": 2108}
+{"name": "text", "sample": 3, "backend": "rust", "tag": "new", "ns": 638530, "rss": 2128}
+{"name": "text", "sample": 3, "backend": "cranelift", "tag": "new", "ns": 391909, "rss": 2156}
+{"name": "text", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 27604295, "rss": 19876, "size": 679616}
+{"name": "text", "sample": 4, "backend": "llvm", "tag": "build", "ns": 72742234, "rss": 84332, "size": 679616}
+{"name": "text", "sample": 4, "backend": "rust", "tag": "build", "ns": 2083938299, "rss": 205436, "size": 4830280}
+{"name": "text", "sample": 4, "backend": "cranelift", "tag": "original", "ns": 668595, "rss": 2696}
+{"name": "text", "sample": 4, "backend": "llvm", "tag": "original", "ns": 597899, "rss": 2636}
+{"name": "text", "sample": 4, "backend": "rust", "tag": "original", "ns": 972272, "rss": 2640}
+{"name": "text", "sample": 4, "backend": "llvm", "tag": "held", "ns": 360942, "rss": 2124}
+{"name": "text", "sample": 4, "backend": "rust", "tag": "held", "ns": 403977, "rss": 2120}
+{"name": "text", "sample": 4, "backend": "cranelift", "tag": "held", "ns": 348554, "rss": 2196}
+{"name": "text", "sample": 4, "backend": "rust", "tag": "new", "ns": 394303, "rss": 2096}
+{"name": "text", "sample": 4, "backend": "cranelift", "tag": "new", "ns": 363898, "rss": 2108}
+{"name": "text", "sample": 4, "backend": "llvm", "tag": "new", "ns": 340462, "rss": 2160}
+{"name": "text", "sample": 5, "backend": "llvm", "tag": "build", "ns": 74631614, "rss": 84384, "size": 679616}
+{"name": "text", "sample": 5, "backend": "rust", "tag": "build", "ns": 2117055584, "rss": 205728, "size": 4830272}
+{"name": "text", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 28780654, "rss": 20172, "size": 679616}
+{"name": "text", "sample": 5, "backend": "llvm", "tag": "original", "ns": 644489, "rss": 2640}
+{"name": "text", "sample": 5, "backend": "rust", "tag": "original", "ns": 987425, "rss": 2664}
+{"name": "text", "sample": 5, "backend": "cranelift", "tag": "original", "ns": 589246, "rss": 2700}
+{"name": "text", "sample": 5, "backend": "rust", "tag": "held", "ns": 428855, "rss": 2112}
+{"name": "text", "sample": 5, "backend": "cranelift", "tag": "held", "ns": 412691, "rss": 2160}
+{"name": "text", "sample": 5, "backend": "llvm", "tag": "held", "ns": 398329, "rss": 2196}
+{"name": "text", "sample": 5, "backend": "cranelift", "tag": "new", "ns": 365780, "rss": 2124}
+{"name": "text", "sample": 5, "backend": "llvm", "tag": "new", "ns": 379160, "rss": 2160}
+{"name": "text", "sample": 5, "backend": "rust", "tag": "new", "ns": 540483, "rss": 2124}
+{"name": "text", "sample": 6, "backend": "rust", "tag": "build", "ns": 2123810871, "rss": 221956, "size": 4830264}
+{"name": "text", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 27853690, "rss": 20208, "size": 679616}
+{"name": "text", "sample": 6, "backend": "llvm", "tag": "build", "ns": 70927755, "rss": 84252, "size": 679616}
+{"name": "text", "sample": 6, "backend": "rust", "tag": "original", "ns": 1056679, "rss": 2632}
+{"name": "text", "sample": 6, "backend": "cranelift", "tag": "original", "ns": 611819, "rss": 2700}
+{"name": "text", "sample": 6, "backend": "llvm", "tag": "original", "ns": 615796, "rss": 2636}
+{"name": "text", "sample": 6, "backend": "cranelift", "tag": "held", "ns": 380472, "rss": 2108}
+{"name": "text", "sample": 6, "backend": "llvm", "tag": "held", "ns": 346391, "rss": 2108}
+{"name": "text", "sample": 6, "backend": "rust", "tag": "held", "ns": 462676, "rss": 2128}
+{"name": "text", "sample": 6, "backend": "llvm", "tag": "new", "ns": 419811, "rss": 2108}
+{"name": "text", "sample": 6, "backend": "rust", "tag": "new", "ns": 461534, "rss": 2136}
+{"name": "text", "sample": 6, "backend": "cranelift", "tag": "new", "ns": 398088, "rss": 2124}
+{"name": "text", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 28924420, "rss": 20232, "size": 679616}
+{"name": "text", "sample": 7, "backend": "llvm", "tag": "build", "ns": 71945756, "rss": 83992, "size": 679616}
+{"name": "text", "sample": 7, "backend": "rust", "tag": "build", "ns": 2051653019, "rss": 223244, "size": 4830280}
+{"name": "text", "sample": 7, "backend": "cranelift", "tag": "original", "ns": 674675, "rss": 2712}
+{"name": "text", "sample": 7, "backend": "llvm", "tag": "original", "ns": 631319, "rss": 2696}
+{"name": "text", "sample": 7, "backend": "rust", "tag": "original", "ns": 919222, "rss": 2636}
+{"name": "text", "sample": 7, "backend": "llvm", "tag": "held", "ns": 460663, "rss": 2092}
+{"name": "text", "sample": 7, "backend": "rust", "tag": "held", "ns": 472300, "rss": 2120}
+{"name": "text", "sample": 7, "backend": "cranelift", "tag": "held", "ns": 400422, "rss": 2108}
+{"name": "text", "sample": 7, "backend": "rust", "tag": "new", "ns": 430427, "rss": 2104}
+{"name": "text", "sample": 7, "backend": "cranelift", "tag": "new", "ns": 359250, "rss": 2152}
+{"name": "text", "sample": 7, "backend": "llvm", "tag": "new", "ns": 411879, "rss": 2108}
+{"name": "text", "sample": 8, "backend": "llvm", "tag": "build", "ns": 77513237, "rss": 84340, "size": 679616}
+{"name": "text", "sample": 8, "backend": "rust", "tag": "build", "ns": 2143934952, "rss": 221048, "size": 4830280}
+{"name": "text", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 30123933, "rss": 20288, "size": 679616}
+{"name": "text", "sample": 8, "backend": "llvm", "tag": "original", "ns": 662937, "rss": 2704}
+{"name": "text", "sample": 8, "backend": "rust", "tag": "original", "ns": 965722, "rss": 2644}
+{"name": "text", "sample": 8, "backend": "cranelift", "tag": "original", "ns": 603377, "rss": 2648}
+{"name": "text", "sample": 8, "backend": "rust", "tag": "held", "ns": 408654, "rss": 2104}
+{"name": "text", "sample": 8, "backend": "cranelift", "tag": "held", "ns": 394944, "rss": 2128}
+{"name": "text", "sample": 8, "backend": "llvm", "tag": "held", "ns": 373021, "rss": 2196}
+{"name": "text", "sample": 8, "backend": "cranelift", "tag": "new", "ns": 364708, "rss": 2184}
+{"name": "text", "sample": 8, "backend": "llvm", "tag": "new", "ns": 362375, "rss": 2112}
+{"name": "text", "sample": 8, "backend": "rust", "tag": "new", "ns": 479401, "rss": 2104}
+{"name": "text", "sample": 9, "backend": "rust", "tag": "build", "ns": 2085151297, "rss": 220788, "size": 4830280}
+{"name": "text", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 36993722, "rss": 20024, "size": 679616}
+{"name": "text", "sample": 9, "backend": "llvm", "tag": "build", "ns": 70465179, "rss": 84368, "size": 679616}
+{"name": "text", "sample": 9, "backend": "rust", "tag": "original", "ns": 1022067, "rss": 2632}
+{"name": "text", "sample": 9, "backend": "cranelift", "tag": "original", "ns": 593332, "rss": 2700}
+{"name": "text", "sample": 9, "backend": "llvm", "tag": "original", "ns": 590438, "rss": 2684}
+{"name": "text", "sample": 9, "backend": "cranelift", "tag": "held", "ns": 398729, "rss": 2088}
+{"name": "text", "sample": 9, "backend": "llvm", "tag": "held", "ns": 358769, "rss": 2088}
+{"name": "text", "sample": 9, "backend": "rust", "tag": "held", "ns": 433713, "rss": 2104}
+{"name": "text", "sample": 9, "backend": "llvm", "tag": "new", "ns": 357878, "rss": 2156}
+{"name": "text", "sample": 9, "backend": "rust", "tag": "new", "ns": 408514, "rss": 2192}
+{"name": "text", "sample": 9, "backend": "cranelift", "tag": "new", "ns": 385340, "rss": 2192}
+{"name": "text", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 28082665, "rss": 20108, "size": 679616}
+{"name": "text", "sample": 10, "backend": "llvm", "tag": "build", "ns": 71319515, "rss": 84364, "size": 679616}
+{"name": "text", "sample": 10, "backend": "rust", "tag": "build", "ns": 2042657085, "rss": 220968, "size": 4830280}
+{"name": "text", "sample": 10, "backend": "cranelift", "tag": "original", "ns": 650438, "rss": 2720}
+{"name": "text", "sample": 10, "backend": "llvm", "tag": "original", "ns": 1903823, "rss": 2620}
+{"name": "text", "sample": 10, "backend": "rust", "tag": "original", "ns": 904960, "rss": 2640}
+{"name": "text", "sample": 10, "backend": "llvm", "tag": "held", "ns": 397938, "rss": 2108}
+{"name": "text", "sample": 10, "backend": "rust", "tag": "held", "ns": 410337, "rss": 2152}
+{"name": "text", "sample": 10, "backend": "cranelift", "tag": "held", "ns": 364508, "rss": 2108}
+{"name": "text", "sample": 10, "backend": "rust", "tag": "new", "ns": 382285, "rss": 2152}
+{"name": "text", "sample": 10, "backend": "cranelift", "tag": "new", "ns": 318128, "rss": 2148}
+{"name": "text", "sample": 10, "backend": "llvm", "tag": "new", "ns": 365029, "rss": 2120}
+{"name": "text", "sample": 11, "backend": "llvm", "tag": "build", "ns": 71629080, "rss": 84376, "size": 679616}
+{"name": "text", "sample": 11, "backend": "rust", "tag": "build", "ns": 2053158195, "rss": 220940, "size": 4830280}
+{"name": "text", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 36565569, "rss": 20040, "size": 679616}
+{"name": "text", "sample": 11, "backend": "llvm", "tag": "original", "ns": 638540, "rss": 2664}
+{"name": "text", "sample": 11, "backend": "rust", "tag": "original", "ns": 1029287, "rss": 2660}
+{"name": "text", "sample": 11, "backend": "cranelift", "tag": "original", "ns": 664440, "rss": 2680}
+{"name": "text", "sample": 11, "backend": "rust", "tag": "held", "ns": 436857, "rss": 2200}
+{"name": "text", "sample": 11, "backend": "cranelift", "tag": "held", "ns": 492961, "rss": 2092}
+{"name": "text", "sample": 11, "backend": "llvm", "tag": "held", "ns": 317427, "rss": 2208}
+{"name": "text", "sample": 11, "backend": "cranelift", "tag": "new", "ns": 363217, "rss": 2092}
+{"name": "text", "sample": 11, "backend": "llvm", "tag": "new", "ns": 358739, "rss": 2120}
+{"name": "text", "sample": 11, "backend": "rust", "tag": "new", "ns": 397848, "rss": 2096}
+{"name": "edit", "sample": 0, "backend": "rust", "tag": "build", "ns": 861655858, "rss": 200508, "size": 4611848}
+{"name": "edit", "sample": 0, "backend": "cranelift", "tag": "build", "ns": 35659798, "rss": 19680, "size": 683672}
+{"name": "edit", "sample": 0, "backend": "llvm", "tag": "build", "ns": 69559869, "rss": 82488, "size": 683672}
+{"name": "edit", "sample": 0, "backend": "rust", "tag": "edit", "ns": 461454, "rss": 2140}
+{"name": "edit", "sample": 0, "backend": "cranelift", "tag": "edit", "ns": 445701, "rss": 1628}
+{"name": "edit", "sample": 0, "backend": "llvm", "tag": "edit", "ns": 340843, "rss": 2148}
+{"name": "edit", "sample": 1, "backend": "cranelift", "tag": "build", "ns": 30667381, "rss": 19104, "size": 683672}
+{"name": "edit", "sample": 1, "backend": "llvm", "tag": "build", "ns": 69502221, "rss": 82580, "size": 683672}
+{"name": "edit", "sample": 1, "backend": "rust", "tag": "build", "ns": 859620528, "rss": 200256, "size": 4611848}
+{"name": "edit", "sample": 1, "backend": "cranelift", "tag": "edit", "ns": 443858, "rss": 2120}
+{"name": "edit", "sample": 1, "backend": "llvm", "tag": "edit", "ns": 379140, "rss": 2160}
+{"name": "edit", "sample": 1, "backend": "rust", "tag": "edit", "ns": 435935, "rss": 2132}
+{"name": "edit", "sample": 2, "backend": "llvm", "tag": "build", "ns": 70962487, "rss": 82524, "size": 683672}
+{"name": "edit", "sample": 2, "backend": "rust", "tag": "build", "ns": 844948217, "rss": 200204, "size": 4611840}
+{"name": "edit", "sample": 2, "backend": "cranelift", "tag": "build", "ns": 38817605, "rss": 19200, "size": 683672}
+{"name": "edit", "sample": 2, "backend": "llvm", "tag": "edit", "ns": 456516, "rss": 2160}
+{"name": "edit", "sample": 2, "backend": "rust", "tag": "edit", "ns": 580092, "rss": 2144}
+{"name": "edit", "sample": 2, "backend": "cranelift", "tag": "edit", "ns": 393311, "rss": 1604}
+{"name": "edit", "sample": 3, "backend": "rust", "tag": "build", "ns": 868911748, "rss": 200336, "size": 4611848}
+{"name": "edit", "sample": 3, "backend": "cranelift", "tag": "build", "ns": 36988424, "rss": 19528, "size": 683672}
+{"name": "edit", "sample": 3, "backend": "llvm", "tag": "build", "ns": 70361154, "rss": 82568, "size": 683672}
+{"name": "edit", "sample": 3, "backend": "rust", "tag": "edit", "ns": 487273, "rss": 2208}
+{"name": "edit", "sample": 3, "backend": "cranelift", "tag": "edit", "ns": 402966, "rss": 1612}
+{"name": "edit", "sample": 3, "backend": "llvm", "tag": "edit", "ns": 362475, "rss": 1612}
+{"name": "edit", "sample": 4, "backend": "cranelift", "tag": "build", "ns": 27048039, "rss": 19096, "size": 683672}
+{"name": "edit", "sample": 4, "backend": "llvm", "tag": "build", "ns": 72804558, "rss": 82620, "size": 683672}
+{"name": "edit", "sample": 4, "backend": "rust", "tag": "build", "ns": 857550627, "rss": 200260, "size": 4611840}
+{"name": "edit", "sample": 4, "backend": "cranelift", "tag": "edit", "ns": 467803, "rss": 2116}
+{"name": "edit", "sample": 4, "backend": "llvm", "tag": "edit", "ns": 439852, "rss": 1628}
+{"name": "edit", "sample": 4, "backend": "rust", "tag": "edit", "ns": 463887, "rss": 2112}
+{"name": "edit", "sample": 5, "backend": "llvm", "tag": "build", "ns": 71370462, "rss": 82596, "size": 683672}
+{"name": "edit", "sample": 5, "backend": "rust", "tag": "build", "ns": 850917802, "rss": 200288, "size": 4611840}
+{"name": "edit", "sample": 5, "backend": "cranelift", "tag": "build", "ns": 28298780, "rss": 19704, "size": 683672}
+{"name": "edit", "sample": 5, "backend": "llvm", "tag": "edit", "ns": 479951, "rss": 2060}
+{"name": "edit", "sample": 5, "backend": "rust", "tag": "edit", "ns": 445139, "rss": 2144}
+{"name": "edit", "sample": 5, "backend": "cranelift", "tag": "edit", "ns": 345920, "rss": 2180}
+{"name": "edit", "sample": 6, "backend": "rust", "tag": "build", "ns": 861865644, "rss": 200388, "size": 4611840}
+{"name": "edit", "sample": 6, "backend": "cranelift", "tag": "build", "ns": 29156649, "rss": 19652, "size": 683672}
+{"name": "edit", "sample": 6, "backend": "llvm", "tag": "build", "ns": 66210322, "rss": 82620, "size": 683672}
+{"name": "edit", "sample": 6, "backend": "rust", "tag": "edit", "ns": 471128, "rss": 2160}
+{"name": "edit", "sample": 6, "backend": "cranelift", "tag": "edit", "ns": 401474, "rss": 2096}
+{"name": "edit", "sample": 6, "backend": "llvm", "tag": "edit", "ns": 346842, "rss": 1628}
+{"name": "edit", "sample": 7, "backend": "cranelift", "tag": "build", "ns": 28077788, "rss": 19728, "size": 683672}
+{"name": "edit", "sample": 7, "backend": "llvm", "tag": "build", "ns": 73935788, "rss": 82604, "size": 683672}
+{"name": "edit", "sample": 7, "backend": "rust", "tag": "build", "ns": 853367246, "rss": 200328, "size": 4611848}
+{"name": "edit", "sample": 7, "backend": "cranelift", "tag": "edit", "ns": 468244, "rss": 1612}
+{"name": "edit", "sample": 7, "backend": "llvm", "tag": "edit", "ns": 625641, "rss": 1612}
+{"name": "edit", "sample": 7, "backend": "rust", "tag": "edit", "ns": 443937, "rss": 2112}
+{"name": "edit", "sample": 8, "backend": "llvm", "tag": "build", "ns": 75577466, "rss": 82580, "size": 683672}
+{"name": "edit", "sample": 8, "backend": "rust", "tag": "build", "ns": 868544667, "rss": 197332, "size": 4611848}
+{"name": "edit", "sample": 8, "backend": "cranelift", "tag": "build", "ns": 29534067, "rss": 19796, "size": 683672}
+{"name": "edit", "sample": 8, "backend": "llvm", "tag": "edit", "ns": 438419, "rss": 2148}
+{"name": "edit", "sample": 8, "backend": "rust", "tag": "edit", "ns": 450047, "rss": 2208}
+{"name": "edit", "sample": 8, "backend": "cranelift", "tag": "edit", "ns": 385069, "rss": 1628}
+{"name": "edit", "sample": 9, "backend": "rust", "tag": "build", "ns": 873143803, "rss": 198140, "size": 4611840}
+{"name": "edit", "sample": 9, "backend": "cranelift", "tag": "build", "ns": 29284542, "rss": 19932, "size": 683672}
+{"name": "edit", "sample": 9, "backend": "llvm", "tag": "build", "ns": 71919547, "rss": 82364, "size": 683672}
+{"name": "edit", "sample": 9, "backend": "rust", "tag": "edit", "ns": 503958, "rss": 2144}
+{"name": "edit", "sample": 9, "backend": "cranelift", "tag": "edit", "ns": 420392, "rss": 2124}
+{"name": "edit", "sample": 9, "backend": "llvm", "tag": "edit", "ns": 335094, "rss": 1648}
+{"name": "edit", "sample": 10, "backend": "cranelift", "tag": "build", "ns": 29811003, "rss": 19108, "size": 683672}
+{"name": "edit", "sample": 10, "backend": "llvm", "tag": "build", "ns": 72239779, "rss": 82660, "size": 683672}
+{"name": "edit", "sample": 10, "backend": "rust", "tag": "build", "ns": 858697071, "rss": 195220, "size": 4611848}
+{"name": "edit", "sample": 10, "backend": "cranelift", "tag": "edit", "ns": 458740, "rss": 2108}
+{"name": "edit", "sample": 10, "backend": "llvm", "tag": "edit", "ns": 461755, "rss": 1612}
+{"name": "edit", "sample": 10, "backend": "rust", "tag": "edit", "ns": 477668, "rss": 2144}
+{"name": "edit", "sample": 11, "backend": "llvm", "tag": "build", "ns": 74862482, "rss": 82580, "size": 683672}
+{"name": "edit", "sample": 11, "backend": "rust", "tag": "build", "ns": 875158612, "rss": 189892, "size": 4611832}
+{"name": "edit", "sample": 11, "backend": "cranelift", "tag": "build", "ns": 37685123, "rss": 19664, "size": 683672}
+{"name": "edit", "sample": 11, "backend": "llvm", "tag": "edit", "ns": 469456, "rss": 2112}
+{"name": "edit", "sample": 11, "backend": "rust", "tag": "edit", "ns": 522045, "rss": 2112}
+{"name": "edit", "sample": 11, "backend": "cranelift", "tag": "edit", "ns": 351148, "rss": 2164}

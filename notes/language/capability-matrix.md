@@ -1,5 +1,13 @@
 # Language capability matrix
 
+For `tessera build --backend cranelift` and `--backend llvm`, use the
+[packaged CPU inventory](../../tests/native_acceptance_inventory.md#per-row-cpu-backend-gate).
+In the wider matrix below, a Rust CPU build does not establish support on
+either SSA emitter. The inventory runs each packaged application against
+the interpreter and Rust, reports missing evidence, and exits unsuccessfully
+on unresolved required rows. The [backend guide](native-backend-guide.md)
+describes the supported platform and rollback procedure.
+
 `tessera/viewDelta` works in `serve` and `lsp` for the same integer graphs
 as [`tessera/view`](../../verification/session.md#incremental-views).
 Run `cargo test --locked --offline --test service view_delta` to check

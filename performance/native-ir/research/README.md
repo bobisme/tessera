@@ -1,5 +1,35 @@
 # Native CPU follow-up experiments
 
+## Rollout replay
+
+Use a clean x86-64 GNU/Linux checkout with cached dependencies and `clang-23`.
+At `40355eb6` the inventory exits 1 with the incomplete coverage recorded
+in `coverage-40355eb6.json`. Keep this result separate from the timing runs.
+
+```sh
+export CUDA_VISIBLE_DEVICES= CARGO_NET_OFFLINE=true
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+taskset -c 8-15 cargo build --locked --no-default-features --features native-cranelift \
+  --bin tessera --example native-runtime-distribution -j4
+TMPDIR="$PWD/target" taskset -c 8-15 python3 -B tests/native_cpu_coverage.py > target/coverage.json
+```
+
+Run the grids sequentially. The harness pins measured processes to CPU 6.
+Use the accompanying `qualification_gate.py` with the saved grids or a fresh
+pair. It summarizes timing and does not decide coverage or release approval.
+
+```sh
+export CUDA_VISIBLE_DEVICES= CARGO_NET_OFFLINE=true
+taskset -c 16-23 cargo build --release --locked --no-default-features \
+  --features native-cranelift --bin tessera --example native-runtime-distribution -j4
+p=performance/native-ir/research
+taskset -c 16-23 python3 -B "$p/qualification.py" > target/first.jsonl
+taskset -c 16-23 python3 -B "$p/qualification.py" > target/repeat.jsonl
+python3 -B "$p/qualification_gate.py" target/first.jsonl target/repeat.jsonl
+```
+
+## Earlier experiments
+
 Run from the repo root on Linux x86-64 after the two release builds in
 [the trial README](../README.md). Also install mold and rustup. Use a clean
 directory for outputs; scripts write scratch files under `target/`. Measurements

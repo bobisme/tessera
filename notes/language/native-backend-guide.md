@@ -5,6 +5,25 @@ The default `tessera build` uses the existing Rust CPU compiler. The
 unsupported programs or incompatible runtime packages fail the build. Keep the
 Rust toolchain available if you need the reference compiler.
 
+## Release policy
+
+Keep both SSA backends opt-in. The [rollout decision](../investigations/bn-5smc.md)
+records incomplete packaged coverage and repeated LLVM regressions on
+filtering and matrix multiplication. Compiler maintainers
+must rerun the [packaged coverage gate](../../tests/native_acceptance_inventory.md#per-row-cpu-backend-gate),
+four-way conformance, and two [performance grids](../../performance/native-ir/protocol.md)
+on the same release candidate before proposing expansion. Distribution
+maintainers must verify isolated build and execution, package skew, dependency
+inventory and rollback on every proposed platform.
+
+Release maintainers should withdraw an affected opt-in build if it changes
+output, effect order, cleanup or failure provenance, admits an incompatible
+package, or needs undeclared tools. Preserve the last verified executable
+and rebuild explicitly with Rust. A missing required capability, unresolved
+measurement or missed performance budget blocks expansion. Keep Rust in CI
+as the reference throughout opt-in use and any later transition. Changing
+the default and retiring the Rust compiler each require separate approval.
+
 ## Scope and prerequisites
 
 This workflow targets **x86-64 GNU/Linux**, with a baseline x86-64 CPU target.

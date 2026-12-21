@@ -1,0 +1,47 @@
+qualification-40355eb6.jsonl
+Cranelift build p95 (ms), excluding edit
+sum 45.215252 pass stable-MAD
+squares 37.254013 pass stable-MAD
+energy 35.379444 pass stable-MAD
+filter 35.465844 pass stable-MAD
+fused 37.630949 pass stable-MAD
+dot 37.969879 pass stable-MAD
+matmul 35.870773 pass high-MAD
+branch 36.414730 pass stable-MAD
+text 36.436704 pass stable-MAD
+Median edited build + run (ms)
+rust 807.419774
+cranelift 25.995515
+llvm 59.784899
+Process regressions >10%: name set backend ratio slower_pairs confidence runs_to_recover_rust_build
+squares original cranelift 1.1164 10 consistent 4363
+filter original cranelift 1.2308 11 consistent 1720
+filter original llvm 1.1389 11 consistent 2595
+fused original cranelift 1.7703 11 consistent 479
+matmul original cranelift 2.4586 11 consistent 975
+matmul original llvm 1.1285 11 consistent 10437
+fused held cranelift 1.1150 10 consistent 14067
+fused new cranelift 1.2754 11 consistent 5039
+qualification-40355eb6-repeat.jsonl
+Cranelift build p95 (ms), excluding edit
+sum 27.758036 pass stable-MAD
+squares 34.665231 pass stable-MAD
+energy 37.056256 pass high-MAD
+filter 36.101260 pass stable-MAD
+fused 37.300974 pass stable-MAD
+dot 35.037702 pass stable-MAD
+matmul 36.539730 pass stable-MAD
+branch 40.785684 pass stable-MAD
+text 36.993722 pass stable-MAD
+Median edited build + run (ms)
+rust 860.056463
+cranelift 29.919136
+llvm 72.254641
+Process regressions >10%: name set backend ratio slower_pairs confidence runs_to_recover_rust_build
+filter original cranelift 1.1453 11 consistent 2352
+filter original llvm 1.1630 10 consistent 1894
+fused original cranelift 1.7462 11 consistent 508
+matmul original cranelift 2.5203 10 consistent 944
+matmul original llvm 1.1296 9 consistent 10416
+fused held cranelift 1.1594 10 consistent 10795
+fused new cranelift 1.3205 11 consistent 4496
