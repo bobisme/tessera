@@ -220,6 +220,11 @@ impl Linked {
         consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         if let Some(plan) = &program.scalars
+            && plan.has_native_flat_collections()
+        {
+            return plan.with_flat_launcher(self, consume);
+        }
+        if let Some(plan) = &program.scalars
             && plan.has_native_text_signature()
         {
             let (module, entry, contracts) = plan.lower_native_text(Some(self))?;

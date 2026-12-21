@@ -7,12 +7,19 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
+#[path = "launcher_flat.rs"]
+mod flat;
+#[path = "launcher_flat_wire.rs"]
+mod flat_wire;
 #[path = "launcher_reuse.rs"]
 mod reuse;
 #[path = "launcher_snapshot.rs"]
 mod snapshot;
 #[path = "utf8_v1.rs"]
-mod utf8;
+mod utf8_v1;
+use utf8_v1 as utf8;
+mod sequence_i64_v1;
+mod table_i64_v1;
 #[path = "unicode_v1.rs"]
 mod unicode;
 #[path = "launcher_wire.rs"]
@@ -145,6 +152,7 @@ fn json_string(out: &mut String, value: &str) {
 enum Rejection<'a> {
     Runtime(Failure<'a>),
     Static { message: &'a str, json: &'a str },
+    Formatted { message: String, json: String },
 }
 
 impl<'a> From<Failure<'a>> for Rejection<'a> {
@@ -306,6 +314,12 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         }
         return arrays::run(
             array_wire::Array::decode(bytes).ok_or_else(invalid)?,
+            options,
+        );
+    }
+    if bytes.starts_with(flat_wire::MAGIC) {
+        return flat::run(
+            flat_wire::Metadata::decode(bytes).ok_or_else(invalid)?,
             options,
         );
     }
@@ -535,6 +549,8 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int 
         Err(Rejection::Runtime(failure)) => failure.message,
         Err(Rejection::Static { json: failure, .. }) if json => failure.into(),
         Err(Rejection::Static { message, .. }) => message.into(),
+        Err(Rejection::Formatted { json: failure, .. }) if json => failure,
+        Err(Rejection::Formatted { message, .. }) => message,
     };
     let _ = writeln!(io::stderr().lock(), "{message}");
     1

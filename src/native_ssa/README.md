@@ -223,8 +223,9 @@ failure's lane word with `Linked::native_sequence_failure`.
 An independent sequence result transfers to the caller, which releases it
 with `nc_seq_i64_release_v1`. Other sequence owners are cleaned up by verified
 SSA on both return and failure. Admit only the exact versioned runtime
-signatures from `native_ssa::sequence::admitted`. This private entry does not
-wire sequence input or output into the CLI launcher.
+signatures from `native_ssa::sequence::admitted`. The standalone flat
+launcher accepts these entries using the same checked storage contracts and
+requires the `flat-collections` runtime-package feature.
 
 ## Ordered integer tables
 
@@ -241,6 +242,11 @@ It materializes that storage from the flat span for each helper invocation.
 Results transfer independent word spans (sequence release) or UTF-8 spans
 (text release). As with the sequence adapter, callers link only the exact
 runtime declarations and supply already-admitted input words.
+
+The packaged entry admits JSON arguments with production insertion order
+and duplicate-key handling. Its single result can be a flat collection,
+primitive scalar, String from the table profile, or `Option Int`. Unsupported
+layouts and execution limits are rejected before invocation.
 
 Neither profile admits collection elements that carry a shared owner, such as
 `Seq (Seq Int)`, `Seq String`, or `Map Int (Seq Int)`. A borrowed flat span

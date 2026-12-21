@@ -137,10 +137,18 @@ new capture to `tessera inspect` on the same inputs. Source-level `plan`,
 `inspect` and `certify` still use the Tessera CLI; the snapshot does not
 implement proofs or the source-step work and termination checks.
 
+The `flat-collections` package feature selects the `TSLAUNF1` metadata
+profile for standalone `Seq Int`, `Map Int Int`, `Set Int`, and integer
+entry pairs. JSON admission retains sequence order and applies the production
+table's duplicate policy before passing read-only spans. The launcher
+formats a verified independent result before releasing it and recovers the
+signed index from checked-bounds failures. The profile acquires no provider
+context and cannot be combined with snapshots.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved
-text and snapshot helpers referenced by generated kernels:
+text, Unicode, snapshot and flat collection helpers referenced by generated kernels:
 
 ```sh
 cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml \
@@ -148,7 +156,10 @@ cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml
   -- -Crelocation-model=pic -Ctarget-cpu=x86-64
 cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1 \
+  -Wl,-u,nc_unicode_lower_v1 \
   -Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1 \
+  -Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1 \
+  -Wl,-u,nc_table_i64_build_v1,-u,nc_table_i64_change_v1,-u,nc_table_i64_query_v1,-u,nc_table_i64_pair_v1,-u,nc_table_i64_sorted_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```

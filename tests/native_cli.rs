@@ -3,6 +3,8 @@
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "native_cli/flat.rs"]
+mod flat;
 #[path = "native_cli/snapshots.rs"]
 mod snapshots;
 
@@ -310,6 +312,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         ("llvm", clang.as_deref()),
     ] {
         let Some(path) = path else { continue };
+        flat::verify(root, backend, path, &build);
         let destination = root.join(backend);
         let dump = root.join(format!("{backend}.ssa"));
         let result = build(backend, &source, &destination, path)

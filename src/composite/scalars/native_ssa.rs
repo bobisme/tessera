@@ -15,6 +15,7 @@ mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
 pub(crate) mod effects;
+mod flat_launcher;
 mod lower;
 mod sequence;
 mod tables;

@@ -1,6 +1,7 @@
 //! Ordered Int tables use flat admitted spans: map words are key/value pairs
 //! and set words are keys. Returned spans obey the Seq Int ownership ABI.
 #[path = "../../src/composite/scalars/table_storage.rs"]
+#[allow(dead_code)] // The production storage also supports non-integer keys.
 mod table_storage;
 
 use self::table_storage::{Key, Table};
@@ -33,6 +34,22 @@ fn int(key: &Key) -> i64 {
     }
 }
 
+fn write_words(table: &Table<i64>, width: usize, words: &mut [i64]) {
+    for ((key, value), row) in table.iter().zip(words.chunks_exact_mut(width)) {
+        row[0] = int(key);
+        if width == 2 {
+            row[1] = *value;
+        }
+    }
+}
+
+#[allow(dead_code)] // Used by the packaged admission path, not private fixtures.
+pub(super) fn canonicalize(words: &mut Vec<i64>, width: usize) {
+    let table = ordered(words, width);
+    words.truncate(table.len() * width);
+    write_words(&table, width, words);
+}
+
 unsafe fn publish(table: &Table<i64>, width: usize, out: *mut u64) -> u32 {
     let mut result = [0, 0, 1];
     if let Some(len) = table.len().checked_mul(width) {
@@ -42,12 +59,7 @@ unsafe fn publish(table: &Table<i64>, width: usize, out: *mut u64) -> u32 {
         }
         if result[1] != 0 {
             let flat = unsafe { slice::from_raw_parts_mut(result[0] as *mut i64, len as usize) };
-            for ((key, value), row) in table.iter().zip(flat.chunks_exact_mut(width)) {
-                row[0] = int(key);
-                if width == 2 {
-                    row[1] = *value;
-                }
-            }
+            write_words(table, width, flat);
         }
     }
     unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 3) };

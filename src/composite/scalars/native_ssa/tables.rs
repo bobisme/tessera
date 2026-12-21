@@ -19,7 +19,7 @@ pub(super) fn is_table(kind: &Kind) -> bool {
     }
 }
 
-fn is_pairs(kind: &Kind) -> bool {
+pub(super) fn is_pairs(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(item) if matches!(item.as_ref(), Kind::Tuple(items)
         if items.as_ref() == [Kind::INT, Kind::INT]))
 }

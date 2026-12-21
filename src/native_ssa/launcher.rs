@@ -7,6 +7,7 @@ use std::fmt::Write;
 #[path = "../../runtime/native_cpu/launcher_array_wire.rs"]
 pub(crate) mod array_wire;
 pub(crate) mod explain;
+pub(crate) mod flat;
 #[path = "../../runtime/native_cpu/launcher_reuse.rs"]
 mod reuse;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
@@ -25,6 +26,7 @@ pub(crate) struct Launcher {
     array_functions: Option<usize>,
     text: bool,
     snapshots: bool,
+    flat: bool,
     bytes: Vec<u8>,
 }
 
@@ -225,6 +227,7 @@ impl Launcher {
             array_functions: None,
             text,
             snapshots,
+            flat: false,
         })
     }
 
@@ -238,6 +241,7 @@ impl Launcher {
             bytes,
             text: false,
             snapshots: false,
+            flat: false,
         })
     }
 
@@ -247,6 +251,10 @@ impl Launcher {
 
     pub(crate) fn uses_snapshots(&self) -> bool {
         self.snapshots
+    }
+
+    pub(crate) fn uses_flat(&self) -> bool {
+        self.flat
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).

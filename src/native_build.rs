@@ -120,6 +120,8 @@ enum Mode {
     Snapshot,
 }
 
+pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
+
 fn build_entry(
     linked: &Linked,
     options: &Options<'_>,
@@ -142,6 +144,16 @@ fn build_entry(
         }
         if launcher.uses_snapshots() && !requirement.identity.features.contains("snapshot") {
             return Err(backend.unavailable("the packaged runtime does not advertise snapshots"));
+        }
+        if launcher.uses_flat()
+            && !requirement
+                .identity
+                .features
+                .contains(FLAT_COLLECTION_FEATURE)
+        {
+            return Err(
+                backend.unavailable("the packaged runtime does not advertise flat collections")
+            );
         }
         requirement.components = BTreeSet::from([LAUNCHER_COMPONENT.into()]);
         let mut launcher_objects =
@@ -184,6 +196,8 @@ fn build_entry(
         let kernel = scratch.join("kernel.o");
         let admitted = if launcher.uses_snapshots() {
             crate::native_ssa::snapshot::admitted(module)
+        } else if launcher.uses_flat() {
+            crate::native_ssa::launcher::flat::admitted(module)
         } else if launcher.uses_text() {
             crate::native_ssa::text::admitted(module)
         } else {

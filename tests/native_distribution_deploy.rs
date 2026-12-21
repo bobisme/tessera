@@ -356,6 +356,11 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     )
     .unwrap();
     fs::write(
+        root.join("inputs/flat.tes"),
+        "main(xs, i) : Seq Int × Int → Seq Int ← if xs[i] > 0 then map(x ↦ x + 1, xs) else xs\n",
+    )
+    .unwrap();
+    fs::write(
         root.join("inputs/unsupported.tes"),
         "f(n) : Int → Int ← toByte(n)\n",
     )
@@ -407,6 +412,30 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     ok(&supported_interpreter);
 
     for backend in ["cranelift", "llvm"] {
+        let flat = traced_build(root, backend, "flat", false);
+        let report: Value = serde_json::from_slice(&flat.stdout).unwrap();
+        let flat_executable = root.join("output").join(format!("{backend}-flat"));
+        let flat_elf = inventory(&flat_executable, backend, &report);
+        for input in ["[[1,2],0]", "[[-1,2],0]", "[[],0]", "[[1,2],-1]"] {
+            let reference = run(
+                build_sandbox(root).args([
+                    "/compiler/tessera",
+                    "run",
+                    "/inputs/flat.tes",
+                    "--json",
+                ]),
+                input.as_bytes(),
+            );
+            let actual = run(
+                execution_sandbox(&flat_executable, &flat_elf).arg("--json"),
+                input.as_bytes(),
+            );
+            assert_eq!(
+                (actual.status.code(), actual.stdout, actual.stderr),
+                (reference.status.code(), reference.stdout, reference.stderr),
+                "{backend}/flat {input}",
+            );
+        }
         let result = traced_build(root, backend, "main", false);
         ok(&result);
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
