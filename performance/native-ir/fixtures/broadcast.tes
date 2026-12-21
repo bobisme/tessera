@@ -1,0 +1,2 @@
+offset(x,y) : Matrix Int 1 n × Int → Matrix Int 1 n
+  ← x + y

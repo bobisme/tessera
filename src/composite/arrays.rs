@@ -1,6 +1,9 @@
 //! Rank-aware elaboration of the pipeline graph. A symbol names one extent
 //! everywhere in a signature, including separate operands and helper calls.
 use super::*;
+#[cfg(feature = "native-ir-trial")]
+#[path = "../../performance/native-ir/src/arrays.rs"]
+mod trial_arrays;
 use crate::array_view::{self, LIMIT};
 use crate::observe::arrays::{
     ArrayBoundary, ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder,

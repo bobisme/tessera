@@ -1,0 +1,2 @@
+score(a,b) : Matrix Int m k × Matrix Int k n → Int
+  ← sum (a @ b)

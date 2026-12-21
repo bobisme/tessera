@@ -1,0 +1,3 @@
+square(x) : Int → Int ← x × x
+main(x, limit) : Int × Int → Int ←
+  if x > limit then square(x - limit) else limit - x

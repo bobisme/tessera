@@ -1,4 +1,7 @@
 //! Type-check scalar slots lowered by the pipeline parser.
+#[cfg(feature = "native-ir-trial")]
+#[path = "../../performance/native-ir/src/scalars.rs"]
+mod trial_scalars;
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
 use crate::modules::{

@@ -1,0 +1,19 @@
+[package]
+name = "native-ir"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+tessera = {path = "../..", features = ["native-ir-trial"]}
+cranelift = {version = "=0.122.0", features = ["native"]}
+object = {version = "=0.37.3", default-features = false, features = ["write", "elf"]}
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 2

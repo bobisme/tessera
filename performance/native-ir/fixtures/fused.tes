@@ -1,0 +1,4 @@
+score(x) : Matrix Int 1 n → Int
+  ←
+    shifted ← x + 3
+    sum (shifted × (x - 2))

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
+native-ir-trial = []
 durable-sqlite = ["dep:rusqlite"]
 durable-postgres = []
 

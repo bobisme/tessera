@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-2xv","command_id":"batch-99172e81dcd145bc451e3fc002665b45.source-1","extract_text":true,"paths":["check.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"check.txt","verification_limits":[]}}

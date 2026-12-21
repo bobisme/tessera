@@ -2,6 +2,9 @@
 use super::*;
 use std::fmt::Write;
 pub(crate) mod arrays;
+#[cfg(feature = "native-ir-trial")]
+#[path = "../../performance/native-ir/src/ir.rs"]
+pub mod trial;
 pub use arrays::{ArrayOutput, RealOutput};
 mod circuit;
 pub use circuit::CircuitLibrary;

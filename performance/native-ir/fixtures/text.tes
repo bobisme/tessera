@@ -1,0 +1,3 @@
+score(text) : String → Int ←
+  size ← length(text)
+  if size > 3 then size × 2 else size
