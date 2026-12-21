@@ -1,0 +1,1 @@
+{"actor":"agent:native-terra","case_id":"case-2rj","command_id":"tx-1e2v814p","extract_text":true,"paths":["notes/investigations/native-oracle-samples-v2.json"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"native-oracle-samples-v2.json","verification_limits":[]}}

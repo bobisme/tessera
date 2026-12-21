@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "policy": "The production Rust CPU build remains the reference. Required rows describe eventual parity, not present trial support. Existing diagnostic differences must be recorded, not normalized away.",
+  "rows": [
+    {"id":"integer-reduction", "source":"tests/fixtures/backends/sum-int.tes", "input":"1 2 3", "dims":"n=3", "expected":"success", "boundary":"checked ordered reduction", "parity":"required", "owner":"bn-325m"},
+    {"id":"empty-reduction", "source":"tests/fixtures/backends/sum-int.tes", "input":"", "dims":"n=0", "expected":"success", "boundary":"empty identity and shape binding", "parity":"required", "owner":"bn-1wpv"},
+    {"id":"elementwise-first-failure", "source":"tests/fixtures/backends/binary-failure-index.tes", "input":"0 9223372036854775807 0 9223372036854775807 1 1", "expected":"arithmetic", "boundary":"first logical index and operation", "parity":"required", "owner":"bn-325m"},
+    {"id":"axis-first-failure", "source":"tests/fixtures/backends/axis-failure-index.tes", "input":"9223372036854775807 9223372036854775807 0 1 1 0", "expected":"arithmetic", "boundary":"logical order versus physical traversal", "parity":"required", "owner":"bn-368a"},
+    {"id":"nonfinite", "source":"tests/fixtures/backends/exp-failure-index.tes", "input":"0 1000 1001", "expected":"arithmetic", "boundary":"nonfinite arithmetic and logical index", "parity":"required", "owner":"bn-338w"},
+    {"id":"helpers", "source":"tests/fixtures/backends/repeated-helper.tes", "input":"1 2 3", "dims":"n=1,m=2", "expected":"success", "boundary":"helper calls and origins", "parity":"required", "owner":"bn-p9di"},
+    {"id":"products", "source":"tests/fixtures/backends/record.tes", "input":"1 2", "expected":"success", "boundary":"products and fields", "parity":"required", "owner":"bn-as6z"},
+    {"id":"contracts", "source":"examples/contract.tes", "input":"1", "expected":"precondition", "stock_build_reject":"contracts are not supported for composite programs", "boundary":"contract ordering and source provenance; existing stock build exclusion", "parity":"required", "owner":"bn-4fv4"},
+    {"id":"tasks", "source":"tests/fixtures/tasks/concurrent-pair.tes", "input":"[[1,2,3]]", "expected":"success", "boundary":"structured task runtime", "parity":"required", "owner":"bn-3io6"},
+    {"id":"deployment", "source":"tests/fixtures/native-deployment/numerical.tes", "input":"", "expected":"deployment-test", "boundary":"standalone artifact and dependency inventory", "parity":"required", "owner":"bn-3q71"},
+    {"id":"gpu", "source":"examples/gpu-product.tes", "input":"2 3", "expected":"out-of-scope", "boundary":"GPU code generation and execution", "parity":"excluded", "owner":"bn-10k"}
+  ]
+}

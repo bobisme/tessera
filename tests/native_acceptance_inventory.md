@@ -1,0 +1,56 @@
+# CPU acceptance inventory
+
+The machine-readable rows are in `native_acceptance_inventory.json`. They are
+representatives, not a complete language inventory or a statement that the
+trial implements every row. The suite-level inventory is
+`native_cpu_suite_manifest.json` (version 1); its runner executes existing
+tests rather than reimplementing them. `required` means the roadmap needs eventual
+behavioral parity; it does not imply that the current production Rust CPU
+backend already accepts the fragment. GPU is explicitly outside this CPU work.
+
+From the repository root, with Rust installed:
+
+```sh
+cargo build --no-default-features --bin tessera
+python3 tests/native_acceptance_inventory.py --execute
+python3 tests/native_cpu_suite_manifest.py --run all
+cargo test --no-default-features --test failure_order --test native_deployment
+```
+
+The suite runner rejects zero-test and ignored-only results and can select a
+single row with `--run ID`. It excludes the GPU row. All rows use no default
+features; durability additionally enables the optional `durable-sqlite`
+feature, which is still CPU-only. A release namespace gate requiring
+bubblewrap and unprivileged namespaces remains separately ignored by default.
+The unsupported profile rows assert existing rejection behavior, not eventual
+permission to reject a required language feature. Each row names its owning
+roadmap bone. The suite manifest covers arithmetic, views, gradients, strict
+failures, effects, deployment, tasks, providers, durability and applications.
+
+The runner builds a fresh standalone Rust CPU executable for each executable
+row, executes it and the interpreter, and checks output or structured failure
+class, operation, declaration span and logical index. The known composite
+contract build rejection is checked separately. Deployment and GPU rows are
+not executed by this runner; `native_deployment` contains the standalone and
+dependency-inventory tests, including an ignored namespace isolation release
+gate. The runner does not check effect ordering.
+
+Other existing gates cover substantially more than this seed inventory:
+
+| Surface | Existing executable evidence | Roadmap boundary |
+| --- | --- | --- |
+| CLI, type, plan, check, editor and CPU/GPU build capabilities | `tests/capability_matrix.py`, `tests/fixtures/backends/matrix.json` | `bn-hz2w`, `bn-1yl9` |
+| Applications, providers, storage, interfaces, lifetime | `tests/workload_gates.py` and its suite mapping | `bn-ify7`, `bn-3kk7`, `bn-1fq0` |
+| Strict first failures, source origins, printed effects | `tests/failure_order.rs`, `tests/fixtures/first-failure-order.tes` | `bn-1z5y`, `bn-2nf4` |
+| Generated binaries, dependencies and clean deployment | `tests/native_deployment.rs`, `tests/support/clean_cpu.rs` | `bn-3q71`, `bn-2ax7` |
+| Array views, gradients and memory | `tests/array_view.rs`, `tests/gradients.rs`, `tests/memory.rs` | `bn-368a`, `bn-1fq0` |
+| Unicode and collections | `tests/std_text.rs`, `tests/collections.rs` | `bn-1w26` |
+
+Existing differences are not trial regressions: the interpreter executes
+`examples/contract.tes`, while stock CPU rejects its composite contracts.
+For sum overflow the interpreter and stock declaration objects agree, but
+the human-readable message line differs (see `notes/investigations/native-oracle-samples.json`).
+Trial launcher input parsing and diagnostics are narrower still; see
+`performance/native-ir/README.md`. CPU-only does not mean host-independent:
+generated artifacts need the platform and system libraries described by their
+deployment tests.

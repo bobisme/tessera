@@ -1,0 +1,275 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "case": "success",
+      "source": "tests/fixtures/backends/sum-int.tes",
+      "dims": "n=3",
+      "input": "1 2 3",
+      "raw": {
+        "interpreter": {
+          "status": 0,
+          "stdout": "⟨result: 6⟩\n",
+          "stderr": ""
+        },
+        "production": {
+          "status": 0,
+          "stdout": "⟨result: 6⟩\n",
+          "stderr": ""
+        },
+        "clif": {
+          "status": 0,
+          "stdout": "⟨result: 6⟩\n",
+          "stderr": ""
+        },
+        "llvm": {
+          "status": 0,
+          "stdout": "⟨result: 6⟩\n",
+          "stderr": ""
+        }
+      },
+      "stock_fields": {
+        "status": 0,
+        "stdout": "⟨result: 6⟩\n"
+      }
+    },
+    {
+      "case": "empty",
+      "source": "tests/fixtures/backends/sum-int.tes",
+      "dims": "n=0",
+      "input": "",
+      "raw": {
+        "interpreter": {
+          "status": 0,
+          "stdout": "⟨result: 0⟩\n",
+          "stderr": ""
+        },
+        "production": {
+          "status": 0,
+          "stdout": "⟨result: 0⟩\n",
+          "stderr": ""
+        },
+        "clif": {
+          "status": 0,
+          "stdout": "⟨result: 0⟩\n",
+          "stderr": ""
+        },
+        "llvm": {
+          "status": 0,
+          "stdout": "⟨result: 0⟩\n",
+          "stderr": ""
+        }
+      },
+      "stock_fields": {
+        "status": 0,
+        "stdout": "⟨result: 0⟩\n"
+      }
+    },
+    {
+      "case": "overflow",
+      "source": "tests/fixtures/backends/sum-int.tes",
+      "dims": "n=3",
+      "input": "9223372036854775807 1 -1",
+      "raw": {
+        "interpreter": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"declaration\":{\"end\":9,\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes\",\"line\":2,\"start\":6},\"message\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes:line 2: sum overflow at logical index 1\",\"operation\":\"sum\"}\n"
+        },
+        "production": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"operation\":\"sum\",\"message\":\"line 3: sum overflow at logical index 1\",\"declaration\":{\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes\",\"line\":2,\"start\":6,\"end\":9}}\n"
+        },
+        "clif": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 2: sum overflow at logical index 1\n"
+        },
+        "llvm": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 2: sum overflow at logical index 1\n"
+        }
+      },
+      "stock_fields": {
+        "status": 1,
+        "stdout": "",
+        "class": "arithmetic",
+        "operation": "sum",
+        "declaration": {
+          "end": 9,
+          "file": "/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes",
+          "line": 2,
+          "start": 6
+        },
+        "index": 1
+      }
+    },
+    {
+      "case": "malformed",
+      "source": "tests/fixtures/backends/sum-int.tes",
+      "dims": "n=3",
+      "input": "1 2",
+      "raw": {
+        "interpreter": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"precondition\",\"counts\":{\"observed\":2,\"permitted\":3,\"unit\":\"elements\"},\"declaration\":{\"end\":34,\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes\",\"line\":1,\"start\":10},\"message\":\"expected 3 elements, got 2\",\"operation\":\"input_shape\"}\n"
+        },
+        "production": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"precondition\",\"operation\":\"input_shape\",\"message\":\"expected 3 elements, got 2\",\"declaration\":{\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes\",\"line\":1,\"start\":10,\"end\":34},\"counts\":{\"unit\":\"elements\",\"observed\":2,\"permitted\":3}}\n"
+        },
+        "clif": {
+          "status": 2,
+          "stdout": "",
+          "stderr": ""
+        },
+        "llvm": {
+          "status": 2,
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "stock_fields": {
+        "status": 1,
+        "stdout": "",
+        "class": "precondition",
+        "operation": "input_shape",
+        "declaration": {
+          "end": 34,
+          "file": "/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/sum-int.tes",
+          "line": 1,
+          "start": 10
+        },
+        "index": null
+      }
+    },
+    {
+      "case": "fused",
+      "source": "performance/native-ir/fixtures/fused.tes",
+      "dims": "n=3",
+      "input": "0 9223372036854775807 -9223372036854775808",
+      "raw": {
+        "interpreter": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"declaration\":{\"end\":19,\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/performance/native-ir/fixtures/fused.tes\",\"line\":3,\"start\":18},\"message\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/performance/native-ir/fixtures/fused.tes:line 3: elementwise overflow or division by zero at logical index 1\",\"operation\":\"add\"}\n"
+        },
+        "production": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"operation\":\"add\",\"message\":\"line 3: elementwise overflow or division by zero at logical index 1\",\"declaration\":{\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/performance/native-ir/fixtures/fused.tes\",\"line\":3,\"start\":18,\"end\":19}}\n"
+        },
+        "clif": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 3: elementwise overflow at logical index 1\n"
+        },
+        "llvm": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 3: elementwise overflow at logical index 1\n"
+        }
+      },
+      "stock_fields": {
+        "status": 1,
+        "stdout": "",
+        "class": "arithmetic",
+        "operation": "add",
+        "declaration": {
+          "end": 19,
+          "file": "/home/bob/src/tessera/.maw/workspaces/native-terra/performance/native-ir/fixtures/fused.tes",
+          "line": 3,
+          "start": 18
+        },
+        "index": 1
+      }
+    },
+    {
+      "case": "nonfinite",
+      "source": "tests/fixtures/backends/f64.tes",
+      "dims": "n=3",
+      "input": "1e308 1e308 1e308",
+      "raw": {
+        "interpreter": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"declaration\":{\"end\":14,\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/f64.tes\",\"line\":2,\"start\":12},\"message\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/f64.tes:line 2: elementwise overflow or division by zero at logical index 0\",\"operation\":\"multiply\"}\n"
+        },
+        "production": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "{\"class\":\"arithmetic\",\"operation\":\"multiply\",\"message\":\"line 3: elementwise overflow or division by zero at logical index 0\",\"declaration\":{\"file\":\"/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/f64.tes\",\"line\":2,\"start\":12,\"end\":14}}\n"
+        },
+        "clif": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 2: elementwise overflow at logical index 0\n"
+        },
+        "llvm": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "line 2: elementwise overflow at logical index 0\n"
+        }
+      },
+      "stock_fields": {
+        "status": 1,
+        "stdout": "",
+        "class": "arithmetic",
+        "operation": "multiply",
+        "declaration": {
+          "end": 14,
+          "file": "/home/bob/src/tessera/.maw/workspaces/native-terra/tests/fixtures/backends/f64.tes",
+          "line": 2,
+          "start": 12
+        },
+        "index": 0
+      }
+    },
+    {
+      "case": "untaken-trap",
+      "source": "performance/native-ir/fixtures/branch.tes",
+      "dims": "",
+      "input": "0 9223372036854775807",
+      "raw": {
+        "interpreter": {
+          "status": 0,
+          "stdout": "⟨result: 9223372036854775807⟩\n",
+          "stderr": ""
+        },
+        "production": {
+          "status": 0,
+          "stdout": "⟨result: 9223372036854775807⟩\n",
+          "stderr": ""
+        },
+        "clif": {
+          "status": 0,
+          "stdout": "⟨result: 9223372036854775807⟩\n",
+          "stderr": ""
+        },
+        "llvm": {
+          "status": 0,
+          "stdout": "⟨result: 9223372036854775807⟩\n",
+          "stderr": ""
+        }
+      },
+      "stock_fields": {
+        "status": 0,
+        "stdout": "⟨result: 9223372036854775807⟩\n"
+      }
+    }
+  ],
+  "trial_unavailable": [
+    "structured class",
+    "operation",
+    "source span",
+    "effect sequence"
+  ],
+  "mutation_checks": [
+    "wrong index",
+    "premature effect"
+  ]
+}
