@@ -2,6 +2,8 @@ use super::{Error, Result, Server, number, text};
 use serde_json::{Value, json};
 use tessera::authoring::{self, Edit, View};
 
+mod delta;
+
 #[derive(PartialEq, Eq)]
 enum Snapshot {
     Revision(u64),
@@ -12,10 +14,14 @@ enum Snapshot {
 pub(super) struct Review {
     sequence: u64,
     pending: Option<(Snapshot, Edit)>,
+    cache: Option<delta::Cached>,
 }
 
 impl Review {
     pub(super) fn close(&mut self, closing: &str) {
+        if self.cache.as_ref().is_some_and(|c| c.for_document(closing)) {
+            self.cache = None;
+        }
         if matches!(&self.pending, Some((Snapshot::Document { uri, .. }, _)) if uri == closing) {
             self.pending = None;
         }

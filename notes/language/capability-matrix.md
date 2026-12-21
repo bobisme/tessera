@@ -1,5 +1,11 @@
 # Language capability matrix
 
+`tessera/viewDelta` works in `serve` and `lsp` for the same integer graphs
+as [`tessera/view`](../../verification/session.md#incremental-views).
+Run `cargo test --locked --offline --test service view_delta` to check
+reconstruction, stale handles and bounded replies. No execution backend
+or provider is invoked by this query.
+
 The [seven-workload gate](programs.md#what-to-build-and-measure) uses this
 probe with application fixtures and enforces expectations alongside the
 runtime, proof and editor tests.

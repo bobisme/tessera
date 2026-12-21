@@ -1238,6 +1238,7 @@ impl Server {
                 self.review_view_edit(method, &p)
             }
             "tessera/view" if !notification => self.authoring_view(&p),
+            "tessera/viewDelta" if !notification => self.view_delta(&p),
             "tessera/preview" if !notification && self.require_init => self.preview(&p),
             m if m.starts_with("tessera/") => {
                 if let Some(uri) = p.get("uri") {

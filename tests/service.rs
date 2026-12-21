@@ -293,6 +293,8 @@ fn origin_text<'a>(source: &'a str, view: &Value, id: &Value) -> &'a str {
     &source[bytes["start"].as_u64().unwrap() as usize..bytes["end"].as_u64().unwrap() as usize]
 }
 
+#[path = "service/view_delta.rs"]
+mod view_delta;
 #[path = "service/view_edits.rs"]
 mod view_edits;
 

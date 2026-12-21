@@ -3090,3 +3090,34 @@
 1797812564915861	tessera-dni	itc:AQ		item.move	bn-2jj	{"state":"doing"}	blake3:shGg88-fXua5uv51s6hfgeq946WGDB92mCVIXixQrCc
 1797812564920168	tessera-dni	itc:AQ		item.assign	bn-2jj	{"action":"assign","agent":"tessera-dni"}	blake3:GP1cctVUmf-mGlXuFdgY4IEzjoyeG4duzFIsPs0lvT4
 1797812886567679	tessera-dni	itc:AQ		item.move	bn-2jj	{"reason":"Verified directed permutations in cyclic cores, Lean transfer in both directions, 4098-reading ring in five states, unequal-ring control, 81 release tests and four unit tests passed.","state":"done"}	blake3:XXULjhTnt5SH5A1bYbxDH87Y5cCfUZMsgT7J_WMA6rM
+1797812659126406	tessera-i5b	itc:AQ		item.move	bn-2bp7	{"state":"doing"}	blake3:rMSWl1vqBYnSGPhG2hr4hODtWA6So3ACfw7cIzLNGx8
+1797812659133362	tessera-i5b	itc:AQ		item.assign	bn-2bp7	{"action":"assign","agent":"tessera-i5b"}	blake3:lH3_9mVL1hYZVYmAJufQXzoT4iq9Bnfho6rqY5rsqcI
+1797812659157795	tessera-i5b	itc:AQ		item.move	bn-3j2t	{"state":"doing"}	blake3:hkV3y9pUbhY_cLJhsgTbLcZsnrNBOO9cR87PTqvg24I
+1797812659164722	tessera-i5b	itc:AQ		item.assign	bn-3j2t	{"action":"assign","agent":"tessera-i5b"}	blake3:4cG5mtVSZSqG0jL431vuY2CACE0brPCsUd2nN637_m4
+1797812659189337	tessera-i5b	itc:AQ		item.move	bn-1npg	{"state":"doing"}	blake3:dDelWXg4RxvvRNQRzOl5u-jRU0xS8LFW2KYqzhv2aws
+1797812659194441	tessera-i5b	itc:AQ		item.assign	bn-1npg	{"action":"assign","agent":"tessera-i5b"}	blake3:Jg_fKa30pPlSwcpoNX_F1gWlsB3y0zsF2RSO4mlLKxU
+1797812659217251	tessera-i5b	itc:AQ		item.move	bn-2vfg	{"state":"doing"}	blake3:pXWGO2VypeEpJkx28otQYoX6Zf4gUExd8iJvb2biRZg
+1797812659221855	tessera-i5b	itc:AQ		item.assign	bn-2vfg	{"action":"assign","agent":"tessera-i5b"}	blake3:kKOJUcNX0J0CTG911eAw4lYQUoHNfkdWBzQOmtyoNKY
+1797812659245027	tessera-i5b	itc:AQ		item.move	bn-3ny2	{"state":"doing"}	blake3:MGTpLcZoGW7aUGxUPgXE0MZZsJdj5BjWD3aPU_SHRuw
+1797812659254516	tessera-i5b	itc:AQ		item.assign	bn-3ny2	{"action":"assign","agent":"tessera-i5b"}	blake3:_PXVhEzUwKsG6fO2zY-sbhdQPVhn8YuVX3GyvfzxB5Q
+1797812659281094	tessera-i5b	itc:AQ		item.move	bn-21oz	{"state":"doing"}	blake3:71IWjg-_AcQp_cgU08MPB5QoSAbxLXBDG9uG2gouUVI
+1797812659285826	tessera-i5b	itc:AQ		item.assign	bn-21oz	{"action":"assign","agent":"tessera-i5b"}	blake3:Iu9WJz_ioGA47kVbJOSfjpeGFqdUL8uX9vvMGciig2Y
+1797812659310205	tessera-i5b	itc:AQ		item.move	bn-2fa2	{"state":"doing"}	blake3:ixYip2_xpsYEXV0JFyV0qDfNPfmLlJPTQPjMCCbt1mY
+1797812659315311	tessera-i5b	itc:AQ		item.assign	bn-2fa2	{"action":"assign","agent":"tessera-i5b"}	blake3:S3Rc2Er1T0MYE1xcDLQveAB1zbdgU6YZTnRul7zywcM
+1797812659339439	tessera-i5b	itc:AQ		item.move	bn-3uyr	{"state":"doing"}	blake3:KrViVqy7W2fctK7vzheWvYmtaeMf6TlGZhdQUaGabqc
+1797812659343818	tessera-i5b	itc:AQ		item.assign	bn-3uyr	{"action":"assign","agent":"tessera-i5b"}	blake3:OVRw6jShEYiKmMZSdl-rpwt4SyHT8mO95uAvxr0aEgQ
+1797812659370904	tessera-i5b	itc:AQ		item.move	bn-16dw	{"state":"doing"}	blake3:gweSZD0T0mRQc_9mcOFGk67SqDrpN7YjpTAGr-qtbvk
+1797812659375930	tessera-i5b	itc:AQ		item.assign	bn-16dw	{"action":"assign","agent":"tessera-i5b"}	blake3:w_naMHqcaEL98d2Fi4q448EUfbVix2norKCvo3WWcdY
+1797812809406604	tessera-i5b	itc:AQ		item.move	bn-26ym	{"state":"doing"}	blake3:HkjLqLQQE1y_M_rO1puuZxJ6eKOvncu9tzmy1Ftv-LI
+1797812809411967	tessera-i5b	itc:AQ		item.assign	bn-26ym	{"action":"assign","agent":"tessera-i5b"}	blake3:-fcgTDHSxGFv7Yr0urnvC6v9xwJTjx36kRyVfKu9YaA
+1797812809617298	tessera-i5b	itc:AQ		item.move	bn-tfr7	{"state":"doing"}	blake3:Rx9iC-uPWrBLtCUqRmuALcPqkFGNYVLVJ2-CAd6Wqso
+1797812809623210	tessera-i5b	itc:AQ		item.assign	bn-tfr7	{"action":"assign","agent":"tessera-i5b"}	blake3:HS2Lys3AGhPsr0xqssHnRimcmv_Uty2HK6AyL4W7ipk
+1797812809833508	tessera-i5b	itc:AQ		item.move	bn-j32w	{"state":"doing"}	blake3:aPXMjGbMQj5ed_mNLwTs31HREC7S-frzxXasNCROSSE
+1797812809841517	tessera-i5b	itc:AQ		item.assign	bn-j32w	{"action":"assign","agent":"tessera-i5b"}	blake3:OPF5msIF05YD6HMULZCzLXM5cnyYasve1Rp1BscVydY
+1797812810031133	tessera-i5b	itc:AQ		item.move	bn-2kkt	{"state":"doing"}	blake3:6vuP7l08jqhKi_76QPP-Q7332LKZM-EDLLMOugWHDgE
+1797812810036944	tessera-i5b	itc:AQ		item.assign	bn-2kkt	{"action":"assign","agent":"tessera-i5b"}	blake3:zusZAs0G6h9tyzduA2pZ8qGL7q-e9wEkX0y8hHxZELw
+1797812877373833	tessera-i5b	itc:AQ		item.move	bn-16dw	{"reason":"Added tessera/viewDelta with a connection-local cache, snapshot and lineage guards, reply budget and actionable errors. Reconstructed cached graph, glyph and pipeline views against cold responses after unsaved and revision edits. Service tests 44 passed, 10 ignored. Strict Clippy passed.","state":"done"}	blake3:vJ34OgvDkW0q9u-W3T0a6N74SjLAkmj8Jo5K5rSOgcI
+1797812877586027	tessera-i5b	itc:AQ		item.move	bn-2ajx	{"state":"doing"}	blake3:-UlEE1wvKVsbUDS1QXq6NgVG9EfFlWiySDXPtDbV0aw
+1797812877595774	tessera-i5b	itc:AQ		item.assign	bn-2ajx	{"action":"assign","agent":"tessera-i5b"}	blake3:g_J6B1mfgS4sFYY09ipNHceR8Oz16MbyLwD5Mm3UQhA
+1797812877808496	tessera-i5b	itc:AQ		item.move	bn-2wfx	{"state":"doing"}	blake3:sovpYcYlBV31uAKMI-MJnZRqXZNtLOgzbiGK-5goQaY
+1797812877813512	tessera-i5b	itc:AQ		item.assign	bn-2wfx	{"action":"assign","agent":"tessera-i5b"}	blake3:QUjK7AaI-_X8zZ4f3RvrVhPz1RbUV2KB8o3Zz-ZDv74

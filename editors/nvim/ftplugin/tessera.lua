@@ -43,6 +43,58 @@ if vim.fn.executable("tessera") == 1 then
 end
 
 local views = { "graph", "pipeline", "glyph" }
+-- Keep previous reports immutable: a still-open scratch window uses its
+-- original dictionary for navigation and reviewed edits.
+local cached_view
+local function request_view(client, params, receive, buf)
+  local base = cached_view
+  if base and base.client == client.id then
+    params.base = base.handle
+  end
+  client:request("tessera/viewDelta", params, function(err, result)
+    if err and err.code == -32601 then
+      params.base = nil
+      client:request("tessera/view", params, receive, buf)
+      return
+    end
+    if err and err.code == -32003 and params.base then
+      cached_view = nil
+      params.base = nil
+      request_view(client, params, receive, buf)
+      return
+    end
+    if err then
+      receive(err)
+      return
+    end
+    local report = result.full
+    if not report then
+      if not base or result.base ~= base.handle then
+        receive({ message = "Mismatched Tessera view base" })
+        return
+      end
+      report = vim.deepcopy(base.report)
+      for _, change in ipairs(result.patch) do
+        local node = report
+        local parts = vim.split(change.path:sub(2), "/", { plain = true })
+        for i, part in ipairs(parts) do
+          local key = part:gsub("~1", "/"):gsub("~0", "~")
+          if vim.islist(node) then
+            key = tonumber(key) + 1
+          end
+          if i == #parts then
+            node[key] = change.value
+          else
+            node = node[key]
+          end
+        end
+      end
+    end
+    cached_view = { client = client.id, handle = result.handle, report = report }
+    receive(nil, report)
+  end, buf)
+end
+
 vim.api.nvim_buf_create_user_command(0, "TesseraView", function(command)
   local buf = vim.api.nvim_get_current_buf()
   local win = vim.api.nvim_get_current_win()
@@ -55,7 +107,7 @@ vim.api.nvim_buf_create_user_command(0, "TesseraView", function(command)
   local function current()
     return vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_changedtick(buf) == tick
   end
-  client:request("tessera/view", {
+  request_view(client, {
     uri = vim.uri_from_bufnr(buf),
     version = vim.lsp.util.buf_versions[buf],
     view = command.args ~= "" and command.args or "graph",

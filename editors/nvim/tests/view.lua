@@ -65,4 +65,19 @@ for _, accept in ipairs({ false, true }) do
   end
 end
 assert(vim.deep_equal(vim.fn.readfile(file), lines))
+-- A new source version changes both the slot dictionary and the display.
+vim.cmd("TesseraView graph")
+assert(vim.wait(5000, function() return vim.api.nvim_get_current_buf() ~= source end))
+assert(vim.fn.search("take(4,") > 0)
+vim.api.nvim_feedkeys("q", "mx", false)
+-- Evict the client's handle from another consumer of the same connection.
+local client = vim.lsp.get_clients({ name = "tessera", bufnr = source })[1]
+local other = client:request_sync("tessera/viewDelta", {
+  uri = vim.uri_from_bufnr(source), version = vim.lsp.util.buf_versions[source], view = "glyph",
+}, 2000, source)
+assert(other and other.result.full.view == "glyph")
+vim.cmd("TesseraView pipeline")
+assert(vim.wait(5000, function() return vim.api.nvim_get_current_buf() ~= source end))
+assert(vim.fn.search("4 distinct input keys") > 0)
+vim.api.nvim_feedkeys("q", "mx", false)
 vim.fn.delete(file)

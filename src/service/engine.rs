@@ -40,7 +40,7 @@ pub(super) struct Revision {
     pub source: String,
     body: Body,
     root: u64,
-    parent: Option<u64>,
+    pub(super) parent: Option<u64>,
     shared: usize,
     graph_checked: bool,
     contract_checked: bool,

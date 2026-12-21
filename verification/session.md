@@ -75,6 +75,7 @@ Certification and plan comparison require a list-model graph.
 | `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or glyph without opening a revision. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan, `primitivePlan` (as in `plan --primitives`) and certification state. |
 | `view` | `revision`, optional `view` (`graph`, `pipeline`, `glyph`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
+| `viewDelta` | `revision` or `uri` with `version`; optional `view`, `base`, `budget` | Reuse the previous typed view and dictionary. See [incremental views](#incremental-views). |
 | `prepareViewEdit` | `revision`, `snapshot`, `operation`, `value`, optional `inputs`, `selection` | Review a single operation parameter edit against an exact snapshot. |
 | `applyViewEdit` | `revision`, `review` | Apply that review once to its original base, creating an unchecked child. |
 | `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`), optional tensor `dims` (e.g. `"m=2,n=3"`) | Execute with runtime checks. Tensor inputs are flat row-major arrays of numbers in parameter order; tensor fields are nested in logical axis order. |
@@ -174,6 +175,41 @@ module buffers, including supported unary vector holes reached by an
 implemented entry. Hole rows name the resolved declaration and the view
 omits inferred checks when there are reachable holes. Imports, package
 resolution and composite programs are outside this interface.
+
+### Incremental views
+
+For a persistent `serve` or `lsp` connection, start with a full result:
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"tessera/viewDelta","params":{"revision":1,"view":"graph"}}
+```
+
+Save both fields of the result: `handle` and `full`. The latter is
+exactly the `view` result. Pass the handle back as `base` to switch
+notation or refresh after an edit:
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tessera/viewDelta","params":{"revision":1,"view":"glyph","base":"<handle>","budget":4096}}
+```
+
+The server retains one successful result per connection. A response with
+`full` replaces your entire local copy. Otherwise check that `base` matches
+your saved handle, apply `patch` (RFC 6902 `replace` operations with JSON
+Pointer paths) to the saved view, and store the new `handle`. An unchanged
+view has an empty patch. Changing notation reuses the dictionary. Source
+edits may update origins, checks and slot IDs as well as rows. Apply the
+entire patch before using any ID. The server regenerates changed views
+and sends a full refresh if the patch would be larger or exceed 4096
+operations. `handle` identifies the rendered result; use its `snapshot`
+field for `prepareViewEdit`.
+
+Use the same live revision or its direct child, or the same open document
+with its current version. A stale base (`-32003`) requires a request
+without `base`. An outdated document version (`-32801`) needs a refresh
+from the editor. `budget` bounds the compact JSON result in bytes, excluding
+the RPC envelope, from 1 to 4194304 (default). Oversized results and bad
+parameters return `-32602` without advancing the cache. Plain `view`
+requests leave this cache alone.
 
 ### Review a view edit
 
