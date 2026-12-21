@@ -2,6 +2,7 @@
 use super::Graph;
 use std::collections::{BTreeMap, VecDeque};
 mod cyclic;
+mod dual;
 
 #[test]
 fn require_a_full_directed_swap() {
@@ -154,6 +155,7 @@ impl Graph {
         if peeled.contains(&false) {
             swaps.cyclic(self, &peeled);
         }
+        swaps.dual(self);
         (0..n).map(|i| swaps.root(i)).collect()
     }
 }

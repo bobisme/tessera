@@ -317,6 +317,9 @@ inductive RelatedPivot {α : Type} (edge : α → α → Prop) : α → α → P
   | permute (s r : α → α) (left : ∀ i, r (s i) = i) (right : ∀ i, s (r i) = i)
       (preserves : ∀ i j, edge i j ↔ edge (s i) (s j)) (i) :
       RelatedPivot edge i (s i)
+  | dual (s r : α → α) (left : ∀ i, r (s i) = i) (right : ∀ i, s (r i) = i)
+      (reverses : ∀ i j, edge i j ↔ edge (s j) (s i)) (i) :
+      RelatedPivot edge i (s i)
   | trans {i j k} : RelatedPivot edge i j → RelatedPivot edge j k → RelatedPivot edge i k
 
 -- Unioning the endpoints of a permutation step permits travel in
@@ -331,16 +334,41 @@ theorem related_reverse {α : Type} {edge : α → α → Prop} {i j : α}
     have back (a b : α) : edge a b ↔ edge (r a) (r b) := by
       simpa only [right] using (preserves (r a) (r b)).symm
     simpa only [left] using RelatedPivot.permute r s right left back (s i)
+  | dual s r left right reverses i =>
+    have back (a b : α) : edge a b ↔ edge (r b) (r a) := by
+      simpa only [right] using (reverses (r b) (r a)).symm
+    simpa only [left] using RelatedPivot.dual r s right left back (s i)
   | trans _ _ l r => exact .trans r l
 
+theorem dual_branch {α : Type} {edge : α → α → Prop}
+    (s r : α → α) (right : ∀ i, s (r i) = i)
+    (reverses : ∀ i j, edge i j ↔ edge (s j) (s i)) (a : α) (v : Bool) (d : Nat)
+    (tree : Identifies (restrictBit (OrderedBits edge) a (!v)) d) :
+    Identifies (restrictBit (OrderedBits edge) (s a) v) d := by
+  apply simulate_bit tree (fun x i => !(x (s i)))
+  · intro x y _ _ h
+    funext j
+    simpa [right] using congrFun h (r j)
+  · intro x hx
+    refine ⟨?_,congrArg Bool.not hx.2⟩
+    intro i j e h
+    have := hx.1 _ _ ((reverses i j).mp e)
+    cases hj : x (s j) with
+    | false => simp [hj]
+    | true => simp [this hj] at h
+  · exact fun i => ⟨s i,Bool.not,fun _ _ => rfl⟩
+
+-- Transfer a common budget for both answers. A reversal need not
+-- preserve the cost of a particular answer.
 theorem related_branch {α : Type} {edge : α → α → Prop} {i j : α}
-    (rel : RelatedPivot edge i j) (v : Bool) (d : Nat)
-    (tree : Identifies (restrictBit (OrderedBits edge) i v) d) :
-    Identifies (restrictBit (OrderedBits edge) j v) d := by
+    (rel : RelatedPivot edge i j) (d : Nat)
+    (tree : ∀ v, Identifies (restrictBit (OrderedBits edge) i v) d) :
+    ∀ v, Identifies (restrictBit (OrderedBits edge) j v) d := by
   induction rel with
   | refl => exact tree
   | swap s inv preserves a =>
-    apply simulate_bit tree (fun x i => x (s i))
+    intro v
+    apply simulate_bit (tree v) (fun x i => x (s i))
     · intro x y _ _ h
       funext i
       simpa [inv] using congrFun h (s i)
@@ -348,13 +376,16 @@ theorem related_branch {α : Type} {edge : α → α → Prop} {i j : α}
       exact ⟨fun i j e => hx.1 _ _ (preserves i j e), hx.2⟩
     · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
   | permute s r _ right preserves a =>
-    apply simulate_bit tree (fun x i => x (s i))
+    intro v
+    apply simulate_bit (tree v) (fun x i => x (s i))
     · intro x y _ _ h
       funext j
       simpa only [right] using congrFun h (r j)
     · intro x hx
       exact ⟨fun i j e => hx.1 _ _ ((preserves i j).mp e), hx.2⟩
     · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
+  | dual s r _ right reverses a =>
+    exact fun v => dual_branch s r right reverses a v d (tree (!v))
   | trans _ _ l r => exact r (l tree)
 
 theorem orbit_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
@@ -365,8 +396,9 @@ theorem orbit_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
       ∀ b, Identifies (restrictBit (OrderedBits edge) j b) k := by
   obtain ⟨i,k,hi,hk,branches⟩ := ordered_internal_first edge t live
   obtain ⟨j,hj,rel⟩ := covers i hi
-  exact ⟨j,k,hj,hk,fun b => related_branch rel b k (branches b)⟩
+  exact ⟨j,k,hj,hk,related_branch rel k branches⟩
 
+#print axioms dual_branch
 #print axioms related_reverse
 #print axioms orbit_first
 #print axioms representative_first

@@ -220,9 +220,9 @@ internal readings, three links between them, and no shared anchors.
 
 | Readings | Distinct states | Optimal questions |
 |---:|---:|---:|
-| 8 | 27 | 5 |
-| 68 | 27 | 35 |
-| 4,100 | 27 | 2,051 |
+| 8 | 16 | 5 |
+| 68 | 14 | 35 |
+| 4,100 | 14 | 2,051 |
 
 Lean proves the postponement theorem for binary orders
 (`ordered_internal_first`) via a more general default-answer simulation
@@ -289,8 +289,8 @@ readings alone would break the constraints. Exchanging their `x` readings
 at the same time preserves every edge. The planner can therefore try one
 `y` and the shared `z` as first questions.
 
-Run `cargo run --release --example internal_questions`. The final example
-has 64 paths, 130 readings, **194 states and 128 questions**. With only
+Run `cargo run --release --example internal_questions`. The branch example
+has 64 paths, 130 readings, **193 states and 128 questions**. With only
 the earlier twin rule, asking `y` readings and receiving low answers
 can leave any nonempty subset of paths, giving at least `2^k − 1` states
 in an exhaustive search. This is a counting argument; the example only
@@ -302,7 +302,11 @@ look alike. A high answer fixes `z` and `w`, leaving the corresponding
 `z` instead leaves just `w` on low or all remaining pairs on high.
 Thus there is one branching state per remaining path count, two distinct
 high-answer leaves per count, and two more leaves (just `w`, or `z → w`
-after the last low `y`). This gives `3k + 2` states. Unlike exact twins,
+after the last low `y`). This gives `3k + 2` states before order reversal.
+On the final four-reading chain the two internal pivots exchange under
+reversal. The example tries only `y`, avoiding the final high `z` leaf.
+The low `z` leaf is already shared, so the count becomes `3k + 1`.
+Unlike exact twins,
 members of a branch group can still be internal after a question.
 
 The optimal depth is `2k`: on the schedule with every `x` low and all
@@ -331,7 +335,8 @@ directed order remains acyclic.
 Every internal reading has distinct neighbors. Rotating the indices
 together preserves the order, so trying one `a` and one `b` suffices.
 Either answer removes `s` or `t`, leaving height at most three. The
-root and four matching leaves give **five search states**. Trying all
+root and four matching leaves give five search states before order
+reversal, which reduces the count to **three**. Trying all
 `2k` internal readings separately would give `4k + 1` labeled states.
 
 The interview itself needs **`2k` questions** in the worst case. Set
@@ -345,8 +350,9 @@ The last part of `cargo run --release --example internal_questions`
 checks this family through 4,098 readings. The
 [tests](../../tests/bounds_interview.rs) also join rings of lengths six
 and eight at their common minimum and maximum. Their local degree profiles
-match, but no symmetry can exchange the rings. The planner keeps four
-groups and nine states in that control.
+match, but no symmetry can exchange the rings. Order reversal exchanges
+the two sides within each ring. The planner keeps two groups and five
+states in that control.
 
 The [search](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/branches/cyclic.rs)
 compares incoming and outgoing neighbor degrees, then tries extending a
@@ -362,3 +368,37 @@ planner tries at most `min(256, floor(200000 / (n + e)))` extensions per
 nonempty residual graph per discovery pass. Tie choices and the limit can
 leave equivalent pivots separate, increasing the state budget required.
 The exact planner still returns `None` if that budget runs out.
+
+### Order reversal exchanges the answers
+
+A permutation `p` reverses the order if every comparison `i → j` maps
+to `p(j) → p(i)`. For a legal normalized schedule `x`, define
+`y[i] = 1 − x[p(i)]`. The reversed comparison gives `x[p(j)] ≤ x[p(i)]`,
+so `y[i] ≤ y[j]`. This construction is invertible. An interview for `y`
+can identify `x` by asking the permuted questions and exchanging low and
+high. Only normalized bits are complemented. Replay still uses the
+original output indices and their own low endpoints.
+
+On the ring, exchange `s` and `t` and map `aᵢ` to `b₋ᵢ` and `bᵢ` to
+`a₋ᵢ` modulo `k`. Together with rotations this relates every internal
+reading. For `k = 2,048`, the planner checks one pivot and two matching
+leaves. The worst case remains 4,096 questions on 4,098 readings.
+
+The [control](../../tests/bounds_interview.rs) puts two internal readings
+between three minima and three maxima, with distinct coordinate offsets.
+The remaining depths after low and high are `(4,3)` at the lower pivot
+and `(3,4)` at the upper. Both have worst case five including the first
+question. Keeping only one maximum changes the pairs to `(2,3)` and
+`(1,4)`. The planner keeps both pivots and picks the lower one, saving
+one question in the worst case.
+
+The [recognizer](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/branches/dual.rs)
+tries reversing component indices, then pairs readings with exchanged
+incoming and outgoing degrees and propagates unique unmatched neighbors.
+Both proposals require a checked bijection reversing every edge. The
+heuristic may miss a reversal. `pivot_groups()` includes these symmetries
+because it groups questions by worst-case cost, even when the two answer
+costs differ. Lean checks the complement transformation (`dual_branch`)
+and transfer of a common budget along mixed sequences of ordinary and
+reversing permutations (`related_branch`, `orbit_first`). Rust discovers
+the permutations and checks the graph.

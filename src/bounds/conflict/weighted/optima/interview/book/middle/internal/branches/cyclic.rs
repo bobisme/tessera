@@ -4,7 +4,7 @@ use super::{Graph, Swaps};
 use std::collections::BTreeMap;
 
 impl Swaps {
-    fn accept_permutation(&mut self, g: &Graph, image: &[usize]) -> bool {
+    pub(super) fn accept_permutation(&mut self, g: &Graph, image: &[usize], reverse: bool) -> bool {
         let n = g.outputs.len();
         if image.len() != n {
             return false;
@@ -15,12 +15,13 @@ impl Swaps {
                 return false;
             }
         }
-        // A bijection induces an injection on directed edges. Preserving
-        // every edge therefore maps the finite edge set onto itself.
+        // A bijection induces an injection on directed edges. Equal edge
+        // counts make inclusion sufficient, also for the reversed graph.
+        let target = if reverse { &g.before } else { &g.after };
         for (i, edges) in g.after.iter().enumerate() {
             if edges
                 .iter()
-                .any(|&j| g.after[image[i]].binary_search(&image[j]).is_err())
+                .any(|&j| target[image[i]].binary_search(&image[j]).is_err())
             {
                 return false;
             }
@@ -74,7 +75,7 @@ impl Swaps {
                 }
                 attempts -= 1;
                 if let Some(image) = extend(g, &colors, a, i, keep_common)
-                    && self.accept_permutation(g, &image)
+                    && self.accept_permutation(g, &image, false)
                 {
                     break;
                 }
@@ -174,12 +175,15 @@ fn rotations_need_bijections_and_directed_edges() {
         parent: g.all(),
         image: g.all(),
     };
-    assert!(!s.accept_permutation(&g, &[0, 0, 0, 3, 3, 3]));
-    assert!(!s.accept_permutation(&g, &[1, 2, 0, 3, 4, 5]));
-    assert!(!s.accept_permutation(&g, &[3, 4, 5, 0, 1, 2]));
+    assert!(!s.accept_permutation(&g, &[0, 0, 0, 3, 3, 3], false));
+    assert!(!s.accept_permutation(&g, &[1, 2, 0, 3, 4, 5], false));
+    assert!(!s.accept_permutation(&g, &[3, 4, 5, 0, 1, 2], false));
+    assert!(!s.accept_permutation(&g, &[3, 4, 5, 0, 1, 2], true));
     assert_eq!(s.parent, g.all());
-    assert!(s.accept_permutation(&g, &[1, 2, 0, 4, 5, 3]));
+    assert!(s.accept_permutation(&g, &[1, 2, 0, 4, 5, 3], false));
     assert_eq!(s.root(0), s.root(2));
     assert_eq!(s.root(3), s.root(5));
     assert_ne!(s.root(0), s.root(3));
+    assert!(s.accept_permutation(&g, &[5, 4, 3, 2, 1, 0], true));
+    assert_eq!(s.root(0), s.root(3));
 }

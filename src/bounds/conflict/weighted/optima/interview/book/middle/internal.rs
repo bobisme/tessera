@@ -50,9 +50,11 @@ fn check_unselected_pivots_too() {
         min: 0,
         max: 1,
     };
-    let mut rules: Vec<_> = (0..4).map(|i| rule(Input(0), Output(i))).collect();
+    // An extra minimum breaks chain reversal, leaving two genuine choices.
+    let mut rules: Vec<_> = (0..5).map(|i| rule(Input(0), Output(i))).collect();
     rules.extend((0..3).map(|i| rule(Output(i), Output(i + 1))));
-    let p = BoundsPlan::compile(1, 4, &rules).unwrap();
+    rules.push(rule(Output(4), Output(1)));
+    let p = BoundsPlan::compile(1, 5, &rules).unwrap();
     let set = p
         .weighted_repair(&[0], &[])
         .unwrap()
@@ -252,7 +254,8 @@ impl InternalInterview {
         self.states.len()
     }
 
-    /// Internal output indices grouped by interchangeable first questions.
+    /// Internal output indices grouped by equivalent worst-case cost.
+    /// Order reversal can exchange low and high branch costs.
     /// The first member represents the group. Matching leaves need no split.
     pub fn pivot_groups(&self) -> Vec<Vec<usize>> {
         let mut groups = Vec::<Vec<usize>>::new();

@@ -596,6 +596,79 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn reversal_exchanges_answer_costs_but_keeps_coordinate_windows() {
+    let book = QuestionBook::default();
+    // 2,3,4 -> 1 -> 0 -> remaining outputs. The upper pivot has
+    // the smaller index, so an unsound merge can pick a worse question.
+    for n in [6, 8] {
+        let edges: Vec<(usize, usize)> = (2..5)
+            .map(|i| (i, 1))
+            .chain([(1, 0)])
+            .chain((5..n).map(|i| (0, i)))
+            .collect();
+        let rows: Vec<_> = (0..1usize << n)
+            .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+            .collect();
+        let costs = |pivot: usize| {
+            [0usize, 1].map(|bit| {
+                let part: Vec<_> = rows
+                    .iter()
+                    .copied()
+                    .filter(|x| x >> pivot & 1 == bit)
+                    .collect();
+                depth(&part, n, &mut BTreeMap::new())
+            })
+        };
+        let low = |i: usize| 7 * i as i64 - 19;
+        let mut rules: Vec<_> = (0..n)
+            .map(|i| Difference {
+                from: Input(0),
+                to: Output(i),
+                min: low(i),
+                max: low(i) + 1,
+            })
+            .collect();
+        for (i, j) in edges {
+            let min = low(j) - low(i);
+            rules.push(Difference {
+                from: Output(i),
+                to: Output(j),
+                min,
+                max: min + 1,
+            });
+        }
+        let p = BoundsPlan::compile(1, n, &rules).unwrap();
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let plan = book.internal(&set, 0, 5).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        if n == 8 {
+            assert_eq!((costs(0), costs(1)), ([3, 4], [4, 3]));
+            assert_eq!(plan.pivot_groups(), [vec![0, 1]]);
+            assert_eq!((plan.states(), plan.depth()), (3, 5));
+        } else {
+            assert_eq!((costs(0), costs(1)), ([1, 4], [2, 3]));
+            assert_eq!(plan.pivot_groups(), [vec![0], vec![1]]);
+            assert_eq!((plan.states(), plan.depth()), (5, 4));
+            assert_eq!(plan.next(&[]).unwrap().unwrap().0, 1);
+        }
+        let mut transcripts = std::collections::BTreeSet::new();
+        for row in rows {
+            let mut answers = vec![];
+            while let Some((i, v)) = plan.next(&answers).unwrap() {
+                assert_eq!(v, [low(i), low(i) + 1]);
+                answers.push(v[(row >> i) & 1]);
+            }
+            assert!(answers.len() <= plan.depth() && transcripts.insert(answers));
+        }
+    }
+}
+
+#[test]
 fn unequal_rings_cannot_share_pivots() {
     // Both rings have the same endpoints and identical degree profiles.
     // A permutation fixing the endpoints must preserve each ring size.
@@ -615,17 +688,12 @@ fn unequal_rings_cannot_share_pivots() {
         .unwrap()
         .unwrap();
     let book = QuestionBook::default();
-    assert!(book.internal(&set, 0, 8).unwrap().is_none());
-    let plan = book.internal(&set, 0, 9).unwrap().unwrap();
+    assert!(book.internal(&set, 0, 4).unwrap().is_none());
+    let plan = book.internal(&set, 0, 5).unwrap().unwrap();
     plan.verify(&set, 0).unwrap();
     assert_eq!(
         plan.pivot_groups(),
-        [
-            vec![1, 2, 3],
-            vec![4, 5, 6],
-            vec![7, 8, 9, 10],
-            vec![11, 12, 13, 14]
-        ]
+        [vec![1, 2, 3, 4, 5, 6], vec![7, 8, 9, 10, 11, 12, 13, 14]]
     );
     assert_eq!(plan.depth(), 14);
 }
@@ -653,16 +721,13 @@ fn cycle_symmetry_collapses_ring_pivots() {
             .unwrap()
             .unwrap();
         let plan = book
-            .internal(&set, 0, 5)
+            .internal(&set, 0, 3)
             .unwrap()
             .unwrap_or_else(|| panic!("width {k}"));
         plan.verify(&set, 0).unwrap();
-        assert_eq!(
-            plan.pivot_groups(),
-            vec![(1..=k).collect::<Vec<_>>(), (k + 1..=2 * k).collect()]
-        );
-        assert_eq!((plan.states(), plan.depth()), (5, 2 * k));
-        assert!(book.internal(&set, 0, 4).unwrap().is_none());
+        assert_eq!(plan.pivot_groups(), vec![(1..=2 * k).collect::<Vec<_>>()]);
+        assert_eq!((plan.states(), plan.depth()), (3, 2 * k));
+        assert!(book.internal(&set, 0, 2).unwrap().is_none());
         if k <= 4 {
             let rows: Vec<_> = (0..1usize << n)
                 .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
@@ -697,7 +762,7 @@ fn repeated_branches_are_not_twins() {
             .optima(&p, &[-6], &[])
             .unwrap()
             .unwrap();
-        let bound = 3 * k + 2;
+        let bound = 3 * k + 1;
         let plan = book.internal(&set, 0, bound).unwrap().unwrap();
         plan.verify(&set, 0).unwrap();
         assert_eq!(
@@ -805,10 +870,10 @@ fn internal_core_budget_and_matching_leaves() {
             .optima(&p, &[-3], &[])
             .unwrap()
             .unwrap();
-        assert!(book.internal(&set, 0, 4).unwrap().is_none());
-        let plan = book.internal(&set, 0, 5).unwrap().unwrap();
+        assert!(book.internal(&set, 0, 2).unwrap().is_none());
+        let plan = book.internal(&set, 0, 3).unwrap().unwrap();
         plan.verify(&set, 0).unwrap();
-        assert_eq!(plan.states(), 5);
+        assert_eq!(plan.states(), 3);
         assert_eq!(plan.depth(), k + 2);
         assert!(plan.next(&[0]).is_err());
         assert!(plan.next(&vec![-3; 2 * k + 2]).is_err());
@@ -1108,9 +1173,15 @@ fn delayed_bounds_match_explicit_schedules() {
             let grouped = book.internal(&set, 0, 1000).unwrap().unwrap();
             grouped.verify(&set, 0).unwrap();
             assert_eq!(grouped.depth(), plan.depth());
+            let inside = (level(n - 1) as usize).saturating_sub(1);
+            let symmetric = (0..n).all(|i| level(i) + level(n - 1 - i) == level(n - 1));
             assert_eq!(
                 grouped.pivot_groups().len(),
-                (level(n - 1) as usize).saturating_sub(1)
+                if symmetric {
+                    inside.div_ceil(2)
+                } else {
+                    inside
+                }
             );
             let mut seen = std::collections::BTreeSet::new();
             for row in &rows {

@@ -103,7 +103,7 @@ fn main() -> Result<(), String> {
             .optima(&p, &[0], &[])?
             .ok_or("no schedule")?;
         let plan = book
-            .internal(&set, 0, 3 * k + 2)?
+            .internal(&set, 0, 3 * k + 1)?
             .ok_or("exceeded branch bound")?;
         plan.verify(&set, 0)?;
         // Following only low answers from the private branches, the
@@ -140,11 +140,11 @@ fn main() -> Result<(), String> {
             .weighted_repair(&[0], &[])?
             .optima(&p, &[0], &[])?
             .ok_or("no schedule")?;
-        let plan = book.internal(&set, 0, 5)?.ok_or("ring symmetry missed")?;
+        let plan = book.internal(&set, 0, 3)?.ok_or("ring symmetry missed")?;
         plan.verify(&set, 0)?;
         assert_eq!(plan.depth(), 2 * k);
         println!(
-            "{n} readings, {} groups, {} states, {} questions.",
+            "{n} readings, pivot groups: {}, {} states, {} questions.",
             plan.pivot_groups().len(),
             plan.states(),
             plan.depth()

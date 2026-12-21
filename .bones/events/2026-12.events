@@ -3129,3 +3129,7 @@
 1797813151849038	tessera-i5b	itc:AQ		item.move	bn-19db	{"state":"doing"}	blake3:L3acY35bybpniC50tgZQdXHf8awWsIwG_PNu6sgZn7E
 1797813151859531	tessera-i5b	itc:AQ		item.assign	bn-19db	{"action":"assign","agent":"tessera-i5b"}	blake3:FhjDtkHRNbpt_zwFlqWzrNgUM5AfcdQv9T3IKMsNRE4
 1797813178542522	tessera-i5b	itc:AQ		item.move	bn-2vfg	{"reason":"Reviewed write transaction, lock and durability checks, startup validation and fail-closed storage errors. Integrated journal suite passed 11 tests including child process kills and disk full.","state":"done"}	blake3:izczsa_1bW360ikJDJYu78Bc3TIgVEY1w0QuWeCbLMo
+1797813077972886	tessera-dni	itc:AQ		item.create	bn-2kr	{"kind":"task","title":"Certify order-reversing pivot symmetries with complemented binary answers"}	blake3:y2UMiTrZL1NLAKILPeOyCgUJQuaV715T_AqKsE6r-uo
+1797813090373741	tessera-dni	itc:AQ		item.move	bn-2kr	{"state":"doing"}	blake3:fVtkoQyBfy2KWhG3IxJBniiBBQi8ZDL7Ls8qeYUecH4
+1797813090381396	tessera-dni	itc:AQ		item.assign	bn-2kr	{"action":"assign","agent":"tessera-dni"}	blake3:3m9mzERV4D3uVfOjhEXTZFSpBTpZCOg2FIeh_H_CcMk
+1797813423778386	tessera-dni	itc:AQ		item.move	bn-2kr	{"reason":"Checked order reversal and Lean complement transfer. One pivot group and three states on 4098 readings. Asymmetric control, 82 targeted release tests, four unit tests, Clippy, formatting and release example passed.","state":"done"}	blake3:RR-Q7TPOGB7aDjnyhtANvaBU8N2tARhKgApn4nY88JM
