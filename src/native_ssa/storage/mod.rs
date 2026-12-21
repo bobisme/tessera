@@ -1,5 +1,6 @@
 //! Storage contracts for the private synchronous CPU profile. See `README.md`.
 
+pub(crate) mod cleanup;
 mod flow;
 
 use super::*;
@@ -65,6 +66,8 @@ pub(crate) enum StorageProblem {
     JoinOwners(BlockId),
     UnprovenBounds { buffer: ValueId, index: ValueId },
     AmbiguousView(ValueId),
+    CleanupOrder(BlockId),
+    MissingRelease(ValueId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +118,10 @@ impl std::fmt::Display for StorageError {
             StorageProblem::AmbiguousView(v) => {
                 write!(f, "{v}: selected views have different roots")
             }
+            StorageProblem::CleanupOrder(b) => {
+                write!(f, "{b}: incoming edges disagree on destruction order")
+            }
+            StorageProblem::MissingRelease(v) => write!(f, "{v}: no matching release helper"),
         }
     }
 }
@@ -143,21 +150,7 @@ impl<'a> Verified<'a> {
         self,
         contracts: &'a Contracts,
     ) -> Result<StorageVerified<'a>, StorageError> {
-        for &id in contracts.keys() {
-            if id.0 >= self.functions.len() {
-                return Err(error(
-                    Location::function(id),
-                    StorageProblem::UnknownContract(id),
-                ));
-            }
-        }
-        let mut resolved = Vec::with_capacity(self.functions.len());
-        for (index, function) in self.functions.iter().enumerate() {
-            let id = FunctionId(index);
-            let contract = contracts.get(&id);
-            check_contract(id, function, contract)?;
-            resolved.push(contract);
-        }
+        let resolved = resolve(self, contracts)?;
         for (index, function) in self.functions.iter().enumerate() {
             if let Some(body) = &function.body {
                 flow::check(FunctionId(index), body, &resolved)?;
@@ -168,6 +161,28 @@ impl<'a> Verified<'a> {
             contracts,
         })
     }
+}
+
+fn resolve<'a>(
+    module: Verified<'_>,
+    contracts: &'a Contracts,
+) -> Result<Vec<Option<&'a Contract>>, StorageError> {
+    for &id in contracts.keys() {
+        if id.0 >= module.functions.len() {
+            return Err(error(
+                Location::function(id),
+                StorageProblem::UnknownContract(id),
+            ));
+        }
+    }
+    let mut resolved = Vec::with_capacity(module.functions.len());
+    for (index, function) in module.functions.iter().enumerate() {
+        let id = FunctionId(index);
+        let contract = contracts.get(&id);
+        check_contract(id, function, contract)?;
+        resolved.push(contract);
+    }
+    Ok(resolved)
 }
 
 fn error(location: Location, kind: StorageProblem) -> StorageError {

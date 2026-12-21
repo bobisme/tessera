@@ -26,6 +26,7 @@ impl Bound {
 #[derive(Clone, Debug, Default)]
 struct State {
     owners: BTreeMap<ValueId, Owner>,
+    order: Option<Vec<ValueId>>,
     handles: BTreeMap<ValueId, Handle>,
     bounds: BTreeSet<Bound>,
 }
@@ -64,6 +65,9 @@ impl State {
     fn consume(&mut self, root: ValueId) {
         self.owners.remove(&root);
         self.handles.retain(|_, handle| handle.root != root);
+        if let Some(order) = &mut self.order {
+            order.retain(|&owner| owner != root);
+        }
     }
 
     fn redefine(&mut self, value: ValueId, at: Location) -> Result<(), StorageError> {
@@ -90,6 +94,9 @@ impl State {
     ) -> Result<bool, StorageError> {
         if self.owners != incoming.owners {
             return Err(error(at, StorageProblem::JoinOwners(target)));
+        }
+        if self.order != incoming.order {
+            return Err(error(at, StorageProblem::CleanupOrder(target)));
         }
         // A handle or proof can only be used if it has the same meaning
         // on every incoming path. Owners instead have to agree exactly.
@@ -126,6 +133,15 @@ pub(super) fn check(
     body: &Body,
     contracts: &[Option<&Contract>],
 ) -> Result<(), StorageError> {
+    walk(function, body, contracts, None)
+}
+
+pub(super) fn walk(
+    function: FunctionId,
+    body: &Body,
+    contracts: &[Option<&Contract>],
+    mut cleanup: Option<&mut cleanup::Schedule<'_>>,
+) -> Result<(), StorageError> {
     let mut definitions = vec![None; body.value_types.len()];
     for block in &body.blocks {
         for instruction in &block.instructions {
@@ -140,7 +156,10 @@ pub(super) fn check(
         definitions,
     };
     let contract = contracts[function.0];
-    let mut entry = State::default();
+    let mut entry = State {
+        order: cleanup.is_some().then(Vec::new),
+        ..State::default()
+    };
     if let Some(contract) = contract {
         for (&id, &param) in body.blocks[0].params.iter().zip(&contract.params) {
             if param != Param::Scalar {
@@ -177,9 +196,18 @@ pub(super) fn check(
         }
         let at = Location::block(id);
         let terminator = &block.exit.as_ref().expect("verified terminator").term;
+        if let Terminator::Return(values) = terminator {
+            flow.transfer_results(&mut state, values, contract, at)?;
+        }
+        if let Some(schedule) = cleanup.as_deref_mut() {
+            let terminal = matches!(terminator, Terminator::Return(_) | Terminator::Fail { .. });
+            schedule.end_block(at, &state.owners, state.order.as_deref().unwrap(), terminal)?;
+            for root in schedule.released(id) {
+                state.consume(root);
+            }
+        }
         match terminator {
-            Terminator::Return(values) => flow.return_values(state, values, contract, at)?,
-            Terminator::Fail { .. } => state.clean_exit(at)?,
+            Terminator::Return(_) | Terminator::Fail { .. } => state.clean_exit(at)?,
             Terminator::Jump(_) | Terminator::Branch(..) => {
                 for (arm, edge) in terminator.edges().enumerate() {
                     let mut incoming = state.clone();
@@ -361,6 +389,9 @@ impl Flow<'_> {
                 },
                 ResultMode::Allocate { owner, length } => {
                     state.owners.insert(result, owner);
+                    if let Some(order) = &mut state.order {
+                        order.push(result);
+                    }
                     Handle {
                         root: result,
                         writable: owner != Owner::Shared,
@@ -373,9 +404,9 @@ impl Flow<'_> {
         Ok(())
     }
 
-    fn return_values(
+    fn transfer_results(
         &self,
-        mut state: State,
+        state: &mut State,
         values: &[ValueId],
         contract: Option<&Contract>,
         at: Location,
@@ -401,7 +432,7 @@ impl Flow<'_> {
                 state.consume(value);
             }
         }
-        state.clean_exit(at)
+        Ok(())
     }
 
     fn edge(
@@ -414,6 +445,7 @@ impl Flow<'_> {
         let params = &self.body.blocks[edge.target.1].params;
         let mut moved = BTreeSet::new();
         let mut bindings = Vec::new();
+        let mut renames = BTreeMap::new();
         // Read every argument before rebinding any parameter (including swaps).
         for (&arg, &param) in edge.args.iter().zip(params) {
             if !is_buffer(&self.body.value_types[arg.1]) {
@@ -424,6 +456,9 @@ impl Flow<'_> {
             if owner.is_some() {
                 if !moved.insert(arg) {
                     return Err(error(at, StorageProblem::DuplicateTransfer(arg)));
+                }
+                if state.order.is_some() {
+                    renames.insert(arg, param);
                 }
                 handle.root = param;
             } else {
@@ -441,6 +476,16 @@ impl Flow<'_> {
                 }
             }
         }
+        // Carry the destruction order through parallel argument moves,
+        // including swaps. Do not rebuild it from destination IDs.
+        let order = state.order.take().map(|mut order| {
+            for root in &mut order {
+                if let Some(&param) = renames.get(root) {
+                    *root = param;
+                }
+            }
+            order
+        });
         for &root in &moved {
             state.consume(root);
         }
@@ -455,6 +500,7 @@ impl Flow<'_> {
             }
             state.handles.insert(param, handle);
         }
+        state.order = order;
         Ok(())
     }
 }

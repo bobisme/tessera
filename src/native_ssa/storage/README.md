@@ -50,3 +50,42 @@ callbacks, or asynchronous storage. ABI admission, diagnostic publication,
 allocation charges, and cleanup failure ordering are separate from this
 check. Lowerings outside this profile must use the production Rust path
 before effects or reject before entry.
+
+## Inserting cleanup
+
+`cleanup::insert` accepts structurally verified SSA, storage contracts, a
+list of approved release helpers, and the owners whose scopes end at
+specified nonterminal blocks. When only one edge leaves a scope, the
+lowerer splits it before calling the pass. At `Return` and `Fail` the pass
+automatically releases the remaining owners in reverse acquisition order,
+excluding explicit result transfers. The order follows owner moves through
+block parameters. A helper returning several owners registers them in
+result order; its admission contract must permit that order. A join with
+different live owners or destruction orders
+requires path-specific cleanup before the join. The pass inserts ordinary
+SSA calls and verifies the resulting module again before emission.
+
+Register a release obligation only on successful acquisition. With the
+current SSA, an approved helper can return a checked status as a scalar;
+the success branch then obtains the live handle. SSA buffer words only
+describe initialized elements. A helper can keep the rest of a partially
+initialized allocation in its private `Stage` or `Scratch`; releasing the
+owner drops the allocation and its initialized prefix. The adapter publishes
+wire results only once the kernel and required cleanup have completed.
+
+The release helper interface consumes an owner infallibly. The three-word
+private ABI failure record carries the primary site and lane. It has no
+field for secondary cleanup diagnostics. A launcher that admits additional
+fallible cleanup needs to collect those errors in encounter order and
+delay publication; the generated-exit fixture exercises that rule with a
+request-local sink. Generic fallible destruction and production packaging
+of that sink are not part of the current release interface.
+
+The generated fixture compiles LLVM at `-O0` and `-O3` and, with the
+`native-cranelift` feature, Cranelift. It links each object to
+the actual `owners.rs` runtime. It injects failure at each of three
+reservations and two worker calls, while scratch is partially initialized.
+On success and failure it checks destruction order and zero live bytes
+before scope teardown. At two simultaneous 65,536-cell buffers the measured
+peak is 1,048,576 payload bytes, matching the earlier two-buffer storage
+experiment; the copy that escapes goes to an independent output budget.
