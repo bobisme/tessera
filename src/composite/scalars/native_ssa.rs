@@ -265,7 +265,7 @@ impl Plan {
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
         // The packaged linker requires tessera_fn_0 before external text helpers.
-        let reserved_entry = with_text
+        let reserved_entry = (with_text || !self.closures.is_empty())
             .then(|| module.declare(name, Signature::default()))
             .transpose()
             .map_err(invalid_ssa)?;
@@ -415,9 +415,18 @@ impl Plan {
             || steps
                 .iter()
                 .any(|step| matches!(step.op, Operation::Text(_)));
-        let calls = if aggregates && !uses_text {
-            aggregate_calls::outline(self, &steps, &input_shapes, &mut module, &mut contracts)
-                .map_err(invalid_ssa)?
+        aggregate_calls::check_environments(self, &steps, &input_shapes)
+            .map_err(|failure| remap(linked, failure))?;
+        let calls = if !uses_text && !with_arrays {
+            aggregate_calls::outline(
+                self,
+                &steps,
+                &input_shapes,
+                &mut module,
+                &mut contracts,
+                aggregates,
+            )
+            .map_err(|failure| remap(linked, failure))?
         } else {
             Default::default()
         };
@@ -515,7 +524,7 @@ impl Plan {
                 )
             })
             .map_err(invalid_ssa)?;
-        if with_arrays || aggregates || with_text {
+        if with_arrays || aggregates || with_text || !calls.is_empty() {
             contracts.insert(
                 entry,
                 Contract {

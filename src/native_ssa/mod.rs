@@ -7,9 +7,11 @@ pub(crate) mod builder;
 mod check;
 #[cfg(feature = "native-cranelift")]
 pub(crate) mod clif;
+mod copy;
 mod dump;
 pub(crate) mod launcher;
 pub(crate) mod llvm;
+pub(crate) mod recursion;
 pub(crate) mod storage;
 pub(crate) mod text;
 mod types;
@@ -26,7 +28,7 @@ pub(crate) mod eval;
     target_arch = "x86_64",
     target_env = "gnu"
 ))]
-mod scalar_replay;
+pub(crate) mod scalar_replay;
 #[cfg(test)]
 mod tests;
 

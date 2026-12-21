@@ -1350,6 +1350,7 @@ pub(crate) struct Plan {
     extent_signature: Option<symbolic::Entry>,
     slots: Vec<Kind>,
     steps: Vec<Step>,
+    closures: BTreeMap<usize, parser::ScalarClosure>,
     outputs: Vec<(String, usize)>,
     output_kinds: Vec<Kind>,
     result_layout: crate::products::Layout<usize>,
@@ -1889,6 +1890,7 @@ impl Plan {
             bindings,
             durable_names,
             calls,
+            closures,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
@@ -2297,6 +2299,7 @@ impl Plan {
             extent_signature,
             slots,
             steps,
+            closures,
             outputs: graph.outputs.clone(),
             output_kinds,
             result_layout: layout,

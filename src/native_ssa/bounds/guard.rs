@@ -230,53 +230,12 @@ fn install_copy(source: &Body, destination: &mut Body, fast: BlockId, function: 
             BlockId(function, block_offset + id.1)
         }
     };
-    let edge = |edge: &mut Edge| {
-        block(&mut edge.target);
-        edge.args.iter_mut().for_each(value);
-    };
     for (index, original) in source.blocks.iter().enumerate() {
         let mut copied = original.clone();
         if index == 0 {
             copied.params.clear();
-        } else {
-            copied.params.iter_mut().for_each(value);
         }
-        for instruction in &mut copied.instructions {
-            instruction.results.iter_mut().for_each(value);
-            match &mut instruction.op {
-                Op::Const(_) | Op::EmptyText => {}
-                Op::I64ToF64(a) | Op::Len(a) => value(a),
-                Op::Checked(_, a, b)
-                | Op::Compare(_, a, b)
-                | Op::Load(a, b)
-                | Op::WrapAdd(a, b)
-                | Op::WrapSub(a, b)
-                | Op::WrapMul(a, b) => {
-                    value(a);
-                    value(b);
-                }
-                Op::Select(a, b, c) | Op::Store(a, b, c) => {
-                    value(a);
-                    value(b);
-                    value(c);
-                }
-                Op::Call(_, args) => args.iter_mut().for_each(value),
-            }
-        }
-        match &mut copied.exit.as_mut().expect("verified block").term {
-            Terminator::Jump(target) => edge(target),
-            Terminator::Branch(cond, yes, no) => {
-                value(cond);
-                edge(yes);
-                edge(no);
-            }
-            Terminator::TryCall { args, success, .. } => {
-                args.iter_mut().for_each(value);
-                block(success);
-            }
-            Terminator::Return(results) => results.iter_mut().for_each(value),
-            Terminator::Fail { lane, .. } => lane.iter_mut().for_each(value),
-        }
+        copy::remap(&mut copied, value, block);
         if index == 0 {
             destination.blocks[fast.1] = copied;
         } else {

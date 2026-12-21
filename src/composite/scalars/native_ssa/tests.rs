@@ -4,6 +4,8 @@ use crate::{
 };
 use std::fs;
 
+mod closures;
+
 const EXPANDED_HELPERS: &str = "over(x) ← x + 1\nzero(x) ← quotient(1, x - x)\n\
      combine(a, b) ← a + b\n\
      main(x) : Int → Int ← if x = 0 then 42 else combine(over(x), zero(x))\n";

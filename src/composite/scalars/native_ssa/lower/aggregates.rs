@@ -84,27 +84,14 @@ impl<'a> Lowering<'a> {
                 Ok(self.values(source)[range].to_vec())
             }
             ScalarOp::Boundary(body) => {
-                let Some(call) = self.calls.get(&index) else {
+                let Some(call) = self
+                    .calls
+                    .get(&index)
+                    .filter(|call| call.environment_words.is_none())
+                else {
                     return self.result_boundary(builder, block, body, shape, metadata);
                 };
-                let args = call
-                    .captures
-                    .iter()
-                    .flat_map(|&slot| self.values(slot))
-                    .copied()
-                    .collect();
-                let success = builder.block(&shape.types(), metadata.clone())?;
-                builder.terminate(
-                    *block,
-                    Terminator::TryCall {
-                        callee: call.callee,
-                        args,
-                        success,
-                    },
-                    metadata.clone(),
-                )?;
-                *block = success;
-                Ok(builder.params(success)?.to_vec())
+                self.outlined_call(builder, block, index, call)
             }
             ScalarOp::Match(branch) => self.match_value(builder, block, index, branch),
             ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, source, metadata),

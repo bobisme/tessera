@@ -183,6 +183,7 @@ struct Parser<'a> {
     track_scalar_effects: bool,
     scalar_effects: usize,
     scalar_calls: Vec<polymorphism::Call>,
+    scalar_closures: BTreeMap<usize, ScalarClosure>,
     scalar_propagates: bool,
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
@@ -225,6 +226,14 @@ pub(crate) struct ScalarLowering {
     pub bindings: Vec<ScalarBinding>,
     pub durable_names: BTreeMap<usize, String>,
     pub calls: Vec<polymorphism::Call>,
+    pub closures: BTreeMap<usize, ScalarClosure>,
+}
+
+/// A statically resolved lambda application in the expanded, typed plan.
+/// Source execution still evaluates the original slots in order.
+pub(crate) struct ScalarClosure {
+    pub body: Block,
+    pub environment: Vec<usize>,
 }
 
 pub(crate) enum ArrayCallEvent<'a> {
@@ -316,6 +325,7 @@ pub(crate) fn lower_scalars<'a>(
         bindings: parser.scalar_bindings,
         durable_names: parser.durable_names,
         calls: parser.scalar_calls,
+        closures: parser.scalar_closures,
     })
 }
 
@@ -498,6 +508,7 @@ fn tokens(
         track_scalar_effects: false,
         scalar_effects: 0,
         scalar_calls: vec![],
+        scalar_closures: BTreeMap::new(),
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
@@ -759,6 +770,37 @@ impl<'a> Parser<'a> {
         Ok(self.function(Callee::Lambda(index), vec![], site))
     }
 
+    fn closure_environment(&self, index: usize) -> Vec<usize> {
+        let mut environment = std::collections::BTreeSet::new();
+        let mut seen = HashSet::new();
+        let mut pending: Vec<_> = self.lambdas[index].names.values().copied().collect();
+        while let Some(value) = pending.pop() {
+            if !seen.insert(value) {
+                continue;
+            }
+            match value {
+                Operand::Slot(slot) => {
+                    environment.insert(slot);
+                }
+                Operand::Product(id) => match &self.products[id] {
+                    Product::Record(fields) => {
+                        pending.extend(fields.iter().map(|(_, value)| *value))
+                    }
+                    Product::Tuple(items) => pending.extend(items),
+                },
+                Operand::Function(id) => {
+                    let application = &self.functions[id];
+                    pending.extend(application.actuals.iter().map(|&(value, _)| value));
+                    if let Callee::Lambda(id) = application.callee {
+                        pending.extend(self.lambdas[id].names.values().copied());
+                    }
+                }
+                _ => {}
+            }
+        }
+        environment.into_iter().collect()
+    }
+
     fn invoke_lambda(
         &mut self,
         index: usize,
@@ -808,7 +850,38 @@ impl<'a> Parser<'a> {
                 self.current().1
             ));
         }
+        let propagates = self.scalar_propagates;
         let result = self.finish_scalar_boundary(before, result, &site, outer_propagation)?;
+        let end = self.graph.nodes.len();
+        if self.scalars.is_some()
+            && end > before
+            && let Operand::Slot(output) = result
+            && output == end
+        {
+            // A forwarding lambda can end at the same slot as its nested
+            // call. Outline the outer region so no initializer is skipped.
+            let old = self.scalar_closures.get(&end);
+            if old.is_none_or(|old| before < old.body.steps.start) {
+                let body = if propagates {
+                    let Some(ScalarOp::Boundary(body)) = self.scalar_ops.last() else {
+                        unreachable!("lexical propagation emitted a boundary");
+                    };
+                    body.clone()
+                } else {
+                    Block {
+                        steps: before..end,
+                        result: output,
+                    }
+                };
+                self.scalar_closures.insert(
+                    end,
+                    ScalarClosure {
+                        body,
+                        environment: self.closure_environment(index),
+                    },
+                );
+            }
+        }
         self.record_array_expansion(before, self.token_span(lambda.code));
         self.active.pop();
         if let Some(origins) = &mut self.graph.observation_origins {

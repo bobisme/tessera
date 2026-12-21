@@ -106,7 +106,7 @@ struct Definition {
     instruction: Option<usize>,
 }
 
-fn verify_body(module: &Module, function: FunctionId, body: &Body) -> Result<(), Error> {
+pub(super) fn verify_body(module: &Module, function: FunctionId, body: &Body) -> Result<(), Error> {
     check::types(
         body.value_types.iter().copied(),
         Location::function(function),

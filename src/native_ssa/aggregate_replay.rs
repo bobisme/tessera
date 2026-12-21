@@ -266,8 +266,7 @@ f(mode) : Int → Result Int (ErrorSet (FlagError, NumberError)) ←
 #[test]
 fn aggregate_result_early_exit_is_scoped_across_native_calls() {
     use Constant::{Bool as B, I64 as I};
-    replay_object(
-        "\
+    let named = "\
 work(r) ←
   value ← r?
   Ok(quotient(10, value))
@@ -278,36 +277,46 @@ f(inner, outer, enabled) : Result Int Int × Result Int Int × Bool → Result (
     Ok(_) → true
     Err(_) → false
   Ok((worked, value))
-",
-        &[
-            (
-                r#"[{"err":5},{"ok":7},true]"#,
-                &[I(1), I(0), I(5), I(0), I(7), I(0), B(true)],
-                Some(("⟨result: Ok((false, 7))⟩", &[I(0), B(false), I(7), I(0)])),
-            ),
-            (
-                r#"[{"ok":2},{"ok":7},true]"#,
-                &[I(0), I(2), I(0), I(0), I(7), I(0), B(true)],
-                Some(("⟨result: Ok((true, 7))⟩", &[I(0), B(true), I(7), I(0)])),
-            ),
-            (
-                r#"[{"err":5},{"err":6},true]"#,
-                &[I(1), I(0), I(5), I(1), I(0), I(6), B(true)],
-                Some(("⟨result: Err(6)⟩", &[I(1), B(false), I(0), I(6)])),
-            ),
-            (
-                r#"[{"ok":0},{"err":6},true]"#,
-                &[I(0), I(0), I(0), I(1), I(0), I(6), B(true)],
-                None,
-            ),
-            (
-                r#"[{"ok":0},{"ok":7},false]"#,
-                &[I(0), I(0), I(0), I(0), I(7), I(0), B(false)],
-                Some(("⟨result: Ok((false, 7))⟩", &[I(0), B(false), I(7), I(0)])),
-            ),
-        ],
-        true,
-    );
+";
+    let closure = named
+        .replace(
+            "work(r) ←\n  value ← r?\n  Ok(quotient(10, value))",
+            "make(r) ← () ↦ Ok(quotient(10, r?))",
+        )
+        .replace(
+            "  done ← if enabled then work(inner) else Err(0)",
+            "  work ← make(inner)\n  done ← if enabled then work() else Err(0)",
+        );
+    let cases: [Case<'_>; 5] = [
+        (
+            r#"[{"err":5},{"ok":7},true]"#,
+            &[I(1), I(0), I(5), I(0), I(7), I(0), B(true)],
+            Some(("⟨result: Ok((false, 7))⟩", &[I(0), B(false), I(7), I(0)])),
+        ),
+        (
+            r#"[{"ok":2},{"ok":7},true]"#,
+            &[I(0), I(2), I(0), I(0), I(7), I(0), B(true)],
+            Some(("⟨result: Ok((true, 7))⟩", &[I(0), B(true), I(7), I(0)])),
+        ),
+        (
+            r#"[{"err":5},{"err":6},true]"#,
+            &[I(1), I(0), I(5), I(1), I(0), I(6), B(true)],
+            Some(("⟨result: Err(6)⟩", &[I(1), B(false), I(0), I(6)])),
+        ),
+        (
+            r#"[{"ok":0},{"err":6},true]"#,
+            &[I(0), I(0), I(0), I(1), I(0), I(6), B(true)],
+            None,
+        ),
+        (
+            r#"[{"ok":0},{"ok":7},false]"#,
+            &[I(0), I(0), I(0), I(0), I(7), I(0), B(false)],
+            Some(("⟨result: Ok((false, 7))⟩", &[I(0), B(false), I(7), I(0)])),
+        ),
+    ];
+    for source in [named, closure.as_str()] {
+        replay_object(source, &cases, true);
+    }
 }
 
 // Add one concrete scratch owner to the outlined fixture callee. This probes

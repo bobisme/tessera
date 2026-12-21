@@ -82,6 +82,7 @@ pub(super) struct Lowering<'a> {
     slots: Vec<Option<Vec<ValueId>>>,
     boundary: Option<ResultBoundary<'a>>,
     calls: &'a BTreeMap<usize, Call>,
+    outlined: Option<usize>,
     text_presence: Vec<Option<ValueId>>,
 }
 
@@ -111,6 +112,7 @@ impl<'a> Lowering<'a> {
             slots,
             boundary: None,
             calls,
+            outlined: None,
             text_presence: vec![None; plan.slots.len()],
         }
     }
@@ -120,6 +122,7 @@ impl<'a> Lowering<'a> {
         steps: &'a [Prepared<'a>],
         inputs: &'a [Shape],
         calls: &'a BTreeMap<usize, Call>,
+        outlined: usize,
         captures: &[usize],
         mut values: &[ValueId],
     ) -> Self {
@@ -135,6 +138,7 @@ impl<'a> Lowering<'a> {
             steps,
             inputs,
             calls,
+            outlined: Some(outlined),
             params: vec![],
             slots,
             boundary: None,
@@ -232,7 +236,27 @@ impl<'a> Lowering<'a> {
         mut block: BlockId,
         range: Range<usize>,
     ) -> Result<BlockId, Error> {
-        for index in self.plan.block_steps(range) {
+        let mut statements = Vec::new();
+        let mut end = range.end;
+        while end > range.start {
+            let index = end - 1;
+            statements.push(index);
+            end = self.closure_at(index, &range).map_or_else(
+                || {
+                    self.plan.steps[index]
+                        .op
+                        .first_nested_step()
+                        .unwrap_or(index)
+                },
+                |call| call.body.steps.start,
+            );
+        }
+        for index in statements.into_iter().rev() {
+            if let Some(call) = self.closure_at(index, &range) {
+                let values = self.outlined_call(builder, &mut block, index, call)?;
+                self.slots[index + 1] = Some(values);
+                continue;
+            }
             let values = match self.steps[index].op {
                 Operation::Argument(argument) => self.params[argument].clone(),
                 Operation::Select { arms, lazy } => {
@@ -256,6 +280,42 @@ impl<'a> Lowering<'a> {
             self.slots[index + 1] = Some(values);
         }
         Ok(block)
+    }
+
+    fn closure_at(&self, index: usize, range: &Range<usize>) -> Option<&'a Call> {
+        self.calls.get(&index).filter(|call| {
+            call.environment_words.is_some()
+                && self.outlined != Some(index)
+                && call.body.steps.start >= range.start
+        })
+    }
+
+    fn outlined_call(
+        &self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        call: &Call,
+    ) -> Result<Vec<ValueId>, Error> {
+        let args = call
+            .captures
+            .iter()
+            .flat_map(|&slot| self.values(slot))
+            .copied()
+            .collect();
+        let prepared = &self.steps[index];
+        let success = builder.block(&prepared.shape.types(), prepared.metadata.clone())?;
+        builder.terminate(
+            *block,
+            Terminator::TryCall {
+                callee: call.callee,
+                args,
+                success,
+            },
+            prepared.metadata.clone(),
+        )?;
+        *block = success;
+        Ok(builder.params(success)?.to_vec())
     }
 
     fn values(&self, slot: usize) -> &[ValueId] {

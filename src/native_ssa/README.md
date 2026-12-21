@@ -52,8 +52,8 @@ terminator calls a defined function and binds its ordered results to the success
 block parameters. On failure it returns the callee's site and optional lane
 unchanged, without entering the success block. Storage verification requires
 the caller to have no live owned buffers at this implicit failure exit.
-Recursive call graphs are rejected; signatures and effect summaries do not
-grant host permissions.
+The ordinary verifier rejects recursive call graphs; signatures and effect
+summaries do not grant host permissions.
 
 Origins can identify a Tessera graph slot, an authored operation span, and
 innermost-to-outermost inlining call sites. Guard failure sites reference
@@ -139,6 +139,30 @@ The profile supports fixed layouts of numeric values, Bool, Unit, text, and
 the admitted products and variants of those values. It refuses recursive
 layouts and incompatible owner joins before emission. Optional owned
 publication is an entry boundary, not a callable internal result contract.
+
+## Captured environments and bounded calls
+
+When a statically resolved lambda application has a by-value native layout,
+the scalar lowerer can give it a separate typed kernel. Its immutable
+environment values precede ordinary arguments in the word layout; capture
+initializers execute in the creating scope, once and in source order. A
+closure may leave that lexical scope and be applied elsewhere in the
+program. Call targets remain static; closures are not returned as runtime
+data. By-value environments contain no owner obligations and disappear with
+the call frame on success, a lexical `Err`, or checked failure. Buffer
+captures are refused; no borrowed pointer becomes an escaping closure
+environment. The usual storage verifier handles any local cleanup.
+
+The private `recursion::lower` boundary accepts an explicitly depth-bounded,
+first-order self-call template with scalar results and immutable scalar or
+read-only buffer arguments. It emits a direct call per frame, selecting the
+next depth-specialized body; each child spends one frame on its own path.
+A call past the bound returns the nominated `resource_limit` site. This
+limits the recursive stack, not total work. Unbounded recursion, calls to
+other functions in the template, loops within a frame, host effects,
+writable captures and owned results are refused. The result must pass the
+ordinary SSA and storage verifiers. Tessera source call cycles still fail
+at resolution, and the raw SSA emitters accept no cyclic call graph.
 
 ## Ordered array reference path
 
