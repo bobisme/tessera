@@ -47,6 +47,8 @@ these decisions into running programs.
 | [Editions and compatibility](expansion.md#editions-dependencies-and-locks) | `bn-3ske` | `bn-18vm`, `bn-y7il` |
 | [Executable API documentation](expansion.md#executable-documentation) | `bn-61d0` | `bn-1f2w`, `bn-3dc9` |
 | [Seven applications and implementation gates](programs.md) | `bn-69oy` | `bn-3l0n`, `bn-35ql` |
+| [Typed text patterns](text-patterns.md) | `bn-20zr` | `bn-2ug0`, `bn-14uc` |
+| [Rules for adding features](adding-features.md) | `bn-3bgo` | `bn-3b6i` |
 
 The [observability review](../observability/README.md) defines the
 shared evidence and replay formats. Concurrency semantics inform the
