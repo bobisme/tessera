@@ -4290,3 +4290,5 @@
 1797891210504116	tessera-dni	itc:AQ		item.update	bn-2vaf	{"field":"labels","value":{"action":"add","label":"research-next"}}	blake3:TGJnDy5OEh-x0vdrmMAhirBa3qhjD3sMuBxMSOSTKwg
 1797891210529431	tessera-dni	itc:AQ		item.comment	bn-2vaf	{"body":"Recommended next. bn-1vko added template-free discovery and bn-r05l closed the survey-led interpreter work, so unknown kernels can now be tried on an omitted family. Not started."}	blake3:WstLHWGkIWDwK6PFWbsdpaNWdEfYTXzq6kiwspWvnBI
 1797891214447930	tessera-dni	itc:AQ		item.update	bn-2vaf	{"field":"labels","value":{"action":"remove","label":"research-parked"}}	blake3:MQuakqVVF7rX_RVsJveprDShPkxcdQPHeMLtfhFcGhQ
+1797891802733467	tessera-dni	itc:AQ		item.move	bn-2vaf	{"state":"doing"}	blake3:z4v3GYlhxWvrVn3-qER5SAgH5brmOS-_Q_WXrB5g26Y
+1797891802741130	tessera-dni	itc:AQ		item.assign	bn-2vaf	{"action":"assign","agent":"tessera-dni"}	blake3:5BBgSRgPINtC0V8Jo5K4anDVSziqCgOy_1UJ5BHhdhI
