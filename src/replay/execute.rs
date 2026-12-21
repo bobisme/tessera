@@ -584,6 +584,10 @@ impl Comparator<'_, '_> {
 }
 
 impl Channel for Comparator<'_, '_> {
+    fn checks_transcript(&self) -> bool {
+        true
+    }
+
     fn before(&mut self, request: &Request) -> Result<(), ExecutionFailure> {
         let Some(expected) = self.next.map(|event| &event.request) else {
             return self.stop(Difference::UnexpectedEvent, Some(request));

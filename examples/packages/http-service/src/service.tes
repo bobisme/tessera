@@ -37,6 +37,11 @@ pub type Load ← ⟨working: Int ∥ queued: Int ∥ accepting: Bool ∥ stoppe
 
 pub open() : () → Service ← Running(state(mapFromEntries([]), mapFromEntries([]), -1, None()))
 
+pub terminal(service) : Service → Bool ←
+  match service
+    Stopped → true
+    Running(_) → false
+
 pub load(service) : Service → Load ←
   match service
     Running(current) → loadState(current)

@@ -1,5 +1,6 @@
 //! File interfaces and package discovery. Expressions and contract predicates
 //! stay in source form until the appropriate typed frontend is selected.
+pub use crate::composite::scalars::adequacy::AdequacyReport;
 pub mod api_diff;
 pub mod codec;
 mod completions;
@@ -14,9 +15,12 @@ mod effects;
 mod git;
 pub mod interface;
 mod link;
+pub mod machine;
 pub mod migration;
 mod native;
+mod proof_dependencies;
 pub mod reference;
+pub mod semantic_diff;
 mod test_link;
 pub use edit::{fill_candidate, write_candidate};
 pub use effects::{EffectParameters, EffectSummary};
@@ -42,10 +46,14 @@ pub use network::{
 pub(crate) use network::{SocketDeadline, SocketOwner};
 pub use provider::ScopedFile;
 pub use provider::{
-    Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
-    ProviderError, StreamProvider, VirtualProvider,
+    Capability, EffectBindings, EffectGrants, EffectProvider, FlowPolicy, IoError, OsSeedProvider,
+    ProviderContract, ProviderError, ProviderRecovery, ProviderRequirements, ProviderSignature,
+    Release, ReleaseAudit, StreamProvider, VirtualProvider,
 };
-pub(crate) use provider::{ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, TaskOp, TimeOp};
+pub(crate) use provider::{
+    ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, TaskOp, TimeOp, flow_failure,
+    provider_grant_denied,
+};
 mod time;
 pub use time::VirtualClock;
 pub(crate) mod time_values;

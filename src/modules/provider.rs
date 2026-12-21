@@ -7,7 +7,7 @@ use crate::observe::effects::{Attempts, EffectTrace, Outcome};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::replay::Request as ReplayRequest;
 use crate::{ExecutionFailure, FailureClass};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -17,7 +17,13 @@ use std::{
 };
 
 pub use crate::composite::scalars::IoError;
+mod contract;
+pub(crate) use flow::flow_failure;
+pub use flow::{FlowPolicy, Release, ReleaseAudit};
+mod flow;
 mod network;
+pub(crate) use contract::denied as provider_grant_denied;
+pub use contract::{ProviderContract, ProviderRecovery, ProviderRequirements, ProviderSignature};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
@@ -128,6 +134,18 @@ pub trait EffectProvider {
     /// A side-effect-free declaration, stable for a run. A provider that
     /// supports `Timer` implements both relative and absolute waits.
     fn supports(&self, capability: Capability) -> bool;
+
+    /// Advertise a stable, side-effect-free contract for a typed dispatch.
+    /// Existing providers advertise their supported V1 methods with no
+    /// recovery guarantee. An implementation may supply a narrower contract.
+    fn provider_contract(&self, signature: ProviderSignature) -> Option<ProviderContract> {
+        signature
+            .supported_by(self)
+            .then_some(ProviderContract::new(
+                signature,
+                ProviderRecovery::NonRecoverable,
+            ))
+    }
 
     /// Secure dispatch accepts only the fixed OS provider, including from
     /// embedders that implement other effects themselves.
@@ -458,7 +476,7 @@ impl From<ExecutionFailure> for ProviderError {
 
 /// One participant's allowlist. File names are exact provider keys; read
 /// and write rights are independent. The empty policy denies everything.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EffectGrants {
     #[serde(deserialize_with = "native_keys")]
@@ -478,6 +496,7 @@ pub struct EffectGrants {
     net_resolve: BTreeSet<ResolveTarget>,
     net_connect: BTreeSet<ConnectTarget>,
     net_listen: BTreeSet<SocketAddr>,
+    releases: BTreeSet<String>,
 }
 
 fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<OsString>, D::Error> {
@@ -597,6 +616,10 @@ pub struct EffectBindings<'a> {
     network: Option<&'a mut dyn NetworkTransport>,
     sockets: SocketScope,
     task_ceiling: Option<BTreeSet<Capability>>,
+    requirements: ProviderRequirements,
+    flow: Option<&'a FlowPolicy>,
+    audit: Option<&'a mut dyn ReleaseAudit>,
+    suppress_replay: bool,
 }
 
 impl<'a> EffectBindings<'a> {
@@ -616,7 +639,17 @@ impl<'a> EffectBindings<'a> {
             network: None,
             sockets: Default::default(),
             task_ceiling: None,
+            requirements: ProviderRequirements::default(),
+            flow: None,
+            audit: None,
+            suppress_replay: false,
         }
+    }
+
+    /// Set launch checks without changing the bound provider or granting rights.
+    pub fn with_requirements(mut self, requirements: ProviderRequirements) -> Self {
+        self.requirements = requirements;
+        self
     }
 
     /// Attach a separately authorized recorder. This grants no effects.
@@ -657,6 +690,13 @@ impl<'a> EffectBindings<'a> {
             // into a later run using the same launcher bindings.
             sockets: Default::default(),
             task_ceiling: self.task_ceiling.clone(),
+            requirements: self.requirements,
+            flow: self.flow,
+            audit: self
+                .audit
+                .as_mut()
+                .map(|audit| &mut **audit as &mut dyn ReleaseAudit),
+            suppress_replay: self.suppress_replay,
         }
     }
 
@@ -680,17 +720,6 @@ impl<'a> EffectBindings<'a> {
             Ok(())
         } else {
             Err(missing(capability))
-        }
-    }
-
-    pub(crate) fn preflight_bounded_read(&self) -> Result<(), ExecutionFailure> {
-        self.preflight(Capability::ReadText)?;
-        if self.provider.supports_bounded_read() {
-            Ok(())
-        } else {
-            let mut failure = missing(Capability::ReadText);
-            failure.message = "no bounded file read provider bound for fs.read".into();
-            Err(failure)
         }
     }
 
@@ -777,6 +806,9 @@ impl<'a> EffectBindings<'a> {
         capability: Capability,
         arguments: impl serde::Serialize,
     ) -> Result<Option<ReplayRequest>, ExecutionFailure> {
+        if self.suppress_replay {
+            return Ok(None);
+        }
         let Some((task, tick)) = self.provider.replay_position() else {
             return Ok(None);
         };
@@ -1033,15 +1065,23 @@ impl<'a> EffectBindings<'a> {
         ) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let allowed = self.task_allows(capability) && self.allows(allows);
+        if allowed {
+            self.audit_release(capability)?;
+        }
         let mut attempts = self
             .trace
             .as_deref_mut()
             .and_then(|trace| trace.call(capability, self.virtual_tick));
-        let result = if allowed {
+        let mut result = if allowed {
             invoke(self.provider, attempts.as_mut())
         } else {
             Err(IoError::Denied.into())
         };
+        if self.flow.is_some_and(|policy| policy.protects(capability))
+            && matches!(result, Err(ProviderError::Abort(_)))
+        {
+            result = Err(IoError::Unavailable.into());
+        }
         if let Some(mut attempts) = attempts {
             if matches!(capability, Capability::ReadText | Capability::Stdin) && result.is_ok() {
                 attempts.allocated_read_result();

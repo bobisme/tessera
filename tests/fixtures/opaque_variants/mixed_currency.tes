@@ -1,0 +1,3 @@
+use api (add, cents, dollars, euros)
+
+main() : () → Int ← cents(add(dollars(2), euros(3)))

@@ -1,0 +1,18 @@
+use std.bytes as bytes
+use std.bytes (Error)
+
+main(input) : Bytes → Result (⟨byte: Byte ∥ signed: Int ∥ u16le: Int ∥ u16be: Int ∥ i16le: Int ∥ i16be: Int ∥ u32le: Int ∥ u32be: Int ∥ i32le: Int ∥ i32be: Int ∥ i64le: Int ∥ i64be: Int ∥ at: Int ∥ left: Int⟩) Error ←
+  cursor ← bytes.cursor(bytes.view(input))
+  byte ← bytes.readU8(cursor)?
+  i8 ← bytes.readI8(cursor)?
+  le16 ← bytes.readU16LE(cursor)?
+  be16 ← bytes.readU16BE(cursor)?
+  sle16 ← bytes.readI16LE(cursor)?
+  sbe16 ← bytes.readI16BE(cursor)?
+  le32 ← bytes.readU32LE(cursor)?
+  be32 ← bytes.readU32BE(cursor)?
+  sle32 ← bytes.readI32LE(cursor)?
+  sbe32 ← bytes.readI32BE(cursor)?
+  le64 ← bytes.readI64LE(cursor)?
+  be64 ← bytes.readI64BE(cursor)?
+  Ok(⟨byte: byte.value ∥ signed: i8.value ∥ u16le: le16.value ∥ u16be: be16.value ∥ i16le: sle16.value ∥ i16be: sbe16.value ∥ u32le: le32.value ∥ u32be: be32.value ∥ i32le: sle32.value ∥ i32be: sbe32.value ∥ i64le: le64.value ∥ i64be: be64.value ∥ at: bytes.position(be64.next) ∥ left: bytes.remaining(be64.next)⟩)

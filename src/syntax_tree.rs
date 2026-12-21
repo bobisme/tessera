@@ -29,6 +29,7 @@ pub enum NodeKind {
     Tuple,
     List,
     Record,
+    RecordUpdate,
     Field,
     Access,
     Index,
@@ -1064,7 +1065,16 @@ impl Parser<'_> {
     }
 
     fn record(&mut self, mut item: impl FnMut(&mut Self) -> Parsed) -> Parsed {
-        let mut children = vec![self.expect("⟨")?];
+        let open = self.expect("⟨")?;
+        let children = self.record_fields(vec![open], &mut item)?;
+        Ok(self.branch(NodeKind::Record, children))
+    }
+
+    fn record_fields(
+        &mut self,
+        mut children: Vec<NodeId>,
+        mut item: impl FnMut(&mut Self) -> Parsed,
+    ) -> Result<Vec<NodeId>, Problem> {
         while self.peek() != "⟩" {
             let label = self.name()?;
             let colon = self.expect(":")?;
@@ -1077,7 +1087,21 @@ impl Parser<'_> {
             }
         }
         children.push(self.expect("⟩")?);
-        Ok(self.branch(NodeKind::Record, children))
+        Ok(children)
+    }
+
+    fn record_expression(&mut self, depth: usize) -> Parsed {
+        if !source::record_update_starts(self.peek_at(1), self.peek_at(2)) {
+            return self.record(|p| p.expr(0, depth + 1));
+        }
+        let open = self.expect("⟨")?;
+        let base = self.expr(0, depth + 1)?;
+        let separator = self.expect("∥")?;
+        if self.peek() == "⟩" {
+            return Err(self.error("record update needs at least one field"));
+        }
+        let children = self.record_fields(vec![open, base, separator], |p| p.expr(0, depth + 1))?;
+        Ok(self.branch(NodeKind::RecordUpdate, children))
     }
 
     fn ty(&mut self, minimum: u8, depth: usize) -> Parsed {
@@ -1125,11 +1149,16 @@ impl Parser<'_> {
                 Ok(self.branch(NodeKind::Negate, vec![minus, value]))
             }
             _ => {
-                let atom = match self.peek_kind() {
+                let mut atom = match self.peek_kind() {
                     Some(Kind::Name) => self.name()?,
                     Some(Kind::Number) => self.take(NodeKind::Number),
                     _ => return Err(self.error("expected a type or dimension")),
                 };
+                while self.peek() == "." {
+                    let dot = self.leaf();
+                    let member = self.name()?;
+                    atom = self.branch(NodeKind::Access, vec![atom, dot, member]);
+                }
                 if self.peek() != "[" {
                     return Ok(atom);
                 }
@@ -1268,7 +1297,7 @@ impl Parser<'_> {
             "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
             "[" => self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?,
             "⟨" => {
-                let record = self.record(|p| p.expr(0, depth + 1))?;
+                let record = self.record_expression(depth)?;
                 if glyph(self.peek()) {
                     self.glyphs(vec![record])?
                 } else {
@@ -1288,6 +1317,10 @@ impl Parser<'_> {
                         self.name()?
                     };
                     self.branch(NodeKind::Access, vec![value, dot, field])
+                }
+                "[" if self.tree.text(value) == "toInt" => {
+                    let bounds = self.delimited(NodeKind::List, |p| p.type_bound(depth + 1))?;
+                    self.branch(NodeKind::TypeIndex, vec![value, bounds])
                 }
                 "[" => {
                     let indices = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;

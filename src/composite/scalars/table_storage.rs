@@ -64,6 +64,17 @@ impl<V> Table<V> {
         self.positions.get(key).map(|&i| &self.entries[i].1)
     }
 
+    pub(super) fn map_values<U>(self, mut transform: impl FnMut(V) -> U) -> Table<U> {
+        Table {
+            positions: self.positions,
+            entries: self
+                .entries
+                .into_iter()
+                .map(|(key, value)| (key, transform(value)))
+                .collect(),
+        }
+    }
+
     pub(super) fn get_or_insert(&mut self, key: Key, value: V) -> &mut V {
         let key = Arc::new(key);
         let position = self

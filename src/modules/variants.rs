@@ -1,6 +1,6 @@
 use super::resolve::ReferenceError;
 use super::{Definition, Fragment, Project, Reference, Resolved, Target, resolve::location};
-use crate::composite::scalars::{self, Nominal};
+use crate::composite::scalars::{self, Kind, Nominal};
 use crate::{products, source};
 use serde::Serialize;
 use std::{
@@ -11,6 +11,7 @@ use std::{
 #[derive(Clone, Debug, Serialize)]
 pub struct Variant {
     pub opaque: bool,
+    pub parameters: Vec<String>,
     pub cases: Vec<Case>,
 }
 
@@ -46,7 +47,11 @@ pub(crate) fn type_application_head(name: &str) -> bool {
     )
 }
 
-pub(super) fn parse(body: &Fragment, opaque: bool) -> Result<Option<Variant>, String> {
+pub(super) fn parse(
+    body: &Fragment,
+    opaque: bool,
+    parameters: Vec<String>,
+) -> Result<Option<Variant>, String> {
     let parts = products::split(&body.text, '|').collect::<Vec<_>>();
     // A bare name remains a transparent alias. Write Case() for a
     // single nullary constructor.
@@ -95,7 +100,11 @@ pub(super) fn parse(body: &Fragment, opaque: bool) -> Result<Option<Variant>, St
             payload,
         });
     }
-    Ok(Some(Variant { opaque, cases }))
+    Ok(Some(Variant {
+        opaque,
+        parameters,
+        cases,
+    }))
 }
 
 impl Definition {
@@ -132,26 +141,27 @@ pub(crate) struct Constructor {
     pub nominal: Nominal,
     pub case: String,
     pub payload: Vec<String>,
+    pub parameters: Vec<String>,
+    pub checked_payload: Vec<Kind>,
 }
 
 impl Project {
     pub(super) fn variant_cases(
         &self,
         target: &Target,
+        id: &Nominal,
         names: &BTreeMap<Target, String>,
     ) -> Result<Vec<Constructor>, String> {
-        let id = self.nominal(target);
-        self.definition(target)
-            .unwrap()
-            .variant
-            .as_ref()
-            .unwrap()
+        let variant = self.definition(target).unwrap().variant.as_ref().unwrap();
+        variant
             .cases
             .iter()
             .map(|case| {
                 Ok(Constructor {
                     nominal: id.clone(),
                     case: case.name.text.clone(),
+                    parameters: variant.parameters.clone(),
+                    checked_payload: vec![],
                     payload: case
                         .payload
                         .iter()
@@ -296,18 +306,14 @@ impl Project {
     }
 
     pub(super) fn nominal(&self, target: &Target) -> Nominal {
+        let variant = self.definition(target).unwrap().variant.as_ref().unwrap();
         Nominal {
             module: target.module.clone(),
             name: target.definition.clone().unwrap(),
-            snapshot: *self.files[&target.module].snapshot.as_bytes(),
-            opaque: self
-                .definition(target)
-                .unwrap()
-                .variant
-                .as_ref()
-                .unwrap()
-                .opaque,
+            snapshot: (*self.files[&target.module].snapshot.as_bytes()).into(),
+            opaque: variant.opaque,
             secret: false,
+            arity: variant.parameters.len(),
         }
     }
 
@@ -362,11 +368,12 @@ impl Project {
             .map(|(target, name)| (name.clone(), self.nominal(target)))
             .collect();
         for def in defs.iter().filter(|d| d.variant.is_some()) {
+            let parameters = &def.variant.as_ref().unwrap().parameters;
             for part in def.type_parts() {
                 let ty = self.expand_part(file, part, 0, &bindings)?;
-                scalars::validate_type(&ty, &names).map_err(|_| {
+                scalars::validate_payload(&ty, &names, parameters).map_err(|error| {
                     format!(
-                        "{}: invalid constructor payload type '{}'",
+                        "{}: invalid constructor payload type '{}': {error}",
                         location(file, part),
                         part.text
                     )

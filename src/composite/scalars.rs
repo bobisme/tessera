@@ -2,7 +2,8 @@
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
 use crate::modules::{
-    Capability, ChannelOp, EffectBindings, HostOp, ProviderError, ScopedFile, TaskOp, time_values,
+    Capability, ChannelOp, EffectBindings, EffectGrants, HostOp, ProviderError, ProviderSignature,
+    ScopedFile, TaskOp, provider_grant_denied, time_values,
 };
 use crate::observe::{
     Progress,
@@ -11,18 +12,24 @@ use crate::observe::{
 use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 pub(crate) use runtime::Nominal;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::ops::Range;
 
+pub(crate) mod adequacy;
+mod bytes;
+pub(crate) use bytes::ByteOp;
 mod collections;
 mod crypto;
+mod flow;
 mod folding;
 pub use folding::FoldBudget;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
+pub(crate) mod machine;
 mod network;
 mod order;
 pub(crate) mod patterns;
@@ -82,14 +89,33 @@ impl Kind {
     }
 
     fn parse_at(text: &str, depth: usize, names: &BTreeMap<String, Nominal>) -> Option<Self> {
+        Self::parse_in(text, depth, names, &|_| None)
+    }
+
+    fn parse_in(
+        text: &str,
+        depth: usize,
+        names: &BTreeMap<String, Nominal>,
+        parameter: &impl Fn(&str) -> Option<Self>,
+    ) -> Option<Self> {
         if depth >= 96 {
             return None;
         }
         let text = text.trim();
+        let parse = |ty: &str| Self::parse_in(ty, depth + 1, names, parameter);
         if text.starts_with(['(', '⟨']) {
             return Self::from_layout(&products::parse_type_with_unit(text, true).ok()?, |ty| {
-                Self::parse_at(ty, depth + 1, names)
+                parse(ty)
             });
+        }
+        if let Some((head, args)) = symbolic::application(text, names) {
+            return Some(Self::Applied(
+                head.clone(),
+                args.map(parse).collect::<Option<_>>()?,
+            ));
+        }
+        if let Some(("Type", symbol)) = text.split_once(char::is_whitespace) {
+            return parameter(symbol.trim());
         }
         Some(match text {
             "Int" => Self::INT,
@@ -107,7 +133,7 @@ impl Kind {
                 .is_some_and(|(head, _)| head == "Secret") =>
             {
                 let (_, inner) = ty.split_once(char::is_whitespace)?;
-                Self::Secret(Self::parse_at(inner, depth + 1, names)?.into())
+                Self::Secret(parse(inner)?.into())
             }
             "Duration" => Self::Duration,
             "Instant" => Self::Instant,
@@ -121,18 +147,29 @@ impl Kind {
             "Utf8Error" => Self::Utf8Error,
             "IOError" => Self::IoError,
             ty => {
-                return names.get(ty).cloned().map(Self::Nominal).or_else(|| {
-                    types::interval(ty)
-                        .map(|range| Self::Int(Some(range)))
-                        .or_else(|| Self::parse_collection(ty, depth, names))
-                        .or_else(|| {
-                            let state = ty.strip_prefix("Transition ")?;
-                            Self::parse_at(state, depth + 1, names)
-                                .map(|state| Self::Transition(state.into()))
-                        })
-                });
+                return names
+                    .get(ty)
+                    .filter(|id| id.arity == 0)
+                    .cloned()
+                    .map(Self::Nominal)
+                    .or_else(|| {
+                        types::interval(ty)
+                            .map(|range| Self::Int(Some(range)))
+                            .or_else(|| Self::parse_collection(ty, parse))
+                            .or_else(|| {
+                                let state = ty.strip_prefix("Transition ")?;
+                                parse(state).map(|state| Self::Transition(state.into()))
+                            })
+                    });
             }
         })
+    }
+
+    fn nominal(&self) -> Option<&Nominal> {
+        match self {
+            Self::Nominal(id) | Self::Applied(id, _) => Some(id),
+            _ => None,
+        }
     }
 
     fn from_layout<T>(layout: &Layout<T>, leaf: impl Fn(&T) -> Option<Self>) -> Option<Self> {
@@ -277,7 +314,9 @@ impl Kind {
             Self::Map(a, b) | Self::Result(a, b) => {
                 a.has_unresolved_component() || b.has_unresolved_component()
             }
-            Self::Tuple(items) => items.iter().any(Self::has_unresolved_component),
+            Self::Tuple(items) | Self::Applied(_, items) => {
+                items.iter().any(Self::has_unresolved_component)
+            }
             Self::Record(fields) => fields
                 .iter()
                 .any(|(_, field)| field.has_unresolved_component()),
@@ -292,8 +331,8 @@ impl Nominal {
         // injectively without requiring the original path to be Unicode.
         let module = format!("{:?}", self.module.as_os_str().as_encoded_bytes());
         format!(
-            "Nominal {{ module: {:?}.into(), name: {:?}.into(), snapshot: {:?}, opaque: {}, secret: {} }}",
-            module, self.name, self.snapshot, self.opaque, self.secret,
+            "Nominal {{ module: {:?}.into(), name: {:?}.into(), snapshot: {:?}.into(), opaque: {}, secret: {}, arity: {} }}",
+            module, self.name, self.snapshot, self.opaque, self.secret, self.arity,
         )
     }
 }
@@ -302,6 +341,18 @@ pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Re
     Kind::parse_at(text, 0, names)
         .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
         .check_table_keys()
+}
+
+pub(crate) fn validate_payload(
+    text: &str,
+    names: &BTreeMap<String, Nominal>,
+    parameters: &[String],
+) -> Result<(), String> {
+    Kind::parse_in(text, 0, names, &|name| {
+        parameters.iter().any(|p| p == name).then_some(Kind::Bottom)
+    })
+    .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
+    .check_table_keys()
 }
 
 pub(crate) fn mentions_secret(signature: &str) -> bool {
@@ -316,6 +367,14 @@ pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {
     let mut tokens = source::scan(text).tokens.into_iter().peekable();
     std::iter::from_fn(move || {
         while let Some(token) = tokens.next() {
+            if matches!(&text[token.span.clone()], "Type" | "Nominal")
+                && tokens
+                    .peek()
+                    .is_some_and(|next| next.kind == source::Kind::Name)
+            {
+                tokens.next();
+                continue;
+            }
             if token.kind == source::Kind::Name
                 && !tokens
                     .peek()
@@ -539,6 +598,7 @@ pub(crate) enum ScalarOp {
     Construct(Constructor, Vec<usize>),
     Ascribe(String, Option<symbolic::Boundary>),
     Field(String),
+    RecordUpdate(Vec<(String, usize)>),
     MatchProject(patterns::Projection),
     Match(patterns::Match),
     Unary(Unary),
@@ -759,6 +819,14 @@ impl ScalarOp {
             .into_iter()
             .flatten()
             .chain(elements.iter().copied())
+            .chain(
+                match self {
+                    Self::RecordUpdate(fields) => fields.as_slice(),
+                    _ => &[],
+                }
+                .iter()
+                .map(|(_, id)| *id),
+            )
             .chain(links.iter().map(|link| link.result))
             .chain(
                 match self {
@@ -808,7 +876,7 @@ impl ScalarOp {
                 | Scalar::Receiver(_)
                 | Scalar::OwnedFile(..)
                 | Scalar::Variant(..)
-                | Scalar::JsonBuffer(_)
+                | Scalar::AppendBuffer(_)
                 | Scalar::Transition { .. },
                 _,
             ) => {
@@ -851,6 +919,32 @@ impl ScalarOp {
                 kind.field(key)
                     .map(|(_, field)| field.clone())
                     .ok_or_else(|| format!("type {kind} has no product field {key}"))?
+            }
+            Self::RecordUpdate(ref updates) => {
+                let kind = &slots[src];
+                if matches!(kind, Kind::Secret(_)) {
+                    kind.require_public("record update")?;
+                }
+                if !matches!(kind, Kind::Record(_)) {
+                    return Err("record update requires a structural record".into());
+                }
+                for (label, id) in updates {
+                    let (_, expected) = kind
+                        .field(label)
+                        .ok_or_else(|| format!("record update has no field {label}"))?;
+                    let actual = &slots[*id];
+                    if !expected.accepts(actual) {
+                        if expected.is_secret() || actual.is_secret() {
+                            return Err(format!(
+                                "record update field {label} cannot change Secret classification"
+                            ));
+                        }
+                        return Err(format!(
+                            "record update field {label} expects {expected}, got {actual}"
+                        ));
+                    }
+                }
+                kind.clone()
             }
             Self::Unary(op) => {
                 slots[src].require_public(op.name())?;
@@ -1084,6 +1178,7 @@ impl ScalarOp {
             Self::Construct(..) => "constructor",
             Self::Ascribe(..) => "type ascription",
             Self::Field(_) => "projection",
+            Self::RecordUpdate(_) => "record update",
             Self::MatchProject(_) => "pattern projection",
             Self::Match(_) => "match",
             Self::Unary(op) => op.name(),
@@ -1138,6 +1233,7 @@ struct Step {
 
 pub(crate) struct Plan {
     inputs: Vec<Kind>,
+    extent_signature: Option<symbolic::Entry>,
     slots: Vec<Kind>,
     steps: Vec<Step>,
     outputs: Vec<(String, usize)>,
@@ -1246,6 +1342,7 @@ pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
         let mut ranked_map = None;
         signature(sig)
+            || (interpreter_signature(sig) && source::has_record_update(source))
             || (sig.split_once('→').is_some_and(|(args, _)| {
                 products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
             }) && crate::syntax_tree::compound_symbols(source, source::scan(source).tokens)
@@ -1298,7 +1395,8 @@ pub(crate) fn signature(sig: &str) -> bool {
         });
         // An existing ranked program keeps its array backend. Mixed collection
         // and dense signatures use the interpreter's JSON argument convention.
-        args.trim() == "()"
+        symbolic::heterogeneous_inputs(args)
+            || args.trim() == "()"
             || products::split(args, '×').all(|arg| match Kind::parse(arg) {
                 Some(Kind::Dense(..)) => explicit_collection || mentions_secret(result),
                 Some(_) => true,
@@ -1371,6 +1469,16 @@ fn collection_contexts(
         };
         match &step.op {
             ScalarOp::Ascribe(ty, None) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
+                if let Some(kind @ Kind::Applied(id, _)) = &hint
+                    && *id == ctor.nominal
+                    && let Ok(payload) = ctor.payload_kinds(kind, names)
+                {
+                    for (&id, kind) in args.iter().zip(payload) {
+                        set(id, Some(kind));
+                    }
+                }
+            }
             ScalarOp::Repeat(repeat) => {
                 if let Some(id) = repeat.seed {
                     let hint = if repeat.kind == Repetition::Scan {
@@ -1567,21 +1675,30 @@ impl Plan {
         let (args, ret) = sig
             .split_once('→')
             .ok_or("expected scalar inputs → output")?;
-        let inputs = if args.trim() == "()" {
+        let extent_signature = if symbolic::heterogeneous_inputs(args) {
+            symbolic::Entry::parse(args, ret, line, &linked.names)?
+        } else {
+            None
+        };
+        let inputs = if let Some(signature) = &extent_signature {
+            signature.input_kinds(None)?
+        } else if args.trim() == "()" {
             vec![]
         } else {
             products::split(args, '×')
                 .map(|arg| {
                     let kind = parse(arg)
                         .ok_or_else(|| format!("expected scalar input type, got {arg}"))?;
-                    kind.check_table_keys()?;
-                    if kind.has_stream() {
-                        return Err("entry arguments cannot supply a Stream".into());
-                    }
                     Ok(kind)
                 })
                 .collect::<Result<Vec<_>, String>>()?
         };
+        for kind in &inputs {
+            kind.check_table_keys()?;
+            if kind.has_stream() {
+                return Err("entry arguments cannot supply a Stream".into());
+            }
+        }
         let body = source.split_inclusive('\n').skip(line).collect::<String>();
         let scanned = source::scan(&body);
         let entry = scanned
@@ -1680,13 +1797,32 @@ impl Plan {
         }
         let ret = ret.trim();
         let layout = graph.result_layout();
-        let expected = crate::products::parse_type_with_unit(ret, true)?;
+        let expected = if let Some(signature) = &extent_signature {
+            signature
+                .result_kinds(None)?
+                .try_map(&mut |kind| Ok::<_, String>(Some(kind.clone())))?
+        } else {
+            products::parse_type_with_unit(ret, true)?
+                .try_map(&mut |ty| Ok::<_, String>(parse(ty)))?
+        };
         let mut hints = vec![None; steps.len() + 1];
         layout.matches_subtrees(&expected, &mut |id, ty| {
-            hints[*id] = Kind::from_layout(ty, |ty| parse(ty));
+            hints[*id] = Kind::from_layout(ty, Option::clone);
             true
         });
         collection_contexts(&steps, &mut hints, &linked.names);
+        let symbolic_results = steps
+            .iter()
+            .filter_map(|step| match &step.op {
+                ScalarOp::Ascribe(ty, Some(boundary))
+                    if step.src > 0
+                        && matches!(steps[step.src - 1].op, ScalarOp::Construct(..)) =>
+                {
+                    Some((step.src, (ty.clone(), boundary.clone())))
+                }
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
         let mut slots = vec![inputs.first().cloned().unwrap_or(Kind::Unit)];
         let mut propagations = vec![];
         let mut symbolic_calls = symbolic::Calls::default();
@@ -1840,6 +1976,16 @@ impl Plan {
             streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
             let mut kind = match op {
                 ScalarOp::Ascribe(_, Some(boundary)) => symbolic_calls.check(boundary, &slots[src]),
+                ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
+                    let context = symbolic_results.get(&(i + 1)).and_then(|(ty, boundary)| {
+                        symbolic_calls.result_context(boundary, ty, &linked.names)
+                    });
+                    ctor.specialize(
+                        args.iter().map(|&id| slots[id].clone()),
+                        context.as_ref().or(hints[i + 1].as_ref()),
+                        &linked.names,
+                    )
+                }
                 _ => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
             }
             .map_err(contextual)?;
@@ -1868,7 +2014,7 @@ impl Plan {
             slots.push(kind);
         }
         if !propagations.is_empty() {
-            let returned = Kind::from_layout(&expected, |ty| parse(ty))
+            let returned = Kind::from_layout(&expected, Option::clone)
                 .ok_or_else(|| format!("line {line}: expected scalar output type, got {ret}"))?;
             sums::boundary_kind(&returned, &propagations, |i| steps[i].line)?;
         }
@@ -1877,10 +2023,9 @@ impl Plan {
         let mut output_kinds = Vec::new();
         if !layout.matches_subtrees(&expected, &mut |id, ty| {
             let field = leaves.next();
-            let Some(expected) = Kind::from_layout(ty, |ty| parse(ty)) else {
-                let ty = ty.label(&|ty| ty.to_string());
+            let Some(expected) = Kind::from_layout(ty, Option::clone) else {
                 error = Some(format!(
-                    "line {line}: expected scalar output type, got {ty}"
+                    "line {line}: expected scalar output type, got {ret}"
                 ));
                 return false;
             };
@@ -1946,6 +2091,7 @@ impl Plan {
             .any(Kind::is_secret);
         let mut plan = Self {
             inputs,
+            extent_signature,
             slots,
             steps,
             outputs: graph.outputs.clone(),
@@ -2371,11 +2517,17 @@ impl Plan {
                 collections::check_value(&values[step.src], &self.slots[i + 1])
                     .map(|()| values[step.src].clone())
             }
-            ScalarOp::Construct(ctor, args) => Ok(Scalar::Variant(
-                ctor.nominal.clone(),
-                ctor.case.as_str().into(),
-                args.iter().map(|&id| values[id].clone()).collect(),
-            )),
+            ScalarOp::Construct(ctor, args) => args
+                .iter()
+                .zip(&ctor.checked_payload)
+                .try_for_each(|(&id, expected)| collections::check_value(&values[id], expected))
+                .map(|()| {
+                    Scalar::Variant(
+                        ctor.nominal.clone(),
+                        ctor.case.as_str().into(),
+                        args.iter().map(|&id| values[id].clone()).collect(),
+                    )
+                }),
             ScalarOp::ArrayCall(call, args) => {
                 return call
                     .run(
@@ -2411,6 +2563,15 @@ impl Plan {
                     .expect("checked product field");
                 Ok(values[step.src].field(index).clone())
             }
+            ScalarOp::RecordUpdate(updates) => collections::update_record(
+                &values[step.src],
+                updates.iter().map(|(label, id)| {
+                    let (index, kind) = self.slots[step.src]
+                        .field(label)
+                        .expect("checked update field");
+                    (index, &values[*id], kind)
+                }),
+            ),
             ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
             ScalarOp::Binary(op, rhs)
                 if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
@@ -2799,13 +2960,19 @@ impl ScalarOp {
                 FailureClass::Precondition
             }
             ScalarOp::Collection(_)
+            | ScalarOp::Construct(..)
+            | ScalarOp::RecordUpdate(_)
             | ScalarOp::Ascribe(..)
             | ScalarOp::Text(
                 TextOp::Stack
                 | TextOp::Filter
                 | TextOp::EqualEach
                 | TextOp::SortBy
-                | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
+                | TextOp::Table(
+                    tables::TableOp::MapGet
+                    | tables::TableOp::MapInsert
+                    | tables::TableOp::StoreOptionalEntry,
+                ),
                 _,
             ) => FailureClass::Precondition,
             ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
@@ -2843,30 +3010,124 @@ impl Plan {
             .any(|step| matches!(step.op, ScalarOp::Task(..) | ScalarOp::Channel(..)))
     }
 
-    pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
+    pub(crate) fn preflight(
+        &self,
+        bindings: &EffectBindings<'_>,
+        package_grants: &[EffectGrants],
+    ) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
             for capability in Self::required_capabilities(step) {
-                let support = if capability == Capability::ReadText
+                let signature = if capability == Capability::ReadText
                     && matches!(
                         step.op,
                         ScalarOp::Host(HostOp::ReadText | HostOp::TryReadText, [Some(_), _])
                             | ScalarOp::Host(HostOp::ReadBytes | HostOp::TryReadBytes, _)
                     ) {
-                    bindings.preflight_bounded_read()
+                    ProviderSignature::BoundedReadV1
                 } else {
-                    bindings.preflight(capability)
+                    ProviderSignature::V1(capability)
                 };
-                support.map_err(|mut failure| {
-                    if let ScalarOp::Channel(op, _) = step.op
-                        && op.timed()
-                        && capability == Capability::MonotonicClock
-                    {
-                        return resources::at(step, op.name(), failure);
-                    }
+                bindings
+                    .preflight_signature(signature)
+                    .and_then(|()| {
+                        if bindings.requires_preflight_grants() {
+                            bindings.preflight_grant(
+                                capability,
+                                package_grants,
+                                self.grant_keys(step),
+                            )?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|mut failure| {
+                        if let ScalarOp::Channel(op, _) = step.op
+                            && op.timed()
+                            && capability == Capability::MonotonicClock
+                        {
+                            return resources::at(step, op.name(), failure);
+                        }
+                        failure.declaration = step.origin.clone().map(Box::new);
+                        failure.call = step.call.clone().map(Box::new);
+                        failure
+                    })?;
+            }
+        }
+        if bindings.requires_preflight_grants() {
+            self.preflight_tasks()?;
+        }
+        Ok(())
+    }
+
+    fn literal(&self, slot: usize) -> Option<&Scalar> {
+        match &self.steps.get(slot.checked_sub(1)?)?.op {
+            ScalarOp::Constant(value, _) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn grant_keys(&self, step: &Step) -> [Option<&OsStr>; 2] {
+        let key = |slot| match self.literal(slot) {
+            Some(Scalar::Path(value)) => Some(value.as_ref()),
+            Some(Scalar::String(value)) => Some(OsStr::new(&**value)),
+            _ => None,
+        };
+        match step.op {
+            ScalarOp::Host(HostOp::Rename | HostOp::TryRename, [Some(to), _]) => {
+                [key(step.src), key(to)]
+            }
+            ScalarOp::Host(
+                HostOp::ReadText
+                | HostOp::TryReadText
+                | HostOp::ReadBytes
+                | HostOp::TryReadBytes
+                | HostOp::WriteText
+                | HostOp::TryWriteText
+                | HostOp::ReplaceFileAtomic
+                | HostOp::Process(crate::modules::ProcessOp::EnvGet),
+                _,
+            )
+            | ScalarOp::Channel(ChannelOp::OpenFile, _)
+            | ScalarOp::WithFile { .. }
+            | ScalarOp::Stream(StreamOp::File { .. }) => [key(step.src), None],
+            _ => [None, None],
+        }
+    }
+
+    fn preflight_tasks(&self) -> Result<(), ExecutionFailure> {
+        // A spawn follows its deferred body in the graph. Walking backwards
+        // visits each enclosing delegation before reaching a provider step.
+        let mut tasks: Vec<(&Range<usize>, Vec<Capability>)> = Vec::new();
+        for (index, step) in self.steps.iter().enumerate().rev() {
+            while tasks.last().is_some_and(|(range, _)| index < range.start) {
+                tasks.pop();
+            }
+            for capability in Self::required_capabilities(step) {
+                if tasks
+                    .iter()
+                    .any(|(range, rights)| range.contains(&index) && !rights.contains(&capability))
+                {
+                    let mut failure = provider_grant_denied(capability);
+                    failure.message = format!(
+                        "provider grant mismatch: task delegation does not statically grant {}",
+                        capability.name()
+                    );
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
-                    failure
-                })?;
+                    return Err(failure);
+                }
+            }
+            if let ScalarOp::Task(TaskOp::Spawn, Some(body)) = &step.op {
+                let rights = match step.src.checked_sub(1).map(|slot| &self.steps[slot].op) {
+                    Some(ScalarOp::Collection(items)) => items
+                        .iter()
+                        .filter_map(|item| match self.literal(*item) {
+                            Some(Scalar::String(name)) => Capability::named(name),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                tasks.push((&body.steps, rights));
             }
         }
         Ok(())
@@ -3009,6 +3270,10 @@ impl Plan {
             return Err("recording cannot disclose Secret data".into());
         }
         self.check_disclosure(inspect)?;
+        let mut provider = provider;
+        if let Some(bindings) = provider.as_deref_mut() {
+            self.check_flow(bindings, inspect || RECORD)?;
+        }
         if inspect
             && self
                 .steps
@@ -3024,16 +3289,14 @@ impl Plan {
         }
         let inputs = match input {
             Input::Launcher(raw) => self.read_inputs(raw),
-            Input::Simulation(args) => self
-                .parse_inputs(args, text::input)
-                .map_err(|message| self.input_failure(message)),
+            Input::Simulation(args) => self.read_json_inputs(args),
         };
         if RECORD {
             record(ScalarEvent::Admission(Progress::Finished(
                 inputs.as_ref().err().map(|error| error.class),
             )));
         }
-        let inputs = inputs?;
+        let (inputs, output_kinds) = inputs?;
         let mut values = vec![Scalar::Unit; self.slots.len()];
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
         let mut run = Evaluation {
@@ -3074,7 +3337,7 @@ impl Plan {
         if RECORD {
             record(ScalarEvent::ResultValidation(Progress::Enter(None)));
         }
-        let checked = self.check_outputs(&run.values);
+        let checked = self.check_outputs(&run.values, &output_kinds);
         if RECORD {
             record(ScalarEvent::ResultValidation(Progress::Finished(
                 checked.as_ref().err().map(|error| error.class),
@@ -3150,22 +3413,54 @@ impl Plan {
         failure
     }
 
-    fn read_inputs(&self, raw: &str) -> Result<Vec<Scalar>, ExecutionFailure> {
+    fn read_inputs(&self, raw: &str) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
         let precondition = |message| self.input_failure(message);
         if self.inputs.iter().any(Kind::needs_interpreter) {
             let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
                 precondition(format!("expected a JSON argument array: {error}"))
             })?;
-            self.parse_inputs(&json, text::input)
+            self.read_json_inputs(&json)
         } else {
             let words = raw.split_whitespace().collect::<Vec<_>>();
-            self.parse_inputs(&words, |kind, word| runtime::input(kind.clone(), word))
+            Self::parse_inputs(&self.inputs, &words, |kind, word| {
+                runtime::input(kind.clone(), word)
+            })
+            .map(|inputs| (inputs, Cow::Borrowed(self.output_kinds.as_slice())))
+            .map_err(precondition)
         }
-        .map_err(precondition)
     }
 
-    fn check_outputs(&self, values: &[Scalar]) -> Result<(), ExecutionFailure> {
-        for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
+    fn read_json_inputs(
+        &self,
+        args: &[serde_json::Value],
+    ) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
+        let resolve = || {
+            if let Some(signature) = &self.extent_signature
+                && args.len() == self.inputs.len()
+            {
+                let dimensions = signature.bind(args)?;
+                let input_kinds = signature.input_kinds(Some(&dimensions))?;
+                let values = Self::parse_inputs(&input_kinds, args, text::input)?;
+                let result = signature.result_kinds(Some(&dimensions))?;
+                let mut output_kinds = Vec::new();
+                let matches = self
+                    .result_layout
+                    .matches_subtrees(&result, &mut |_, subtree| {
+                        output_kinds
+                            .push(Kind::from_layout(subtree, |kind| Some(kind.clone())).unwrap());
+                        true
+                    });
+                debug_assert!(matches, "result layout checked during lowering");
+                return Ok((values, Cow::Owned(output_kinds)));
+            }
+            let values = Self::parse_inputs(&self.inputs, args, text::input)?;
+            Ok((values, Cow::Borrowed(self.output_kinds.as_slice())))
+        };
+        resolve().map_err(|message| self.input_failure(message))
+    }
+
+    fn check_outputs(&self, values: &[Scalar], kinds: &[Kind]) -> Result<(), ExecutionFailure> {
+        for ((name, id), kind) in self.outputs.iter().zip(kinds) {
             collections::check_value(&values[*id], kind).map_err(|error| {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::Postcondition,
@@ -3180,18 +3475,18 @@ impl Plan {
     }
 
     fn parse_inputs<T>(
-        &self,
+        inputs: &[Kind],
         args: &[T],
         parse: impl Fn(&Kind, &T) -> Result<Scalar, String>,
     ) -> Result<Vec<Scalar>, String> {
-        if args.len() != self.inputs.len() {
+        if args.len() != inputs.len() {
             return Err(format!(
                 "expected {} scalar arguments, got {}",
-                self.inputs.len(),
+                inputs.len(),
                 args.len()
             ));
         }
-        self.inputs
+        inputs
             .iter()
             .zip(args)
             .enumerate()
@@ -3246,6 +3541,13 @@ impl Plan {
                     write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_call(({call}).call))?").unwrap();
                 }
                 ScalarOp::Field(key) => write!(code, "v{src}.field({}).clone()", self.slots[src].field(key).unwrap().0).unwrap(),
+                ScalarOp::RecordUpdate(updates) => {
+                    let fields = updates.iter().map(|(label, id)| {
+                        let (index, expected) = self.slots[src].field(label).expect("checked update field");
+                        format!("({index}, &v{id}, &{})", expected.rust())
+                    }).collect::<Vec<_>>().join(", ");
+                    write!(code, "update_record(&v{src}, [{fields}]).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap();
+                }
                 ScalarOp::Construct(ctor, args) => {
                     let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
                     write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())", ctor.nominal.rust(), ctor.case).unwrap();

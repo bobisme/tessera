@@ -1,9 +1,55 @@
-use std::{fs, io::Read};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::Path,
+    process::ExitCode,
+};
 use tessera::cases::{
     Case, MAX_CASE_BYTES, PropertyCase, PublicPropertySource, PublicSource, is_property_case,
 };
 
-const USAGE: &str = "usage: tessera case generate PROGRAM.tes --public [--draw N]\n       tessera case property PATH --public [--seed N]\n       tessera case (replay|shrink) PATH CASE.json --public\n       tessera case roundtrip (replay|promote|check) --help\n       tessera case plans replay CASE.json";
+const USAGE: &str = "usage: tessera case generate PROGRAM.tes --public [--draw N]\n       tessera case property PATH --public [--seed N]\n       tessera case (replay|shrink) PATH CASE.json --public\n       tessera case repair --help\n       tessera case roundtrip (replay|promote|check) --help\n       tessera case plans replay CASE.json";
+
+pub fn repair(args: &[String]) -> Result<ExitCode, String> {
+    const USAGE: &str = "usage: tessera case repair BASELINE CANDIDATE REFERENCE FIXTURES.json --public\n       tessera case repair --generate BASELINE REFERENCE FIXTURES.json --public";
+    if matches!(args, [flag] if flag == "--help") {
+        println!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let [baseline, candidate, reference, fixtures, grant] = args else {
+        return Err(USAGE.into());
+    };
+    if grant != "--public" {
+        return Err(USAGE.into());
+    }
+    if !Path::new(fixtures).is_file() {
+        return Err("repair fixtures must be a local regular file".into());
+    }
+    let bytes = load_case(fixtures)?;
+    if baseline == "--generate" {
+        let report =
+            tessera::cases::repair::generate(Path::new(candidate), Path::new(reference), &bytes)?;
+        return write_report(&report, report.passed());
+    }
+    let report = tessera::cases::repair::check(
+        Path::new(baseline),
+        Path::new(candidate),
+        Path::new(reference),
+        &bytes,
+    )?;
+    write_report(&report, report.passed())
+}
+
+fn write_report(report: &impl serde::Serialize, passed: bool) -> Result<ExitCode, String> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, report).map_err(|error| error.to_string())?;
+    writeln!(out).map_err(|error| error.to_string())?;
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
 
 pub fn run(args: &[String]) -> Result<String, String> {
     match args {

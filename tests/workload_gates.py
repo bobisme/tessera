@@ -125,7 +125,7 @@ def main():
     checks["selection_proof"] = execute(
         [str(binary), "check", "examples/packages/analysis/src/selection.tes"], proof=True)
     checks["stale_proof"] = execute(
-        cargo + ["--test", "ci_evidence", "a_transitive_edit_invalidates", "--", "--ignored"],
+        cargo + ["--test", "ci_evidence", "--", "--ignored"],
         tests=True)
     os.environ["PATH"] = str(binary.parent) + os.pathsep + os.environ["PATH"]
     for script in ("std", "view"):

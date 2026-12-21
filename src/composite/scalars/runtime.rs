@@ -82,9 +82,10 @@ impl PartialEq for IoFailure {
 pub(crate) struct Nominal {
     pub module: std::path::PathBuf,
     pub name: String,
-    pub snapshot: [u8; 32],
+    pub snapshot: Arc<[u8; 32]>,
     pub opaque: bool,
     pub secret: bool,
+    pub arity: usize,
 }
 
 impl fmt::Display for Nominal {
@@ -116,6 +117,7 @@ pub(crate) enum Kind {
     Utf8Error,
     IoError,
     Nominal(Nominal),
+    Applied(Nominal, Arc<[Kind]>),
     RandomKey,
     RandomSeedError,
     EntropyError,
@@ -165,6 +167,7 @@ impl Kind {
                 | Self::Utf8Error
                 | Self::IoError
                 | Self::Nominal(_)
+                | Self::Applied(..)
                 | Self::RandomKey
                 | Self::RandomSeedError
                 | Self::EntropyError
@@ -198,10 +201,14 @@ impl Kind {
         match self {
             Self::Secret(_) | Self::SigningKey => true,
             Self::Nominal(id) => id.secret,
+            Self::Applied(id, args) => id.secret || args.iter().any(Self::is_secret),
             Self::Seq(element)
             | Self::Set(element)
             | Self::Dense(element, _)
             | Self::Option(element)
+            | Self::Task(element)
+            | Self::Sender(element)
+            | Self::Receiver(element)
             | Self::Transition(element) => element.is_secret(),
             Self::Map(key, value) | Self::Result(key, value) | Self::Stream(key, value) => {
                 key.is_secret() || value.is_secret()
@@ -271,6 +278,16 @@ impl fmt::Display for Kind {
             Self::Utf8Error => f.write_str("Utf8Error"),
             Self::IoError => f.write_str("IOError"),
             Self::Nominal(id) => id.fmt(f),
+            Self::Applied(id, args) => {
+                write!(f, "{}[", id.name)?;
+                for (index, arg) in args.iter().enumerate() {
+                    if index != 0 {
+                        f.write_str(", ")?;
+                    }
+                    arg.fmt(f)?;
+                }
+                write!(f, "]@{}", id.module.display())
+            }
             Self::RandomKey => f.write_str("RandomKey"),
             Self::RandomSeedError => f.write_str("RandomSeedError"),
             Self::EntropyError => f.write_str("CryptoEntropyError"),
@@ -333,7 +350,7 @@ pub(crate) enum Scalar {
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
-    JsonBuffer(super::json::Buffer),
+    AppendBuffer(super::json::Buffer),
     Transition {
         stop: bool,
         state: Arc<Scalar>,
@@ -501,7 +518,7 @@ impl fmt::Display for Scalar {
             Self::Variant(id, _, _) if id.opaque => {
                 write!(f, "<opaque {}>", id.name)
             }
-            Self::JsonBuffer(_) => f.write_str("<JSON buffer>"),
+            Self::AppendBuffer(_) => f.write_str("<append buffer>"),
             Self::Variant(_, case, items) => {
                 f.write_str(case)?;
                 f.write_str("(")?;

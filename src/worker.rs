@@ -6,6 +6,7 @@ use tessera::verification::{
     lean::{example, theorem},
 };
 mod cache;
+mod tool_identity;
 #[cfg(test)]
 include!("../tests/support/contract.rs");
 #[cfg(test)]
@@ -13,10 +14,13 @@ mod direct;
 #[cfg(unix)]
 pub mod managed;
 
+pub(crate) const CHECKER: &str = "Lean 4.36.0";
+pub(crate) const ALLOWED_AXIOMS: &[&str] = &["propext", "Quot.sound", "Classical.choice"];
+
 pub(crate) fn allowed_axioms(axioms: &[String]) -> bool {
     axioms
         .iter()
-        .all(|dep| matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice"))
+        .all(|dep| ALLOWED_AXIOMS.contains(&dep.as_str()))
 }
 
 fn lean() -> PathBuf {
@@ -786,6 +790,18 @@ pub struct LeanBackend {
 }
 
 impl LeanBackend {
+    pub(crate) fn for_ci() -> io::Result<(Self, String)> {
+        let bin = fs::canonicalize(lean())?;
+        let identity = tool_identity::identify(&bin)?;
+        Ok((
+            Self {
+                bin: Some(bin),
+                ..Self::default()
+            },
+            identity,
+        ))
+    }
+
     fn initialize(&mut self) {
         let bin = self.bin.get_or_insert_with(lean);
         if let Some(dir) = self.directory.take() {

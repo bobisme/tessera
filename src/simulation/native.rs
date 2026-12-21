@@ -520,9 +520,12 @@ impl Case {
         for action in &schedule.actions {
             match action {
                 Action::Entry { binding, args } => {
-                    let result = match world.with_entry([&self.grants; 3], None, |bindings| {
-                        plan.run_simulation(args, bindings)
-                    }) {
+                    let result = match world.with_entry(
+                        [&self.grants; 3],
+                        None,
+                        Default::default(),
+                        |bindings| plan.run_simulation(args, bindings),
+                    ) {
                         Ok(result) => Ok(result),
                         Err(Stop::Crashed(injection)) if self.assertions.iter().any(|assertion| {
                             matches!(&assertion.check, Check::Crashed(expected) if expected == binding)

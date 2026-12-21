@@ -301,7 +301,22 @@ impl Journal {
     /// Install the new state, consume the event and append intents atomically.
     /// Acknowledge an input only on `Ok`. When a storage error is reported,
     /// stop dispatch and reopen before deciding whether this event committed.
+    /// The caller attests the whole transition is public. Hosts with
+    /// classified state should use [`Self::commit_classified`].
     pub fn commit(&mut self, transition: Transition<'_>) -> Result<Commit, Error> {
+        self.commit_classified(transition, crate::observe::Classification::Public)
+    }
+
+    /// The classification must include IDs, event, state, command payloads,
+    /// and all dependencies controlling the transition's presence or order.
+    pub fn commit_classified(
+        &mut self,
+        transition: Transition<'_>,
+        classification: crate::observe::Classification,
+    ) -> Result<Commit, Error> {
+        if classification != crate::observe::Classification::Public {
+            return Err(Error::InvalidInput("journal requires a public transition"));
+        }
         self.connection()?;
         let result = commit(&mut self.connection, transition);
         self.checked(result)

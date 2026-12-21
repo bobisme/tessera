@@ -1,5 +1,68 @@
+use super.machine (applyEvent)
+use super.random (split)
+
 ## Check numeric values with explicit absolute and relative tolerances.
 pub assertNear(actual, expected, absolute, relative) ← ?
 
 ## Match a checked failure from a thunk inside the native runner.
 pub expectFailure(class, thunk) ← ?
+
+## Draw one event per independently derived child key, in index order.
+pub generateHistory(draw, root, count) ← map(draw, split(root, count))
+
+## Drive both pure transitions with the same events and initial state.
+## Return the first mismatch, with its zero-based index and both snapshots.
+pub replayHistory(reference, step, initial, events) ←
+  if length(events) = 0 then None() else replayNonempty(reference, step, initial, events)
+
+replayNonempty(reference, step, initial, events) ←
+  first ← compareAt(reference, step, initial, initial, events[0], 0)
+  last ← match first.difference
+    Some(_) → first
+    None →
+      rest ← slice(1, length(events), events)
+      foldWhile((previous, event) ↦ replayEvent(reference, step, previous, event), first, rest)
+  match last.difference
+    None → None()
+    Some(kind) →
+      Some(⟨invariant: ⟨kind: kind ∥ event: last.event⟩ ∥ index: last.index ∥ expected: last.expected ∥ actual: last.actual⟩)
+
+replayEvent(reference, step, previous, event) ←
+  next ← compareAt(reference, step, previous.expected.state, previous.actual.state, event, previous.index + 1)
+  if next.difference = None() then Continue(next) else Stop(next)
+
+compareAt(reference, step, modelState, implementationState, event, index) ←
+  expected ← applyEvent(reference, modelState, event)
+  actual ← applyEvent(step, implementationState, event)
+  ⟨expected: expected ∥ actual: actual ∥ event: event ∥ index: index ∥ difference: compareSnapshots(expected, actual)⟩
+
+compareSnapshots(expected, actual) ←
+  match (expected.outcome, actual.outcome)
+    _ if expected.state ≠ actual.state → Some("state")
+    _ if expected.outcome = actual.outcome → None()
+    (Ok(Some(_)), Ok(Some(_))) → Some("commands")
+    (Err(_), Err(_)) → Some("rejection")
+    _ → Some("disposition")
+
+## Delete events while check still reports the original invariant. The
+## checker returns None or Some(witness), with a comparable witness.invariant.
+## The resulting history and fresh witness are suitable for explicit replay.
+pub shrinkHistory(check, events) ←
+  match check(events)
+    None → ⟨events: events ∥ mismatch: None()⟩
+    Some(original) →
+      positions ← scan((index, event) ↦ index + 1, -1, events)
+      # Each successful pass removes one event, so the original length bounds the passes.
+      reduced ← foldWhile((current, event) ↦ shrinkPass(check, original.invariant, current, positions), events, events)
+      ⟨events: reduced ∥ mismatch: check(reduced)⟩
+
+shrinkPass(check, invariant, events, positions) ←
+  indices ← slice(0, length(events), positions)
+  reduced ← foldWhile((current, index) ↦ tryDelete(check, invariant, current, indices, index), events, indices)
+  if length(reduced) = length(events) then Stop(events) else Continue(reduced)
+
+tryDelete(check, invariant, events, indices, index) ←
+  candidate ← filter(map(position ↦ position ≠ index, indices), events)
+  match check(candidate)
+    Some(mismatch) if mismatch.invariant = invariant → Stop(candidate)
+    _ → Continue(events)

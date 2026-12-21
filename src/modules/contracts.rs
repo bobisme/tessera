@@ -26,7 +26,7 @@ pub(super) struct VectorSignature {
 }
 
 impl Definition {
-    pub(super) fn has_result_contract(&self) -> bool {
+    pub(crate) fn has_result_contract(&self) -> bool {
         self.spec.is_some()
             && self
                 .signature_parts()

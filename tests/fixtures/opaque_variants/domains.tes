@@ -1,0 +1,46 @@
+pub type USD ← USD()
+pub type EUR ← EUR()
+pub type Ledger ← Ledger()
+pub type Open ← Open()
+pub type Committed ← Committed()
+
+pub opaque type Box[item] ← BoxValue(Option (Type item)) | EmptyBox()
+pub opaque type Money[currency] ← Cents(Int)
+pub opaque type Transaction[db,state] ← Ticket(Int)
+pub opaque type Port[transport] ← CheckedPort(Int[1..65535])
+
+pub box(x) : Type item → Box[Type item] ← BoxValue(Some(x))
+pub unbox(boxed) : Box[Type item] → Option (Type item) ← match boxed
+  BoxValue(value) → value
+  EmptyBox → None
+
+pub dollars(n) : Int → Money[USD] ← Cents(n)
+pub euros(n) : Int → Money[EUR] ← Cents(n)
+pub cents(money) : Money[Type currency] → Int ← match money
+  Cents(amount) → amount
+
+pub add(a, b) : Money[Type currency] × Money[Type currency] → Money[Type currency] ←
+  Cents(cents(a) + cents(b))
+
+pub begin(id) : Int → Transaction[Ledger,Open] ← Ticket(id)
+pub commit(tx) : Transaction[Type db,Open] → Transaction[Type db,Committed] ←
+  id ← match tx
+    Ticket(id) → id
+  Ticket(id)
+
+pub committedId(tx) : Transaction[Type db,Committed] → Int ← match tx
+  Ticket(id) → id
+
+pub port(n) : Int → Result (Port[Ledger]) String ←
+  if 1 ≤ n ≤ 65535 then Ok(CheckedPort(toInt[1..65535](n))) else Err("port out of range")
+
+pub portNumber(port) : Port[Ledger] → Int[1..65535] ← match port
+  CheckedPort(n) → n
+
+pub inferredBoxes() : () → (Option Int, Option String, Option Bool) ←
+  number ← BoxValue(Some(7))
+  text ← BoxValue(Some("seven"))
+  empty ← emptyBool()
+  (unbox(number), unbox(text), unbox(empty))
+
+emptyBool() : () → Box[Bool] ← EmptyBox()

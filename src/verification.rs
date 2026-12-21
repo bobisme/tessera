@@ -7,8 +7,11 @@ use std::fmt;
 use std::time::{Duration, Instant};
 mod certificate;
 mod composition;
+mod dependencies;
 pub mod search;
 pub use composition::Composition;
+pub use dependencies::Application;
+pub(crate) use dependencies::proof_digest;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Ranking {
@@ -252,9 +255,17 @@ impl Graph {
     }
 
     pub fn contract_sites(&self) -> Vec<ContractSite> {
+        self.entry_contract_sites()
+            .into_iter()
+            .map(|(site, _)| site)
+            .chain(self.helper_selections.iter().cloned())
+            .collect()
+    }
+
+    fn entry_contract_sites(&self) -> Vec<(ContractSite, Vec<usize>)> {
         let mut sites = vec![];
         if self.outputs.len() > 1 {
-            let mut tables = BTreeMap::<usize, Vec<&str>>::new();
+            let mut tables = BTreeMap::<usize, Vec<(&str, usize)>>::new();
             for (name, slot) in &self.outputs {
                 if let Some(site) = self.field_site(name, *slot) {
                     if matches!(
@@ -266,24 +277,27 @@ impl Graph {
                             rank = self.nodes[rank - 1].source;
                         }
                         let table = self.nodes[rank - 1].source;
-                        tables.entry(table).or_default().push(name);
+                        tables.entry(table).or_default().push((name, *slot));
                     }
-                    sites.push(site);
+                    sites.push((site, vec![*slot]));
                 }
             }
             for (id, fields) in tables {
                 if fields.len() > 1 {
-                    sites.push(ContractSite {
-                        name: format!("%{id} → {}", fields.join(", ")),
-                        quota: None,
-                        claim: Claim::SharedFrequency,
-                    });
+                    let (names, slots): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
+                    sites.push((
+                        ContractSite {
+                            name: format!("%{id} → {}", names.join(", ")),
+                            quota: None,
+                            claim: Claim::SharedFrequency,
+                        },
+                        slots,
+                    ));
                 }
             }
-        } else {
-            sites.extend(self.selection_site("entry"));
+        } else if let Some(site) = self.selection_site("entry") {
+            sites.push((site, vec![self.outputs[0].1]));
         }
-        sites.extend(self.helper_selections.iter().cloned());
         sites
     }
 }

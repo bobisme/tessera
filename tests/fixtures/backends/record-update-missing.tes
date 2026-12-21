@@ -1,0 +1,3 @@
+main(price) : Int → Int ←
+  row ← ⟨listed: price⟩
+  ⟨row ∥ price: price + 1⟩.listed

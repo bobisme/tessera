@@ -16,6 +16,7 @@ the [guide](../GUIDE.md).
 | [day1.tes](day1.tes) | Count frequencies, rank keys and take three, written as named pipelines. | `tessera run examples/day1.tes examples/day1.txt` |
 | [day1-glyph.tes](day1-glyph.tes) | The same program in compact glyph notation; `check --against` proves the two agree. See [Two ways to write Day 1](../GUIDE.md#two-ways-to-write-day-1). | `tessera check examples/day1-glyph.tes --against examples/day1.tes` |
 | [analyze.tes](analyze.tes) | Several outputs in one record sharing `positive`, `mean` and an indexed sum. | `tessera run examples/analyze.tes examples/stats.txt` |
+| [record-update.tes](record-update.tes) | Change a price while preserving the other fields in two different records. | `echo 10` piped to `tessera run examples/record-update.tes` |
 | [prefixes.tes](prefixes.tes) | Four selections from one input; what the compiler infers about each. See [What can the compiler infer?](../GUIDE.md#what-can-the-compiler-infer) | `tessera run examples/prefixes.tes examples/prefixes.txt` |
 
 ## Contracts, checking and synthesis
@@ -119,6 +120,7 @@ See [Run native tests](../GUIDE.md#run-native-tests).
 | Example | What it shows | Try |
 |---|---|---|
 | [order-machine.tes](order-machine.tes) | An order state machine with `std.machine`. See [Model state machines](../GUIDE.md#model-state-machines-with-stdmachine). | `tessera run examples/order-machine.tes` |
+| [parcel-history.tes](parcel-history.tes) | Reduce a duplicate dispatch to two events. | `tessera run examples/parcel-history.tes --only counterexample` |
 | [persistent-store.tes](persistent-store.tes) with [persistent_store.rs](persistent_store.rs) | A single-writer JSON store with crash-safe replacement, simulated and run against a real directory. See [Run the single-writer store](../GUIDE.md#run-the-single-writer-store). | `tessera sim examples/persistent-store.tes --json` |
 | [replicated-register.tes](replicated-register.tes) | A three-replica register whose merges must keep versions monotone; a Rust driver adds partitions, retries and faults. See [notes/language/programs.md](../notes/language/programs.md). | `cargo test --offline --test replicated_register` |
 | [trace-query.tes](trace-query.tes) | Query a recorded run's snapshot in Tessera. See [Record an integer run](../GUIDE.md#record-an-integer-run). | see the guide |

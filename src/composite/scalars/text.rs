@@ -1,3 +1,4 @@
+use super::bytes::ByteOp;
 use super::collections;
 use super::json::JsonOp;
 use super::random::RandomOp;
@@ -25,6 +26,7 @@ pub(crate) enum TextOp {
     Length,
     Index,
     Slice,
+    ConcatSeq,
     Stack,
     Filter,
     EqualEach,
@@ -35,6 +37,7 @@ pub(crate) enum TextOp {
     IoTextOk,
     GetOr,
     ErrorOffset,
+    ByteStorage(ByteOp),
     Table(TableOp),
     Json(JsonOp),
     Random(RandomOp),
@@ -55,6 +58,7 @@ impl TextOp {
             "unicodeWords" => Self::Words,
             "length" => Self::Length,
             "slice" => Self::Slice,
+            "concatSeq" => Self::ConcatSeq,
             "stack" => Self::Stack,
             "filter" => Self::Filter,
             "equalEach" => Self::EqualEach,
@@ -69,7 +73,10 @@ impl TextOp {
                 Some(op) => Self::Table(op),
                 None => match JsonOp::named(name) {
                     Some(op) => Self::Json(op),
-                    None => Self::Random(RandomOp::named(name)?),
+                    None => match ByteOp::named(name) {
+                        Some(op) => Self::ByteStorage(op),
+                        None => Self::Random(RandomOp::named(name)?),
+                    },
                 },
             },
         })
@@ -90,6 +97,7 @@ impl TextOp {
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
+            Self::ConcatSeq => "concatSeq",
             Self::Stack => "stack",
             Self::Filter => "filter",
             Self::EqualEach => "equalEach",
@@ -100,6 +108,7 @@ impl TextOp {
             Self::IoTextOk => "ioTextOk",
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
+            Self::ByteStorage(op) => op.name(),
             Self::Table(op) => op.name(),
             Self::Json(op) => op.name(),
             Self::Random(op) => op.name(),
@@ -109,6 +118,7 @@ impl TextOp {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Slice => 3,
+            Self::ByteStorage(op) => op.arity(),
             Self::Json(op) => op.arity(),
             Self::Table(op) => op.arity(),
             Self::Random(op) => op.arity(),
@@ -135,6 +145,7 @@ impl TextOp {
         use Kind::*;
         match self {
             Self::Table(op) => return op.kind(value, extras),
+            Self::ByteStorage(op) => return op.kind(value, extras),
             Self::Json(op) => return op.kind(value, extras),
             Self::Random(op) => return op.kind(value, extras),
             Self::EqualEach => {
@@ -197,6 +208,9 @@ impl TextOp {
             (Self::Index, Bytes) => Kind::BYTE,
             (Self::Index, Seq(_) | Dense(..)) => value.element().expect("collection element"),
             (Self::Slice, String | Bytes | Seq(_)) => value.clone(),
+            (Self::ConcatSeq, Seq(part)) if matches!(part.as_ref(), Seq(_)) => {
+                part.as_ref().clone()
+            }
             (Self::Stack, _) => return value.stack_kind(hint),
             (Self::Filter, Seq(_)) => value.clone(),
             (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
@@ -227,6 +241,7 @@ impl TextOp {
         };
         Ok(match (self, value) {
             (Self::Random(op), value) => return op.apply(value, extra),
+            (Self::ByteStorage(op), value) => op.apply(value, extra),
             (Self::Json(op), value) => op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
             (Self::Decode, Bytes(b)) => Result(
@@ -291,6 +306,15 @@ impl TextOp {
             (Self::Sort, _) => collections::sort(value, value)?,
             (Self::SortBy, _) => collections::sort(value, &extra.next().expect("checked keys"))?,
             (Self::Distinct, _) => collections::distinct(value)?,
+            (Self::ConcatSeq, Seq(parts)) => Seq(parts
+                .iter()
+                .flat_map(|part| {
+                    let Seq(items) = part else {
+                        unreachable!("checked nested sequence");
+                    };
+                    items.iter().cloned()
+                })
+                .collect()),
             (Self::Index, _) => {
                 let index = offset()?;
                 match value {
@@ -437,7 +461,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .ok()
             .map(Into::into)
             .map(Scalar::RandomKey),
-        Kind::Nominal(_) | Kind::SigningKey | Kind::Transition(_) => {
+        Kind::Nominal(_) | Kind::Applied(..) | Kind::SigningKey | Kind::Transition(_) => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));

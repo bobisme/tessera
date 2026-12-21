@@ -53,6 +53,11 @@ paths and outstanding obligations. Reuse dictionaries and send validated
 deltas. Never omit a warning silently or disclose a protected value to
 fill the budget.
 
+[`tessera semantic-diff OLD NEW`](../../GUIDE.md#compare-package-behavior)
+provides a read-only comparison of resolved package snapshots. It compares
+available static facts and flags evidence for rechecking. Suspension and
+full behavior equivalence remain unknown.
+
 `tessera review change.diff` should stage an ordinary patch in isolation.
 Show changed behavior, sharing, failure order, schemas, authority and
 proof dependencies. Run affected checks and authorized simulations;
@@ -85,11 +90,12 @@ filter(mask, rows) : Mask origin × Rows origin a → Seq a
 commit(tx) : Transaction db Open → Transaction db Committed
 ```
 
-Extend [opaque variants](../../TYPES.md#nominal-variants) with generic
-payloads and phantom parameters. Validated constructors establish reusable
-predicates such as `1 ≤ port ≤ 65535`; track whether a proof or a runtime
-check discharged each obligation. Erasure must preserve nominal separation.
-Consuming an open transaction prevents reusing the original handle.
+[Parameterized opaque variants](../../TYPES.md#parameterized-opaque-variants)
+now support generic payloads and phantom `Type` arguments on the CPU
+interpreter. The port fixture checks `1 ≤ port ≤ 65535` in the factory
+and keeps its constructor private across re-exports. Future work should
+track whether a proof or a runtime check discharged each obligation and
+prevent reuse of the original handle after consuming an open transaction.
 
 Loading two populations generates distinct scoped origins even at equal
 length. A customer mask cannot filter invoices. Preserve alignment through
@@ -100,7 +106,9 @@ validation and authorized rebinding on restore. A brand alone grants no
 access.
 
 Infer restricted record rows so updating `price` retains unknown fields
-and their types. Allow records containing `Vec Int n`, `Matrix F32 n d`,
+and their types. [Preserving updates](../../TYPES.md#records-and-tuples)
+now specialize against concrete inputs in scalar entries. Allow records
+containing `Vec Int n`, `Matrix F32 n d`,
 Boolean masks and text labels. Check alignment before effects and require
 explicit numerical conversion. Compose recoverable errors through `?`
 with exhaustive handling and preserved provenance. Keep checked arithmetic,
@@ -221,8 +229,11 @@ command order. Future work can map independent instances and reuse unchanged
 prefixes. Parallelize composition only when associative summaries preserve
 failures and observations.
 
-Expose transition coverage, overlaps, guard uncertainty, reachability,
-dead ends and stranded resources. A reachability query should return a
+[`tessera machine inspect`](../../GUIDE.md#inspect-transition-coverage)
+extracts a source-linked constructor graph from pure functions and
+reports coverage, overlaps, guard uncertainty and dead ends. Positive
+abstract reachability does not establish a feasible event history.
+Extend checking to stranded resources. A reachability query should return a
 short event witness with source locations. Generate and shrink histories
 in `std.test`. Check decreasing loop measures, productive waits and explicit
 fuel separately. Test cancellation against late payment, duplicate dispatch,

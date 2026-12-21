@@ -1,0 +1,23 @@
+use std.io (printOrFail)
+use std.task as task
+
+worker(unit) : Unit → Unit ← printOrFail("child")
+
+allowed(unit) : Unit → Option Unit ←
+  ticket ← task.spawn(worker, ["io.stdout"])
+  task.join(ticket)
+
+denied(unit) : Unit → Option Unit ←
+  _ ← printOrFail("before spawn")
+  ticket ← task.spawn(worker, [])
+  task.join(ticket)
+
+nested(unit) : Unit → Option Unit ← task.scope(allowed)
+
+deniedNested(unit) : Unit → Option (Option Unit) ←
+  ticket ← task.spawn(nested, [])
+  task.join(ticket)
+
+pub grant() : () → Option Unit ← task.scope(allowed)
+pub reject() : () → Option Unit ← task.scope(denied)
+pub rejectNested() : () → Option (Option Unit) ← task.scope(deniedNested)

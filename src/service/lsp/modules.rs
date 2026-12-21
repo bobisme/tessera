@@ -163,11 +163,17 @@ impl Server {
             let mut sites = vec![];
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
+                let selected = project.entry_definition(None);
                 for def in &project.files[&entry].module.definitions {
                     if def.is_hole() || def.is_type_declaration() {
                         continue;
                     }
                     if def.name.text != "main" && project.check_symbolic_helper(&entry, def)? {
+                        continue;
+                    }
+                    if !selected.is_some_and(|entry| entry.name == def.name)
+                        && project.is_row_template(&entry, def)
+                    {
                         continue;
                     }
                     let linked = project.link_definition(&entry, def)?;

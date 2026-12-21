@@ -10,6 +10,9 @@ use std::{
 };
 use tessera::{composite::NativePlan, modules::Project};
 
+#[path = "support/clean_cpu.rs"]
+mod clean_cpu;
+
 fn cli(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
     command.current_dir(root).args(args);
@@ -62,6 +65,16 @@ fn generated_rust(source: &Path) -> String {
 
 #[test]
 fn numerical_elf_uses_only_selected_components_and_runs_after_sources_are_removed() {
+    numerical_cases(false);
+}
+
+#[test]
+#[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
+fn clean_cpu_namespace() {
+    numerical_cases(true);
+}
+
+fn numerical_cases(isolated: bool) {
     let build = tempfile::tempdir().unwrap();
     let root = build.path();
     fs::write(
@@ -129,15 +142,30 @@ fn numerical_elf_uses_only_selected_components_and_runs_after_sources_are_remove
     assert!(!headers.contains("tessera::"));
     assert!(!headers.contains("(RUNPATH)") && !headers.contains("(RPATH)"));
 
-    for (input, reference, expected_failure) in cases {
-        let native = run(
-            Command::new(&deployed_binary)
-                .current_dir(deploy.path())
-                .env_clear()
-                .env("PATH", "")
-                .arg("--json"),
-            input,
+    if isolated {
+        let mut incomplete = report.clone();
+        incomplete["system_libraries"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|lib| lib != "libc.so.6");
+        let denied = clean_cpu::command(&deployed_binary, &incomplete)
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("libc.so.6"),
+            "{denied:?}"
         );
+    }
+    for (input, reference, expected_failure) in cases {
+        let mut command = if isolated {
+            clean_cpu::command(&deployed_binary, &report)
+        } else {
+            let mut cmd = Command::new(&deployed_binary);
+            cmd.current_dir(deploy.path()).env_clear().env("PATH", "");
+            cmd
+        };
+        let native = run(command.arg("--json"), input);
         assert_eq!(native.status.code(), reference.status.code(), "{native:?}");
         assert_eq!(native.stdout, reference.stdout, "{input}");
         if let Some(class) = expected_failure {

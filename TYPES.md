@@ -278,7 +278,9 @@ operations in this interpreter.
 The collection and product operations here use the CPU interpreter
 with JSON arguments; write tuples as JSON arrays and records as JSON
 objects with exactly the declared fields. Record order comes from the
-type. Use literal dense extents or independent `_` extents. Generated
+type. Dense extents may be literals or independent `_` extents; an
+[interpreter product entry](GUIDE.md#carry-aligned-columns-in-products)
+can also share named extents. Generated
 native kernels and nominal variant comparisons are outside these operations.
 
 ### Secret types
@@ -301,8 +303,9 @@ arguments cannot supply one. The CLI reports those failures before opening
 the input. `inspect` and scalar coverage refuse plans with classified inputs
 or intermediate slots, even if the result is public.
 `type` and `plan` can still show the types. The CPU scalar interpreter
-enforces these rules; provider-backed secret creation and consumption are
-planned separately.
+enforces these rules. An embedded host can also
+[restrict information flow](GUIDE.md#restrict-information-flow-in-an-embedded-application)
+for ordinary provider reads without changing their Tessera signatures.
 
 ### Maps, sets and text frequencies
 
@@ -485,8 +488,8 @@ guards and call-local reshape extents require the CPU backend.
 
 ### Records and tuples
 
-Records are closed and ordered: two record types match when their labels,
-order and member types all match. Use `r.total` to project a field. Tuples
+Concrete records are closed and ordered: two record types match when their
+labels, order and member types all match. Use `r.total` to project a field. Tuples
 use `(a, b)`, `(a,)` for one member, and `()` for `Unit`. Positions are
 zero-based: `t.0` selects the first member. `pair(a, b)` still constructs
 the record `⟨first: a ∥ second: b⟩`.
@@ -507,15 +510,37 @@ from helpers. `pub type` exports a transparent alias; import or re-export it
 with `use` and inspect its expansion with `tessera exports PATH --expanded`.
 Aliases currently take no type or dimension arguments.
 
+With a typed scalar entry, an unannotated helper can impose a field
+requirement on its input without naming its other fields. For example,
+`bump(row) ← ⟨row ∥ price: row.price + 1⟩` is checked separately for each
+concrete argument. The update has the base record's type, including its
+field order. Each selected field must already exist, appear at most once in
+the update, and accept its replacement without implicit conversion. The
+base and replacements are evaluated once, in that order; replacement
+expressions do not see changes made by other replacements.
+
+This is call-site row inference: there are no open-row annotations, row
+joins, or dynamic labels. Read an updated record with projection or `match`.
+Updates apply to structural records. An opaque value can travel unchanged in
+a field, but cannot be opened by an update.
+
 The compiler limits expanded result and helper-call layouts to 65,536
 nodes in total and rejects nesting at depth 96. A repeated binding can
 describe many output paths even when the arithmetic is shared. Pairwise
 verification checks the record and tuple structure before comparing leaves.
 
-The CLI reads scalar, vector or array inputs. A product parameter is
-checked at a call within an integer-vector entry. `run`, `inspect` and CPU
-Rust export handle nested results; the GPU and numeric field adapters
-require flat results.
+Interpreter entries can take product parameters as JSON tuples and records,
+including dense leaves. Extent names in those signatures are local to the
+entry and checked across all arguments before execution. A result extent
+name must occur in an argument; its runtime check takes place after the body.
+Use projections on a product supplied as JSON. `Vec String n` supports
+axis-aligned labels on this interpreter path. Named scalar helper extents
+still require statically known arguments.
+
+Integer-vector entries can pass products to checked helpers. `run`,
+`inspect` and CPU Rust export support nested results on their existing
+numerical paths. Native CPU and GPU lowering of heterogeneous JSON
+entry products are unsupported.
 
 ### Option and Result
 
@@ -642,10 +667,55 @@ or the [provider grants](GUIDE.md#inspect-possible-effects) required to run it.
 Constructor payload extents can use `extent(...)`, resolved in the module that
 declares the variant.
 
-This subset runs on the scalar CPU interpreter. Variant declarations are
-monomorphic. Nominal command-line inputs, serialization of
-variant values, native code generation, native `.tes` tests, and proofs for
-variant programs are not supported yet.
+### Parameterized opaque variants
+
+Declare type parameters in brackets and refer to them as `Type name` in
+constructor payloads. An unused parameter is *phantom*: it distinguishes
+types without storing another field.
+
+```tessera
+pub opaque type Box[item] ← BoxValue(Type item)
+pub opaque type Money[currency] ← Cents(Int)
+pub type USD ← USD()
+pub type EUR ← EUR()
+
+pub box(value) : Type item → Box[Type item] ← BoxValue(value)
+pub dollars(n) : Int → Money[USD] ← Cents(n)
+pub euros(n) : Int → Money[EUR] ← Cents(n)
+```
+
+Applications supply every argument. Arguments are invariant: `Money[USD]`
+and `Money[EUR]` are distinct, and even a refinement of a payload type
+does not make one application a subtype of another. A helper can bind a
+shared currency with `Money[Type currency]` and specialize independently at
+each call. The type's declaring module and revision still identify it
+through imports, aliases and re-exports. An application can contain other
+applications and ordinary types.
+
+A constructor infers parameters from its payloads or uses a concrete
+expected application, for example its enclosing function's declared
+result. A constructor returned directly from a symbolic helper can also use
+`Type` arguments bound by that call. Give a concrete signature to a
+constructor whose phantom arguments cannot otherwise be determined.
+Constructors and patterns remain private to the defining module.
+
+Use a checked factory to establish an invariant before returning the opaque
+value. For example, a `Port` factory can return `Err` for an out-of-range
+integer and construct its `Int[1..65535]` payload on the successful path.
+Consumers can refer to the opaque type and call its accessors without
+repeating the range check. This is runtime validation by the factory; the
+checker enforces the typed boundary and constructor visibility.
+
+`Transaction[Ledger, Open]` and `Transaction[Ledger, Committed]` can model
+protocol states the same way. This rejects passing a committed value where
+an open value is required. The type parameter does not consume the original
+open value, grant authority or carry a runtime type tag.
+
+Parameterized variants are supported by the scalar CPU interpreter. Only
+`Type` parameters on opaque variants are supported; a parameterized payload
+cannot require an unconstrained type parameter to be a dense element or
+hashable key. Nominal command-line inputs, serialization, native `.tes`
+tests and proofs for these types are unsupported.
 
 ### Match patterns
 

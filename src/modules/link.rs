@@ -1,6 +1,6 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
-use super::variants::{Constructor, LinkedTypes};
+use super::variants::LinkedTypes;
 use super::{
     Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
 };
@@ -20,6 +20,11 @@ struct LinkedOrigin {
 struct RewrittenBody {
     indent: usize,
     references: Vec<(Range<usize>, Range<usize>)>,
+}
+
+struct LinkedDefinition {
+    label: String,
+    target: Target,
 }
 
 pub(super) fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
@@ -57,7 +62,7 @@ impl LinkedOrigin {
 
 #[derive(Default)]
 pub struct Linked {
-    helpers: BTreeMap<String, String>,
+    helpers: BTreeMap<String, LinkedDefinition>,
     pub source: String,
     origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
@@ -119,7 +124,7 @@ impl OrderedPlan<'_> {
     /// Check all possible operations before reading launcher input or dispatching.
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
-            .preflight(bindings)
+            .preflight(bindings, &self.linked.package_grants)
             .map_err(|failure| self.linked.execution_failure(failure))
     }
 
@@ -402,14 +407,20 @@ impl Linked {
     }
 
     pub(crate) fn definition_label(&self, name: &str) -> Option<&str> {
-        self.helpers.get(name).map(String::as_str)
+        self.helpers
+            .get(name)
+            .map(|definition| definition.label.as_str())
+    }
+
+    pub(super) fn definition_target(&self, name: &str) -> Option<&Target> {
+        self.helpers.get(name).map(|definition| &definition.target)
     }
 
     pub fn diagnostic(&self, message: String) -> String {
         if let Some((name, why)) = message
             .strip_prefix("helper ")
             .and_then(|s| s.split_once(':'))
-            && let Some(origin) = self.helpers.get(name)
+            && let Some(origin) = self.definition_label(name)
         {
             return format!("{origin}: helper contracts:{why}");
         }
@@ -683,6 +694,15 @@ impl Project {
         Ok(true)
     }
 
+    /// Untyped row helpers need concrete argument layouts from their callers.
+    pub fn is_row_template(&self, file: &Path, def: &Definition) -> bool {
+        def.signature.is_empty()
+            && self.reaches_record_update(&self.reachable(&Target {
+                module: file.to_owned(),
+                definition: Some(def.name.text.clone()),
+            }))
+    }
+
     pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
         self.link_entry_with_failure(only, package_path)
             .map_err(|e| e.to_string())
@@ -756,8 +776,10 @@ impl Project {
         let reachable = self.reachable(&start);
         let repetition = self.reaches_repetition(&reachable);
         let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
-            && (has_scalar_signature(&self.with_expanded_signature(entry, main)?, repetition)
-                || self.uses_nominal_types(&reachable, &self.nominal_names())?
+            && (has_scalar_signature(
+                &self.with_expanded_signature(entry, main)?,
+                repetition || self.reaches_record_update(&reachable),
+            ) || self.uses_nominal_types(&reachable, &self.nominal_names())?
                 || self.uses_secret_types(&reachable)?);
         for target in &reachable {
             let def = self
@@ -814,6 +836,20 @@ impl Project {
         })
     }
 
+    fn reaches_record_update(&self, reachable: &BTreeSet<Target>) -> bool {
+        reachable.iter().any(|target| {
+            self.definition(target).is_some_and(|def| {
+                let body = def
+                    .body
+                    .iter()
+                    .map(|part| part.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                crate::source::has_record_update(&body)
+            })
+        })
+    }
+
     pub(crate) fn lower(
         &self,
         start: Target,
@@ -836,6 +872,7 @@ impl Project {
         let names = self.nominal_names();
         let nominal = self.uses_nominal_types(&reachable, &names)?;
         let repetition = self.reaches_repetition(&reachable);
+        let record_update = self.reaches_record_update(&reachable);
         let signatures = reachable
             .iter()
             .map(|target| {
@@ -857,9 +894,10 @@ impl Project {
             ));
         }
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
-        let scalar_signature =
-            !ranked_entry && (classified || has_scalar_signature(main, repetition));
+        let scalar_signature = !ranked_entry
+            && (classified || has_scalar_signature(main, repetition || record_update));
         let linked_scalar = classified || scalar_signature && repetition;
+        let scalar_record_update = scalar_signature && record_update;
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = ranked_entry
             || !scalar_signature
@@ -887,7 +925,8 @@ impl Project {
                     }
                     crate::composite::arrays::recognized(&source)
                 });
-        let vector = !linked_scalar && !array_entry && main.vector_signature()?.is_some();
+        let vector = !(linked_scalar || array_entry || scalar_record_update)
+            && main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
         let array_helper = |def: &Definition| {
             array_entry
@@ -1019,10 +1058,12 @@ impl Project {
                 },
                 ..Default::default()
             };
-            for target in names.keys() {
-                types
-                    .cases
-                    .insert(self.nominal(target), self.variant_cases(target, &names)?);
+            for (target, name) in &names {
+                if let Some(id) = types.names.get(name) {
+                    types
+                        .cases
+                        .insert(id.clone(), self.variant_cases(target, id, &names)?);
+                }
             }
             types.owners = ids
                 .iter()
@@ -1042,19 +1083,14 @@ impl Project {
                         module: target.module.clone(),
                         definition: Some(owner.name.text.clone()),
                     };
-                    let payload = case
-                        .payload
+                    let id = &types.names[&names[&ty]];
+                    let constructor = types.cases[id]
                         .iter()
-                        .map(|part| self.expand_part(&target.module, part, 0, &names))
-                        .collect::<Result<_, _>>()?;
-                    types.constructors.insert(
-                        ids[target].clone(),
-                        Constructor {
-                            nominal: types.names[&names[&ty]].clone(),
-                            case: case.name.text.clone(),
-                            payload,
-                        },
-                    );
+                        .find(|ctor| ctor.case == case.name.text)
+                        .ok_or("missing linked constructor")?;
+                    types
+                        .constructors
+                        .insert(ids[target].clone(), constructor.clone());
                 } else if let Some((input, result)) = signatures[target].signature_parts() {
                     if !scalars::symbolic::explicit(&input)
                         && !scalars::symbolic::explicit(&result)
@@ -1118,16 +1154,19 @@ impl Project {
         let mut out = Linked {
             helpers: ids
                 .iter()
-                .map(|(t, id)| {
+                .map(|(&t, id)| {
                     let def = &signatures[t];
                     (
                         id.clone(),
-                        format!(
-                            "{}:{}: {}",
-                            t.module.display(),
-                            def.name.line + 1,
-                            def.name.text
-                        ),
+                        LinkedDefinition {
+                            label: format!(
+                                "{}:{}: {}",
+                                t.module.display(),
+                                def.name.line + 1,
+                                def.name.text
+                            ),
+                            target: t.clone(),
+                        },
                     )
                 })
                 .collect(),
@@ -1144,7 +1183,7 @@ impl Project {
             package_grants: self.provider_restrictions(order.iter()),
         };
         if array_signature {
-            let signature = if !linked_scalar
+            let signature = if !(linked_scalar || scalar_record_update)
                 && !array_entry
                 && let Some(sig) = main.integer_vector()?
             {
@@ -1391,7 +1430,7 @@ fn scalar_helper(
     scalars::symbolic::Helper::parse(args, result, origin, names)
 }
 
-fn has_scalar_signature(def: &Definition, repetition: bool) -> bool {
+fn has_scalar_signature(def: &Definition, requires_scalar: bool) -> bool {
     let signature = def
         .signature
         .iter()
@@ -1399,7 +1438,7 @@ fn has_scalar_signature(def: &Definition, repetition: bool) -> bool {
         .collect::<Vec<_>>()
         .join(" ");
     let signature = signature.trim_start_matches(':');
-    scalars::signature(signature) || repetition && scalars::interpreter_signature(signature)
+    scalars::signature(signature) || requires_scalar && scalars::interpreter_signature(signature)
 }
 
 fn forwards_input(main: &Definition, body: &str, callee: &str) -> bool {

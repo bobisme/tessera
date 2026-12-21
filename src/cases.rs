@@ -16,6 +16,7 @@ pub const MAX_CASE_BYTES: usize = 16 * 1024;
 
 mod property;
 pub use property::{PropertyCase, PublicPropertySource};
+pub mod repair;
 
 /// Read only the case kind. The matching decoder validates the whole case.
 pub fn is_property_case(bytes: &[u8]) -> Result<bool, String> {

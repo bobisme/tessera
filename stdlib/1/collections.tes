@@ -1,3 +1,32 @@
 pub use super.valueOps (countKeys as frequencies, uniqueKeys as distinct, sortedTable as serializeSorted)
 pub use super.valueOps (buildMap as mapFromEntries, entriesOf as mapEntries, putEntry as mapInsert, removeEntry as mapRemove, lookupEntry as mapGet)
 pub use super.valueOps (buildSet as setFromItems, itemsOf as setItems, putItem as setInsert, removeItem as setRemove, hasKey as containsKey)
+
+use super.seq (append)
+
+## Return Some(value) for a present key and None otherwise.
+pub mapLookup(key, table) ←
+  if containsKey(key, table) then Some(mapGet(key, table)) else None()
+
+## Call update once with the current optional value. Store Some(value) or remove on None.
+pub mapUpdate(key, update, table) ←
+  storeOptionalEntry(key, update(mapLookup(key, table)), table)
+
+## Keep left keys in their original order; append new right keys in right order.
+## For keys in both maps, take the value from the right.
+pub mapMerge(left, right) ← mapFromEntries(append(mapEntries(left), mapEntries(right)))
+
+## Collect all values for each key, including duplicates, in their input order.
+pub multimapFromEntries(entries) ← groupEntries(entries)
+
+## Call keyOf once per item in source order, then group by first key appearance.
+pub groupBy(keyOf, items) ← multimapFromEntries(map(item ↦ (keyOf(item), item), items))
+
+## Group first, then fold each group from seed in first-key-appearance order.
+pub aggregateBy(keyOf, step, seed, items) ←
+  grouped ← groupBy(keyOf, items)
+  mapFromEntries(map(entry ↦ aggregateGroup(step, seed, entry), mapEntries(grouped)))
+
+aggregateGroup(step, seed, entry) ←
+  match entry
+    (key, items) → (key, fold(step, seed, items))

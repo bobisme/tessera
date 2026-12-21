@@ -1,0 +1,130 @@
+use std.random (Key, key, split, uniformInt)
+use std.test (generateHistory, replayHistory, shrinkHistory)
+
+type State ← Waiting() | Sending() | Delivered() | Cancelled()
+type Event ← Start() | Timeout() | Ack() | Cancel() | Noise()
+type Command ← Send() | Watch() | Retry() | StopWatching()
+type Rejection ← OutOfOrder() | Closed()
+type Change ← ⟨state: State ∥ commands: Seq Command⟩
+type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
+type Invariant ← ⟨kind: String ∥ event: Event⟩
+type Mismatch ← ⟨invariant: Invariant ∥ index: Int ∥ expected: Snapshot ∥ actual: Snapshot⟩
+type Reduction ← ⟨events: Seq Event ∥ mismatch: Option Mismatch⟩
+
+accept(state, commands) : State × Seq Command → Result (Option Change) Rejection ←
+  Ok(Some(⟨state: state ∥ commands: commands⟩))
+
+implementation(state, event) : State × Event → Result (Option Change) Rejection
+  effects
+  ←
+    match (state, event)
+      (_, Noise) → Ok(None())
+      (Waiting, Start) → accept(Sending(), [Send(),Watch()])
+      (Waiting, Cancel) → accept(Cancelled(), [])
+      (Sending, Timeout) → accept(Sending(), [Retry()])
+      (Sending, Ack) → accept(Delivered(), [StopWatching()])
+      (Sending, Cancel) → accept(Cancelled(), [StopWatching()])
+      (Sending, Start) → Ok(None())
+      (Delivered, Ack) → Ok(None())
+      (Cancelled, Cancel) → Ok(None())
+      (Delivered, _) → Err(Closed())
+      (Cancelled, _) → Err(Closed())
+      _ → Err(OutOfOrder())
+
+# Independent reference expressed as per-event rules.
+reference(state, event) : State × Event → Result (Option Change) Rejection
+  effects
+  ←
+    match event
+      Noise → Ok(None())
+      Start → if state = Waiting() then accept(Sending(), [Send(),Watch()]) else if state = Sending() then Ok(None()) else Err(Closed())
+      Timeout → if state = Sending() then accept(Sending(), [Retry()]) else reject(state)
+      Ack → if state = Sending() then accept(Delivered(), [StopWatching()]) else if state = Delivered() then Ok(None()) else reject(state)
+      Cancel →
+        match state
+          Waiting → accept(Cancelled(), [])
+          Sending → accept(Cancelled(), [StopWatching()])
+          Cancelled → Ok(None())
+          Delivered → Err(Closed())
+
+reject(state) : State → Result (Option Change) Rejection ←
+  if state = Waiting() then Err(OutOfOrder()) else Err(Closed())
+
+draw(root) : Key → Event ←
+  match uniformInt(root, 0, 5)
+    0 → Start()
+    1 → Timeout()
+    2 → Ack()
+    3 → Cancel()
+    _ → Noise()
+
+check(events) : Seq Event → Option Mismatch ← replayHistory(reference, implementation, Waiting(), events)
+
+pub main() : () → Bool
+  effects
+  ←
+    campaign ← split(key(42), 16)
+    sampled ← fold((passed, root) ↦ passed ∧ check(generateHistory(draw, root, 12)) = None(), true, campaign)
+    retryAndDuplicate ← [Start(),Timeout(),Timeout(),Start(),Ack(),Ack()]
+    cancellation ← [Ack(),Start(),Cancel(),Ack(),Timeout(),Cancel()]
+    sampled ∧ check(retryAndDuplicate) = None() ∧ check(cancellation) = None() ∧ check(emptyHistory()) = None()
+
+defective(state, event) : State × Event → Result (Option Change) Rejection
+  effects
+  ←
+    match (state, event)
+      (Sending, Start) → accept(Sending(), [Send(),Watch()])
+      (Cancelled, Ack) → accept(Cancelled(), [])
+      _ → implementation(state, event)
+
+checkDefect(events) : Seq Event → Option Mismatch ← replayHistory(reference, defective, Waiting(), events)
+
+counterexample() : () → Reduction ← shrinkHistory(checkDefect, generated())
+
+replayCounterexample() : () → Option Mismatch ← checkDefect([Start(),Start()])
+
+reductionCheck() : () → Bool
+  effects
+  ←
+    withCompetingDefect ← [Noise(),Start(),Start(),Cancel(),Ack(),Noise()]
+    original ← checkDefect(withCompetingDefect)
+    competing ← checkDefect([Noise(),Start(),Cancel(),Ack(),Noise()])
+    reduced ← shrinkHistory(checkDefect, withCompetingDefect)
+    unchanged ← shrinkHistory(check, [Start(),Timeout()])
+    match (original, competing, reduced.mismatch)
+      (Some(first), Some(other), Some(last)) →
+        indices ← first.index = 2 ∧ other.index = 3 ∧ last.index = 1
+        sameFailure ← first.invariant = last.invariant ∧ other.invariant ≠ last.invariant
+        dispositions ← other.invariant.kind = "disposition" ∧ last.invariant.kind = "disposition"
+        replayed ← reduced.events = [Start(),Start()] ∧ replayCounterexample() = reduced.mismatch ∧ counterexample() = reduced
+        minimal ← checkDefect([Start()]) = None()
+        passing ← unchanged.events = [Start(),Timeout()] ∧ unchanged.mismatch = None()
+        indices ∧ sameFailure ∧ dispositions ∧ replayed ∧ minimal ∧ passing
+      _ → false
+
+otherDefects(state, event) : State × Event → Result (Option Change) Rejection
+  effects
+  ←
+    match (state, event)
+      (Waiting, Start) → accept(Sending(), [Watch(),Send()])
+      (Waiting, Ack) → Err(Closed())
+      (Waiting, Cancel) → accept(Delivered(), [])
+      _ → implementation(state, event)
+
+differenceCheck() : () → Bool
+  effects
+  ←
+    commands ← replayHistory(reference, otherDefects, Waiting(), [Noise(),Start(),Cancel()])
+    rejection ← replayHistory(reference, otherDefects, Waiting(), [Ack()])
+    state ← replayHistory(reference, otherDefects, Waiting(), [Cancel()])
+    match (commands, rejection, state)
+      (Some(order), Some(reason), Some(final)) →
+        ordered ← order.index = 1 ∧ order.invariant.kind = "commands"
+        commandsDiffer ← order.expected.outcome = Ok(Some([Send(),Watch()])) ∧ order.actual.outcome = Ok(Some([Watch(),Send()]))
+        reasonsDiffer ← reason.invariant.kind = "rejection" ∧ reason.expected.outcome = Err(OutOfOrder()) ∧ reason.actual.outcome = Err(Closed())
+        statesDiffer ← final.invariant.kind = "state" ∧ final.expected.state = Cancelled() ∧ final.actual.state = Delivered()
+        ordered ∧ commandsDiffer ∧ reasonsDiffer ∧ statesDiffer
+      _ → false
+
+generated() : () → Seq Event ← generateHistory(draw, key(42), 12)
+emptyHistory() : () → Seq Event ← generateHistory(draw, key(42), 0)

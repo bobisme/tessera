@@ -206,6 +206,8 @@ pub(crate) struct ModuleCall {
     pub input: Layout<usize>,
     pub output: Layout<usize>,
     pub line: usize,
+    pub start: usize,
+    pub end: usize,
 }
 
 pub(crate) struct ScalarBinding {
@@ -335,6 +337,8 @@ fn lower_with_calls<'a>(
             input: site.input.clone(),
             output: site.output.clone(),
             line: site.line,
+            start: site.start,
+            end: site.end,
         }));
     }
     let mut scoped = std::collections::BTreeMap::new();
@@ -1155,7 +1159,13 @@ impl<'a> Parser<'a> {
         args: Vec<Operand>,
         span: SourceSpan,
     ) -> Result<Operand, String> {
-        let args = self.ascribe_arguments(args, &ctor.payload, &span)?;
+        let args = if ctor.parameters.is_empty() {
+            self.ascribe_arguments(args, &ctor.payload, &span)?
+        } else {
+            args.into_iter()
+                .map(|arg| self.scalar_value(arg, &span))
+                .collect::<Result<_, _>>()?
+        };
         let slots = args
             .into_iter()
             .map(|arg| arg.slot(span.line))
@@ -1825,10 +1835,10 @@ impl<'a> Parser<'a> {
         self.scalar(Operand::Slot(0), ScalarOp::Interpolate(lowered), span)
     }
 
-    fn record<T>(
+    fn record_fields<T>(
         &mut self,
         mut field: impl FnMut(&mut Self) -> Result<T, String>,
-    ) -> Result<Product<'a, T>, String> {
+    ) -> Result<Vec<(&'a str, T)>, String> {
         let mut fields = Vec::new();
         while !self.eat("⟩") {
             let line = self.current().1;
@@ -1845,7 +1855,39 @@ impl<'a> Parser<'a> {
                 self.expect("∥")?;
             }
         }
-        Ok(Product::Record(fields))
+        Ok(fields)
+    }
+
+    fn record_update(&mut self, start: usize) -> Result<Operand, String> {
+        let span = self.token_span(start);
+        let line = span.line;
+        if self.scalars.is_none() {
+            return Err(format!(
+                "line {line}: record update requires a scalar entry signature"
+            ));
+        }
+        let base = self.pipeline()?;
+        self.expect("∥")?;
+        if self.current().0 == "⟩" {
+            return Err(format!(
+                "line {line}: record update needs at least one field"
+            ));
+        }
+        let base = self.scalar_value(base, &span)?;
+        let fields = self.record_fields(|p| {
+            let site = p.token_span(p.pos);
+            let value = p.pipeline()?;
+            p.scalar_value(value, &site)?.slot(site.line)
+        })?;
+        let fields = fields
+            .into_iter()
+            .map(|(label, id)| (label.into(), id))
+            .collect();
+        self.scalar(
+            base,
+            ScalarOp::RecordUpdate(fields),
+            self.expression_span(start),
+        )
     }
 
     fn atom(&mut self) -> Result<Operand, String> {
@@ -1979,8 +2021,15 @@ impl<'a> Parser<'a> {
                 self.observed_span(start, self.token_span(start)),
             )?
         } else if self.eat("⟨") {
-            let fields = self.record(Self::pipeline)?;
-            self.resource_safe_product(fields, line)?
+            if source::record_update_starts(
+                self.current().0,
+                self.tokens.get(self.pos + 1).map_or("", |token| token.0),
+            ) {
+                self.record_update(start)?
+            } else {
+                let fields = self.record_fields(Self::pipeline)?;
+                self.resource_safe_product(Product::Record(fields), line)?
+            }
         } else if self.eat("(") {
             if self.eat(")") {
                 if self.scalars.is_some() {
@@ -3152,7 +3201,7 @@ impl<'a> Parser<'a> {
 
     fn pattern(&mut self) -> Result<Pattern<'a>, String> {
         Ok(if self.eat("⟨") {
-            Pattern::Product(self.record(Self::pattern)?)
+            Pattern::Product(Product::Record(self.record_fields(Self::pattern)?))
         } else if self.eat("(") {
             if self.eat(")") {
                 return Ok(Pattern::Product(Product::Tuple(vec![])));

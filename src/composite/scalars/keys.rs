@@ -34,6 +34,18 @@ impl Kind {
                 err.check_table_keys()
             }
             Self::Tuple(items) => items.iter().try_for_each(Self::check_table_keys),
+            Self::Applied(_, args) => {
+                for arg in args.iter() {
+                    if arg.has_stream() || arg.contains_task() {
+                        return Err(
+                            "a variant type argument cannot contain a Stream or task resource"
+                                .into(),
+                        );
+                    }
+                    arg.check_table_keys()?;
+                }
+                Ok(())
+            }
             Self::Record(fields) => fields
                 .iter()
                 .try_for_each(|(_, kind)| kind.check_table_keys()),

@@ -1,0 +1,2 @@
+main(batch, offset) : (Vec Int n, Matrix F32 n 2) × Real → F32 ←
+  batch.1[0][0] + offset

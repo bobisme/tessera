@@ -544,6 +544,29 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
         }
         if type_declaration {
             let name = head.name()?;
+            let mut parameters = Vec::new();
+            if head.token("[").is_some() {
+                if !opaque {
+                    return Err(head.error("type parameters require a public opaque variant"));
+                }
+                loop {
+                    let parameter = head.name()?;
+                    if parameter.text == "_"
+                        || parameters
+                            .iter()
+                            .any(|name: &String| name == &parameter.text)
+                    {
+                        return Err(head.error("invalid or duplicate type parameter"));
+                    }
+                    parameters.push(parameter.text);
+                    if head.token("]").is_some() {
+                        break;
+                    }
+                    if head.token(",").is_none() {
+                        return Err(head.error("expected ',' or ']' after the type parameter"));
+                    }
+                }
+            }
             let arrow = head
                 .token("←")
                 .ok_or_else(|| head.error("expected '←' after the structural alias name"))?;
@@ -569,7 +592,8 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 }
                 _ => return Err(head.error("expected at most one 'codec VERSION' line")),
             };
-            let variant = super::variants::parse(&alias, opaque).map_err(|e| head.error(&e))?;
+            let variant =
+                super::variants::parse(&alias, opaque, parameters).map_err(|e| head.error(&e))?;
             if variant.is_none() {
                 crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
             }

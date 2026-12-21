@@ -36,6 +36,21 @@ measures lowering through `build --target cuda-tree --json`, including the
 host compiler on successful lowering. It does not require a GPU;
 device execution is `unrun` in this report, whether or not a GPU is installed.
 
+## CI proof evidence
+
+| CI policy | Supported target and tools | Imported evidence |
+|---|---|---|
+| `--ci` | Checked CPU native test graph; no Lean or CUDA required | None |
+| `--ci --prove` | CPU tests and eligible local integer-vector/list claims; Lean 4.36.0 | Fresh evidence for all eligible claims |
+| `--ci --require-proof REPORT` | Same CPU and proof boundary; identifies the local Lean installation without elaborating proofs | Every current application requires a matching receipt |
+| `--ci --reuse-proof REPORT` | Same CPU and proof boundary; Lean checks uncovered applications | Matching applications survive unrelated edits |
+
+These modes do not certify the executable, scalar/composite programs or GPU
+execution. Run the positive and negative import fixtures with
+`mise x lean@4.36.0 -- cargo test --locked --test ci_evidence -- --include-ignored`.
+See [CI evidence and proof gates](../../GUIDE.md#ci-evidence-and-proof-gates)
+for the report, dependency keys and trust boundary.
+
 ## Native dependency inventory
 
 | Build path | Tessera components | Deployment inventory |
@@ -91,6 +106,49 @@ evidence from the original epoch (`1a6b8a0`) and the paired signature
 controls. An unsupported `check` fragment
 does not report a failed runtime test or disprove a contract.
 
+## Sequence and collection transforms
+
+These fixtures use [`std.seq` and `std.collections`](../../GUIDE.md#transform-sequences-and-ordered-collections).
+Rerun with:
+
+```sh
+python3 tests/capability_matrix.py --fixture seq_transforms \
+  --fixture ordered_collections --fixture nonhashable_group_key
+```
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `seq_transforms` | A | A | A | A | U | U | A |
+| `ordered_collections` | A | A | A | A | U | U | A |
+| `nonhashable_group_key` | R | R | R | R | R | R | R |
+
+The positive fixtures require the CPU interpreter for ordered repetition.
+`cuda-tree` rejects sequence scans and map operations before device
+execution. The negative fixture rejects `Real` keys during static checking
+even when given an empty sequence. The CLI attributes the error to the
+stdlib primitive call; the editor attaches it to the entry module's first
+line. `cargo test --test data_libraries` checks exact outputs, including
+zip mismatches, invalid indexes and widths, empty inputs, repeated map
+keys and the first scan overflow.
+
+## Restricted record rows
+
+These probes use typed scalar entries and check each helper call against its
+concrete record. The [positive example](../../examples/record-update.tes)
+preserves field order and types across two shapes.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `record_update` | A | A | A | A | A | U | A |
+| `record_update_missing` | R | R | R | R | R | R | R |
+| `record_update_duplicate` | R | R | R | R | R | R | R |
+
+The GPU target cannot lower scalar record updates. The interpreted path can
+preserve dense fields and opaque values; CPU builds apply the existing scalar
+native input and value restrictions. `check` checks the specialized bodies
+without generating a proof. `cargo test --test record_rows` compares the CPU
+binary with the interpreter and exercises dense fields and module boundaries.
+
 ## State-machine probes
 
 These fixtures exercise the interpreter prototype for
@@ -101,12 +159,70 @@ These fixtures exercise the interpreter prototype for
 | `order_machine` | A | A | A | A | U | U | A |
 | `http_queue_machine` | A | A | A | A | U | U | A |
 | `machine_effect_bound` | R | R | R | R | R | R | R |
+| `parcel_history` | A | A | A | A | U | U | A |
 
 The positive rows use ordered repetition, which requires the CPU
 interpreter. The negative row reports an `io.stdout` capability outside
 the concrete caller's empty `effects` bound before execution or lowering.
 `check` acceptance does not establish transition coverage or other
 machine properties.
+
+`parcel_history` exercises seeded generation, explicit replay, and
+invariant-preserving reduction in `std.test`. `cargo test --locked --test
+machine_history` runs the positive reference comparison and the defective
+implementations, including the explicit replay of the reduced event list.
+CUDA lowering also rejects the numerical key operation used by this fixture.
+
+## Bounded byte data probes
+
+These fixtures exercise [`std.bytes`](../../GUIDE.md#read-bounded-binary-data-with-stdbytes)
+on the CPU interpreter. The private view constructor is rejected at its
+import before execution or lowering.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `byte_cursor` | A | A | A | A | U | U | A |
+| `byte_builder` | A | A | A | A | U | U | A |
+| `byte_utf8` | A | A | A | A | U | U | A |
+| `byte_private_view` | R | R | R | R | R | R | R |
+
+The cursor fixture reads a bounded payload after a big-endian length, and
+the builder fixture branches from a shared byte prefix.
+The UTF-8 fixture decodes a scalar split across chunks. The tests in
+[`std_bytes.rs`](../../tests/std_bytes.rs) also cover truncation,
+capacity overflow, view spans and search, signed and unsigned reads,
+and builder snapshots.
+
+## State machine coverage
+
+The CPU-hosted [`machine inspect`](../../GUIDE.md#inspect-transition-coverage)
+command analyzes ordinary scalar definitions without executing a workload
+or lowering to native CPU or CUDA code:
+
+| Source | `machine inspect` |
+|---|---|
+| `order_machine` | Constructor-pair graph with source links and payload guard uncertainty |
+| `http_queue_machine` (`src/service.tes`, `--initial open --event-field event`) | Constructor-pair graph through the timed event wrapper and expanded helpers |
+| [`coverage.tes`](../../tests/fixtures/machine/coverage.tes) | Guard-dependent overlap, unreachable state and nonterminal dead end; alternate `--step stepUnknown` reports unknown destination |
+| [`missing.tes`](../../tests/fixtures/machine/missing.tes), [`unreachable-arm.tes`](../../tests/fixtures/machine/unreachable-arm.tes) | Rejected by the typed match checker with source locations |
+| `machine_effect_bound` | The effectful step is rejected |
+
+The inspection graph over-approximates policy decisions by constructor,
+and does not provide concrete reachability witnesses or analyze command
+payloads. These probes run in `cargo test --locked --test machine`.
+
+## Specification adequacy
+
+| Probe | CPU analysis CLI | Native CPU artifact | CUDA |
+|---|---|---|---|
+| Candidate and execution witnesses for pure scalar `Result` contracts | `spec --adequacy`, bounded | Not used | Not used |
+| Compare statically required provider capabilities against a review allowlist | `spec --adequacy`, no provider dispatch | Not used | Not used |
+
+[`tests/adequacy.rs`](../../tests/adequacy.rs) checks paired weak and strong
+receipt contracts, exhausted finite conflicts, checked failure, unexercised
+variants, unsampled valid input, predicate errors and authority gaps.
+See the [command guide](../../GUIDE.md#probe-specification-adequacy)
+for replay commands, the search fragment and the meaning of each outcome.
 
 ## Held-out package repair workloads
 
@@ -134,6 +250,7 @@ CLI commands instead.
 |---|---|---|---|
 | Ranked helper `Nat` extents | Supported, with runtime shape checks where needed | Supported | Existing ranked-target restrictions apply |
 | Scalar module `Type`, `Identity` (`Nominal`) and known `Nat` extents | Supported at reached calls from a concrete entry | Specialized types on the existing native scalar subset | Scalar module helpers are unsupported |
+| Opaque variants with payload and phantom `Type` arguments, including checked factories across re-exports | Supported; type arguments are erased from runtime values | Parameterized variants are rejected | Parameterized variants are rejected |
 
 `tessera type` checks the same call substitutions as `run`. The
 [`polymorphism` tests](../../tests/polymorphism.rs) cover fresh mixed-kind
@@ -150,6 +267,7 @@ scalar signatures.
 | Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Effectful callbacks are unsupported; existing pure array lowering is separate | Effectful callbacks are unsupported |
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | Higher-order provider-backed streams are unsupported | Higher-order provider-backed streams are unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
+| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Provider-backed entries unsupported | Provider-backed entries unsupported |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
 under `ordered_effects` and `streams`. They compare interpreter modes and
@@ -157,6 +275,36 @@ cover rejected effect bounds, denied grants without provider dispatch, and
 latent effects of a producer returned by a supplied factory. This source
 inference does not extend the scalar interpreter's type or callable
 representation restrictions.
+
+## Parameterized opaque variants
+
+The [opaque variant fixtures](../../tests/fixtures/opaque_variants) exercise
+cross-module validation, real generic payloads, and rejection of mismatched
+currencies and protocol states. Phantom state typing does not enforce affine
+use of an open value. Nominal inputs, codecs and proofs remain unsupported
+for parameterized variants.
+
+## Heterogeneous entry products
+
+| Feature | CPU interpreter | Native CPU | CUDA lowering |
+|---|---|---|---|
+| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Unsupported (`bn-1hox`) | Unsupported |
+| Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Unsupported for these entries | Unsupported for these entries |
+| Implicit arithmetic conversion between `F32` and typed `Int` or `Real` | Rejected during typing | — | — |
+
+The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
+nonempty batch, an empty batch, and a mismatched mask that fails before the
+entry's stdout effect. `cargo test --test heterogeneous_products` also
+checks a precision error and an output mismatch hidden by an empty outer
+axis. This CPU path does not require CUDA.
+
+## Provider contracts
+
+The [provider contract fixtures](../../tests/fixtures/provider-contracts)
+exercise bounded reads through callbacks, live and simulated providers,
+scalar replay and static task delegations. See the
+[provider binding guide](../../GUIDE.md#bind-provider-requirements)
+for the grant and recovery limits.
 
 ## Seeded execution comparisons
 
@@ -215,6 +363,22 @@ For `3e38 3e38 -3e38`, ordered execution fails with arithmetic overflow
 and `cuda-tree` returns about `3e38` (checked-outcome difference, never
 accepted by numeric tolerance). See the [investigation report](../investigations/bn-3701.md).
 
+## Package semantic review
+
+[`semantic-diff`](../../GUIDE.md#compare-package-behavior) is a static CPU
+command over resolved production snapshots.
+
+| Review surface | CPU-hosted CLI | Native artifact | CUDA |
+|---|---|---|---|
+| API, declarations, callers, contracts, authority and codec schemas | Compared across package snapshots, with source-linked reference candidates | Not required | Not required |
+| Lowered plans and diagnostics | Available frontend summaries and static diagnostics; unavailable checks remain unknown | Not executed | Not executed |
+| Suspension, compatibility, observed behavior and proof validity | No inference or certification; affected evidence is flagged for rechecking | Not executed | Not executed |
+
+Run `cargo test --locked --offline --test semantic_diff` for the
+[two-package comparison](../../tests/fixtures/semantic-diff), staged
+snapshots, ambiguous and changed renames, a missing implementation, and
+a rejected snapshot.
+
 ## Billing recovery simulation
 
 Rerun with `python3 tests/capability_matrix.py --fixture billing_recovery`.
@@ -230,6 +394,20 @@ fake provider. The successful check is static (`--no-lean`). The probe's run
 cell records interpreter acceptance; `cargo test --test billing_recovery`
 asserts the individual scenario outcomes.
 
+## Information flow
+
+| Surface | Support |
+|---|---|
+| CPU scalar interpreter, typed `Secret` | Classified payloads propagate through aggregates and helper boundaries. Classified conditions, formatting and provider sinks are rejected. Classified runs cannot be inspected or recorded. |
+| CPU ordered scalar interpreter, embedded `FlowPolicy` | Tracks untrusted arguments, provider results, aggregate and control dependencies. Refuses untrusted authority and disclosure of protected file/stdin read outcomes. Tasks, streams and scoped file operations are refused in this mode. |
+| Protected provider release | Embedding host requests a release; operator, package and delegation grants and an accepting audit sink are required before dispatch. The release does not endorse integrity or enable run observation. |
+| SQLite journal (`durable-sqlite`) | `commit_classified` admits only host-labeled public transitions; no language frame or codec integration. |
+| Standalone native CPU, CUDA | No binding policy support; existing typed `Secret` plans are refused by native scalar lowering. |
+
+Run `cargo test --locked --offline -j2 --test information_flow --test secret_data`
+for the CPU fixtures. See the [guide](../../GUIDE.md#restrict-information-flow-in-an-embedded-application)
+for policy setup and enforcement limits.
+
 ## Embedded SQLite journal
 
 | Entry point | Support |
@@ -244,3 +422,21 @@ The Rust fixtures cover restart after a process kill, duplicate inputs,
 writer exclusion, corruption, incompatible versions, and SQLite disk-full
 behavior at a page limit. Provider attempt/result recovery and native
 frame resumption are separate from these storage tests.
+
+## Checked repair candidates
+
+[`case repair`](../../GUIDE.md#minimize-failures-and-check-a-repair)
+rechecks staged candidates against an independently supplied reference.
+
+| Fixture input | CPU interpreter | Native executable | CUDA |
+|---|---|---|---|
+| Integer and real vectors | Check original input and a deletion-reduced witness where found; includes checked F32 overflow | Not run | Not run |
+| Public JSON-readable event sequence | Check original history and a deletion-reduced history where found; retain the first checked failure's source site | Not run | Not run |
+| Generated local repair | Propose up to 12 single-token edits at baseline failure sites; compile in memory and check all original and reduced fixtures | Not run | Not run |
+| Secret-dependent or provider-backed entry | Rejected before executing trials | Not run | Not run |
+
+`cargo test --offline --locked --test repair_cases` exercises the positive and
+negative [repair fixtures](../../tests/fixtures/repair), including a failure
+inside a package dependency, a candidate that fixes only the reduced input,
+nearby bounds and arithmetic edits, and a failure with no supported edit.
+The report is bounded fixture evidence and requires no CUDA or Lean.

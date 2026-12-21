@@ -1,0 +1,5 @@
+[
+  {"name":"ship after authorization","input":{"kind":"event_history","events":[0,1,0,2,0]}},
+  {"name":"ship before authorization","input":{"kind":"event_history","events":[0,2,0]}},
+  {"name":"authorization alone","input":{"kind":"event_history","events":[1]}}
+]

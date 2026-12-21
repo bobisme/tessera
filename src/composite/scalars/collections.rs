@@ -14,20 +14,19 @@ impl Kind {
 
     pub(super) fn parse_collection(
         text: &str,
-        depth: usize,
-        names: &super::BTreeMap<String, super::Nominal>,
+        parse: impl Fn(&str) -> Option<Self>,
     ) -> Option<Self> {
         let (head, tail) = text.split_once(char::is_whitespace)?;
         let tail = tail.trim();
         match head {
-            "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1, names)?)),
-            "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1, names)?.into())),
-            "Option" => return Some(Self::Option(Self::parse_at(tail, depth + 1, names)?.into())),
+            "Seq" => return Some(Self::seq(parse(tail)?)),
+            "Set" => return Some(Self::Set(parse(tail)?.into())),
+            "Option" => return Some(Self::Option(parse(tail)?.into())),
             "Map" | "Result" | "Stream" => {
                 let key = crate::products::split_where(tail, char::is_whitespace).next()?;
                 let value = &tail[key.len()..];
-                let key = Self::parse_at(key, depth + 1, names)?.into();
-                let value = Self::parse_at(value, depth + 1, names)?.into();
+                let key = parse(key)?.into();
+                let value = parse(value)?.into();
                 return Some(match head {
                     "Map" => Self::Map(key, value),
                     "Result" => Self::Result(key, value),
@@ -36,9 +35,10 @@ impl Kind {
             }
             _ => {}
         }
-        let (el, dims) = tail.split_once(char::is_whitespace)?;
-        let el = Self::parse_at(el, depth + 1, names)?;
-        if !el.dense_element() {
+        let el = crate::products::split_where(tail, char::is_whitespace).next()?;
+        let dims = &tail[el.len()..];
+        let el = parse(el)?;
+        if !(el.dense_element() || head == "Vec" && el == Self::String) {
             return None;
         }
         let shape = match head {
@@ -160,7 +160,10 @@ pub(super) fn literal_kind(
         .or_else(|| elements.next().cloned())
         .ok_or("empty literal needs a Seq or dense array type")?;
     let element = elements.try_fold(first, |a, b| common_element(&a, b))?;
-    if !element.dense_element() && !matches!(element, Kind::Dense(..)) {
+    if !element.dense_element()
+        && !matches!(element, Kind::Dense(..))
+        && !matches!(hint, Some(Kind::Dense(leaf, shape)) if **leaf == Kind::String && shape.len() == 1)
+    {
         if matches!(element, Kind::Seq(_)) {
             return Err("nested sequence literal needs an explicit Seq context".into());
         }
@@ -176,6 +179,9 @@ pub(super) fn literal_kind(
     };
     if shape.len() > 8 {
         return Err("maximum dense array rank is 8".into());
+    }
+    if *leaf == Kind::String && shape.len() != 1 {
+        return Err("dense String collections must be vectors".into());
     }
     if len == 0 && shape.iter().any(Option::is_none) {
         return Err("empty dense literal needs a known element shape".into());

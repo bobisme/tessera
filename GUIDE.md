@@ -640,6 +640,64 @@ Choose the clause that matches your intent. `smallest-of input` means that a res
 
 The [repair search](verification/README.md#spike-10-specification-repair) adds promises only, checks the full revised specification and leaves the file untouched. Each proposal keeps one displayed output and rules out the other. When a body is present, Tessera also reports whether it can infer the revised promises on return and looks for a failing execution if needed. An ambiguous original still exits nonzero, even when a repair is available.
 
+### Probe specification adequacy
+
+`spec --adequacy` asks whether a checked scalar `Result` specification rules
+out undesirable alternatives. It emits a versioned JSON report. The
+[receipt fixtures](examples/specs/adequacy.tes) include a weak contract and a
+strengthened version:
+
+```sh
+tessera spec examples/specs/adequacy.tes --only weak --adequacy --account account:owner
+tessera spec examples/specs/adequacy.tes --only strong --adequacy --account account:owner
+```
+
+`weak` accepts a constant zero-unit receipt for every sampled input, accepts
+another account's owner, allows two receipts differing only in `units`, and
+even accepts `Ok` where the implementation returns `Err("declined")`.
+`--account PARAM:FIELD` declares the intended equality between a requested
+account and an `Ok` payload field. Use `PARAM:result` for a scalar `Ok`.
+The probe checks another admitted input that differs only in that account.
+It does not infer which identifiers denote accounts or establish that the
+requester is authorized. `strong` rules out those examples in this search.
+
+Other runnable cases in that file:
+
+| `--only` | What the report shows |
+|---|---|
+| `closed` | Both Boolean inputs are rejected, at different requirement sites. |
+| `conflict` | All four `Result Bool Bool` candidates are rejected for one admitted input. |
+| `vacuous` | The implementation only produces `Err`; the success trigger has no observed exercise. |
+| `checked` | An admitted zero divisor fails in the body before the guarantee can run. |
+| `beyondSamples` | No sampled input satisfies `n = 12345`; the report is inconclusive. |
+| `undecided` | The guarantee itself fails on candidate `Ok` values; this is distinct from rejecting every return. |
+| `authority` | A source-located `io.stdout` requirement is absent from the review policy. `--allow io.stdout` acknowledges it; neither command prints the receipt. |
+
+The witness inputs are positional JSON arguments and returns use `{"ok":…}`
+or `{"err":…}`. The report separates observed alternatives, exhaustive
+finite rejection, bounded absence, and static capability requirements.
+A witnessed constant is legal across the sampled admitted inputs; it could
+also be intentional. An observed `Err` paired with an accepted `Ok` shows
+the contract does not require that observed failure, and still needs an
+intent decision. An unobserved variant is a coverage clue; arbitrary
+predicate guards and semantic obligations are not inferred.
+
+The search supports pure scalar `Result` entries with up to four `Int`,
+`Bool`, `String`, or `Unit` arguments; payloads can also be flat records with
+up to four such fields. It tries 128 inputs and up to 128 generated returns
+per input plus the observed return, with at most 256 lowered scalar steps.
+Small bounded integer types, Booleans and unit can be enumerated exactly
+when the product fits the budget; other integer and string inputs are
+sampled. External operations, repetition, collections, and classified data
+are excluded from evaluation. Authority reports compare statically required
+provider capabilities to the repeatable `--allow` review options (empty by
+default); these options grant no execution authority. The command never
+binds a provider and does not check deployment permissions or temporal
+behavior. A skipped search reports its reason. The exit code indicates
+whether the report was produced; read `status` for `findings`,
+`inconclusive`, or `no_findings_in_bounds`. The last status is not a proof
+of adequacy.
+
 ### Check contract and optimization proofs
 
 For eligible prefix optimizations, `check` verifies the generated ordered-prefix and short-input claims. The first claim needing a fresh proof triggers a build of the embedded proof library in a temporary directory. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
@@ -663,6 +721,78 @@ The local Lean proof can still pass: ascending selection implements ascending ra
 `--against` first flags any new requirement or missing reference promise for review. It compares parsed clauses, so even a logically stronger replacement promise can require review. Keep the reference under separate review to protect accepted guarantees.
 
 It then compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
+
+### Minimize failures and check a repair
+
+Pass the original entry, a proposed repair, an independently maintained
+reference entry, and public inputs. Each entry can be a standalone `.tes`
+file or an application package.
+
+```sh
+fixtures=tests/fixtures/repair
+tessera case repair "$fixtures/numbers-broken.tes" "$fixtures/numbers-candidate.tes" \
+  "$fixtures/numbers-reference.tes" "$fixtures/numbers.json" --public
+tessera case repair "$fixtures/history-broken.tes" "$fixtures/history-candidate.tes" \
+  "$fixtures/history-reference.tes" "$fixtures/history.json" --public
+```
+
+The first example reduces a checked integer overflow to
+`[9223372036854775807, 1, -1]`. Removing `-1` would also make the reference
+overflow, so it keeps that element. The second reduces the failing order
+history to `[1, 2]` (authorize, then ship). `[2]` fails at a different
+source location and is retained as a separate fixture. Use the broken entry
+in place of either candidate to get a failing report.
+
+The fixture file is a JSON list of named inputs. Use `int_vector` or
+`real_vector` with `values` for numerical vectors, or `event_history` with
+`events` for a scalar entry taking a single JSON-readable sequence. For
+nominal events, accept public codes or records and construct the variants
+inside the entry. Shrinking deletes contiguous groups and individual elements,
+preserving order, the baseline's first failure class, operation, declaration
+and call sites, and a successful reference run. The limits are 16 KiB, 32
+fixtures, 128 elements per fixture, and 128 deletion attempts per failure.
+The report records the shrink budget and does not guarantee the shortest
+possible witness.
+
+The command runs the candidate on both the supplied and reduced inputs. Its
+JSON report includes all fixture outcomes, linked failure spans and the
+three loaded source snapshot IDs. Success requires at least one
+source-linked baseline failure with a successful reference, and matching
+candidate and reference display outputs on every checked input. A reference
+failure is inconclusive; a candidate failure or disagreement on an
+oracle-admitted input fails the check. Both verdicts exit unsuccessfully
+with the JSON report on stdout. Load and type errors are reported on stderr.
+
+`--public` authorizes disclosure of the three loaded source closures and
+fixture data in the report. Secret-dependent and provider-backed entries are
+rejected. The command uses the CPU interpreter and does not apply or approve
+source changes. This is a regression check over the supplied examples; it
+does not generate events, compare hidden values or numerical
+warnings, establish contract preservation, or bound the work of a single run.
+
+To generate checked repair candidates from the baseline:
+
+```sh
+fixtures=tests/fixtures/repair
+tessera case repair --generate "$fixtures/quota-broken.tes" \
+  "$fixtures/quota-reference.tes" "$fixtures/quota.json" --public
+```
+
+Generation tries up to 12 distinct single-token edits in fixture order.
+It looks at the first baseline failure's declaration and call spans in
+the standalone file or selected package. It tries neighboring nonnegative
+decimal integer literals (including a `take` or `drop` count and simple
+`quotient` or `remainder` arguments) and selected arithmetic operator substitutions.
+The reference is only used as an executable oracle; no edits are read
+from it. Each candidate is compiled in memory and checked on the same
+original and reduced fixtures. The report includes the byte-range edit,
+the cause that prompted it, any compile rejection, and any remaining
+fixture failures. In the command above, `3 → 2` passes and `3 → 4` both
+retains a bounds failure and returns the wrong prefix on another fixture.
+Exit success means at least one candidate passed the supplied cases.
+When no supported edit exists, the witness is still reported and the
+command exits inconclusively. Generation does not compose edits or modify
+files.
 
 ### Reuse proofs across processes
 
@@ -830,6 +960,41 @@ in either argument still stop execution. A final `Err` from `main` exits with
 status 1; `run --json` reports the error, and effects already performed remain
 visible.
 
+### Carry aligned columns in products
+
+An interpreter entry can accept a JSON record (or tuple) with array and
+scalar fields of different types. This batch signature shares `n` among
+the IDs, the rows of the embeddings, the mask, and the labels:
+
+```tessera
+type Batch ← ⟨ids: Vec Int n ∥ samples: (Matrix F32 n 2, Vec Bool n) ∥ labels: Vec String n⟩
+```
+
+```sh
+tessera run tests/fixtures/heterogeneous-products/batch.tes tests/fixtures/heterogeneous-products/full.json --stdout
+tessera run tests/fixtures/heterogeneous-products/batch.tes tests/fixtures/heterogeneous-products/empty.json --stdout
+tessera run tests/fixtures/heterogeneous-products/batch.tes tests/fixtures/heterogeneous-products/bad-extent.json --stdout
+```
+
+The argument list is a JSON array containing the batch object. Tessera
+checks every input's type and shape before the body can print or request
+another provider action. The last command fails at input admission and
+reports where `n` was first bound and where it disagreed. Empty batches
+are valid: the matrix's width is still `2` when it has zero rows. If an
+empty axis hides a named inner extent, another input must supply that
+extent. An output can refer to input extents; `_` leaves an extent
+independent, as with the lengths returned by `filter`.
+
+IDs retain their full checked `Int` representation; each embedding cell
+is rounded to finite binary32 when read. Masks require JSON booleans and
+labels require JSON strings. A product does not promote its fields to a
+common type; arithmetic mixing `F32` with a typed `Int` or `Real` needs
+an explicit conversion. Shared extents show equal sizes, not shared
+dataset identity. See [records and tuples](TYPES.md#records-and-tuples)
+for product and target limits.
+
+### Helper calls and nullary entries
+
 Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
 function without running its body. An entry with no inputs needs the scalar
 signature `() → ResultType`, an explicit `main()` declaration, and empty input.
@@ -918,6 +1083,13 @@ uses the normal output and diagnostic streams. It needs no Tessera executable,
 source, or development tools to run. It is built with `target-cpu=native`, so
 use a compatible CPU and OS. The inventory flag rejects non-CPU targets and
 non-Linux hosts; a failed inspection does not publish the binary.
+
+On x86-64 Linux with glibc, `bwrap` and unprivileged namespaces, run
+`cargo test --locked --offline --test native_deployment clean_cpu_namespace -- --ignored`
+to check a numerical deployment. The test compares successful output and
+checked failures with the interpreter in a private network and a read-only
+filesystem containing only the application, loader and listed libraries.
+Removing libc must prevent startup. The test requires a compatible host CPU.
 
 ## Comments and documentation
 
@@ -1238,25 +1410,46 @@ nonzero. These tests do not change proof status.
 tessera test --ci PATH --json
 tessera test --ci PATH --prove --json > proof.json
 tessera test --ci PATH --require-proof proof.json --json
+tessera test --ci PATH --reuse-proof proof.json --json > updated-proof.json
 ```
 
-`--ci` emits one `tessera.ci-evidence` JSON document (version `1`) and
+`--ci` emits one `tessera.ci-evidence` JSON document (version `2`) and
 accepts the native runner's `--seed`. It reports the source snapshot and
 edition, actual CPU native test target, numerical policy, case and property
 bounds, runtime assumptions, test outcomes, static entry conditions and
 unresolved obligations separately from the proof status. CI fails when no
 tests ran or any case failed, was inconclusive or was unsupported.
 
-`--prove` additionally requires fresh Lean 4.36.0 evidence for the eligible
-local claims in the selected entry's linked graph. A package uses `main`;
-a standalone module falls back to its last executable declaration. An entry
-without eligible claims, a reachable hole or an unsupported frontend cannot
-satisfy the proof gate. `--require-proof` accepts a trusted report from the
-same Tessera build with the same source snapshot, entry and claim set, and
-reruns the native suite. The snapshot covers the loaded suite and dependencies:
-even a transitive edit that leaves the theorem statements unchanged makes
-the old report stale. Use only reports you trust; the JSON is not a signed
-certificate or a substitute for rerunning Lean.
+`--prove` checks the eligible local claims in the selected entry's linked
+graph with Lean 4.36.0. A package uses `main`; a standalone module falls back
+to its last executable declaration. An entry without eligible claims, a
+reachable hole or an unsupported frontend cannot satisfy the proof gate.
+
+`--require-proof` requires a matching receipt for every current application.
+`--reuse-proof` imports the matching receipts and asks Lean to check only the
+claims needed by the remaining applications. Both modes relink the entry
+and rerun the native suite. The report lists the current `proof.applications`,
+their statements, entry assumptions and dependency IDs, the receipts, and `reused`
+and `checked` counts in application units. Two applications may use the same
+theorem; Lean checks each outstanding statement once per run. Strict import
+reports `stale` if any current application is uncovered and still returns
+matching receipts. Superseded applications are dropped.
+
+The suite snapshot is independent of the proof keys. Unrelated tests and
+source locations can change while a receipt remains valid. Applications
+bind checked graph inputs, the entry assumptions, relevant contract goals
+and resolved transitive helper declarations. Editing a contributing helper
+or rebinding its import can require a new receipt even when the statement
+is unchanged. Dependencies are conservative at helper boundaries; a helper
+that returns an existing graph slot can also affect later consumers of that
+slot. Proof import requires the same Tessera build, admission policy and
+identifiable local Lean installation. The tool identity includes the Lean
+executable, full version and installed library file stamps. Use `--prove`
+after changing the policy or toolchain, or to replace a version 1 report.
+
+Use reports from a trusted producer and a trusted local toolchain. JSON
+receipts do not carry kernel proof terms or signatures; import validates
+their applicability and metadata.
 
 The proof boundary is the selected Lean list-model claims, which can have
 explicit hypotheses. Remaining runtime conditions and unresolved source
@@ -1339,6 +1532,50 @@ locations and are limited to 8 MiB. `--grant-source-links` adds links to
 public declaration locators within the page, pinned to their source snapshot.
 For text values, CPU code generation is
 unavailable even though the interpreter can run the program.
+
+### Run parameterized opaque variants
+
+The [opaque variant fixtures](tests/fixtures/opaque_variants) use a
+generic `Box`, phantom currency and transaction-state arguments, and a
+port factory that checks `1 ≤ n ≤ 65535` before returning a value. The
+entry uses these types and factories through public re-exports.
+
+```sh
+variants=tests/fixtures/opaque_variants
+printf '443\n' | tessera run "$variants/main.tes"
+printf '0\n' | tessera run "$variants/main.tes"    # contains Err("port out of range")
+tessera type "$variants/mixed_currency.tes"       # rejected: currencies differ
+tessera type "$variants/committed_as_open.tes"    # rejected: expected Open
+tessera type "$variants/private_constructor.tes" # rejected: constructor is private
+```
+
+See [parameterized opaque variants](TYPES.md#parameterized-opaque-variants)
+for constructor inference, validation, and state typing.
+
+### Update a field across record shapes
+
+Put a base record before the first `∥`:
+
+```tessera
+bump(row) ← ⟨row ∥ price: row.price + 1⟩
+```
+
+Call `bump` with `⟨price: 10 ∥ label: "sale"⟩` or
+`⟨active: true ∥ price: 12⟩`. Both results retain their own field order,
+labels and types. The compiler checks each use against its concrete input
+and rejects a missing field, duplicate replacement or incompatible value.
+Use another `∥` to replace more fields in the same expression.
+
+Run the [example](examples/record-update.tes) with a typed scalar entry:
+
+```sh
+printf '10\n' | tessera run examples/record-update.tes
+tessera check examples/record-update.tes --no-lean
+```
+
+This syntax is available in the CPU scalar interpreter and in native CPU
+builds of supported scalar entries. See [record types](TYPES.md#records-and-tuples)
+for the row inference and visibility rules.
 
 ### Derive a public record codec
 
@@ -1462,6 +1699,55 @@ the effect of changed payload types on coverage. An empty `changes` array
 gives no behavioral guarantee.
 Exit status records whether the review ran successfully.
 
+### Compare package behavior
+
+```sh
+tessera semantic-diff tests/fixtures/semantic-diff/before tests/fixtures/semantic-diff/after
+```
+
+Pass two resolved package snapshots. To review how a library change
+affects an application, pass the before and after application packages
+with each snapshot wired to its corresponding dependencies. The command
+scans production modules in the selected package, including modules
+outside its entry, and the dependency modules they load. It selects the
+library as the public interface when a package has both a library and a
+main. The JSON report includes:
+
+- Public API facts and re-exports that resolve to a different declaration.
+  A unique, same-module match with the same normalized declaration and
+  resolved dependencies is reported as a rename candidate. The old
+  export can still break callers if the old spelling is gone.
+- Changed declarations and affected callers, with the before and after
+  resolved reference sites, declared and inferred contract facts,
+  inferred capabilities and checked-failure classes, and derived codec
+  schemas. Reference locations use package-relative paths and one-based
+  lines and UTF-8 byte columns. Package authority changes are reported
+  separately from inferred capabilities.
+- Available checked plan summaries and before/after diagnostics. The
+  integer planner reports shared slots. Primitive and potential failure
+  sites are listed in compiler slot order, which does not predict the
+  first runtime failure on an input. An unavailable plan remains unknown.
+  Suspension is always unknown until the language has suspension inference.
+- Before and after snapshot IDs, and evidence that needs rechecking when
+  source provenance, a declaration, its authority, or its dependencies
+  change. A formatting-only edit may change a snapshot without changing
+  behavior facts. Recheck entries identify possible obligations, not
+  stored proofs or their validity.
+
+This is a static review. It does not run providers, tests, or proofs.
+The command exits nonzero if a snapshot cannot be resolved, with the
+failing side identified. Otherwise, read the report even on success:
+it can contain changed behavior or a diagnostic that blocks checking.
+For callers staging changes in memory, `modules::semantic_diff::compare`
+accepts resolved `Project` values and returns the same snapshot IDs.
+Use `load_with_overlays` for staged edits to existing source files and
+a separate package directory when staging additions, deletions or
+manifest edits.
+`SnapshotId::of` can check a fresh resolution before approval is used;
+the ID covers observed production sources and resolved configuration.
+Atomic patch application and checks of other files are the caller's
+responsibility.
+
 ### Preview an edition migration
 
 ```sh
@@ -1562,6 +1848,57 @@ steps or effects can reveal its value. Wrapping a `Secret` state in
 `Continue` or `Stop` preserves its classification; `foldWhile` cannot
 branch on a classified transition.
 
+### Transform sequences and ordered collections
+
+Import `std.seq` for strict sequence transforms. Indexes start at zero.
+Callbacks run in the documented order and stop at the first checked
+failure.
+
+| Helper | Result |
+|---|---|
+| `mapIndexed(mapper, xs)` | Calls `mapper(index, item)` once per item, in input order. |
+| `get(index, xs)` / `set(index, value, xs)` | Returns `Some(item)` or `Some(updatedSequence)` for a valid index; negative and out-of-range indexes return `None`. |
+| `partition(test, xs)` | Returns `(matching, other)` in original order on both sides. Calls `test` once per item. |
+| `zip(left, right)` | Returns `Ok(pairs)` for equal lengths or `Err((leftLength, rightLength))`. |
+| `zipShortest(left, right)` | Pairs corresponding items up to the shorter length. |
+| `interleave(left, right)` | Alternates left then right, then appends the longer input's unpaired tail. The inputs have the same element type. |
+| `windows(width, xs)` | Returns `Ok` with each full window, advancing one item at a time. A width greater than the input length produces `Ok([])`. |
+| `chunks(width, xs)` | Returns `Ok` with disjoint chunks, keeping any final short chunk. |
+| `scanAfter(step, seed, xs)` / `scanWithSeed(step, seed, xs)` | Emits successive fold states. `scanAfter` excludes the seed; `scanWithSeed` includes it first. |
+| `concat(parts)` | Joins `Seq (Seq T)` in outer then inner order, dropping empty parts. |
+| `append(left, right)` | Joins two sequences, left before right. |
+
+Both width helpers return `Err(width)` for zero or negative widths,
+including on empty input. With a valid width both give `Ok([])` on empty
+input. Empty scans emit `[]` or `[seed]`, respectively. Two empty inputs
+zip to `Ok([])`; one empty input makes strict zip fail unless the other is
+empty too. Shortest zip always returns `[]` when either input is empty.
+Interleaving with an empty input returns the other input's items.
+
+`std.collections` extends the [ordered map operations](TYPES.md#maps-sets-and-text-frequencies):
+
+| Helper | Result |
+|---|---|
+| `mapLookup(key, table)` | Returns `Some(value)` or `None` for an absent key. |
+| `mapUpdate(key, update, table)` | Calls `update` once with the current `Option`. `Some(value)` inserts or replaces; `None` removes. Replacement keeps its position; a new key appends. |
+| `mapMerge(left, right)` | A shared key takes the right value at the left position. New right keys append in right order. An empty map on either side preserves the other map's entries. |
+| `multimapFromEntries(entries)` | Returns `Map K (Seq V)`. Keys follow first appearance and each group keeps every value in input order, including duplicates. |
+| `groupBy(keyOf, xs)` | Computes one key per item in input order, then groups the items as a multimap. |
+| `aggregateBy(keyOf, step, seed, xs)` | Groups first, then folds each group from `seed` in first-key order. `step(state, item)` visits that group's items in input order. |
+
+Empty grouping and aggregation return empty maps and invoke no callbacks.
+Grouping keys must be [hashable](TYPES.md#equality-masks-ordering-and-keys).
+Map changes return new maps.
+
+```sh
+echo '[[1,-2,3],[4,5],["a","b"],2,1]' | tessera run tests/fixtures/seq-transforms.tes
+echo '[[["b",1],["a",2]],[["a",8],["c",3]],[["b",5],["b",5]],["ba","ab","bc"]]' \
+  | tessera run tests/fixtures/ordered-collections.tes
+```
+
+These examples run on the CPU interpreter; see the
+[target matrix](notes/language/capability-matrix.md#sequence-and-collection-transforms).
+
 ### Model state machines with `std.machine`
 
 Define state, event, command and rejection variants. A transition takes
@@ -1609,6 +1946,95 @@ list closes the old connection before starting the new read.
 These runs use the CPU interpreter. See the
 [target capability matrix](notes/language/capability-matrix.md#state-machine-probes).
 
+#### Generate, shrink and replay histories with `std.test`
+
+`generateHistory(draw, root, count)` draws one event from each of `count`
+ordered child keys of a `std.random` key. `draw` is your pure `Key → Event`
+function, including any choices about event kinds and payloads. It does not
+receive the state or earlier events. Use a new root key or derive child roots
+for a campaign. Keep explicit histories for important sequences that a
+bounded campaign might miss. `count` follows the `std.random.split` bounds
+(0 through 1,000,000).
+
+`replayHistory(reference, step, initial, events)` applies both transitions
+from the same initial state. It stops at the first disagreement and
+returns `Some(witness)` with the zero-based `index`, the `expected` and
+`actual` snapshots, and an `invariant` record identifying the mismatch kind
+and triggering event. Matching histories, including `[]`, return `None()`.
+Kinds distinguish `"state"`, `"disposition"` (accept, ignore, or reject),
+`"commands"` (including order), and `"rejection"` (the reason). State
+differences take precedence at a step. The compared values must support
+equality. Checked execution failures propagate to the caller.
+
+`shrinkHistory(check, events)` accepts a pure checker returning `None()` or
+`Some(witness)` with a comparable `invariant` field. Pass a replay wrapper
+or supply your own invariant identity. It greedily deletes one event at a
+time, restarting from the beginning after a successful deletion. Each
+accepted candidate must still report the original invariant. The result
+contains `events` and a freshly checked `mismatch`; a passing input is
+returned unchanged. The reduction is minimal under single deletions that
+preserve that invariant. Save the returned events to replay the witness
+without drawing from a key.
+
+```sh
+tessera run examples/parcel-history.tes
+tessera run examples/parcel-history.tes --only counterexample
+tessera run examples/parcel-history.tes --only replayCounterexample
+```
+
+The parcel fixture compares retries, cancellation with a late acknowledgement,
+and duplicate deliveries. Its defective transition emits a second send
+command on duplicate `Start`. An unrelated defect on late `Ack` yields the
+same mismatch kind; reduction preserves the duplicate-`Start` witness.
+These pure library calls use the CPU interpreter and its ordinary work
+limits. Run the fixture with `tessera run`; the `tessera test` runner does
+not support nominal constructors. A passing campaign is bounded test evidence.
+
+#### Inspect transition coverage
+
+```sh
+tessera machine inspect examples/order-machine.tes
+tessera machine inspect examples/packages/http-service/src/service.tes \
+  --initial open --event-field event
+```
+
+`machine inspect` links and type-checks three pure local functions: `step`,
+`initial : () → State`, and `terminal : State → Bool`. Select other names
+with `--step`, `--initial`, or `--terminal`. The step uses the decision
+type above and nominal state and event variants. For an event wrapped in
+a record, `--event-field` selects its nominal event field; the remaining
+fields are treated as unknown inputs.
+
+The JSON report lists state and event constructors, then one cell for
+each state/event pair. Each alternative shows acceptance and its next
+state tag, ignore, rejection, or an unknown outcome. Locations identify
+the source decision, the contributing match arms, and the destination
+constructor when known. `uncertain` points to guards or payload tests
+that may change the result. Locations use one-based lines and zero-based,
+half-open UTF-8 byte columns.
+
+The ordinary match checker rejects missing patterns (with an example of
+the missing event or payload) and fully shadowed arms before a report is
+produced. Overlapping patterns that can both be candidates are reported
+with both source locations; an unguarded broader fallback is normal.
+Explicit ignores and rejections—including a catch-all rejection—count
+as coverage. The report flags a constructor as unreachable when the
+abstract graph has no path from any possible initial constructor, and
+flags a proven nonterminal constructor with no possibly accepted event
+as a dead end. An accepted same-tag change counts as acceptance.
+Findings are returned in `diagnostics`; producing a report is a successful
+command even when it contains findings.
+
+This is a static over-approximation of returned decisions. It follows
+typed matches, conditionals, constructors, record projections and
+expanded helper calls. It does not solve arbitrary guards or track
+payload correlations across events. An unknown destination may be any
+state tag, and a possibly reachable tag is not a concrete witness.
+The analysis is bounded (at most 1,024 state/event pairs); unsupported
+value computations or exhausted per-cell analysis yield unknowns.
+Inspection neither executes commands nor establishes runtime safety
+against failures such as overflow or contract violations.
+
 ## Run pure callbacks in parallel
 
 Use `parMap` for independent calls on the CPU interpreter:
@@ -1637,6 +2063,48 @@ inputs; existing floating-point reductions keep their original order.
 can use up to 32 CPU workers, limited by available CPUs and input
 length. Inspection, recorded runs and source-step metering use ordered
 execution. The generated native backend does not support these operations.
+
+## Restrict information flow in an embedded application
+
+Typed [`Secret`](TYPES.md#secret-types) values keep their classification
+through collections and helper calls. Classified values cannot drive ordinary
+conditionals or sum matching, be formatted as results or errors, or be used
+in provider requests. Inspection and run recording are blocked even when
+the entry result itself is public.
+
+For ordered scalar execution in a Rust host, install `FlowPolicy` with
+`EffectBindings::with_flow_policy`. In this mode entry arguments and provider
+outcomes are untrusted. The interpreter follows those dependencies through
+helpers, control flow and collections. It rejects untrusted selection of
+provider effects or their authority operands (such as a filesystem path).
+An exact path grant still has to authorize the request. A fixed authorized
+path may receive untrusted content as data.
+
+`FlowPolicy::protect(Capability::ReadText)` classifies the entire outcome of
+the supported `tryReadText` and `tryReadBytes` operations, including the
+success/error tag. `Capability::Stdin` covers the result-bearing stdin
+reads. A protected outcome may be discarded or carried opaquely inside a
+collection, but cannot govern execution, reach a public result, or reach a
+provider. A provider abort during the protected read is represented as
+`Unavailable` rather than echoing provider-supplied diagnostics.
+
+A host can explicitly publish a protected read outcome by requesting
+`FlowPolicy::release(capability)`. Operator, package and delegated grants,
+including any additional package ceilings, must separately allow release
+(`EffectGrants::allow_release`, or `releases = ["fs.read"]` in the relevant
+manifest grants). The host also attaches a `ReleaseAudit`. The sink must
+accept a receipt with the capability and lowered step before dispatch;
+ordinary I/O grants still apply. Releasing confidentiality never endorses
+integrity. Inspection, effect tracing, coverage and replay stay disabled
+for the entire protected run, including when a release is allowed.
+
+The [runnable fixtures](tests/information_flow.rs) use a virtual provider
+and a test audit sink. The binding policy is opt-in for CPU interpreter
+hosts. Its analysis joins all fields of policy-classified aggregates and
+conservatively tracks effects gated by checked operations. Task, stream and
+scoped file execution are refused under this policy. There is no generic
+`Secret` unwrap, user-defined endorsement, side-channel guarantee, or
+native/CUDA information-flow analysis.
 
 ## Inspect possible effects
 
@@ -1749,11 +2217,15 @@ restrict the whole run. This is a run-wide policy, including dependencies
 used only in a possible branch. A package cannot grant rights the
 launcher did not provide.
 
-Preflight checks that the provider supports every possible host operation
-before reading launcher input or running a step. A missing implementation
-is reported as `missing_provider`, even if the operation occurs only in
-a skipped branch. A supported operation checks its grant only when the
-program requests it. `tryReadText(path)` returns `Result String IOError`;
+Preflight checks the bound provider's typed operation signatures before
+reading launcher input or running a step, including operations in callbacks
+and skipped branches. A missing implementation is reported as
+`missing_provider`; an incompatible declaration reports a provider
+signature mismatch. For example, bounded file reads require the bounded
+read method family even when `fs.read` already supports legacy text reads.
+
+By default, a supported operation checks its grant when the program
+requests it. `tryReadText(path)` returns `Result String IOError`;
 `tryWriteText(path, String)`, `tryRename(source, destination)`, and `tryPrint(String)` return
 `Result Unit IOError`. A denied operation returns `Err(Denied)` without
 calling the provider. A virtual read of an authorized but absent key
@@ -1762,6 +2234,42 @@ an `Ok` text result. These operations can return `Err` as a normal value;
 a provider abort still stops execution. `readText`, `writeText`, `rename`,
 and `printOrFail` return bare values and report modeled errors as
 `host_operation` failures with source locations.
+
+### Bind provider requirements
+
+Rust hosts can set a run's requirements before calling `OrderedPlan::run`
+or `OrderedPlan::preflight`:
+
+```rust
+let mut bindings = EffectBindings::new(&mut provider, &operator, &package, &delegated)
+    .with_requirements(ProviderRequirements {
+        recovery: None,
+        preflight_grants: true,
+    });
+```
+
+With `preflight_grants`, every possible provider operation must have
+authority in the intersection of the supplied grants and linked package
+and dependency restrictions. Resource grants must have a common key;
+literal file and environment keys are checked when visible directly in
+the lowered operation. An effectful spawned task must declare the
+necessary capabilities in statically visible delegations, including all
+enclosing tasks. Dynamic resource keys are checked before dispatch.
+Without this option, applications can handle a denied request as a
+modeled outcome.
+
+Set `recovery` to require a minimum promise from every bound operation.
+Live launcher providers advertise `NonRecoverable`. A simulation
+`World` advertises `ModelReplay`, which describes rerunning the isolated
+model from its initial state; use `World::run_with_requirements` to set
+requirements on this host. Scalar transcript replay selects the modeled
+provider and requires `CheckedReplay`, which checks each request before
+model mutation and compares its outcome afterward. A recovery mismatch
+aborts preflight. These promises do not describe recovery of an external
+service or a durable application continuation.
+
+Run the [provider contract fixtures](tests/fixtures/provider-contracts)
+with `cargo test --offline --locked --test provider_contracts`.
 
 ### Native paths, process inputs, and standard streams
 
@@ -1866,6 +2374,59 @@ only after the input and limits have been checked.
 ```sh
 tessera run examples/std-word-count-stream.tes --args --stdout \
   --fs-root=examples --read=day1.txt -- day1.txt </dev/null
+```
+
+### Read bounded binary data with `std.bytes`
+
+The [length-prefixed payload fixture](tests/fixtures/bytes-cursor.tes)
+reads a big-endian `u16`, takes exactly that many bytes and searches
+only that payload. The same program returns a recoverable truncation error
+when the frame ends early:
+
+```sh
+tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66,67],[66]]'
+tessera run tests/fixtures/bytes-cursor.tes - <<<'[[0,3,65,66],[66]]'
+```
+
+- `view(bytes)` retains immutable input storage. `subview(view, start, end)`
+  uses zero-based, half-open byte offsets relative to that view.
+  `span(view)` instead gives offsets in the original input. A span is just
+  two offsets; a view owns a reference to its source and remains usable
+  after the original value or cursor goes out of scope. A small view can
+  therefore keep a large input alive. Use `copy(view)` to materialize only
+  its bytes when retaining the backing is undesirable.
+- `find(view, needle)` returns the first view-relative offset of a complete
+  match, or `None`. An empty needle matches at zero. `cursor(view)` starts
+  at zero; `position` and `remaining` count bytes relative to that view.
+  `readView(cursor, count)` returns a view and the next cursor. Negative counts
+  return `InvalidRange`; insufficient bytes return
+  `Truncated(requested, remaining)`. Zero bytes are valid at EOF.
+- `readU8` returns `Byte`. `readI8` and the `LE` and `BE` readers for
+  `U16`, `I16`, `U32`, `I32` and `I64` return `Int`. Each returns the value
+  and next cursor in a record. Reads do not mutate the original cursor.
+  There is no unsigned 64-bit reader because `Int` cannot represent its
+  full range.
+- `builder(capacity)` takes a nonnegative byte limit and does not allocate
+  the full limit. `append(builder, bytes)` returns a snapshot sharing the
+  original chunks. Older snapshots remain usable and can branch; branching
+  may copy chunk references, not their contents. `finish(builder)` returns
+  the concatenated bytes. An append beyond capacity returns
+  `CapacityExceeded` before storing the chunk.
+- `utf8Decoder(capacity)` bounds total source bytes. `utf8Feed(decoder, bytes)`
+  returns complete text from this feed and the next decoder. It retains
+  at most three unfinished bytes between calls. Empty chunks are allowed;
+  call `utf8Finish` explicitly at EOF. A malformed scalar reports
+  `InvalidUtf8(offset)` and an unfinished scalar at EOF reports
+  `TruncatedUtf8(offset)`, both at the scalar's first byte from the start
+  of the stream. A chunk above the remaining capacity is rejected before
+  validation. Text from previous successful feeds stays available.
+
+Both constructors return `InvalidCapacity` for a negative limit.
+Byte offsets are independent of Unicode scalar and grapheme indices.
+These APIs run on the CPU interpreter and require no provider grants or CUDA.
+
+```sh
+tessera run tests/fixtures/bytes-utf8.tes - <<<'[4,[240,159],[153,130]]'
 ```
 
 ### Round-trip text with ordinary Tessera functions
@@ -2363,6 +2924,11 @@ acknowledging or dispatching further work. A failed provision may leave a
 file for inspection; neither open nor commit falls back to volatile state.
 SQLite checks the storage structure and references. The caller must check
 that recovered state and command bytes are valid for the pinned codecs.
+For classified transitions, use `commit_classified(transition, classification)`.
+It refuses sensitive, secret and unknown classifications before accessing
+SQLite. Join the classification of the values, identifiers, and dependencies
+controlling whether and when the transition occurs. Plain `commit` is the
+host's assertion that the complete transition is public.
 
 Run the [Rust fixtures](src/journal/tests.rs) from the checkout:
 

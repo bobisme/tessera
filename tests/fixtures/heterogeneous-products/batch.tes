@@ -1,0 +1,11 @@
+use std.io (printOrFail as print)
+
+type Batch ← ⟨ids: Vec Int n ∥ samples: (Matrix F32 n 2, Vec Bool n) ∥ labels: Vec String n⟩
+
+selected(batch) : ⟨ids: Vec Int _ ∥ samples: (Matrix F32 _ 2, Vec Bool _) ∥ labels: Vec String _⟩ → (Vec Int _, Vec String _) ←
+  (filter(batch.samples.1, batch.ids), filter(batch.samples.1, batch.labels))
+
+main(batch) : Batch → (Batch, Vec Int _, Vec String _, F32) ←
+  _ ← print("accepted batch")
+  kept ← selected(batch)
+  (batch, kept.0, kept.1, toF32(length(batch.ids)))

@@ -1,0 +1,14 @@
+use api as wallet
+use domains (Money)
+
+subtotal(a, b) : Money[wallet.USD] × wallet.Cash[wallet.USD] → Int ← wallet.cents(wallet.add(a, b))
+
+main(n) : Int → (Int, Int, Int, Option String, (Option Int, Option String, Option Bool), Result Int String) ←
+  usd ← subtotal(wallet.dollars(50), wallet.dollars(75))
+  eur ← wallet.cents(wallet.add(wallet.euros(20), wallet.euros(5)))
+  id ← wallet.committedId(wallet.commit(wallet.begin(9)))
+  boxed ← wallet.unbox(wallet.box("hello"))
+  validated ← match wallet.port(n)
+    Ok(port) → Ok(wallet.portNumber(port))
+    Err(message) → Err(message)
+  (usd, eur, id, boxed, wallet.inferredBoxes(), validated)

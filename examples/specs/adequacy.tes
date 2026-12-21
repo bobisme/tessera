@@ -1,0 +1,83 @@
+use std.io (printOrFail as print)
+
+nonnegativeUnits(receipt) : Result ⟨owner: String ∥ units: Int⟩ String → Bool ←
+  match receipt
+    Ok(fields) → fields.units ≥ 0
+    Err(_) → true
+
+validReceipt(receipt, account, approved) : Result ⟨owner: String ∥ units: Int⟩ String × String × Bool → Bool ←
+  match receipt
+    Ok(fields) → approved ∧ fields.owner = account ∧ fields.units = 1
+    Err(reason) → if approved then false else reason = "declined"
+
+weak(account, approved) : String × Bool → Result ⟨owner: String ∥ units: Int⟩ String
+  spec
+    ensures nonnegativeUnits(result)
+  ← if approved then Ok(⟨owner: account ∥ units: 1⟩) else Err("declined")
+
+strong(account, approved) : String × Bool → Result ⟨owner: String ∥ units: Int⟩ String
+  spec
+    ensures validReceipt(result, account, approved)
+  ← if approved then Ok(⟨owner: account ∥ units: 1⟩) else Err("declined")
+
+closed(approved) : Bool → Result Bool Bool
+  spec
+    requires approved
+    requires if approved then false else true
+    ensures isOk(result)
+  ← Ok(true)
+
+conflict(approved) : Bool → Result Bool Bool
+  spec
+    ensures isOk(result)
+    ensures if isOk(result) then false else true
+  ← Ok(approved)
+
+vacuous(n) : Int → Result Int String
+  spec
+    ensures if isOk(result) then n > 0 else true
+  ← Err("declined")
+
+checked(n) : Int → Result Int String
+  spec
+    requires n = 0
+    ensures isOk(result)
+  ← Ok(quotient(1, n))
+
+beyondSamples(n) : Int → Result Bool Bool
+  spec
+    requires n = 12345
+    ensures isOk(result)
+  ← Ok(true)
+
+undecided(n) : Int → Result Bool Bool
+  spec
+    requires n = 0
+    ensures if isOk(result) then quotient(1, n) > 0 else false
+  ← Ok(true)
+
+badRequirement(n) : Int → Result Bool Bool
+  spec
+    requires quotient(1, n) = 1
+    ensures isOk(result)
+  ← Ok(true)
+
+step(n) : Int → Result Int String
+  spec
+    requires n ≥ 0
+    ensures isOk(result) = (n > 0)
+  ← quotientResult(4, n)
+
+propagated(n) : Int → Result Int String
+  spec
+    ensures isOk(result) = (n > 0)
+  ←
+    value ← step(n)?
+    Ok(value)
+
+authority(approved) : Bool → Result Bool String
+  spec
+    ensures isOk(result)
+  ←
+    _ ← print("receipt")
+    Ok(approved)

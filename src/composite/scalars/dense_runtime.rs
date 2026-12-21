@@ -42,6 +42,22 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
     }
 }
 
+pub(super) fn update_record<'a>(
+    base: &Scalar,
+    updates: impl IntoIterator<Item = (usize, &'a Scalar, &'a Kind)>,
+) -> Result<Scalar, String> {
+    let Scalar::Record(fields) = base else {
+        unreachable!("checked record update");
+    };
+    let mut fields = fields.to_vec();
+    for (index, value, expected) in updates {
+        let (label, previous) = &mut fields[index];
+        check_value(value, expected).map_err(|error| format!("field {label}: {error}"))?;
+        *previous = value.clone();
+    }
+    Ok(Scalar::Record(fields.into()))
+}
+
 pub(super) fn pack(
     elements: &[Scalar],
     expected: &[Option<usize>],

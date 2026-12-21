@@ -114,8 +114,16 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                     shape(&mut facts, expanded.as_deref().unwrap_or(&body.text));
                     "type"
                 }
-                Declaration::Variant { opaque, cases, .. } => {
+                Declaration::Variant {
+                    opaque,
+                    parameters,
+                    cases,
+                    ..
+                } => {
                     facts.insert("opaque", vec![opaque.to_string()]);
+                    if !parameters.is_empty() {
+                        facts.insert("type_arity", vec![parameters.len().to_string()]);
+                    }
                     if let Some(cases) = cases {
                         let mut signatures = Vec::new();
                         for case in cases {

@@ -1,2 +1,176 @@
 pub use super.valueOps (encode as encodeUtf8, decode as decodeUtf8, decodeLossy as decodeUtf8Lossy)
 pub use super.valueOps (checkedByte as toByte, decodeSucceeded as isOk, decodeOffset as utf8ErrorOffset, decodeOr as utf8Or)
+
+pub type Span ← ⟨start: Int ∥ end: Int⟩
+pub type Error ← InvalidRange | Truncated(Int, Int) | InvalidCapacity | CapacityExceeded | InvalidUtf8(Int) | TruncatedUtf8(Int)
+
+type ViewData ← ⟨source: Bytes ∥ at: Int ∥ end: Int⟩
+pub opaque type View ← ByteView(ViewData)
+pub opaque type Cursor ← ByteCursor(View, Int)
+
+## Retain the source without copying its bytes.
+pub view(source) : Bytes → View ← makeView(source, 0, length(source))
+
+makeView(source, start, end) : Bytes × Int × Int → View ←
+  ByteView(⟨source: source ∥ at: start ∥ end: end⟩)
+
+viewData(input) : View → ViewData ←
+  match input
+    ByteView(data) → data
+
+## Source-relative half-open byte offsets. The span itself does not retain the source.
+pub span(input) : View → Span ←
+  data ← viewData(input)
+  ⟨start: data.at ∥ end: data.end⟩
+
+pub size(input) : View → Int ←
+  data ← viewData(input)
+  data.end - data.at
+
+## Slice by offsets relative to this view. The result shares the original source.
+pub subview(input, start, end) : View × Int × Int → Result View Error ←
+  outside ← start < 0 ∨ end < start ∨ end > size(input)
+  if outside then Err(InvalidRange) else subviewUnchecked(viewData(input), start, end)
+
+subviewUnchecked(data, start, end) : ViewData × Int × Int → Result View Error ←
+  Ok(makeView(data.source, data.at + start, data.at + end))
+
+## Materialize just the viewed bytes. A full-source view reuses its backing.
+pub copy(input) : View → Bytes ←
+  data ← viewData(input)
+  if data.at = 0 ∧ data.end = length(data.source) then data.source else slice(data.at, data.end, data.source)
+
+## Find the first complete needle; return its view-relative byte offset.
+## An empty needle is found at offset zero, even in an empty view.
+pub find(input, needle) : View × Bytes → Option Int ←
+  byteFind(needle, viewData(input))
+
+pub cursor(input) : View → Cursor ← ByteCursor(input, 0)
+
+## Position relative to the view used to open this cursor.
+pub position(input) : Cursor → Int ←
+  match input
+    ByteCursor(_, at) → at
+
+pub remaining(input) : Cursor → Int ←
+  match input
+    ByteCursor(source, at) → size(source) - at
+
+pub type Taken ← ⟨view: View ∥ next: Cursor⟩
+
+## Take exactly count bytes. Truncated reports requested and remaining bytes.
+## A failed read leaves the original cursor available for a retry.
+pub readView(input, count) : Cursor × Int → Result Taken Error ←
+  match input
+    ByteCursor(source, at) → takeAt(source, at, count)
+
+takeAt(source, at, count) : View × Int × Int → Result Taken Error ←
+  available ← size(source) - at
+  if count < 0 then Err(InvalidRange) else if count > available then Err(Truncated(count, available)) else takeValid(source, at, at + count)
+
+takeValid(source, at, end) : View × Int × Int → Result Taken Error ←
+  data ← viewData(source)
+  part ← makeView(data.source, data.at + at, data.at + end)
+  Ok(⟨view: part ∥ next: ByteCursor(source, end)⟩)
+
+pub readU8(input) : Cursor → Result (⟨value: Byte ∥ next: Cursor⟩) Error ←
+  part ← readView(input, 1)?
+  data ← viewData(part.view)
+  Ok(⟨value: data.source[data.at] ∥ next: part.next⟩)
+
+pub type IntRead ← Result (⟨value: Int ∥ next: Cursor⟩) Error
+
+pub readI8(input) : Cursor → IntRead ← readInt(input, 1, false, true)
+pub readU16LE(input) : Cursor → IntRead ← readInt(input, 2, true, false)
+pub readU16BE(input) : Cursor → IntRead ← readInt(input, 2, false, false)
+pub readI16LE(input) : Cursor → IntRead ← readInt(input, 2, true, true)
+pub readI16BE(input) : Cursor → IntRead ← readInt(input, 2, false, true)
+pub readU32LE(input) : Cursor → IntRead ← readInt(input, 4, true, false)
+pub readU32BE(input) : Cursor → IntRead ← readInt(input, 4, false, false)
+pub readI32LE(input) : Cursor → IntRead ← readInt(input, 4, true, true)
+pub readI32BE(input) : Cursor → IntRead ← readInt(input, 4, false, true)
+pub readI64LE(input) : Cursor → IntRead ← readInt(input, 8, true, true)
+pub readI64BE(input) : Cursor → IntRead ← readInt(input, 8, false, true)
+
+type IntStep ← ⟨at: Int ∥ value: Int⟩
+
+readInt(input, width, little, signed) : Cursor × Int × Bool × Bool → IntRead ←
+  part ← readView(input, width)?
+  data ← viewData(part.view)
+  first ← if little then data.end - 1 else data.at
+  direction ← if little then - 1 else 1
+  high ← toInt(data.source[first])
+  initial ← if signed ∧ high ≥ 128 then high - 256 else high
+  # Sign-extend the high byte first, so even an i64 minimum fits at every step.
+  step ← state ↦ readDigit(data.source, direction, state)
+  result ← iterate(step, width - 1, ⟨at: first ∥ value: initial⟩)
+  Ok(⟨value: result.value ∥ next: part.next⟩)
+
+readDigit(source, direction, state) : Bytes × Int × IntStep → IntStep ←
+  at ← state.at + direction
+  ⟨at: at ∥ value: state.value × 256 + toInt(source[at])⟩
+
+# The private kernel uses the StoredFragments payload slot for append storage.
+type Fragments ← NoFragments | StoredFragments(Unit)
+pub opaque type Builder ← ByteBuilder(BuilderData)
+type BuilderData ← ⟨capacity: Int ∥ used: Int ∥ fragments: Fragments⟩
+
+## Start a byte builder without allocating its capacity up front.
+pub builder(capacity) : Int → Result Builder Error ←
+  if capacity < 0 then Err(InvalidCapacity) else Ok(makeBuilder(capacity, 0, NoFragments))
+
+makeBuilder(capacity, used, fragments) : Int × Int × Fragments → Builder ←
+  ByteBuilder(⟨capacity: capacity ∥ used: used ∥ fragments: fragments⟩)
+
+## An append shares immutable chunks. Overflow returns no new snapshot.
+pub append(input, chunk) : Builder × Bytes → Result Builder Error ←
+  match input
+    ByteBuilder(data) → appendChunk(data, chunk)
+
+appendChunk(data, chunk) : BuilderData × Bytes → Result Builder Error ←
+  count ← length(chunk)
+  if count > data.capacity - data.used then Err(CapacityExceeded) else appendValid(data, chunk, count)
+
+appendValid(data, chunk, count) : BuilderData × Bytes × Int → Result Builder Error ←
+  if count = 0 then Ok(ByteBuilder(data)) else Ok(makeBuilder(data.capacity, data.used + count, bytePushChunk(chunk, data.fragments)))
+
+## Materialize the snapshot, in append order.
+pub finish(input) : Builder → Bytes ←
+  match input
+    ByteBuilder(data) → byteJoinChunks(data.used, data.fragments)
+
+pub opaque type Utf8Decoder ← Utf8State(DecoderData)
+type DecoderData ← ⟨capacity: Int ∥ received: Int ∥ carry: Bytes⟩
+pub type Decoded ← ⟨text: String ∥ next: Utf8Decoder⟩
+
+## Limit the total source bytes accepted by this UTF-8 decoder.
+pub utf8Decoder(capacity) : Int → Result Utf8Decoder Error ←
+  if capacity < 0 then Err(InvalidCapacity) else Ok(makeDecoder(capacity, 0, encodeUtf8("")))
+
+makeDecoder(capacity, received, carry) : Int × Int × Bytes → Utf8Decoder ←
+  Utf8State(⟨capacity: capacity ∥ received: received ∥ carry: carry⟩)
+
+## Emit complete scalars from one chunk, retaining at most three trailing bytes.
+## An empty chunk is a no-op, not EOF. Errors use absolute stream byte offsets.
+pub utf8Feed(input, chunk) : Utf8Decoder × Bytes → Result Decoded Error ←
+  match input
+    Utf8State(data) → feedChunk(data, chunk)
+
+feedChunk(data, chunk) : DecoderData × Bytes → Result Decoded Error ←
+  count ← length(chunk)
+  if count > data.capacity - data.received then Err(CapacityExceeded) else decodeChunk(data, chunk, count)
+
+decodeChunk(data, chunk, count) : DecoderData × Bytes × Int → Result Decoded Error ←
+  start ← data.received - length(data.carry)
+  invalid ← at ↦ InvalidUtf8(start + at)
+  decoded ← mapErr(invalid, byteDecodeChunk(data.carry, chunk))?
+  Ok(⟨text: decoded.0 ∥ next: makeDecoder(data.capacity, data.received + count, decoded.1)⟩)
+
+## Signal EOF. An unfinished scalar reports the byte offset where it began.
+pub utf8Finish(input) : Utf8Decoder → Result Unit Error ←
+  match input
+    Utf8State(data) → finishDecoder(data)
+
+finishDecoder(data) : DecoderData → Result Unit Error ←
+  count ← length(data.carry)
+  if count = 0 then Ok(()) else Err(TruncatedUtf8(data.received - count))

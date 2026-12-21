@@ -48,6 +48,8 @@ pub enum Declaration<'a> {
     Variant {
         declaration: &'a Fragment,
         opaque: bool,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        parameters: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         cases: Option<&'a [super::variants::Case]>,
     },
@@ -215,6 +217,7 @@ impl Project {
             item.declaration = Declaration::Variant {
                 declaration: &def.name,
                 opaque: variant.opaque,
+                parameters: &variant.parameters,
                 cases: (!variant.opaque).then_some(&variant.cases),
             };
             return Ok(item);
@@ -440,9 +443,17 @@ impl InterfaceItem<'_> {
                     .unwrap();
                 }
             }
-            Declaration::Variant { opaque, cases, .. } => {
+            Declaration::Variant {
+                opaque,
+                parameters,
+                cases,
+                ..
+            } => {
                 let modifier = if *opaque { "opaque " } else { "" };
                 write!(out, "{visibility}{modifier}type {name}").unwrap();
+                if !parameters.is_empty() {
+                    write!(out, "[{}]", parameters.join(", ")).unwrap();
+                }
                 if let Some(cases) = cases {
                     let cases = cases
                         .iter()

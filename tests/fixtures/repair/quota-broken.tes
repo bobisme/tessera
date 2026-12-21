@@ -1,0 +1,2 @@
+main(xs) ←
+  ⟨prefix: xs → take 3⟩

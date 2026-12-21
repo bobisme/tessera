@@ -29,8 +29,9 @@ use crate::{
     abi::providers::WallImport,
     modules::{
         Capability, ClockDomain, DEFAULT_READ_LIMIT, Duration, EffectBindings, EffectGrants,
-        EffectProvider, Instant, IoError, Linked, OrderedPlan, ProviderError, ReadOutput,
-        ReadRequest, ScopedFile, Timestamp, bounded_read,
+        EffectProvider, Instant, IoError, Linked, OrderedPlan, ProviderContract, ProviderError,
+        ProviderRecovery, ProviderRequirements, ProviderSignature, ReadOutput, ReadRequest,
+        ScopedFile, Timestamp, bounded_read,
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams, VirtualSeedProvider},
@@ -833,7 +834,27 @@ impl World {
         package: &EffectGrants,
         delegated: &EffectGrants,
     ) -> Outcome<(String, Vec<String>)> {
-        self.run_with_channel(plan, raw, inspect, [operator, package, delegated], None)
+        self.run_with_requirements(
+            plan,
+            raw,
+            inspect,
+            [operator, package, delegated],
+            ProviderRequirements::default(),
+        )
+    }
+
+    /// Run against the selected virtual models under explicit provider requirements.
+    pub fn run_with_requirements(
+        &mut self,
+        plan: &OrderedPlan<'_>,
+        raw: &str,
+        inspect: bool,
+        grants: [&EffectGrants; 3],
+        requirements: ProviderRequirements,
+    ) -> Outcome<(String, Vec<String>)> {
+        self.with_entry(grants, None, requirements, |bindings| {
+            plan.run_entry(raw, inspect, bindings)
+        })
     }
 
     pub(crate) fn run_with_channel(
@@ -852,7 +873,17 @@ impl World {
             )
             .into());
         }
-        self.with_entry(grants, channel, |bindings| {
+        let requirements = ProviderRequirements {
+            recovery: channel.as_deref().map(|channel| {
+                if channel.checks_transcript() {
+                    ProviderRecovery::CheckedReplay
+                } else {
+                    ProviderRecovery::ModelReplay
+                }
+            }),
+            ..ProviderRequirements::default()
+        };
+        self.with_entry(grants, channel, requirements, |bindings| {
             plan.run_entry(raw, inspect, bindings)
         })
     }
@@ -861,6 +892,7 @@ impl World {
         &mut self,
         [operator, package, delegated]: [&EffectGrants; 3],
         channel: Option<&mut dyn Channel>,
+        requirements: ProviderRequirements,
         run: impl FnOnce(&mut EffectBindings<'_>) -> Result<T, ExecutionFailure>,
     ) -> Outcome<T> {
         self.check_running()?;
@@ -868,7 +900,8 @@ impl World {
         let tick = self.tick;
         let task = self.task;
         let mut provider = WorldProvider(self, task, channel);
-        let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
+        let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated)
+            .with_requirements(requirements);
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
         }
@@ -1403,6 +1436,33 @@ fn interpreter_stop(stop: Stop) -> ExecutionFailure {
 }
 
 impl EffectProvider for WorldProvider<'_, '_> {
+    fn provider_contract(&self, signature: ProviderSignature) -> Option<ProviderContract> {
+        if !signature.supported_by(self) {
+            return None;
+        }
+        let recovery = match self.2.as_deref() {
+            Some(channel)
+                if channel.active()
+                    && channel.checks_transcript()
+                    && matches!(
+                        signature.capability(),
+                        Capability::ReadText
+                            | Capability::WriteText
+                            | Capability::Rename
+                            | Capability::ReplaceFileAtomic
+                            | Capability::Stdin
+                            | Capability::Stdout
+                            | Capability::Stderr
+                            | Capability::RandomSystem
+                    ) =>
+            {
+                ProviderRecovery::CheckedReplay
+            }
+            _ => ProviderRecovery::ModelReplay,
+        };
+        Some(ProviderContract::new(signature, recovery))
+    }
+
     fn supports(&self, capability: Capability) -> bool {
         let version = match capability {
             Capability::Rename if self.0.providers.contains(&ProviderVersion::FilesV2) => {

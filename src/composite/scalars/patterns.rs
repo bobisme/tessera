@@ -98,10 +98,10 @@ impl Projection {
                 .map(|(_, ty)| ty.clone())
                 .ok_or_else(|| format!("pattern field {key} does not exist on {subject}")),
             Self::Payload(ctor, index) => {
-                if subject != &Kind::Nominal(ctor.nominal.clone()) {
+                if subject.nominal() != Some(&ctor.nominal) {
                     return Err(format!("pattern {} cannot match {subject}", ctor.case));
                 }
-                Ok(Kind::parse_at(&ctor.payload[*index], 0, names).unwrap())
+                Ok(ctor.payload_kinds(subject, names)?[*index].clone())
             }
             Self::SumPayload(case) => case
                 .payload(subject)
@@ -123,6 +123,36 @@ impl Projection {
 }
 
 impl Pattern {
+    /// Intersect two patterns on the same checked subject.
+    pub(super) fn intersect(&self, other: &Self) -> Option<Self> {
+        fn items(left: &[Pattern], right: &[Pattern]) -> Option<Vec<Pattern>> {
+            left.iter()
+                .zip(right)
+                .map(|(a, b)| a.intersect(b))
+                .collect()
+        }
+        Some(match (self, other) {
+            (Self::Any, p) | (p, Self::Any) => p.clone(),
+            (Self::Unit, Self::Unit) => Self::Unit,
+            (Self::Bool(a), Self::Bool(b)) if a == b => Self::Bool(*a),
+            (Self::Int(a, b), Self::Int(c, d)) if a <= d && c <= b => {
+                Self::Int(*a.max(c), *b.min(d))
+            }
+            (Self::Tuple(a), Self::Tuple(b)) => Self::Tuple(items(a, b)?),
+            (Self::Record(a), Self::Record(b)) => Self::Record(
+                a.iter()
+                    .zip(b)
+                    .map(|((key, a), (_, b))| Some((key.clone(), a.intersect(b)?)))
+                    .collect::<Option<_>>()?,
+            ),
+            (Self::Case(a, x), Self::Case(b, y)) if a.nominal == b.nominal && a.case == b.case => {
+                Self::Case(a.clone(), items(x, y)?)
+            }
+            (Self::Sum(a, x), Self::Sum(b, y)) if a == b => Self::Sum(*a, items(x, y)?),
+            _ => return None,
+        })
+    }
+
     pub(super) fn rust_test(&self, value: &str) -> String {
         let test_fields = |base: &str, fields: &[Self]| {
             fields
@@ -199,9 +229,10 @@ impl Pattern {
                     kinds.iter().map(|(_, k)| k.clone()).collect(),
                 )
             }
-            (Self::Case(ctor, items), Kind::Nominal(id)) if &ctor.nominal == id => {
-                (items.iter().collect(), payload(ctor, &types.names))
-            }
+            (Self::Case(ctor, items), ty) if ty.nominal() == Some(&ctor.nominal) => (
+                items.iter().collect(),
+                ctor.payload_kinds(ty, &types.names)?,
+            ),
             (Self::Sum(case, items), ty) => {
                 let kind = case
                     .payload(ty)
@@ -285,13 +316,6 @@ impl Match {
     }
 }
 
-fn payload(ctor: &Constructor, names: &BTreeMap<String, Nominal>) -> Vec<Kind> {
-    ctor.payload
-        .iter()
-        .map(|ty| Kind::parse_at(ty, 0, names).unwrap())
-        .collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Head {
     Other,
@@ -358,6 +382,18 @@ pub(crate) struct CaseDelta<'a> {
 }
 
 impl Space<'_> {
+    pub(super) fn possible(
+        &self,
+        ty: &Kind,
+        covered: &[&Pattern],
+        query: &Pattern,
+        budget: &mut usize,
+    ) -> Result<bool, String> {
+        let rows = covered.iter().map(|p| vec![*p]).collect::<Vec<_>>();
+        self.witness(std::slice::from_ref(ty), &rows, &[query], budget, 0)
+            .map(|w| w.is_some())
+    }
+
     fn heads<'a>(
         &self,
         ty: &Kind,
@@ -397,7 +433,9 @@ impl Space<'_> {
                 Head::Record(fields.iter().map(|(key, _)| key.clone()).collect()),
                 fields.iter().map(|(_, ty)| ty.clone()).collect(),
             )],
-            Kind::Nominal(id) if !id.opaque || self.owner == Some(id.module.as_path()) => {
+            Kind::Nominal(id) | Kind::Applied(id, _)
+                if !id.opaque || self.owner == Some(id.module.as_path()) =>
+            {
                 let delta = self.delta.filter(|delta| delta.variant == id);
                 self.types.cases[id]
                     .iter()
@@ -405,7 +443,8 @@ impl Space<'_> {
                     .map(|ctor| {
                         (
                             Head::Case(ctor.case.clone()),
-                            payload(ctor, &self.types.names),
+                            ctor.payload_kinds(ty, &self.types.names)
+                                .expect("well-formed variant payload"),
                         )
                     })
                     // Old checked patterns cannot project a constructor that

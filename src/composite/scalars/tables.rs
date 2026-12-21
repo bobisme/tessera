@@ -11,7 +11,9 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TableOp {
     MapFromEntries,
+    GroupEntries,
     MapInsert,
+    StoreOptionalEntry,
     MapRemove,
     MapGet,
     MapEntries,
@@ -27,7 +29,9 @@ pub(crate) enum TableOp {
 impl TableOp {
     const OPERATIONS: &[Self] = &[
         Self::MapFromEntries,
+        Self::GroupEntries,
         Self::MapInsert,
+        Self::StoreOptionalEntry,
         Self::MapRemove,
         Self::MapGet,
         Self::MapEntries,
@@ -50,7 +54,9 @@ impl TableOp {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::MapFromEntries => "mapFromEntries",
+            Self::GroupEntries => "groupEntries",
             Self::MapInsert => "mapInsert",
+            Self::StoreOptionalEntry => "storeOptionalEntry",
             Self::MapRemove => "mapRemove",
             Self::MapGet => "mapGet",
             Self::MapEntries => "mapEntries",
@@ -66,7 +72,7 @@ impl TableOp {
 
     pub(super) fn arity(self) -> usize {
         match self {
-            Self::MapInsert => 3,
+            Self::MapInsert | Self::StoreOptionalEntry => 3,
             Self::MapRemove
             | Self::MapGet
             | Self::SetInsert
@@ -88,7 +94,7 @@ impl TableOp {
                 _ => None,
             },
             (Self::SetItems, Kind::Seq(key)) => Some(Kind::Set(key.clone())),
-            (Self::MapInsert | Self::MapRemove, map @ Kind::Map(..))
+            (Self::MapInsert | Self::StoreOptionalEntry | Self::MapRemove, map @ Kind::Map(..))
             | (Self::SetInsert | Self::SetRemove, map @ Kind::Set(_)) => Some(map.clone()),
             _ => None,
         }
@@ -112,7 +118,7 @@ impl TableOp {
             }
         };
         Ok(match (self, value) {
-            (Self::MapFromEntries, Seq(pair)) => {
+            (Self::MapFromEntries | Self::GroupEntries, Seq(pair)) => {
                 let Tuple(items) = pair.as_ref() else {
                     return Err(fail());
                 };
@@ -120,7 +126,12 @@ impl TableOp {
                     return Err(fail());
                 };
                 key.require_hashable()?;
-                Map(key.clone().into(), value.clone().into())
+                let value = if self == Self::GroupEntries {
+                    Kind::seq(value.clone())
+                } else {
+                    value.clone()
+                };
+                Map(key.clone().into(), value.into())
             }
             (Self::SetFromItems, _) | (Self::Frequencies, _) => {
                 let key = match (self, value) {
@@ -141,10 +152,19 @@ impl TableOp {
                 check("key", key, extra.next().expect("checked arity"))?;
                 Bool
             }
-            (Self::MapInsert | Self::MapRemove | Self::MapGet, Map(key, item)) => {
+            (
+                Self::MapInsert | Self::StoreOptionalEntry | Self::MapRemove | Self::MapGet,
+                Map(key, item),
+            ) => {
                 check("key", key, extra.next().expect("checked arity"))?;
                 if self == Self::MapInsert {
                     check("value", item, extra.next().expect("checked arity"))?;
+                } else if self == Self::StoreOptionalEntry {
+                    check(
+                        "value",
+                        &Kind::Option(item.clone()),
+                        extra.next().expect("checked arity"),
+                    )?;
                 }
                 if self == Self::MapGet {
                     item.as_ref().clone()
@@ -179,6 +199,18 @@ impl TableOp {
                 }
                 Map(table.into())
             }
+            (Self::GroupEntries, Seq(entries)) => {
+                let mut groups = Table::<Vec<Scalar>>::default();
+                for entry in entries.iter() {
+                    let Tuple(pair) = entry else {
+                        unreachable!("checked map entry")
+                    };
+                    groups
+                        .get_or_insert(Key::try_from(&pair[0])?, Vec::new())
+                        .push(pair[1].clone());
+                }
+                Map(groups.map_values(|items| Seq(items.into())).into())
+            }
             (Self::SetFromItems, _) => set_from_items(linear_items(value))?,
             (Self::Frequencies, _) => {
                 let mut table = Table::default();
@@ -212,6 +244,23 @@ impl TableOp {
                 check_value(&item, expected)?;
                 let mut result = table.clone();
                 Arc::make_mut(&mut result).insert(key, item);
+                Map(result)
+            }
+            (Self::StoreOptionalEntry, Map(table)) => {
+                let key = key()?;
+                let Some(Option(item)) = extras.next() else {
+                    unreachable!("checked optional map value")
+                };
+                let mut result = table.clone();
+                if let Some(item) = item {
+                    let Kind::Map(_, expected) = kind else {
+                        unreachable!("checked map result")
+                    };
+                    check_value(&item, expected)?;
+                    Arc::make_mut(&mut result).insert(key, item.as_ref().clone());
+                } else {
+                    Arc::make_mut(&mut result).remove(&key);
+                }
                 Map(result)
             }
             (Self::MapRemove, Map(table)) => {
@@ -316,7 +365,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
             }
             error => json!(error.code()),
         },
-        Variant(..) | JsonBuffer(_) => {
+        Variant(..) | AppendBuffer(_) => {
             unreachable!("nominal values have no sorted JSON representation")
         }
         RandomKey(key) => json!(key.0.as_ref()),

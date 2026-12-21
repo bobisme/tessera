@@ -1,0 +1,18 @@
+use std.machine (foldMachine)
+
+type State ← Pending() | Authorized() | Shipped()
+type Change ← ⟨state: State ∥ commands: Seq Int⟩
+
+accept(state) : State → Result (Option Change) Int ←
+  Ok(Some(⟨state: state ∥ commands: []⟩))
+
+step(state, event) : State × Int → Result (Option Change) Int
+  effects
+  ←
+    match (state, event)
+      (Pending, 1) → accept(Authorized())
+      (Pending, 2) → Err(1)
+      (Authorized, 2) → accept(Shipped())
+      _ → Ok(None())
+
+main(events) : Seq Int → State ← foldMachine(step, Pending(), events)

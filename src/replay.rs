@@ -17,6 +17,10 @@ pub(crate) trait Channel {
         true
     }
 
+    fn checks_transcript(&self) -> bool {
+        false
+    }
+
     fn before(&mut self, request: &Request) -> Result<(), ExecutionFailure>;
     fn after(&mut self, observation: Observation) -> Result<(), ExecutionFailure>;
 }

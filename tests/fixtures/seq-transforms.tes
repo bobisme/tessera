@@ -1,0 +1,17 @@
+use std.seq as seq
+
+type ZipError ← (Int, Int)
+type Transforms ← ⟨indexed: Seq (Int, String) ∥ get: Option Int ∥ updated: Option (Seq Int) ∥ parts: (Seq Int, Seq Int) ∥ zip: Result (Seq (Int, String)) ZipError ∥ shortest: Seq (Int, String) ∥ interleaved: Seq Int ∥ windows: Result (Seq (Seq Int)) Int ∥ chunks: Result (Seq (Seq Int)) Int ∥ scanned: Seq Int ∥ seeded: Seq Int⟩
+
+main(xs, ys, labels, width, index) : Seq Int × Seq Int × Seq String × Int × Int → Transforms ←
+  ⟨ indexed: seq.mapIndexed((i, label) ↦ (i, label), labels)
+    ∥ get: seq.get(index, xs)
+    ∥ updated: seq.set(index, 9, xs)
+    ∥ parts: seq.partition(x ↦ x > 0, xs)
+    ∥ zip: seq.zip(xs, labels)
+    ∥ shortest: seq.zipShortest(xs, labels)
+    ∥ interleaved: seq.interleave(xs, ys)
+    ∥ windows: seq.windows(width, xs)
+    ∥ chunks: seq.chunks(width, xs)
+    ∥ scanned: seq.scanAfter((total, x) ↦ total + x, 100, xs)
+    ∥ seeded: seq.scanWithSeed((total, x) ↦ total + x, 100, xs) ⟩

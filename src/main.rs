@@ -3,6 +3,7 @@ mod case_cli;
 mod ci_evidence;
 mod context_cli;
 mod coverage_cli;
+mod machine_cli;
 mod migration_cli;
 mod native_inventory;
 mod native_tests;
@@ -118,6 +119,10 @@ fn check_project(
                 note(&format!(
                     "{label}: symbolic signature checked; body checked at call sites"
                 ));
+                continue;
+            }
+            if !selected && !def.is_hole() && project.is_row_template(source, def) {
+                note(&format!("{label}: record rows checked at call sites"));
                 continue;
             }
             if !selected
@@ -780,7 +785,51 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-const SPEC_USAGE: &str = "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]";
+const SPEC_USAGE: &str = "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]] | --adequacy [--account PARAM:FIELD] [--allow CAPABILITY]...]";
+
+fn spec_adequacy(
+    args: Vec<String>,
+    only: Option<&str>,
+    requested: Option<&str>,
+) -> Result<ExitCode, String> {
+    let mut account = None;
+    let mut allow = vec![];
+    let mut path = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => {} // Adequacy always emits JSON.
+            "--account" if account.is_none() => {
+                account = Some(args.next().ok_or(SPEC_USAGE)?);
+            }
+            "--allow" => allow.push(args.next().ok_or(SPEC_USAGE)?),
+            _ if !arg.starts_with("--") && path.is_none() => path = Some(arg),
+            _ => return Err(SPEC_USAGE.into()),
+        }
+    }
+    let account = account
+        .as_deref()
+        .map(|value| {
+            value
+                .split_once(':')
+                .filter(|(parameter, field)| !parameter.is_empty() && !field.is_empty())
+                .ok_or("--account expects PARAM:FIELD")
+        })
+        .transpose()?;
+    let path = path.ok_or(SPEC_USAGE)?;
+    let project = if path == "-" {
+        tessera::modules::source_edition(path.as_ref(), requested)?;
+        tessera::modules::Project::from_stdin(read_text(&path)?)?
+    } else {
+        tessera::modules::Project::load_edition(&path, requested)?
+    };
+    let report = project.spec_adequacy(only, account, &allow)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    Ok(ExitCode::SUCCESS)
+}
 
 fn completions(args: &[String]) -> Result<ExitCode, String> {
     const USAGE: &str =
@@ -857,9 +906,17 @@ fn spec_json(
 }
 
 fn spec(args: &[String]) -> Result<ExitCode, String> {
+    if args == ["--help"] {
+        println!("{SPEC_USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut args = args.to_vec();
     let requested = take_edition(&mut args)?;
     let only = take_only(&mut args)?;
+    if let Some(i) = args.iter().position(|a| a == "--adequacy") {
+        args.remove(i);
+        return spec_adequacy(args, only.as_deref(), requested);
+    }
     if let Some(i) = args.iter().position(|a| a == "--json") {
         args.remove(i);
         let mut option = |flag: &str| -> Result<Option<String>, String> {
@@ -1238,6 +1295,21 @@ fn execute(
     if args.first().is_some_and(|s| s == "context") {
         return Ok(context_cli::run(&args[1..])?);
     }
+    if args.first().is_some_and(|s| s == "machine") {
+        return Ok(machine_cli::run(&args[1..])?);
+    }
+    if args.first().is_some_and(|s| s == "semantic-diff") {
+        use tessera::modules::semantic_diff;
+        let [_, old, new] = args.as_slice() else {
+            return Err("usage: tessera semantic-diff OLD NEW".into());
+        };
+        let old = semantic_diff::load(std::path::Path::new(old))
+            .map_err(|err| format!("before snapshot: {err}"))?;
+        let new = semantic_diff::load(std::path::Path::new(new))
+            .map_err(|err| format!("after snapshot: {err}"))?;
+        let review = semantic_diff::compare(&old, &new)?;
+        return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
     if args.first().is_some_and(|s| s == "codec") {
         use std::io::Read;
         use tessera::modules::codec::MAX_INPUT_BYTES;
@@ -1456,10 +1528,11 @@ fn execute(
         context_cli::USAGE
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       {}\n       tessera random --help",
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
         native_tests::USAGE,
         coverage_cli::USAGE,
-        simulation_cli::USAGE
+        simulation_cli::USAGE,
+        machine_cli::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -1471,7 +1544,7 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!(
-        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {CODEC_USAGE}\n       {}",
+        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       tessera semantic-diff OLD NEW\n       {CODEC_USAGE}\n       {}",
         migration_cli::USAGE
     );
     let help = format!(
@@ -2194,6 +2267,9 @@ fn main() -> ExitCode {
         Some("rename") => rename(&args[1..]),
         Some("check") => check(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("test") => native_tests::run(&args[1..]),
+        Some("case") if args.get(1).is_some_and(|arg| arg == "repair") => {
+            case_cli::repair(&args[2..])
+        }
         Some("sim") => simulation_cli::run(&args[1..]),
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("replay") => replay_cli::run(&args[1..]),

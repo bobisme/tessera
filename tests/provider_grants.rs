@@ -187,6 +187,20 @@ fn package_restriction_cannot_be_overridden_and_denied_operations_do_not_dispatc
     assert_eq!(world.file("data"), Some("original"));
     assert_eq!(world.stdout(), "data\n");
 
+    let mut strict_world = VirtualProvider::default().with_file("data", "original");
+    let mut strict = EffectBindings::new(&mut strict_world, &grants, &grants, &grants)
+        .with_requirements(tessera::modules::ProviderRequirements {
+            preflight_grants: true,
+            ..Default::default()
+        });
+    let failure = plan.run(r#"["data"]"#, false, &mut strict).unwrap_err();
+    assert!(
+        failure.message.contains("provider grant mismatch"),
+        "{failure}"
+    );
+    assert_eq!(strict_world.file("data"), Some("original"));
+    assert!(strict_world.stdout().is_empty());
+
     for mode in [Mode::Optimized, Mode::Reference] {
         let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
         let mut coverage =

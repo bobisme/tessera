@@ -1,0 +1,79 @@
+## Join strict sequences in outer then inner order.
+pub concat(parts) ← concatSeq(parts)
+
+## Append the right sequence to the left.
+pub append(left, right) ← concat(two(left, right))
+
+## Use a zero-based offset. Negative and out-of-range offsets return None.
+pub get(index, items) ←
+  if index < 0 or index ≥ length(items) then None() else Some(items[index])
+
+## Replace the item at a zero-based offset. An invalid offset returns None.
+pub set(index, value, items) ←
+  if index < 0 or index ≥ length(items) then None() else Some(replaceAt(index, value, items))
+
+replaceAt(index, value, items) ← mapIndexed((i, item) ↦ if i = index then value else item, items)
+
+indices(items) ← scan((index, ignored) ↦ index + 1, -1, items)
+
+## Invoke mapper(index, item) once per item in order, starting at index zero.
+pub mapIndexed(mapper, items) ← map(index ↦ mapper(index, items[index]), indices(items))
+
+## Return (matching, other), keeping input order on both sides.
+pub partition(predicate, items) ←
+  mask ← map(predicate, items)
+  (filter(mask, items), filter(map(flag ↦ not(flag), mask), items))
+
+## Pair corresponding items. Return Err((leftLength, rightLength)) if lengths differ.
+pub zip(left, right) ←
+  leftCount ← length(left)
+  rightCount ← length(right)
+  if leftCount = rightCount then Ok(pairPrefix(leftCount, left, right)) else Err((leftCount, rightCount))
+
+## Pair corresponding items up to the length of the shorter input.
+pub zipShortest(left, right) ← pairPrefix(minimum(length(left), length(right)), left, right)
+
+pairPrefix(count, left, right) ←
+  map(index ↦ (left[index], right[index]), indices(slice(0, count, left)))
+
+minimum(a, b) ← if a < b then a else b
+
+## Alternate left and right items starting on the left, then append the unpaired tail.
+pub interleave(left, right) ←
+  count ← minimum(length(left), length(right))
+  paired ← map(pairItems, pairPrefix(count, left, right))
+  tail ← if count < length(left) then slice(count, length(left), left) else slice(count, length(right), right)
+  append(concat(paired), tail)
+
+pairItems(entry) ←
+  match entry
+    (a, b) → two(a, b)
+
+# Mapping produces Seq even when items are numeric or themselves sequences.
+two(a, b) ← map(index ↦ if index = 0 then a else b, [0,1])
+
+## Return every full consecutive window, advancing one item at a time.
+pub windows(width, items) ←
+  if width ≤ 0 then Err(width) else Ok(fullWindows(width, length(items), items))
+
+fullWindows(width, count, items) ←
+  starts ← if width > count then 0 else count - width + 1
+  map(start ↦ slice(start, start + width, items), indices(slice(0, starts, items)))
+
+## Return disjoint consecutive chunks, keeping the final short chunk.
+pub chunks(width, items) ←
+  if width ≤ 0 then Err(width) else Ok(allChunks(width, length(items), items))
+
+allChunks(width, count, items) ←
+  chunksCount ← if count = 0 then 0 else 1 + quotient(count - 1, width)
+  map(index ↦ oneChunk(index × width, width, count, items), indices(slice(0, chunksCount, items)))
+
+oneChunk(start, width, count, items) ← slice(start, start + minimum(width, count - start), items)
+
+## Emit the state after each input item. The seed is not emitted.
+pub scanAfter(step, seed, items) ← scan(step, seed, items)
+
+## Emit the seed before the states produced by the ordered scan.
+pub scanWithSeed(step, seed, items) ← append(singleton(seed), scan(step, seed, items))
+
+singleton(item) ← map(ignored ↦ item, [0])

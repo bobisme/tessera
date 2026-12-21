@@ -1,0 +1,3 @@
+use std.bytes (ByteView, View)
+
+main(input) : Bytes → View ← ByteView(⟨source: input ∥ at: 0 ∥ end: 1⟩)

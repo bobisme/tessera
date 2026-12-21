@@ -21,12 +21,16 @@ impl Kind {
                 }
                 Kind::Tuple(items) => items.iter().any(|item| visit(item, types, seen)),
                 Kind::Record(fields) => fields.iter().any(|(_, field)| visit(field, types, seen)),
-                Kind::Nominal(nominal) => {
+                Kind::Nominal(nominal) | Kind::Applied(nominal, _) => {
+                    if let Kind::Applied(_, args) = kind
+                        && args.iter().any(|arg| visit(arg, types, seen))
+                    {
+                        return true;
+                    }
                     seen.insert(nominal.clone())
                         && types.cases.get(nominal).into_iter().flatten().any(|case| {
-                            case.payload.iter().any(|payload| {
-                                Kind::parse_at(payload, 0, &types.names)
-                                    .is_some_and(|kind| visit(&kind, types, seen))
+                            case.payload_kinds(kind, &types.names).is_ok_and(|payload| {
+                                payload.iter().any(|kind| visit(kind, types, seen))
                             })
                         })
                 }

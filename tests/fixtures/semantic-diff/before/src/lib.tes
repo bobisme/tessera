@@ -1,0 +1,5 @@
+pub use calc (Row, score, count as itemCount)
+use calc (emit)
+
+pub summarize(xs) ← score xs
+pub out(text) : String → Unit ← emit(text)

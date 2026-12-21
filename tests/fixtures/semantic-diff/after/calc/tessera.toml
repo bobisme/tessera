@@ -1,0 +1,6 @@
+[package]
+name = "reviewCalc"
+version = "0.2.0"
+
+[grants]
+stdout = true

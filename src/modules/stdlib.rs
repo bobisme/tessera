@@ -46,6 +46,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "nn.tes" => Some(include_str!("../../stdlib/1/nn.tes")),
         "observe.tes" => Some(include_str!("../../stdlib/1/observe.tes")),
         "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
+        "seq.tes" => Some(include_str!("../../stdlib/1/seq.tes")),
         "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "task.tes" => Some(include_str!("../../stdlib/1/task.tes")),
@@ -63,8 +64,11 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
             name,
             "unicodeLower" | "unicodeWords" | "unicodeWordFrequencies"
         ),
+        Some("bytes.tes") => crate::composite::scalars::ByteOp::named(name).is_some(),
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
+        Some("seq.tes") => name == "concatSeq",
+        Some("collections.tes") => matches!(name, "groupEntries" | "storeOptionalEntry"),
         _ => false,
     }
 }

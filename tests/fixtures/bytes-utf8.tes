@@ -1,0 +1,9 @@
+use std.bytes as bytes
+use std.bytes (Error)
+
+main(capacity, first, second) : Int × Bytes × Bytes → Result (String, String) Error ←
+  decoder ← bytes.utf8Decoder(capacity)?
+  left ← bytes.utf8Feed(decoder, first)?
+  right ← bytes.utf8Feed(left.next, second)?
+  ended ← bytes.utf8Finish(right.next)?
+  Ok((left.text, right.text))

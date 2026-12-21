@@ -1,0 +1,12 @@
+use std.io (printOrFail)
+
+pub type Row ← ⟨id: Int ∥ ready: Bool⟩
+  codec 2
+
+pub score(xs)
+  spec
+    requires length xs > 0
+  ← sum xs
+
+pub tally(xs) ← length xs
+pub emit(text) : String → Unit ← printOrFail(text)

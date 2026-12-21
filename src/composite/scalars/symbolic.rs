@@ -1,12 +1,16 @@
 use super::{Kind, Nominal};
 use crate::{
+    modules::variants::Constructor,
     products::{self, Layout},
     source,
     symbols::{self, Scope, Substitution, Term},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-type Bindings = Substitution<Kind, usize, Nominal, String>;
+mod entry;
+pub(super) use entry::{Entry, heterogeneous_inputs};
+
+type Bindings = Substitution<Kind, usize, Kind, String>;
 type Pattern = Layout<Leaf>;
 
 #[derive(Clone, Debug)]
@@ -15,6 +19,8 @@ enum Leaf {
     Type(String),
     Nominal(String),
     Dense(Box<Leaf>, Vec<Axis>),
+    Applied(Nominal, Vec<Pattern>),
+    Collection(String, Vec<Pattern>),
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +54,19 @@ pub(crate) struct Boundary {
 #[derive(Default)]
 pub(super) struct Calls(BTreeMap<usize, Bindings>);
 
+pub(super) fn application<'a>(
+    text: &'a str,
+    names: &'a BTreeMap<String, Nominal>,
+) -> Option<(&'a Nominal, impl Iterator<Item = &'a str>)> {
+    let (head, args) = text.split_once('[')?;
+    let head = names.get(head.trim_end())?;
+    let args = args.strip_suffix(']')?;
+    if head.arity == 0 || products::split(args, ',').count() != head.arity {
+        return None;
+    }
+    Some((head, products::split(args, ',')))
+}
+
 /// Explicit symbolic type heads distinguish helper templates from the
 /// existing ranked signatures, which already have their own Nat inference.
 pub(crate) fn explicit(text: &str) -> bool {
@@ -74,7 +93,7 @@ impl Helper {
                 });
             }
             let pattern = products::parse_type_with_unit(&text, true)?
-                .try_map(&mut |ty| Leaf::parse(ty, &mut scope, role, input, names, true))?;
+                .try_map(&mut |ty| Leaf::parse(ty, &mut scope, role, input, names, 0))?;
             Ok::<_, String>(Annotation {
                 text,
                 pattern: Some(Arc::new(pattern)),
@@ -119,16 +138,45 @@ impl Leaf {
         role: &str,
         input: bool,
         names: &BTreeMap<String, Nominal>,
-        allow_dense: bool,
+        depth: usize,
     ) -> Result<Self, String> {
+        if depth >= 96 {
+            return Err("symbolic type nesting is too deep".into());
+        }
         let ty = ty.trim();
         if let Some(kind) = Kind::parse_at(ty, 0, names) {
             kind.check_table_keys()?;
             return Ok(Self::Concrete(kind));
         }
         let unsupported = || format!("unsupported or unknown scalar type '{ty}'");
+        let mut parse = |ty| {
+            products::parse_type_with_unit(ty, true)?
+                .try_map(&mut |ty| Self::parse(ty, scope, role, input, names, depth + 1))
+        };
+        if let Some((head, args)) = application(ty, names) {
+            return Ok(Self::Applied(
+                head.clone(),
+                args.map(parse).collect::<Result<_, _>>()?,
+            ));
+        }
         let (head, rest) = ty.split_once(char::is_whitespace).ok_or_else(unsupported)?;
         let rest = rest.trim();
+        let args = match head {
+            "Seq" | "Set" | "Option" | "Secret" | "Transition" => vec![rest],
+            "Map" | "Result" | "Stream" => {
+                let key = products::split_where(rest, char::is_whitespace)
+                    .next()
+                    .unwrap();
+                vec![key, rest[key.len()..].trim_start()]
+            }
+            _ => vec![],
+        };
+        if !args.is_empty() {
+            return Ok(Self::Collection(
+                head.into(),
+                args.into_iter().map(&mut parse).collect::<Result<_, _>>()?,
+            ));
+        }
         if matches!(head, "Type" | "Nominal") {
             if !source::identifier(rest) || rest == "_" {
                 return Err(format!("expected a symbol after {head}"));
@@ -145,7 +193,7 @@ impl Leaf {
                 Self::Nominal(rest.into())
             });
         }
-        if !allow_dense || !matches!(head, "Vec" | "Matrix" | "Array") {
+        if !matches!(head, "Vec" | "Matrix" | "Array") {
             return Err(unsupported());
         }
         let element = products::split_where(rest, char::is_whitespace)
@@ -156,12 +204,13 @@ impl Leaf {
             .strip_prefix('(')
             .and_then(|s| s.strip_suffix(')'))
             .unwrap_or(element);
-        let element = Self::parse(element, scope, role, input, names, false)?;
+        let element = Self::parse(element, scope, role, input, names, depth + 1)?;
         if !matches!(
             &element,
             Self::Type(_)
                 | Self::Concrete(Kind::Int(_) | Kind::Real | Kind::F32 | Kind::Bool | Kind::Rune)
-        ) {
+        ) && !matches!((&element, head), (Self::Concrete(Kind::String), "Vec"))
+        {
             return Err("a symbolic dense array requires a dense element Type".into());
         }
         let dims = if head == "Array" {
@@ -206,13 +255,20 @@ impl Leaf {
         origin: &str,
     ) -> Result<Kind, String> {
         match (self, actual) {
-            (Self::Concrete(expected), actual) if expected.accepts(actual) => Ok(expected.clone()),
+            (Self::Concrete(expected), actual)
+                if expected == actual || !call.invariant && expected.accepts(actual) =>
+            {
+                Ok(expected.clone())
+            }
             (Self::Concrete(expected), actual) => Err(format!("expected {expected}, got {actual}")),
             (Self::Type(name), actual) => {
-                if actual.has_unresolved_component() {
+                if actual.has_unresolved_component() && !matches!(actual, Kind::Bottom) {
                     return Err(format!("cannot infer Type '{name}' from {actual}"));
                 }
-                let inferred = if actual.integer() {
+                if *actual == Kind::Bottom && call.bindings.get(name).is_none() && !call.invariant {
+                    return Err(format!("cannot infer Type '{name}' from {actual}"));
+                }
+                let inferred = if actual.integer() && !call.invariant {
                     Kind::INT
                 } else {
                     actual.clone()
@@ -222,13 +278,13 @@ impl Leaf {
                 };
                 Ok(expected)
             }
-            (Self::Nominal(name), Kind::Nominal(identity)) => {
-                let Term::Identity(expected) =
-                    call.resolve(name, Term::Identity(identity.clone()), origin)?
+            (Self::Nominal(name), actual) if actual.nominal().is_some() => {
+                let Term::Identity(_) =
+                    call.resolve(name, Term::Identity(actual.clone()), origin)?
                 else {
                     unreachable!("kind checked in the signature")
                 };
-                Ok(Kind::Nominal(expected))
+                Ok(actual.clone())
             }
             (Self::Nominal(name), actual) => Err(format!(
                 "Identity '{name}' requires a nominal variant, got {actual}"
@@ -243,10 +299,15 @@ impl Leaf {
                     .enumerate()
                     .map(|(index, (axis, &actual))| match axis {
                         Axis::Wildcard => Ok(actual),
-                        Axis::Fixed(n) if actual.is_none_or(|actual| *n == actual) => Ok(Some(*n)),
-                        Axis::Fixed(n) => {
-                            Err(format!("expected extent {n}, got {}", actual.unwrap()))
+                        Axis::Fixed(n)
+                            if actual == Some(*n) || !call.invariant && actual.is_none() =>
+                        {
+                            Ok(Some(*n))
                         }
+                        Axis::Fixed(n) => Err(format!(
+                            "expected extent {n}, got {}",
+                            actual.map_or("_".into(), |n| n.to_string())
+                        )),
                         Axis::Symbol(name) => {
                             let actual = actual.ok_or_else(|| {
                                 format!("cannot infer Nat '{name}' from an unknown extent")
@@ -269,6 +330,59 @@ impl Leaf {
                 "expected a dense array of rank {}, got {actual}",
                 axes.len()
             )),
+            (Self::Applied(head, args), Kind::Applied(actual_head, actual_args))
+                if head == actual_head =>
+            {
+                let prior = std::mem::replace(&mut call.invariant, true);
+                let check = args
+                    .iter()
+                    .zip(actual_args.iter())
+                    .enumerate()
+                    .try_for_each(|(index, (arg, actual))| {
+                        call.check(
+                            arg,
+                            actual,
+                            &format!("{origin} type argument {}", index + 1),
+                        )?;
+                        Ok(())
+                    });
+                call.invariant = prior;
+                check.map(|()| actual.clone())
+            }
+            (Self::Applied(head, _), actual) => Err(format!("expected {head}, got {actual}")),
+            (Self::Collection(head, args), actual) => {
+                let expected = match (head.as_str(), actual) {
+                    ("Seq", Kind::Seq(arg)) => Kind::Seq(call.check(&args[0], arg, origin)?.into()),
+                    ("Set", Kind::Set(arg)) => Kind::Set(call.check(&args[0], arg, origin)?.into()),
+                    ("Option", Kind::Option(arg)) => {
+                        Kind::Option(call.check(&args[0], arg, origin)?.into())
+                    }
+                    ("Secret", Kind::Secret(arg)) => {
+                        call.check(&args[0], arg, origin)?;
+                        actual.clone()
+                    }
+                    ("Transition", Kind::Transition(arg)) => {
+                        Kind::Transition(call.check(&args[0], arg, origin)?.into())
+                    }
+                    ("Map", Kind::Map(a, b))
+                    | ("Result", Kind::Result(a, b))
+                    | ("Stream", Kind::Stream(a, b)) => {
+                        let a = call
+                            .check(&args[0], a, &format!("{origin} {head} component 1"))?
+                            .into();
+                        let b = call
+                            .check(&args[1], b, &format!("{origin} {head} component 2"))?
+                            .into();
+                        match head.as_str() {
+                            "Map" => Kind::Map(a, b),
+                            "Result" => Kind::Result(a, b),
+                            _ => Kind::Stream(a, b),
+                        }
+                    }
+                    _ => return Err(format!("expected {head}, got {actual}")),
+                };
+                Ok(expected)
+            }
         }
     }
 }
@@ -276,22 +390,25 @@ impl Leaf {
 struct Invocation<'a> {
     bindings: &'a mut Bindings,
     input: bool,
+    invariant: bool,
 }
 
 impl Invocation<'_> {
     fn resolve(
         &mut self,
         name: &str,
-        actual: Term<Kind, usize, Nominal>,
+        actual: Term<Kind, usize, Kind>,
         origin: &str,
-    ) -> Result<Term<Kind, usize, Nominal>, String> {
+    ) -> Result<Term<Kind, usize, Kind>, String> {
         if let Some((expected, first)) = self.bindings.get(name) {
             let conflict =
                 |kind, expected: &dyn std::fmt::Display, actual: &dyn std::fmt::Display| {
                     format!("{kind} '{name}' from {first} is {expected}, but {origin} has {actual}")
                 };
             return match (expected, &actual) {
-                (Term::Type(a), Term::Type(b)) if a.accepts(b) => Ok(Term::Type(a.clone())),
+                (Term::Type(a), Term::Type(b)) if a == b || !self.invariant && a.accepts(b) => {
+                    Ok(Term::Type(a.clone()))
+                }
                 (Term::Nat(a), Term::Nat(b)) if a == b => Ok(Term::Nat(*a)),
                 (Term::Identity(a), Term::Identity(b)) if a == b => Ok(Term::Identity(a.clone())),
                 (Term::Type(a), Term::Type(b)) => Err(conflict("Type", a, b)),
@@ -345,6 +462,24 @@ impl Invocation<'_> {
 }
 
 impl Calls {
+    pub(super) fn result_context(
+        &self,
+        boundary: &Boundary,
+        text: &str,
+        names: &BTreeMap<String, Nominal>,
+    ) -> Option<Kind> {
+        if boundary.argument.is_some() {
+            return None;
+        }
+        let bindings = self.0.get(&boundary.call)?;
+        Kind::parse_in(text, 0, names, &|name| {
+            let (Term::Type(kind), _) = bindings.get(name)? else {
+                return None;
+            };
+            Some(kind.clone())
+        })
+    }
+
     pub(super) fn check(&mut self, boundary: &Boundary, actual: &Kind) -> Result<Kind, String> {
         let role = match boundary.argument {
             Some(index) => format!("argument {}", index + 1),
@@ -353,6 +488,7 @@ impl Calls {
         let mut call = Invocation {
             bindings: self.0.entry(boundary.call).or_default(),
             input: boundary.argument.is_some(),
+            invariant: false,
         };
         let checked = call.check(&boundary.pattern, actual, &role);
         if boundary.argument.is_none() {
@@ -364,5 +500,83 @@ impl Calls {
                 Ok(kind)
             })
             .map_err(|error| format!("{} ({role}): {error}", boundary.declaration))
+    }
+}
+
+impl Constructor {
+    pub(super) fn payload_kinds(
+        &self,
+        instance: &Kind,
+        names: &BTreeMap<String, Nominal>,
+    ) -> Result<Vec<Kind>, String> {
+        let args: &[Kind] = match instance {
+            Kind::Applied(_, args) => args,
+            _ => &[],
+        };
+        self.payload
+            .iter()
+            .map(|ty| {
+                let kind = Kind::parse_in(ty, 0, names, &|name| {
+                    let index = self
+                        .parameters
+                        .iter()
+                        .position(|parameter| parameter == name)?;
+                    args.get(index).cloned()
+                })
+                .ok_or_else(|| format!("cannot specialize {} payload type '{ty}'", self.case))?;
+                kind.check_table_keys()?;
+                Ok(kind)
+            })
+            .collect()
+    }
+
+    pub(super) fn specialize(
+        &mut self,
+        actual: impl Iterator<Item = Kind> + Clone,
+        hint: Option<&Kind>,
+        names: &BTreeMap<String, Nominal>,
+    ) -> Result<Kind, String> {
+        let instance = if let Some(kind @ Kind::Applied(head, _)) = hint
+            && head == &self.nominal
+        {
+            kind.clone()
+        } else {
+            let mut bindings = Bindings::default();
+            let mut scope = Scope::default();
+            let mut call = Invocation {
+                bindings: &mut bindings,
+                input: true,
+                invariant: false,
+            };
+            for (index, (ty, actual)) in self.payload.iter().zip(actual.clone()).enumerate() {
+                let role = format!("{} payload {}", self.case, index + 1);
+                let pattern = products::parse_type_with_unit(ty, true)?
+                    .try_map(&mut |ty| Leaf::parse(ty, &mut scope, &role, true, names, 0))?;
+                call.check(&pattern, &actual, &role)?;
+            }
+            let args = self.parameters.iter().map(|name| {
+                if let Some((Term::Type(kind), _)) = bindings.get(name) {
+                    Ok(kind.clone())
+                } else {
+                    Err(format!(
+                        "cannot infer type parameter '{name}' for {}; give the constructor a concrete result type",
+                        self.case
+                    ))
+                }
+            }).collect::<Result<_, _>>()?;
+            Kind::Applied(self.nominal.clone(), args)
+        };
+        instance.check_table_keys()?;
+        self.checked_payload = self.payload_kinds(&instance, names)?;
+        for (index, (expected, actual)) in self.checked_payload.iter().zip(actual).enumerate() {
+            if !expected.accepts(&actual) {
+                return Err(format!(
+                    "{} payload {}: expected {expected}, got {actual}",
+                    self.case,
+                    index + 1
+                ));
+            }
+        }
+        Ok(instance)
     }
 }

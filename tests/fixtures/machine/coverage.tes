@@ -1,0 +1,56 @@
+use std.io (print)
+use std.machine (foldMachine)
+
+type State ← Ready() | Stalled() | Payload(Int) | Done() | Orphan()
+type Event ← Submit(Int) | Probe() | Finish()
+type Error ← Refused()
+type Change ← ⟨state: State ∥ commands: Seq Int⟩
+type Decision ← Result (Option Change) Error
+
+initial() : () → State ← Ready()
+
+terminal(state) : State → Bool ←
+  match state
+    Done → true
+    Payload(n) → n = 0
+    _ → false
+
+step(state, event) : State × Event → Decision
+  effects
+  ←
+    match (state, event)
+      (Ready, Submit(n)) if n ≥ 0 → change(Stalled())
+      (Ready, Submit(n)) if n ≤ 0 → change(Payload(n))
+      (Ready, Submit(_)) → Err(Refused())
+      (Ready, Finish) if false → change(Orphan())
+      (Stalled, Probe) → Ok(None())
+      (Payload(_), Submit(0 .. 5)) → Ok(None())
+      (Payload(_), Submit(5 .. 9)) → Err(Refused())
+      (Payload(_), Finish) → change(Done())
+      _ → Err(Refused())
+
+stepUnknown(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Payload(n), Probe) → unknownTarget(n)
+    _ → step(state, event)
+
+stepEffect(state, event) : State × Event → Decision ←
+  print("unexpected effect")
+  step(state, event)
+
+stepPropagate(state, event) : State × Event → Decision ←
+  _ ← permission(event)?
+  step(state, event)
+
+permission(event) : Event → Result Int Error ←
+  match event
+    Finish → Err(Refused())
+    _ → Ok(0)
+
+change(state) : State → Decision ← Ok(Some(⟨state: state ∥ commands: []⟩))
+
+unknownTarget(n) : Int → Decision ←
+  choices ← [Payload(n),Done()]
+  change(choices[0])
+
+main() : () → State ← foldMachine(stepUnknown, initial(), [Submit(-1),Probe(),Finish()])

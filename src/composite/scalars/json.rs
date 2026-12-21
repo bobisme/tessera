@@ -216,7 +216,7 @@ fn with_buffer<T>(input: &Scalar, action: impl FnOnce(&Nominal, &Buffer) -> T) -
     };
     match payload.as_ref() {
         [] => action(id, &Buffer::default()),
-        [Scalar::JsonBuffer(buffer)] => action(id, buffer),
+        [Scalar::AppendBuffer(buffer)] => action(id, buffer),
         _ => unreachable!("internal buffer payload"),
     }
 }
@@ -225,7 +225,7 @@ fn update_buffer(input: &Scalar, item: Scalar, key: Option<Arc<str>>) -> Option<
     with_buffer(input, |id, buffer| {
         buffer
             .push(item, key)
-            .map(|next| variant(id, "BufferStorage", [Scalar::JsonBuffer(next)]))
+            .map(|next| variant(id, "BufferStorage", [Scalar::AppendBuffer(next)]))
     })
 }
 

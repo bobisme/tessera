@@ -16,6 +16,7 @@ pub use self.nn
 pub use self.observe
 pub use self.path
 pub use self.random
+pub use self.seq
 pub use self.sim
 pub use self.stats
 pub use self.task

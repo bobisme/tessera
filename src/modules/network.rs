@@ -1,7 +1,7 @@
 //! Address-scoped, explicitly bound TCP transports.
 use super::IoError;
 use crate::task::Path;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
@@ -15,7 +15,7 @@ const MAX_SOCKETS: usize = 64;
 pub(crate) const MAX_ADDRESSES: usize = 16;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum NetworkScheme {
     Tcp,
@@ -23,14 +23,14 @@ pub enum NetworkScheme {
     Https,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveTarget {
     pub host: String,
     pub port: u16,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectTarget {
     pub scheme: NetworkScheme,
@@ -53,6 +53,27 @@ impl ConnectTarget {
 /// transport must authenticate the TLS peer as `target.host` before
 /// returning, or reject the operation. All operations honor their timeout.
 pub trait NetworkTransport {
+    /// Advertise the transport method family, independently of endpoint grants.
+    fn provider_contract(
+        &self,
+        signature: super::ProviderSignature,
+    ) -> Option<super::ProviderContract> {
+        use super::{Capability, ProviderContract, ProviderRecovery, ProviderSignature};
+        matches!(
+            signature,
+            ProviderSignature::V1(
+                Capability::NetResolve
+                    | Capability::NetConnect
+                    | Capability::NetListen
+                    | Capability::NetStream
+            )
+        )
+        .then_some(ProviderContract::new(
+            signature,
+            ProviderRecovery::NonRecoverable,
+        ))
+    }
+
     fn resolve(
         &mut self,
         target: &ResolveTarget,

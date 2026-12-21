@@ -1717,6 +1717,8 @@ mod tree_agreement {
             NodeKind::Binding => out.extend(
                 node.children
                     .first()
+                    // `_ ← action` evaluates the action without declaring a name.
+                    .filter(|&&c| &tree.source[tree.nodes[c].span.clone()] != "_")
                     .map(|&c| (Kind::Binding, span(tree, c))),
             ),
             _ => {}

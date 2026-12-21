@@ -1,0 +1,12 @@
+use std.bytes as bytes
+use std.bytes (Error, Span, View)
+
+## Return the payload view after one big-endian length byte pair.
+payload(input) : Bytes → Result View Error ←
+  header ← bytes.readU16BE(bytes.cursor(bytes.view(input)))?
+  part ← bytes.readView(header.next, header.value)?
+  Ok(part.view)
+
+main(input, needle) : Bytes × Bytes → Result (⟨span: Span ∥ body: Bytes ∥ found: Option Int⟩) Error ←
+  body ← payload(input)?
+  Ok(⟨span: bytes.span(body) ∥ body: bytes.copy(body) ∥ found: bytes.find(body, needle)⟩)

@@ -1,3 +1,4 @@
+use crate::ci_evidence::{self, Policy as ProofPolicy};
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,7 +18,7 @@ pub const USAGE: &str = concat!(
     "tessera test [--list] [PATH] [--json] [--seed N]",
     "\n       tessera test --sim PATH [simulation options]",
     "\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)",
-    "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]",
+    "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json | --reuse-proof REPORT.json]",
     "\n       tessera test --spec [PATH] [--only NAME] [--json]",
     "\n       tessera test --mutate [PATH] [--json]",
     "\n       tessera test --roundtrip [--seed N] [--draws N] [--save-private FILE]",
@@ -59,8 +60,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut doc = false;
     let mut ci = false;
     let mut mutate = false;
-    let mut prove = false;
-    let mut required_proof = None;
+    let mut proof_policy = None;
     let mut only = None;
     let mut publish = None;
     let mut grant = None;
@@ -76,9 +76,14 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--doc" if !doc => doc = true,
             "--ci" if !ci => ci = true,
             "--mutate" if !mutate => mutate = true,
-            "--prove" if !prove => prove = true,
-            "--require-proof" if required_proof.is_none() => {
-                required_proof = Some(Path::new(destination_arg(args.next())?));
+            "--prove" if proof_policy.is_none() => proof_policy = Some(ProofPolicy::Prove),
+            "--require-proof" if proof_policy.is_none() => {
+                let report = Path::new(destination_arg(args.next())?);
+                proof_policy = Some(ProofPolicy::RequireReport(report));
+            }
+            "--reuse-proof" if proof_policy.is_none() => {
+                let report = Path::new(destination_arg(args.next())?);
+                proof_policy = Some(ProofPolicy::ReuseReport(report));
             }
             "--grant-source-links" if !source_links => source_links = true,
             "--publish" if publish.is_none() => publish = Some(destination_arg(args.next())?),
@@ -116,8 +121,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             || spec
             || doc
             || mutate
-            || prove
-            || required_proof.is_some()
+            || proof_policy.is_some()
             || only.is_some()
             || publish.is_some()
             || grant.is_some()
@@ -156,20 +160,16 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             || publish.is_some()
             || grant.is_some()
             || source_links
-            || (prove && required_proof.is_some())
         {
             return Err(format!("usage: {USAGE}"));
         }
-        let policy = if prove {
-            crate::ci_evidence::Policy::Prove
-        } else if let Some(report) = required_proof {
-            crate::ci_evidence::Policy::RequireReport(report)
-        } else {
-            crate::ci_evidence::Policy::TestsOnly
-        };
-        return crate::ci_evidence::run(path, seed.unwrap_or(0), policy);
+        return ci_evidence::run(
+            path,
+            seed.unwrap_or(0),
+            proof_policy.unwrap_or(ProofPolicy::TestsOnly),
+        );
     }
-    if prove || required_proof.is_some() {
+    if proof_policy.is_some() {
         return Err(format!("usage: {USAGE}"));
     }
     if doc {

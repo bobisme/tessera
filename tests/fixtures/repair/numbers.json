@@ -1,0 +1,4 @@
+[
+  {"name":"cancelling addends","input":{"kind":"int_vector","values":[0,9223372036854775807,1,-1,0]}},
+  {"name":"ordinary sum","input":{"kind":"int_vector","values":[5,-2,1]}}
+]

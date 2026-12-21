@@ -43,6 +43,34 @@ fn has_code<T>(result: Result<T, Error>, code: ErrorCode) -> bool {
 }
 
 #[test]
+fn classified_transition_is_rejected_before_state_or_intents_are_written() {
+    use crate::observe::Classification;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("orders.db");
+    let mut journal = Journal::create(&path, IDENTITY).unwrap();
+    for classification in [
+        Classification::Secret,
+        Classification::Sensitive,
+        Classification::Unknown,
+    ] {
+        assert!(matches!(
+            journal.commit_classified(INITIAL, classification),
+            Err(Error::InvalidInput("journal requires a public transition"))
+        ));
+    }
+    let recovery = journal.recover().unwrap();
+    assert!(recovery.workflows.is_empty());
+    assert!(recovery.intents.is_empty());
+    assert_eq!(
+        journal
+            .commit_classified(INITIAL, Classification::Public)
+            .unwrap(),
+        Commit::Applied { revision: 1 },
+    );
+}
+
+#[test]
 fn persists_state_events_and_ordered_intents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orders.db");

@@ -1,0 +1,4 @@
+[
+  {"name":"two records","input":{"kind":"int_vector","values":[7,3]}},
+  {"name":"four records","input":{"kind":"int_vector","values":[7,3,1,8]}}
+]

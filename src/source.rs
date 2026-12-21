@@ -436,6 +436,24 @@ pub fn scan(text: &str) -> Scan {
     .run()
 }
 
+/// Decide whether `⟨` starts an update rather than a closed record.
+pub(crate) fn record_update_starts(first: &str, second: &str) -> bool {
+    !matches!(first, "" | "⟩") && second != ":"
+}
+
+pub(crate) fn has_record_update(text: &str) -> bool {
+    let scan = scan(text);
+    let words = scan
+        .tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, Kind::Comment | Kind::Doc))
+        .map(|token| &text[token.span.clone()])
+        .collect::<Vec<_>>();
+    words
+        .windows(3)
+        .any(|words| words[0] == "⟨" && record_update_starts(words[1], words[2]))
+}
+
 /// Reject the first lexical error on non-recovering frontend entry points.
 pub(crate) fn validate(text: &str) -> Result<(), String> {
     let scan = scan(text);

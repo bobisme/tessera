@@ -1,0 +1,6 @@
+bump(row) ← ⟨row ∥ price: row.price + 1⟩
+
+main(price) : Int → ⟨sale: ⟨price: Int ∥ label: String⟩ ∥ quote: ⟨active: Bool ∥ price: Int⟩⟩ ←
+  sale ← ⟨price: price ∥ label: "sale"⟩
+  quote ← ⟨active: true ∥ price: price + 2⟩
+  ⟨sale: bump(sale) ∥ quote: bump(quote)⟩

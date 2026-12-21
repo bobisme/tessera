@@ -273,6 +273,7 @@ pub(crate) fn check_module_inputs(
         input: actual,
         output,
         line,
+        ..
     } in calls
     {
         if let Some(ModuleSignature {

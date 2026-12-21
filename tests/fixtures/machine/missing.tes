@@ -1,0 +1,14 @@
+type State ← Open() | Closed()
+type Event ← Close() | Retry()
+type Error ← Refused()
+type Change ← ⟨state: State ∥ commands: Seq Int⟩
+
+initial() : () → State ← Open()
+terminal(state) : State → Bool ← state = Closed()
+
+step(state, event) : State × Event → Result (Option Change) Error
+  effects
+  ←
+    match (state, event)
+      (Open, Close) → Ok(Some(⟨state: Closed() ∥ commands: []⟩))
+      (Closed, _) → Err(Refused())

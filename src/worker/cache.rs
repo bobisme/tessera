@@ -1,6 +1,6 @@
 //! The compiler reconstructs each statement. Only authenticated module
 //! bytes from this exact environment may enter a private import directory.
-use super::{Claim, Evidence, allowed_axioms, example, theorem};
+use super::{CHECKER, Claim, Evidence, allowed_axioms, example, theorem};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -10,7 +10,6 @@ use std::{
 };
 
 const FORMAT: &str = "tessera-local-lean-v1";
-const CHECKER: &str = "Lean 4.36.0";
 
 #[test]
 fn receipts_bind_the_statement_environment_and_dependencies() {
@@ -81,7 +80,7 @@ fn digest(parts: &[&[u8]]) -> String {
     hash.finalize().to_hex().to_string()
 }
 
-fn file_hash(path: &Path) -> io::Result<blake3::Hash> {
+pub(super) fn file_hash(path: &Path) -> io::Result<blake3::Hash> {
     let mut hash = blake3::Hasher::new();
     io::copy(&mut fs::File::open(path)?, &mut hash)?;
     Ok(hash.finalize())

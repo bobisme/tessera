@@ -1,0 +1,6 @@
+pub type Row ← ⟨id: Int ∥ ready: Bool⟩
+  codec 1
+
+pub score(xs) ← length xs
+pub count(xs) ← length xs
+pub emit(text) : String → Unit ← ()

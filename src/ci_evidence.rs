@@ -1,8 +1,8 @@
 //! The CI gate combines exit criteria; its component evidence stays independent.
-use crate::worker::LeanBackend;
+use crate::worker::{ALLOWED_AXIOMS, CHECKER, LeanBackend, allowed_axioms};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{BufReader, ErrorKind},
     path::{Path, PathBuf},
@@ -12,18 +12,22 @@ use tessera::{
     Graph, Safety,
     modules::{NativeSuite, Project, Target},
     testing::{Report, RunBounds, Status},
-    verification::{Claim, Session, lean},
+    verification::{Application, Backend, Claim, lean},
 };
 
 const SCHEMA: &str = "tessera.ci-evidence";
-const VERSION: u32 = 1;
-const CHECKER: &str = "Lean 4.36.0";
+const VERSION: u32 = 2;
 const PROOF_BOUNDARY: &str = "selected local Lean list-model claims; trusts graph lowering and Rust execution; does not prove executable correctness";
+const TARGET: &str = "cpu_unoptimized_native_graph";
+const NUMERICS: &str = "checked i64; finite f64; exact unless assertNear specifies tolerances";
+const RUNTIME_ASSUMPTIONS: [&str; 2] =
+    ["no host grants or providers", "fresh state per native case"];
 
 pub enum Policy<'a> {
     TestsOnly,
     Prove,
     RequireReport(&'a Path),
+    ReuseReport(&'a Path),
 }
 
 impl Policy<'_> {
@@ -32,6 +36,7 @@ impl Policy<'_> {
             Self::TestsOnly => "tests_only",
             Self::Prove => "require_fresh_proof",
             Self::RequireReport(_) => "require_proof_report",
+            Self::ReuseReport(_) => "reuse_proof_report",
         }
     }
 }
@@ -55,8 +60,7 @@ struct EvidenceReport {
     setup_error: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct Snapshot {
     source: String,
     edition: String,
@@ -91,7 +95,10 @@ struct Proof {
     boundary: &'static str,
     scope: Option<ProofScope>,
     obligations: Vec<String>,
+    applications: BTreeMap<String, Obligation>,
     receipts: Vec<Receipt>,
+    reused: usize,
+    checked: usize,
     reason: Option<String>,
 }
 
@@ -102,7 +109,10 @@ impl Proof {
             boundary: PROOF_BOUNDARY,
             scope: None,
             obligations: vec![],
+            applications: BTreeMap::new(),
             receipts: vec![],
+            reused: 0,
+            checked: 0,
             reason: None,
         }
     }
@@ -116,15 +126,38 @@ impl Proof {
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ProofScope {
-    snapshot: Snapshot,
-    definition: String,
-    environment: String,
+    tool: String,
+    policy: String,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Obligation {
+    dependencies: String,
+    entry_assumptions: Vec<String>,
+    statement: String,
+    rule: String,
+}
+
+impl Obligation {
+    fn new(application: &Application) -> Self {
+        Self {
+            dependencies: application.dependencies.clone(),
+            entry_assumptions: application.entry_assumptions.clone(),
+            statement: lean::example(application.claim),
+            rule: lean::theorem(application.claim).to_owned(),
+        }
+    }
+
+    fn key(&self) -> String {
+        fingerprint("tessera CI proof application v2", self)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
-    statement: String,
+    application: String,
     checker: String,
     rule: String,
     axioms: Vec<String>,
@@ -136,13 +169,19 @@ struct Receipt {
 struct PriorReport {
     schema: String,
     version: u32,
+    policy: String,
+    target: String,
+    numerical_policy: String,
+    runtime_assumptions: Vec<String>,
     proof: PriorProof,
 }
 
 #[derive(Deserialize)]
 struct PriorProof {
     status: ProofStatus,
+    boundary: String,
     scope: Option<ProofScope>,
+    applications: BTreeMap<String, Obligation>,
     receipts: Vec<Receipt>,
 }
 
@@ -154,9 +193,9 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
         policy: policy.label(),
         snapshot: None,
         bounds: NativeSuite::run_bounds(seed),
-        target: "cpu_unoptimized_native_graph",
-        numerical_policy: "checked i64; finite f64; exact unless assertNear specifies tolerances",
-        runtime_assumptions: ["no host grants or providers", "fresh state per native case"],
+        target: TARGET,
+        numerical_policy: NUMERICS,
+        runtime_assumptions: RUNTIME_ASSUMPTIONS,
         test_status: Status::Inconclusive,
         tests: None,
         entry_analysis: None,
@@ -174,7 +213,7 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
                 edition: package.edition.to_owned(),
                 module: relative_module(project, entry),
             };
-            check_entry(project, &snapshot, &policy, &mut report);
+            check_entry(project, &policy, &mut report);
             report.snapshot = Some(snapshot);
             let tests = suite.run_seeded(seed);
             report.test_status = if tests.failed > 0 {
@@ -213,12 +252,7 @@ fn relative_module(project: &Project, file: &Path) -> PathBuf {
         .to_owned()
 }
 
-fn check_entry(
-    project: &Project,
-    snapshot: &Snapshot,
-    policy: &Policy<'_>,
-    report: &mut EvidenceReport,
-) {
+fn check_entry(project: &Project, policy: &Policy<'_>, report: &mut EvidenceReport) {
     let file = &project.workspace.entry;
     let proof = &mut report.proof;
     let Some(definition) = project.entry_definition(None) else {
@@ -259,8 +293,8 @@ fn check_entry(
         );
         return;
     }
-    let graph = match entry_graph(project, file, definition) {
-        Ok(graph) => graph,
+    let (graph, applications) = match entry_graph(project, &target, definition) {
+        Ok(result) => result,
         Err(reason) => {
             proof.unavailable(ProofStatus::Unsupported, reason);
             return;
@@ -284,13 +318,20 @@ fn check_entry(
         missing_implementations: vec![],
     });
 
-    let claims: BTreeSet<_> = graph
-        .obligations()
-        .into_iter()
-        .map(|site| site.claim)
-        .chain(graph.contract_sites().into_iter().map(|site| site.claim))
+    let claims: BTreeSet<_> = applications
+        .iter()
+        .map(|application| application.claim)
         .collect();
     proof.obligations = claims.iter().map(|&claim| lean::example(claim)).collect();
+    let required = applications
+        .iter()
+        .map(|application| {
+            let obligation = Obligation::new(application);
+            let key = obligation.key();
+            proof.applications.insert(key.clone(), obligation);
+            (key, application.claim)
+        })
+        .collect();
     if claims.is_empty() {
         proof.unavailable(
             ProofStatus::Missing,
@@ -298,55 +339,28 @@ fn check_entry(
         );
         return;
     }
-    proof.scope = Some(ProofScope {
-        snapshot: snapshot.clone(),
-        definition: definition.name.text.clone(),
-        environment: format!(
-            "{}:{}:{}",
-            env!("TESSERA_BUILD_ID"),
-            blake3::hash(include_bytes!("../verification/StableTop.lean")),
-            blake3::hash(include_bytes!("../verification/Worker.lean")),
-        ),
-    });
-    match policy {
-        Policy::TestsOnly => proof.status = ProofStatus::NotRequested,
-        Policy::Prove => match Session::new(LeanBackend::default()).check(&graph) {
-            Ok(result)
-                if result
-                    .receipts
-                    .iter()
-                    .all(|r| r.evidence.checker == CHECKER) =>
-            {
-                proof.status = ProofStatus::Confirmed;
-                proof.receipts = result
-                    .receipts
-                    .into_iter()
-                    .map(|receipt| Receipt {
-                        statement: lean::example(receipt.claim),
-                        checker: receipt.evidence.checker,
-                        rule: receipt.evidence.rule.to_owned(),
-                        axioms: receipt.evidence.axioms,
-                    })
-                    .collect();
-            }
-            Ok(_) => proof.unavailable(ProofStatus::Unconfirmed, format!("requires {CHECKER}")),
-            Err(error) => proof.unavailable(ProofStatus::Unconfirmed, error),
-        },
-        Policy::RequireReport(path) => use_prior_report(path, &claims, proof),
-    }
-    if proof.status != ProofStatus::Confirmed {
-        report
-            .unresolved_obligations
-            .extend(proof.obligations.iter().cloned());
-    }
+    check_proofs(policy, &required, proof);
+    let covered: BTreeSet<_> = proof
+        .receipts
+        .iter()
+        .map(|receipt| &receipt.application)
+        .collect();
+    let uncovered: BTreeSet<_> = required
+        .iter()
+        .filter(|(key, _)| !covered.contains(key))
+        .map(|(_, &claim)| claim)
+        .collect();
+    report
+        .unresolved_obligations
+        .extend(uncovered.into_iter().map(lean::example));
 }
 
 fn entry_graph(
     project: &Project,
-    file: &Path,
+    target: &Target,
     definition: &tessera::modules::Definition,
-) -> Result<Graph, String> {
-    let linked = project.link_definition(file, definition)?;
+) -> Result<(Graph, Vec<Application>), String> {
+    let linked = project.link_definition(&target.module, definition)?;
     if linked.requires_linked_scalars()
         || linked.ordered_plan()?.is_some()
         || !tessera::report_header(&linked.source)
@@ -354,62 +368,210 @@ fn entry_graph(
     {
         return Err("the composite frontend has no CI Lean proof support".into());
     }
-    tessera::parse(&linked.source).map_err(|error| linked.diagnostic(error))
+    project.proof_applications(target, &linked)
 }
 
-fn use_prior_report(path: &Path, claims: &BTreeSet<Claim>, proof: &mut Proof) {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            let status = if error.kind() == ErrorKind::NotFound {
-                ProofStatus::Missing
-            } else {
-                ProofStatus::Invalid
-            };
-            proof.unavailable(status, format!("cannot open proof report: {error}"));
+fn fingerprint(domain: &str, value: &impl Serialize) -> String {
+    blake3::Hasher::new_derive_key(domain)
+        .update(&serde_json::to_vec(value).expect("serializable proof identity"))
+        .finalize()
+        .to_hex()
+        .to_string()
+}
+
+fn check_proofs(policy: &Policy<'_>, required: &BTreeMap<String, Claim>, proof: &mut Proof) {
+    let prior = match policy {
+        Policy::TestsOnly => {
+            proof.status = ProofStatus::NotRequested;
             return;
         }
+        Policy::Prove => None,
+        Policy::RequireReport(path) | Policy::ReuseReport(path) => match read_prior(path) {
+            Ok(prior) => Some(prior),
+            Err((status, reason)) => {
+                proof.unavailable(status, reason);
+                return;
+            }
+        },
     };
-    let prior: PriorReport = match serde_json::from_reader(BufReader::new(file)) {
-        Ok(prior) if valid_schema(&prior) => prior,
-        _ => {
+    let (mut backend, tool) = match LeanBackend::for_ci() {
+        Ok(value) => value,
+        Err(error) => {
             proof.unavailable(
-                ProofStatus::Invalid,
-                "invalid or unsupported CI proof report",
+                ProofStatus::Unconfirmed,
+                format!("cannot identify {CHECKER}: {error}"),
             );
             return;
         }
     };
-    if prior.proof.scope != proof.scope {
+    proof.scope = Some(ProofScope {
+        tool,
+        policy: fingerprint(
+            "tessera CI proof policy v2",
+            &(
+                PROOF_BOUNDARY,
+                TARGET,
+                NUMERICS,
+                RUNTIME_ASSUMPTIONS,
+                CHECKER,
+                ALLOWED_AXIOMS,
+            ),
+        ),
+    });
+    if let Some(prior) = prior {
+        if prior.scope != proof.scope {
+            let reason = if prior.scope.as_ref().map(|scope| &scope.tool)
+                != proof.scope.as_ref().map(|scope| &scope.tool)
+            {
+                "proof checker changed"
+            } else {
+                "proof admission policy changed"
+            };
+            proof.unavailable(ProofStatus::Stale, reason);
+            return;
+        }
+        proof.receipts = prior
+            .receipts
+            .into_iter()
+            .filter(|receipt| proof.applications.contains_key(&receipt.application))
+            .collect();
+        proof.reused = proof.receipts.len();
+    }
+
+    let covered: BTreeSet<_> = proof
+        .receipts
+        .iter()
+        .map(|receipt| &receipt.application)
+        .collect();
+    let pending: Vec<_> = required
+        .iter()
+        .filter(|(key, _)| !covered.contains(key))
+        .collect();
+    if pending.is_empty() {
+        proof.status = ProofStatus::Confirmed;
+        return;
+    }
+    if matches!(policy, Policy::RequireReport(_)) {
         proof.unavailable(
             ProofStatus::Stale,
-            "proof snapshot, entry or toolchain changed",
+            "some proof applications or their dependencies changed",
         );
-    } else if prior.proof.status != ProofStatus::Confirmed {
-        proof.unavailable(ProofStatus::Missing, "report has no confirmed proof");
-    } else if !prior
+        return;
+    }
+
+    let claims = pending
+        .iter()
+        .map(|(_, claim)| **claim)
+        .collect::<BTreeSet<_>>();
+    let evidence = match backend.check(&claims.iter().copied().collect::<Vec<_>>()) {
+        Ok(evidence)
+            if evidence.keys().eq(&claims)
+                && evidence.values().all(|item| item.checker == CHECKER) =>
+        {
+            evidence
+        }
+        Ok(_) => {
+            proof.unavailable(
+                ProofStatus::Unconfirmed,
+                format!("requires complete {CHECKER} evidence"),
+            );
+            return;
+        }
+        Err(error) => {
+            proof.unavailable(ProofStatus::Unconfirmed, error);
+            return;
+        }
+    };
+    proof.checked = pending.len();
+    proof
+        .receipts
+        .extend(pending.into_iter().map(|(key, claim)| {
+            let item = &evidence[claim];
+            Receipt {
+                application: key.clone(),
+                checker: item.checker.clone(),
+                rule: item.rule.to_owned(),
+                axioms: item.axioms.clone(),
+            }
+        }));
+    proof
+        .receipts
+        .sort_unstable_by(|a, b| a.application.cmp(&b.application));
+    proof.status = ProofStatus::Confirmed;
+}
+
+fn read_prior(path: &Path) -> Result<PriorProof, (ProofStatus, String)> {
+    let file = File::open(path).map_err(|error| {
+        let status = if error.kind() == ErrorKind::NotFound {
+            ProofStatus::Missing
+        } else {
+            ProofStatus::Invalid
+        };
+        (status, format!("cannot open proof report: {error}"))
+    })?;
+    let invalid = || {
+        (
+            ProofStatus::Invalid,
+            "invalid or unsupported CI proof report".into(),
+        )
+    };
+    let prior: PriorReport =
+        serde_json::from_reader(BufReader::new(file)).map_err(|_| invalid())?;
+    if prior.schema != SCHEMA || prior.version != VERSION {
+        return Err(invalid());
+    }
+    if prior.proof.boundary != PROOF_BOUNDARY
+        || prior.target != TARGET
+        || prior.numerical_policy != NUMERICS
+        || prior.runtime_assumptions != RUNTIME_ASSUMPTIONS
+    {
+        return Err((
+            ProofStatus::Stale,
+            "proof boundary or runtime policy changed".into(),
+        ));
+    }
+    let receipt_ids: BTreeSet<_> = prior
         .proof
         .receipts
         .iter()
-        .zip(claims)
-        .all(|(receipt, &claim)| {
-            receipt.statement == lean::example(claim)
-                && receipt.rule == lean::theorem(claim)
-                && receipt.checker == CHECKER
-                && crate::worker::allowed_axioms(&receipt.axioms)
+        .map(|receipt| &receipt.application)
+        .collect();
+    if receipt_ids.len() != prior.proof.receipts.len()
+        || !prior
+            .proof
+            .applications
+            .iter()
+            .all(|(key, application)| *key == application.key())
+        || !prior.proof.receipts.iter().all(|receipt| {
+            receipt.checker == CHECKER
+                && allowed_axioms(&receipt.axioms)
+                && prior
+                    .proof
+                    .applications
+                    .get(&receipt.application)
+                    .is_some_and(|application| receipt.rule == application.rule)
         })
-        || prior.proof.receipts.len() != claims.len()
+        || prior.proof.status == ProofStatus::Confirmed
+            && (prior.proof.applications.is_empty()
+                || receipt_ids.len() != prior.proof.applications.len())
     {
-        proof.unavailable(
-            ProofStatus::Invalid,
-            "receipts do not match the required claim set",
-        );
-    } else {
-        proof.status = ProofStatus::Confirmed;
-        proof.receipts = prior.proof.receipts;
+        return Err(invalid());
     }
-}
-
-fn valid_schema(report: &PriorReport) -> bool {
-    report.schema == SCHEMA && report.version == VERSION
+    if prior.proof.receipts.is_empty() {
+        return Err((
+            ProofStatus::Missing,
+            "report has no confirmed proof applications".into(),
+        ));
+    }
+    if !matches!(
+        prior.policy.as_str(),
+        "require_fresh_proof" | "require_proof_report" | "reuse_proof_report"
+    ) || !matches!(
+        prior.proof.status,
+        ProofStatus::Confirmed | ProofStatus::Stale | ProofStatus::Unconfirmed
+    ) || prior.proof.scope.is_none()
+    {
+        return Err(invalid());
+    }
+    Ok(prior.proof)
 }
