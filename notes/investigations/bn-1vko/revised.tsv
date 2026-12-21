@@ -1,0 +1,18 @@
+split	name	expect	met	law	lean	enumeration	observations	window	cuts	statistics	search_ms	lean_ms
+dev	absolute	solve	true	found	accepted	true	423	16	[(1, 0)]	[[1, 0], [0, 1]]	0.19	450
+held	squared	solve	true	found	accepted	true	399	16	[]	[[1, 0, 0], [0, 1, 0], [0, 0, 1]]	0.20	462
+held	asymmetric	solve	true	found	accepted	true	423	16	[(1, 0)]	[[1, 0, 0], [0, 1, 0], [0, 0, 1]]	0.36	440
+held	capped	solve	true	found	accepted	true	453	16	[(1, -2), (1, 0), (1, 3)]	[[1, 0], [0, 1]]	0.39	410
+held	wide-cap	solve	true	found	accepted	true	1526	64	[(1, -36), (1, 0), (1, 37)]	[[1, 0], [0, 1]]	0.93	405
+held	maximum	solve	true	found	accepted	true	423	16	[(1, 0)]	[[1, 0], [0, 1]]	0.18	401
+held	doubled	solve	true	found	accepted	true	422	16	[(2, 0)]	[[0, 1], [1, 0]]	0.33	401
+held	reflected	solve	true	found	accepted	true	423	16	[(-1, 0)]	[[0, 1]]	0.16	401
+held	inversions	solve	true	found	accepted	true	423	16	[(1, 0)]	[[1]]	0.21	418
+held	equality	solve	true	found	accepted	true	429	16	[(1, 0), (1, 1)]	[[1]]	0.16	439
+held	magnitude	solve	true	found	accepted	true	423	16	[(0, 0)]	[[0, 1]]	0.19	457
+held	one-statistic	solve	true	found	accepted	true	399	16	[]	[[2, -1]]	0.16	431
+held	cubic	solve	true	found	accepted	true	399	16	[]	[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]	0.21	452
+negative	hidden-bump	reject	true	found	refused	false	423	16	[(1, 0)]	[[1, 0], [0, 1]]	0.20	448
+negative	x-branch	abstain	true	none	-	-	5643	-	-	-	31.21	-
+negative	crossing	abstain	true	none	-	-	5643	-	-	-	1.92	-
+negative	fifth-power	abstain	true	none	-	-	5643	-	-	-	0.84	-

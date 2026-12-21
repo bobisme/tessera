@@ -1,0 +1,14 @@
+first.tsv: solve cases met 11/13, missed ['reflected', 'magnitude']; negatives met 4/4
+revised.tsv: solve cases met 13/13, missed []; negatives met 4/4
+random-first.tsv: 100 costs, accepted 46 (12 with a cut), refused 1, no law 53; accepted laws agreeing with enumeration 46/46
+random-0.tsv: 100 costs, accepted 47 (13 with a cut), refused 1, no law 52; accepted laws agreeing with enumeration 47/47
+random-100.tsv: 100 costs, accepted 52 (14 with a cut), refused 1, no law 47; accepted laws agreeing with enumeration 52/52
+mutations.tsv: value-changing cuts refused 35/35; harmless cuts accepted 10/10
+revised accepted observations: min 399.0, median 423.0, max 1526.0
+revised accepted search_ms: min 0.16, median 0.2, max 0.93
+revised accepted lean_ms: min 401.0, median 431.0, max 462.0
+n=16: discovered 1086 ns, template 205 ns, direct 107 ns; direct/discovered 0.10, discovered/template 5.30
+n=64: discovered 4240 ns, template 861 ns, direct 1569 ns; direct/discovered 0.37, discovered/template 4.92
+n=256: discovered 16935 ns, template 3756 ns, direct 24707 ns; direct/discovered 1.46, discovered/template 4.51
+n=1024: discovered 69153 ns, template 15633 ns, direct 406885 ns; direct/discovered 5.88, discovered/template 4.42
+n=4096: discovered 313500 ns, template 86725 ns, direct 6427267 ns; direct/discovered 20.50, discovered/template 3.61

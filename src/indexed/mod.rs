@@ -14,6 +14,8 @@ pub use laws::{
 };
 pub(crate) mod parser;
 pub(crate) mod plan;
+mod prefixes;
+pub use prefixes::{PairCost, PrefixLaw, PrefixSearch};
 mod proof;
 mod safety;
 mod state;

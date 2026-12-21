@@ -1,0 +1,101 @@
+seed	law	lean	enumeration	observations	window	cuts	statistics	search_ms	lean_ms	cost
+0	found	accepted	true	399	16	[]	[[1]]	0.17	401	x
+1	found	accepted	true	399	16	[]	[[1]]	0.12	385	-1
+2	found	accepted	true	399	16	[]	[[1]]	0.14	403	x
+3	none	-	-	5643	-	-	-	12.08	-	(* (min (+ y x) (- y x)) (if (< (max y -4) (* y 4)) (* y 3) (abs y)))
+4	none	-	-	5643	-	-	-	1.76	-	(if (< (+ (+ y x) (+ 2 -3)) y) (abs (* x x)) (min (+ -2 y) (abs -3)))
+5	none	-	-	5643	-	-	-	26.39	-	(abs (- (if (< 0 x) 2 x) (abs -4)))
+6	none	-	-	5643	-	-	-	1.75	-	(abs (- (if (< y y) x x) (abs y)))
+7	none	-	-	5643	-	-	-	1.71	-	(if (< (+ (if (< y -1) y y) y) (+ (if (< x x) y x) (* x x))) (max (abs y) (min x x)) (- (abs -1) (max x y)))
+8	found	accepted	true	399	16	[]	[]	0.11	423	(- (if (< -3 (abs -4)) 2 y) 2)
+9	none	-	-	5643	-	-	-	1.63	-	(max (* (- 4 x) (+ y y)) (+ (* -3 x) -3))
+10	none	-	-	5643	-	-	-	1.62	-	(abs (min (* x x) (+ y y)))
+11	none	-	-	5643	-	-	-	1.55	-	(max 4 (* (* x y) (+ x x)))
+12	none	-	-	5643	-	-	-	1.38	-	(abs (* (if (< y 1) y 1) (min x y)))
+13	found	accepted	true	399	16	[]	[[1]]	0.14	387	x
+14	none	-	-	5643	-	-	-	14.07	-	(if (< (- (max 1 x) (min x 2)) (+ (min y y) (max x x))) (- y (max 0 x)) (+ (if (< x y) y x) y))
+15	found	accepted	true	423	16	[(1, 0)]	[[1, 0], [0, 1]]	0.22	409	(+ (+ (* x x) 0) (+ (min y x) (if (< y y) -1 x)))
+16	found	accepted	true	399	16	[]	[[0, 1]]	0.11	392	y
+17	none	-	-	5643	-	-	-	1.60	-	(max (max (+ x x) (min x x)) (+ (if (< x y) y -2) y))
+18	found	accepted	true	399	16	[]	[[0, 1]]	0.10	392	y
+19	found	accepted	true	423	16	[(0, 4)]	[[1, 0], [0, 1]]	0.13	417	(max y 4)
+20	none	-	-	5643	-	-	-	1.82	-	(min (- (* x x) (+ 3 x)) (- (* y y) (+ -4 x)))
+21	found	accepted	true	423	16	[(0, 0)]	[[0, 1], [1, 1]]	0.12	410	(max (+ y (if (< x x) y 1)) (if (< (min x x) x) (min x y) (abs y)))
+22	none	-	-	5643	-	-	-	1.63	-	(min (min (- y x) (max 2 4)) (+ (min y y) (* y x)))
+23	none	-	-	5643	-	-	-	1.35	-	(min (* y (max -2 y)) (* (min y y) (max x y)))
+24	found	accepted	true	423	16	[(0, 0)]	[[0, 1]]	0.11	398	(abs y)
+25	found	accepted	true	399	16	[]	[[1]]	0.31	394	(max x (* (max -1 1) (min x x)))
+26	none	-	-	5643	-	-	-	1.57	-	(* (if (< (max y x) (abs x)) (max y y) (* x 2)) (min y (max x x)))
+27	none	-	-	5643	-	-	-	27.89	-	(min (* (abs y) (- y y)) (+ (if (< 4 x) x x) (max x x)))
+28	found	accepted	true	423	16	[(1, 0)]	[[1, 0], [2, -1]]	0.15	423	(- (abs (abs 2)) (max (max y x) (max y x)))
+29	found	accepted	true	399	16	[]	[[1]]	0.30	397	x
+30	found	accepted	true	399	16	[]	[[0, 1]]	0.12	408	y
+31	found	accepted	true	399	16	[]	[[1]]	0.15	398	x
+32	none	-	-	5643	-	-	-	5.05	-	(min (if (< (max x x) (max x y)) (* 1 4) (if (< x -2) y -2)) (min (- x y) y))
+33	none	-	-	5643	-	-	-	1.89	-	(if (< (* (if (< y y) y y) (- y x)) (min (if (< x x) x -2) (if (< y y) 2 x))) (abs x) (min x (- y y)))
+34	found	accepted	true	399	16	[]	[[1]]	0.11	401	(- (- (+ 4 x) -1) x)
+35	found	accepted	true	399	16	[]	[[1]]	0.17	400	-2
+36	none	-	-	5643	-	-	-	14.33	-	(- (abs (abs x)) (+ (max 2 y) (- x y)))
+37	none	-	-	5643	-	-	-	1.69	-	(- (if (< (max x y) (abs 4)) (abs x) (max x x)) (max (abs y) (- y x)))
+38	none	-	-	5643	-	-	-	1.65	-	(if (< (- (* y x) (max -1 y)) (- (* x -2) (+ x x))) (* (abs x) (* -4 3)) (- (max y 1) y))
+39	none	-	-	5662	-	-	-	1.96	-	(max x (max (max 2 3) (* 2 3)))
+40	none	-	-	5643	-	-	-	1.59	-	(max (* y (min 4 x)) (min (min y -3) (+ y x)))
+41	found	accepted	true	399	16	[]	[[1]]	0.11	398	(abs -2)
+42	none	-	-	5643	-	-	-	1.47	-	(if (< (min (if (< 3 y) x y) (+ y x)) y) (* (min x x) y) (* (+ y y) (- x y)))
+43	found	accepted	true	399	16	[]	[[0, 1]]	0.10	393	y
+44	none	-	-	5643	-	-	-	11.81	-	(* y (+ (max y x) (abs x)))
+45	none	-	-	5643	-	-	-	22.86	-	(* (if (< (- y y) (- x -3)) y (abs 0)) (if (< x (min x x)) (abs y) (* x x)))
+46	found	accepted	true	423	16	[(1, 0)]	[[0, 1], [1, 0]]	0.13	408	(min (if (< 0 3) (if (< y x) y y) (max y -1)) x)
+47	found	accepted	true	399	16	[]	[[1]]	0.16	393	x
+48	found	accepted	true	423	16	[(1, 1)]	[[0, 1], [1, 0]]	0.14	403	(if (< (max (if (< y x) 1 -1) (min x y)) (min (max x x) (min y x))) (min (max y -4) (if (< 2 2) y x)) (if (< (min x y) (min x y)) (abs 0) (if (< x y) -4 y)))
+49	none	-	-	5643	-	-	-	1.80	-	(max (+ (min x x) (if (< x y) x y)) (if (< (abs x) -4) (+ 2 y) (min 1 x)))
+50	none	-	-	5643	-	-	-	14.20	-	(* (+ (+ -3 y) (min y 0)) (min (+ x x) (abs x)))
+51	none	-	-	5643	-	-	-	1.65	-	(- (min (max x x) y) (min (if (< 0 x) x y) 0))
+52	found	accepted	true	423	16	[(0, 0)]	[[0, 1]]	0.11	420	(- (max (- x x) (* -2 y)) (max y 0))
+53	none	-	-	5643	-	-	-	28.78	-	(* (abs x) x)
+54	found	accepted	true	399	16	[]	[[1]]	0.14	603	x
+55	none	-	-	5643	-	-	-	28.83	-	(* (max (max x 4) -3) (max (* x -1) x))
+56	found	accepted	true	399	16	[]	[[1, 0], [0, 1]]	0.15	505	(+ (* y (max -1 3)) (- (- y y) (- 4 x)))
+57	none	-	-	5643	-	-	-	3.42	-	(if (< (min (if (< y x) y 4) (max x y)) (abs (* y y))) (max (abs -4) (if (< x x) -2 y)) (abs (abs x)))
+58	none	-	-	5643	-	-	-	1.69	-	(max y (if (< (* 2 x) x) (* x x) (min x x)))
+59	none	-	-	5643	-	-	-	1.54	-	(if (< (* (if (< 1 x) y 0) (+ y y)) (max (min x x) (- 1 y))) x (max (max y x) (* y y)))
+60	found	accepted	true	399	16	[]	[[1]]	0.15	494	x
+61	found	refused	true	399	16	[]	[[0, 0, 1, 0], [0, 0, 0, 1]]	0.15	494	(* (- (min x x) y) (abs (* y y)))
+62	found	accepted	true	423	16	[(0, 0)]	[[0, 1]]	0.23	494	(max (abs y) (abs (abs y)))
+63	found	accepted	true	399	16	[]	[[1]]	0.12	451	2
+64	found	accepted	true	423	16	[(0, 1)]	[[1, -1]]	0.27	456	(max (min (if (< -1 -4) y 4) (- y y)) (+ y (- y 2)))
+65	none	-	-	5643	-	-	-	1.64	-	(* (+ (* x y) (abs x)) (min (if (< x 2) x y) (min x x)))
+66	none	-	-	5643	-	-	-	1.84	-	(if (< (if (< (* x x) (+ y x)) (abs -2) (min y x)) (- x (max 0 0))) (min (abs y) (abs x)) (min 2 (+ y x)))
+67	found	accepted	true	423	16	[(1, 0)]	[[1, 0], [0, 1]]	0.14	471	(abs (max (- y x) (- x x)))
+68	found	accepted	true	399	16	[]	[[1]]	0.13	447	3
+69	none	-	-	5643	-	-	-	1.46	-	(abs (* (if (< x y) y x) (+ x y)))
+70	none	-	-	5643	-	-	-	13.95	-	(max (- (max x -2) (if (< y y) y x)) (* x (+ y y)))
+71	none	-	-	5643	-	-	-	1.82	-	(min (+ (abs x) x) (+ (* y y) (if (< y x) y y)))
+72	found	accepted	true	399	16	[]	[[0, 1]]	0.10	433	y
+73	found	accepted	true	399	16	[]	[[3, 0, -1], [0, 1, 0]]	0.16	458	(- 3 (* (+ x y) y))
+74	none	-	-	5643	-	-	-	27.69	-	(- x (+ (abs -4) (abs x)))
+75	found	accepted	true	399	16	[]	[[1]]	0.14	411	x
+76	none	-	-	5643	-	-	-	26.84	-	(max (- y y) (if (< (* y x) (- x 0)) x (if (< y y) x x)))
+77	found	accepted	true	399	16	[]	[[1, 0], [0, 1]]	0.13	447	(+ x y)
+78	none	-	-	5643	-	-	-	15.37	-	(- (abs (+ y y)) (+ (max x 3) (* x x)))
+79	found	accepted	true	399	16	[]	[[3, 3, -1], [0, 4, -1]]	0.11	427	(+ -3 (* (- y x) (+ y -3)))
+80	found	accepted	true	399	16	[]	[[0, 1]]	0.22	421	y
+81	none	-	-	5643	-	-	-	1.91	-	(if (< (if (< (min x x) (- y 4)) y (min x x)) (if (< y (+ y y)) (+ y y) (- x x))) x (+ (min x x) (+ x y)))
+82	found	accepted	true	399	16	[]	[[1]]	0.14	434	x
+83	none	-	-	5643	-	-	-	29.57	-	(max 2 (min (abs x) (- x 2)))
+84	found	accepted	true	399	16	[]	[]	0.12	443	(min (abs (+ 3 x)) (abs (if (< x x) y 0)))
+85	none	-	-	5643	-	-	-	13.95	-	(+ (- (+ 4 y) (- y x)) (* (abs x) (min y x)))
+86	none	-	-	5643	-	-	-	1.44	-	(if (< (* (- -3 x) (- y -3)) (max (- y x) (+ y y))) (max (+ y x) (+ x x)) (* (* x y) (* y x)))
+87	found	accepted	true	399	16	[]	[[1, 0], [0, 1]]	0.13	423	(- (* x (if (< x 2) y y)) (abs 4))
+88	found	accepted	true	399	16	[]	[[1]]	0.13	417	-3
+89	none	-	-	5643	-	-	-	1.75	-	(min (+ (- x y) x) (max x (abs 3)))
+90	found	accepted	true	423	16	[(0, 1)]	[[1, -1]]	0.24	470	(* (* (+ 3 x) x) (abs (- y 1)))
+91	none	-	-	5643	-	-	-	1.97	-	(if (< (* (if (< y 4) x y) (+ -2 x)) (abs (max x y))) (if (< x (- y y)) (+ x x) y) (if (< (- x x) x) (max -1 x) (if (< x y) y x)))
+92	none	-	-	5643	-	-	-	1.77	-	(if (< (+ y (* 0 x)) (min (if (< x 0) x y) (min x x))) (if (< (* y y) (abs x)) (* x x) (if (< x y) y y)) (* y (+ x -4)))
+93	none	-	-	5643	-	-	-	28.34	-	(abs (min (abs 4) (if (< 1 -1) x x)))
+94	none	-	-	5643	-	-	-	1.66	-	(max (+ (abs y) (- x y)) (if (< x (- y x)) (+ 2 x) (+ x x)))
+95	found	accepted	true	447	16	[(0, -3), (0, 4)]	[[0, 1], [1, 0]]	0.13	437	(max (abs y) 4)
+96	none	-	-	5643	-	-	-	1.79	-	(max (- (abs -3) (max x y)) (min (- x y) y))
+97	found	accepted	true	399	16	[]	[[0, 1]]	0.11	415	y
+98	found	accepted	true	399	16	[]	[[1]]	0.16	429	(if (< (max (+ x x) (if (< 0 1) 4 y)) x) (+ (* y x) (if (< y y) 0 -2)) x)
+99	found	accepted	true	399	16	[]	[[1, 0], [0, 1]]	0.15	435	(- (min (max y x) (max y y)) x)
