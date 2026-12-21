@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3ng","command_id":"program-timings","extract_text":true,"content":{"kind":"stdin","name":"program-timings"},"schema_version":"inv.ingest.v1","source":{"title":"program-timings"}}

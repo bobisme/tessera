@@ -179,6 +179,21 @@ impl Kind {
         self.integer() || matches!(self, Self::Real | Self::F32)
     }
 
+    /// Whether a value of this kind can hold an array whose shape
+    /// check_value must compare. Other kinds need no visit.
+    pub(super) fn has_shape(&self) -> bool {
+        match self {
+            Self::Dense(..) => true,
+            Self::Seq(kind) | Self::Map(_, kind) | Self::Option(kind) | Self::Transition(kind) => {
+                kind.has_shape()
+            }
+            Self::Result(ok, error) => ok.has_shape() || error.has_shape(),
+            Self::Tuple(kinds) => kinds.iter().any(Self::has_shape),
+            Self::Record(fields) => fields.iter().any(|(_, kind)| kind.has_shape()),
+            _ => false,
+        }
+    }
+
     pub(super) fn needs_interpreter(&self) -> bool {
         matches!(
             self,

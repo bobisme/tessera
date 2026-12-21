@@ -1,0 +1,9 @@
+word-count 1000 words median ms old 26.36 new 23.97 new/old 0.909 min ratio 0.902 same [["w0",8],["w1",10],["w10",7],["w100",12],[
+word-count 100000 words median ms old 399.61 new 127.89 new/old 0.320 min ratio 0.316 same [["w0",871],["w1",840],["w10",808],["w1
+word-count 1000 words median ms old 27.46 new 24.95 new/old 0.909 min ratio 0.913 same [["w0",8],["w1",10],["w10",7],["w100",12],[
+word-count 100000 words median ms old 397.44 new 127.06 new/old 0.320 min ratio 0.322 same [["w0",871],["w1",840],["w10",808],["w1
+word-count 1000 words median ms old 25.77 new 23.29 new/old 0.904 min ratio 0.903 same [["w0",8],["w1",10],["w10",7],["w100",12],[
+word-count 100000 words median ms old 384.26 new 122.91 new/old 0.320 min ratio 0.318 same [["w0",871],["w1",840],["w10",808],["w1
+small 256000 median ms old 154.30 new 95.13 new/old 0.617 min ratio 0.612 same ⟨result: 8⟩
+small 256000 median ms old 189.60 new 121.36 new/old 0.640 min ratio 0.623 same ⟨result: 8⟩
+small 256000 median ms old 159.89 new 97.16 new/old 0.608 min ratio 0.611 same ⟨result: 8⟩

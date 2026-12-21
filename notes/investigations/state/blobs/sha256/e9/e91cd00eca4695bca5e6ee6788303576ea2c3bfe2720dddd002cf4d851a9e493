@@ -1,0 +1,5 @@
+examples/ingestion-report.tes
+examples/packages/billing-recovery/src/scenarios.tes
+examples/packages/http-service/src/workload.tes
+examples/std-word-count-cli.tes
+examples/text-format-roundtrips.tes

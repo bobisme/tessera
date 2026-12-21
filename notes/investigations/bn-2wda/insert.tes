@@ -1,0 +1,3 @@
+use std.collections as collections
+main(xs) : Seq Int → Int ←
+  length(fold((s, x) ↦ collections.mapInsert(x, x, s), collections.mapFromEntries(map(x ↦ (x, x), slice(0, 1, xs))), xs))

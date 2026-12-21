@@ -1,0 +1,535 @@
+file	entries	compiled	error
+corpus/learning/gains.tes	1	0	missing scalar signature
+corpus/learning/product.tes	1	0	missing scalar signature
+corpus/learning/shortlist.tes	1	0	missing scalar signature
+corpus/learning/summary.tes	1	0	missing scalar signature
+corpus/learning/total.tes	1	0	missing scalar signature
+corpus/learning/unique.tes	1	0	missing scalar signature
+corpus/quotas/fives.tes	1	0	missing scalar signature
+corpus/quotas/fours.tes	1	0	missing scalar signature
+corpus/quotas/pairs.tes	1	0	missing scalar signature
+corpus/quotas/triples.tes	1	0	missing scalar signature
+examples/analyze.tes	2	0	missing scalar signature
+examples/attention-step.tes	1	0	examples/attention-step.tes:1:335: expected '←' and a body (edition 1)
+examples/attention.tes	1	0	examples/attention.tes:1:103: expected '←' and a body (edition 1)
+examples/batched-symbolic.tes	1	0	examples/batched-symbolic.tes:1:1843: expected '←' and a body (edition 1)
+examples/batched.tes	1	0	examples/batched.tes:1:1797: expected '←' and a body (edition 1)
+examples/batches.tes	1	0	examples/batches.tes:1:68: expected '←' and a body (edition 1)
+examples/bytes.tes	1	0	examples/bytes.tes:1:28: expected '←' and a body (edition 1)
+examples/channels.tes	1	0	examples/channels.tes:1:90: expected '←' and a body (edition 1)
+examples/char-lm.tes	1	0	examples/char-lm.tes:1:285: expected '←' and a body (edition 1)
+examples/contract.tes	1	0	missing scalar signature
+examples/day1-glyph.tes	0	0	
+examples/day1.tes	1	0	missing scalar signature
+examples/decoder.tes	1	0	examples/decoder.tes:1:600: expected '←' and a body (edition 1)
+examples/dispersion.tes	1	0	missing scalar signature
+examples/distance.tes	1	0	missing scalar signature
+examples/energy.tes	1	0	examples/energy.tes:1:27: expected '←' and a body (edition 1)
+examples/execution-limits.tes	2	2	
+examples/field-count.tes	1	1	
+examples/gpu-fit.tes	1	0	examples/gpu-fit.tes:1:88: expected '←' and a body (edition 1)
+examples/gpu-gradient.tes	1	0	examples/gpu-gradient.tes:1:51: expected '←' and a body (edition 1)
+examples/gpu-mlp.tes	1	0	examples/gpu-mlp.tes:1:135: expected '←' and a body (edition 1)
+examples/gpu-product.tes	1	0	examples/gpu-product.tes:1:63: expected '←' and a body (edition 1)
+examples/gradient.tes	1	0	examples/gradient.tes:1:117: expected '←' and a body (edition 1)
+examples/gram.tes	1	0	examples/gram.tes:1:65: expected '←' and a body (edition 1)
+examples/helpers/first.tes	1	0	missing scalar signature
+examples/ingest-events.tes	5	2	examples/ingest-events.tes:11: ingest: linked scalar execution requires an explicit signature
+examples/ingestion-report.tes	29	19	examples/ingestion-report.tes:76: summarize: linked scalar execution requires an explicit signature
+examples/interaction.tes	1	0	missing scalar signature
+examples/log-actionable.tes	2	2	
+examples/log-error.tes	3	3	
+examples/log-exclude.tes	3	3	
+examples/log-filter.tes	3	3	
+examples/log-markers.tes	1	1	
+examples/log-matches.tes	1	1	
+examples/log-noise.tes	4	4	
+examples/log-queries.tes	2	2	
+examples/log-query-clean.tes	2	2	
+examples/log-query.tes	3	3	
+examples/log-records.tes	1	1	
+examples/log-selection.tes	1	1	
+examples/loop-progress.tes	4	4	
+examples/machine-batch.tes	18	18	
+examples/matmul.tes	1	0	examples/matmul.tes:1:63: expected '←' and a body (edition 1)
+examples/moments.tes	4	0	missing scalar signature
+examples/mutation-killed.tes	1	0	missing scalar signature
+examples/mutation-survives.tes	1	0	missing scalar signature
+examples/native-tests.tes	1	0	missing scalar signature
+examples/order-machine.tes	10	10	
+examples/order_service.tes	15	4	examples/order_service.tes:16: serveOrder: linked scalar execution requires an explicit signature
+examples/order_service_duplicate.tes	1	1	
+examples/overlap.tes	1	0	missing scalar signature
+examples/packages/analysis/src/main.tes	1	0	missing scalar signature
+examples/packages/analysis/src/selection.tes	1	0	missing scalar signature
+examples/packages/billing-recovery/src/fake_billing.tes	4	4	
+examples/packages/billing-recovery/src/scenarios.tes	21	21	
+examples/packages/billing-recovery/src/workflow.tes	8	8	
+examples/packages/http-service/src/main.tes	1	1	
+examples/packages/http-service/src/service.tes	23	23	
+examples/packages/http-service/src/worker.tes	3	3	
+examples/packages/http-service/src/workload.tes	19	19	
+examples/packages/stats/src/basic.tes	2	0	missing scalar signature
+examples/packages/stats/src/lib.tes	0	0	
+examples/packages/stats/src/spread/mod.tes	2	0	missing scalar signature
+examples/pair-loops.tes	7	7	
+examples/parcel-history.tes	16	16	
+examples/peaks.tes	1	0	missing scalar signature
+examples/persistent-store.tes	7	7	
+examples/prefixes.tes	1	0	missing scalar signature
+examples/real-product.tes	1	0	examples/real-product.tes:1:66: expected '←' and a body (edition 1)
+examples/reciprocal-or-zero.tes	1	1	
+examples/record-update.tes	2	1	missing scalar signature
+examples/replicated-register.tes	5	5	
+examples/row-bias.tes	1	0	examples/row-bias.tes:1:70: expected '←' and a body (edition 1)
+examples/rune-gather.tes	1	1	
+examples/scores.tes	1	0	examples/scores.tes:1:73: expected '←' and a body (edition 1)
+examples/self-attention.tes	1	0	examples/self-attention.tes:1:166: expected '←' and a body (edition 1)
+examples/separable.tes	1	0	missing scalar signature
+examples/shakespeare.tes	12	12	
+examples/smooth.tes	1	0	missing scalar signature
+examples/sort.tes	1	0	missing scalar signature
+examples/specs/adequacy.tes	14	14	
+examples/specs/distance.tes	1	0	examples/specs/distance.tes:1: distance has no implementation (← ?)
+examples/specs/first-three.tes	1	0	examples/specs/first-three.tes:1: firstThree has no implementation (← ?)
+examples/specs/frequency-summary.tes	1	0	examples/specs/frequency-summary.tes:1: frequencySummary has no implementation (← ?)
+examples/specs/frequency-ties.tes	1	0	examples/specs/frequency-ties.tes:1: frequencyTies has no implementation (← ?)
+examples/specs/frequent-three.tes	1	0	examples/specs/frequent-three.tes:1: frequentThree has no implementation (← ?)
+examples/specs/median.tes	1	0	examples/specs/median.tes:1: median has no implementation (← ?)
+examples/specs/positive-three.tes	1	0	examples/specs/positive-three.tes:1: positiveThree has no implementation (← ?)
+examples/specs/relations.tes	1	0	examples/specs/relations.tes:1: relations has no implementation (← ?)
+examples/specs/report.tes	1	0	examples/specs/report.tes:1: report has no implementation (← ?)
+examples/specs/shortlist.tes	1	0	examples/specs/shortlist.tes:1: shortlist has no implementation (← ?)
+examples/specs/smallest-pair.tes	1	0	examples/specs/smallest-pair.tes:1: smallestPair has no implementation (← ?)
+examples/specs/smallest-seven.tes	1	0	examples/specs/smallest-seven.tes:1: smallestSeven has no implementation (← ?)
+examples/specs/smallest-three-desc.tes	1	0	examples/specs/smallest-three-desc.tes:1: smallestThreeDesc has no implementation (← ?)
+examples/specs/smallest-three.tes	1	0	examples/specs/smallest-three.tes:1: smallestThree has no implementation (← ?)
+examples/specs/tie-gap.tes	3	0	examples/specs/tie_order.tes:1: tieOrder has no implementation (← ?)
+examples/specs/tie_order.tes	1	0	examples/specs/tie_order.tes:1: tieOrder has no implementation (← ?)
+examples/specs/top-three-seven.tes	1	0	examples/specs/top-three-seven.tes:1: topThreeSeven has no implementation (← ?)
+examples/stacked-functions.tes	4	0	expected scalar input type, got Vec F32 t
+examples/stacked.tes	1	0	examples/stacked.tes:1:1782: expected '←' and a body (edition 1)
+examples/stats.tes	1	0	missing scalar signature
+examples/std-attention.tes	1	0	tessera-std:/0.1.0/1/linalg.tes:line 2: expected ←, found ':'
+examples/std-file-to-text.tes	2	2	
+examples/std-json.tes	1	1	
+examples/std-stats.tes	1	0	expected scalar input type, got Vec F64 n
+examples/std-word-count-cli.tes	7	7	
+examples/std-word-count-stream.tes	3	3	
+examples/std-word-count.tes	1	1	
+examples/text-format-roundtrips.tes	4	4	
+examples/textFormats.tes	28	28	
+examples/trace-query.tes	1	1	
+examples/trace.tes	1	0	examples/trace.tes:1:33: expected '←' and a body (edition 1)
+examples/trends.tes	1	0	missing scalar signature
+examples/typed-mean.tes	1	0	examples/typed-mean.tes:1:26: expected '←' and a body (edition 1)
+examples/typed.tes	3	0	examples/typed.tes:1:62: expected '←' and a body (edition 1)
+performance/agents/plain/1.tes	1	0	missing scalar signature
+performance/agents/plain/2.tes	1	0	missing scalar signature
+performance/agents/plain/3.tes	1	0	missing scalar signature
+performance/agents/synth/1.tes	1	0	performance/agents/synth/1.tes:1: task1 has no implementation (← ?)
+performance/agents/synth/2.tes	1	0	performance/agents/synth/2.tes:1: task2 has no implementation (← ?)
+performance/agents/synth/3.tes	1	0	performance/agents/synth/3.tes:1: task3 has no implementation (← ?)
+performance/authoring/fixtures/ranking.tes	1	0	missing scalar signature
+performance/authoring/fixtures/selection.tes	1	0	performance/authoring/fixtures/selection.tes:1:5: module 'stats' not found under performance/authoring/fixtures
+performance/authoring/fixtures/statistics.tes	3	0	missing scalar signature
+performance/authoring/repairs/fixtures/contract/readings/src/lib.tes	1	0	missing scalar signature
+performance/authoring/repairs/fixtures/contract/report/src/main.tes	1	0	performance/authoring/repairs/fixtures/contract/report/src/main.tes:1:5: module 'readings' not found under performance/authoring/repairs/fixtures/contract/report/src
+performance/authoring/repairs/fixtures/multi/readings/src/lib.tes	1	0	missing scalar signature
+performance/authoring/repairs/fixtures/multi/report/src/main.tes	1	0	performance/authoring/repairs/fixtures/multi/report/src/main.tes:1:5: module 'readings' not found under performance/authoring/repairs/fixtures/multi/report/src
+performance/authoring/repairs/fixtures/numerical/readings/src/lib.tes	1	0	expected scalar input type, got Vec F32 n
+performance/authoring/repairs/fixtures/numerical/report/src/main.tes	1	0	performance/authoring/repairs/fixtures/numerical/report/src/main.tes:1:5: module 'readings' not found under performance/authoring/repairs/fixtures/numerical/report/src
+performance/authoring/repairs/fixtures/shape/readings/src/lib.tes	1	0	missing scalar signature
+performance/authoring/repairs/fixtures/shape/report/src/main.tes	1	0	performance/authoring/repairs/fixtures/shape/report/src/main.tes:1:5: module 'readings' not found under performance/authoring/repairs/fixtures/shape/report/src
+performance/authoring/repairs/fixtures/sharing/readings/src/lib.tes	1	0	missing scalar signature
+performance/authoring/repairs/fixtures/sharing/report/src/main.tes	1	0	performance/authoring/repairs/fixtures/sharing/report/src/main.tes:1:5: module 'readings' not found under performance/authoring/repairs/fixtures/sharing/report/src
+performance/backends/squares.tes	1	0	expected scalar input type, got Matrix Int 1 n
+performance/native-ir/fixtures/branch.tes	2	2	
+performance/native-ir/fixtures/broadcast.tes	1	0	expected scalar input type, got Matrix Int 1 n
+performance/native-ir/fixtures/dot.tes	1	0	expected scalar input type, got Vec F64 n
+performance/native-ir/fixtures/filter.tes	1	0	missing scalar signature
+performance/native-ir/fixtures/fused.tes	1	0	expected scalar input type, got Matrix Int 1 n
+performance/native-ir/fixtures/mat-sum.tes	1	0	expected scalar input type, got Matrix Int m k
+performance/native-ir/fixtures/nested.tes	1	1	
+performance/native-ir/fixtures/text.tes	1	1	
+performance/segmented/loops.tes	5	3	performance/segmented/loops.tes:17: evaluate: linked scalar execution requires an explicit signature
+performance/state/a/1.tes	1	0	missing scalar signature
+performance/state/a/2.tes	1	0	missing scalar signature
+performance/state/a/3.tes	1	0	missing scalar signature
+performance/state/b/1.tes	1	0	missing scalar signature
+performance/state/b/2.tes	1	0	missing scalar signature
+performance/state/b/3.tes	1	0	missing scalar signature
+src/abi/exports/double.tes	1	0	expected scalar input type, got Matrix F32 m n
+stdlib/1/array.tes	0	0	stdlib/1/array.tes:1:9: module 'reductions' not found under stdlib/1
+stdlib/1/array/reductions.tes	2	0	missing scalar signature
+stdlib/1/bytes.tes	42	0	stdlib/1/bytes.tes:1:9: super escapes package root
+stdlib/1/cli.tes	2	0	stdlib/1/cli.tes:5: decode has no implementation (← ?)
+stdlib/1/collections.tes	7	0	stdlib/1/collections.tes:1:9: super escapes package root
+stdlib/1/crypto.tes	6	0	stdlib/1/crypto.tes:31: verify has no implementation (← ?)
+stdlib/1/env.tes	1	0	stdlib/1/env.tes:2: get has no implementation (← ?)
+stdlib/1/fs.tes	12	0	stdlib/1/fs.tes:17: writeText has no implementation (← ?)
+stdlib/1/http.tes	3	0	stdlib/1/http.tes:8: respond has no implementation (← ?)
+stdlib/1/io.tes	6	0	stdlib/1/io.tes:8: tryPrint has no implementation (← ?)
+stdlib/1/json.tes	61	0	stdlib/1/json.tes:1:5: super escapes package root
+stdlib/1/lib.tes	0	0	stdlib/1/lib.tes:1:9: stdlib/1/array.tes:1:35: import 'sum' from stdlib/1/array/reductions.tes conflicts with an edition 1 prelude name; use 'as' to rename
+stdlib/1/linalg.tes	2	0	expected scalar input type, got Matrix F32 i o
+stdlib/1/machine.tes	13	0	stdlib/1/machine.tes:1:5: super escapes package root
+stdlib/1/math.tes	0	0	stdlib/1/math.tes:1:9: module 'numeric' not found under stdlib/1
+stdlib/1/math/numeric.tes	2	0	missing scalar signature
+stdlib/1/net.tes	7	0	stdlib/1/net.tes:17: write has no implementation (← ?)
+stdlib/1/nn.tes	4	0	expected scalar input type, got Matrix F64 q d
+stdlib/1/observe.tes	4	0	missing scalar signature
+stdlib/1/origin.tes	13	0	stdlib/1/origin.tes:20: zipAligned has no implementation (← ?)
+stdlib/1/parse.tes	64	0	stdlib/1/parse.tes:1:5: super escapes package root
+stdlib/1/path.tes	4	0	stdlib/1/path.tes:8: join has no implementation (← ?)
+stdlib/1/random.tes	11	0	stdlib/1/random.tes:8:19: unknown name 'randomKey'
+stdlib/1/refine.tes	5	1	stdlib/1/refine.tes:22: symbolic Type and Identity require a helper called from a concrete entry
+stdlib/1/schema.tes	10	0	stdlib/1/schema.tes:5:27: unknown name 'schemaWireVersion'
+stdlib/1/segmented.tes	12	0	stdlib/1/segmented.tes:1:5: super escapes package root
+stdlib/1/seq.tes	23	0	stdlib/1/seq.tes:2:23: unknown name 'concatSeq'
+stdlib/1/sim.tes	9	0	stdlib/1/sim.tes:23: wallNow has no implementation (← ?)
+stdlib/1/stats.tes	3	0	stdlib/1/stats.tes:1:5: super escapes package root
+stdlib/1/table.tes	2	0	stdlib/1/table.tes:1:9: super escapes package root
+stdlib/1/task.tes	20	0	stdlib/1/task.tes:14: yield has no implementation (← ?)
+stdlib/1/test.tes	11	0	stdlib/1/test.tes:1:5: super escapes package root
+stdlib/1/text.tes	20	0	stdlib/1/text.tes:1:5: super escapes package root
+stdlib/1/time.tes	16	0	stdlib/1/time.tes:41: wallNow has no implementation (← ?)
+stdlib/1/valueOps.tes	23	0	missing scalar signature
+stdlib/1/workflow.tes	11	10	stdlib/1/workflow.tes:27: doubleStep: module execution currently requires unary definitions
+tests/fixtures/abi/wall_import.tes	1	1	
+tests/fixtures/application/arrays.tes	1	0	tests/fixtures/application/arrays.tes:1:5: module 'projection' not found under tests/fixtures/application
+tests/fixtures/application/biases.tes	1	0	missing scalar signature
+tests/fixtures/application/callbacks.tes	2	0	missing scalar signature
+tests/fixtures/application/closures.tes	3	1	missing scalar signature
+tests/fixtures/application/effects.tes	5	1	missing scalar signature
+tests/fixtures/application/host-array.tes	2	1	expected scalar input type, got Matrix Int n 2
+tests/fixtures/application/nullary-main.tes	2	2	
+tests/fixtures/application/scalars.tes	5	1	tests/fixtures/application/scalars.tes:4: zero: nullary execution is unsupported; main() takes no implicit input
+tests/fixtures/application/specializations.tes	3	0	missing scalar signature
+tests/fixtures/application/text-array.tes	2	1	expected scalar input type, got Matrix Int n 2
+tests/fixtures/application/vectors.tes	2	0	tests/fixtures/application/vectors.tes:line 1: unsupported scalar operation %2 → take 3
+tests/fixtures/array-helpers/inline-loss.tes	1	0	tests/fixtures/array-helpers/inline-loss.tes:1:75: expected '←' and a body (edition 1)
+tests/fixtures/array-helpers/projection.tes	2	0	expected scalar input type, got Matrix F32 k n
+tests/fixtures/array-helpers/rank-broadcast.tes	1	0	expected scalar input type, got Matrix Real m p
+tests/fixtures/array-helpers/rank-map.tes	1	0	expected scalar input type, got Matrix Real m n
+tests/fixtures/array-helpers/shared-loss.tes	3	0	tests/fixtures/array-helpers/shared-loss.tes:1:75: expected '←' and a body (edition 1)
+tests/fixtures/array-helpers/shared-view.tes	2	0	tests/fixtures/array-helpers/shared-view.tes:1:62: expected '←' and a body (edition 1)
+tests/fixtures/authoring-shared-hole.tes	4	0	tests/fixtures/authoring-shared-hole.tes:2: tieOrder has no implementation (← ?)
+tests/fixtures/backends/abs-gradient.tes	1	0	expected scalar input type, got Vec F64 n
+tests/fixtures/backends/axis-failure-index.tes	1	0	tests/fixtures/backends/axis-failure-index.tes:line 1: unknown stage sumAxis
+tests/fixtures/backends/bad-gradient.tes	1	0	expected scalar input type, got Vec F64 n
+tests/fixtures/backends/bad-helper.tes	2	0	missing scalar signature
+tests/fixtures/backends/bad-import.tes	1	0	tests/fixtures/backends/bad-import.tes:1:5: no export 'noSuchExport' in tessera-std:/0.1.0/1/stats.tes
+tests/fixtures/backends/bad-index.tes	1	0	missing scalar signature
+tests/fixtures/backends/bad-precision.tes	1	0	expected scalar input type, got Vec F32 n
+tests/fixtures/backends/bad-record.tes	1	0	missing scalar signature
+tests/fixtures/backends/bad-shape.tes	1	0	expected scalar input type, got Matrix F32 m 2
+tests/fixtures/backends/binary-failure-index.tes	1	0	tests/fixtures/backends/binary-failure-index.tes:line 1: unknown stage transpose
+tests/fixtures/backends/effectful-machine.tes	2	0	tests/fixtures/backends/effectful-machine.tes:8:1: effects bound for 'main' does not include 'io.stdout': foldMachine at tests/fixtures/backends/effectful-machine.tes:10:7 → fold at tessera-std:/0.1.0/1/machine.tes:16:3 → applyEvent at tessera-std:/0.1.0/1/machine.tes:16:29 → step at tessera-std:/0.1.0/1/machine.tes:8:9 → print at tests/fixtures/backends/effectful-machine.tes:5:3 → print at tessera-std:/0.1.0/1/io.tes:2:5
+tests/fixtures/backends/exp-failure-index.tes	1	0	tests/fixtures/backends/exp-failure-index.tes:line 1: unknown stage exp
+tests/fixtures/backends/f64.tes	1	0	expected scalar input type, got Vec F64 n
+tests/fixtures/backends/failure-index.tes	1	0	tests/fixtures/backends/failure-index.tes:line 1: unknown stage transpose
+tests/fixtures/backends/first-failure.tes	1	0	expected scalar input type, got Matrix F32 v d
+tests/fixtures/backends/lookup.tes	1	0	expected scalar input type, got Matrix F32 v d
+tests/fixtures/backends/machine-effectful-prefix.tes	5	3	tessera-std:/0.1.0/1/machine.tes:line 65: parMap callback must be pure; it can perform io.stdout
+tests/fixtures/backends/nonhashable-group-key.tes	1	0	tessera-std:/0.1.0/1/collections.tes:line 20: Real is not a hashable key
+tests/fixtures/backends/parse-frame-invalid.tes	1	1	
+tests/fixtures/backends/parse-frame.tes	1	1	
+tests/fixtures/backends/parse-no-progress.tes	1	1	
+tests/fixtures/backends/parse-stream.tes	1	1	
+tests/fixtures/backends/parse-type-error.tes	1	0	tessera-std:/0.1.0/1/seq.tes:line 53: if needs a common arm type, got Seq Int and Seq String
+tests/fixtures/backends/record-update-duplicate.tes	1	0	tests/fixtures/backends/record-update-duplicate.tes:line 3: duplicate field price
+tests/fixtures/backends/record-update-missing.tes	1	0	tests/fixtures/backends/record-update-missing.tes:line 3: record update has no field price
+tests/fixtures/backends/record.tes	1	0	missing scalar signature
+tests/fixtures/backends/repeated-helper.tes	2	0	expected scalar input type, got Vec F32 n
+tests/fixtures/backends/segmented-private.tes	1	0	tests/fixtures/backends/segmented-private.tes:1:5: private name 'SegmentStorage' declared at tessera-std:/0.1.0/1/segmented.tes:4:36
+tests/fixtures/backends/sum-f32.tes	1	0	expected scalar input type, got Vec F32 n
+tests/fixtures/backends/sum-int.tes	1	0	expected scalar input type, got Matrix Int 1 n
+tests/fixtures/backends/table-key-mismatch.tes	1	0	tests/fixtures/backends/table-key-mismatch.tes:line 4: join expects the same key type, got Int and String
+tests/fixtures/backends/table-null-key.tes	1	0	tests/fixtures/backends/table-null-key.tes:line 4: Option Int is not a hashable key
+tests/fixtures/backends/table-stale-join-mask.tes	2	0	tessera-std:/0.1.0/1/origin.tes:17: leftJoin has no implementation (← ?)
+tests/fixtures/backends/table-stale-mask.tes	2	0	tessera-std:/0.1.0/1/origin.tes:8: mask has no implementation (← ?)
+tests/fixtures/backends/unary-failure-index.tes	1	0	tests/fixtures/backends/unary-failure-index.tes:line 1: unknown stage transpose
+tests/fixtures/bounded-read/default.tes	1	1	
+tests/fixtures/bounded-read/file.tes	1	1	
+tests/fixtures/bounded-read/native-path.tes	1	1	
+tests/fixtures/bounded-read/stdin-bytes.tes	1	1	
+tests/fixtures/bounded-read/stdin.tes	1	1	
+tests/fixtures/bytes-builder.tes	1	1	
+tests/fixtures/bytes-cursor.tes	2	2	
+tests/fixtures/bytes-endian.tes	1	1	
+tests/fixtures/bytes-private-primitive.tes	1	0	tests/fixtures/bytes-private-primitive.tes:1:40: unknown name 'byteFind'
+tests/fixtures/bytes-private-view.tes	1	0	tests/fixtures/bytes-private-view.tes:1:5: private name 'ByteView' declared at tessera-std:/0.1.0/1/bytes.tes:8:26
+tests/fixtures/bytes-utf8-drip.tes	2	2	
+tests/fixtures/bytes-utf8.tes	1	1	
+tests/fixtures/bytes-view.tes	1	1	
+tests/fixtures/cases/prefix.tes	1	0	missing scalar signature
+tests/fixtures/codec_record.tes	1	1	
+tests/fixtures/collection-values.tes	1	1	
+tests/fixtures/context/secret.tes	1	1	
+tests/fixtures/context/summary.tes	3	0	missing scalar signature
+tests/fixtures/coverage/native.tes	4	1	tests/fixtures/coverage/native.tes:11: unimplemented has no implementation (← ?)
+tests/fixtures/deterministic-tables.tes	1	1	
+tests/fixtures/durable/fulfill.tes	1	1	
+tests/fixtures/durable/native-timers.tes	1	1	
+tests/fixtures/durable/reject-borrow.tes	2	1	tessera-std:/0.1.0/1/fs.tes:8: readUpTo has no implementation (← ?)
+tests/fixtures/durable/reject-effect.tes	1	1	
+tests/fixtures/durable/reject-identity.tes	1	1	
+tests/fixtures/durable/reject-secret.tes	1	1	
+tests/fixtures/durable/reject-socket.tes	1	1	
+tests/fixtures/durable/timers.tes	1	1	
+tests/fixtures/durable/workflow-waits-invalid.tes	1	0	tests/fixtures/durable/workflow-waits-invalid.tes:line 3: expected Int, got String
+tests/fixtures/durable/workflow-waits.tes	1	1	
+tests/fixtures/effect-parameters/app.tes	4	3	tessera-std:/0.1.0/1/fs.tes:23: tryReadText has no implementation (← ?)
+tests/fixtures/effect-parameters/bound.tes	1	0	tests/fixtures/effect-parameters/bound.tes:4:5: effects bound for 'main' does not include 'fs.read': withInput at tests/fixtures/effect-parameters/bound.tes:7:7 → run at tests/fixtures/effect-parameters/helpers.tes:1:41 → map at tests/fixtures/effect-parameters/helpers.tes:2:32 → tryReadText at tessera-std:/0.1.0/1/fs.tes:23:5
+tests/fixtures/effect-parameters/fold-bound.tes	2	0	tests/fixtures/effect-parameters/fold-bound.tes:6:5: effects bound for 'main' does not include 'fs.read': withInput at tests/fixtures/effect-parameters/fold-bound.tes:9:7 → run at tests/fixtures/effect-parameters/helpers.tes:1:41 → fold at tests/fixtures/effect-parameters/helpers.tes:3:29 → tryReadText at tests/fixtures/effect-parameters/fold-bound.tes:4:31 → tryReadText at tessera-std:/0.1.0/1/fs.tes:23:5
+tests/fixtures/effect-parameters/helpers.tes	6	0	tests/fixtures/effect-parameters/helpers.tes:1: withInput: module execution currently requires unary definitions
+tests/fixtures/effect-parameters/stream-bound.tes	1	0	tests/fixtures/effect-parameters/stream-bound.tes:4:5: effects bound for 'main' does not include 'fs.read': drain at tests/fixtures/effect-parameters/stream-bound.tes:7:7 → takeUpTo at tests/fixtures/effect-parameters/helpers.tes:5:23 → producer at tests/fixtures/effect-parameters/stream-bound.tes:7:13 → through at tests/fixtures/effect-parameters/streams.tes:6:7 → through at tests/fixtures/effect-parameters/streams.tes:6:7 → make at tests/fixtures/effect-parameters/helpers.tes:6:40 → mapStream at tests/fixtures/effect-parameters/helpers.tes:4:32 → tryReadText at tessera-std:/0.1.0/1/fs.tes:23:5
+tests/fixtures/effect-parameters/streams.tes	4	2	missing scalar signature
+tests/fixtures/error-sets/handled.tes	3	3	
+tests/fixtures/error-sets/missing.tes	2	1	tests/fixtures/error-sets/missing.tes:line 10: non-exhaustive match; missing Err(Failed(false) from WriteError@tests/fixtures/error-sets/writing.tes)
+tests/fixtures/error-sets/narrow.tes	1	0	tests/fixtures/error-sets/narrow.tes:line 6: postfix ? cannot propagate WriteError@tests/fixtures/error-sets/writing.tes as ReadError@tests/fixtures/error-sets/reading.tes; convert it with mapErr
+tests/fixtures/error-sets/reading.tes	1	1	
+tests/fixtures/error-sets/writing.tes	1	1	
+tests/fixtures/field-count-retained.tes	1	1	
+tests/fixtures/first-failure-order.tes	8	4	missing scalar signature
+tests/fixtures/heterogeneous-products/bad-precision.tes	1	0	tests/fixtures/heterogeneous-products/bad-precision.tes:line 2: cannot mix typed F32 with Real; use an explicit numeric conversion
+tests/fixtures/heterogeneous-products/batch.tes	2	2	
+tests/fixtures/information-flow/private-read.tes	1	1	
+tests/fixtures/information-flow/release.tes	1	1	
+tests/fixtures/information-flow/untrusted-control.tes	1	1	
+tests/fixtures/machine/batch-failures.tes	5	5	
+tests/fixtures/machine/budget-resumed.tes	6	5	tests/fixtures/machine/budget-resumed.tes:21: run: linked scalar execution requires an explicit signature
+tests/fixtures/machine/budget-tasks.tes	2	2	
+tests/fixtures/machine/budget-wait.tes	1	1	
+tests/fixtures/machine/conditional-shipment.tes	15	15	
+tests/fixtures/machine/coverage.tes	16	15	tests/fixtures/machine/coverage.tes:line 39: unexpected 'tesMod10'
+tests/fixtures/machine/duplicate-shipment.tes	19	19	
+tests/fixtures/machine/missing.tes	3	2	tests/fixtures/machine/missing.tes:line 12: non-exhaustive match; missing (Open, Retry)
+tests/fixtures/machine/segmented-progress.tes	7	2	tessera-std:/0.1.0/1/origin.tes:8: mask has no implementation (← ?)
+tests/fixtures/machine/temporal-adequacy.tes	10	10	
+tests/fixtures/machine/unreachable-arm.tes	3	2	tests/fixtures/machine/unreachable-arm.tes:line 14: unreachable match arm
+tests/fixtures/machine/zero-progress.tes	11	11	
+tests/fixtures/main-result.tes	1	1	
+tests/fixtures/native-coverage/canonical-flatten.tes	1	0	expected scalar input type, got Matrix Int m n
+tests/fixtures/native-coverage/canonical-slice.tes	1	0	expected scalar input type, got Matrix Int m n
+tests/fixtures/native-coverage/contract-evaluation.tes	1	0	missing scalar signature
+tests/fixtures/native-coverage/contract-postcondition.tes	1	0	missing scalar signature
+tests/fixtures/native-coverage/effect-fields-success.tes	1	1	
+tests/fixtures/native-coverage/first-failure.tes	1	1	
+tests/fixtures/native-coverage/flat-fold.tes	1	1	
+tests/fixtures/native-coverage/flat-map-entries.tes	1	1	
+tests/fixtures/native-coverage/flat-map.tes	2	2	
+tests/fixtures/native-coverage/flat-seq-transforms.tes	10	10	
+tests/fixtures/native-coverage/reshape.tes	1	0	expected scalar input type, got Matrix Int m n
+tests/fixtures/native-coverage/shared-gradient.tes	1	0	expected scalar input type, got Matrix Real m n
+tests/fixtures/native-coverage/unicode-lower.tes	1	1	
+tests/fixtures/native-coverage/vector-add-overflow.tes	1	0	missing scalar signature
+tests/fixtures/native-deployment/application.tes	2	2	
+tests/fixtures/native-deployment/arithmetic.tes	1	1	
+tests/fixtures/native-deployment/checked-payload.tes	1	1	
+tests/fixtures/native-deployment/contractChecks.tes	2	2	
+tests/fixtures/native-deployment/contracts-effects.tes	1	1	
+tests/fixtures/native-deployment/contracts.tes	1	1	
+tests/fixtures/native-deployment/file-pulls.tes	4	3	tessera-std:/0.1.0/1/fs.tes:14: streamFile has no implementation (← ?)
+tests/fixtures/native-deployment/numerical.tes	2	0	missing scalar signature
+tests/fixtures/native-deployment/text-values.tes	1	1	
+tests/fixtures/native-integration/src/lib.tes	2	0	missing scalar signature
+tests/fixtures/native-integration/tests/integration/effects.tes	0	0	tests/fixtures/native-integration/tests/integration/effects.tes escapes package tests/fixtures/native-integration
+tests/fixtures/native-integration/worker/src/lib.tes	1	0	tessera-std:/0.1.0/1/fs.tes:29: tryWriteText has no implementation (← ?)
+tests/fixtures/native-simulation/failure.tes	1	1	
+tests/fixtures/native-simulation/schedule.tes	2	2	
+tests/fixtures/native-training/batch.tes	1	1	
+tests/fixtures/native-training/checked.tes	1	0	tests/fixtures/native-training/checked.tes:line 2: unknown binding abs
+tests/fixtures/native-training/train.tes	1	0	expected scalar input type, got Matrix F32 n d
+tests/fixtures/native_cpu_abi/abs.tes	1	0	tests/fixtures/native_cpu_abi/abs.tes:1:38: expected '←' and a body (edition 1)
+tests/fixtures/network/get.tes	1	1	
+tests/fixtures/network/scope.tes	2	2	
+tests/fixtures/network/serve.tes	1	1	
+tests/fixtures/network/task-redirect.tes	5	2	tessera-std:/0.1.0/1/http.tes:2: get has no implementation (← ?)
+tests/fixtures/network/task-socket.tes	3	2	tessera-std:/0.1.0/1/http.tes:5: receive has no implementation (← ?)
+tests/fixtures/network/tcp.tes	1	1	
+tests/fixtures/no-suspend/app.tes	6	5	tessera-std:/0.1.0/1/fs.tes:23: tryReadText has no implementation (← ?)
+tests/fixtures/no-suspend/helpers.tes	4	0	tests/fixtures/no-suspend/helpers.tes:2: total: module execution currently requires unary definitions
+tests/fixtures/no-suspend/reject-stream.tes	1	0	tests/fixtures/no-suspend/reject-stream.tes:5:3: noSuspend for 'main' rejects possible suspension (fs.read): drain at tests/fixtures/no-suspend/reject-stream.tes:6:7 → takeUpTo at tests/fixtures/no-suspend/helpers.tes:4:23 → producer at tests/fixtures/no-suspend/reject-stream.tes:6:13 → defer at tests/fixtures/no-suspend/app.tes:15:7 → mapStream at tests/fixtures/no-suspend/helpers.tes:3:32 → tryReadText at tessera-std:/0.1.0/1/fs.tes:23:5
+tests/fixtures/no-suspend/reject.tes	1	0	tests/fixtures/no-suspend/reject.tes:4:3: noSuspend for 'main' rejects possible suspension (fs.read): load at tests/fixtures/no-suspend/reject.tes:5:7 → batch at tests/fixtures/no-suspend/app.tes:11:7 → map at tests/fixtures/no-suspend/helpers.tes:1:32 → tryReadText at tests/fixtures/no-suspend/app.tes:11:22 → tryReadText at tessera-std:/0.1.0/1/fs.tes:23:5
+tests/fixtures/observed-effects/copy.tes	1	1	
+tests/fixtures/observed-effects/read.tes	1	1	
+tests/fixtures/opaque_variants/api.tes	0	0	
+tests/fixtures/opaque_variants/committed_as_open.tes	1	0	tests/fixtures/opaque_variants/committed_as_open.tes:line 3: tests/fixtures/opaque_variants/domains.tes:26: helper 'commit' (argument 1): expected Open@tests/fixtures/opaque_variants/domains.tes, got Committed@tests/fixtures/opaque_variants/domains.tes
+tests/fixtures/opaque_variants/domains.tes	13	7	tests/fixtures/opaque_variants/domains.tes:13: symbolic Type and Identity require a helper called from a concrete entry
+tests/fixtures/opaque_variants/main.tes	2	2	
+tests/fixtures/opaque_variants/mixed_currency.tes	1	0	tests/fixtures/opaque_variants/mixed_currency.tes:line 3: tests/fixtures/opaque_variants/domains.tes:22: helper 'add' (argument 2): Type 'currency' from argument 1 type argument 1 is USD@tests/fixtures/opaque_variants/domains.tes, but argument 2 type argument 1 has EUR@tests/fixtures/opaque_variants/domains.tes
+tests/fixtures/opaque_variants/private_constructor.tes	1	0	tests/fixtures/opaque_variants/private_constructor.tes:4:52: private name 'CheckedPort' declared at tests/fixtures/opaque_variants/domains.tes:10:37
+tests/fixtures/optional-folding.tes	3	0	tests/fixtures/optional-folding.tes:1:44: expected '←' and a body (edition 1)
+tests/fixtures/ordered-collections.tes	4	4	
+tests/fixtures/ordered-effects/app.tes	2	1	missing scalar signature
+tests/fixtures/ordered-effects/callbacks.tes	4	0	tessera-std:/0.1.0/1/fs.tes:23: tryReadText has no implementation (← ?)
+tests/fixtures/ordered-effects/map.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/ordered-effects/worker.tes	2	0	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/ordered-repetition-clock-random.tes	2	2	
+tests/fixtures/ordered-repetition-effects.tes	2	2	
+tests/fixtures/ordered-repetition-lambda.tes	2	1	missing scalar signature
+tests/fixtures/ordered-repetition-map.tes	3	1	tessera-std:/0.1.0/1/fs.tes:2: readText has no implementation (← ?)
+tests/fixtures/ordered-repetition-propagation.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/ordered-repetition.tes	4	1	missing scalar signature
+tests/fixtures/parallel.tes	1	1	
+tests/fixtures/parameter_kinds/join-key-mismatch.tes	1	0	tests/fixtures/parameter_kinds/join.tes:line 6: join expects the same key type, got Int and String
+tests/fixtures/parameter_kinds/join-records.tes	1	1	
+tests/fixtures/parameter_kinds/join-structural-key-mismatch.tes	1	0	tests/fixtures/parameter_kinds/join.tes:line 6: join expects the same key type, got ⟨order: Int⟩ and ⟨receipt: Int⟩
+tests/fixtures/parameter_kinds/join-structural-key.tes	1	1	
+tests/fixtures/parameter_kinds/join-wrong-field.tes	1	1	
+tests/fixtures/parameter_kinds/join.tes	1	0	tessera-std:/0.1.0/1/origin.tes:14: join has no implementation (← ?)
+tests/fixtures/parameter_kinds/protocol-reuse.tes	1	1	
+tests/fixtures/parameter_kinds/protocol-state-mismatch.tes	1	0	tests/fixtures/parameter_kinds/protocol-state-mismatch.tes:line 3: expected Transaction[Open@tests/fixtures/parameter_kinds/transaction.tes]@tests/fixtures/parameter_kinds/transaction.tes, got Transaction[Committed@tests/fixtures/parameter_kinds/transaction.tes]@tests/fixtures/parameter_kinds/transaction.tes
+tests/fixtures/parameter_kinds/protocol-typed.tes	1	1	
+tests/fixtures/parameter_kinds/protocol-value.tes	2	2	
+tests/fixtures/parameter_kinds/shape-dense-mismatch.tes	1	0	expected scalar input type, got Matrix Real r 2
+tests/fixtures/parameter_kinds/shape-dense.tes	1	0	expected scalar input type, got Matrix Real r k
+tests/fixtures/parameter_kinds/shape-list.tes	5	5	
+tests/fixtures/parameter_kinds/transaction.tes	3	3	
+tests/fixtures/parse-lookahead.tes	2	2	
+tests/fixtures/parse-repeat-lookahead.tes	2	2	
+tests/fixtures/passive-values/failing.tes	1	0	missing scalar signature
+tests/fixtures/passive-values/training.tes	3	0	missing scalar signature
+tests/fixtures/polymorphism/bad_identity.tes	2	0	tests/fixtures/polymorphism/bad_identity.tes:line 6: tests/fixtures/polymorphism/bad_identity.tes:4: helper 'choose' (argument 2): Identity 'origin' from argument 1 is LeftType@tests/fixtures/polymorphism/bad_identity.tes, but argument 2 has RightType@tests/fixtures/polymorphism/bad_identity.tes
+tests/fixtures/polymorphism/bad_kind.tes	2	0	tests/fixtures/polymorphism/bad_kind.tes:1: helper 'bad': symbol 'n' has kind Type in argument 1, but argument 2 requires Nat
+tests/fixtures/polymorphism/helpers.tes	2	0	missing scalar signature
+tests/fixtures/polymorphism/kinded.tes	2	1	tests/fixtures/polymorphism/kinded.tes:6: symbolic Type and Identity require a helper called from a concrete entry
+tests/fixtures/polymorphism/kinded_helpers.tes	2	0	tests/fixtures/polymorphism/kinded_helpers.tes:1: symbolic Type and Identity require a helper called from a concrete entry
+tests/fixtures/polymorphism/kinded_native.tes	3	1	tests/fixtures/polymorphism/kinded_native.tes:2: symbolic Type and Identity require a helper called from a concrete entry
+tests/fixtures/polymorphism/specializations.tes	5	5	
+tests/fixtures/provider-contracts/batch.tes	3	2	tests/fixtures/provider-contracts/batch.tes:4: batch: module execution currently requires unary definitions
+tests/fixtures/provider-contracts/tasks.tes	8	8	
+tests/fixtures/provider-grants/app.tes	1	1	
+tests/fixtures/provider-grants/rename.tes	1	1	
+tests/fixtures/provider-grants/replace-file.tes	1	1	
+tests/fixtures/provider-grants/worker.tes	1	0	tessera-std:/0.1.0/1/fs.tes:23: tryReadText has no implementation (← ?)
+tests/fixtures/refinements/api.tes	0	0	
+tests/fixtures/refinements/changed_port.tes	1	0	tests/fixtures/refinements/changed_port.tes:line 3: expected result: Int[1..65535], inferred result: Int
+tests/fixtures/refinements/empty_tail_as_nonempty.tes	1	0	tests/fixtures/refinements/empty_tail_as_nonempty.tes:line 3: tessera-std:/0.1.0/1/refine.tes:18: helper 'first' (argument 1): expected NonEmpty@tessera-std:/0.1.0/1/refine.tes, got Seq Int
+tests/fixtures/refinements/guard_scope.tes	1	1	
+tests/fixtures/refinements/main.tes	3	3	
+tests/fixtures/refinements/private_nonempty.tes	1	0	tests/fixtures/refinements/private_nonempty.tes:1:5: private name 'NonEmptyParts' declared at tessera-std:/0.1.0/1/refine.tes:8:36
+tests/fixtures/refinements/runtime.tes	1	1	
+tests/fixtures/refinements/unvalidated_port.tes	1	0	tests/fixtures/refinements/unvalidated_port.tes:line 3: expected result: Int[1..65535], inferred result: Int
+tests/fixtures/relational-table.tes	4	2	tessera-std:/0.1.0/1/origin.tes:14: join has no implementation (← ?)
+tests/fixtures/repair/history-broken.tes	3	3	
+tests/fixtures/repair/history-candidate.tes	3	3	
+tests/fixtures/repair/history-reference.tes	2	2	
+tests/fixtures/repair/numbers-broken.tes	1	0	missing scalar signature
+tests/fixtures/repair/numbers-candidate.tes	1	0	missing scalar signature
+tests/fixtures/repair/numbers-reference.tes	1	0	missing scalar signature
+tests/fixtures/repair/quota-broken.tes	1	0	missing scalar signature
+tests/fixtures/repair/quota-reference.tes	2	0	missing scalar signature
+tests/fixtures/replay/regression-affected.tes	1	1	
+tests/fixtures/replay/regression-noop.tes	1	1	
+tests/fixtures/replay/regression-repaired.tes	1	1	
+tests/fixtures/resources/affine-cancel.tes	4	1	tessera-std:/0.1.0/1/task.tes:47: openFile has no implementation (← ?)
+tests/fixtures/resources/affine-capture.tes	2	0	tessera-std:/0.1.0/1/task.tes:47: openFile has no implementation (← ?)
+tests/fixtures/resources/affine-duplicate.tes	2	0	tessera-std:/0.1.0/1/task.tes:47: openFile has no implementation (← ?)
+tests/fixtures/resources/affine-early-exit.tes	3	1	tessera-std:/0.1.0/1/task.tes:47: openFile has no implementation (← ?)
+tests/fixtures/resources/affine-parallel.tes	2	0	tessera-std:/0.1.0/1/task.tes:47: openFile has no implementation (← ?)
+tests/fixtures/resources/affine-transfer.tes	3	1	tests/fixtures/resources/affine-transfer.tes:5: takeFirst: linked scalar execution requires an explicit signature
+tests/fixtures/resources/header.tes	2	1	tessera-std:/0.1.0/1/fs.tes:8: readUpTo has no implementation (← ?)
+tests/fixtures/resources/nested.tes	3	1	tessera-std:/0.1.0/1/fs.tes:8: readUpTo has no implementation (← ?)
+tests/fixtures/resources/stream.tes	3	2	tessera-std:/0.1.0/1/fs.tes:14: streamFile has no implementation (← ?)
+tests/fixtures/restricted/read.tes	1	1	
+tests/fixtures/result-boundaries.tes	2	2	
+tests/fixtures/result-contracts.tes	2	2	
+tests/fixtures/retained-runes.tes	1	1	
+tests/fixtures/roundtrip/json-conformance.tes	2	2	
+tests/fixtures/schema-layout-error.tes	1	0	tessera-std:/0.1.0/1/schema.tes:line 14: schema.print expects value of type ⟨last: Int ∥ first: ⟨active: Bool ∥ note: String⟩ ∥ point: (Real, Unit)⟩, got ⟨last: Int⟩
+tests/fixtures/scoped_origins/aligned.tes	4	1	tessera-std:/0.1.0/1/origin.tes:32: pairState has no implementation (← ?)
+tests/fixtures/scoped_origins/escape.tes	1	0	tests/fixtures/scoped_origins/escape.tes:line 4: scoped origin from tests/fixtures/scoped_origins/escape.tes:4 (scope 1) cannot escape withRows
+tests/fixtures/scoped_origins/foreign_mask.tes	2	0	tests/fixtures/scoped_origins/foreign_mask.tes:line 8: origin mismatch: rows from tests/fixtures/scoped_origins/foreign_mask.tes:8 (scope 3); mask from tests/fixtures/scoped_origins/foreign_mask.tes:4 (scope 1)
+tests/fixtures/scoped_origins/foreign_state.tes	2	0	tests/fixtures/scoped_origins/foreign_state.tes:line 8: origin mismatch: parameters from tests/fixtures/scoped_origins/foreign_state.tes:8 (scope 3); optimizer state from tests/fixtures/scoped_origins/foreign_state.tes:4 (scope 1)
+tests/fixtures/scoped_origins/forged_tenant.tes	1	0	tests/fixtures/scoped_origins/forged_tenant.tes:line 4: expected scoped Tenant, got String
+tests/fixtures/scoped_origins/join_mask.tes	2	0	tessera-std:/0.1.0/1/origin.tes:14: join has no implementation (← ?)
+tests/fixtures/scoped_origins/joined.tes	2	1	tessera-std:/0.1.0/1/origin.tes:5: project has no implementation (← ?)
+tests/fixtures/scoped_origins/restore_id.tes	1	1	
+tests/fixtures/scoped_origins/restore_tenant.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/scoped_origins/stale_mask.tes	2	0	tessera-std:/0.1.0/1/origin.tes:8: mask has no implementation (← ?)
+tests/fixtures/scoped_origins/tenant_escape.tes	1	0	tests/fixtures/scoped_origins/tenant_escape.tes:line 4: scoped origin from tests/fixtures/scoped_origins/tenant_escape.tes:4 (scope 1) cannot escape restoreTenant
+tests/fixtures/scoped_origins/variant_escape.tes	1	0	tests/fixtures/scoped_origins/variant_escape.tes:line 6: scoped origin from tests/fixtures/scoped_origins/variant_escape.tes:6 (scope 1) cannot escape withRows
+tests/fixtures/secret-data/entry.tes	1	1	
+tests/fixtures/secret-data/library.tes	2	2	
+tests/fixtures/segmented-failures.tes	6	6	
+tests/fixtures/segmented-offsets.tes	1	1	
+tests/fixtures/segmented.tes	2	2	
+tests/fixtures/semantic-diff/after/calc/src/lib.tes	3	1	missing scalar signature
+tests/fixtures/semantic-diff/after/src/consumer.tes	2	0	missing scalar signature
+tests/fixtures/semantic-diff/after/src/lib.tes	2	1	missing scalar signature
+tests/fixtures/semantic-diff/before/calc/src/lib.tes	3	1	missing scalar signature
+tests/fixtures/semantic-diff/before/src/consumer.tes	2	0	missing scalar signature
+tests/fixtures/semantic-diff/before/src/lib.tes	2	1	missing scalar signature
+tests/fixtures/seq-transforms.tes	1	1	
+tests/fixtures/simulation/copy.tes	1	1	
+tests/fixtures/simulation/f17-read.tes	1	1	
+tests/fixtures/simulation/fault-coverage.tes	1	1	
+tests/fixtures/simulation/faults.tes	1	1	
+tests/fixtures/simulation/files-v2.tes	1	1	
+tests/fixtures/simulation/folded.tes	1	1	
+tests/fixtures/simulation/native-streams.tes	1	1	
+tests/fixtures/simulation/native.tes	1	1	
+tests/fixtures/simulation/process-input.tes	1	1	
+tests/fixtures/simulation/replace-then-read.tes	1	1	
+tests/fixtures/simulation/system-seed.tes	1	1	
+tests/fixtures/simulation/task-deadline-cancel.tes	3	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/simulation/task-deadlines.tes	3	1	tessera-std:/0.1.0/1/task.tes:29: channel has no implementation (← ?)
+tests/fixtures/simulation/task-deadlock.tes	3	1	tessera-std:/0.1.0/1/task.tes:35: receive has no implementation (← ?)
+tests/fixtures/simulation/task-file-handoff.tes	4	1	tessera-std:/0.1.0/1/task.tes:11: cancel has no implementation (← ?)
+tests/fixtures/simulation/task-replacement.tes	3	1	tessera-std:/0.1.0/1/fs.tes:36: replaceFileAtomic has no implementation (← ?)
+tests/fixtures/source-review/baseline/app/src/main.tes	1	0	missing scalar signature
+tests/fixtures/source-review/baseline/app/src/message.tes	1	0	tests/fixtures/source-review/baseline/app/src/message.tes:1: message: nullary execution is unsupported; main() takes no implicit input
+tests/fixtures/source-review/baseline/app/src/scenarios.tes	1	1	
+tests/fixtures/source-review/baseline/app/src/specification.tes	3	2	tests/fixtures/source-review/baseline/app/src/specification.tes:4: guarded: linked scalar execution does not support contracts or completion analysis
+tests/fixtures/source-review/baseline/app/src/values.tes	1	0	missing scalar signature
+tests/fixtures/source-review/baseline/numbers/src/lib.tes	1	0	missing scalar signature
+tests/fixtures/std-collections.tes	1	1	
+tests/fixtures/std-crypto.tes	1	1	
+tests/fixtures/std-json.tes	2	2	
+tests/fixtures/std-random-system.tes	2	1	tessera-std:/0.1.0/1/random.tes:35: systemSeed has no implementation (← ?)
+tests/fixtures/std-random.tes	1	1	
+tests/fixtures/std-text.tes	1	1	
+tests/fixtures/streams.tes	6	3	tessera-std:/0.1.0/1/fs.tes:23: tryReadText has no implementation (← ?)
+tests/fixtures/strict-optimization.tes	6	4	tests/fixtures/strict-optimization.tes:5: step: module execution currently requires unary definitions
+tests/fixtures/system-interfaces/path.tes	1	1	
+tests/fixtures/system-interfaces/process.tes	2	1	missing scalar signature
+tests/fixtures/table-optimization-guards.tes	10	7	tessera-std:/0.1.0/1/origin.tes:8: mask has no implementation (← ?)
+tests/fixtures/tasks/concurrent-deadline.tes	3	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/concurrent-failure.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/concurrent-invalid-capture.tes	2	0	tests/fixtures/tasks/concurrent-invalid-capture.tes:line 5: a task group cannot capture task resources, streams or scoped origins
+tests/fixtures/tasks/concurrent-invalid-limit.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/concurrent-map.tes	3	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/concurrent-pair.tes	2	2	
+tests/fixtures/tasks/fifo.tes	4	2	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/lifecycle.tes	5	5	
+tests/fixtures/tasks/native-backpressure.tes	3	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/native-continuation-cancel.tes	3	3	
+tests/fixtures/tasks/native-contract.tes	3	2	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/native-deadline.tes	6	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/native-http-digest.tes	1	1	
+tests/fixtures/tasks/native-invalid-capacity.tes	2	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/native-task-owners.tes	7	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-cancel.tes	5	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-decreasing-failure.tes	5	1	tests/fixtures/tasks/resumable-decreasing-failure.tes:15: work: linked scalar execution requires an explicit signature
+tests/fixtures/tasks/resumable-failure.tes	5	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-map.tes	6	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-receive.tes	5	1	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-result.tes	5	3	tessera-std:/0.1.0/1/io.tes:11: printOrFail has no implementation (← ?)
+tests/fixtures/tasks/resumable-segments.tes	7	1	tests/fixtures/tasks/resumable-segments.tes:30: work: linked scalar execution requires an explicit signature
+tests/fixtures/tasks/resumable-tenant.tes	4	1	tessera-std:/0.1.0/1/origin.tes:35: restoreTenant has no implementation (← ?)
+tests/fixtures/text-builder.tes	1	1	
+tests/fixtures/text-edit.tes	1	1	
+tests/fixtures/text-private-builder.tes	1	0	tests/fixtures/text-private-builder.tes:1:5: private name 'TextBuilder' declared at tessera-std:/0.1.0/1/text.tes:51:29
+tests/fixtures/text-private-primitive.tes	1	0	tests/fixtures/text-private-primitive.tes:1:38: unknown name 'unicodeNormalize'
+tests/fixtures/text-search.tes	1	1	
+tests/fixtures/text-utf8-builder.tes	2	2	
+tests/fixtures/text-values.tes	1	1	
+tests/fixtures/time/deadline.tes	1	1	
+tests/fixtures/time/random-clock.tes	1	1	
+tests/fixtures/typed-comparisons.tes	1	1	
+tests/fixtures/typed-keys.tes	1	1	
+tests/fixtures/versioned-schema.tes	5	5	
+tests/fixtures/workflow-activities/policy.tes	7	7	

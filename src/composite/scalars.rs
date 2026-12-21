@@ -2500,6 +2500,12 @@ impl Plan {
                     }
                     ScalarOp::Text(op, args) => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if optimize
+                            && self.data.enabled
+                            && self.data.owned_tables.contains_key(&(i - 1))
+                        {
+                            text.push_str(" [in place unless the old table is still held]");
+                        }
                         if optimize && self.data.enabled && self.data.selected.contains(&(i - 1)) {
                             text.push_str(" [marker filter; no mask buffer]");
                         }
@@ -2962,6 +2968,12 @@ impl Plan {
                     unreachable!("typed split")
                 };
                 Ok(data_plan::fields::count(s, delim))
+            }
+            ScalarOp::Text(TextOp::Table(_), _)
+                if self.data_optimizations(run)
+                    && let Some(dead) = self.data.owned_tables.get(&i) =>
+            {
+                return self.update_table(i, dead, run);
             }
             ScalarOp::Text(op, args) => op.apply(
                 &values[step.src],

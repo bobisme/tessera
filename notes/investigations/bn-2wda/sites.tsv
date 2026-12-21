@@ -1,0 +1,624 @@
+file	entry	outer	operation	source	kind	span	callback
+examples/ingestion-report.tes	flush	fold	mapInsert	state	Map String Int	-:56:1	
+examples/ingestion-report.tes	joinBatch	fold	mapInsert	state	Map String Int	-:52:1	
+examples/ingestion-report.tes	main	tryFold	append	state	Seq (Seq (String, String))	-:133:1	
+examples/ingestion-report.tes	main	fold	mapInsert	state	Map String Int	-:157:1	
+examples/ingestion-report.tes	main	fold	mapInsert	state	Map String Int	-:157:1	
+examples/ingestion-report.tes	main	loopFuel	append	state	Seq (Seq ⟨device: String ∥ amount: Int ∥ accepted: Bool⟩)	-:133:1	
+examples/ingestion-report.tes	pushEvent	fold	mapInsert	state	Map String Int	-:58:1	
+examples/ingestion-report.tes	registry	tryFold	append	state	Seq (Seq (String, String))	-:22:1	
+examples/machine-batch.tes	batchAgrees	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:24:53	
+examples/machine-batch.tes	editsAgree	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:35:16	
+examples/machine-batch.tes	emptyAgrees	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:43:53	
+examples/machine-batch.tes	emptyAgrees	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:35:16	
+examples/machine-batch.tes	invalidInputs	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:37:53	
+examples/machine-batch.tes	invalidInputs	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:29:16	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:88:53	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:80:16	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:88:53	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:80:16	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq Event@examples/machine-batch.tes	-:88:53	
+examples/machine-batch.tes	main	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:80:16	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	attemptBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blindRetryCounterexample	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blindRetryCounterexample	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	blindRetryCounterexample	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	blindRetryCounterexample	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	blockUnsafeRetry	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	decline	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	decline	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	decline	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	decline	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	ignoreStaleAndDuplicateReplies	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	intentBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	intentBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	intentBeforeDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	intentBeforeDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	main	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	preservePendingDispatch	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	reconcileRemoteSuccess	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	restartDuringLookup	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	retryWithStableKey	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	run	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	run	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	run	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	run	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:12:26	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapInsert	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:14:18	
+examples/packages/billing-recovery/src/scenarios.tes	timeoutWithoutRestart	fold	mapEntries	state	Map Int ⟨attempt: ⟨operation: ⟨workflow: Int ∥ activity: String⟩ ∥ ordinal: Int⟩ ∥ receipt: Int ∥ key: Option ⟨workflow: Int ∥ activity: String⟩⟩	-:17:26	
+examples/packages/http-service/src/main.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:46:34	
+examples/packages/http-service/src/main.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:35:42	
+examples/packages/http-service/src/main.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:68:33	
+examples/packages/http-service/src/main.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:89:33	
+examples/packages/http-service/src/main.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:68:33	
+examples/packages/http-service/src/service.tes	handle	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:41:34	
+examples/packages/http-service/src/service.tes	handle	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:30:42	
+examples/packages/http-service/src/service.tes	handle	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:63:33	
+examples/packages/http-service/src/service.tes	handle	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:84:33	
+examples/packages/http-service/src/service.tes	handle	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:63:33	
+examples/packages/http-service/src/worker.tes	exchange	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:46:34	
+examples/packages/http-service/src/worker.tes	exchange	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:35:42	
+examples/packages/http-service/src/worker.tes	exchange	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:68:33	
+examples/packages/http-service/src/worker.tes	exchange	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:89:33	
+examples/packages/http-service/src/worker.tes	exchange	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:68:33	
+examples/packages/http-service/src/worker.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:65:34	
+examples/packages/http-service/src/worker.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:54:42	
+examples/packages/http-service/src/worker.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:87:33	
+examples/packages/http-service/src/worker.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:108:33	
+examples/packages/http-service/src/worker.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:87:33	
+examples/packages/http-service/src/worker.tes	run	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:58:34	
+examples/packages/http-service/src/worker.tes	run	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:47:42	
+examples/packages/http-service/src/worker.tes	run	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:80:33	
+examples/packages/http-service/src/worker.tes	run	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:101:33	
+examples/packages/http-service/src/worker.tes	run	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:80:33	
+examples/packages/http-service/src/workload.tes	fill	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	fill	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:63:22	
+examples/packages/http-service/src/workload.tes	fill	fold	mapEntries	state	Map Int Int	-:64:21	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:97:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	fill	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:75:38	
+examples/packages/http-service/src/workload.tes	finishHandling	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:149:34	
+examples/packages/http-service/src/workload.tes	finishHandling	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:138:42	
+examples/packages/http-service/src/workload.tes	finishHandling	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:171:33	
+examples/packages/http-service/src/workload.tes	finishHandling	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:192:33	
+examples/packages/http-service/src/workload.tes	finishHandling	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:171:33	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:67:22	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int Int	-:68:21	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:67:22	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapEntries	state	Map Int Int	-:68:21	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	scan	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:67:22	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapEntries	state	Map Int Int	-:68:21	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	machineHistory	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	main	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:72:22	
+examples/packages/http-service/src/workload.tes	main	fold	mapEntries	state	Map Int Int	-:73:21	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:206:34	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:195:42	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:228:33	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:249:33	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:228:33	
+examples/packages/http-service/src/workload.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:206:34	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:195:42	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:228:33	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:249:33	
+examples/packages/http-service/src/workload.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:228:33	
+examples/packages/http-service/src/workload.tes	measure	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	measure	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:72:22	
+examples/packages/http-service/src/workload.tes	measure	fold	mapEntries	state	Map Int Int	-:73:21	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:111:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:84:38	
+examples/packages/http-service/src/workload.tes	measure	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:186:34	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:175:42	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:208:33	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:229:33	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:208:33	
+examples/packages/http-service/src/workload.tes	measure	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:186:34	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:175:42	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:208:33	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:229:33	
+examples/packages/http-service/src/workload.tes	measure	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:208:33	
+examples/packages/http-service/src/workload.tes	partialWrite	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:159:34	
+examples/packages/http-service/src/workload.tes	partialWrite	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:148:42	
+examples/packages/http-service/src/workload.tes	partialWrite	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:181:33	
+examples/packages/http-service/src/workload.tes	partialWrite	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:202:33	
+examples/packages/http-service/src/workload.tes	partialWrite	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:181:33	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapEntries	state	Map Int Int	-:3:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:4:37	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapEntries	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:67:22	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapEntries	state	Map Int Int	-:68:21	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int Int	-:33:25	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapInsert	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:101:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/packages/http-service/src/workload.tes	shutdown	fold	mapRemove	state	Map Int ⟨started: Int ∥ phase: Phase@examples/packages/http-service/src/service.tes⟩	-:79:38	
+examples/pair-loops.tes	crossing	map	fold	captured	Seq Int	-:3:13	order subtract if order subtract if multiply add order subtract subtract if add
+examples/pair-loops.tes	distances	map	fold	captured	Seq Int	-:3:13	order subtract subtract if add
+examples/pair-loops.tes	main	map	fold	captured	Seq Int	-:5:13	order subtract subtract multiply subtract multiply if add
+examples/pair-loops.tes	near	map	fold	captured	Seq Int	-:3:13	subtract order add order and add if
+examples/pair-loops.tes	quadratic	map	fold	captured	Seq Int	-:3:13	multiply order add if
+examples/pair-loops.tes	rank	map	fold	captured	Seq Int	-:3:13	order add if
+examples/parcel-history.tes	counterexample	foldWhile	map	captured	Seq Int	-:102:24	equality
+examples/parcel-history.tes	counterexample	foldWhile	filter	state	Seq Event@examples/parcel-history.tes	-:102:17	
+examples/parcel-history.tes	counterexample	foldWhile	slice	captured	Seq Int	-:98:15	
+examples/parcel-history.tes	reductionCheck	foldWhile	map	captured	Seq Int	-:108:24	equality
+examples/parcel-history.tes	reductionCheck	foldWhile	filter	state	Seq Event@examples/parcel-history.tes	-:108:17	
+examples/parcel-history.tes	reductionCheck	foldWhile	slice	captured	Seq Int	-:104:15	
+examples/parcel-history.tes	reductionCheck	foldWhile	map	captured	Seq Int	-:108:24	equality
+examples/parcel-history.tes	reductionCheck	foldWhile	filter	state	Seq Event@examples/parcel-history.tes	-:108:17	
+examples/parcel-history.tes	reductionCheck	foldWhile	slice	captured	Seq Int	-:104:15	
+examples/parcel-history.tes	reductionCheck	foldWhile	map	captured	Seq Int	-:108:24	equality
+examples/parcel-history.tes	reductionCheck	foldWhile	filter	state	Seq Event@examples/parcel-history.tes	-:108:17	
+examples/parcel-history.tes	reductionCheck	foldWhile	slice	captured	Seq Int	-:104:15	
+examples/persistent-store.tes	decodeStore	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:40:34	
+examples/persistent-store.tes	decodeStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:29:42	
+examples/persistent-store.tes	decodeStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:62:33	
+examples/persistent-store.tes	decodeStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:83:33	
+examples/persistent-store.tes	decodeStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:62:33	
+examples/persistent-store.tes	get	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:54:34	
+examples/persistent-store.tes	get	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:43:42	
+examples/persistent-store.tes	get	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:76:33	
+examples/persistent-store.tes	get	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:97:33	
+examples/persistent-store.tes	get	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:76:33	
+examples/persistent-store.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:69:34	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:58:42	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:91:33	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:112:33	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:91:33	
+examples/persistent-store.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:69:34	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:58:42	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:91:33	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:112:33	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:91:33	
+examples/persistent-store.tes	main	iterate	jsonQuote	state	String	-:213:14	
+examples/persistent-store.tes	main	iterate	jsonByteLength	state	String	-:215:16	
+examples/persistent-store.tes	main	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:234:12	
+examples/persistent-store.tes	put	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:55:34	
+examples/persistent-store.tes	put	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:44:42	
+examples/persistent-store.tes	put	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:77:33	
+examples/persistent-store.tes	put	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:98:33	
+examples/persistent-store.tes	put	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:77:33	
+examples/persistent-store.tes	put	iterate	jsonQuote	state	String	-:199:14	
+examples/persistent-store.tes	put	iterate	jsonByteLength	state	String	-:201:16	
+examples/persistent-store.tes	put	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:220:12	
+examples/persistent-store.tes	readStore	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:47:34	
+examples/persistent-store.tes	readStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:36:42	
+examples/persistent-store.tes	readStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:69:33	
+examples/persistent-store.tes	readStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:90:33	
+examples/persistent-store.tes	readStore	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:69:33	
+examples/rune-gather.tes	main	map	index	captured	String	-:3:27	
+examples/std-json.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:41:34	
+examples/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:30:42	
+examples/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:63:33	
+examples/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:84:33	
+examples/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:63:33	
+examples/std-json.tes	main	iterate	jsonQuote	state	String	-:185:14	
+examples/std-json.tes	main	iterate	jsonByteLength	state	String	-:187:16	
+examples/std-json.tes	main	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:206:12	
+examples/std-word-count-cli.tes	count	tryFold	mapInsert	state	Map String Int	-:21:1	
+examples/std-word-count-cli.tes	count	tryFold	mapInsert	state	Map String Int	-:21:1	
+examples/std-word-count-cli.tes	main	tryFold	mapInsert	state	Map String Int	-:29:1	
+examples/std-word-count-cli.tes	main	tryFold	mapInsert	state	Map String Int	-:29:1	
+examples/std-word-count-cli.tes	report	tryFold	mapInsert	state	Map String Int	-:25:1	
+examples/std-word-count-cli.tes	report	tryFold	mapInsert	state	Map String Int	-:25:1	
+examples/text-format-roundtrips.tes	line	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	line	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	line	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	line	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	line	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	line	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:155:34	
+examples/text-format-roundtrips.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:144:42	
+examples/text-format-roundtrips.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:177:33	
+examples/text-format-roundtrips.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:198:33	
+examples/text-format-roundtrips.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:177:33	
+examples/text-format-roundtrips.tes	main	tryFold	mapInsert	state	Map String Int	-:276:1	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	main	tryFold	length	state	String	-:41:21	
+examples/text-format-roundtrips.tes	main	tryFold	index	state	String	-:42:20	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	length	state	String	-:26:21	
+examples/text-format-roundtrips.tes	printThenRead	tryFold	index	state	String	-:27:20	
+examples/text-format-roundtrips.tes	report	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:93:34	
+examples/text-format-roundtrips.tes	report	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:82:42	
+examples/text-format-roundtrips.tes	report	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:115:33	
+examples/text-format-roundtrips.tes	report	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:136:33	
+examples/text-format-roundtrips.tes	report	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:115:33	
+examples/text-format-roundtrips.tes	report	tryFold	mapInsert	state	Map String Int	-:214:1	
+examples/textFormats.tes	literal	tryFold	length	state	String	-:6:21	
+examples/textFormats.tes	literal	tryFold	index	state	String	-:7:20	
+examples/textFormats.tes	parseRelative	tryFold	length	state	String	-:26:21	
+examples/textFormats.tes	parseRelative	tryFold	index	state	String	-:27:20	
+examples/textFormats.tes	parseRelative	tryFold	length	state	String	-:26:21	
+examples/textFormats.tes	parseRelative	tryFold	index	state	String	-:27:20	
+examples/textFormats.tes	parseRelative	tryFold	length	state	String	-:26:21	
+examples/textFormats.tes	parseRelative	tryFold	index	state	String	-:27:20	
+examples/textFormats.tes	parseReport	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:86:34	
+examples/textFormats.tes	parseReport	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:75:42	
+examples/textFormats.tes	parseReport	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:108:33	
+examples/textFormats.tes	parseReport	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:129:33	
+examples/textFormats.tes	parseReport	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:108:33	
+examples/textFormats.tes	parseReport	tryFold	mapInsert	state	Map String Int	-:207:1	
+examples/textFormats.tes	parseRows	tryFold	mapInsert	state	Map String Int	-:54:1	
+tests/fixtures/backends/parse-no-progress.tes	main	iterate	append	state	Seq (Seq Int)	-:119:1	
+tests/fixtures/backends/parse-stream.tes	main	iterate	append	state	Seq (Seq ⟨value: Bytes ∥ span: ⟨start: Int ∥ end: Int⟩⟩)	-:177:1	
+tests/fixtures/backends/parse-stream.tes	main	iterate	append	state	Seq (Seq ⟨value: Bytes ∥ span: ⟨start: Int ∥ end: Int⟩⟩)	-:177:1	
+tests/fixtures/bytes-utf8-drip.tes	main	tryFold	byteDecodeChunk	state	Bytes	-:19:31	
+tests/fixtures/machine/batch-failures.tes	batch	parMap	slice	captured	Seq Int	-:15:52	
+tests/fixtures/machine/batch-failures.tes	edits	parMap	slice	captured	Seq ⟨state: Int ∥ outcome: Result (Option (Seq Int)) String⟩	-:17:16	
+tests/fixtures/machine/batch-failures.tes	sequentialEdits	map	append	captured	Seq (Seq Int)	-:29:1	
+tests/fixtures/parse-repeat-lookahead.tes	main	iterate	append	state	Seq (Seq ⟨value: Byte ∥ span: ⟨start: Int ∥ end: Int⟩⟩)	-:183:1	
+tests/fixtures/retained-runes.tes	main	map	index	captured	String	-:3:30	
+tests/fixtures/roundtrip/json-conformance.tes	finish	iterate	jsonQuote	state	String	-:46:14	
+tests/fixtures/roundtrip/json-conformance.tes	finish	iterate	jsonByteLength	state	String	-:48:16	
+tests/fixtures/roundtrip/json-conformance.tes	finish	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:67:12	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:72:34	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:42	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:128:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:72:34	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:42	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:128:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:72:34	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:42	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:128:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:72:34	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:42	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:128:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:107:33	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonQuote	state	String	-:229:14	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	jsonByteLength	state	String	-:231:16	
+tests/fixtures/roundtrip/json-conformance.tes	main	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:250:12	
+tests/fixtures/seq-transforms.tes	main	map	slice	captured	Seq Int	-:13:17	
+tests/fixtures/seq-transforms.tes	main	map	slice	captured	Seq Int	-:28:1	
+tests/fixtures/std-json.tes	main	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:42:34	
+tests/fixtures/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:31:42	
+tests/fixtures/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:64:33	
+tests/fixtures/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:85:33	
+tests/fixtures/std-json.tes	main	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:64:33	
+tests/fixtures/std-json.tes	main	iterate	jsonQuote	state	String	-:186:14	
+tests/fixtures/std-json.tes	main	iterate	jsonByteLength	state	String	-:188:16	
+tests/fixtures/std-json.tes	main	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:207:12	
+tests/fixtures/std-json.tes	roundTrip	iterate	jsonPush	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:39:34	
+tests/fixtures/std-json.tes	roundTrip	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:28:42	
+tests/fixtures/std-json.tes	roundTrip	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:33	
+tests/fixtures/std-json.tes	roundTrip	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:82:33	
+tests/fixtures/std-json.tes	roundTrip	iterate	slice	state	Seq ⟨object: Bool ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes ∥ members: Buffer@tessera-std:/0.1.0/1/json.tes ∥ keys: Buffer@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ field: String⟩	-:61:33	
+tests/fixtures/std-json.tes	roundTrip	iterate	jsonQuote	state	String	-:183:14	
+tests/fixtures/std-json.tes	roundTrip	iterate	jsonByteLength	state	String	-:185:16	
+tests/fixtures/std-json.tes	roundTrip	iterate	slice	state	Seq ⟨items: WriteItems@tessera-std:/0.1.0/1/json.tes ∥ index: Int ∥ path: Seq PathPart@tessera-std:/0.1.0/1/json.tes⟩	-:204:12	
+tests/fixtures/text-utf8-builder.tes	main	tryFold	byteDecodeChunk	state	Bytes	-:19:31	

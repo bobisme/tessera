@@ -1,0 +1,343 @@
+diff --git a/src/composite/scalars.rs b/src/composite/scalars.rs
+index 796895b9..a42bdc39 100644
+--- a/src/composite/scalars.rs
++++ b/src/composite/scalars.rs
+@@ -30,6 +30,8 @@ pub(crate) use bytes::ByteOp;
+ mod collections;
+ mod crypto;
+ mod data_plan;
++#[cfg(test)]
++pub(crate) use data_plan::survey::Site;
+ mod durable;
+ mod error_sets;
+ mod flow;
+diff --git a/src/composite/scalars/data_plan.rs b/src/composite/scalars/data_plan.rs
+index df996337..621bdaad 100644
+--- a/src/composite/scalars/data_plan.rs
++++ b/src/composite/scalars/data_plan.rs
+@@ -7,6 +7,8 @@ pub(super) mod fields;
+ mod gather;
+ mod markers;
+ pub(super) mod sorted_folds;
++#[cfg(test)]
++pub(super) mod survey;
+ 
+ #[derive(Default)]
+ pub(super) struct DataPlan {
+diff --git a/src/composite/scalars/data_plan/survey.rs b/src/composite/scalars/data_plan/survey.rs
+new file mode 100644
+index 00000000..872124e8
+--- /dev/null
++++ b/src/composite/scalars/data_plan/survey.rs
+@@ -0,0 +1,295 @@
++//! Lists work that repeats over an unchanged or accumulated collection.
++//! Rules: notes/investigations/bn-2wda/protocol.md
++use super::super::{Binary, Block, Kind, Plan, ScalarOp, TextOp};
++use crate::modules::Project;
++use std::{collections::BTreeSet, fmt::Write, path::Path, process::Command};
++
++pub(crate) struct Site {
++    outer: String,
++    operation: String,
++    source: &'static str,
++    kind: String,
++    body: String,
++    span: String,
++}
++
++fn collection(kind: &Kind) -> bool {
++    matches!(
++        kind,
++        Kind::Seq(_) | Kind::Map(..) | Kind::Set(_) | Kind::String | Kind::Bytes | Kind::Dense(..)
++    )
++}
++
++/// Operations whose cost does not grow with the collection. Indexing a
++/// string walks its characters, so only sequence indexing is constant.
++fn constant_time(op: &ScalarOp, kind: &Kind) -> bool {
++    match op {
++        ScalarOp::Text(TextOp::Length | TextOp::Index, _) => !matches!(kind, Kind::String),
++        ScalarOp::Text(op, _) => matches!(op.name(), "mapGet" | "containsKey" | "isOk" | "utf8Or"),
++        ScalarOp::Binary(Binary::Equal | Binary::Unequal, _) => false,
++        ScalarOp::Binary(..) => matches!(kind, Kind::Int(_)),
++        ScalarOp::Map { .. } | ScalarOp::Repeat(_) | ScalarOp::TryFold { .. } => false,
++        _ => true,
++    }
++}
++
++impl Plan {
++    fn fixed_size(&self, slot: usize) -> bool {
++        let Some(step) = slot.checked_sub(1).map(|i| &self.steps[i]) else {
++            return false;
++        };
++        match &step.op {
++            ScalarOp::Constant(..) => true,
++            ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Construct(..) => {
++                step.op.operands().all(|id| self.fixed_size(id))
++            }
++            ScalarOp::Ascribe(..) | ScalarOp::Text(..) => {
++                self.fixed_size(step.src) && step.op.operands().all(|id| self.fixed_size(id))
++            }
++            ScalarOp::Map { .. } => self.fixed_size(step.src),
++            _ => false,
++        }
++    }
++
++    /// Whether a value is, or is assembled from, one of these collections.
++    fn holds(&self, slot: usize, found: &dyn Fn(usize) -> bool, start: usize) -> bool {
++        if found(slot) {
++            return true;
++        }
++        if slot <= start {
++            return false;
++        }
++        let step = &self.steps[slot - 1];
++        let next = |id| self.holds(id, found, start);
++        match &step.op {
++            ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Construct(..) => {
++                next(step.src) || step.op.operands().any(next)
++            }
++            ScalarOp::Ascribe(..) => next(step.src),
++            ScalarOp::Map { body, .. } => next(body.result),
++            ScalarOp::Select { arms, .. } => arms.iter().any(|arm| next(arm.result)),
++            _ => false,
++        }
++    }
++
++    /// Names of the operations in a block, to compare callback shapes.
++    fn shape(&self, block: &Block) -> String {
++        let names: Vec<_> = self.steps[block.steps.clone()]
++            .iter()
++            .filter(|s| {
++                !matches!(
++                    s.op,
++                    ScalarOp::Constant(..)
++                        | ScalarOp::Ascribe(..)
++                        | ScalarOp::MapItem
++                        | ScalarOp::LoopInput { .. }
++                )
++            })
++            .map(|s| s.op.name())
++            .collect();
++        names.join(" ")
++    }
++
++    fn site(&self, outer: usize, i: usize, slot: usize, source: &'static str) -> Site {
++        let inner = &self.steps[i];
++        let callback = match &inner.op {
++            ScalarOp::Map { body, .. } | ScalarOp::TryFold { body, .. } => Some(body),
++            ScalarOp::Repeat(repeat) => Some(&repeat.body),
++            _ => None,
++        };
++        let span = inner.origin.as_ref().map_or("-".into(), |o| {
++            let file = o.file.as_deref().unwrap_or(Path::new("-"));
++            format!("{}:{}:{}", file.display(), o.line, o.start)
++        });
++        Site {
++            outer: self.steps[outer].op.name().into(),
++            operation: inner.op.name().into(),
++            source,
++            kind: self.slots[slot].to_string(),
++            body: callback.map_or(String::new(), |b| self.shape(b)),
++            span,
++        }
++    }
++
++    pub(crate) fn repeated_work(&self) -> Vec<Site> {
++        let mut sites = Vec::new();
++        for (outer, step) in self.steps.iter().enumerate() {
++            let (body, state) = match &step.op {
++                ScalarOp::Map { body, .. } => (body, None),
++                ScalarOp::Repeat(repeat) => (&repeat.body, repeat.state),
++                ScalarOp::TryFold {
++                    body, arguments, ..
++                } => (body, Some(arguments[0])),
++                _ => continue,
++            };
++            // Slots that hold the accumulator or a part taken from it.
++            let mut parts = BTreeSet::from_iter(state);
++            for i in body.steps.clone() {
++                let inner = &self.steps[i];
++                if parts.contains(&inner.src)
++                    && matches!(
++                        inner.op,
++                        ScalarOp::Field(_)
++                            | ScalarOp::MatchProject(_)
++                            | ScalarOp::Ascribe(..)
++                            | ScalarOp::Sum(_)
++                    )
++                {
++                    parts.insert(i + 1);
++                }
++                let reads = std::iter::once(inner.src).chain(match &inner.op {
++                    ScalarOp::Text(..) | ScalarOp::Binary(..) => {
++                        inner.op.operands().collect::<Vec<_>>()
++                    }
++                    _ => vec![],
++                });
++                // Appends pass a sequence of parts, so look inside it.
++                if matches!(inner.op, ScalarOp::Text(TextOp::ConcatSeq, _)) {
++                    let start = body.steps.start;
++                    let state = self.holds(inner.src, &|id| parts.contains(&id), start);
++                    let captured =
++                        |id| id <= start && collection(&self.slots[id]) && !self.fixed_size(id);
++                    let source = if state {
++                        "state"
++                    } else if self.holds(inner.src, &captured, start) {
++                        "captured"
++                    } else {
++                        continue;
++                    };
++                    let mut site = self.site(outer, i, inner.src, source);
++                    site.operation = "append".into();
++                    sites.push(site);
++                    continue;
++                }
++                let mut seen = BTreeSet::new();
++                for slot in reads.filter(|slot| seen.insert(*slot)) {
++                    let kind = &self.slots[slot];
++                    if !collection(kind) || constant_time(&inner.op, kind) {
++                        continue;
++                    }
++                    let source = if slot <= body.steps.start && !self.fixed_size(slot) {
++                        "captured"
++                    } else if parts.contains(&slot) {
++                        "state"
++                    } else {
++                        continue;
++                    };
++                    sites.push(self.site(outer, i, slot, source));
++                }
++            }
++        }
++        sites
++    }
++}
++
++/// Top-level names that begin a line, with or without `pub`.
++fn names(source: &str) -> BTreeSet<&str> {
++    source
++        .lines()
++        .filter_map(|line| {
++            let line = line.strip_prefix("pub ").unwrap_or(line);
++            let end = line.find('(')?;
++            let name = &line[..end];
++            (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
++                .then_some(name)
++        })
++        .collect()
++}
++
++#[test]
++#[ignore = "writes the survey for bn-2wda"]
++fn survey_repository_programs() {
++    let listed = Command::new("git")
++        .args(["ls-files", "*.tes"])
++        .output()
++        .unwrap();
++    let mut sites = String::from("file\tentry\touter\toperation\tsource\tkind\tspan\tcallback\n");
++    let mut files = String::from("file\tentries\tcompiled\terror\n");
++    for file in String::from_utf8(listed.stdout).unwrap().lines() {
++        let source = std::fs::read_to_string(file).unwrap();
++        let (mut compiled, mut error) = (0, String::new());
++        let entries = names(&source);
++        match Project::load(file) {
++            Err(e) => error = e,
++            Ok(project) => {
++                for entry in &entries {
++                    let result = project
++                        .link_entry(Some(entry), false)
++                        .and_then(|linked| linked.compile_survey());
++                    match result {
++                        Err(e) => error = e,
++                        Ok(found) => {
++                            compiled += 1;
++                            for s in found {
++                                writeln!(
++                                    sites,
++                                    "{file}\t{entry}\t{}\t{}\t{}\t{}\t{}\t{}",
++                                    s.outer, s.operation, s.source, s.kind, s.span, s.body
++                                )
++                                .unwrap();
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        let error = error.replace(['\n', '\t'], " ");
++        writeln!(files, "{file}\t{}\t{compiled}\t{error}", entries.len()).unwrap();
++    }
++    std::fs::write("notes/investigations/bn-2wda/sites.tsv", sites).unwrap();
++    std::fs::write("notes/investigations/bn-2wda/files.tsv", files).unwrap();
++}
++
++/// Known quadratic and linear programs, checked before the survey is trusted.
++#[test]
++fn finds_known_repeated_work() {
++    let dir = tempfile::tempdir().unwrap();
++    let file = dir.path().join("main.tes");
++    for (body, expected) in [
++        (
++            "map(x ↦ fold((s, y) ↦ s + x × y, 0, xs), xs)",
++            "fold captured",
++        ),
++        (
++            "map(x ↦ length(filter(map(y ↦ y < x, xs), xs)), xs)",
++            "filter captured",
++        ),
++        (
++            "map(x ↦ length(filter(map(y ↦ y = x, seq.append(xs, xs)), seq.append(xs, xs))), xs)",
++            "append captured",
++        ),
++        ("map(x ↦ length(distinct(xs)) + x, xs)", "distinct captured"),
++        (
++            "fold((s, x) ↦ seq.append(s, one(x)), one(0), xs)",
++            "append state",
++        ),
++        (
++            "fold((s, x) ↦ if any(y ↦ y = x, s) then s else seq.append(s, one(x)), one(0), xs)",
++            "append state",
++        ),
++        ("map(x ↦ x + 1, xs)", ""),
++        ("map(x ↦ x + length(xs), xs)", ""),
++    ] {
++        let source = format!(
++            "use std.seq as seq\nany(p, ys) ← fold((s, y) ↦ s or p(y), 1 = 0, ys)\n\
++             one(x) ← map(i ↦ x, [0])\nmain(xs) : Seq Int → Seq Int ←\n  {body}\n"
++        );
++        std::fs::write(&file, &source).unwrap();
++        let sites = Project::load(&file)
++            .and_then(|p| p.link_entry(Some("main"), false)?.compile_survey())
++            .unwrap_or_else(|e| panic!("{body}: {e}"));
++        let found: BTreeSet<_> = sites
++            .iter()
++            .map(|s| format!("{} {}", s.operation, s.source))
++            .collect();
++        println!("{body}\n    {found:?}");
++        assert!(
++            if expected.is_empty() {
++                found.is_empty()
++            } else {
++                found.contains(expected)
++            },
++            "{body}"
++        );
++    }
++}
+diff --git a/src/modules/link.rs b/src/modules/link.rs
+index 9d5df483..797b7d10 100644
+--- a/src/modules/link.rs
++++ b/src/modules/link.rs
+@@ -454,6 +454,11 @@ impl Linked {
+         })
+         .map_err(|e| self.diagnostic(e))
+     }
++    #[cfg(test)]
++    pub(crate) fn compile_survey(&self) -> Result<Vec<scalars::Site>, String> {
++        Ok(self.scalar_plan()?.scalar.repeated_work())
++    }
++
+     pub fn has_nominal_types(&self) -> bool {
+         self.linked_types
+             .as_ref()

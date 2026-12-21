@@ -1,0 +1,2 @@
+main(xs) : Seq Int → Int ←
+  fold((s, x) ↦ s + x, 0, xs)

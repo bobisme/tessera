@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3ng","command_id":"survey-ranking","extract_text":true,"content":{"kind":"stdin","name":"survey-ranking"},"schema_version":"inv.ingest.v1","source":{"title":"survey-ranking"}}

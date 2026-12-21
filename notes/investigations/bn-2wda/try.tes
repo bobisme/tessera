@@ -1,0 +1,12 @@
+use std.collections as c
+type E ← TooMany | Other
+type S ← ⟨rows: Int ∥ seen: Map Int String⟩
+step(s, x) : S × Int → Result S E ←
+  if x < 0 then Err(TooMany) else add(s, x)
+add(s, x) : S × Int → Result S E ←
+  if c.containsKey(x, s.seen) then Ok(s) else Ok(⟨rows: s.rows + 1 ∥ seen: c.mapInsert(x, "v", s.seen)⟩)
+start(xs) : Seq Int → S ← ⟨rows: 0 ∥ seen: c.mapFromEntries(map(x ↦ (x, "v"), slice(0, 1, xs)))⟩
+main(xs) : Seq Int → Int ←
+  match tryFold(step, start(xs), xs)
+    Ok(s) → s.rows + length(s.seen)
+    Err(_) → 0

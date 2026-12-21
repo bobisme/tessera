@@ -1,0 +1,9 @@
+Files with each form (application, library, fixture), from sites.tsv.
+mapInsert on loop state: 6 example files. text-format-roundtrips repeats textFormats, so 5 independent programs.
+jsonPush and slice on loop state: 8 example files, 2 fixtures. All come from the one std.json parser, so 1 independent source.
+append on loop state: 1 example, 3 fixtures.
+slice of a captured sequence: 2 examples, 2 fixtures.
+fold over a captured sequence: 1 example, written for bn-29n3.
+map over a captured sequence: 1 example.
+filter on loop state: 1 example.
+267 of 534 files compiled at least one entry. The rest are array-notation programs, specifications without a body, rejected fixtures and library files checked only through their users.

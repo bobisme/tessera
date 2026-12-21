@@ -24,10 +24,10 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
         | (Scalar::Result(Err(value)), Kind::Result(_, kind)) => check_value(value, kind),
         (Scalar::Transition { state, .. }, Kind::Transition(kind)) => check_value(state, kind),
         (Scalar::Dense { shape, .. }, Kind::Dense(_, expected)) => check_shape(shape, expected),
-        (Scalar::Seq(items), Kind::Seq(el)) if el.needs_interpreter() => {
+        (Scalar::Seq(items), Kind::Seq(el)) if el.has_shape() => {
             items.iter().try_for_each(|item| check_value(item, el))
         }
-        (Scalar::Map(entries), Kind::Map(_, el)) if el.needs_interpreter() => entries
+        (Scalar::Map(entries), Kind::Map(_, el)) if el.has_shape() => entries
             .iter()
             .try_for_each(|(_, item)| check_value(item, el)),
         (Scalar::Tuple(items), Kind::Tuple(kinds)) => items

@@ -1,0 +1,3 @@
+400 programs, 0 rejected, 394 planned, 2400 runs, 31502 updates in place, 280 failures
+20000 programs, 0 rejected, 19790 planned, 120000 runs, 1580680 updates in place, 11446 failures
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 363 filtered out; finished in 354.82s

@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3ng","command_id":"random-loops","extract_text":true,"content":{"kind":"stdin","name":"random-loops"},"schema_version":"inv.ingest.v1","source":{"title":"random-loops"}}

@@ -1,0 +1,4 @@
+use std.seq as seq
+one(x) ← map(i ↦ x, [0])
+main(xs) : Seq Int → Int ←
+  length(fold((s, x) ↦ seq.append(s, one(x)), one(0), xs))

@@ -315,7 +315,7 @@ impl Plan {
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
         for item in items.iter() {
             run.enter_iteration(step)?;
-            run.values[*state_slot] = state.as_ref().clone();
+            run.values[*state_slot] = Arc::unwrap_or_clone(state);
             run.values[*item_slot] = item.clone();
             let result = self.eval_boundary::<RECORD>(body, run, record)?;
             match result {
