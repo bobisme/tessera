@@ -2,12 +2,12 @@
 //! collections. Kernel execution stays in the verified emitted object.
 use super::{
     Failure, Options, Rejection,
-    flat_wire::{Kind, Metadata},
+    flat_wire::{Detail, Kind, Metadata, Output, Value as Field},
     format_result, owned_text, parse, read_input, sequence_i64_v1, snapshot_unavailable,
     table_i64_v1, tessera_launcher_entry_v1, wire,
 };
 use serde_json::Value;
-use std::{fmt::Write as _, ptr, slice};
+use std::{collections::HashSet, fmt::Write as _, ptr, slice};
 
 pub(super) fn run(
     metadata: Metadata<'static>,
@@ -84,8 +84,9 @@ pub(super) fn run(
         }
     }
 
-    let mut result = [0; 2];
-    let mut failure = [0; 3];
+    let mut result = vec![0; metadata.result.words()];
+    // Range diagnostics use a second lane, the fourth word.
+    let mut failure = [0; 4];
     // Verified word signature and disjoint result/failure buffers. The
     // parsed strings and canonical word spans stay live through the call.
     let status = unsafe {
@@ -94,20 +95,15 @@ pub(super) fn run(
     drop((values, spans));
     match status {
         0 => {
-            let value = match metadata.result {
-                Kind::Scalar(wire::Kind::String) => unsafe { owned_text(result) },
-                Kind::Scalar(kind) => format_result(kind, result[0]),
-                Kind::OptionalInt => match result {
-                    [0, 0] => Some("None".into()),
-                    [1, value] => Some(format!("Some({})", value as i64)),
-                    _ => None,
-                },
-                kind => unsafe { format_span(kind, result) },
+            let output = match &metadata.result {
+                Output::Single(kind) => single(*kind, [result[0], result.get(1).map_or(0, |&w| w)])
+                    .map(|value| format!("result: {value}")),
+                output => structured(output, &result),
             }
             .ok_or_else(|| {
                 Failure::internal("native kernel returned an invalid flat collection result")
             })?;
-            Ok(format!("⟨result: {value}⟩\n"))
+            Ok(format!("⟨{output}⟩\n"))
         }
         1 => Err(diagnostic(&metadata, failure)?),
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
@@ -195,27 +191,28 @@ fn admit(
 
 fn diagnostic(
     metadata: &Metadata<'static>,
-    failure: [u64; 3],
+    failure: [u64; 4],
 ) -> Result<Rejection<'static>, Failure<'static>> {
     let site = metadata
         .site(failure[0] as usize)
         .ok_or_else(|| Failure::internal("native kernel returned an unknown failure site"))?;
-    if !site.index && failure[1..] == [0, 0] {
+    let invalid = || Failure::internal("native kernel returned an invalid failure lane");
+    let lanes = match failure[1..] {
+        [0, 0, 0] => &[][..],
+        [1, _, 0] => &failure[2..3],
+        [2, _, _] => &failure[2..],
+        _ => return Err(invalid()),
+    };
+    if site.detail == Detail::Static && lanes.is_empty() {
         return Ok(Rejection::Static {
             message: site.message,
             json: site.json,
         });
     }
-    if !site.index || failure[1] != 1 {
-        return Err(Failure::internal(
-            "native kernel returned an invalid failure lane",
-        ));
-    }
-    let index = failure[2] as i64;
-    let prefix = if index < 0 { "offset" } else { "index" };
-    let message = format!("{}{prefix} {index} is out of bounds", site.message);
+    let detail = site.detail.message(lanes).ok_or_else(invalid)?;
+    let message = format!("{}{detail}", site.message);
     let mut record: serde_json::Map<String, Value> = serde_json::from_str(site.json)
-        .map_err(|_| Failure::internal("invalid native bounds metadata"))?;
+        .map_err(|_| Failure::internal("invalid native failure metadata"))?;
     record.insert("message".into(), Value::String(message.clone()));
     Ok(Rejection::Formatted {
         message,
@@ -237,32 +234,130 @@ impl Drop for Owner {
     }
 }
 
-/// The verified result is an independent i64 span. Decode before releasing it
-/// and publish only after all formatting and validation have succeeded.
-unsafe fn format_span(kind: Kind, result: [u64; 2]) -> Option<String> {
-    let [address, count] = result;
-    let bytes = count.checked_mul(8)?;
-    if bytes > isize::MAX as u64
-        || address.checked_add(bytes).is_none()
-        || (count == 0 && address != 0)
-        || (count != 0 && (address == 0 || address % 8 != 0))
-    {
+impl Owner {
+    /// Take the independent span a successful kernel returned, unless its
+    /// words cannot describe one.
+    fn admit([address, count]: [u64; 2]) -> Option<Self> {
+        let bytes = count.checked_mul(8)?;
+        let valid = bytes <= isize::MAX as u64
+            && address.checked_add(bytes).is_some()
+            && if count == 0 {
+                address == 0
+            } else {
+                address != 0 && address % 8 == 0
+            };
+        // Construct lazily: dropping a rejected owner would free its words.
+        valid.then(|| Self([address, count]))
+    }
+
+    fn words(&self) -> &[i64] {
+        let [address, count] = self.0;
+        if count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(address as *const i64, count as usize) }
+        }
+    }
+}
+
+fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
+    match kind {
+        Kind::Scalar(wire::Kind::String) => unsafe { owned_text(result) },
+        Kind::Scalar(kind) => format_result(kind, result[0]),
+        Kind::OptionalInt => match result {
+            [0, 0] => Some("None".into()),
+            [1, value] => Some(format!("Some({})", value as i64)),
+            _ => None,
+        },
+        kind => format_span(kind, Owner::admit(result)?.words()),
+    }
+}
+
+/// One leaf of a structured result: a scalar word, or a span owner unless
+/// its words were invalid.
+enum Leaf {
+    Word(u64),
+    Span(Option<Owner>),
+}
+
+impl Leaf {
+    fn format(&self, kind: Kind) -> Option<String> {
+        match (self, kind) {
+            (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
+            (Self::Span(owner), kind) => format_span(kind, owner.as_ref()?.words()),
+            _ => None,
+        }
+    }
+
+    /// Padding of an absent payload: a zero word or an empty owner.
+    fn inert(&self) -> bool {
+        match self {
+            Self::Word(word) => *word == 0,
+            Self::Span(owner) => owner.as_ref().is_some_and(|owner| owner.words().is_empty()),
+        }
+    }
+}
+
+/// Take ownership of every span before formatting any field, so dropping the
+/// leaves releases each one once even if a later field is malformed.
+fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
+    let mut words = result.iter().copied();
+    let mut addresses = HashSet::new();
+    let mut fields = Vec::new();
+    for field in output.values() {
+        let tag = matches!(field, Field::Option(_)).then(|| words.next());
+        let mut leaves = Vec::new();
+        for kind in field.leaves() {
+            let word = words.next()?;
+            leaves.push(if kind.is_span() {
+                let count = words.next()?;
+                // Two fields never share one owner.
+                let distinct = count == 0 || addresses.insert(word);
+                Leaf::Span(distinct.then(|| Owner::admit([word, count])).flatten())
+            } else {
+                Leaf::Word(word)
+            });
+        }
+        fields.push((tag.flatten(), leaves));
+    }
+    let mut texts = Vec::new();
+    for (field, (tag, leaves)) in output.values().zip(&fields) {
+        texts.push(match (field, tag) {
+            (Field::Leaf(kind), None) => leaves[0].format(*kind)?,
+            (Field::Option(_), Some(0)) if leaves[0].inert() => "None".into(),
+            (Field::Option(kind), Some(1)) => format!("Some({})", leaves[0].format(*kind)?),
+            (Field::Tuple(kinds), None) => {
+                let items = leaves
+                    .iter()
+                    .zip(kinds)
+                    .map(|(leaf, &kind)| leaf.format(kind))
+                    .collect::<Option<Vec<_>>>()?;
+                let trailing = if items.len() == 1 { "," } else { "" };
+                format!("({}{trailing})", items.join(", "))
+            }
+            _ => return None,
+        });
+    }
+    Some(match output {
+        Output::Record(names) => names
+            .iter()
+            .zip(texts)
+            .map(|((name, _), value)| format!("{name}: {value}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => format!("result: {}", texts.pop()?),
+    })
+}
+
+fn format_span(kind: Kind, words: &[i64]) -> Option<String> {
+    if kind.pairs() && words.len() % 2 != 0 {
         return None;
     }
-    let owner = Owner(result);
-    let words = if count == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(owner.0[0] as *const i64, count as usize) }
-    };
     let mut out = match kind {
         Kind::Map => String::from("Map ["),
         Kind::Set => String::from("Set ["),
         _ => String::from("["),
     };
-    if kind.pairs() && count % 2 != 0 {
-        return None;
-    }
     for (i, entry) in words
         .chunks_exact(if kind.pairs() { 2 } else { 1 })
         .enumerate()

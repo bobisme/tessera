@@ -3,8 +3,63 @@
 use super::*;
 use crate::native_ssa::{
     Verified,
-    launcher::{Launcher, flat::Kind as WireKind},
+    launcher::{
+        Launcher,
+        flat::{Kind as WireKind, MAX_FIELDS, Output, Value},
+    },
 };
+
+fn refuse(why: impl Into<String>) -> ExecutionFailure {
+    unsupported("launcher", why.into())
+}
+
+fn leaf(leaf: &Kind) -> Result<WireKind, ExecutionFailure> {
+    kind(leaf)
+        .ok()
+        .filter(|kind| kind.is_leaf())
+        .ok_or_else(|| {
+            refuse(format!(
+                "unsupported packaged flat collection boundary type {leaf}"
+            ))
+        })
+}
+
+fn tuple(leaves: Vec<WireKind>) -> Result<Value, ExecutionFailure> {
+    if !(1..=MAX_FIELDS).contains(&leaves.len()) {
+        return Err(refuse(format!(
+            "the flat launcher publishes tuples of 1 to {MAX_FIELDS} leaves"
+        )));
+    }
+    Ok(Value::Tuple(leaves))
+}
+
+fn value(value: &Kind) -> Result<Value, ExecutionFailure> {
+    Ok(match value {
+        Kind::Option(payload) => Value::Option(leaf(payload)?),
+        Kind::Tuple(items) => tuple(items.iter().map(leaf).collect::<Result<_, _>>()?)?,
+        value => Value::Leaf(leaf(value)?),
+    })
+}
+
+/// A field that is itself evaluated as separate leaves.
+fn field(layout: &Layout<&Kind>) -> Result<Value, ExecutionFailure> {
+    match layout {
+        Layout::Leaf(kind) => value(kind),
+        Layout::Tuple(items) => tuple(
+            items
+                .iter()
+                .map(|item| {
+                    leaf(item.leaf().ok_or_else(|| {
+                        refuse("the flat launcher does not publish products nested in a tuple")
+                    })?)
+                })
+                .collect::<Result<_, _>>()?,
+        ),
+        Layout::Record(_) => Err(refuse(
+            "the flat launcher does not publish nested named records",
+        )),
+    }
+}
 
 fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
     Ok(match kind {
@@ -28,7 +83,57 @@ impl Plan {
     pub(in crate::composite) fn has_native_flat_collections(&self) -> bool {
         self.slots
             .iter()
-            .any(|kind| sequence::is_sequence(kind) || tables::storage(kind).is_some())
+            .any(|kind| sequence::is_sequence(kind) || sequence::holds_table(kind))
+    }
+
+    /// Describe the published words in rendering order.
+    fn flat_output(&self) -> Result<Output<'_>, ExecutionFailure> {
+        let mut kinds = self.output_kinds.iter();
+        let mut slots = Vec::new();
+        let layout = self.result_layout.try_map(&mut |&slot| {
+            slots.push(slot);
+            Ok::<_, ExecutionFailure>(kinds.next().expect("typed result layout leaf"))
+        })?;
+        let record = |fields: Vec<_>| {
+            if fields.len() > MAX_FIELDS {
+                return Err(refuse(format!(
+                    "the flat launcher publishes at most {MAX_FIELDS} named fields"
+                )));
+            }
+            Ok(Output::Record(fields))
+        };
+        if !self.structured {
+            if !slots.iter().eq(self.outputs.iter().map(|(_, slot)| slot)) {
+                return Err(refuse("the result fields are not in publication order"));
+            }
+            if !matches!(self.outputs.as_slice(), [(name, _)] if name == "result") {
+                let fields = self.outputs.iter().zip(&self.output_kinds);
+                return record(
+                    fields
+                        .map(|((name, _), kind)| Ok((name.as_str(), value(kind)?)))
+                        .collect::<Result<_, ExecutionFailure>>()?,
+                );
+            }
+        }
+        Ok(match (&layout, &self.result_layout) {
+            (Layout::Record(fields), Layout::Record(names)) => {
+                return record(
+                    names
+                        .iter()
+                        .zip(fields)
+                        .map(|((name, _), (_, layout))| Ok((name.as_str(), field(layout)?)))
+                        .collect::<Result<_, ExecutionFailure>>()?,
+                );
+            }
+            (Layout::Leaf(Kind::Option(payload)), _) if **payload == Kind::INT => {
+                Output::Single(WireKind::OptionalInt)
+            }
+            (Layout::Leaf(kind @ (Kind::Option(_) | Kind::Tuple(_))), _) => {
+                Output::Unnamed(value(kind)?)
+            }
+            (Layout::Leaf(result), _) => Output::Single(kind(result)?),
+            (layout, _) => Output::Unnamed(field(layout)?),
+        })
     }
 
     pub(in crate::composite) fn with_flat_launcher<T>(
@@ -36,34 +141,14 @@ impl Plan {
         linked: &Linked,
         consume: impl FnOnce(Verified<'_>, FunctionId, Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
-        let ([result], [(name, _)]) = (self.output_kinds.as_slice(), self.outputs.as_slice())
-        else {
-            return Err(unsupported(
-                "launcher",
-                "the flat launcher requires one result value",
-            ));
-        };
-        if name != "result" || self.result_layout.leaf().is_none() {
-            return Err(unsupported(
-                "launcher",
-                "the flat launcher requires an unnamed result",
-            ));
-        }
+        let result = self.flat_output()?;
         let (admission, _) = self.launcher_admission(linked)?;
         let params = self
             .inputs
             .iter()
             .map(kind)
             .collect::<Result<Vec<_>, _>>()?;
-        let result = match result {
-            Kind::Option(payload) if **payload == Kind::INT => WireKind::OptionalInt,
-            _ => kind(result)?,
-        };
-        let (module, entry, contracts) = if self
-            .slots
-            .iter()
-            .any(|kind| tables::storage(kind).is_some())
-        {
+        let (module, entry, contracts) = if self.slots.iter().any(sequence::holds_table) {
             self.lower_native_tables(linked)?
         } else {
             self.lower_native_sequence(linked)?
@@ -85,7 +170,7 @@ impl Plan {
             entry,
             linked,
             &params,
-            result,
+            &result,
             admission,
             memory_refusal,
         )?;

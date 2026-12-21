@@ -171,6 +171,24 @@ formats a verified independent result before releasing it and recovers the
 signed index from checked-bounds failures. The profile acquires no provider
 context and cannot be combined with snapshots.
 
+The `flat-structured` feature adds results made of several values: a named
+record of at most 64 fields, a tuple of at most 64 leaves, or an `Option`. A
+record field is a leaf, an `Option` of a leaf or a tuple of leaves; a leaf is
+a primitive scalar or one of the flat collections above. Result tag 11
+announces a layout after the parameter tags, naming the fields in source
+order. The decoder rejects unknown or nested tags, empty, duplicate or
+excess fields, String leaves, and any layout for a result that has its own
+tag. Each leaf takes one word, or two for a span; an `Option` puts a zero or
+one tag word first, and an absent payload is zero or an empty owner.
+
+The launcher takes ownership of every span and formats every field before it
+writes anything, then releases each span once. An unknown `Option` tag, a
+payload under `None`, a span shared by two fields or an impossible span is an
+infrastructure failure that publishes nothing. A checked failure returns no
+owners. The feature also adds slice and filter diagnostics, which need two
+integers: a kernel then writes lane count 2 and a fourth failure word. A
+build whose runtime package lacks the feature refuses these programs.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved

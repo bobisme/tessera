@@ -63,7 +63,7 @@ pub(crate) fn insert(
             .ok_or_else(|| invalid(at, "unknown cleanup block"))?;
         if matches!(
             block.exit.as_ref().unwrap().term,
-            Terminator::Return(_) | Terminator::Fail { .. }
+            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. }
         ) {
             return Err(invalid(at, "terminal cleanup is inferred"));
         }

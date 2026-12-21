@@ -20,9 +20,12 @@ mod flat_launcher;
 mod lower;
 mod sequence;
 mod tables;
+pub(crate) use sequence::Dynamic;
 pub(in crate::composite) use sequence::failure as sequence_failure;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod retention_tests;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod structured_tests;
 #[cfg(test)]
 pub(super) mod tasks;
 #[cfg(test)]
@@ -76,6 +79,8 @@ struct Prepared<'a> {
     op: Operation<'a>,
     meter: Option<(FunctionId, SiteId)>,
     shape: aggregate::Shape,
+    /// Copies borrowed spans that leave a conditional region of this step.
+    join: Option<sequence::Publication>,
     metadata: Metadata,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
@@ -246,30 +251,46 @@ impl Plan {
         let types = linked
             .and_then(|linked| linked.linked_types.as_ref())
             .unwrap_or(&empty);
+        let leaves = if host.is_some() {
+            aggregate::Leaves::Effects
+        } else if with_sequence {
+            aggregate::Leaves::Spans {
+                tables: with_tables,
+            }
+        } else {
+            aggregate::Leaves::Plain
+        };
         let shape_of = |kind: &Kind| {
-            if with_sequence && sequence::is_flat(kind) {
+            if with_sequence && sequence::is_span(kind, with_tables) {
                 Ok(Shape::Leaf(sequence::BUFFER))
-            } else if let Some(ty) = tables::storage(kind).filter(|_| with_tables) {
-                Ok(Shape::Leaf(ty))
             } else {
                 if with_sequence && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_)) {
                     return Err(
                         "native collections require admitted flat Int layouts; shared element owners are not modeled",
                     );
                 }
-                let shape = Shape::of_profile(kind, types, host.is_some())?;
+                let shape = Shape::of_profile(kind, types, leaves)?;
                 if matches!(profile, Profile::Sequence) && shape.types().contains(&Type::TEXT) {
                     return Err("native Seq Int lowering does not admit String values");
                 }
                 Ok(shape)
             }
         };
+        // Masks are private words; they never cross the entry boundary.
+        let boundary_shape = |kind: &Kind| {
+            if with_sequence && sequence::holds_mask(kind) {
+                return Err(
+                    "native collections require admitted flat Int layouts; Seq Bool masks are private to one kernel",
+                );
+            }
+            shape_of(kind)
+        };
         let mut input_shapes = self
             .inputs
             .iter()
             .map(|kind| {
                 if aggregates {
-                    return shape_of(kind).map_err(|why| {
+                    return boundary_shape(kind).map_err(|why| {
                         signature_error(format!("native SSA input type {kind}: {why}"))
                     });
                 }
@@ -291,7 +312,7 @@ impl Plan {
                     let kind = outputs.next().expect("typed result layout leaf");
                     Ok((
                         *slot,
-                        shape_of(kind).map_err(|why| {
+                        boundary_shape(kind).map_err(|why| {
                             signature_error(format!("native SSA result type {kind}: {why}"))
                         })?,
                     ))
@@ -326,12 +347,8 @@ impl Plan {
                 .collect()
         };
         let mut result_types = aggregate::result_types(&results);
-        let publishes_sequence = with_sequence && result_types == [sequence::BUFFER];
-        if with_sequence && result_types.contains(&sequence::BUFFER) && !publishes_sequence {
-            return Err(signature_error(
-                "native Seq Int publication requires one sequence result".into(),
-            ));
-        }
+        let publishes_sequence = with_sequence && result_types.contains(&sequence::BUFFER);
+        let span_results = publishes_sequence.then(|| result_types.clone());
         let aggregate_publication =
             if aggregates && !with_tables && result_types.contains(&Type::TEXT) {
                 Some(
@@ -418,10 +435,10 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                let deferred = with_sequence && sequence::is_nested(&self.slots[index + 1]);
-                let shape = if deferred {
-                    // Admitted below only as a fused concatSeq producer.
-                    Shape::Empty
+                let nested = with_sequence && sequence::is_nested(&self.slots[index + 1]);
+                let shape = if nested {
+                    // Admitted below only as an eagerly flattened span.
+                    Shape::Leaf(sequence::BUFFER)
                 } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?
                 } else {
@@ -440,10 +457,40 @@ impl Plan {
                 } else {
                     None
                 };
-                if deferred && !matches!(seq_op, Some(sequence::Operation::Deferred)) {
-                    return Err(refuse(
-                        "nested Seq Int values are admitted only as the single operand of concatSeq; shared element owners are not modeled",
-                    ));
+                if nested
+                    && !matches!(
+                        seq_op,
+                        Some(sequence::Operation::Flatten(_) | sequence::Operation::Alias)
+                    )
+                {
+                    return Err(refuse(sequence::NESTED));
+                }
+                let mut join = None;
+                if with_sequence {
+                    let conditional =
+                        matches!(step.op, ScalarOp::Select { .. } | ScalarOp::Match(_));
+                    if conditional && shape.has_span() {
+                        join = Some(sequence::Publication::new(
+                            &mut module,
+                            &mut contracts,
+                            step.op.name(),
+                            origin.clone(),
+                        )?);
+                    }
+                    let exits = match &step.op {
+                        ScalarOp::Boundary(_) => shape.has_span(),
+                        ScalarOp::Sum(super::Sum::Propagate | super::Sum::GetOr(_)) => {
+                            publishes_sequence
+                                || shape.has_span()
+                                || shape_of(&self.slots[step.src]).map_err(refuse)?.has_span()
+                        }
+                        _ => false,
+                    };
+                    if exits {
+                        return Err(refuse(
+                            "native collection owners cannot cross an early Result exit or a fallback selection",
+                        ));
+                    }
                 }
                 let op = if let Some(op) = table_op {
                     Operation::Table(op)
@@ -546,6 +593,7 @@ impl Plan {
                     op,
                     meter,
                     shape,
+                    join,
                     metadata: Metadata {
                         origin: Some(origin),
                         reason: None,
@@ -585,17 +633,18 @@ impl Plan {
             .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
             .transpose()?;
         let sequence_publication = publishes_sequence
-            .then(|| sequence::Publication::new(&mut module, &mut contracts, &entry_metadata))
+            .then(|| {
+                let origin = entry_metadata.origin.expect("entry origin");
+                let origin = module.origins[origin.0].clone();
+                sequence::Publication::new(&mut module, &mut contracts, "sequence result", origin)
+            })
             .transpose()?;
-        let has_map_loop = steps.iter().any(|step| match step.op {
-            Operation::Sequence(sequence::Operation::Loop(spec)) => spec.allocation.is_some(),
-            Operation::Sequence(
-                sequence::Operation::Literal { .. } | sequence::Operation::Concat(_),
-            ) => true,
-            _ => false,
-        });
+        let fills_span = steps
+            .iter()
+            .any(|step| matches!(step.op, Operation::Sequence(op) if op.fills_span()));
         let has_sequence_allocation = publishes_sequence
-            || has_map_loop
+            || fills_span
+            || steps.iter().any(|step| step.join.is_some())
             || steps.iter().any(|step| {
                 matches!(
                     step.op,
@@ -685,13 +734,13 @@ impl Plan {
             );
             can_fail |= !module.failure_sites.is_empty();
         }
-        if has_map_loop {
+        if fills_span {
             effects.insert(crate::native_ssa::Effect::WriteMemory);
         }
         if steps.iter().any(|step| {
             matches!(
                 step.op,
-                Operation::Sequence(sequence::Operation::Loop(_) | sequence::Operation::Concat(_))
+                Operation::Sequence(op) if op.reads_span()
             )
         }) {
             effects.insert(crate::native_ssa::Effect::ReadMemory);
@@ -708,6 +757,7 @@ impl Plan {
         } else {
             module.declare(name, signature).map_err(invalid_ssa)?
         };
+        let mut scope_ends = Default::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
@@ -747,14 +797,17 @@ impl Plan {
                     metadata,
                     aggregates,
                     sequence_publication
-                        .map(lower::Publication::Sequence)
+                        .zip(span_results.as_deref())
+                        .map(|(copy, types)| lower::Publication::Sequence(copy, types))
                         .or_else(|| {
                             publication.map(|copy| match &aggregate_publication {
                                 Some(plan) => lower::Publication::Aggregate(copy, plan, &taken),
                                 None => lower::Publication::Text(copy),
                             })
                         }),
-                )
+                )?;
+                scope_ends = lowering.scope_ends();
+                Ok(())
             })
             .map_err(invalid_ssa)?;
         if with_arrays || aggregates || with_text || !calls.is_empty() {
@@ -770,9 +823,19 @@ impl Plan {
                     module.verify().map_err(invalid_ssa)?,
                     &contracts,
                     &releases,
-                    &Default::default(),
+                    &scope_ends,
                 )
-                .map_err(text::storage_failure)?;
+                .map_err(|error| match error {
+                    // The verifier decides which owner flows are admitted.
+                    crate::native_ssa::storage::cleanup::LowerError::Storage(error)
+                        if with_sequence =>
+                    {
+                        signature_error(format!(
+                            "native collection ownership is outside the admitted storage profile: {error}"
+                        ))
+                    }
+                    error => text::storage_failure(error),
+                })?;
             }
             module
                 .verify()

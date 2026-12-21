@@ -214,24 +214,19 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, Error> {
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
-        let join = builder.block(&shape.types(), metadata.clone())?;
+        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
         self.match_arms(
             builder,
             *block,
             index,
             branch,
-            false,
             |lowering, builder, end, slot| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
-                builder.terminate(
-                    end,
-                    Terminator::Jump(Edge::new(join, result)),
-                    metadata.clone(),
-                )
+                lowering.enter_join(builder, end, &join, result, metadata)
             },
         )?;
-        *block = join;
-        Ok(builder.params(join)?.to_vec())
+        *block = join.block;
+        self.finish_join(builder, join)
     }
 
     pub(super) fn match_arms(
@@ -240,12 +235,11 @@ impl<'a> Lowering<'a> {
         mut current: BlockId,
         index: usize,
         branch: &Match,
-        terminal: bool,
-        mut finish: impl FnMut(&Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+        mut finish: impl FnMut(&mut Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let source = self.plan.steps[index].src;
         let metadata = &self.steps[index].metadata;
-        let owners = terminal.then(|| self.collection_owners.clone());
+        let mut owners = self.collection_owners.clone();
         for (index, (arm, [bindings, body])) in branch
             .arms
             .iter()
@@ -255,7 +249,7 @@ impl<'a> Lowering<'a> {
             // The frontend proved exhaustiveness, so an unguarded last arm
             // matches if all preceding arms failed.
             let last = index + 1 == branch.arms.len();
-            let (entry, miss) = if last && !arm.guarded {
+            let (entry, mut miss) = if last && !arm.guarded {
                 (current, None)
             } else {
                 let miss = builder.block(&[], metadata.clone())?;
@@ -268,28 +262,53 @@ impl<'a> Lowering<'a> {
                 (emit.block, Some(miss))
             };
             let bound = self.region_steps(builder, entry, bindings.steps.clone())?;
+            // Bindings project the subject, so only guard temporaries end here.
+            self.end_scope(bound, owners.len(), &[]);
             let selected = if arm.guarded {
                 let selected = builder.block(&[], metadata.clone())?;
+                // A loop in the guard moves the live owners, so the next arm
+                // takes them as parameters from both ways of missing.
+                let missed = miss.expect("guarded arm has a next arm");
+                let (next, args) = if owners.is_empty() {
+                    (missed, vec![])
+                } else {
+                    let types: Vec<_> = owners.iter().map(|&(ty, _)| ty).collect();
+                    let next = builder.block(&types, metadata.clone())?;
+                    let before: Vec<_> = owners.iter().map(|&(_, owner)| owner).collect();
+                    builder.terminate(
+                        missed,
+                        Terminator::Jump(Edge::new(next, before)),
+                        metadata.clone(),
+                    )?;
+                    let after = self.collection_owners.iter().map(|&(_, owner)| owner);
+                    (next, after.collect())
+                };
                 builder.terminate(
                     bound,
                     Terminator::Branch(
                         self.value(bindings.result),
                         Edge::new(selected, []),
-                        Edge::new(miss.unwrap(), []),
+                        Edge::new(next, args),
                     ),
                     metadata.clone(),
                 )?;
+                miss = Some(next);
                 selected
             } else {
                 bound
             };
             let end = self.region_steps(builder, selected, body.steps.clone())?;
             finish(self, builder, end, body.result)?;
-            if let Some(owners) = &owners {
-                self.restore_collection_owners(owners);
-            }
+            self.restore_collection_owners(&owners);
             if let Some(miss) = miss {
                 current = miss;
+                let params = builder.params(miss)?.to_vec();
+                if !params.is_empty() {
+                    for (owner, param) in owners.iter_mut().zip(params) {
+                        owner.1 = param;
+                    }
+                    self.restore_collection_owners(&owners);
+                }
             }
         }
         Ok(())

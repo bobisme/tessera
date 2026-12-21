@@ -7,8 +7,10 @@ use crate::{
 };
 
 #[path = "../../../runtime/native_cpu/launcher_flat_wire.rs"]
-mod metadata;
-pub(crate) use metadata::{FEATURE, Kind};
+pub(super) mod metadata;
+use crate::composite::scalars::DynamicFailure as Dynamic;
+use metadata::Detail;
+pub(crate) use metadata::{FEATURE, Kind, MAX_FIELDS, Output, STRUCTURED_FEATURE, Value};
 
 pub(crate) fn admitted(
     module: Verified<'_>,
@@ -29,23 +31,35 @@ fn abi(kind: Kind) -> Type {
     }
 }
 
+/// The SSA result types of the words the launcher will decode.
+fn result_types(result: &Output<'_>) -> Vec<Type> {
+    match result {
+        Output::Single(Kind::OptionalInt) => vec![Type::I64, Type::I64],
+        Output::Single(kind) => vec![abi(*kind)],
+        output => output
+            .values()
+            .flat_map(|value| {
+                let tag = matches!(value, Value::Option(_)).then_some(Type::I64);
+                tag.into_iter()
+                    .chain(value.leaves().iter().copied().map(abi))
+            })
+            .collect(),
+    }
+}
+
 impl Launcher {
     pub(crate) fn flat(
         verified: storage::StorageVerified<'_>,
         entry: FunctionId,
         linked: &Linked,
         params: &[Kind],
-        result: Kind,
+        result: &Output<'_>,
         admission: ExecutionFailure,
         memory_refusal: Option<ExecutionFailure>,
     ) -> Result<Self, ExecutionFailure> {
         let module = verified.ssa();
         let signature = &module.functions[entry.0].signature;
-        let types = if matches!(result, Kind::OptionalInt) {
-            vec![Type::I64, Type::I64]
-        } else {
-            vec![abi(result)]
-        };
+        let types = result_types(result);
         let contract = &verified.contracts()[&entry];
         let result_modes: Vec<_> = types
             .iter()
@@ -76,7 +90,7 @@ impl Launcher {
                 })
         {
             return Err(unsupported(
-                "flat launcher requires admitted loans and one independent result",
+                "flat launcher requires admitted loans and independent result owners",
             ));
         }
         let helpers = admitted(module);
@@ -93,6 +107,7 @@ impl Launcher {
         append_count(&mut bytes, module.failure_sites.len())?;
         bytes.push(result.tag());
         bytes.extend(params.iter().map(|kind| kind.tag()));
+        result.encode_layout(&mut bytes);
         append_text(&mut bytes, &admission.message)?;
         append_text(
             &mut bytes,
@@ -109,28 +124,35 @@ impl Launcher {
             append_text(&mut bytes, "")?;
             append_text(&mut bytes, "")?;
         }
-        let mut dynamic_sites = Vec::with_capacity(module.failure_sites.len());
+        let mut details = Vec::with_capacity(module.failure_sites.len());
         for index in 0..module.failure_sites.len() {
             let site = SiteId(index);
-            let (dynamic, failure) = if let Some(failure) =
-                linked.native_sequence_failure(module, site, None)
-            {
-                (false, failure)
-            } else {
-                let mut failure = linked
-                    .native_sequence_failure(module, site, Some(0))
-                    .ok_or_else(|| {
-                        unsupported("the flat launcher does not admit this dynamic failure site")
-                    })?;
+            let detail = match Dynamic::of(module, site) {
+                None => Detail::Static,
+                Some(Dynamic::Index) => Detail::Index,
+                Some(Dynamic::Slice) => Detail::Slice,
+                Some(Dynamic::Filter) => Detail::Filter,
+            };
+            // Render sample lanes, then keep only the static prefix.
+            let sample: &[u64] = match detail {
+                Detail::Static => &[],
+                Detail::Index => &[0],
+                Detail::Slice | Detail::Filter => &[0, 0],
+            };
+            let mut failure = linked
+                .native_sequence_failure(module, site, sample)
+                .ok_or_else(|| {
+                    unsupported("the flat launcher does not admit this dynamic failure site")
+                })?;
+            if let Some(suffix) = detail.message(sample) {
                 failure.message = failure
                     .message
-                    .strip_suffix("index 0 is out of bounds")
-                    .ok_or_else(|| unsupported("invalid flat bounds diagnostic"))?
+                    .strip_suffix(&suffix)
+                    .ok_or_else(|| unsupported("invalid flat failure diagnostic"))?
                     .to_owned();
-                (true, failure)
-            };
-            dynamic_sites.push(dynamic);
-            bytes.push(u8::from(dynamic));
+            }
+            details.push(detail);
+            bytes.push(detail as u8);
             append_text(&mut bytes, &failure.to_string())?;
             append_text(&mut bytes, &json(failure)?)?;
         }
@@ -140,11 +162,21 @@ impl Launcher {
             .filter_map(|function| function.body.as_ref())
         {
             if body.blocks.iter().any(|block| {
-                matches!(block.exit.as_ref().unwrap().term,
-                    Terminator::Fail { site, lane } if dynamic_sites[site.0] != lane.is_some())
+                let (site, lanes) = match block.exit.as_ref().unwrap().term {
+                    Terminator::Fail { site, lane } => (site, usize::from(lane.is_some())),
+                    Terminator::FailPair { site, .. } => (site, 2),
+                    _ => return false,
+                };
+                !matches!(
+                    (details[site.0], lanes),
+                    (Detail::Static, 0)
+                        | (Detail::Index, 1)
+                        | (Detail::Slice, 1 | 2)
+                        | (Detail::Filter, 2)
+                )
             }) {
                 return Err(unsupported(
-                    "flat launcher failure lane does not match its diagnostic site",
+                    "flat launcher failure lanes do not match their diagnostic site",
                 ));
             }
         }
@@ -157,6 +189,10 @@ impl Launcher {
             text: false,
             snapshots: false,
             flat: true,
+            structured: !matches!(result, Output::Single(_))
+                || details
+                    .iter()
+                    .any(|detail| matches!(detail, Detail::Slice | Detail::Filter)),
             provider: None,
             bytes,
         })

@@ -34,6 +34,27 @@ fn arguments(fixture: &mut String, inputs: &[Value]) {
     }
 }
 
+/// The integers a dynamic diagnostic mentions, in message order.
+pub(in super::super) fn lanes(expected: &crate::ExecutionFailure) -> Vec<u64> {
+    let dynamic = ["index ", "offset ", "slice ", "filter mask "]
+        .iter()
+        .any(|prefix| expected.message.starts_with(prefix));
+    expected
+        .message
+        .split(|c: char| c != '-' && !c.is_ascii_digit())
+        .filter_map(|word| word.parse::<i64>().ok())
+        .filter(|_| dynamic)
+        .map(|lane| lane as u64)
+        .collect()
+}
+
+/// The four guarded failure words; only two lanes write the fourth.
+pub(in super::super) fn failure_words(site: usize, lanes: &[u64]) -> String {
+    let first = lanes.first().copied().unwrap_or(0);
+    let second = lanes.get(1).copied().unwrap_or(94);
+    format!("[{site},{},{first},{second}]", lanes.len())
+}
+
 /// Compare every case with the interpreter on both emitters. With `deny`,
 /// refuse each successive runtime allocation of that successful case in
 /// turn: each refusal must report a host-abort site and release every owner.
@@ -88,13 +109,12 @@ fn compare_with_denial(source: &str, cases: &[Value], sequence_result: bool, den
                 }
                 Err(failure) => {
                     let expected = linked.execution_failure(failure);
-                    let lane = (expected.class == FailureClass::Bounds)
-                        .then(|| inputs.last().unwrap().as_i64().unwrap() as u64);
+                    let lanes = lanes(&expected);
                     let site = (0..module.failure_sites.len())
-                        .find(|&site| linked.native_sequence_failure(module, SiteId(site), lane).as_ref() == Some(&expected))
+                        .find(|&site| linked.native_sequence_failure(module, SiteId(site), &lanes).as_ref() == Some(&expected))
                         .unwrap_or_else(|| panic!("{expected:?}\n{}", module.dump(None)));
-                    writeln!(fixture, "assert_eq!(invoke(&args, &mut out, &mut failure), 1); assert_eq!(out, [71,72,73]); assert_eq!(failure, [{site},{},{},94]);",
-                        u64::from(lane.is_some()), lane.unwrap_or(0)).unwrap();
+                    writeln!(fixture, "assert_eq!(invoke(&args, &mut out, &mut failure), 1); assert_eq!(out, [71,72,73]); assert_eq!(failure, {});",
+                        failure_words(site, &lanes)).unwrap();
                 }
             }
             fixture.push_str("let after = runtime::accounting::counts(); assert_eq!(after.0 - before.0, after.1 - before.1); assert_eq!(after.2, before.2);\n}\n");
@@ -111,7 +131,7 @@ fn compare_with_denial(source: &str, cases: &[Value], sequence_result: bool, den
                 let start = runtime::accounting::counts(); let mut out = [71,72,73]; let mut failure = [91,92,93,94];\n\
                 assert_eq!(invoke(&args, &mut out, &mut failure), 0);\n\
                 let attempts = runtime::accounting::counts().0 - start.0; assert!(attempts > 0);\n\
-                if out[1] != 0 {{ unsafe {{ runtime::nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }} }}\n\
+                if {sequence_result} && out[1] != 0 {{ unsafe {{ runtime::nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }} }}\n\
                 for allowed in 0..attempts {{\n\
                     let before = runtime::accounting::counts(); runtime::accounting::deny_after(allowed);\n\
                     let mut out = [71,72,73]; let mut failure = [91,92,93,94];\n\
@@ -396,32 +416,129 @@ fn nested_values_refuse_outside_one_fused_concat() {
         let linked = link(dir.path(), source);
         let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
         assert!(
-            error.message.contains(
-                "nested Seq Int values are admitted only as the single operand of concatSeq"
-            ),
+            error
+                .message
+                .contains("nested Seq Int values are admitted only as the operand of concatSeq"),
             "{source}\n{error:?}"
         );
     }
     for source in [
         "main(xs) : Seq Int → Seq (Seq Int) ← map(x ↦ xs, xs)\n",
         "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
-        "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
-        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
+        "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
+        "main(xs) : Seq Int → (Seq Bool, Int) ← (map(x ↦ x > 0, xs), length(xs))\n",
+        "main(xs) : Seq Bool → Int ← length(xs)\n",
     ] {
         let linked = link(dir.path(), source);
         assert!(linked.with_native_sequence(|_, _| ()).is_err(), "{source}");
     }
-    // Deferring either map would reorder or drop its division by zero.
-    for source in [
+}
+
+#[test]
+fn flattened_parts_keep_first_failure_order_before_later_steps() {
+    // The parts fail before a later overflow, although concatSeq comes last.
+    compare(
         "use std.seq as seq\nmain(xs, d) : Seq Int × Int → Int ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  later ← 9223372036854775807 + d\n  length(seq.concat(parts)) + later\n",
-        "use std.seq as seq\nmain(xs, c) : Seq Int × Bool → Seq Int ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  if c then seq.concat(parts) else xs\n",
+        &[
+            json!([[1, 2], -9]),
+            json!([[1, 0], -9]),
+            json!([[1, 0], 1]),
+            json!([[1, 2], 1]),
+        ],
+        false,
+    );
+    // The parts fail even when the selected branch never reads them.
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs, c) : Seq Int × Int → Seq Int ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  if c > 0 then seq.concat(parts) else xs\n",
+        &[
+            json!([[1, 2], 1]),
+            json!([[1, 0], 0]),
+            json!([[1, 0], 1]),
+            json!([[], 1]),
+        ],
+        true,
+        Some(json!([[1, 2], 1])),
+    );
+    // Parts of static extent run each callback once, in source order.
+    compare_with_denial(
+        "use std.seq as seq\npart(x) : Int → Seq Int ← [x, quotient(6, x), x + 1]\nmain(xs) : Seq Int → Seq Int ← seq.concat(map(part, xs))\n",
+        &[
+            json!([[]]),
+            json!([[1, 2]]),
+            json!([[3, 0, i64::MAX]]),
+            json!([[i64::MAX, 0]]),
+        ],
+        true,
+        Some(json!([[1, 2]])),
+    );
+}
+
+#[test]
+fn slices_and_filters_report_the_interpreters_operands() {
+    let source =
+        "main(xs, a, b) : Seq Int × Int × Int → Seq Int ← slice(a, b, map(x ↦ x + 1, xs))\n";
+    compare_with_denial(
+        source,
+        &[
+            json!([[1, 2, 3], 0, 3]),
+            json!([[1, 2, 3], 1, 2]),
+            json!([[1, 2, 3], 3, 3]),
+            json!([[], 0, 0]),
+            json!([[1, 2, 3], 2, 1]),
+            json!([[1, 2, 3], 1, 4]),
+            json!([[1, 2, 3], 4, 4]),
+            json!([[1, 2, 3], -1, -2]),
+            json!([[1, 2, 3], 9, -2]),
+            json!([[1], i64::MIN, i64::MAX]),
+            json!([[1], i64::MAX, i64::MAX]),
+            // The mapped source fails before either endpoint is checked.
+            json!([[i64::MAX], -1, 0]),
+        ],
+        true,
+        Some(json!([[1, 2, 3], 0, 2])),
+    );
+    compare_with_denial(
+        "main(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ quotient(4, y) > 0, ys), xs)\n",
+        &[
+            json!([[], []]),
+            json!([[1, 2, 3], [1, -1, 2]]),
+            json!([[1, 2, 3], [9, 9, 9]]),
+            json!([[1, 2, 3], [1]]),
+            json!([[1], [1, 1]]),
+            // The mask fails before the length mismatch.
+            json!([[1], [1, 0]]),
+        ],
+        true,
+        Some(json!([[1, 2], [1, 1]])),
+    );
+}
+
+#[test]
+fn conditional_owners_join_and_release_their_temporaries() {
+    let cases = [
+        json!([[], []]),
+        json!([[1, 2], []]),
+        json!([[], [3, 4]]),
+        json!([[1, 2], [3]]),
+        json!([[1, 0], [0]]),
+        json!([[i64::MAX, 0], [0]]),
+    ];
+    for source in [
+        // One arm allocates, the other borrows; both leave one owner.
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ←\n  a ← if length(xs) > 1 then map(x ↦ quotient(6, x), xs) else ys\n  b ← if length(ys) > 1 then seq.append(a, ys) else map(z ↦ z + 1, a)\n  seq.append(a, b)\n",
+        // Two arms publish their owners in opposite acquisition order.
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ←\n  a ← map(x ↦ x + 1, xs)\n  p ← match length(ys)\n    0 → (map(x ↦ x - 1, xs), a)\n    1 → seq.partition(x ↦ quotient(6, x) > 1, xs)\n    _ → (a, ys)\n  match p\n    (u, v) → seq.append(v, u)\n",
     ] {
-        let linked = link(dir.path(), source);
-        let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
-        assert_eq!(error.class, FailureClass::UnsupportedTarget);
-        assert!(
-            error.message.contains("immediately preceding"),
-            "{source}\n{error:?}"
-        );
+        compare_with_denial(source, &cases, true, Some(json!([[1, 2], [3]])));
+        compare_with_denial(source, &cases[..1], true, Some(json!([[1, 2], []])));
+        compare_with_denial(source, &cases[..1], true, Some(json!([[1, 2], [3, 4]])));
+    }
+    // Temporaries end with their arm, short-circuit part or match guard.
+    for source in [
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  a ← if length(xs) > 1 then fold((t, x) ↦ t + x, 0, map(x ↦ quotient(6, x), xs)) else 3\n  a + fold((t, y) ↦ t + y, 0, map(y ↦ y + 1, ys))\n",
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  if length(ys) > 0 and fold((t, x) ↦ t + x, 0, map(y ↦ quotient(6, y), ys)) > fold((t, z) ↦ t + z, 0, zs) then length(zs) else 0\n",
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  k ← match length(ys)\n    1 if fold((t, x) ↦ t + x, 0, map(z ↦ quotient(6, z), zs)) > 3 → 10\n    1 if fold((t, z) ↦ t + z, 0, zs) > 3 → 20\n    _ → 30\n  k + fold((t, z) ↦ t + z, 0, zs)\n",
+    ] {
+        compare_with_denial(source, &cases, false, Some(json!([[1, 2], [3]])));
     }
 }

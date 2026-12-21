@@ -56,6 +56,35 @@ fn optional_text_checks_presence_and_rejects_a_duplicate_partial_move() {
 }
 
 #[test]
+fn empty_span_padding_is_not_a_publishable_owner() {
+    let mut f = Fixture::default();
+    let id = f.declare(
+        "pad",
+        vec![BUFFER],
+        vec![BUFFER],
+        vec![Param::Take(Owner::Unique)],
+        vec![ResultMode::Allocate {
+            owner: Owner::Unique,
+            length: None,
+        }],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            one(b, entry, Op::EmptySpan)?;
+            end(b, entry, Terminator::Return(vec![input]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let block = &mut f.body(id).blocks[0];
+    let padding = block.instructions[0].results[0];
+    block.exit.as_mut().unwrap().term = Terminator::Return(vec![padding]);
+    assert!(f.verify().is_err());
+}
+
+#[test]
 fn checked_call_transfers_only_owners_accepted_by_the_callee() {
     let mut f = Fixture::default();
     let release = f.release(Owner::Unique);

@@ -165,9 +165,9 @@ impl Linked {
         &self,
         module: Verified<'_>,
         site: native_ssa::SiteId,
-        lane: Option<u64>,
+        lanes: &[u64],
     ) -> Option<ExecutionFailure> {
-        super::scalars::native_ssa::sequence_failure(module, site, lane)
+        super::scalars::native_ssa::sequence_failure(module, site, lanes)
             .map(|failure| self.execution_failure(failure))
     }
 

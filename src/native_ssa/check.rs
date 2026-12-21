@@ -137,6 +137,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 vec![constant.ty()]
             }
             Op::EmptyText => vec![Type::TEXT],
+            Op::EmptySpan => vec![super::sequence::BUFFER],
             Op::Checked(_, lhs, rhs) => {
                 let ty = self.ty(*lhs)?;
                 if !ty.numeric() {
@@ -205,6 +206,19 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             .ok_or_else(|| self.error(Problem::MissingFunction(id)))
     }
 
+    fn failure(&self, site: SiteId, lanes: &[ValueId]) -> Result<(), Error> {
+        if self.module.failure_sites.get(site.0).is_none() {
+            return Err(self.error(Problem::MissingSite(site)));
+        }
+        if !self.signature().can_fail {
+            return Err(self.error(Problem::UndeclaredFailure));
+        }
+        for &lane in lanes {
+            self.expect(lane, Type::I64)?;
+        }
+        Ok(())
+    }
+
     fn call_arguments(&self, signature: &Signature, args: &[ValueId]) -> Result<(), Error> {
         for &effect in &signature.effects {
             self.effect(effect)?;
@@ -233,16 +247,9 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.arguments("return", values, &self.signature().results)?;
             }
             Terminator::Fail { site, lane } => {
-                if self.module.failure_sites.get(site.0).is_none() {
-                    return Err(self.error(Problem::MissingSite(*site)));
-                }
-                if !self.signature().can_fail {
-                    return Err(self.error(Problem::UndeclaredFailure));
-                }
-                if let Some(lane) = lane {
-                    self.expect(*lane, Type::I64)?;
-                }
+                self.failure(*site, lane.as_slice())?;
             }
+            Terminator::FailPair { site, lanes } => self.failure(*site, lanes)?,
         }
         for edge in term.edges() {
             self.edge_shape(edge)?;

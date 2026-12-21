@@ -48,6 +48,9 @@ jobs:
             --row shared-square-gradient --row unicode-lower-context \
             --row flat-fold-order --row flat-map-sequence --row flat-map-entry-order \
             --row flat-seq-seeded --row flat-seq-callback-failure \
+            --row flat-seq-record --row flat-seq-partitioned --row flat-seq-interleaved \
+            --row flat-seq-replaced-none --row flat-seq-slice-source-first \
+            --row flat-seq-slice-range --row flat-seq-filter-mismatch \
             --row effect-failure-order --row effect-arguments-later --row effect-pipeline-first \
             --row tasks --row task-overflow --row task-cancel \
             --row helpers --row products --row products-overflow --row products-empty \

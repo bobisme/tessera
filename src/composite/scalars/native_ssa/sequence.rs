@@ -1,11 +1,12 @@
-//! Admit only homogeneous Seq Int storage and lexical, capture-free callbacks.
+//! Admit only flat i64 spans and lexical callbacks. A span holds Int items,
+//! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
 use super::*;
 use crate::FailureClass;
 use crate::composite::scalars::{TextOp, flow, repetition::Repetition, value_ops};
 use crate::native_ssa::{BlockId, Op, ValueId, Verified, builder::Builder};
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-mod tests;
+pub(super) mod tests;
 
 pub(super) use crate::native_ssa::sequence::{BUFFER, Helper, OWNED};
 
@@ -20,7 +21,76 @@ pub(super) fn is_flat(kind: &Kind) -> bool {
         || matches!(kind, Kind::Dense(cell, shape) if matches!(**cell, Kind::Int(_)) && matches!(**shape, [Some(_)]))
 }
 
-/// A `Seq (Seq Int)` value admitted only as the operand of one `concatSeq`.
+/// A Bool per word, zero or one. It never crosses the entry boundary.
+fn is_mask(kind: &Kind) -> bool {
+    matches!(kind, Kind::Seq(item) if **item == Kind::Bool)
+}
+
+pub(super) fn is_span(kind: &Kind, tables: bool) -> bool {
+    is_flat(kind) || is_mask(kind) || tables && tables::storage(kind).is_some()
+}
+
+pub(super) fn holds_mask(kind: &Kind) -> bool {
+    is_mask(kind) || parts(kind).into_iter().any(holds_mask)
+}
+
+/// Whether a value contains any collection span, directly or in a product
+/// or alternative.
+fn holds_span(kind: &Kind) -> bool {
+    is_span(kind, true) || is_nested(kind) || parts(kind).into_iter().any(holds_span)
+}
+
+pub(super) fn holds_table(kind: &Kind) -> bool {
+    tables::storage(kind).is_some() || parts(kind).into_iter().any(holds_table)
+}
+
+/// The fields of a by-value product, Option or Result.
+fn parts(kind: &Kind) -> Vec<&Kind> {
+    match kind {
+        Kind::Tuple(items) => items.iter().collect(),
+        Kind::Record(fields) => fields.iter().map(|(_, kind)| kind).collect(),
+        Kind::Option(item) => vec![item],
+        Kind::Result(ok, error) => vec![ok, error],
+        _ => vec![],
+    }
+}
+
+/// How one logical item is stored in an i64 span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cell {
+    Int,
+    Bool,
+    Pair,
+}
+
+impl Cell {
+    fn of(kind: &Kind) -> Option<Self> {
+        if is_flat(kind) {
+            Some(Self::Int)
+        } else if is_mask(kind) {
+            Some(Self::Bool)
+        } else if tables::is_pairs(kind) {
+            Some(Self::Pair)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a callback result of this kind fills the cell.
+    fn accepts(self, kind: &Kind) -> bool {
+        match self {
+            Self::Int => kind.integer(),
+            Self::Bool => *kind == Kind::Bool,
+            Self::Pair => {
+                matches!(kind, Kind::Tuple(items) if items.len() == 2 && items.iter().all(Kind::integer))
+            }
+        }
+    }
+}
+
+pub(super) const NESTED: &str = "nested Seq Int values are admitted only as the operand of concatSeq; shared element owners are not modeled";
+
+/// A `Seq (Seq Int)` value admitted only as an operand of `concatSeq`.
 pub(super) fn is_nested(kind: &Kind) -> bool {
     match kind {
         Kind::Seq(item) => is_sequence(item),
@@ -44,36 +114,78 @@ pub(super) enum Operation<'a> {
         allocation: (FunctionId, SiteId),
         invalid_cursor: SiteId,
     },
-    /// The nested producer of a fused `concatSeq`; it has no value of its own.
-    Deferred,
-    Concat(Concat<'a>),
+    Slice {
+        range: [usize; 2],
+        bounds: SiteId,
+        allocation: (FunctionId, SiteId),
+        invalid_cursor: SiteId,
+    },
+    Filter {
+        mask: usize,
+        mismatch: SiteId,
+        allocation: (FunctionId, SiteId),
+        invalid_cursor: SiteId,
+    },
+    /// A nested value stored as its concatenation. It is built where the
+    /// source builds the parts, so their failures keep their order.
+    Flatten(Flatten<'a>),
+    /// `concatSeq` or an ascription of a flattened value.
+    Alias,
+}
+
+impl Operation<'_> {
+    pub(super) fn fills_span(self) -> bool {
+        match self {
+            Self::Loop(spec) => spec.output.is_some(),
+            Self::Literal { .. } => true,
+            _ => matches!(
+                self,
+                Self::Slice { .. } | Self::Filter { .. } | Self::Flatten(_)
+            ),
+        }
+    }
+
+    pub(super) fn reads_span(self) -> bool {
+        matches!(
+            self,
+            Self::Loop(_) | Self::Slice { .. } | Self::Filter { .. } | Self::Flatten(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Producer<'a> {
     Items(&'a [usize]),
-    Map {
-        source: usize,
-        item: usize,
-        body: &'a Block,
-    },
+    /// Each callback selects a borrowed sequence and allocates nothing.
+    Map(Map<'a>),
+    /// Each callback yields `extent` Ints, stored directly in the result.
+    Parts(Map<'a>, usize),
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Concat<'a> {
+pub(super) struct Map<'a> {
+    pub(super) source: usize,
+    pub(super) cell: Cell,
+    pub(super) item: usize,
+    pub(super) body: &'a Block,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Flatten<'a> {
     pub(super) producer: Producer<'a>,
     pub(super) allocation: (FunctionId, SiteId),
     pub(super) invalid_cursor: SiteId,
 }
 
-/// One ordered pass over a flat source. `allocation` is present when the
-/// loop emits one Int per item: the map result or each scanned state.
+/// One ordered pass over a flat source. `output` is present when the loop
+/// emits one cell per item: the map result or each scanned state.
 #[derive(Clone, Copy)]
 pub(super) struct Loop<'a> {
+    pub(super) cell: Cell,
     pub(super) item: usize,
     pub(super) state: Option<(usize, usize)>,
     pub(super) body: &'a Block,
-    pub(super) allocation: Option<(FunctionId, SiteId)>,
+    pub(super) output: Option<(Cell, FunctionId, SiteId)>,
     pub(super) invalid_cursor: SiteId,
 }
 
@@ -158,13 +270,10 @@ fn arguments_inside(plan: &Plan, body: &Block) -> bool {
         .any(|nested| matches!(nested.op, ScalarOp::Argument(_)))
 }
 
-/// Count every reader of `slot`, including the entry result.
-fn readers(plan: &Plan, slot: usize) -> usize {
-    plan.steps
+fn spans_inside(plan: &Plan, steps: std::ops::Range<usize>) -> bool {
+    plan.slots[steps.start + 1..=steps.end]
         .iter()
-        .map(|step| flow::operands(step).filter(|&used| used == slot).count())
-        .sum::<usize>()
-        + usize::from(plan.result_layout.leaf() == Some(&slot))
+        .any(holds_span)
 }
 
 pub(super) fn operation<'a>(
@@ -194,47 +303,68 @@ pub(super) fn operation<'a>(
                 invalid_cursor: invalid_cursor(step, origin, module)?,
             }));
         }
-        ScalarOp::Collection(items) if is_nested(result) => {
-            return nested_producer(plan, step, index, origin, || {
-                items.iter().all(|&item| is_sequence(&plan.slots[item]))
-            });
-        }
-        ScalarOp::Ascribe(..) if is_nested(result) && is_nested(&plan.slots[step.src]) => {
-            return nested_producer(plan, step, index, origin, || {
-                producer(plan, step.src, index).is_some()
-            });
-        }
-        ScalarOp::Map {
-            body,
-            parallel: false,
-            ..
-        } if is_nested(result) && is_flat(&plan.slots[step.src]) => {
-            return nested_producer(plan, step, index, origin, || concat_body(plan, body));
+        ScalarOp::Ascribe(..)
+            if is_nested(result)
+                && is_nested(&plan.slots[step.src])
+                && result.accepts(&plan.slots[step.src])
+                && flattened(plan, index) =>
+        {
+            return Ok(Some(Operation::Alias));
         }
         ScalarOp::Text(TextOp::ConcatSeq, _)
             if is_sequence(result) && is_nested(&plan.slots[step.src]) =>
         {
-            let producer = producer(plan, step.src, index).ok_or_else(|| {
-                    refuse(
-                        step,
-                        origin,
-                        "native concatSeq requires an immediately preceding literal or ordered map of borrowed Seq Int values; shared element owners are not modeled",
-                    )
-                })?;
-            return Ok(Some(Operation::Concat(Concat {
+            return Ok(Some(Operation::Alias));
+        }
+        ScalarOp::Collection(_) | ScalarOp::Map { .. } if is_nested(result) => {
+            let producer = producer(plan, step)
+                .filter(|_| flattened(plan, index))
+                .ok_or_else(|| refuse(step, origin, NESTED))?;
+            return Ok(Some(Operation::Flatten(Flatten {
                 producer,
                 allocation: allocation(step, origin, module, contracts)?,
                 invalid_cursor: invalid_cursor(step, origin, module)?,
             })));
         }
+        ScalarOp::Text(TextOp::Slice, [Some(start), Some(end)])
+            if is_sequence(result) && is_sequence(&plan.slots[step.src]) =>
+        {
+            return Ok(Some(Operation::Slice {
+                range: [*start, *end],
+                bounds: site(module, origin, FailureClass::Bounds, step.op.name(), None)?,
+                allocation: allocation(step, origin, module, contracts)?,
+                invalid_cursor: invalid_cursor(step, origin, module)?,
+            }));
+        }
+        ScalarOp::Text(TextOp::Filter, [Some(mask), None])
+            if is_sequence(result)
+                && is_sequence(&plan.slots[step.src])
+                && is_mask(&plan.slots[*mask]) =>
+        {
+            return Ok(Some(Operation::Filter {
+                mask: *mask,
+                mismatch: site(
+                    module,
+                    origin,
+                    step.op.failure_class(),
+                    step.op.name(),
+                    None,
+                )?,
+                allocation: allocation(step, origin, module, contracts)?,
+                invalid_cursor: invalid_cursor(step, origin, module)?,
+            }));
+        }
         _ => {}
     }
-    if !is_flat(&plan.slots[step.src]) {
+    let Some(cell) = Cell::of(&plan.slots[step.src]) else {
         return Ok(None);
-    }
-    let (item, state, body, emits) = match &step.op {
-        ScalarOp::Text(TextOp::Length, _) => return Ok(Some(Operation::Length)),
-        ScalarOp::Text(TextOp::Index, [Some(offset), None]) => {
+    };
+    let output = Cell::of(result);
+    let (item, state, body, output) = match &step.op {
+        ScalarOp::Text(TextOp::Length, _) if cell != Cell::Pair => {
+            return Ok(Some(Operation::Length));
+        }
+        ScalarOp::Text(TextOp::Index, [Some(offset), None]) if cell == Cell::Int => {
             let get = declare(Helper::Get, module, contracts)?;
             let failure = site(module, origin, FailureClass::Bounds, step.op.name(), None)?;
             return Ok(Some(Operation::Index {
@@ -247,7 +377,7 @@ pub(super) fn operation<'a>(
             item,
             body,
             parallel: false,
-        } if is_sequence(result) => (*item, None, body, true),
+        } if output.is_some() && matches!(result, Kind::Seq(_)) => (*item, None, body, output),
         ScalarOp::Repeat(repeat)
             if matches!(repeat.kind, Repetition::Fold | Repetition::Scan)
                 && repeat.offsets.is_none() =>
@@ -259,126 +389,187 @@ pub(super) fn operation<'a>(
             if emits && !is_sequence(result) {
                 return Ok(None);
             }
-            (item, Some((state, seed)), &repeat.body, emits)
+            (
+                item,
+                Some((state, seed)),
+                &repeat.body,
+                output.filter(|_| emits),
+            )
         }
         _ => return Ok(None),
     };
     let captures_outer = arguments_inside(plan, body)
         || captured(plan, body).any(|slot| !admitted_capture(plan, slot));
-    let scalar_body = plan.slots[body.result].integer()
+    let scalar_body = output
+        .unwrap_or(Cell::Int)
+        .accepts(&plan.slots[body.result])
         && state.is_none_or(|(state, seed)| {
             plan.slots[seed].integer() && plan.slots[state] == Kind::INT
         })
-        && plan.slots[body.steps.start + 1..=body.steps.end]
-            .iter()
-            .all(|kind| !is_flat(kind) && !is_nested(kind));
+        && !spans_inside(plan, body.steps.clone());
     if captures_outer || !scalar_body {
         let reason = if captures_outer {
             "native Seq Int callbacks may capture only primitive scalars and Seq Int values"
         } else {
-            "native Seq Int callbacks must return Int and fold state must be unrefined Int"
+            "native Seq Int callbacks must return Int, Bool or (Int, Int) items without inner collections, and fold state must be unrefined Int"
         };
         return Err(refuse(step, origin, reason));
     }
-    let allocation = if emits {
-        Some(allocation(step, origin, module, contracts)?)
-    } else {
-        None
-    };
+    let output = output
+        .map(|cell| {
+            let (allocate, refused) = allocation(step, origin, module, contracts)?;
+            Ok::<_, ExecutionFailure>((cell, allocate, refused))
+        })
+        .transpose()?;
     Ok(Some(Operation::Loop(Loop {
+        cell,
         item,
         state,
         body,
-        allocation,
+        output,
         invalid_cursor: invalid_cursor(step, origin, module)?,
     })))
 }
 
-/// The body of a fused `concatSeq` map selects borrowed sequences only: it
-/// allocates nothing, so the length pass and the copy pass see equal values.
-fn concat_body(plan: &Plan, body: &Block) -> bool {
-    is_sequence(&plan.slots[body.result])
-        && !arguments_inside(plan, body)
-        && captured(plan, body).all(|slot| admitted_capture(plan, slot))
-        && plan.steps[body.steps.clone()]
-            .iter()
-            .enumerate()
-            .all(|(offset, nested)| {
-                let kind = &plan.slots[body.steps.start + offset + 1];
-                if is_nested(kind) {
-                    return false;
-                }
-                // Flat values in the body are lazy selections consumed in
-                // tail position; no buffer value joins inside the loop.
-                !is_flat(kind) || matches!(nested.op, ScalarOp::Select { lazy: true, .. })
-            })
+/// Whether every reader of a nested value only concatenates it. Such a value
+/// can be stored as its concatenation, which loses the part boundaries.
+fn flattened(plan: &Plan, index: usize) -> bool {
+    let slot = index + 1;
+    plan.steps.iter().enumerate().all(|(at, step)| {
+        !flow::operands(step)
+            .chain(step.op.nested().iter().map(|block| block.result))
+            .any(|used| used == slot)
+            || match step.op {
+                ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
+                ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]),
+                _ => false,
+            }
+    })
 }
 
-/// Deferring a producer to its reader preserves first-failure order only when
-/// nothing evaluates between them and both belong to the same region.
-fn immediately_follows(plan: &Plan, slot: usize, reader: usize) -> bool {
-    reader == slot
-        && !plan
-            .steps
+fn producer<'a>(plan: &'a Plan, step: &'a Step) -> Option<Producer<'a>> {
+    match &step.op {
+        ScalarOp::Collection(items) => items
             .iter()
-            .flat_map(|step| step.op.nested())
-            .any(|block| block.steps.contains(&reader) && !block.steps.contains(&(slot - 1)))
-}
-
-/// Resolve the single-reader producer of a nested operand through typed
-/// ascriptions. Every link is deferred and lowered by the fused reader.
-fn producer(plan: &Plan, slot: usize, reader: usize) -> Option<Producer<'_>> {
-    let source = &plan.steps[slot.checked_sub(1)?];
-    if readers(plan, slot) != 1 || !immediately_follows(plan, slot, reader) {
-        return None;
-    }
-    match &source.op {
-        ScalarOp::Collection(items) if items.iter().all(|&item| is_sequence(&plan.slots[item])) => {
-            Some(Producer::Items(items))
-        }
+            .all(|&item| is_sequence(&plan.slots[item]))
+            .then_some(Producer::Items(items)),
         ScalarOp::Map {
             item,
             body,
             parallel: false,
-        } if is_flat(&plan.slots[source.src]) && concat_body(plan, body) => Some(Producer::Map {
-            source: source.src,
-            item: *item,
-            body,
-        }),
-        ScalarOp::Ascribe(..)
-            if is_nested(&plan.slots[source.src])
-                && plan.slots[slot].accepts(&plan.slots[source.src]) =>
-        {
-            producer(plan, source.src, slot - 1)
+        } => {
+            let map = Map {
+                source: step.src,
+                cell: Cell::of(&plan.slots[step.src])?,
+                item: *item,
+                body,
+            };
+            if arguments_inside(plan, body)
+                || captured(plan, body).any(|slot| !admitted_capture(plan, slot))
+            {
+                None
+            } else if let Some(extent) = static_part(plan, body) {
+                Some(Producer::Parts(map, extent))
+            } else {
+                (is_sequence(&plan.slots[body.result])
+                    && selects_borrowed(plan, body.steps.clone(), body.result))
+                .then_some(Producer::Map(map))
+            }
         }
         _ => None,
     }
 }
 
-fn nested_producer<'a>(
-    plan: &'a Plan,
-    step: &'a Step,
-    index: usize,
-    origin: &Origin,
-    admitted: impl FnOnce() -> bool,
-) -> Result<Option<Operation<'a>>, ExecutionFailure> {
-    let fused = plan.steps.iter().enumerate().any(|(at, reader)| {
-        reader.src == index + 1
-            && match reader.op {
-                ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
-                ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]),
-                _ => false,
-            }
-    }) && readers(plan, index + 1) == 1;
-    if fused && admitted() {
-        Ok(Some(Operation::Deferred))
-    } else {
-        Err(refuse(
-            step,
-            origin,
-            "nested Seq Int values are admitted only as the single operand of concatSeq; shared element owners are not modeled",
-        ))
+/// A region that only selects among borrowed sequences allocates nothing, so
+/// the length pass and the copy pass of a flattened map see equal values.
+/// Selections stay in tail position: no span value joins inside the loop.
+fn selects_borrowed(plan: &Plan, steps: std::ops::Range<usize>, slot: usize) -> bool {
+    if slot > steps.start
+        && slot == steps.end
+        && let ScalarOp::Select { arms, lazy: true } = &plan.steps[slot - 1].op
+    {
+        return !spans_inside(plan, steps.start..arms[0].steps.start)
+            && arms
+                .iter()
+                .all(|arm| selects_borrowed(plan, arm.steps.clone(), arm.result));
     }
+    !spans_inside(plan, steps)
+}
+
+/// Parts are unrolled, so bound the code each callback can expand to.
+const MAX_PART: usize = 16;
+
+/// The number of Ints a callback region always yields, when it ends in an
+/// Int literal or an ordered map over one that nothing else reads.
+/// `Lowering::part` evaluates such a region without storing the literal.
+fn static_part(plan: &Plan, block: &Block) -> Option<usize> {
+    (block.result == block.steps.end)
+        .then(|| static_region(plan, block.steps.clone()))
+        .flatten()
+}
+
+fn static_region(plan: &Plan, range: std::ops::Range<usize>) -> Option<usize> {
+    if range.is_empty() || !is_flat(&plan.slots[range.end]) {
+        return None;
+    }
+    let index = range.end - 1;
+    let literal = |at: usize| match &plan.steps[at].op {
+        ScalarOp::Collection(items)
+            if items.len() <= MAX_PART && items.iter().all(|&item| plan.slots[item].integer()) =>
+        {
+            Some(items.len())
+        }
+        _ => None,
+    };
+    match &plan.steps[index].op {
+        ScalarOp::Collection(_) => {
+            literal(index).filter(|_| !spans_inside(plan, range.start..index))
+        }
+        ScalarOp::Map {
+            body,
+            parallel: false,
+            ..
+        } => {
+            let at = part_literal(plan, index)?;
+            let private = plan
+                .steps
+                .iter()
+                .enumerate()
+                .all(|(reader, step)| reader == index || !reads(step, at + 1));
+            let extent = literal(at)?;
+            (at >= range.start
+                && private
+                && plan.slots[body.result].integer()
+                && !spans_inside(plan, range.start..at)
+                && !spans_inside(plan, at + 1..index))
+            .then_some(extent)
+        }
+        // The ascription must follow the part it types.
+        ScalarOp::Ascribe(..) if plan.steps[index].src == index => {
+            static_region(plan, range.start..index)
+        }
+        ScalarOp::Match(branch) => {
+            let ([arm], [bindings, body]) = (branch.arms.as_slice(), branch.blocks.as_slice())
+            else {
+                return None;
+            };
+            (!arm.guarded && !spans_inside(plan, range.start..bindings.steps.end))
+                .then(|| static_part(plan, body))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+/// The step defining the literal that an inner map traverses.
+pub(super) fn part_literal(plan: &Plan, map: usize) -> Option<usize> {
+    plan.steps[map].src.checked_sub(1)
+}
+
+/// Loop inputs name their source without reading it as a value.
+fn reads(step: &Step, slot: usize) -> bool {
+    !matches!(step.op, ScalarOp::MapItem | ScalarOp::LoopInput { .. })
+        && flow::operands(step).any(|used| used == slot)
 }
 
 pub(super) fn site(
@@ -399,25 +590,57 @@ pub(super) fn site(
         .map_err(invalid_ssa)
 }
 
-/// The ABI's lane word carries the signed source index for dynamic bounds
-/// sites. Normal checked callback failures still use their ordinary site.
+/// Failures whose message needs run-time integers from the lane words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dynamic {
+    /// One lane: the signed source index.
+    Index,
+    /// One lane: a negative endpoint. Two lanes: a range outside the source.
+    Slice,
+    /// Two lanes: the mask and source lengths.
+    Filter,
+}
+
+impl Dynamic {
+    pub(crate) fn of(module: Verified<'_>, site: SiteId) -> Option<Self> {
+        let site = module.failure_sites.get(site.0)?;
+        if site.message.is_some() {
+            return None;
+        }
+        [
+            (TextOp::Index, FailureClass::Bounds, Self::Index),
+            (TextOp::Slice, FailureClass::Bounds, Self::Slice),
+            (TextOp::Filter, FailureClass::Precondition, Self::Filter),
+        ]
+        .into_iter()
+        .find_map(|(op, class, dynamic)| {
+            (site.class == class && site.operation == op.name()).then_some(dynamic)
+        })
+    }
+}
+
+/// Rebuild the interpreter's diagnostic from the ABI's lane words. Normal
+/// checked callback failures still use their ordinary static site.
 pub(in crate::composite) fn failure(
     module: Verified<'_>,
     site: SiteId,
-    lane: Option<u64>,
+    lanes: &[u64],
 ) -> Option<ExecutionFailure> {
-    if let Some(lane) = lane {
-        let detail = module.failure_sites.get(site.0)?;
-        if detail.class == FailureClass::Bounds
-            && detail.operation == TextOp::Index.name()
-            && detail.message.is_none()
-        {
-            return module
-                .failure_with_message(site, &value_ops::index_bounds_message(lane as i64));
+    let message = match (Dynamic::of(module, site), lanes) {
+        (None, []) => return module.static_failure(site),
+        (Some(Dynamic::Index), &[index]) => value_ops::index_bounds_message(index as i64),
+        (Some(Dynamic::Slice), &[endpoint]) if (endpoint as i64) < 0 => {
+            value_ops::index_bounds_message(endpoint as i64)
         }
-        return None;
-    }
-    module.static_failure(site)
+        (Some(Dynamic::Slice), &[start, end]) => {
+            value_ops::slice_bounds_message(start as usize, end as usize)
+        }
+        (Some(Dynamic::Filter), &[mask, items]) => {
+            value_ops::filter_length_message(mask as usize, items as usize)
+        }
+        _ => return None,
+    };
+    module.failure_with_message(site, &message)
 }
 
 #[derive(Clone, Copy)]
@@ -430,18 +653,18 @@ impl Publication {
     pub(super) fn new(
         module: &mut Module,
         contracts: &mut Contracts,
-        metadata: &Metadata,
+        operation: &str,
+        origin: Origin,
     ) -> Result<Self, ExecutionFailure> {
         Ok(Self {
             copy: declare(Helper::Copy, module, contracts)?,
-            allocation: module
-                .add_failure_site(FailureSite {
-                    class: FailureClass::HostAbort,
-                    operation: "sequence result".into(),
-                    message: Some("host allocator refused native Seq Int result".into()),
-                    origin: metadata.origin,
-                })
-                .map_err(invalid_ssa)?,
+            allocation: site(
+                module,
+                &origin,
+                FailureClass::HostAbort,
+                operation,
+                Some("host allocator refused native Seq Int result"),
+            )?,
         })
     }
 

@@ -14,7 +14,7 @@ pub(super) fn remap(
     for instruction in &mut block.instructions {
         instruction.results.iter_mut().for_each(&value);
         match &mut instruction.op {
-            Op::Const(_) | Op::EmptyText => {}
+            Op::Const(_) | Op::EmptyText | Op::EmptySpan => {}
             Op::I64ToF64(a) | Op::CheckedExp(a) | Op::Len(a) => value(a),
             Op::Checked(_, a, b)
             | Op::Compare(_, a, b)
@@ -47,6 +47,7 @@ pub(super) fn remap(
             }
             Terminator::Return(results) => results.iter_mut().for_each(&value),
             Terminator::Fail { lane, .. } => lane.iter_mut().for_each(&value),
+            Terminator::FailPair { lanes, .. } => lanes.iter_mut().for_each(&value),
         }
     }
 }

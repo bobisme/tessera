@@ -1,11 +1,12 @@
 use super::aggregate::{Emit, Shape, result_types};
 use super::aggregate_calls::Call;
 use super::aggregate_publish;
-use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text};
+use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, sequence::BUFFER, text};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
+    storage::cleanup::ScopeEnds,
 };
 use crate::products::Layout;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,13 +14,15 @@ use std::ops::Range;
 
 mod aggregates;
 mod effects;
+mod joins;
 mod sequences;
 mod table;
 
 #[derive(Clone, Copy)]
 pub(super) enum Publication<'a> {
     Text(text::Publication),
-    Sequence(sequence::Publication),
+    /// Transfer or copy each span lane of the listed result types.
+    Sequence(sequence::Publication, &'a [Type]),
     Aggregate(
         text::Publication,
         &'a aggregate_publish::Publication,
@@ -43,8 +46,14 @@ impl Publication<'_> {
                 values[0] = copy.emit(builder, &mut block, values[0], metadata)?;
                 builder.terminate(block, Terminator::Return(values), metadata.clone())
             }
-            Self::Sequence(copy) => {
-                values[0] = copy.emit(builder, &mut block, values[0], metadata)?;
+            Self::Sequence(copy, types) => {
+                for (value, _) in values
+                    .iter_mut()
+                    .zip(types)
+                    .filter(|(_, ty)| **ty == BUFFER)
+                {
+                    *value = copy.emit(builder, &mut block, *value, metadata)?;
+                }
                 builder.terminate(block, Terminator::Return(values), metadata.clone())
             }
         }
@@ -94,7 +103,9 @@ pub(super) struct Lowering<'a> {
     outlined: Option<usize>,
     text_presence: Vec<Option<ValueId>>,
     snapshots: Option<&'a Collectors>,
+    /// Live owners in acquisition order; loops and joins rebind them.
     collection_owners: Vec<(Type, ValueId)>,
+    scope_ends: ScopeEnds,
 }
 
 impl<'a> Lowering<'a> {
@@ -127,6 +138,7 @@ impl<'a> Lowering<'a> {
             text_presence: vec![None; plan.slots.len()],
             snapshots: None,
             collection_owners: vec![],
+            scope_ends: ScopeEnds::new(),
         }
     }
 
@@ -158,6 +170,7 @@ impl<'a> Lowering<'a> {
             text_presence: vec![None; plan.slots.len()],
             snapshots: None,
             collection_owners: vec![],
+            scope_ends: ScopeEnds::new(),
         }
     }
 
@@ -234,7 +247,7 @@ impl<'a> Lowering<'a> {
         // Publish each tail arm while its owners are still live on that path.
         let tail_publication = match publication {
             Some(Publication::Aggregate(_, _, taken)) => !taken.is_empty(),
-            Some(Publication::Sequence(_)) => true,
+            Some(Publication::Sequence(..)) => true,
             _ => false,
         };
         if end.is_none()
@@ -245,7 +258,7 @@ impl<'a> Lowering<'a> {
         {
             let index = slot - 1;
             let op = &self.plan.steps[index].op;
-            let publish = |lowering: &Self, builder: &mut Builder<'_>, end, value| {
+            let publish = |lowering: &mut Self, builder: &mut Builder<'_>, end, value| {
                 let values = lowering.widen(builder, end, value, dest, &metadata)?;
                 lowering.finish_return(builder, end, values, publication, &metadata)
             };
@@ -256,7 +269,7 @@ impl<'a> Lowering<'a> {
                         start,
                         range.start..branch.blocks[0].steps.start,
                     )?;
-                    return self.match_arms(builder, block, index, branch, true, publish);
+                    return self.match_arms(builder, block, index, branch, publish);
                 }
                 super::ScalarOp::Select { arms, lazy: true } => {
                     let block =
@@ -292,16 +305,21 @@ impl<'a> Lowering<'a> {
         publication: Option<Publication<'a>>,
         metadata: &Metadata,
     ) -> Result<(), Error> {
-        if let Some(publication) = publication
-            && !(matches!(publication, Publication::Sequence(_) | Publication::Text(_))
-                && self
+        match publication {
+            Some(Publication::Sequence(copy, types)) => {
+                self.publish_spans(builder, block, values, copy, types, metadata)
+            }
+            // The helper already produced an independent text owner.
+            Some(Publication::Text(_))
+                if self
                     .collection_owners
                     .iter()
-                    .any(|&(_, owner)| Some(owner) == values.first().copied()))
-        {
-            publication.emit(builder, block, values, metadata)
-        } else {
-            builder.terminate(block, Terminator::Return(values), metadata.clone())
+                    .any(|&(_, owner)| Some(owner) == values.first().copied()) =>
+            {
+                builder.terminate(block, Terminator::Return(values), metadata.clone())
+            }
+            Some(publication) => publication.emit(builder, block, values, metadata),
+            None => builder.terminate(block, Terminator::Return(values), metadata.clone()),
         }
     }
 
@@ -343,9 +361,7 @@ impl<'a> Lowering<'a> {
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
                 Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
                 Operation::Table(op) => self.table(builder, &mut block, index, op)?,
-                Operation::Sequence(
-                    sequence::Operation::CallbackInput | sequence::Operation::Deferred,
-                ) => continue,
+                Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(op) => vec![self.sequence(builder, &mut block, index, op)?],
                 Operation::Text(text::Operation::Elided) => continue,
                 Operation::Text(op) => vec![text::emit_op(
@@ -587,7 +603,7 @@ impl<'a> Lowering<'a> {
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
         let condition = self.value(self.plan.steps[index].src);
-        if !lazy {
+        if !lazy && self.steps[index].join.is_none() {
             let [yes, no] = arms;
             let yes = self.widen(builder, *block, yes.result, shape, metadata)?;
             let no = self.widen(builder, *block, no.result, shape, metadata)?;
@@ -597,34 +613,32 @@ impl<'a> Lowering<'a> {
                 .map(|(yes, no)| one(builder, *block, Op::Select(condition, yes, no), metadata))
                 .collect();
         }
-        let join = builder.block(&shape.types(), metadata.clone())?;
+        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
         self.select_arms(
             builder,
             *block,
             index,
             arms,
-            false,
+            lazy,
             |lowering, builder, end, slot| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
-                builder.terminate(
-                    end,
-                    Terminator::Jump(Edge::new(join, result)),
-                    metadata.clone(),
-                )
+                lowering.enter_join(builder, end, &join, result, metadata)
             },
         )?;
-        *block = join;
-        Ok(builder.params(join)?.to_vec())
+        *block = join.block;
+        self.finish_join(builder, join)
     }
 
+    /// Run each selected arm and hand its result to `finish`. A strict
+    /// selection has already evaluated both arms.
     fn select_arms(
         &mut self,
         builder: &mut Builder<'_>,
         block: BlockId,
         index: usize,
         arms: &[Block; 2],
-        terminal: bool,
-        mut finish: impl FnMut(&Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+        lazy: bool,
+        mut finish: impl FnMut(&mut Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let metadata = &self.steps[index].metadata;
         let condition = self.value(self.plan.steps[index].src);
@@ -635,13 +649,15 @@ impl<'a> Lowering<'a> {
             Terminator::Branch(condition, Edge::new(yes, []), Edge::new(no, [])),
             metadata.clone(),
         )?;
-        let owners = terminal.then(|| self.collection_owners.clone());
+        let owners = self.collection_owners.clone();
         for (arm, entry) in arms.iter().zip([yes, no]) {
-            let end = self.region_steps(builder, entry, arm.steps.clone())?;
+            let end = if lazy {
+                self.region_steps(builder, entry, arm.steps.clone())?
+            } else {
+                entry
+            };
             finish(self, builder, end, arm.result)?;
-            if let Some(owners) = &owners {
-                self.restore_collection_owners(owners);
-            }
+            self.restore_collection_owners(&owners);
         }
         Ok(())
     }
@@ -657,11 +673,11 @@ impl<'a> Lowering<'a> {
         continue_on: bool,
         metadata: &Metadata,
     ) -> Result<ValueId, Error> {
-        let join = builder.block(&[Type::BOOL], metadata.clone())?;
+        let join = self.begin_join(builder, vec![Type::BOOL], None, metadata)?;
         for part in parts {
             let entry = builder.block(&[], Metadata::default())?;
             let next = Edge::new(entry, []);
-            let stop = Edge::new(join, [condition]);
+            let stop = self.join_edge(&join, vec![condition]);
             let (yes, no) = if continue_on {
                 (next, stop)
             } else {
@@ -674,14 +690,12 @@ impl<'a> Lowering<'a> {
             )?;
             *block = self.region_steps(builder, entry, part.steps.clone())?;
             condition = self.value(part.result);
+            self.end_scope(*block, join.owners, &[]);
         }
-        builder.terminate(
-            *block,
-            Terminator::Jump(Edge::new(join, [condition])),
-            metadata.clone(),
-        )?;
-        *block = join;
-        Ok(builder.params(join)?[0])
+        let stop = self.join_edge(&join, vec![condition]);
+        builder.terminate(*block, Terminator::Jump(stop), metadata.clone())?;
+        *block = join.block;
+        Ok(self.finish_join(builder, join)?[0])
     }
 }
 

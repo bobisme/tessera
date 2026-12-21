@@ -47,6 +47,7 @@ pub(crate) enum EvalError {
     CallDepthLimit,
     UnsupportedCall(FunctionId),
     Failed { site: SiteId, lane: Option<i64> },
+    FailedPair { site: SiteId, lanes: [i64; 2] },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,6 +214,12 @@ impl Runner<'_, '_> {
                         lane: lane.map(|value| integer(value_at(&values, value))),
                     });
                 }
+                Terminator::FailPair { site, lanes } => {
+                    return Err(EvalError::FailedPair {
+                        site: *site,
+                        lanes: lanes.map(|value| integer(value_at(&values, value))),
+                    });
+                }
             };
             // Snapshot every argument before replacing any destination parameter.
             incoming.extend(edge.args.iter().map(|&value| value_at(&values, value)));
@@ -284,7 +291,7 @@ fn evaluate(
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
         // Opaque UTF-8 cannot be loaded or measured by a core instruction.
-        Op::EmptyText => Results::One(Value::Buffer(usize::MAX)),
+        Op::EmptyText | Op::EmptySpan => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => {
             let Value::Scalar(Constant::F64(bits)) = get(*value) else {

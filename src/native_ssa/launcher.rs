@@ -34,6 +34,8 @@ pub(crate) struct Launcher {
     text: bool,
     snapshots: bool,
     flat: bool,
+    /// The flat metadata uses a structured layout or a two-lane diagnostic.
+    structured: bool,
     provider: Option<u8>,
     bytes: Vec<u8>,
 }
@@ -269,7 +271,7 @@ impl Launcher {
             if body.blocks.iter().any(|block| {
                 matches!(
                     block.exit.as_ref().map(|exit| &exit.term),
-                    Some(Terminator::Fail { lane: Some(_), .. }),
+                    Some(Terminator::Fail { lane: Some(_), .. } | Terminator::FailPair { .. }),
                 )
             }) {
                 return Err(unsupported(
@@ -309,6 +311,7 @@ impl Launcher {
             text,
             snapshots,
             flat: false,
+            structured: false,
             provider: channels,
         })
     }
@@ -324,6 +327,7 @@ impl Launcher {
             text: false,
             snapshots: false,
             flat: false,
+            structured: false,
             provider: None,
         })
     }
@@ -338,6 +342,10 @@ impl Launcher {
 
     pub(crate) fn uses_flat(&self) -> bool {
         self.flat
+    }
+
+    pub(crate) fn uses_structured(&self) -> bool {
+        self.structured
     }
 
     pub(crate) fn uses_provider(&self) -> bool {

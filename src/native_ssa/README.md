@@ -33,7 +33,9 @@ contracted. A failed computation supplies a deterministic zero payload, and
 does not trap or select a Tessera error on its own. The lowering must inspect
 the flag and use explicit control flow or carry a pending failure according
 to the source plan. A `fail` terminator names the source site and optionally
-supplies a logical lane; it does not encode a native status word.
+supplies a logical lane; it does not encode a native status word. `FailPair`
+supplies two and writes a fourth failure word, so only a launcher that
+reserves one (the flat launcher) admits it.
 Sites with a completely static diagnostic also carry the interpreter message.
 `checked.exp` takes one `f64` and produces `(value, failed)` like the
 binary checked operations. Both emitters call the C library `exp`, the
@@ -122,7 +124,7 @@ and alternatives. Tuples and records flatten in declaration order. `Option`,
 `Result`, and linked non-opaque variants use an `i64` case index followed by
 the typed payload lanes of all alternatives in layout order. `None` and `Ok`
 have tag 0 in their respective layouts. Constructors fill unused lanes with
-inert scalars or the non-owning, empty UTF-8 handle. The caller supplies
+inert scalars or a non-owning, empty UTF-8 or span handle. The caller supplies
 admitted words; this is a private layout.
 
 Match tests branch on the tag before testing nested payloads; arm bindings,
@@ -223,31 +225,48 @@ checked indexing, and ordered map, fold and scan with static callbacks.
 Callbacks may read outer primitive scalars and flat `Seq Int` values; other
 captures, such as an `Option Int`, are refused. The callback runs only for the
 current element; the first checked failure leaves the result words untouched.
-Decode the signed index in a bounds failure's lane word with
+Decode the integers in an index, slice or filter failure's lane words with
 `Linked::native_sequence_failure`.
 
 Int literals, including the static `Vec Int n` literals inside `std.seq`,
-allocate an owned span with checked stores. `concatSeq` (and so `append`,
-`scanWithSeed`) is admitted only when its `Seq (Seq Int)` operand has no
-other reader and comes from a literal of `Seq Int` values or from an ordered
-map whose callback selects among borrowed sequences without allocating. The
-producer must immediately precede `concatSeq` in the same region, so fusion
-cannot reorder or skip a failure. The
-fused lowering measures every part in order with checked addition, allocates
-once, then copies. A mapped callback runs in both passes, so any callback
-failure surfaces in the first pass at the same item as the interpreter. A
-lazy selection of sequences is consumed in each arm rather than joined, since
-the storage verifier admits no buffer-valued block parameter. `mapIndexed`
-lowers through its `scan`-generated indices and a capturing map. Any other
-nested value, slices, filters and structured values with sequence leaves
-(`Option (Seq Int)`, tuples) are refused before publication.
+allocate an owned span with checked stores. `slice` checks a negative start,
+then a negative end, then the range; `filter` compares the mask and source
+lengths, counts the kept items, allocates exactly, then copies. A `Seq Bool`
+mask is a private span of zero/one words and a `Seq (Int, Int)` holds two
+words per item; a mask never crosses the entry boundary, and pairs need the
+table profile below.
+
+A `Seq (Seq Int)` is never stored. The step that builds one emits its
+concatenation instead, and `concatSeq` (and so `append`, `scanWithSeed`)
+reads that value. Building it where the source builds the parts keeps every
+failure in source order, whatever runs in between and whether or not a branch
+reads it. This is admitted only when every reader is `concatSeq` and the
+parts come from a literal of `Seq Int` values, an ordered map whose callback
+selects among borrowed sequences without allocating, or an ordered map whose
+callback builds a literal of at most 16 Ints (`interleave`'s pairs). Parts of
+fixed size are stored in one pass. Otherwise the lowering measures every part
+in order with checked addition, allocates once, then copies; the callback
+runs in both passes, so any failure surfaces in the first pass at the same
+item as the interpreter. `mapIndexed` lowers through its `scan`-generated
+indices and a capturing map. Any other nested value is refused.
+
+Records, tuples and `Option`s may hold flat sequences. A lazy selection or
+match that yields spans joins one independent owner per span lane: each arm
+transfers its own owner or copies a loan. The join also carries the owners
+that were live before it, and owners acquired by one arm, one part of an
+`and`/`or` or one match guard end there. An entry returns one independent
+owner per span lane, so a loan and a repeated owner are copied; a refused
+copy releases everything and leaves the result untouched. Owners may not
+cross a recursive boundary or a lexical `?`, and named variants with span
+payloads are refused.
 
 An independent sequence result transfers to the caller, which releases it
 with `nc_seq_i64_release_v1`. Other sequence owners are cleaned up by verified
 SSA on both return and failure. Admit only the exact versioned runtime
 signatures from `native_ssa::sequence::admitted`. The standalone flat
 launcher accepts these entries using the same checked storage contracts and
-requires the `flat-collections` runtime-package feature.
+requires the `flat-collections` runtime-package feature, and
+`flat-structured` for several result values or slice and filter diagnostics.
 
 ## Ordered integer tables
 
@@ -269,12 +288,13 @@ Results transfer independent word spans (sequence release) or UTF-8 spans
 runtime declarations and supply already-admitted input words.
 
 The packaged entry admits JSON arguments with production insertion order
-and duplicate-key handling. Its single result can be a flat collection,
-primitive scalar, String from the table profile, or `Option Int`. Unsupported
+and duplicate-key handling. Its result can be a flat collection, primitive
+scalar or String from the table profile, an `Option` or tuple of flat
+collections and primitives, or a flat named record of those. Unsupported
 layouts and execution limits are rejected before invocation.
 
 Neither profile admits collection elements that carry a shared owner, such as
-`Seq (Seq Int)` (other than the fused `concatSeq` operand above), `Seq String`,
+`Seq (Seq Int)` (other than the `concatSeq` operand above), `Seq String`,
 or `Map Int (Seq Int)`. A borrowed flat span
 must be copied before publication; an already independent owner can instead
 transfer. The storage verifier rejects both returning a loan and dropping a

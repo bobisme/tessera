@@ -227,7 +227,7 @@ impl Model<'_> {
                 }
                 send(success.1, state);
             }
-            Terminator::Return(_) | Terminator::Fail { .. } => {}
+            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. } => {}
         }
     }
 

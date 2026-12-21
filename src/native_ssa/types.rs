@@ -193,6 +193,8 @@ pub(crate) struct Metadata {
 pub(crate) enum Op {
     Const(Constant),
     EmptyText,
+    /// Inert, non-owning padding for an inactive i64 span lane.
+    EmptySpan,
     Checked(Math, ValueId, ValueId),
     /// Binary64 natural exponential through the C library's `exp`, the
     /// function bound by the reference `f64::exp`. Results are
@@ -259,6 +261,12 @@ pub(crate) enum Terminator {
         site: SiteId,
         lane: Option<ValueId>,
     },
+    /// A checked failure whose diagnostic needs two integers. It writes a
+    /// fourth failure word; only launchers that reserve one may admit it.
+    FailPair {
+        site: SiteId,
+        lanes: [ValueId; 2],
+    },
 }
 
 impl Terminator {
@@ -266,7 +274,9 @@ impl Terminator {
         let edges = match self {
             Self::Jump(edge) => [Some(edge), None],
             Self::Branch(_, yes, no) => [Some(yes), Some(no)],
-            Self::TryCall { .. } | Self::Return(_) | Self::Fail { .. } => [None, None],
+            Self::TryCall { .. } | Self::Return(_) | Self::Fail { .. } | Self::FailPair { .. } => {
+                [None, None]
+            }
         };
         edges.into_iter().flatten()
     }

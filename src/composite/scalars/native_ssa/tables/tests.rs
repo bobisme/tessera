@@ -1,4 +1,7 @@
-use super::super::text::tests::run_fixture;
+use super::super::{
+    sequence::tests::{failure_words, lanes},
+    text::tests::run_fixture,
+};
 use crate::{
     modules::Project,
     native_ssa::{SiteId, sequence, text},
@@ -93,14 +96,13 @@ fn compare(source: &str, cases: &[Value], output: Output) {
                 }
                 Err(failure) => {
                     let expected = linked.execution_failure(failure);
-                    let lane = (expected.class == crate::FailureClass::Bounds)
-                        .then(|| inputs.last().unwrap().as_i64().unwrap() as u64);
+                    let lanes = lanes(&expected);
                     let site = (0..module.failure_sites.len()).find(|&site| {
-                        linked.native_sequence_failure(module, SiteId(site), lane).as_ref() == Some(&expected)
+                        linked.native_sequence_failure(module, SiteId(site), &lanes).as_ref() == Some(&expected)
                     }).unwrap_or_else(|| panic!("{expected:?}\n{}", module.dump(None)));
                     writeln!(fixture, "assert_eq!(invoke(&args, &mut out, &mut failure), 1); \
-                      assert_eq!(out, [71,72,73]); assert_eq!(failure, [{site},{},{},94]);",
-                      u64::from(lane.is_some()), lane.unwrap_or(0)).unwrap();
+                      assert_eq!(out, [71,72,73]); assert_eq!(failure, {});",
+                      failure_words(site, &lanes)).unwrap();
                 }
             }
             fixture.push_str("let after = sequence_i64_v1::accounting::counts(); \

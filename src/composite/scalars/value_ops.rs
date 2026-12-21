@@ -157,15 +157,15 @@ pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
     ))
 }
 
+pub(super) fn filter_length_message(mask: usize, items: usize) -> String {
+    format!("filter mask has length {mask}; expected {items}")
+}
+
 pub(super) fn filter(mask: &Scalar, value: &Scalar) -> Result<Scalar, String> {
     let mask = linear_items(mask);
     let items = linear_items(value);
     if mask.len() != items.len() {
-        return Err(format!(
-            "filter mask has length {}; expected {}",
-            mask.len(),
-            items.len()
-        ));
+        return Err(filter_length_message(mask.len(), items.len()));
     }
     let kept = mask
         .iter()
@@ -286,6 +286,10 @@ pub(super) fn index_bounds_message(index: i64) -> String {
     }
 }
 
+pub(super) fn slice_bounds_message(start: usize, end: usize) -> String {
+    format!("slice {start}..{end} is out of bounds")
+}
+
 pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scalar, String> {
     let (start, end) = (offset(start)?, offset(end)?);
     let range = start..end;
@@ -295,7 +299,7 @@ pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scal
         Scalar::Seq(xs) => xs.get(range).map(|part| Scalar::Seq(part.into())),
         _ => unreachable!("checked slice operand"),
     }
-    .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))
+    .ok_or_else(|| slice_bounds_message(start, end))
 }
 
 fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {

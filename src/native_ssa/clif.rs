@@ -1,8 +1,8 @@
 //! x86-64 GNU/Linux SysV ELF emitter for the native CPU private object ABI.
 
 use super::{
-    Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, Terminator, Type,
-    ValueId, Verified,
+    Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, SiteId, Terminator,
+    Type, ValueId, Verified,
 };
 use cranelift_codegen::{
     ir::{
@@ -440,7 +440,13 @@ impl<'a, 'b> Lowering<'a, 'b> {
         self.builder.inst_results(call)[0]
     }
 
-    fn exp(&mut self, object: &mut ObjectModule, callee: FuncId, value: ValueId, results: &[ValueId]) {
+    fn exp(
+        &mut self,
+        object: &mut ObjectModule,
+        callee: FuncId,
+        value: ValueId,
+        results: &[ValueId],
+    ) {
         let callee = object.declare_func_in_func(callee, self.builder.func);
         let argument = self.value(value).scalar();
         let call = self.builder.ins().call(callee, &[argument]);
@@ -475,7 +481,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let scalar = |id: ValueId| get(id.1).scalar();
         let mut flag = None;
         let value = match *op {
-            Op::EmptyText => {
+            Op::EmptyText | Op::EmptySpan => {
                 let zero = self.builder.ins().iconst(I64, 0);
                 self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
                 return;
@@ -609,22 +615,28 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 let status = self.builder.ins().iconst(I32, 0);
                 self.builder.ins().return_(&[status]);
             }
-            Terminator::Fail { site, lane } => {
-                let site = self.builder.ins().iconst(I64, site.0 as i64);
-                let has_lane = self.builder.ins().iconst(I64, i64::from(lane.is_some()));
-                let lane = match lane {
-                    Some(id) => self.value(*id).scalar(),
-                    None => self.builder.ins().iconst(I64, 0),
-                };
-                for (offset, value) in [(0, site), (8, has_lane), (16, lane)] {
-                    self.builder
-                        .ins()
-                        .store(MemFlags::new(), value, self.failure, offset);
-                }
-                let status = self.builder.ins().iconst(I32, 1);
-                self.builder.ins().return_(&[status]);
-            }
+            Terminator::Fail { site, lane } => self.fail(*site, lane.as_slice()),
+            Terminator::FailPair { site, lanes } => self.fail(*site, lanes),
         }
+    }
+
+    /// Write `[site, lane count, lanes...]`; an absent lane is a zero word.
+    fn fail(&mut self, site: SiteId, lanes: &[ValueId]) {
+        let mut words = vec![
+            self.builder.ins().iconst(I64, site.0 as i64),
+            self.builder.ins().iconst(I64, lanes.len() as i64),
+        ];
+        words.extend(lanes.iter().map(|&lane| self.value(lane).scalar()));
+        if lanes.is_empty() {
+            words.push(self.builder.ins().iconst(I64, 0));
+        }
+        for (index, value) in words.into_iter().enumerate() {
+            self.builder
+                .ins()
+                .store(MemFlags::new(), value, self.failure, 8 * index as i32);
+        }
+        let status = self.builder.ins().iconst(I32, 1);
+        self.builder.ins().return_(&[status]);
     }
 }
 

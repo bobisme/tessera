@@ -176,6 +176,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             "text".into(),
             "snapshot".into(),
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
+            tessera::native_build::FLAT_STRUCTURED_FEATURE.into(),
             "ordered-stdio".into(),
             TASK_CONTINUATION_FEATURE.into(),
         ]),

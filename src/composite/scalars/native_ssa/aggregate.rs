@@ -65,13 +65,25 @@ pub(super) enum Shape {
     Tagged(Vec<(Case, Self)>),
 }
 
+/// Leaves admitted besides primitive scalars and text.
+#[derive(Clone, Copy)]
+pub(super) enum Leaves {
+    Plain,
+    /// Opaque handles of ordered host effects.
+    Effects,
+    /// Flat i64 spans inside tuples, records, Option and Result.
+    Spans {
+        tables: bool,
+    },
+}
+
 impl Shape {
     pub(super) fn of_profile(
         kind: &Kind,
         types: &LinkedTypes,
-        effects: bool,
+        leaves: Leaves,
     ) -> Result<Self, &'static str> {
-        let shape = Self::for_kind(kind, types, 0, &Cell::new(512), effects)?;
+        let shape = Self::for_kind(kind, types, 0, &Cell::new(512), leaves)?;
         if shape.width() > 256 {
             return Err("aggregate layout exceeds 256 SSA values");
         }
@@ -83,7 +95,7 @@ impl Shape {
         types: &LinkedTypes,
         depth: usize,
         budget: &Cell<usize>,
-        effects: bool,
+        leaves: Leaves,
     ) -> Result<Self, &'static str> {
         if depth == 32 {
             return Err("recursive or deeply nested aggregate layout");
@@ -93,7 +105,11 @@ impl Shape {
             .checked_sub(1)
             .ok_or("aggregate layout is too complex")?;
         budget.set(remaining);
-        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, effects);
+        let effects = matches!(leaves, Leaves::Effects);
+        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves);
+        // Variant payloads keep the plain profile: no span owner enters them.
+        let payload_leaves = if effects { leaves } else { Leaves::Plain };
+        let payload = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves);
         let nominal = |ids: &[Nominal]| {
             let mut cases = Vec::new();
             for id in ids {
@@ -106,7 +122,7 @@ impl Shape {
                         .map_err(|_| "cannot specialize linked variant payload")?;
                     cases.push((
                         Case::Named(id.clone(), ctor.case.clone()),
-                        Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?),
+                        Self::Product(fields.iter().map(payload).collect::<Result<_, _>>()?),
                     ));
                     if cases.len() > 256 {
                         return Err("aggregate layout has too many alternatives");
@@ -117,6 +133,9 @@ impl Shape {
         };
         Ok(match kind {
             Kind::Unit | Kind::Bottom => Self::Empty,
+            _ if matches!(leaves, Leaves::Spans { tables } if super::sequence::is_span(kind, tables)) => {
+                Self::Leaf(super::sequence::BUFFER)
+            }
             Kind::String => Self::Leaf(Type::TEXT),
             Kind::Bytes | Kind::IoError if effects => Self::Leaf(Type::I64),
             _ if effects
@@ -154,6 +173,10 @@ impl Shape {
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
+    }
+
+    pub(super) fn has_span(&self) -> bool {
+        self.types().contains(&super::sequence::BUFFER)
     }
 
     pub(super) fn has_tagged_text(&self) -> bool {
@@ -281,6 +304,7 @@ impl Emit<'_, '_> {
             .map(|ty| {
                 let zero = match *ty {
                     Type::TEXT => return self.one(Op::EmptyText),
+                    super::sequence::BUFFER => return self.one(Op::EmptySpan),
                     Type::Scalar(crate::native_ssa::Scalar::I64) => Constant::I64(0),
                     Type::Scalar(crate::native_ssa::Scalar::F32) => Constant::F32(0),
                     Type::Scalar(crate::native_ssa::Scalar::F64) => Constant::F64(0),

@@ -8,7 +8,7 @@ pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     I64 = 1,
     F32 = 2,

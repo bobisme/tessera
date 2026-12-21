@@ -91,7 +91,7 @@ impl Pattern<'_> {
     fn exits(&self, block: usize) -> bool {
         matches!(
             self.term(block),
-            Terminator::Return(_) | Terminator::Fail { .. }
+            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. }
         )
     }
 

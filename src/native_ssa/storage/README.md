@@ -32,6 +32,9 @@ owner, and `false` requires the non-owning `empty.text` value. The verifier
 checks those transfers before the cleanup pass schedules releases of the
 remaining owners. Text joins may combine immutable caller loans and empty
 padding; that rule does not apply to views dependent on local ownership.
+Several span results need no mode of their own: every lane is a full owner,
+and a lowering copies the non-owning `EmptySpan` padding of an absent payload
+into an empty one.
 
 Loads and stores need an index proven nonnegative and strictly below the
 length of that exact buffer: a constant in a trusted fixed extent, or facts
@@ -66,8 +69,8 @@ before effects or reject before entry.
 `cleanup::insert` accepts structurally verified SSA, storage contracts, a
 list of approved release helpers, and the owners whose scopes end at
 specified nonterminal blocks. When only one edge leaves a scope, the
-lowerer splits it before calling the pass. At `Return` and `Fail` the pass
-automatically releases the remaining owners in reverse acquisition order,
+lowerer splits it before calling the pass. At `Return`, `Fail` and
+`FailPair` the pass automatically releases the remaining owners in reverse acquisition order,
 excluding explicit result transfers. The order follows owner moves through
 block parameters. A helper returning several owners registers them in
 result order; its admission contract must permit that order. A join with

@@ -499,6 +499,72 @@ fn verifier_checks_checked_results_edges_returns_and_failure_sites() {
 }
 
 #[test]
+fn paired_failure_lanes_are_checked_and_evaluated_in_order() {
+    let mut module = Module::default();
+    let signature = Signature {
+        params: vec![Type::I64, Type::I64],
+        can_fail: true,
+        ..Signature::default()
+    };
+    let function = module.declare("range", signature).unwrap();
+    let site = SiteId(0);
+    module.failure_sites.push(FailureSite {
+        class: crate::FailureClass::Bounds,
+        operation: "slice".into(),
+        message: None,
+        origin: None,
+    });
+    module
+        .define(function, plain(), |b| {
+            let entry = b.entry();
+            let params = b.params(entry)?;
+            let lanes = [params[1], params[0]];
+            end(b, entry, Terminator::FailPair { site, lanes })
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    assert!(verified.dump(None).contains("lanes=(%1, %0)"));
+    assert_eq!(
+        eval::execute(
+            verified,
+            function,
+            &[Constant::I64(4).into(), Constant::I64(-9).into()],
+            &mut [],
+            eval::Limits::default(),
+        )
+        .outcome,
+        Err(eval::EvalError::FailedPair {
+            site,
+            lanes: [-9, 4]
+        })
+    );
+
+    let mut edited = module.clone();
+    edited.failure_sites.clear();
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::MissingSite(site)
+    );
+    let mut edited = module.clone();
+    edited.functions[function.0].signature.can_fail = false;
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::UndeclaredFailure
+    );
+    // Both lanes must be integers.
+    module.functions[function.0].signature.params[0] = Type::F64;
+    body_mut(&mut module).value_types[0] = Type::F64;
+    assert_eq!(
+        module.verify().unwrap_err().kind,
+        Problem::Type {
+            value: ValueId(function, 0),
+            expected: Type::I64,
+            actual: Type::F64,
+        }
+    );
+}
+
+#[test]
 fn verifier_checks_memory_and_transitive_call_effects() {
     let mut module = Module::default();
     let buffer = Type::Buffer(Scalar::I64);

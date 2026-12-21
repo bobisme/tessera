@@ -102,6 +102,60 @@ const SEQUENCE_OPERATIONS: &[(&str, &str, &[&str])] = &[
             "[[0,9223372036854775807],0]",
         ],
     ),
+    (
+        "flat-partition",
+        "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ quotient(6, x) > 0, xs)\n",
+        &["[[]]", "[[1,-2,7,3]]", "[[1,0,3]]"],
+    ),
+    (
+        "flat-interleave",
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.interleave(map(x ↦ quotient(6, x), xs), ys)\n",
+        &["[[],[]]", "[[1,2,3],[4]]", "[[1],[4,5]]", "[[0,1],[4]]"],
+    ),
+    (
+        "flat-set-option",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
+        &["[[],0]", "[[5,6,7],1]", "[[5,6,7],-1]", "[[5,6,7],3]"],
+    ),
+    (
+        "flat-slice",
+        "main(xs, a, b) : Seq Int × Int × Int → Seq Int ← slice(a, b, map(x ↦ quotient(6, x), xs))\n",
+        &[
+            "[[1,2,3],1,3]",
+            "[[1,2,3],2,1]",
+            "[[1,2,3],1,4]",
+            "[[1,2,3],-1,-2]",
+            "[[1,2,3],9,-2]",
+            "[[1,0,3],-1,-2]",
+        ],
+    ),
+    (
+        "flat-filter-mismatch",
+        "main(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ quotient(6, y) > 1, ys), xs)\n",
+        &["[[7,8,9],[1,6,2]]", "[[7,8],[1]]", "[[7,8],[0]]"],
+    ),
+    // Bindings evaluate `b` first; the inline quotient fails last.
+    (
+        "flat-record-order",
+        "main(xs, ys) : Seq Int × Seq Int → ⟨a: Seq Int ∥ p: (Seq Int, Bool) ∥ n: Int⟩ ←\n  b ← map(y ↦ y + 1, ys)\n  a ← map(x ↦ quotient(6, x), xs)\n  ⟨a: a ∥ p: (b, length(xs) > 1) ∥ n: quotient(8, length(ys))⟩\n",
+        &[
+            "[[1,2],[3]]",
+            "[[1,0],[9223372036854775807]]",
+            "[[1,0],[]]",
+            "[[1,2],[]]",
+        ],
+    ),
+    // One owner, a loan and a repeated owner each publish independently.
+    (
+        "flat-record-shared",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ b: Seq Int ∥ c: Option (Seq Int) ∥ r: Real⟩ ←\n  a ← seq.set(k, 9, xs)\n  ⟨a: a ∥ b: xs ∥ c: a ∥ r: 0.5⟩\n",
+        &["[[],0]", "[[1,2],1]"],
+    ),
+    (
+        "flat-variant-sequence",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ←\n  match seq.set(k, 9, xs)\n    Some(items) → map(x ↦ quotient(9, x), items)\n    None() → []\n",
+        &["[[1,2],1]", "[[1,2],5]", "[[1,0],0]", "[[1,0],1]"],
+    ),
 ];
 
 pub(super) fn verify(
@@ -287,13 +341,13 @@ pub(super) fn verify(
         }
     }
 
-    // Nested and structured collection values still refuse before any
-    // artifact is published; the fused concatSeq operand is the exception.
+    // Nested collections, nested records, text fields and masks still refuse
+    // before any artifact is published.
     for (name, source, fragment) in [
         (
             "flat-nested-length",
             "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
-            "nested Seq Int values are admitted only as the single operand of concatSeq",
+            "nested Seq Int values are admitted only as the operand of concatSeq",
         ),
         (
             "flat-nested-result",
@@ -301,14 +355,19 @@ pub(super) fn verify(
             "unsupported packaged flat collection boundary type",
         ),
         (
-            "flat-product-result",
-            "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
-            "the flat launcher requires one result value",
+            "flat-nested-record",
+            "main(xs) : Seq Int → ⟨a: ⟨b: Seq Int⟩⟩ ← ⟨a: ⟨b: xs⟩⟩\n",
+            "does not publish nested named records",
         ),
         (
-            "flat-variant-sequence",
-            "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ←\n  match seq.set(k, 9, xs)\n    Some(items) → items\n    None() → []\n",
-            "unsupported native aggregate leaf",
+            "flat-text-field",
+            "main(xs) : Seq Int → ⟨a: Seq Int ∥ s: String⟩ ← ⟨a: xs ∥ s: \"x\"⟩\n",
+            "unsupported packaged flat collection boundary type String",
+        ),
+        (
+            "flat-mask-result",
+            "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
+            "unsupported packaged flat collection boundary type Seq Bool",
         ),
     ] {
         let source_path = root.join(format!("{name}.tes"));
@@ -342,41 +401,83 @@ pub(super) fn verify(
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(runtime.join(manifest_name)).unwrap()).unwrap();
     assert_eq!(manifest["identity"], requirement["identity"]);
+    // A consistent package from before structured results: its launcher
+    // cannot decode them, but still serves the plain profile.
+    let older = root.join("without-structured.json");
+    let old_runtime = root.join(format!("{backend}-older-runtime"));
+    let mut old = requirement.clone();
+    let features = old["identity"]["features"].as_array_mut().unwrap();
+    assert!(features.iter().any(|feature| feature == "flat-structured"));
+    features.retain(|feature| feature != "flat-structured");
+    fs::write(&older, old.to_string()).unwrap();
+    let mut old_manifest = manifest.clone();
+    old_manifest["identity"]["features"] = old["identity"]["features"].clone();
     let features = requirement["identity"]["features"].as_array_mut().unwrap();
     assert!(features.iter().any(|feature| feature == "flat-collections"));
     features.retain(|feature| feature != "flat-collections");
     let missing = root.join("without-flat.json");
     fs::write(&missing, requirement.to_string()).unwrap();
     let stale = root.join(format!("{backend}-stale-runtime"));
-    fs::create_dir(&stale).unwrap();
-    for component in manifest["components"].as_object().unwrap().values() {
-        let file = component["file"].as_str().unwrap();
-        fs::hard_link(runtime.join(file), stale.join(file)).unwrap();
-    }
     manifest["identity"]["features"] = requirement["identity"]["features"].clone();
-    fs::write(stale.join(manifest_name), manifest.to_string()).unwrap();
+    for (directory, manifest) in [(&stale, &manifest), (&old_runtime, &old_manifest)] {
+        fs::create_dir(directory).unwrap();
+        for component in manifest["components"].as_object().unwrap().values() {
+            let file = component["file"].as_str().unwrap();
+            fs::hard_link(runtime.join(file), directory.join(file)).unwrap();
+        }
+        fs::write(directory.join(manifest_name), manifest.to_string()).unwrap();
+    }
 
-    let output = root.join(format!("{backend}-flat-missing"));
-    for (directory, request, diagnostic) in [
-        (&runtime, &missing, "does not advertise flat collections"),
-        (&stale, &current, "runtime features mismatch"),
-    ] {
-        let failed = Command::new(TESSERA)
+    let scratch = root.join(format!("{backend}-flat-missing"));
+    fs::create_dir(&scratch).unwrap();
+    let output = scratch.join("app");
+    let compile = |name: &str, directory: &Path, request: &Path| {
+        Command::new(TESSERA)
             .arg("build")
-            .arg(root.join("flat-get.tes"))
+            .arg(root.join(format!("{name}.tes")))
             .args(["--backend", backend, "--runtime-dir"])
             .arg(directory)
             .arg("--runtime-requirement")
             .arg(request)
+            .arg("--dump-ssa")
+            .arg(scratch.join("app.ssa"))
+            .arg("--dependency-inventory")
             .arg("-o")
             .arg(&output)
             .env("PATH", tools)
             .output()
-            .unwrap();
-        assert!(!failed.status.success() && !output.exists());
+            .unwrap()
+    };
+    let structured = "does not advertise structured flat results";
+    for (name, directory, request, diagnostic) in [
+        (
+            "flat-get",
+            &runtime,
+            &missing,
+            "does not advertise flat collections",
+        ),
+        ("flat-get", &stale, &current, "runtime features mismatch"),
+        ("flat-partition", &old_runtime, &older, structured),
+        // One Seq Int result, but its diagnostic needs two integers.
+        ("flat-slice", &old_runtime, &older, structured),
+        // A current requirement does not excuse the older package.
+        (
+            "flat-partition",
+            &old_runtime,
+            &current,
+            "runtime features mismatch",
+        ),
+    ] {
+        let failed = compile(name, directory, request);
+        assert!(!failed.status.success() && failed.stdout.is_empty());
+        let written: Vec<_> = fs::read_dir(&scratch).unwrap().collect();
+        assert!(written.is_empty(), "{name}: {written:?}");
         assert!(
             String::from_utf8_lossy(&failed.stderr).contains(diagnostic),
             "{failed:?}"
         );
     }
+    success(&compile("flat-get", &old_runtime, &older));
+    let run = call(&mut Command::new(&output), tools, "[[7,-3],1]");
+    assert_eq!(run.stdout, "⟨result: Some(-3)⟩\n".as_bytes());
 }

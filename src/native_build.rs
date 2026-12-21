@@ -23,6 +23,7 @@ const CORE: &str = "cpu-core-v1";
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
+pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -166,6 +167,11 @@ fn build_entry(
                         launcher.uses_flat(),
                         FLAT_COLLECTION_FEATURE,
                         "flat collections",
+                    ),
+                    (
+                        launcher.uses_structured(),
+                        FLAT_STRUCTURED_FEATURE,
+                        "structured flat results",
                     ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {

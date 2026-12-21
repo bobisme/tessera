@@ -1,9 +1,11 @@
 use std.seq as seq
 
-# Supported Int fields of seq-transforms.tes; interleave and partition refuse.
+# Supported Int fields of seq-transforms.tes, separately and in one record.
+type Transforms ← ⟨get: Option Int ∥ updated: Option (Seq Int) ∥ parts: (Seq Int, Seq Int) ∥ interleaved: Seq Int ∥ scanned: Seq Int ∥ seeded: Seq Int⟩
+
 get(xs, index) : Seq Int × Int → Option Int ← seq.get(index, xs)
 
-# std.seq.set's replacement without its Option (Seq Int) publication.
+# std.seq.set's replacement on its own.
 updated(xs, index) : Seq Int × Int → Seq Int ←
   seq.mapIndexed((i, x) ↦ if i = index then 9 else x, xs)
 
@@ -23,3 +25,23 @@ selected(xs, ys) : Seq Int × Seq Int → Seq Int ←
   seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))
 
 literal(x) : Int → Seq Int ← [1, x, -3]
+
+replaced(xs, index) : Seq Int × Int → Option (Seq Int) ← seq.set(index, 9, xs)
+
+partitioned(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ quotient(6, x) > 0, xs)
+
+interleaved(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.interleave(xs, ys)
+
+transforms(xs, ys, index) : Seq Int × Seq Int × Int → Transforms ←
+  ⟨ get: seq.get(index, xs)
+    ∥ updated: seq.set(index, 9, xs)
+    ∥ parts: seq.partition(x ↦ x > 0, xs)
+    ∥ interleaved: seq.interleave(xs, ys)
+    ∥ scanned: seq.scanAfter((total, x) ↦ total + x, 100, xs)
+    ∥ seeded: seq.scanWithSeed((total, x) ↦ total + x, 100, xs) ⟩
+
+# The mapped source fails before the range, and both before the last field.
+ordered(xs, start, end) : Seq Int × Int × Int → ⟨part: Seq Int ∥ rest: Int⟩ ←
+  ⟨part: slice(start, end, map(x ↦ quotient(6, x), xs)) ∥ rest: quotient(1, start)⟩
+
+masked(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ y > 0, ys), xs)

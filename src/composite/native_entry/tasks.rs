@@ -86,7 +86,10 @@ impl TaskLauncher {
                     body.blocks.iter().all(|block| {
                         !matches!(
                             block.exit.as_ref().map(|exit| &exit.term),
-                            Some(Terminator::Fail { lane: Some(_), .. })
+                            Some(
+                                Terminator::Fail { lane: Some(_), .. }
+                                    | Terminator::FailPair { .. }
+                            )
                         )
                     })
                 })

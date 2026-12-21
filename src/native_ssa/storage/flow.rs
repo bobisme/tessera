@@ -218,7 +218,10 @@ pub(super) fn walk(
             flow.transfer_results(&mut state, values, contract, at)?;
         }
         if let Some(schedule) = cleanup.as_deref_mut() {
-            let terminal = matches!(terminator, Terminator::Return(_) | Terminator::Fail { .. });
+            let terminal = matches!(
+                terminator,
+                Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. }
+            );
             schedule.end_block(at, &state.owners, state.order.as_deref().unwrap(), terminal)?;
             for root in schedule.released(id) {
                 state.consume(root);
@@ -238,7 +241,9 @@ pub(super) fn walk(
             Ok(())
         };
         match terminator {
-            Terminator::Return(_) | Terminator::Fail { .. } => state.clean_exit(at)?,
+            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. } => {
+                state.clean_exit(at)?
+            }
             Terminator::TryCall {
                 callee,
                 args,
@@ -352,7 +357,7 @@ impl Flow<'_> {
             state.redefine(value, at)?;
         }
         match instruction.op {
-            Op::EmptyText => {
+            Op::EmptyText | Op::EmptySpan => {
                 let result = instruction.results[0];
                 state.handles.insert(
                     result,
@@ -360,7 +365,7 @@ impl Flow<'_> {
                         root: result,
                         writable: false,
                         length: Some(0),
-                        stable_text: true,
+                        stable_text: matches!(instruction.op, Op::EmptyText),
                     },
                 );
             }
