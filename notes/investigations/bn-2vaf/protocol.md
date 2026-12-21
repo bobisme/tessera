@@ -17,7 +17,13 @@ Unchanged: `sum c(i,j) S(i) S(j)` with integer c, `i <= j`, `i + j <= 10`.
 That is 36 unknowns. The search sees only an evaluation function.
 
 A candidate is accepted when it correctly predicts the next answer before
-that answer is requested. The accepted formula must then match an
+that answer is requested.
+
+*Amended before any scored draw:* with small inputs a wrong formula can match
+one answer by luck. Correct predictions must therefore be able to separate
+the remaining candidates by 20 bits in total. One large answer usually does.
+
+The accepted formula must then match an
 independent expansion of the source, and Lean must accept its proof.
 
 ## Families
