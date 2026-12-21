@@ -1,6 +1,6 @@
 //! Emit Rust futures only for entries that use the structured host runtime.
-use super::super::native::{CpuArtifact, Sites};
-use super::{Block, HostOp, Plan, ScalarOp, TaskGroup, TaskOp};
+use super::super::native::CpuArtifact;
+use super::{Block, HostOp, Plan, ScalarOp, ScalarRust, TaskGroup, TaskOp};
 use crate::modules::{ChannelOp, NetworkOp, TimeOp};
 use std::fmt::Write;
 
@@ -40,7 +40,7 @@ impl Plan {
         i: usize,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         site: &str,
     ) {
         let step = &self.steps[i];
@@ -114,7 +114,7 @@ impl Plan {
         group: &TaskGroup,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         site: &str,
     ) {
         let optional =
@@ -158,7 +158,7 @@ impl Plan {
         body: &Block,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
     ) {
         writeln!(code, "Ok('result{i}: {{").unwrap();
         self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
@@ -186,10 +186,17 @@ fn emit_time(code: &mut String, op: TimeOp, src: usize, args: [Option<usize>; 2]
     let timestamp = |value: &str| {
         format!("{{ let Scalar::Timestamp(value) = {value} else {{ unreachable!() }}; value }}")
     };
+    let integer =
+        format!("{{ let Scalar::Int(value) = {first} else {{ unreachable!() }}; value }}");
+    let text = |value: String| {
+        format!(
+            "{{ let Scalar::String(value) = &{value} else {{ unreachable!() }}; value.as_ref() }}"
+        )
+    };
     let expr = match op {
-        Nanoseconds => format!(
-            "Scalar::Duration(crate::time_values::Duration::from_nanos(ordered::int(&{first})))"
-        ),
+        Nanoseconds => {
+            format!("Scalar::Duration(crate::time_values::Duration::from_nanos({integer}))")
+        }
         Milliseconds | Seconds => {
             let units = if matches!(op, Milliseconds) {
                 "millis"
@@ -199,7 +206,7 @@ fn emit_time(code: &mut String, op: TimeOp, src: usize, args: [Option<usize>; 2]
             format!(
                 "Scalar::Duration({})",
                 checked(format!(
-                    "crate::time_values::Duration::from_{units}(ordered::int(&{first}))"
+                    "crate::time_values::Duration::from_{units}({integer})"
                 ))
             )
         }
@@ -239,17 +246,17 @@ fn emit_time(code: &mut String, op: TimeOp, src: usize, args: [Option<usize>; 2]
                 instant(&second())
             ))
         ),
-        FromUnixNanoseconds => format!(
-            "Scalar::Timestamp(crate::time_values::Timestamp::from_unix_nanos(ordered::int(&{first})))"
-        ),
+        FromUnixNanoseconds => {
+            format!("Scalar::Timestamp(crate::time_values::Timestamp::from_unix_nanos({integer}))")
+        }
         UnixNanoseconds => format!("Scalar::Int({}.unix_nanos())", timestamp(&first)),
         FormatTimestamp => format!(
             "Scalar::String({}.into())",
             checked(format!(
-                "{}.format(ordered::text(&{}), ordered::text(&{}))",
+                "{}.format({}, {})",
                 timestamp(&first),
-                second(),
-                third()
+                text(second()),
+                text(third())
             ))
         ),
         MonotonicNow => format!(

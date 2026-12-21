@@ -98,6 +98,12 @@ pub(crate) fn report(
     }
     if let Some(profile) = profile {
         report["profile"] = profile.into();
+        if components.contains("standalone_simulation_replay") {
+            report["transcripts"] = serde_json::json!({
+                "read": "--replay FILE",
+                "create": (profile == "simulation").then_some("--record FILE"),
+            });
+        }
     }
     if components.contains("loopback_network") {
         report["network"] = serde_json::json!({

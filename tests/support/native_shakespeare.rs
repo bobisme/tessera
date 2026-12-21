@@ -50,13 +50,16 @@ fn native_corpus_bundle_and_read_failures() {
 
 #[test]
 #[ignore = "release gate: requires bwrap, namespaces and TESSERA_SHAKESPEARE_CORPUS"]
-fn isolated_native_corpus_matches_interpreter() {
+fn pinned_corpus_matches_interpreter_in_clean_cpu_namespace() {
     let path = std::env::var_os("TESSERA_SHAKESPEARE_CORPUS")
         .expect("TESSERA_SHAKESPEARE_CORPUS must name the pinned Tiny Shakespeare file");
     corpus_cases(Some(Path::new(&path)));
 }
 
 fn corpus_cases(pinned: Option<&Path>) {
+    let build = tempfile::tempdir().unwrap();
+    let source = build.path().join("shakespeare.tes");
+    fs::copy(SOURCE, &source).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let data = dir.path().join("data");
@@ -70,7 +73,9 @@ fn corpus_cases(pinned: Option<&Path>) {
 
     let report: Value = serde_json::from_str(&success(
         tessera()
-            .args(["build", SOURCE, "--dependency-inventory", "-o"])
+            .arg("build")
+            .arg(&source)
+            .args(["--dependency-inventory", "-o"])
             .arg(&app)
             .output()
             .unwrap(),
@@ -96,9 +101,28 @@ fn corpus_cases(pinned: Option<&Path>) {
             "{report}"
         );
     }
+    let root = json!({"generator": "philox4x32-10/1", "seed": u64::MAX,
+                      "path": [{"text": "fixture λ"}, {"int": -9}]});
+    let mut comparisons = Vec::new();
+    if pinned.is_some() {
+        for step in [i64::MAX, 17, i64::MAX] {
+            let request = json!(["tiny.txt", "ROMEO:\n", root, step]);
+            let reference = success(submit(
+                tessera()
+                    .arg("run")
+                    .arg(&source)
+                    .arg("-")
+                    .arg(format!("--fs-root={}", data.display()))
+                    .arg("--read=tiny.txt"),
+                request.clone(),
+            ));
+            comparisons.push((step, request, reference));
+        }
+    }
+    build.close().unwrap();
     let native = |grant: Option<&str>| {
         let mut command = if pinned.is_some() {
-            let mut command = clean_cpu::command_with_storage(&app, &report, Some(&data));
+            let mut command = clean_cpu::command_with_storage(&app, &report, &data);
             command.arg("--fs-root=/data");
             command
         } else {
@@ -112,8 +136,6 @@ fn corpus_cases(pinned: Option<&Path>) {
         }
         command
     };
-    let root = json!({"generator": "philox4x32-10/1", "seed": u64::MAX,
-                      "path": [{"text": "fixture λ"}, {"int": -9}]});
     for (grant, path, error) in [
         (None, "wrong.txt", "Read(Denied)"),
         (Some("missing.txt"), "wrong.txt", "Read(Denied)"),
@@ -131,25 +153,15 @@ fn corpus_cases(pinned: Option<&Path>) {
         submit(&mut native(None), json!(["wrong.txt", "A", bad_key, 0])),
         "precondition",
     );
-    if pinned.is_some() {
-        let mut first = None;
-        for step in [i64::MAX, 17, i64::MAX] {
-            let request = json!(["tiny.txt", "ROMEO:\n", root, step]);
-            let reference = success(submit(
-                tessera()
-                    .args(["run", SOURCE, "-"])
-                    .arg(format!("--fs-root={}", data.display()))
-                    .arg("--read=tiny.txt"),
-                request.clone(),
-            ));
-            let actual = success(submit(&mut native(Some("tiny.txt")), request));
-            assert_eq!(actual, reference);
-            assert!(actual.contains("trainLength: 1003854 ∥ validationLength: 111540"));
-            match (&first, step) {
-                (None, _) => first = Some(actual),
-                (Some(first), i64::MAX) => assert_eq!(&actual, first),
-                (Some(first), _) => assert_ne!(&actual, first),
-            }
+    let mut first = None;
+    for (step, request, reference) in comparisons {
+        let actual = success(submit(&mut native(Some("tiny.txt")), request));
+        assert_eq!(actual, reference);
+        assert!(actual.contains("trainLength: 1003854 ∥ validationLength: 111540"));
+        match (&first, step) {
+            (None, _) => first = Some(actual),
+            (Some(first), i64::MAX) => assert_eq!(&actual, first),
+            (Some(first), _) => assert_ne!(&actual, first),
         }
     }
 }

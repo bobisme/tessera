@@ -95,6 +95,28 @@ impl OrderedPlan<'_> {
         })
     }
 
+    /// Emit a standalone Rust library exposing `start`, `resume`, and
+    /// `validate_state`. The caller schedules and completes the emitted timer
+    /// intents. Generated code uses serde (derive), serde_json and blake3.
+    pub fn durable_cpu_artifact(
+        &self,
+        workflow: &str,
+        version: u32,
+    ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
+        let durable = self.durable_plan(workflow, version).map_err(|error| {
+            ExecutionFailure::unsupported_target("durable", "cpu", error.to_string())
+        })?;
+        if self
+            .linked
+            .package_grants
+            .iter()
+            .any(|grants| !grants.native_clock_ceiling().2)
+        {
+            return Err(super::provider_grant_denied(super::Capability::Timer));
+        }
+        self.scalar.linked_durable_rust(self.linked, &durable)
+    }
+
     /// Keep the checked source schedule and disable interpreter data rewrites.
     pub fn disable_data_optimizations(&mut self) {
         self.scalar.disable_data_optimizations();

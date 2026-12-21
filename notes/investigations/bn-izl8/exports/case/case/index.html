@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Case records: What keeps the native persistent store build inside its 120-second gate?</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="../index.html">Report</a> · <a href="../case/index.html">Records</a> · <a href="../case-report.md">Generated report</a> · <a href="../export-manifest.json">Manifest</a></nav>
+<h1>Case records: What keeps the native persistent store build inside its 120-second gate?</h1>
+<p class="copy">A read-only copy of one case at one verified snapshot, for one audience. It shows only what that audience may see, cannot resume the investigation, and nothing edited here is recorded.</p>
+<nav class="toc">
+<h2>Contents</h2>
+<ul>
+<li><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a> <code>case-15y</code></li>
+<li><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> <code>q-2ub</code></li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> <code>hyp-1vp</code></li>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> <code>hyp-2t4</code></li>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> <code>src-29u</code></li>
+<li><a href="#art-15k">art-15k</a> <code>art-15k</code></li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> <code>art-2r3</code></li>
+<li><a href="#art-ev3">application/json</a> <code>art-ev3</code></li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> <code>obs-1ab</code></li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> <code>obs-1nw</code></li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> <code>obs-1pu</code></li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> <code>obs-2gi</code></li>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> <code>obs-quo</code></li>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> <code>assess-gfj</code></li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> <code>assess-oq6</code></li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> <code>concl-134</code></li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> <code>rev-60w</code></li>
+<li><a href="#retro-3l1">Retrospective at sequence 9</a> <code>retro-3l1</code></li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> <code>rpt-316</code></li>
+<li><a href="#view-conclusions">Conclusions</a> <code>view-conclusions</code></li>
+<li><a href="#view-epistemic-frontier">Epistemic Frontier</a> <code>view-epistemic-frontier</code></li>
+<li><a href="#view-evidence">Evidence</a> <code>view-evidence</code></li>
+<li><a href="#view-hypotheses">Hypotheses</a> <code>view-hypotheses</code></li>
+<li><a href="#view-questions">Questions</a> <code>view-questions</code></li>
+<li><a href="#view-retrospectives-and-lessons">Retrospectives and Lessons</a> <code>view-retrospectives-and-lessons</code></li>
+<li><a href="#view-reviews-and-blindspots">Reviews and Blindspots</a> <code>view-reviews-and-blindspots</code></li>
+<li><a href="#view-sources">Sources</a> <code>view-sources</code></li>
+<li><a href="#view-timeline">Timeline</a> <code>view-timeline</code></li>
+<li><a href="#omitted-data">Omitted data</a> <code>omitted-data</code></li>
+</ul>
+</nav>
+<section id="case-15y">
+<h2>What keeps the native persistent store build inside its 120-second gate?</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#case-15y"><code>case-15y</code></a></td></tr>
+<tr><td>Kind</td><td>case</td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 10</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:48.979821182Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 1, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Opening summary</h3>
+<p>We are investigating <a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> because it informs (no dependent decision recorded). Our current answer is <a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> (<code>validated</code>), within scope (no scope stated). The strongest original evidence is <a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> (validity <code>valid</code>, not read from an original acquisition), the strongest outstanding objection is none open on the answer or its basis, and the most useful next information is (no ranked next step).</p>
+<h3>Answer and caveat</h3>
+<ul>
+<li>Answer: <a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> revision 4, effective <code>validated</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Strongest outstanding objection: none open on the answer or its basis</li>
+<li>Material caveat: recorded caveat: The original e1f06e76 timeouts were reported, not reproduced at 1cc81b10. Runtime throughput and other hosts were not measured.</li>
+<li>Contradiction: none recorded</li>
+<li>Freshness: <code>current</code> (effective <code>current</code>; of 18 records in evidentiary use, 0 need review and 0 are disputed)</li>
+<li>Summary: <code>summary_current</code> for <a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> revision 4: the deterministic projection of typed fields, Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</li>
+</ul>
+<h3>Closure</h3>
+<ul>
+<li>Outcome: <code>answered</code></li>
+<li>Reason: The measured build, generated code, controls, and deployment tests answer the bounded store question.</li>
+<li>Unresolved questions: none listed</li>
+<li>Reopen condition: none recorded</li>
+<li>Retrospective: <a href="#retro-3l1">Retrospective at sequence 9</a> revision 1</li>
+</ul>
+<h3>Evidence and assessments</h3>
+<p>What the answer cites, by the field that cites it:</p>
+<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> revision 1 through <code>review_ref</code>, <code>submitted</code> (effective <code>current</code>)</li>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> revision 1 through <code>confirmed_refs</code>, <code>proposed</code> (effective <code>current</code>)</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> revision 1 (current revision 2) through <code>ruled_out_refs</code>, <code>rejected_within_scope</code> (effective <code>current</code>)</li>
+</ul>
+<h3>Sources</h3>
+<p>The exact revisions the answer rests on. Selectors and quotes are on each Observation note.</p>
+<h4>Sources</h4>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1</li>
+</ul>
+<h4>Artifacts</h4>
+<ul>
+<li><a href="#art-15k">art-15k</a> revision 1: digest <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, availability <code>retained</code>, original acquisition</li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> revision 1: digest <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, availability <code>retained</code>, derivative</li>
+</ul>
+<h3>Reviews and retrospectives</h3>
+<h4>Reviews of the case</h4>
+<p>No review names the case itself.</p>
+<ul>
+<li>Most recent blindspot review: none recorded</li>
+<li>Most recent retrospective: <a href="#retro-3l1">Retrospective at sequence 9</a>, freshness <code>current</code></li>
+</ul>
+<h3>Explanation</h3>
+<h4>Rival hypotheses</h4>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a>, <code>proposed</code> (effective <code>current</code>); assessments: 0 contradicting, 1 supporting, 0 non-diagnostic</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>, <code>rejected_within_scope</code> (effective <code>current</code>); assessments: 1 contradicting, 0 supporting, 0 non-diagnostic</li>
+</ul>
+<h4>Decisive and non-diagnostic observations</h4>
+<p>Discriminating (contradicts or supports a hypothesis):</p>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a>, <code>current</code>: <code>supports</code> <a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a>; evidence <a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a>, <a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>, <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a></li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a>, <code>current</code>: <code>contradicts</code> <a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>; evidence <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a></li>
+</ul>
+<h4>Unresolved confounds</h4>
+<p>No unassessed or challenged assumption is recorded.</p>
+<h4>Inquiry timeline</h4>
+<p>No inquiry is recorded yet.</p>
+<h3>Resume</h3>
+<p>This note reflects sequence 12. Run these in the workspace that holds this vault; each reads one verified snapshot, and <code>brief</code> also verifies retained bytes:</p>
+<ul>
+<li><code>investigation --case case-15y brief --format json</code></li>
+<li><code>investigation --case case-15y gaps list --format json</code></li>
+<li><code>investigation --case case-15y next --format json</code></li>
+</ul>
+<h3>Views</h3>
+<p>Plain Markdown tables over this case at this snapshot, readable in any text viewer. None computes an overall score or rank.</p>
+<ul>
+<li><a href="#view-questions">Questions</a>: 1 row</li>
+<li><a href="#view-hypotheses">Hypotheses</a>: 2 rows</li>
+<li><a href="#view-sources">Sources</a>: 1 row</li>
+<li><a href="#view-evidence">Evidence</a>: 8 rows</li>
+<li><a href="#view-conclusions">Conclusions</a>: 1 row</li>
+<li><a href="#view-reviews-and-blindspots">Reviews and Blindspots</a>: 1 row</li>
+<li><a href="#view-retrospectives-and-lessons">Retrospectives and Lessons</a>: 1 row</li>
+<li><a href="#view-epistemic-frontier">Epistemic Frontier</a>: 0 rows</li>
+<li><a href="#view-timeline">Timeline</a>: 26 rows</li>
+</ul>
+<h3>Records</h3>
+<h4>Questions</h4>
+<ul>
+<li><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> (revision 2)</li>
+</ul>
+<h4>Hypotheses</h4>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> (revision 1)</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> (revision 2)</li>
+</ul>
+<h4>Sources</h4>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> (revision 1)</li>
+</ul>
+<h4>Evidence</h4>
+<ul>
+<li><a href="#art-15k">art-15k</a> (revision 1)</li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> (revision 1)</li>
+<li><a href="#art-ev3">application/json</a> (revision 1)</li>
+</ul>
+<h4>Observations</h4>
+<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> (revision 1)</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> (revision 1)</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> (revision 1)</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> (revision 1)</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> (revision 1)</li>
+</ul>
+<h4>Assessments</h4>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> (revision 1)</li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> (revision 1)</li>
+</ul>
+<h4>Conclusions</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> (revision 4)</li>
+</ul>
+<h4>Reviews</h4>
+<ul>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> (revision 1)</li>
+</ul>
+<h4>Retrospectives</h4>
+<ul>
+<li><a href="#retro-3l1">Retrospective at sequence 9</a> (revision 1)</li>
+</ul>
+<h4>Reports</h4>
+<ul>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> (revision 2)</li>
+</ul>
+</section>
+<section id="q-2ub">
+<h2>Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#q-2ub"><code>q-2ub</code></a></td></tr>
+<tr><td>Kind</td><td>question</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 9</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:37.451495332Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 1, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment behavior?</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>answered</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Question</h3>
+<ul>
+<li>Disposition: <code>answered</code></li>
+<li>Importance: <code>normal</code></li>
+<li>Context: not recorded</li>
+<li>Answer: Yes for the measured store: 29.51 seconds at default optimization with deployment parity and the CPU capability probe passing.</li>
+<li>Resolution: Yes for the measured store: 29.51 seconds at default optimization with deployment parity and the CPU capability probe passing.</li>
+</ul>
+<h4>Addressed by</h4>
+<p>Hypotheses:</p>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a>, <code>proposed</code> (effective <code>current</code>); cites revision 1</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>, <code>rejected_within_scope</code> (effective <code>current</code>); cites revision 1</li>
+</ul>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>evidence_refs</code>, citing revision 4; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> through <code>question_ref</code>, citing revision 1 (this is revision 2)</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>question_ref</code>, citing revision 1 (this is revision 2)</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="hyp-1vp">
+<h2>Dependency resolution or linker time is the main cost in the store build.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#hyp-1vp"><code>hyp-1vp</code></a></td></tr>
+<tr><td>Kind</td><td>hypothesis</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 9</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:37.451495332Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 3, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Dependency resolution or linker time is the main cost in the store build.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>rejected_within_scope</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Standing</h3>
+<ul>
+<li>Lifecycle: <code>rejected_within_scope</code></li>
+<li>Question: <a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> revision 1 (current revision 2)</li>
+<li>Possible falsifiers:<ul>
+<li>The store hits the cap in the Rust compiler before linking without Cargo or external dependency work.</li>
+</ul>
+</li>
+<li>Rationale: The store uses rustc directly and measured linking is under 0.05 seconds.</li>
+<li>Assumptions: none recorded</li>
+<li>Evidence cited:<ul>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> revision 1, <code>current</code></li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+</ul>
+<h4>Rival explanations</h4>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a>, <code>proposed</code> (effective <code>current</code>)</li>
+</ul>
+<h4>Evidence assessed against it</h4>
+<p>Contradicting:</p>
+<ul>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a>, <code>current</code>: The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to tens of seconds.; evidence <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>; cites revision 1</li>
+</ul>
+<h4>Conclusions naming it</h4>
+<p>No conclusion names this hypothesis.</p>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> through <code>question_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> through <code>subject_ref</code>, citing revision 1 (this is revision 2)</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>ruled_out_refs</code>, citing revision 1 (this is revision 2)</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 2</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="hyp-2t4">
+<h2>Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#hyp-2t4"><code>hyp-2t4</code></a></td></tr>
+<tr><td>Kind</td><td>hypothesis</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:11:04.017398099Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>unknown</code> (declared inputs 1, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate applies to the whole plan and rejects every propagation.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>proposed</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Standing</h3>
+<ul>
+<li>Lifecycle: <code>proposed</code></li>
+<li>Question: <a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> revision 1 (current revision 2)</li>
+<li>Possible falsifiers:<ul>
+<li>An unchanged optimized build emits separate match functions, or safe outlining leaves store compile time unchanged.</li>
+</ul>
+</li>
+<li>Assumptions: none recorded</li>
+<li>Evidence cited: none recorded</li>
+</ul>
+<h4>Rival explanations</h4>
+<ul>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>, <code>rejected_within_scope</code> (effective <code>current</code>)</li>
+</ul>
+<h4>Evidence assessed against it</h4>
+<p>Supporting:</p>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a>, <code>current</code>: The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the emitted functions.; evidence <a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a>, <a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>, <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a></li>
+</ul>
+<h4>Conclusions naming it</h4>
+<p>No conclusion names this hypothesis.</p>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> through <code>question_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> through <code>subject_ref</code>, citing revision 1</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>confirmed_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="src-29u">
+<h2>measurements.txt / notes/investigations/bn-izl8/measurements.txt</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#src-29u"><code>src-29u</code></a></td></tr>
+<tr><td>Kind</td><td>source</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 3</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.476314829Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: measurements.txt / notes/investigations/bn-izl8/measurements.txt</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Acquisition</h3>
+<p>Who acquired what, when and how, as recorded at ingest. Producer, publisher, identity and acquisition key are claims of whoever ingested the material, not verified identity.</p>
+<table>
+<thead><tr><th>Acquisition</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Channel</td><td><code>local_file</code></td></tr>
+<tr><td>Acquired at</td><td><code>2026-12-21T02:17:15.476314829Z</code> (offset <code>+00:00</code>, clock <code>unverified</code>)</td></tr>
+<tr><td>Method</td><td>local byte snapshot</td></tr>
+<tr><td>Context</td><td>not recorded</td></tr>
+<tr><td>Environment</td><td>not recorded</td></tr>
+<tr><td>Producer</td><td>not recorded</td></tr>
+<tr><td>Publisher</td><td>not recorded</td></tr>
+<tr><td>Identity</td><td>measurements.txt / notes/investigations/bn-izl8/measurements.txt</td></tr>
+<tr><td>Access</td><td><code>local_only</code></td></tr>
+<tr><td>Acquisition key</td><td>none recorded: this ingest is its own acquisition</td></tr>
+</tbody>
+</table>
+<h4>Verification limits</h4>
+<p>None recorded. An empty list is not a claim that the material was verified.</p>
+<h3>Source assessment</h3>
+<p>Judgments of the source itself (authenticity, reliability, origin, currency), separate from the credibility of any datum it reports. Absent dimensions were not judged.</p>
+<p>No judgment recorded: the authenticity, reliability, origin and currency of this source have not been assessed.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<p>No references shown.</p>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#art-15k">art-15k</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#art-ev3">application/json</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="art-15k">
+<h2>art-15k</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-15k"><code>art-15k</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 3</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.476314829Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: not recorded</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>original</code>: the bytes of one acquisition</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code></td></tr>
+<tr><td>Size</td><td>3204 bytes</td></tr>
+<tr><td>Format</td><td>not recorded</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>Not a derivative: this artifact is its own origin.</p>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1 retained as <a href="#art-15k">art-15k</a> revision 1 (<code>original</code>)</li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<p>No visible observation quotes or selects from this artifact.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>transforms.input</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the retained text: <a href="../sources/art-15k.html">sources/art-15k.html</a></p>
+</section>
+<section id="art-2r3">
+<h2>text/plain; charset=utf-8</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-2r3"><code>art-2r3</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 3</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.476314829Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: text/plain; charset=utf-8</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>derivative</code>: the output of a transformation of other artifacts, never a new acquisition</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code></td></tr>
+<tr><td>Size</td><td>3204 bytes</td></tr>
+<tr><td>Format</td><td>text/plain; charset=utf-8</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>1 derivation step from the original acquisition.</p>
+<p>Direct inputs, with the digest each transformation read:</p>
+<ul>
+<li><a href="#art-15k">art-15k</a> revision 1 through <code>decode_utf8</code> version <code>inv.text.utf8.v1</code>, input digest <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code></li>
+</ul>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1 retained as <a href="#art-15k">art-15k</a> revision 1 (<code>original</code>), availability <code>retained</code>, integrity <code>verified</code></li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-15k">art-15k</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<ul>
+<li><a href="#obs-quo--inv-sel-f8c6890f8df32cc2">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-quo--inv-sel-313cb673077e2dd7">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-2gi--inv-sel-1d2dd9fd763aa1e8">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-2gi--inv-sel-5c1fd33b543f63a7">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-6d88500f7a61a169">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-4a90a9bb9297e3f9">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-56bc8944cd5a78e0">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-832534db09cae687">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-3593f1d656db03fd">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1ab--inv-sel-b71391ef8c76efb7">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-3c10151fb5c5c678">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-8a9a63bb28527f61">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-6a3f1308078bffe2">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-35b33c33b99a28a8">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-cc380dce894f2976">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1nw--inv-sel-91ab7d9b5cb16af5">Six controls emitted byte-identical Rust between baseline and final.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1pu--inv-sel-b599a9a8c19c928f">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1pu--inv-sel-4b6ec236b97bd77f">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1pu--inv-sel-3c13aecea1093ad2">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-1pu--inv-sel-feef573a98b6344b">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-15k">art-15k</a> through <code>transforms.input</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the retained text: <a href="../sources/art-2r3.html">sources/art-2r3.html</a></p>
+</section>
+<section id="art-ev3">
+<h2>application/json</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-ev3"><code>art-ev3</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 3</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.476314829Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: application/json</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>manifest</code>: the retained import request itself</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:ad123b6df2d6c6ba0ee3644b0b3632ba3e11655128ec57fd295c3b8c973a18dc</code></td></tr>
+<tr><td>Size</td><td>423 bytes</td></tr>
+<tr><td>Format</td><td>application/json</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>Not a derivative: this artifact is its own origin.</p>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> revision 1 retained as <a href="#art-ev3">application/json</a> revision 1 (<code>manifest</code>)</li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-15k">art-15k</a> revision 1</li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<p>No visible observation quotes or selects from this artifact.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="obs-1ab">
+<h2>LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-1ab"><code>obs-1ab</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took below 0.05 seconds in both profiles.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-b71391ef8c76efb7">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>baseline time:  17.148; rss:  546MB -&gt;  730MB ( +184MB)	monomorphization_collector_graph_walk
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-2r3">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-6d88500f7a61a169">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>baseline time:  47.801; rss:  832MB -&gt;  460MB ( -372MB)	LLVM_passes
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 3</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-4a90a9bb9297e3f9">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>baseline time:   0.043; rss:  668MB -&gt;  234MB ( -435MB)	link_binary
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 4</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-56bc8944cd5a78e0">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>final time:   4.448; rss:  401MB -&gt;  846MB ( +446MB)	monomorphization_collector_graph_walk
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 5</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-832534db09cae687">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>final time:   8.650; rss:  943MB -&gt;  337MB ( -606MB)	LLVM_passes
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 6</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1ab--inv-sel-3593f1d656db03fd">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>final time:   0.022; rss:  160MB -&gt;  161MB (   +0MB)	link_binary
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitation: Rustc stage times can overlap.</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-3l1">Retrospective at sequence 9</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:14,&quot;end_line&quot;:14,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-6d88500f7a61a169"></span></li>
+<li><code>basis.more_quotes.1.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:15,&quot;end_line&quot;:15,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-4a90a9bb9297e3f9"></span></li>
+<li><code>basis.more_quotes.2.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:17,&quot;end_line&quot;:17,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-56bc8944cd5a78e0"></span></li>
+<li><code>basis.more_quotes.3.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:18,&quot;end_line&quot;:18,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-832534db09cae687"></span></li>
+<li><code>basis.more_quotes.4.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:19,&quot;end_line&quot;:19,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-3593f1d656db03fd"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:13,&quot;end_line&quot;:13,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1ab--inv-sel-b71391ef8c76efb7"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-2r3.html#L13">notes/investigations/bn-izl8/measurements.txt line 13</a>, <a href="../sources/art-2r3.html#L14">notes/investigations/bn-izl8/measurements.txt line 14</a>, <a href="../sources/art-2r3.html#L15">notes/investigations/bn-izl8/measurements.txt line 15</a>, <a href="../sources/art-2r3.html#L17">notes/investigations/bn-izl8/measurements.txt line 17</a>, <a href="../sources/art-2r3.html#L18">notes/investigations/bn-izl8/measurements.txt line 18</a>, <a href="../sources/art-2r3.html#L19">notes/investigations/bn-izl8/measurements.txt line 19</a></p>
+</section>
+<section id="obs-1nw">
+<h2>Six controls emitted byte-identical Rust between baseline and final.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-1nw"><code>obs-1nw</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Six controls emitted byte-identical Rust between baseline and final.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-91ab7d9b5cb16af5">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>examples/std-json.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-2r3">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-3c10151fb5c5c678">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>examples/std-word-count-cli.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 3</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-8a9a63bb28527f61">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>examples/std-word-count-stream.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 4</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-6a3f1308078bffe2">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>examples/replicated-register.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 5</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-35b33c33b99a28a8">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>examples/packages/analysis/src/main.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 6</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1nw--inv-sel-cc380dce894f2976">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>tests/fixtures/tasks/concurrent-pair.tes: generated Rust byte-identical
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitations: none recorded</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-3l1">Retrospective at sequence 9</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:22,&quot;end_line&quot;:22,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-3c10151fb5c5c678"></span></li>
+<li><code>basis.more_quotes.1.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:23,&quot;end_line&quot;:23,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-8a9a63bb28527f61"></span></li>
+<li><code>basis.more_quotes.2.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:24,&quot;end_line&quot;:24,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-6a3f1308078bffe2"></span></li>
+<li><code>basis.more_quotes.3.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:25,&quot;end_line&quot;:25,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-35b33c33b99a28a8"></span></li>
+<li><code>basis.more_quotes.4.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:26,&quot;end_line&quot;:26,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-cc380dce894f2976"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:21,&quot;end_line&quot;:21,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1nw--inv-sel-91ab7d9b5cb16af5"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-2r3.html#L21">notes/investigations/bn-izl8/measurements.txt line 21</a>, <a href="../sources/art-2r3.html#L22">notes/investigations/bn-izl8/measurements.txt line 22</a>, <a href="../sources/art-2r3.html#L23">notes/investigations/bn-izl8/measurements.txt line 23</a>, <a href="../sources/art-2r3.html#L24">notes/investigations/bn-izl8/measurements.txt line 24</a>, <a href="../sources/art-2r3.html#L25">notes/investigations/bn-izl8/measurements.txt line 25</a>, <a href="../sources/art-2r3.html#L26">notes/investigations/bn-izl8/measurements.txt line 26</a></p>
+</section>
+<section id="obs-1pu">
+<h2>The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-1pu"><code>obs-1pu</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1pu--inv-sel-feef573a98b6344b">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>Capability matrix, store fixture: cpu_build.status = accepted; probe elapsed=30.29 exit=0.
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-2r3">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1pu--inv-sel-b599a9a8c19c928f">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>test deployed_counter_and_store_match_reference_without_build_tree ... ok
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 3</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1pu--inv-sel-4b6ec236b97bd77f">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 32.22s
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 4</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-1pu--inv-sel-3c13aecea1093ad2">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitations: none recorded</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:31,&quot;end_line&quot;:31,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1pu--inv-sel-b599a9a8c19c928f"></span></li>
+<li><code>basis.more_quotes.1.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:32,&quot;end_line&quot;:32,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1pu--inv-sel-4b6ec236b97bd77f"></span></li>
+<li><code>basis.more_quotes.2.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:33,&quot;end_line&quot;:33,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1pu--inv-sel-3c13aecea1093ad2"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:27,&quot;end_line&quot;:27,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-1pu--inv-sel-feef573a98b6344b"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-2r3.html#L27">notes/investigations/bn-izl8/measurements.txt line 27</a>, <a href="../sources/art-2r3.html#L31">notes/investigations/bn-izl8/measurements.txt line 31</a>, <a href="../sources/art-2r3.html#L32">notes/investigations/bn-izl8/measurements.txt line 32</a>, <a href="../sources/art-2r3.html#L33">notes/investigations/bn-izl8/measurements.txt line 33</a></p>
+</section>
+<section id="obs-2gi">
+<h2>The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-2gi"><code>obs-2gi</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with local labels.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2gi--inv-sel-5c1fd33b543f63a7">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>baseline: outlined no-inline match helpers=0; Result propagation breaks=39; breaks without a local label=0
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-2r3">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2gi--inv-sel-1d2dd9fd763aa1e8">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>final: outlined no-inline match helpers=10; Result propagation breaks=39; breaks without a local label=0
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitations: none recorded</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-3l1">Retrospective at sequence 9</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:9,&quot;end_line&quot;:9,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2gi--inv-sel-1d2dd9fd763aa1e8"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:8,&quot;end_line&quot;:8,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2gi--inv-sel-5c1fd33b543f63a7"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-2r3.html#L8">notes/investigations/bn-izl8/measurements.txt line 8</a>, <a href="../sources/art-2r3.html#L9">notes/investigations/bn-izl8/measurements.txt line 9</a></p>
+</section>
+<section id="obs-quo">
+<h2>The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-quo"><code>obs-quo</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-2r3">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-quo--inv-sel-313cb673077e2dd7">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>baseline elapsed=114.90 user=109.29 system=7.96 maxrss=7110228 exit=0
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-2r3">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-quo--inv-sel-f8c6890f8df32cc2">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>final elapsed=29.51 user=31.24 system=1.04 maxrss=1631724 exit=0
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitation: One matched CLI timing per final revision on a shared host; a separate instrumented pair checks the direction.</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:7,&quot;end_line&quot;:7,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-quo--inv-sel-f8c6890f8df32cc2"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:5,&quot;end_line&quot;:5,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-quo--inv-sel-313cb673077e2dd7"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-2r3.html#L5">notes/investigations/bn-izl8/measurements.txt line 5</a>, <a href="../sources/art-2r3.html#L7">notes/investigations/bn-izl8/measurements.txt line 7</a></p>
+</section>
+<section id="assess-gfj">
+<h2>The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#assess-gfj"><code>assess-gfj</code></a></td></tr>
+<tr><td>Kind</td><td>assessment</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 4, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the emitted functions.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Assessment</h3>
+<ul>
+<li>Effective disposition: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Subject: <a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> revision 1</li>
+<li>Relation: <code>supports</code>: the evidence is more expected if the subject holds</li>
+<li>Rationale: The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the emitted functions.</li>
+<li>Evidence:<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+<li>Assumptions: none cited</li>
+<li>Rival expectations: none recorded; the evidence was not weighed against a rival</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> through <code>subject_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="assess-oq6">
+<h2>The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#assess-oq6"><code>assess-oq6</code></a></td></tr>
+<tr><td>Kind</td><td>assessment</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 4</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:15.516384508Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 2, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to tens of seconds.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Assessment</h3>
+<ul>
+<li>Effective disposition: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Subject: <a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> revision 1 (current revision 2)</li>
+<li>Relation: <code>contradicts</code>: the evidence is less expected if the subject holds</li>
+<li>Rationale: The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to tens of seconds.</li>
+<li>Evidence:<ul>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+<li>Assumptions: none cited</li>
+<li>Rival expectations: none recorded; the evidence was not weighed against a rival</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>subject_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="concl-134">
+<h2>Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#concl-134"><code>concl-134</code></a></td></tr>
+<tr><td>Kind</td><td>conclusion</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>4 (earlier: 1, 2, 3)</td></tr>
+<tr><td>Accepted at</td><td>sequence 8</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:32.182042401Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 8, session reads 0, revisions without a session 4)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its unchanged 120-second gate, with default optimization and deployment parity.</li>
+<li>Applicability: Native persistent-store fixture on x86-64 GNU/Linux, rustc 1.100.1; six generated-Rust controls.</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Disposition</h3>
+<ul>
+<li>Effective disposition: <code>validated</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Strongest outstanding objection: none open on this record or its basis</li>
+<li>Scope: Native persistent-store fixture on x86-64 GNU/Linux, rustc 1.100.1; six generated-Rust controls.</li>
+<li>Significance: not recorded</li>
+<li>Validating review: <a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> revision 1, <code>current</code></li>
+<li>Reviewed basis: <code>sha256:a4962f7cd91d8ac8fa5385beee6c2b610614e1e9a1c48de20fd52daa5b35ad2c</code></li>
+<li>Caveats:<ul>
+<li>The original e1f06e76 timeouts were reported, not reproduced at 1cc81b10. Runtime throughput and other hosts were not measured.</li>
+</ul>
+</li>
+</ul>
+<h4>Contradicting records</h4>
+<ul>
+<li>Contradicted by: none recorded</li>
+</ul>
+<h4>Support</h4>
+<ul>
+<li>Supported by:<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+</ul>
+<h3>Reviews and objections</h3>
+<p>Each review is judged at this snapshot. A <code>stale</code> review no longer covers the current basis of what it reviewed and cannot stand in for a fresh one.</p>
+<ul>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a>: <code>validation</code> review of revision 2 (this is revision 4), verdict <code>supports</code>, freshness <code>current</code></li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>review_ref</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a> through <code>confirmed_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>ruled_out_refs</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a> through <code>evidence_refs</code>, citing revision 4</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>subject_ref</code>, citing revision 2 (this is revision 4)</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 4</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="rev-60w">
+<h2>Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#rev-60w"><code>rev-60w</code></a></td></tr>
+<tr><td>Kind</td><td>review</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 6</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:22.233898413Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 9, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the store probe and deployment parity after narrowing the outlining policy.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>submitted</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Review</h3>
+<ul>
+<li>Kind: <code>validation</code>; freshness at this snapshot <code>current</code></li>
+<li>Subject: <a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> revision 2 (current revision 4)<ul>
+<li>The subject is now at revision 4; see the freshness above for whether that change matters.</li>
+</ul>
+</li>
+<li>Verdict: <code>supports</code></li>
+<li>Status: <code>submitted</code></li>
+<li>Method: Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the store probe and deployment parity after narrowing the outlining policy.</li>
+<li>Context isolation: <code>same_session_self_review</code></li>
+<li>Low independence: same-session self-review, declared by the reviewer</li>
+<li>Basis: 8 exact revisions read, reflecting sequence 5</li>
+<li>Basis digest: <code>sha256:a4962f7cd91d8ac8fa5385beee6c2b610614e1e9a1c48de20fd52daa5b35ad2c</code></li>
+<li>Caveats:<ul>
+<li>Same-host self-review; no independent reviewer or deployed throughput measurement.</li>
+</ul>
+</li>
+<li>Shared dependencies: none recorded</li>
+<li>Materials examined: none listed</li>
+<li>Objections considered: none</li>
+<li>Scoped sets captured:<ul>
+<li><code>open_objections</code>: 0 members</li>
+<li><code>material_assumptions</code>: 0 members</li>
+</ul>
+</li>
+</ul>
+<h4>Reviewer context</h4>
+<ul>
+<li>Activity: Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the store probe and deployment parity after narrowing the outlining policy.</li>
+<li>Saw the original claim: <code>true</code>; gathered new evidence: <code>false</code></li>
+<li>Dependence on the reviewed work: <code>unknown</code>: Not stated.</li>
+<li>Work kind: <code>self_review</code>; read other reviews first: <code>false</code></li>
+<li>Prior involvement: Recorded the reviewed subject in the same session</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>subject_ref</code>, citing revision 2 (current revision 4); affected by changes to it only</li>
+<li><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#art-15k">art-15k</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#art-2r3">text/plain; charset=utf-8</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>review_ref</code>, citing revision 1</li>
+<li><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="retro-3l1">
+<h2>Retrospective at sequence 9</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#retro-3l1"><code>retro-3l1</code></a></td></tr>
+<tr><td>Kind</td><td>retrospective</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 10</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:17:48.979821182Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 7, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Retrospective at sequence 9</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Retrospective</h3>
+<ul>
+<li>Describes the case at sequence 9, head <code>sha256:83f80ac9bf499b95e144472fca47d042275fe58420082f87031a86ff7adbbfdb</code></li>
+<li>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a> revision 1 (current revision 2)</li>
+<li>Status: <code>recorded</code></li>
+<li>Costs or constraints: One baseline/final pair with the normal CLI and one compiler profiling pair.</li>
+</ul>
+<h4>Methods attempted</h4>
+<ul>
+<li>Compare CLI builds, inspect the generated match boundaries, and profile rustc.</li>
+</ul>
+<h4>Effective steps</h4>
+<ul>
+<li>Compiler stage timings identified the cost (obs-1ab). Comparing emitted Rust caught an effect on pure JSON in the first candidate; the final controls are identical (obs-1nw). (support <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>, <a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a>)</li>
+</ul>
+<h4>Invalid or misleading steps</h4>
+<p>None recorded: The local baseline was near the cap; use measured timing rather than treating the earlier reported timeout as a measured result.</p>
+<h4>Residual unknowns</h4>
+<ul>
+<li>Other hosts, runtime speed, and the isolated release test remain unmeasured (obs-1pu).</li>
+</ul>
+<h4>Lessons</h4>
+<p>Lessons are bounded proposals with stated transfer limits. Recording one never changes doctrine or another case.</p>
+<ul>
+<li>Check the emitted code, compiler stages, and a pure control before choosing where to apply outlining (obs-2gi, obs-1ab, obs-1nw). (support <a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>, <a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>, <a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a>)<ul>
+<li>Applies when: A generated scalar Rust function dominates native build time.</li>
+<li>Transfer limits: The timings and size threshold describe this compiler and fixture only.</li>
+</ul>
+</li>
+</ul>
+<p>The account read 3 exact revisions; they are listed under the typed links.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a> through <code>case_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a> names it in <code>closure.retrospective_ref</code>, revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="rpt-316">
+<h2>What keeps the native persistent store build inside its 120-second gate?</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#rpt-316"><code>rpt-316</code></a></td></tr>
+<tr><td>Kind</td><td>report</td></tr>
+<tr><td>Case</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 12</td></tr>
+<tr><td>Recorded</td><td>2026-12-21T02:18:32.475779975Z by <code>agent:tessera-store-build</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 9, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: What keeps the native persistent store build inside its 120-second gate?</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>submitted</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Report</h3>
+<ul>
+<li>Final report for internal, check passed</li>
+<li>Checked at: snapshot 11</li>
+<li>Bytes: <code>4221</code></li>
+<li>Why this revision: State the review limits explicitly and link the web export.</li>
+<li>Cites:<ul>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> revision 2, <code>rejected_within_scope</code> (effective <code>current</code>)</li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> revision 1, <code>current</code></li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> revision 4, <code>validated</code></li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> revision 1, <code>submitted</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+</ul>
+<h4>Text</h4>
+<p>The report as submitted, byte for byte; its digest is <code>sha256:6cae581bd236fd1042e88e923e52a1cac661d77e1cbfb010cc21be0740fcb9c8</code>.</p>
+<pre><code># What keeps the native persistent store build inside its 120-second gate?
+
+**Final.** Case `case-15y`, closed 2026-12-21. Answer `concl-134`, validated by a self-review in the same session (`rev-60w`). Full case: [case export](exports/case/index.html).
+
+## Summary
+
+The native persistent store build fell from **114.90 to 29.51 seconds** (3.9× faster) on one x86-64 Linux host with rustc 1.100.1 (`obs-quo`). Both builds used the same `-O -C target-cpu=native` flags and 120-second cap. Deployment parity passed, and the store CPU build probe accepted the artifact (`obs-1pu`). The two earlier timeouts on `e1f06e76` were reported; the local baseline was `1cc81b10`.
+
+**What to do:** Keep the existing 120-second probe and default optimization flags.
+
+## Findings
+
+### 1. Splitting large matches reduces Rust compiler work
+
+The baseline emitted no match helpers. It left large matches in one Rust function because the plan was below the whole-plan size threshold and the check excluded all `Result` propagation. The patch also outlines matches of at least 256 steps in synchronous host programs when their propagation stays within the match. It leaves matches that need caller arguments or a lexical file handle in place.
+
+`notes/investigations/bn-izl8/measurements.txt` line 5 (`obs-quo`):
+```text
+baseline elapsed=114.90 user=109.29 system=7.96 maxrss=7110228 exit=0
+```
+
+`notes/investigations/bn-izl8/measurements.txt` line 7 (`obs-quo`):
+```text
+final elapsed=29.51 user=31.24 system=1.04 maxrss=1631724 exit=0
+```
+
+The profiling runs compiled the captured Rust directly at the same optimization level. LLVM passes fell from 47.8 to 8.7 seconds and the walk that collects concrete generic instances fell from 17.1 to 4.4 seconds (`obs-1ab`). Stage times may overlap.
+
+### 2. The store keeps its propagation targets and deployment behavior
+
+The generated store has ten non-inlined helpers. All 39 `Result` propagation branches still target labels within the function that contains the branch.
+
+`notes/investigations/bn-izl8/measurements.txt` line 9 (`obs-2gi`):
+```text
+final: outlined no-inline match helpers=10; Result propagation breaks=39; breaks without a local label=0
+```
+
+The CPU probe accepted the store with the existing cap. Deployment parity passed, including read and replace grants, error output, and file contents after the source tree was removed. The two test suites passed nine tests and left the isolated release test ignored (`obs-1pu`).
+
+`notes/investigations/bn-izl8/measurements.txt` line 27 (`obs-1pu`):
+```text
+Capability matrix, store fixture: cpu_build.status = accepted; probe elapsed=30.29 exit=0.
+```
+
+### 3. Six control workloads emitted identical Rust
+
+Pure JSON, whole-file and streaming word counts, the replicated register, cross-package statistics, and the concurrent-pair task fixture emitted byte-identical Rust (`obs-1nw`). The first candidate also changed pure JSON. Restricting the new rule to synchronous host programs restored the prior output for pure JSON without changing the generated store (`obs-2gi`, `obs-1nw`).
+
+## What else we considered
+
+- **Ruled out for these runs:** Dependency resolution or linking dominated the build (`hyp-1vp`). The store invoked rustc directly, and the linker took under 0.05 seconds in both profiles (`assess-oq6`, `obs-1ab`).
+- Lowering optimization for the whole binary was unnecessary. The patch leaves the compiler flags in place and changes where the compiler can inline generated matches.
+
+## Limits
+
+The measurements used one active host and disk-backed `target/tmp`. The normal CLI comparison has one baseline and one final sample, with a second comparison from the compiler profiles. The ignored namespace release test and other hosts were not measured. Review limit: same-host self-review; no independent reviewer or deployed throughput measurement.
+
+## What would change this
+
+A store build over the cap with the outlined code, a deployment mismatch, or a compile failure from a match that requires a caller label would change the conclusion.
+
+---
+Terms: Outlining moves a generated region into a separate function. `Result` propagation exits the nearest matching result block early when an operation returns a modeled error.
+</code></pre>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a> through <code>cited_refs</code>, citing revision 2; affected by changes to it only</li>
+<li><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> through <code>cited_refs</code>, citing revision 4; affected by changes to it only</li>
+<li><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="view-conclusions">
+<h2>Conclusions</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Each bounded claim with its effective disposition (from freshness and the objection policy, before the recorded lifecycle), what contradicts it, the review it rests on and where it applies. One row per conclusion, in creation order.</p>
+<table>
+<thead><tr><th>Conclusion</th><th>Effective disposition</th><th>Contradiction</th><th>Review basis</th><th>Applicability</th></tr></thead>
+<tbody>
+<tr><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a></td><td><code>validated</code></td><td>none recorded</td><td><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a>, <code>current</code></td><td>Native persistent-store fixture on x86-64 GNU/Linux, rustc 1.100.1; six…</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-epistemic-frontier">
+<h2>Epistemic Frontier</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Open, blocked and stale uncertainty at this snapshot: every unresolved gap the structural rules emit (rule version <code>slice-gaps.v9</code>), with the prerequisite evidence each needs. One row per gap, in gap ID order, unranked. A row describes missing or stale recorded information; it is not a task, an assignment or an external board, and nothing here is dispatched. Zero gaps means these rules detected none, not that the investigation is complete. <code>investigation --case case-15y next --format json</code> ranks the next steps.</p>
+<p>No unresolved gap is detected at this snapshot.</p>
+<h3>Records named by an open gap</h3>
+<p>The notes the unresolved gaps name, with how many name each (<code>inv_open_gaps</code>). One row per note, in creation order.</p>
+<p>No note is listed here at this snapshot.</p>
+</section>
+<section id="view-evidence">
+<h2>Evidence</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Artifacts, then observations that are not measurements: whether each is original or derivative, its integrity, selector, completeness and sensitivity. Measurements have their own view. One row per record, in creation order.</p>
+<table>
+<thead><tr><th>Evidence</th><th>Original or derivative</th><th>Integrity</th><th>Selector</th><th>Completeness</th><th>Sensitivity</th></tr></thead>
+<tbody>
+<tr><td><a href="#art-15k">art-15k</a></td><td><code>original</code></td><td><code>verified</code></td><td>no observation selects from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#art-2r3">text/plain; charset=utf-8</a></td><td><code>derivative</code></td><td><code>verified</code></td><td>5 observations select from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#art-ev3">application/json</a></td><td><code>manifest</code></td><td><code>verified</code></td><td>no observation selects from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code>, <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-hypotheses">
+<h2>Hypotheses</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Each explanation&#39;s standing, its rivals and how the assessed evidence bears on it. Counts are of recorded assessments, not a weight of evidence. One row per hypothesis, in creation order.</p>
+<table>
+<thead><tr><th>Hypothesis</th><th>Standing</th><th>Rival explanations</th><th>Contradicting, supporting, non-diagnostic</th><th>Assumptions</th></tr></thead>
+<tbody>
+<tr><td><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a></td><td><code>proposed</code></td><td>1 rival</td><td>0 contradicting, 1 supporting, 0 non-diagnostic, 0 other</td><td>none recorded</td></tr>
+<tr><td><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a></td><td><code>rejected_within_scope</code></td><td>1 rival</td><td>1 contradicting, 0 supporting, 0 non-diagnostic, 0 other</td><td>none recorded</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-questions">
+<h2>Questions</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>What each question is for and how far it is answered. One row per question, in creation order.</p>
+<table>
+<thead><tr><th>Question</th><th>Status</th><th>Decision relevance</th><th>Bounded answer</th><th>Next discriminator</th></tr></thead>
+<tbody>
+<tr><td><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a></td><td><code>answered</code></td><td>importance <code>normal</code>; no decision cites it</td><td>Yes for the measured store: 29.51 seconds at default optimization with…</td><td>no open gap names it</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-retrospectives-and-lessons">
+<h2>Retrospectives and Lessons</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>What each retrospective found: methods tried, what discriminated, what misled, and lessons with their transfer limits. A lesson is a bounded proposal; nothing here changes doctrine automatically. One row per retrospective, in creation order.</p>
+<table>
+<thead><tr><th>Retrospective</th><th>Status</th><th>Methods tried</th><th>Useful discriminators</th><th>Invalid or misleading paths</th><th>Bounded improvements and transfer limits</th></tr></thead>
+<tbody>
+<tr><td><a href="#retro-3l1">Retrospective at sequence 9</a></td><td><code>recorded</code>, <code>current</code></td><td>Compare CLI builds, inspect the generated match boundaries, and profile rustc.</td><td>Compiler stage timings identified the cost (obs-1ab). Comparing emitted Rust…</td><td>none recorded</td><td>Check the emitted code, compiler stages, and a pure control before choosing… (transfer limits: The timings and size threshold describe this compiler and fixture only.)</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-reviews-and-blindspots">
+<h2>Reviews and Blindspots</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Validation and blindspot reviews: what each examined, the gaps it left unresolved, the audit rule version it read and whether it still covers its basis. Zero gaps means none was identified within the examined scope, not that none exists. One row per review, in creation order.</p>
+<table>
+<thead><tr><th>Review</th><th>Kind</th><th>Subject</th><th>Verdict</th><th>Checks and assumptions reviewed</th><th>Unresolved gaps</th><th>Audit rule version</th><th>Freshness</th></tr></thead>
+<tbody>
+<tr><td><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a></td><td><code>validation</code></td><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a> (reviewed revision 2, now 4)</td><td><code>supports</code></td><td>0 checks considered, 0 assumptions</td><td>none identified</td><td>no audit named</td><td><code>current</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-sources">
+<h2>Sources</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Where each source came from and what has been judged about it. A judgment absent here was not made; independence counts the observations drawn from the source by the origin recorded for their claims. One row per source, in creation order.</p>
+<table>
+<thead><tr><th>Source</th><th>Origin</th><th>Acquisition</th><th>Independence</th><th>Currency</th><th>Credibility</th></tr></thead>
+<tbody>
+<tr><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a></td><td>not judged</td><td>channel <code>local_file</code>, access <code>local_only</code></td><td>5 observations: 5 origin untraced</td><td>not judged</td><td>authenticity not judged, reliability not judged</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-timeline">
+<h2>Timeline</h2>
+<p>Case: <a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>. Snapshot: sequence 12, head <code>sha256:26fa41bfa6cd2f50337f1b4b204c0c497ca15fab964b2544aceac2273d9edc0a</code>.</p>
+<p>Every accepted record revision of this case, in acceptance order. Recorded is when this workspace accepted the revision, and it alone decides order. Observed, started or acquired is the time a source, producer or recorder claims, with the clock quality it claims; it is provenance, never order. Change names lifecycle transitions (including changed decisions), corrections, retractions, supersession and the stated reason. One row per revision.</p>
+<table>
+<thead><tr><th>Sequence</th><th>Record</th><th>Change</th><th>Observed, started or acquired (claimed)</th><th>Recorded</th><th>Recorded by</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>, case revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:09:49.130987506Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>2</td><td><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a>, question revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:11:04.017398099Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>2</td><td><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>, hypothesis revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:11:04.017398099Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>2</td><td><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a>, hypothesis revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:11:04.017398099Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>3</td><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a>, source revision 1</td><td>created</td><td>acquired <code>2026-12-21T02:17:15.476314829Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-21T02:17:15.476314829Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>3</td><td><a href="#art-15k">art-15k</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-21T02:17:15.476314829Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-21T02:17:15.476314829Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>3</td><td><a href="#art-2r3">text/plain; charset=utf-8</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-21T02:17:15.476314829Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-21T02:17:15.476314829Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>3</td><td><a href="#art-ev3">application/json</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-21T02:17:15.476314829Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-21T02:17:15.476314829Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a>, assessment revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a>, assessment revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>4</td><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a>, conclusion revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:15.516384508Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>5</td><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a>, conclusion revision 2</td><td>revised: reason: Direct rustc build and the compiler profile exclude dependency resolution and…</td><td>none claimed</td><td><code>2026-12-21T02:17:22.197454113Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>6</td><td><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a>, review revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:22.233898413Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>7</td><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a>, conclusion revision 3</td><td>revised: <code>candidate</code> to <code>review_ready</code></td><td>none claimed</td><td><code>2026-12-21T02:17:32.152869581Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>8</td><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a>, conclusion revision 4</td><td>revised: <code>review_ready</code> to <code>validated</code></td><td>none claimed</td><td><code>2026-12-21T02:17:32.182042401Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>9</td><td><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a>, question revision 2</td><td>revised: <code>open</code> to <code>answered</code>; reason: Yes for the measured store: 29.51 seconds at default optimization with…</td><td>none claimed</td><td><code>2026-12-21T02:17:37.451495332Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>9</td><td><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a>, hypothesis revision 2</td><td>revised: <code>proposed</code> to <code>rejected_within_scope</code></td><td>none claimed</td><td><code>2026-12-21T02:17:37.451495332Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>10</td><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a>, case revision 2</td><td>revised: <code>active</code> to <code>closed</code></td><td>none claimed</td><td><code>2026-12-21T02:17:48.979821182Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>10</td><td><a href="#retro-3l1">Retrospective at sequence 9</a>, retrospective revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:17:48.979821182Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>11</td><td><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a>, report revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-21T02:18:17.602642278Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+<tr><td>12</td><td><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a>, report revision 2</td><td>revised: reason: State the review limits explicitly and link the web export.</td><td>none claimed</td><td><code>2026-12-21T02:18:32.475779975Z</code></td><td><code>agent:tessera-store-build</code></td></tr>
+</tbody>
+</table>
+<h3>Latest revision of each record</h3>
+<p>Each note of this case at its latest revision, with the time this workspace recorded that revision. One row per note, in creation order.</p>
+<table>
+<thead><tr><th>Record</th><th>Kind</th><th>Revision</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td><a href="#case-15y">What keeps the native persistent store build inside its 120-second gate?</a></td><td>case</td><td>2</td><td><code>2026-12-21T02:17:48.979821182Z</code></td></tr>
+<tr><td><a href="#q-2ub">Can match outlining cut the store build below the unchanged 120-second gate while preserving checked and deployment…</a></td><td>question</td><td>2</td><td><code>2026-12-21T02:17:37.451495332Z</code></td></tr>
+<tr><td><a href="#src-29u">measurements.txt / notes/investigations/bn-izl8/measurements.txt</a></td><td>source</td><td>1</td><td><code>2026-12-21T02:17:15.476314829Z</code></td></tr>
+<tr><td><a href="#art-15k">art-15k</a></td><td>artifact</td><td>1</td><td><code>2026-12-21T02:17:15.476314829Z</code></td></tr>
+<tr><td><a href="#art-2r3">text/plain; charset=utf-8</a></td><td>artifact</td><td>1</td><td><code>2026-12-21T02:17:15.476314829Z</code></td></tr>
+<tr><td><a href="#art-ev3">application/json</a></td><td>artifact</td><td>1</td><td><code>2026-12-21T02:17:15.476314829Z</code></td></tr>
+<tr><td><a href="#obs-quo">The store CLI build fell from 114.90 to 29.51 seconds at the same optimization level and 120-second cap.</a></td><td>observation</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#obs-2gi">The generated store moves from zero to ten outlined match functions while retaining 39 Result propagation branches with…</a></td><td>observation</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#obs-1ab">LLVM passes fell from 47.801 to 8.650 seconds; monomorphization graph walk from 17.148 to 4.448 seconds. Linking took…</a></td><td>observation</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#obs-1nw">Six controls emitted byte-identical Rust between baseline and final.</a></td><td>observation</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#obs-1pu">The store CPU build capability probe accepted the final artifact and the deployment parity test passed.</a></td><td>observation</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#hyp-2t4">Large store matches with internally handled Result propagation stay in one giant Rust function because the size gate…</a></td><td>hypothesis</td><td>1</td><td><code>2026-12-21T02:11:04.017398099Z</code></td></tr>
+<tr><td><a href="#hyp-1vp">Dependency resolution or linker time is the main cost in the store build.</a></td><td>hypothesis</td><td>2</td><td><code>2026-12-21T02:17:37.451495332Z</code></td></tr>
+<tr><td><a href="#assess-gfj">The change splits optimization work without changing Rust flags, and the codegen profile and elapsed time move with the…</a></td><td>assessment</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#assess-oq6">The store invokes rustc directly, and its linker completed in less than 0.05 seconds; compiler phases took seconds to…</a></td><td>assessment</td><td>1</td><td><code>2026-12-21T02:17:15.516384508Z</code></td></tr>
+<tr><td><a href="#concl-134">Outlining large self-contained matches in synchronous native host programs brings the store build comfortably under its…</a></td><td>conclusion</td><td>4</td><td><code>2026-12-21T02:17:32.182042401Z</code></td></tr>
+<tr><td><a href="#rev-60w">Checked the direct compiler profiles and emitted Result labels, compared control Rust byte for byte, and reran the…</a></td><td>review</td><td>1</td><td><code>2026-12-21T02:17:22.233898413Z</code></td></tr>
+<tr><td><a href="#retro-3l1">Retrospective at sequence 9</a></td><td>retrospective</td><td>1</td><td><code>2026-12-21T02:17:48.979821182Z</code></td></tr>
+<tr><td><a href="#rpt-316">What keeps the native persistent store build inside its 120-second gate?</a></td><td>report</td><td>2</td><td><code>2026-12-21T02:18:32.475779975Z</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="omitted-data">
+<h2>Omitted data</h2>
+<h3>For this audience</h3>
+<ul>
+<li>Nothing in the case was withheld from this audience.</li>
+<li>Disclosure follows the audience policy and classifications in force when the export was made, also for an earlier snapshot. A record that rests on, or is challenged by, material withheld from this audience carries a fixed caveat saying so; the material is not named, counted or described.</li>
+<li>A record left out is not named, linked, counted or described anywhere in this copy. A gap or a comparison status computed from it is left out too.</li>
+</ul>
+<h3>Never in a review copy</h3>
+<ul>
+<li>The case journal and its raw events: this copy cannot resume or restore the case.</li>
+<li>Original evidence, raw captures and their manifests. Only reviewed derivative previews the audience may see in full are attached, byte for byte.</li>
+<li>Credential sources and local absolute paths; paths are elided from displayed text.</li>
+<li>Anything from the working vault: generated notes, stale files, conflict copies and the person-owned folders Notes, Boards and Inbox as they are now. This copy was planned from the case records alone into a new folder; a human note or board a shown record relies on appears only as the version captured when the reliance was recorded.</li>
+<li>Plugin views (Bases, Canvas). Static Markdown tables show the same views.</li>
+<li>The configuration, caches and machine-local state of the workspace.</li>
+</ul>
+</section>
+</body>
+</html>

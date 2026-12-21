@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>notes/investigations/bn-izl8/measurements.txt (original, art-15k)</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="../index.html">Report</a> · <a href="../case/index.html">Records</a> · <a href="../case-report.md">Generated report</a> · <a href="../export-manifest.json">Manifest</a></nav>
+<h1>notes/investigations/bn-izl8/measurements.txt (original)</h1>
+<p>The retained bytes of artifact <a href="../case/index.html#art-15k"><code>art-15k</code></a> as text: 3204 bytes, 33 lines, digest <code>sha256:35fa984029b29e7c80f0e67e5a6db89d5cbe53b35d76659c2b2db7ae30d55b8a</code>. Each line has an anchor: <code>#L12</code> is line 12.</p>
+<pre class="source">
+<span id="L1"><a href="#L1">    1</a> AMD Ryzen Threadripper 9970X; rustc 1.100.1 (20ddd0171 2026-11-25); GNU/Linux x86_64; disk-backed ext4 workspace target/tmp for TMPDIR and outputs.</span>
+<span id="L2"><a href="#L2">    2</a> Baseline Tessera source: 1cc81b10ea1db0f75c1412cdb88b85fcbcd6796f. Final Tessera source: same checkout with the native match outlining patch.</span>
+<span id="L3"><a href="#L3">    3</a> CLI samples: /usr/bin/time timeout 120s &lt;tessera&gt; build examples/persistent-store.tes --target cpu -o target/tmp/&lt;unique-output&gt; --json.</span>
+<span id="L4"><a href="#L4">    4</a> The rustc wrapper copied emitted report.rs and then execed /usr/bin/rustc unchanged: --edition 2024 -O -C target-cpu=native. Each output was built from scratch on the same active host.</span>
+<span id="L5"><a href="#L5">    5</a> baseline elapsed=114.90 user=109.29 system=7.96 maxrss=7110228 exit=0</span>
+<span id="L6"><a href="#L6">    6</a> candidate elapsed=29.50 user=31.31 system=0.99 maxrss=1512408 exit=0</span>
+<span id="L7"><a href="#L7">    7</a> final elapsed=29.51 user=31.24 system=1.04 maxrss=1631724 exit=0</span>
+<span id="L8"><a href="#L8">    8</a> baseline: outlined no-inline match helpers=0; Result propagation breaks=39; breaks without a local label=0</span>
+<span id="L9"><a href="#L9">    9</a> final: outlined no-inline match helpers=10; Result propagation breaks=39; breaks without a local label=0</span>
+<span id="L10"><a href="#L10">   10</a> final helper IDs: 902, 918, 1908, 1924, 2585, 3040, 3041, 3043, 3044, 3107</span>
+<span id="L11"><a href="#L11">   11</a> First working candidate and final store generated Rust are byte-identical; final restricts the new policy to synchronous host plans.</span>
+<span id="L12"><a href="#L12">   12</a> Profile runs compiled the captured Rust directly with equivalent flags plus RUSTC_BOOTSTRAP=1 and -Ztime-passes under timeout 120s. Selected compiler stage times may overlap.</span>
+<span id="L13"><a href="#L13">   13</a> baseline time:  17.148; rss:  546MB -&gt;  730MB ( +184MB)	monomorphization_collector_graph_walk</span>
+<span id="L14"><a href="#L14">   14</a> baseline time:  47.801; rss:  832MB -&gt;  460MB ( -372MB)	LLVM_passes</span>
+<span id="L15"><a href="#L15">   15</a> baseline time:   0.043; rss:  668MB -&gt;  234MB ( -435MB)	link_binary</span>
+<span id="L16"><a href="#L16">   16</a> baseline profile elapsed=114.70 user=108.19 system=8.80 maxrss=7267952 exit=0</span>
+<span id="L17"><a href="#L17">   17</a> final time:   4.448; rss:  401MB -&gt;  846MB ( +446MB)	monomorphization_collector_graph_walk</span>
+<span id="L18"><a href="#L18">   18</a> final time:   8.650; rss:  943MB -&gt;  337MB ( -606MB)	LLVM_passes</span>
+<span id="L19"><a href="#L19">   19</a> final time:   0.022; rss:  160MB -&gt;  161MB (   +0MB)	link_binary</span>
+<span id="L20"><a href="#L20">   20</a> final profile elapsed=28.23 user=29.97 system=1.07 maxrss=1676904 exit=0</span>
+<span id="L21"><a href="#L21">   21</a> examples/std-json.tes: generated Rust byte-identical</span>
+<span id="L22"><a href="#L22">   22</a> examples/std-word-count-cli.tes: generated Rust byte-identical</span>
+<span id="L23"><a href="#L23">   23</a> examples/std-word-count-stream.tes: generated Rust byte-identical</span>
+<span id="L24"><a href="#L24">   24</a> examples/replicated-register.tes: generated Rust byte-identical</span>
+<span id="L25"><a href="#L25">   25</a> examples/packages/analysis/src/main.tes: generated Rust byte-identical</span>
+<span id="L26"><a href="#L26">   26</a> tests/fixtures/tasks/concurrent-pair.tes: generated Rust byte-identical</span>
+<span id="L27"><a href="#L27">   27</a> Capability matrix, store fixture: cpu_build.status = accepted; probe elapsed=30.29 exit=0.</span>
+<span id="L28"><a href="#L28">   28</a> Probe command: python3 tests/capability_matrix.py --bin target/debug/tessera --manifest target/tmp/store-probe-manifest.json --fixture store; manifest uses workload_gates.FIXTURES[&quot;store&quot;].</span>
+<span id="L29"><a href="#L29">   29</a> Deployment command: cargo test --locked --offline --test native_ordered --test persistent_store -- --nocapture.</span>
+<span id="L30"><a href="#L30">   30</a> test ordered_apps_in_clean_cpu_namespace ... ignored, release gate: requires bubblewrap, unprivileged namespaces and a supported local filesystem</span>
+<span id="L31"><a href="#L31">   31</a> test deployed_counter_and_store_match_reference_without_build_tree ... ok</span>
+<span id="L32"><a href="#L32">   32</a> test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 32.22s</span>
+<span id="L33"><a href="#L33">   33</a> test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s</span>
+</pre>
+</body>
+</html>

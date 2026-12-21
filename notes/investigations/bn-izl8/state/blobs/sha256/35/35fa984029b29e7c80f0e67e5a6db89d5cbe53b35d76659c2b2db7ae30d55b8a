@@ -1,0 +1,33 @@
+AMD Ryzen Threadripper 9970X; rustc 1.100.1 (20ddd0171 2026-11-25); GNU/Linux x86_64; disk-backed ext4 workspace target/tmp for TMPDIR and outputs.
+Baseline Tessera source: 1cc81b10ea1db0f75c1412cdb88b85fcbcd6796f. Final Tessera source: same checkout with the native match outlining patch.
+CLI samples: /usr/bin/time timeout 120s <tessera> build examples/persistent-store.tes --target cpu -o target/tmp/<unique-output> --json.
+The rustc wrapper copied emitted report.rs and then execed /usr/bin/rustc unchanged: --edition 2024 -O -C target-cpu=native. Each output was built from scratch on the same active host.
+baseline elapsed=114.90 user=109.29 system=7.96 maxrss=7110228 exit=0
+candidate elapsed=29.50 user=31.31 system=0.99 maxrss=1512408 exit=0
+final elapsed=29.51 user=31.24 system=1.04 maxrss=1631724 exit=0
+baseline: outlined no-inline match helpers=0; Result propagation breaks=39; breaks without a local label=0
+final: outlined no-inline match helpers=10; Result propagation breaks=39; breaks without a local label=0
+final helper IDs: 902, 918, 1908, 1924, 2585, 3040, 3041, 3043, 3044, 3107
+First working candidate and final store generated Rust are byte-identical; final restricts the new policy to synchronous host plans.
+Profile runs compiled the captured Rust directly with equivalent flags plus RUSTC_BOOTSTRAP=1 and -Ztime-passes under timeout 120s. Selected compiler stage times may overlap.
+baseline time:  17.148; rss:  546MB ->  730MB ( +184MB)	monomorphization_collector_graph_walk
+baseline time:  47.801; rss:  832MB ->  460MB ( -372MB)	LLVM_passes
+baseline time:   0.043; rss:  668MB ->  234MB ( -435MB)	link_binary
+baseline profile elapsed=114.70 user=108.19 system=8.80 maxrss=7267952 exit=0
+final time:   4.448; rss:  401MB ->  846MB ( +446MB)	monomorphization_collector_graph_walk
+final time:   8.650; rss:  943MB ->  337MB ( -606MB)	LLVM_passes
+final time:   0.022; rss:  160MB ->  161MB (   +0MB)	link_binary
+final profile elapsed=28.23 user=29.97 system=1.07 maxrss=1676904 exit=0
+examples/std-json.tes: generated Rust byte-identical
+examples/std-word-count-cli.tes: generated Rust byte-identical
+examples/std-word-count-stream.tes: generated Rust byte-identical
+examples/replicated-register.tes: generated Rust byte-identical
+examples/packages/analysis/src/main.tes: generated Rust byte-identical
+tests/fixtures/tasks/concurrent-pair.tes: generated Rust byte-identical
+Capability matrix, store fixture: cpu_build.status = accepted; probe elapsed=30.29 exit=0.
+Probe command: python3 tests/capability_matrix.py --bin target/debug/tessera --manifest target/tmp/store-probe-manifest.json --fixture store; manifest uses workload_gates.FIXTURES["store"].
+Deployment command: cargo test --locked --offline --test native_ordered --test persistent_store -- --nocapture.
+test ordered_apps_in_clean_cpu_namespace ... ignored, release gate: requires bubblewrap, unprivileged namespaces and a supported local filesystem
+test deployed_counter_and_store_match_reference_without_build_tree ... ok
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 32.22s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s

@@ -14,6 +14,7 @@ pub(crate) fn compile(
         ("loopback_network", "network"),
         ("sha256", "sha256"),
         ("seeded_random", "seeded_random"),
+        ("durable_native_frame", "durable_frames"),
         ("sqlite_journal", "sqlite_journal"),
     ]
     .into_iter()
@@ -127,6 +128,140 @@ fn main() {
             result.status.success(),
             "{}",
             String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[test]
+fn generated_durable_frames_resume_from_bundled_sqlite() {
+    use tessera::modules::Project;
+
+    let work = tempfile::tempdir().unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let entry = work.path().join("entry.tes");
+    fs::write(
+        &entry,
+        include_str!("../tests/fixtures/durable/native-timers.tes"),
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let mut artifact = linked
+        .scalar_plan()
+        .unwrap()
+        .durable_cpu_artifact("orders", 1)
+        .unwrap();
+    artifact.include_sqlite_journal();
+    artifact.rust.push_str(
+        r##"
+fn main() {
+    use journal::{Command, Commit, Identity, Journal, Transition};
+
+    let identity = Identity { program: PROGRAM_IDENTITY, state_codec: SCHEMA_IDENTITY };
+    let mut args = std::env::args().skip(1);
+    let phase = args.next().unwrap();
+    let path = "orders.db";
+    let (mut journal, expected_revision, step) = match phase.as_str() {
+        "start" => (
+            Journal::create(path, identity).unwrap(), 0,
+            start(r#"[9007199254740993,{"amount":7,"delay":5,"sample":-0.0}]"#).unwrap(),
+        ),
+        "waitOne" | "waitTwo" => {
+            let mut journal = Journal::open(path, identity).unwrap();
+            let recovered = journal.recover().unwrap();
+            let head = &recovered.workflows[0];
+            let intent = recovered.intents.last().unwrap();
+            assert_eq!(head.revision, intent.revision);
+            assert_eq!(intent.operation_id, phase);
+            assert_eq!(validate_state(&head.state).unwrap(), phase);
+            let ns = u64::from_le_bytes(intent.payload.as_slice().try_into().unwrap());
+            assert_eq!(ns, if phase == "waitOne" { 5 } else { 9_000_000 });
+            (journal, head.revision, resume(&head.state).unwrap())
+        }
+        _ => panic!("unexpected fixture phase"),
+    };
+    let (state, intent, warnings) = match step {
+        FrameStep::Park { state, delay_ns, operation_id, warnings } => {
+            println!("{operation_id} {delay_ns}");
+            (state, Some((operation_id, delay_ns.to_le_bytes())), warnings)
+        }
+        FrameStep::Complete { output, warnings } => {
+            println!("{output}");
+            (output.into_bytes(), None, warnings)
+        }
+    };
+    let commands: Vec<_> = intent.iter().map(|(operation_id, payload)| Command {
+        operation_id, payload,
+    }).collect();
+    assert_eq!(
+        journal.commit(Transition {
+            workflow_id: "order",
+            expected_revision,
+            event_id: &phase,
+            event: phase.as_bytes(),
+            state: &state,
+            commands: &commands,
+        }).unwrap(),
+        Commit::Applied { revision: expected_revision + 1 },
+    );
+    if expected_revision == 0 {
+        assert!(warnings.iter().any(|warning| warning.contains("above 2^53")));
+    } else {
+        assert!(warnings.is_empty(), "prefix warning replayed: {warnings:?}");
+    }
+}
+"##,
+    );
+    fs::write(work.path().join("report.rs"), artifact.rust).unwrap();
+    let (bin, output) = compile(work.path(), &artifact.runtime_components)
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let app = deploy.path().join("app");
+    fs::copy(bin, &app).unwrap();
+    work.close().unwrap();
+
+    let inventory = crate::native_inventory::report(
+        &app,
+        &app,
+        &artifact.runtime_components,
+        None,
+        Some("durable"),
+    )
+    .unwrap();
+    let inventory: serde_json::Value = serde_json::from_str(&inventory).unwrap();
+    assert_eq!(inventory["storage"][0]["provider"], "sqlite");
+    assert!(
+        !inventory["system_libraries"]
+            .to_string()
+            .contains("libsqlite")
+    );
+    for (phase, expected) in [
+        ("start", "waitOne 5"),
+        ("waitOne", "waitTwo 9000000"),
+        (
+            "waitTwo",
+            "⟨result: Ok(⟨value: 9 ∥ first: () ∥ sample: -0⟩)⟩",
+        ),
+    ] {
+        let output = Command::new(&app)
+            .current_dir(deploy.path())
+            .env_clear()
+            .arg(phase)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim_end(),
+            expected
         );
     }
 }

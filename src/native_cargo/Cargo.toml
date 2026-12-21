@@ -15,6 +15,7 @@ path = "report.rs"
 network = ["dep:serde", "dep:ureq-proto", "dep:url"]
 sha256 = ["dep:sha2"]
 seeded_random = ["dep:blake3", "dep:serde", "dep:serde_json"]
+durable_frames = ["dep:blake3", "dep:serde", "dep:serde_json"]
 sqlite_journal = ["dep:rusqlite"]
 
 [dependencies]

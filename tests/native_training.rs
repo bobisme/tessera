@@ -265,7 +265,7 @@ fn native_grouped_gradients_adamw_and_resume_match_host() {
 
 #[test]
 #[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
-fn isolated_training_and_heterogeneous_apps() {
+fn training_and_heterogeneous_apps_in_clean_cpu_namespace() {
     heterogeneous_cases(true);
     ordered_batch(true);
     training_cases(true);
@@ -293,7 +293,7 @@ fn ordered_batch(isolated: bool) {
                 .contains(&json!(component))
         );
     }
-    for (input, valid) in [
+    let cases = [
         (
             include_str!("fixtures/heterogeneous-products/full.json"),
             true,
@@ -302,11 +302,16 @@ fn ordered_batch(isolated: bool) {
             include_str!("fixtures/heterogeneous-products/bad-extent.json"),
             false,
         ),
-    ] {
+    ]
+    .map(|(input, valid)| {
         let reference = run(
             &mut cli(root, &["run", "main.tes", "--stdout", "--json"]),
             input,
         );
+        (input, valid, reference)
+    });
+    fs::remove_file(root.join("main.tes")).unwrap();
+    for (input, valid, reference) in cases {
         let native = run(
             deployed(root, &report, isolated).args(["--stdout", "--json"]),
             input,

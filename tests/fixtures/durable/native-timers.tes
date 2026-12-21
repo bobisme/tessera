@@ -1,0 +1,9 @@
+use std.time (sleep, nanoseconds, milliseconds)
+
+main(request, settings) : Int × ⟨amount: Int ∥ delay: Int ∥ sample: Real⟩ → Result ⟨value: Int ∥ first: Unit ∥ sample: Real⟩ String ←
+  rounding ← request + 0.5
+  debt ← (if rounding > 0.0 then Ok(settings.amount) else Err("rejected"))?
+  waitOne ← sleep(nanoseconds(settings.delay))
+  total ← debt + 2
+  waitTwo ← sleep(milliseconds(total))
+  Ok(⟨value: total ∥ first: waitOne ∥ sample: settings.sample⟩)

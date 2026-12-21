@@ -371,7 +371,7 @@ Their irreducible operations are:
 | Arithmetic | Numeric scalars and arrays; scalar broadcast for statistics | Checked `Int`, finite `Real` or `F32`. Integer-vector division returns `Real`; rank-aware floating-point division preserves precision. Division by zero fails. |
 
 These primitives are deterministic given their inputs and require no
-simulation provider; no native simulation suite runs them today. The
+simulation provider. The
 standard statistics apply them directly: the mean divides by length,
 population variance reuses that mean and divides the sum of squared
 deviations by length, and standard deviation takes the square root.

@@ -1,7 +1,6 @@
 //! Emit lexical Rust blocks for ordered callbacks and Result propagation.
-use super::super::native::Sites;
 use super::{
-    Block, FailureClass, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum,
+    Block, FailureClass, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, ScalarRust, Sum,
     native_effects, origins, streams,
 };
 use std::collections::BTreeSet;
@@ -13,7 +12,7 @@ impl Plan {
         i: usize,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         boundary: Option<usize>,
     ) {
         let step = &self.steps[i];
@@ -142,7 +141,7 @@ impl Plan {
         repeat: &Repeat,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         boundary: Option<usize>,
     ) {
         let step = &self.steps[i];
@@ -245,7 +244,7 @@ impl Plan {
         i: usize,
         code: &mut String,
         functions: &mut String,
-        sites: &Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         boundary: Option<usize>,
     ) {
         let step = &self.steps[i];
@@ -254,27 +253,33 @@ impl Plan {
             unreachable!("native match operation");
         };
         let start = branch.blocks[0].steps.start;
-        // Large expanded packages otherwise produce a single Rust function
-        // with thousands of owned temporaries and unwind paths. Keep large
-        // self-contained matches in separate optimization units.
-        let outline = !self.native_tasks()
-            && self.steps.len() > 4096
-            && i - start >= 64
-            && !self.steps[start..i].iter().any(|step| {
-                matches!(
-                    step.op,
-                    ScalarOp::Sum(Sum::Propagate)
-                        | ScalarOp::Argument(_)
-                        | ScalarOp::ReadUpTo { .. }
-                )
-            });
+        let size = i - start;
+        let steps = &self.steps[start..i];
+        // Large matches in synchronous host programs can dominate compilation
+        // even below the expanded-package threshold. Keep pure plans on their
+        // existing outlining policy.
+        let outline = size >= 64
+            && !self.native_tasks()
+            && !steps
+                .iter()
+                .any(|step| matches!(step.op, ScalarOp::Argument(_) | ScalarOp::ReadUpTo { .. }))
+            && ((self.steps.len() > 4096
+                && !steps
+                    .iter()
+                    .any(|step| matches!(step.op, ScalarOp::Sum(Sum::Propagate))))
+                || (size >= 256
+                    && self
+                        .steps
+                        .iter()
+                        .any(|step| native_effects::supports(&step.op))
+                    && !self.match_propagates_outside(start..i)));
         let mut function = String::new();
         let body_code = if outline {
             let block = Block {
                 steps: start..i,
                 result: src,
             };
-            let captures: BTreeSet<_> = streams::captures(&block, &self.steps[start..i])
+            let captures: BTreeSet<_> = streams::captures(&block, steps)
                 .chain(
                     branch
                         .blocks
@@ -289,10 +294,7 @@ impl Plan {
                 "#[inline(never)]\nfn match_{i}(mut warnings: &mut Vec<String>"
             )
             .unwrap();
-            if self.steps[start..i]
-                .iter()
-                .any(|step| native_effects::supports(&step.op))
-            {
+            if steps.iter().any(|step| native_effects::supports(&step.op)) {
                 code.push_str(", host");
                 function.push_str(", mut host: &mut crate::modules::Bindings<'_>");
             }
@@ -329,5 +331,23 @@ impl Plan {
             function.push_str(") }\n");
             functions.push_str(&function);
         }
+    }
+
+    fn match_propagates_outside(&self, range: std::ops::Range<usize>) -> bool {
+        let mut end = range.end;
+        while end > range.start {
+            let i = end - 1;
+            end = match &self.steps[i].op {
+                ScalarOp::Sum(Sum::Propagate) => return true,
+                // These emit their own 'result label around the entire body.
+                ScalarOp::Boundary(body)
+                | ScalarOp::MapErr { mapper: body, .. }
+                | ScalarOp::Map { body, .. }
+                | ScalarOp::TryFold { body, .. }
+                | ScalarOp::WithFile { body, .. } => body.steps.start,
+                _ => i,
+            };
+        }
+        false
     }
 }

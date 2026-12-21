@@ -1015,6 +1015,8 @@ fn build_native(
     let grouped_training = build_option(&mut args, "--grouped-training")?;
     let numerical_policy = build_option(&mut args, "--numerical-policy")?;
     let build_profile = build_option(&mut args, "--profile")?;
+    let workflow = build_option(&mut args, "--workflow")?;
+    let schema_version = build_option(&mut args, "--schema-version")?;
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
             return Err("missing target".into());
@@ -1031,7 +1033,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };
@@ -1042,8 +1044,36 @@ fn build_native(
     if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
         return Err(unsupported(format!("unknown build target: {target}")));
     }
+    let durable = if build_profile.as_deref() == Some("durable") {
+        if target != "cpu"
+            || !cfg!(all(
+                target_os = "linux",
+                target_env = "gnu",
+                target_arch = "x86_64"
+            ))
+            || train_input.is_some()
+            || grouped_training.is_some()
+        {
+            return Err(unsupported(
+                "durable execution requires an x86-64 GNU/Linux CPU build without training".into(),
+            ));
+        }
+        let name = workflow
+            .filter(|name| !name.trim().is_empty() && name.trim() == name)
+            .ok_or("durable builds require --workflow NAME")?;
+        let version = schema_version
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .ok_or("durable builds require a positive --schema-version VERSION")?;
+        Some((name, version))
+    } else {
+        if workflow.is_some() || schema_version.is_some() {
+            return Err("--workflow and --schema-version require --profile durable".into());
+        }
+        None
+    };
     let simulation = match build_profile.as_deref() {
-        None | Some("production") => None,
+        None | Some("production" | "durable") => None,
         Some("simulation") => Some(false),
         Some("replay") => Some(true),
         Some(profile) => return Err(unsupported(format!("unknown build profile: {profile}"))),
@@ -1083,7 +1113,11 @@ fn build_native(
         )));
     }
     let linked = program_source(source, only, requested, json_failure)?;
-    let ordered = if simulation.is_some() {
+    let ordered = if durable.is_some() {
+        Some(linked.scalar_plan().map_err(|message| {
+            ExecutionFailure::unsupported_target("build", "cpu-durable", message)
+        })?)
+    } else if simulation.is_some() {
         Some(linked.scalar_plan().map_err(|message| {
             ExecutionFailure::unsupported_target("build", "cpu-simulation", message)
         })?)
@@ -1113,9 +1147,22 @@ fn build_native(
                 "training does not support ordered CPU builds".into(),
             ));
         }
-        let artifact = match simulation {
-            Some(replay_only) => plan.simulation_artifact(replay_only)?,
-            None => plan.cpu_artifact()?,
+        let artifact = if let Some((workflow, version)) = durable {
+            let mut artifact = plan.durable_cpu_artifact(&workflow, version)?;
+            artifact.include_sqlite_journal();
+            artifact.runtime_components.insert("automatic_recovery");
+            artifact.rust.push_str("\nmod durable_driver {\n");
+            artifact
+                .rust
+                .push_str(include_str!("durable/native_driver.rs"));
+            artifact
+                .rust
+                .push_str("\n}\nfn main() -> std::process::ExitCode { durable_driver::main() }\n");
+            artifact
+        } else if let Some(replay_only) = simulation {
+            plan.simulation_artifact(replay_only)?
+        } else {
+            plan.cpu_artifact()?
         };
         (artifact.rust, artifact.runtime_components)
     } else if let Some(config) = grouped_training {
@@ -1713,7 +1760,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",

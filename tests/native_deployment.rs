@@ -2,9 +2,9 @@
 
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     fs,
     io::{BufWriter, Write},
+    net::TcpListener,
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Output, Stdio},
@@ -118,38 +118,8 @@ fn numerical_cases(isolated: bool) {
     fs::rename(root.join("app"), &deployed_binary).unwrap();
     build.close().unwrap();
 
-    let headers = success(
-        Command::new("readelf")
-            .env("LC_ALL", "C")
-            .args(["-W", "-l", "-d", "-s", "--demangle"])
-            .arg(&deployed_binary)
-            .output()
-            .unwrap(),
-    );
-    let libraries: BTreeSet<&str> = report["system_libraries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|name| name.as_str().unwrap())
-        .collect();
-    assert!(libraries.contains("libc.so.6"));
-    let expected = BTreeSet::from([
-        "ld-linux-x86-64.so.2",
-        "libc.so.6",
-        "libgcc_s.so.1",
-        "libm.so.6",
-    ]);
-    assert!(libraries.is_subset(&expected), "{libraries:?}");
-    let needed: BTreeSet<_> = headers
-        .lines()
-        .filter(|line| line.contains("(NEEDED)"))
-        .map(|line| line.split_once('[').unwrap().1.strip_suffix(']').unwrap())
-        .collect();
-    assert_eq!(libraries, needed);
-    let loader = report["elf_interpreter"].as_str().unwrap();
-    assert!(headers.contains(&format!("[Requesting program interpreter: {loader}]")));
-    assert!(!headers.contains("tessera::"));
-    assert!(!headers.contains("(RUNPATH)") && !headers.contains("(RPATH)"));
+    let elf = clean_cpu::verify(&deployed_binary, &report).unwrap();
+    assert!(elf.libraries.contains("libc.so.6"));
 
     if isolated {
         let mut incomplete = report.clone();
@@ -157,12 +127,26 @@ fn numerical_cases(isolated: bool) {
             .as_array_mut()
             .unwrap()
             .retain(|lib| lib != "libc.so.6");
-        let denied = clean_cpu::command(&deployed_binary, &incomplete)
+        let error = clean_cpu::verify(&deployed_binary, &incomplete).unwrap_err();
+        assert!(error.contains("ELF dependencies differ"), "{error}");
+        let denied = clean_cpu::command_without(&deployed_binary, &report, "libc.so.6")
             .output()
             .unwrap();
         assert!(!denied.status.success());
+        assert!(denied.stdout.is_empty());
         assert!(
-            String::from_utf8_lossy(&denied.stderr).contains("libc.so.6"),
+            String::from_utf8_lossy(&denied.stderr)
+                .contains("error while loading shared libraries: libc.so.6"),
+            "{denied:?}"
+        );
+        let denied = clean_cpu::command_without(&deployed_binary, &report, &elf.interpreter)
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(denied.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr)
+                .contains("execvp /app: No such file or directory"),
             "{denied:?}"
         );
     }
@@ -190,6 +174,96 @@ fn numerical_cases(isolated: bool) {
         }
     }
     assert_eq!(fs::read_dir(deploy.path()).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
+fn clean_cpu_namespace_denies_interpreter_fallback_and_host_services() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("probe");
+    success(
+        Command::new("rustc")
+            .args([
+                "--edition",
+                "2024",
+                "tests/fixtures/native-deployment/isolation-probe.rs",
+                "-o",
+            ])
+            .arg(&probe)
+            .output()
+            .unwrap(),
+    );
+    let elf = clean_cpu::inspect(&probe).unwrap();
+    let report = json!({
+        "version": 1,
+        "target": "cpu",
+        "os": "linux",
+        "arch": "x86_64",
+        "target_cpu": "native",
+        "external_services": [],
+        "storage": [],
+        "elf_interpreter": elf.interpreter,
+        "system_libraries": elf.libraries,
+    });
+    let mut false_report = report.clone();
+    false_report["external_services"] = json!(["loopback fixture"]);
+    assert_eq!(
+        clean_cpu::verify(&probe, &false_report).unwrap_err(),
+        "expected no external services"
+    );
+    false_report = report.clone();
+    false_report["elf_interpreter"] = json!("/usr/bin/tessera");
+    assert_eq!(
+        clean_cpu::verify(&probe, &false_report).unwrap_err(),
+        "ELF interpreter differs from the inventory"
+    );
+
+    success(
+        clean_cpu::command(&probe, &report)
+            .arg("layout")
+            .args(&elf.libraries)
+            .output()
+            .unwrap(),
+    );
+    let interpreter = Path::new(env!("CARGO_BIN_EXE_tessera"))
+        .canonicalize()
+        .unwrap();
+    let source = Path::new("tests/fixtures/native-deployment/numerical.tes")
+        .canonicalize()
+        .unwrap();
+    let host = run(
+        Command::new(&probe)
+            .arg("interpreter")
+            .arg(&interpreter)
+            .arg(&source),
+        "1 2 3 400",
+    );
+    assert!(!success(host).is_empty());
+    let isolated = run(
+        clean_cpu::command(&probe, &report)
+            .arg("interpreter")
+            .arg(&interpreter)
+            .arg(&source),
+        "1 2 3 400",
+    );
+    assert_eq!(isolated.status.code(), Some(41), "{isolated:?}");
+    assert!(isolated.stdout.is_empty());
+
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = service.local_addr().unwrap().to_string();
+    success(
+        Command::new(&probe)
+            .args(["service", &endpoint])
+            .output()
+            .unwrap(),
+    );
+    service.accept().unwrap();
+    let isolated = clean_cpu::command(&probe, &report)
+        .args(["service", &endpoint])
+        .output()
+        .unwrap();
+    assert_eq!(isolated.status.code(), Some(42), "{isolated:?}");
+    assert!(isolated.stdout.is_empty());
 }
 
 #[test]
@@ -872,15 +946,28 @@ fn ingestion_cases(isolated: bool) {
     .into_iter()
     .enumerate()
     {
+        let build = tempfile::tempdir().unwrap();
+        let name = Path::new(source).file_name().unwrap().to_str().unwrap();
+        fs::copy(root.join(source), build.path().join(name)).unwrap();
         let binary = deployment.path().join(format!("ingest-{index}"));
-        let report = inventory_for(root, source, binary.to_str().unwrap(), selection);
+        let report = inventory_for(build.path(), name, binary.to_str().unwrap(), selection);
         assert_eq!(report["external_services"], json!([]));
         assert_eq!(report["storage"], json!([]));
         let components = report["runtime_components"].as_array().unwrap();
         assert!(components.contains(&json!("scalar_driver")), "{report}");
         assert!(!components.contains(&json!("ordered_bindings")), "{report}");
-        for (input, failure) in cases {
-            let reference = run(cli(root, &["run", source, "--json"]).args(selection), input);
+        let references = cases
+            .iter()
+            .map(|&(input, failure)| {
+                let reference = run(
+                    cli(build.path(), &["run", name, "--json"]).args(selection),
+                    input,
+                );
+                (input, failure, reference)
+            })
+            .collect::<Vec<_>>();
+        build.close().unwrap();
+        for (input, failure, reference) in references {
             let mut command = if isolated {
                 clean_cpu::command(&binary, &report)
             } else {
@@ -897,7 +984,7 @@ fn ingestion_cases(isolated: bool) {
                     let actual: Value = serde_json::from_slice(&native.stderr).unwrap();
                     let expected: Value = serde_json::from_slice(&reference.stderr).unwrap();
                     assert_eq!(actual["class"], "arithmetic", "{source}: {input}");
-                    assert_eq!(actual["operation"], *operation, "{source}: {input}");
+                    assert_eq!(actual["operation"], operation, "{source}: {input}");
                     assert_eq!(actual, expected, "{source}: {input}");
                 }
                 None => assert!(native.status.success(), "{source}: {input}\n{native:?}"),
@@ -1007,8 +1094,7 @@ fn heterogeneous_report(isolated: bool) {
 
     let native = |grants: &[&str]| {
         let mut command = if isolated {
-            let mut command =
-                clean_cpu::command_with_storage(&binary, &inventory, Some(data.path()));
+            let mut command = clean_cpu::command_with_storage(&binary, &inventory, data.path());
             command.arg("--fs-root=/data");
             command
         } else {

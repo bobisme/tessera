@@ -7,7 +7,7 @@ use std::{
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     os::fd::AsRawFd,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
 use tessera::modules::{
@@ -296,6 +296,17 @@ fn blocked_stdout(command: &mut Command) -> (io::PipeReader, u64) {
     (reader, capacity as u64)
 }
 
+struct WorkerChild(Option<Child>);
+
+impl Drop for WorkerChild {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 #[test]
 fn deployed_http_worker_matches_reference() {
     http_worker(false);
@@ -304,6 +315,47 @@ fn deployed_http_worker_matches_reference() {
 #[test]
 #[ignore = "release gate: requires bubblewrap and unprivileged namespaces"]
 fn deployed_http_worker_in_clean_cpu_namespace() {
+    const PARENT_NS: &str = "TESSERA_HTTP_TEST_PARENT_NETNS";
+    let current = fs::read_link("/proc/self/ns/net").unwrap();
+    if let Some(parent) = std::env::var_os(PARENT_NS) {
+        assert_ne!(
+            current.as_os_str(),
+            parent,
+            "worker peer must leave the host network"
+        );
+    } else {
+        // The test peer keeps its build tools and /dev/null. The worker
+        // shares the private loopback but gets its own restricted mounts.
+        let output = Command::new("bwrap")
+            .args([
+                "--unshare-user",
+                "--unshare-net",
+                "--die-with-parent",
+                "--bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "deployed_http_worker_in_clean_cpu_namespace",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(PARENT_NS, current)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     http_worker(true);
     http_digest(true);
 }
@@ -320,7 +372,7 @@ fn http_digest(isolated: bool) {
     let deploy = tempfile::tempdir().unwrap();
     let binary = deploy.path().join("digest");
     let inventory = build(&path, &binary);
-    drop(source);
+    source.close().unwrap();
     for component in ["loopback_network", "sha256", "seeded_random"] {
         assert!(
             inventory["runtime_components"]
@@ -345,11 +397,11 @@ fn http_digest(isolated: bool) {
             .at(0)
             .unwrap();
     let mut command = if isolated {
-        clean_cpu::command_with_loopback(&binary, &inventory, None, true)
+        clean_cpu::command_with_loopback_peer(&binary, &inventory)
     } else {
         deployed(&binary)
     };
-    let mut child = command
+    let child = command
         .arg("--network")
         .arg(format!("--net-listen={listen}"))
         .stdin(Stdio::piped())
@@ -357,8 +409,9 @@ fn http_digest(isolated: bool) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut child = WorkerChild(Some(child));
     serde_json::to_writer(
-        child.stdin.take().unwrap(),
+        child.0.as_mut().unwrap().stdin.take().unwrap(),
         &json!([listen.to_string(), key]),
     )
     .unwrap();
@@ -367,7 +420,7 @@ fn http_digest(isolated: bool) {
         "POST /digest HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\nabc",
     );
     assert_native_eq(
-        child.wait_with_output().unwrap(),
+        child.0.take().unwrap().wait_with_output().unwrap(),
         format!("⟨result: Ok({expected})⟩\n"),
     );
     assert!(reply.starts_with(format!("HTTP/1.1 {expected} ").as_bytes()));
@@ -375,6 +428,7 @@ fn http_digest(isolated: bool) {
         reply
             .ends_with(b"\r\n\r\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     );
+    drop(TcpListener::bind(listen).expect("digest worker must release its listener"));
 }
 
 fn http_worker(isolated: bool) {
@@ -405,20 +459,59 @@ fn http_worker(isolated: bool) {
                 .contains(&json!(component))
         );
     }
-    drop(sources);
+    sources.close().unwrap();
     let command = || {
         if isolated {
-            clean_cpu::command_with_loopback(&binary, &inventory, None, true)
+            clean_cpu::command_with_loopback_peer(&binary, &inventory)
         } else {
             deployed(&binary)
         }
     };
     let flags = ["--clock-monotonic", "--timer", "--json"];
     let missing = command().args(flags).output().unwrap();
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
     assert_eq!(
         serde_json::from_slice::<Value>(&missing.stderr).unwrap()["class"],
         "missing_provider"
     );
+    let listen = endpoint();
+    let wrong_grant = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut denied = command();
+    let mut child = WorkerChild(Some(
+        denied
+            .args(flags)
+            .arg("--network")
+            .arg(format!(
+                "--net-listen={}",
+                wrong_grant.local_addr().unwrap()
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    child
+        .0
+        .as_mut()
+        .unwrap()
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("[\"{listen}\",500000000,0]").as_bytes())
+        .unwrap();
+    let denied = child.0.take().unwrap().wait_with_output().unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    let failure: Value = serde_json::from_slice(&denied.stderr).unwrap();
+    assert_eq!(failure["class"], "host_operation", "{failure}");
+    assert!(
+        failure["message"].as_str().unwrap().contains("Denied"),
+        "{failure}"
+    );
+    drop(TcpListener::bind(listen).expect("denied worker must not retain a listener"));
+    drop(wrong_grant);
 
     for (data, delay, expected) in [
         (
@@ -448,7 +541,8 @@ fn http_worker(isolated: bool) {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let held_stdout = (delay > 0).then(|| blocked_stdout(&mut command));
-        let mut child = command.spawn().unwrap();
+        let mut worker = WorkerChild(Some(command.spawn().unwrap()));
+        let child = worker.0.as_mut().unwrap();
         drop(command);
         child
             .stdin
@@ -474,7 +568,7 @@ fn http_worker(isolated: bool) {
             reader.read_to_end(&mut result).unwrap();
             result
         });
-        let mut native = child.wait_with_output().unwrap();
+        let mut native = worker.0.take().unwrap().wait_with_output().unwrap();
         if let Some(buffered) = buffered {
             native.stdout = buffered;
         }

@@ -130,36 +130,7 @@ fn build(source: &Path, binary: &Path, entry: Option<&str>) -> Value {
         command.args(["--only", entry]);
     }
     let report: Value = serde_json::from_str(&success(command.output().unwrap())).unwrap();
-    assert_eq!(report["target"], "cpu");
-    assert_eq!(report["external_services"], json!([]));
-    let headers = success(
-        Command::new("readelf")
-            .args(["-Wdls", "--demangle"])
-            .arg(binary)
-            .output()
-            .unwrap(),
-    );
-    assert!(
-        !headers.contains("tessera::")
-            && !headers.contains("RPATH")
-            && !headers.contains("RUNPATH")
-    );
-    let needed: std::collections::BTreeSet<_> = headers
-        .lines()
-        .filter(|line| line.contains("(NEEDED)"))
-        .map(|line| line.split_once('[').unwrap().1.strip_suffix(']').unwrap())
-        .collect();
-    let declared = report["system_libraries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|name| name.as_str().unwrap())
-        .collect();
-    assert_eq!(needed, declared);
-    assert!(needed.iter().all(|name| matches!(
-        *name,
-        "libc.so.6" | "libgcc_s.so.1" | "libm.so.6" | "ld-linux-x86-64.so.2"
-    )));
+    clean_cpu::verify(binary, &report).unwrap();
     report
 }
 
@@ -172,7 +143,7 @@ fn root_flag(path: &Path) -> std::ffi::OsString {
 fn deployed(binary: &Path, report: &Value, data: &Path, isolated: bool) -> Command {
     let (mut command, root) = if isolated {
         (
-            clean_cpu::command_with_storage(binary, report, Some(data)),
+            clean_cpu::command_with_storage(binary, report, data),
             Path::new("/data"),
         )
     } else {
@@ -215,6 +186,7 @@ fn deployed_counter_and_store_match_reference_without_build_tree() {
 fn ordered_apps_in_clean_cpu_namespace() {
     whole_file_word_count(true);
     ordered_apps(true);
+    package_ceiling_denial(true);
 }
 
 #[test]
@@ -595,11 +567,16 @@ fn ordered_apps(isolated: bool) {
 
 #[test]
 fn package_ceiling_denies_native_replacement_even_with_operator_grant() {
+    package_ceiling_denial(false);
+}
+
+fn package_ceiling_denial(isolated: bool) {
     use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
     use std::mem::MaybeUninit;
 
     let data = tempfile::tempdir().unwrap();
     if !require_directory(data.path(), true) {
+        assert!(!isolated, "release gate requires a supported directory");
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -643,7 +620,7 @@ fn package_ceiling_denies_native_replacement_even_with_operator_grant() {
     .unwrap();
     let mut buffer = [MaybeUninit::uninit(); 1024];
     let mut events = inotify::Reader::new(events, &mut buffer);
-    let mut command = deployed(&binary, &report, data.path(), false);
+    let mut command = deployed(&binary, &report, data.path(), isolated);
     command.arg("--write=data");
     assert_eq!(
         failure(&run(&mut command, r#"["data"]"#))["message"],

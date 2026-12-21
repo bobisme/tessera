@@ -36,6 +36,23 @@ fn deployed(binary: &Path) -> Command {
     command
 }
 
+fn transcript_path(traces: &Path, name: &str, isolated: bool) -> String {
+    let root = if isolated {
+        Path::new("/transcripts")
+    } else {
+        traces
+    };
+    root.join(name).to_str().unwrap().to_owned()
+}
+
+fn profile_command(binary: &Path, inventory: &Value, traces: &Path, isolated: bool) -> Command {
+    if isolated {
+        clean_cpu::command_with_transcripts(binary, inventory, traces)
+    } else {
+        deployed(binary)
+    }
+}
+
 fn assert_success(output: &Output) {
     assert!(
         output.status.success(),
@@ -73,6 +90,14 @@ fn assert_virtual_inventory(inventory: &Value, profile: &str) {
     assert_eq!(inventory["profile"], profile);
     assert_eq!(inventory["storage"], json!([]));
     assert_eq!(inventory["external_services"], json!([]));
+    assert!(inventory.get("network").is_none());
+    assert_eq!(
+        inventory["transcripts"],
+        json!({
+            "read": "--replay FILE",
+            "create": (profile == "simulation").then_some("--record FILE"),
+        })
+    );
     let components = inventory["runtime_components"].as_array().unwrap();
     assert!(components.contains(&json!("standalone_simulation_replay")));
     assert!(components.contains(&json!("virtual_effects")));
@@ -160,6 +185,8 @@ fn compiled_profiles_explore_and_require_exact_causality() {
 #[ignore = "release gate: requires bubblewrap and unprivileged namespaces"]
 fn compiled_profiles_run_in_clean_cpu_namespace() {
     schedule(true);
+    seeded_failure(true);
+    reject_unsupported_profiles();
 }
 
 fn schedule(isolated: bool) {
@@ -175,6 +202,7 @@ fn schedule(isolated: bool) {
     let replay_inventory = build(&path, &replay, "replay");
     assert_virtual_inventory(&replay_inventory, "replay");
     let production_inventory = build(&path, &production, "production");
+    assert!(production_inventory.get("transcripts").is_none());
     assert!(
         !production_inventory["runtime_components"]
             .as_array()
@@ -188,23 +216,16 @@ fn schedule(isolated: bool) {
             .any(|bytes| bytes == b"simulation.replay")
     );
     let changed = deploy.path().join("changed");
-    let changed_inventory = build(Path::new(FAILURE), &changed, "replay");
-    drop(source);
+    let failure_fixture = source.path().join("failure.tes");
+    fs::copy(FAILURE, &failure_fixture).unwrap();
+    let changed_inventory = build(&failure_fixture, &changed, "replay");
+    assert_virtual_inventory(&changed_inventory, "replay");
+    source.close().unwrap();
 
     let traces = tempfile::tempdir().unwrap();
-    let trace_arg = |name: &str| {
-        if isolated {
-            format!("/transcripts/{name}")
-        } else {
-            traces.path().join(name).display().to_string()
-        }
-    };
+    let trace_arg = |name: &str| transcript_path(traces.path(), name, isolated);
     let launch = |binary: &Path, inventory: &Value| {
-        if isolated {
-            clean_cpu::command_with_transcripts(binary, inventory, traces.path())
-        } else {
-            deployed(binary)
-        }
+        profile_command(binary, inventory, traces.path(), isolated)
     };
     let host_state = deploy.path().join("state");
     fs::write(&host_state, "host sentinel").unwrap();
@@ -219,6 +240,14 @@ fn schedule(isolated: bool) {
     assert!(saved.contains("3600000000000"));
     assert!(saved.contains("io.stdout \"left\""));
     assert!(saved.contains("io.stdout \"right\""));
+    assert_eq!(
+        failure(run("45", "first"))["operation"],
+        "simulation.transcript"
+    );
+    assert_eq!(
+        saved,
+        fs::read_to_string(traces.path().join("first")).unwrap()
+    );
     let repeated = run("42", "same");
     assert_success(&repeated);
     assert_eq!(first.stdout, repeated.stdout);
@@ -254,6 +283,33 @@ fn schedule(isolated: bool) {
         assert_success(&result);
         assert_eq!(first.stdout, result.stdout);
     }
+    if isolated {
+        let outside = failure(explore(
+            &mut launch(&sim, &inventory),
+            "42",
+            "/undeclared.trace",
+        ));
+        assert_eq!(outside["operation"], "simulation.transcript");
+        assert!(
+            outside["message"]
+                .as_str()
+                .unwrap()
+                .contains("Read-only file system")
+        );
+        let missing_mount = failure(
+            clean_cpu::command(&replay, &replay_inventory)
+                .args(["--replay", &trace_arg("first")])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(missing_mount["operation"], "simulation.transcript");
+        assert!(
+            missing_mount["message"]
+                .as_str()
+                .unwrap()
+                .contains("No such file")
+        );
+    }
     assert_eq!(
         failure(
             launch(&replay, &replay_inventory)
@@ -263,24 +319,27 @@ fn schedule(isolated: bool) {
         )["operation"],
         "simulation.launch"
     );
+    let live_data = tempfile::tempdir().unwrap();
+    let mut live = if isolated {
+        clean_cpu::command_with_storage(&production, &production_inventory, live_data.path())
+    } else {
+        deployed(&production)
+    };
     assert_eq!(
-        failure(
-            deployed(&production)
-                .args(["--json", "--seed", "42"])
-                .output()
-                .unwrap()
-        )["operation"],
+        failure(live.args(["--json", "--seed", "42"]).output().unwrap())["operation"],
         "launch"
     );
-    assert_eq!(
-        failure(
-            launch(&sim, &inventory)
-                .args(["--seed", "42", "--fs-root=/"])
-                .output()
-                .unwrap()
-        )["operation"],
-        "simulation.launch"
-    );
+    for live_binding in ["--fs-root=/", "--network"] {
+        assert_eq!(
+            failure(
+                launch(&sim, &inventory)
+                    .args(["--seed", "42", live_binding])
+                    .output()
+                    .unwrap()
+            )["operation"],
+            "simulation.launch"
+        );
+    }
 
     for (name, transcript, reason) in [
         (
@@ -338,16 +397,28 @@ fn schedule(isolated: bool) {
 
 #[test]
 fn seeded_failure_is_reproducible_and_grant_denial_never_dispatches() {
-    let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("failure");
-    build(Path::new(FAILURE), &binary, "simulation");
+    seeded_failure(false);
+}
+
+fn seeded_failure(isolated: bool) {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("failure.tes");
+    fs::copy(FAILURE, &path).unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("failure");
+    let inventory = build(&path, &binary, "simulation");
+    assert_virtual_inventory(&inventory, "simulation");
+    source.close().unwrap();
+    let traces = tempfile::tempdir().unwrap();
+    let trace_arg = |name: &str| transcript_path(traces.path(), name, isolated);
     let run = |seed, record, write| {
-        let mut command = deployed(&binary);
+        let record = trace_arg(record);
+        let mut command = profile_command(&binary, &inventory, traces.path(), isolated);
         command.args([
             "--seed",
             seed,
             "--record",
-            record,
+            &record,
             "--input",
             r#"["state"]"#,
             "--faults",
@@ -366,12 +437,12 @@ fn seeded_failure_is_reproducible_and_grant_denial_never_dispatches() {
         broken["message"].as_str().unwrap().contains("DiskFull"),
         "{broken}"
     );
-    let transcript = fs::read_to_string(dir.path().join("fault")).unwrap();
+    let transcript = fs::read_to_string(traces.path().join("fault")).unwrap();
     assert!(transcript.contains("Err(DiskFull)"));
     assert!(transcript.contains("Ok(Text(\"original\"))"));
     let replay = failure(
-        deployed(&binary)
-            .args(["--replay", "fault"])
+        profile_command(&binary, &inventory, traces.path(), isolated)
+            .args(["--replay", &trace_arg("fault")])
             .output()
             .unwrap(),
     );
@@ -382,7 +453,7 @@ fn seeded_failure_is_reproducible_and_grant_denial_never_dispatches() {
     let denied = failure(run("2", "denied", false));
     assert!(denied["message"].as_str().unwrap().contains("Denied"));
     assert!(
-        !fs::read_to_string(dir.path().join("denied"))
+        !fs::read_to_string(traces.path().join("denied"))
             .unwrap()
             .contains("fs.replace_atomic")
     );
@@ -390,6 +461,10 @@ fn seeded_failure_is_reproducible_and_grant_denial_never_dispatches() {
 
 #[test]
 fn unsupported_profiles_publish_no_binary() {
+    reject_unsupported_profiles();
+}
+
+fn reject_unsupported_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("out");
     for (source, extra) in [

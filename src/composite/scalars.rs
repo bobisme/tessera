@@ -36,6 +36,7 @@ mod keys;
 mod limits;
 pub(crate) mod machine;
 mod native_control;
+mod native_durable;
 mod native_effects;
 mod native_tasks;
 mod native_values;
@@ -1357,6 +1358,22 @@ pub(crate) struct Plan {
     strict_optimization: bool,
     folds: folding::Folds,
     lints: Vec<String>,
+}
+
+struct ScalarRust<'a, 'b> {
+    sites: &'a super::native::Sites<'b>,
+    structured: bool,
+}
+
+impl ScalarRust<'_, '_> {
+    fn site(
+        &self,
+        operation: &str,
+        declaration: Option<SourceSpan>,
+        call: Option<SourceSpan>,
+    ) -> String {
+        self.sites.site(operation, declaration, call)
+    }
 }
 
 enum Input<'a> {
@@ -3941,10 +3958,10 @@ impl Plan {
         range: Range<usize>,
         code: &mut String,
         functions: &mut String,
-        sites: &super::native::Sites<'_>,
+        sites: &ScalarRust<'_, '_>,
         boundary: Option<usize>,
     ) {
-        let structured = self.native_tasks();
+        let structured = sites.structured;
         for i in self.block_steps(range) {
             let step = &self.steps[i];
             if matches!(
@@ -4114,7 +4131,19 @@ impl Plan {
         packages: Option<&[EffectGrants]>,
         replay_only: Option<bool>,
     ) -> Result<super::native::CpuArtifact, String> {
+        self.rust_mode(sites, packages, replay_only, None)
+    }
+
+    fn rust_mode(
+        &self,
+        sites: &super::native::Sites<'_>,
+        packages: Option<&[EffectGrants]>,
+        replay_only: Option<bool>,
+        durable: Option<&crate::durable::Plan>,
+    ) -> Result<super::native::CpuArtifact, String> {
         let ordered = packages.is_some();
+        let host_types = ordered || durable.is_some();
+        let structured = ordered && self.native_tasks();
         if let Some(step) = self.steps.iter().find(|step| {
             matches!(
                 step.op,
@@ -4154,7 +4183,7 @@ impl Plan {
                 .slots
                 .iter()
                 .chain(&self.output_kinds)
-                .any(|kind| !kind.native_value(ordered, true))
+                .any(|kind| !kind.native_value(host_types, true))
             || self.steps.iter().any(|step| {
                 (matches!(
                     step.op,
@@ -4165,13 +4194,14 @@ impl Plan {
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Stream(_)
-                ) && !(ordered && native_effects::supports(&step.op)))
+                ) && !(ordered && native_effects::supports(&step.op)
+                    || durable.is_some() && matches!(step.op, ScalarOp::Host(HostOp::Time(_), _))))
                     || matches!(&step.op, ScalarOp::Repeat(repeat)
                     if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
                         | Repetition::For | Repetition::Scan | Repetition::Iterate | Repetition::LoopFuel
                         | Repetition::SegmentScan | Repetition::SegmentReduce))
                     || matches!(&step.op, ScalarOp::Construct(ctor, _)
-                    if ctor.checked_payload.iter().any(|kind| !kind.native_value(ordered, true)))
+                    if ctor.checked_payload.iter().any(|kind| !kind.native_value(host_types, true)))
             })
         {
             return Err(
@@ -4227,7 +4257,7 @@ impl Plan {
                 .slots
                 .iter()
                 .chain(&self.output_kinds)
-                .any(|kind| !kind.native_value(ordered, false));
+                .any(|kind| !kind.native_value(host_types, false));
         native_values::include_random(&mut artifact, random, json_inputs);
         if self
             .steps
@@ -4261,9 +4291,9 @@ impl Plan {
                 ],
             );
         }
-        if self.native_tasks() {
+        if structured {
             native_tasks::include_scheduler(&mut artifact);
-        } else if ordered {
+        } else if host_types {
             artifact
                 .rust
                 .push_str("\ntype ExecutionFailure = NativeFailure;\n");
@@ -4281,9 +4311,9 @@ impl Plan {
                 include_str!("scalars/table_storage.rs"),
                 "\n}\nmod time_values {\n",
                 include_str!("../modules/time_values.rs"),
-                if ordered { "\nmod clock {\n" } else { "" },
-                if ordered { include_str!("../modules/time.rs") } else { "" },
-                if ordered {
+                if host_types { "\nmod clock {\n" } else { "" },
+                if host_types { include_str!("../modules/time.rs") } else { "" },
+                if host_types {
                     "\n}\npub(crate) use clock::{SystemClock, VirtualClock};\n\
                     pub(crate) fn sleep_duration(d: Duration) -> Result<std::time::Duration, crate::NativeFailure> { d.for_sleep() }\n"
                 } else { "" },
@@ -4337,7 +4367,7 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 ],
             );
         }
-        if self.native_tasks() {
+        if structured {
             artifact.rust.push_str("\nmod native_tasks {\n");
             artifact
                 .rust
@@ -4361,6 +4391,10 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "fn word_whitespace(ch: char) -> bool {{ matches!(ch as u32, {whitespace}) }}"
         )
         .unwrap();
+        if let Some(durable) = durable {
+            self.rust_durable_frames(&mut artifact, sites, durable)?;
+            return Ok(artifact);
+        }
         let host = if ordered {
             ", mut host: &mut crate::modules::Bindings<'_>"
         } else {
@@ -4371,12 +4405,72 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "\npub fn run(raw: &str{host}) -> Result<(String, Vec<String>), NativeFailure> {{"
         )
         .unwrap();
-        let n = self.inputs.len();
         let output_kinds = self.extent_signature.as_ref().map_or_else(
             || self.output_kinds.iter().map(Kind::rust).collect(),
             |entry| entry.native_outputs(&self.result_layout),
         );
-        if json_inputs {
+        self.rust_input(code, &output_kinds);
+        self.rust_warnings(code);
+        if structured {
+            code.push_str("native_tasks::run(host, warnings, |host| async move {\n");
+        }
+        let entry_result = self.rust_entry_result();
+        // The outer evaluator catches propagation even if the entry's
+        // result boundary was not explicitly represented in its graph.
+        let entry_label = self.steps.len();
+        if let Some(id) = entry_result {
+            writeln!(code, "let v{id} = 'result{entry_label}: {{").unwrap();
+        }
+        let mut functions = String::new();
+        self.rust_steps(
+            0..self.steps.len(),
+            code,
+            &mut functions,
+            &ScalarRust { sites, structured },
+            entry_result.map(|_| entry_label),
+        );
+        if let Some(id) = entry_result {
+            writeln!(code, "v{id}.clone()\n}};").unwrap();
+        }
+        self.rust_output(code, sites, &output_kinds, ordered);
+        if structured {
+            writeln!(code, "Ok(output)\n}})\n}}\n{functions}").unwrap();
+        } else {
+            writeln!(code, "Ok((output, warnings))\n}}\n{functions}").unwrap();
+        }
+        if let Some(packages) = packages {
+            native_effects::driver(&mut artifact, self, sites, packages, replay_only);
+            return Ok(artifact);
+        }
+        artifact.rust.push_str("}\n");
+        artifact.include("scalar_driver", &[
+            r#"
+pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {
+    scalar::run(raw).map_err(|e| e.to_string())
+}
+pub fn kernel(raw: &str) -> Option<String> {
+    kernel_with_warnings(raw).ok().map(|(output, _)| output)
+}
+fn main() -> std::process::ExitCode {
+    native_main(|args| {
+        if !args.is_empty() {
+            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
+        }
+        let (output, warnings) = scalar::run(&native_stdin()?)?;
+        for warning in warnings {
+            eprintln!("warning: {warning}");
+        }
+        Ok(output)
+    })
+}
+"#,
+        ]);
+        Ok(artifact)
+    }
+
+    fn rust_input(&self, code: &mut String, output_kinds: &[String]) {
+        let n = self.inputs.len();
+        if self.inputs.iter().any(Kind::needs_interpreter) {
             if let Some(entry) = &self.extent_signature {
                 code.push_str(
                     "let admission = |e: String| INPUT_SITE.fail(FailureClass::Precondition, e);\n",
@@ -4415,6 +4509,9 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         } else {
             code.push_str("let v0 = arg0.clone();\n");
         }
+    }
+
+    fn rust_warnings(&self, code: &mut String) {
         writeln!(
             code,
             "let mut warnings: Vec<String> = vec![{}];",
@@ -4425,41 +4522,33 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 .join(", ")
         )
         .unwrap();
-        if self.native_tasks() {
-            code.push_str("native_tasks::run(host, warnings, |host| async move {\n");
-        }
-        let entry_result = match self.result_layout {
+    }
+
+    fn rust_entry_result(&self) -> Option<usize> {
+        match self.result_layout {
             Layout::Leaf(id) if matches!(self.slots[id], Kind::Result(..)) => Some(id),
             _ => None,
-        };
-        // The outer evaluator catches propagation even if the entry's
-        // result boundary was not explicitly represented in its graph.
-        let entry_label = self.steps.len();
-        if let Some(id) = entry_result {
-            writeln!(code, "let v{id} = 'result{entry_label}: {{").unwrap();
         }
-        let mut functions = String::new();
-        self.rust_steps(
-            0..self.steps.len(),
-            code,
-            &mut functions,
-            sites,
-            entry_result.map(|_| entry_label),
-        );
-        if let Some(id) = entry_result {
-            writeln!(code, "v{id}.clone()\n}};").unwrap();
-        }
+    }
+
+    fn rust_output(
+        &self,
+        code: &mut String,
+        sites: &super::native::Sites<'_>,
+        output_kinds: &[String],
+        ordered: bool,
+    ) {
         let site = sites.site("result", self.signature.clone(), None);
         for (i, ((name, id), kind)) in self.outputs.iter().zip(output_kinds).enumerate() {
             let prefix = format!("{name}: ");
             let kind = if self.extent_signature.is_some() {
                 format!("output_kind_{i}")
             } else {
-                kind
+                kind.clone()
             };
             writeln!(code, "check_value(&v{id}, &{kind}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;").unwrap();
         }
-        if let Some(id) = entry_result {
+        if let Some(id) = self.rust_entry_result() {
             let failure = if ordered {
                 let error_set = matches!(self.output_kinds.as_slice(),
                     [Kind::Result(_, err)] if matches!(err.as_ref(), Kind::ErrorSet(_)));
@@ -4480,38 +4569,6 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             self.structured.then_some(&self.result_layout),
             |id| format!("{{v{id}}}"),
         );
-        if self.native_tasks() {
-            writeln!(code, "Ok(format!({fields:?}))\n}})\n}}\n{functions}").unwrap();
-        } else {
-            writeln!(code, "Ok((format!({fields:?}), warnings))\n}}\n{functions}").unwrap();
-        }
-        if let Some(packages) = packages {
-            native_effects::driver(&mut artifact, self, sites, packages, replay_only);
-            return Ok(artifact);
-        }
-        artifact.rust.push_str("}\n");
-        artifact.include("scalar_driver", &[
-            r#"
-pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {
-    scalar::run(raw).map_err(|e| e.to_string())
-}
-pub fn kernel(raw: &str) -> Option<String> {
-    kernel_with_warnings(raw).ok().map(|(output, _)| output)
-}
-fn main() -> std::process::ExitCode {
-    native_main(|args| {
-        if !args.is_empty() {
-            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
-        }
-        let (output, warnings) = scalar::run(&native_stdin()?)?;
-        for warning in warnings {
-            eprintln!("warning: {warning}");
-        }
-        Ok(output)
-    })
-}
-"#,
-        ]);
-        Ok(artifact)
+        writeln!(code, "let output = format!({fields:?});").unwrap();
     }
 }
