@@ -36,23 +36,23 @@ impl Lattice {
 
     /// Lenstra–Lenstra–Lovász reduction in floating point. All changes to the
     /// basis are exact integer row operations, so rounding can only make the
-    /// result longer. `extra` is appended to each row when measuring length.
-    fn reduce(&mut self, extra: impl Fn(&[i128]) -> f64) -> Option<()> {
+    /// result longer. Each row is measured with `weight` times its residual
+    /// on `equation` appended. The measure must be linear in the row, or the
+    /// stored Gram–Schmidt data stops describing the rows.
+    fn reduce(&mut self, equation: Option<&[i128]>, weight: f64) -> Option<()> {
         let n = self.basis.len();
-        let measure = |row: &Vec<i128>| -> Vec<f64> {
+        let measure = |row: &Vec<i128>| -> Option<Vec<f64>> {
             let mut v: Vec<_> = row.iter().map(|&c| c as f64).collect();
-            v.push(extra(row));
-            v
+            if let Some(equation) = equation {
+                v.push(residual(equation, row)? as f64 * weight);
+            }
+            Some(v)
         };
-        let mut rows: Vec<_> = self.basis.iter().map(measure).collect();
+        let mut rows = self.basis.iter().map(measure).collect::<Option<Vec<_>>>()?;
         let mut mu = vec![vec![0.0f64; n]; n];
         let mut r = vec![vec![0.0f64; n]; n];
-        let mut k = 0;
-        // Rounding could cycle. A stopped reduction is still a valid basis.
-        let mut fuel = 200 * n * n;
-        while k < n && fuel > 0 {
-            fuel -= 1;
-            for _ in 0..16 {
+        let orthogonalize =
+            |k: usize, rows: &[Vec<f64>], mu: &mut [Vec<f64>], r: &mut [Vec<f64>]| {
                 for j in 0..=k {
                     let mut s = dot(&rows[k], &rows[j]);
                     for i in 0..j {
@@ -63,8 +63,16 @@ impl Lattice {
                         mu[k][j] = s / r[j][j];
                     }
                 }
-                if r[k][k] <= 0.0 {
-                    return None; // Rounding lost this row.
+                r[k][k] > 0.0 // Otherwise rounding lost this row.
+            };
+        let mut k = 0;
+        // Rounding could cycle. A stopped reduction is still a valid basis.
+        let mut fuel = 200 * n * n;
+        while k < n && fuel > 0 {
+            fuel -= 1;
+            for _ in 0..16 {
+                if !orthogonalize(k, &rows, &mut mu, &mut r) {
+                    return None;
                 }
                 let mut changed = false;
                 for j in (0..k).rev() {
@@ -86,7 +94,11 @@ impl Lattice {
                 if !changed {
                     break;
                 }
-                rows[k] = measure(&self.basis[k]);
+                rows[k] = measure(&self.basis[k])?;
+            }
+            // The last pass may have changed the row.
+            if !orthogonalize(k, &rows, &mut mu, &mut r) {
+                return None;
             }
             if k > 0 && r[k][k] < (0.99 - mu[k][k - 1] * mu[k][k - 1]) * r[k - 1][k - 1] {
                 self.basis.swap(k, k - 1);
@@ -130,15 +142,13 @@ impl Lattice {
                 // The other rows span every solution.
                 let at = residuals.iter().position(|w| *w != 0).unwrap();
                 self.basis.remove(at);
-                return self.reduce(|_| 0.0);
+                return self.reduce(None, 0.0);
             }
             if scale > 60 {
                 return None;
             }
             let weight = f64::from(scale).exp2();
-            self.reduce(|row| {
-                (residual(equation, row).unwrap_or(i128::MAX) as f64 * weight).trunc()
-            })?;
+            self.reduce(Some(equation), weight)?;
             scale += 8;
         }
     }

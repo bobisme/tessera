@@ -43,6 +43,23 @@ They are known to the author.
 Seed 1 is for development. The scored seed is the first 16 hexadecimal digits
 of the commit that contains the finished search. It is drawn once.
 
+*Amended before the scored draw, after development on seed 1 only:*
+
+* The Lean export names each distinct subexpression once. Coefficients
+  spelled by doubling had made every `scaled` proof exceed Lean's recursion
+  limit, so no arm could pass Lean on that family. This change affects
+  every arm in the same way.
+* [run.sh](run.sh) draws the cases, appends the six controls as the last six
+  cases of [the composition run](../../../performance/composition/first.txt)
+  and runs the trial. [summarize.py](summarize.py) makes the report.
+  Lean 4.36.0 is pinned in `mise.toml`.
+* "Held-out cases" in the decision means `trees`, `powers`, `dense` and
+  `scaled`. The `short` search stopping early because its floating-point
+  reduction runs out of precision counts as no formula.
+
+Development results on seed 1 are in [dev-seed1](dev-seed1/summary.md).
+They are not scored.
+
 ## Arms, on identical cases at budgets 6, 11, 16, 24 and 64
 
 * `cold`: homogeneous interpolation, then general interpolation, no book

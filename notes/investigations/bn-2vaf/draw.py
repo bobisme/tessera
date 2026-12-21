@@ -1,8 +1,9 @@
-"""Draw held-out pair scores: python draw.py SEED. Prints family<TAB>source."""
+"""Draw held-out pair scores: python draw.py SEED. Prints family<TAB>source.
+SEED is decimal, or hexadecimal with a 0x prefix."""
 
 import sys
 
-state = int(sys.argv[1]) % (1 << 64)
+state = int(sys.argv[1], 0) % (1 << 64)
 
 
 def pick(n):
