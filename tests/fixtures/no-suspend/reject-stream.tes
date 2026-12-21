@@ -1,0 +1,6 @@
+use app (producer)
+use helpers (drain)
+
+main()
+  noSuspend
+  ← drain(producer(["missing"]))

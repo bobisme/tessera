@@ -1,0 +1,7 @@
+use reading as read
+use writing as write
+
+main(selector) : Int → Result Int read.ReadError ←
+  value ← read.read(selector)?
+  done ← write.write(selector)?
+  Ok(value)

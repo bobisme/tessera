@@ -1,0 +1,4 @@
+pub batch(callback, items) ← map(callback, items)
+pub total(callback, items) ← fold(callback, 0, items)
+pub defer(callback, items) ← mapStream(callback, streamFrom(items))
+pub drain(stream) ← takeUpTo(1, stream)

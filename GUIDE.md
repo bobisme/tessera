@@ -20,6 +20,46 @@ to the inlined helper invocation when available. Spans use one-based `line`
 and zero-based half-open UTF-8 byte columns (`start`, `end`).
 Standalone binaries emitted by `build` retain their current diagnostics.
 
+## Narrow values and inspect refinement obligations
+
+Import `std.refine` to validate a port or require a sequence with a first
+item. `port(n)` returns `Ok(PortNumber)` for `1..65535` and
+`Err("port out of range")` otherwise. `PortNumber` is an alias for the
+checked integer range, so callers can use it directly in signatures.
+
+`nonEmpty(items)` returns `Some(NonEmpty[a])` or `None`.
+`cons(first, rest)` constructs the same opaque type from an explicit first item.
+Use `first` to recover the item without another check. `rest` returns an
+ordinary `Seq a`: the tail of a singleton is empty. If a caller needs a
+nonempty tail, it must narrow again. Similarly, `port + 1` returns `Int`;
+validate the result before passing it to another `PortNumber` parameter.
+
+```sh
+printf '%s\n' '[65535,[8]]' | tessera run tests/fixtures/refinements/main.tes
+tessera obligations tests/fixtures/refinements/main.tes
+tessera obligations tests/fixtures/refinements/runtime.tes
+tessera type tests/fixtures/refinements/changed_port.tes
+```
+
+`obligations PATH [--only NAME]` type-checks the scalar entry and emits JSON
+without reading application input. It reports three statuses:
+
+| Status | Meaning |
+|---|---|
+| `proved` | A literal, declared interval, or supported branch comparison establishes the predicate at this operation. |
+| `runtime_checked` | The operation performs the check on the execution path; the report makes no claim it will succeed. |
+| `unresolved` | A previously available fact about an input does not justify the same fact about the result. A fresh check is needed if a later use requires it. |
+
+Each row includes the predicate, operation and reason, with source `site`,
+inlined `call` and contributing `guards` when available. The report covers
+explicit `toInt[lo..hi]` conversions, sequence indexing at zero, and selected
+arithmetic, slice and filter operations that can lose a fact. For example,
+the port factory's range guard proves the conversion safe on its successful
+branch; inspecting an unchecked input followed by `toInt[1..65535]` reports
+a runtime check. Evidence is local to the typed value and branch. A report
+does not change typing, skip checks, certify arbitrary predicates or imply
+termination. An invalid typed use still fails with the usual diagnostic.
+
 ## Look up a primitive
 
 ```sh
@@ -698,6 +738,59 @@ whether the report was produced; read `status` for `findings`,
 `inconclusive`, or `no_findings_in_bounds`. The last status is not a proof
 of adequacy.
 
+### Inspect assurance manifests and assumptions
+
+`assurance manifest PATH` emits a JSON inventory for one entry in a `.tes`
+file or package. `assurance assumptions PATH` reports the same subject,
+assumptions, evidence statuses and open obligations without the detailed proof
+receipts and runtime witnesses. Both accept `--only NAME` to select a local
+definition.
+
+```sh
+tessera assurance manifest examples/specs/adequacy.tes --only strong --account account:owner
+tessera assurance manifest examples/specs/adequacy.tes --only weak --account account:owner
+tessera assurance assumptions examples/specs/adequacy.tes --only beyondSamples
+tessera assurance assumptions examples/specs/adequacy.tes --only authority --allow io.stdout
+tessera assurance assumptions examples/contract.tes --only smallest
+mise x lean@4.36.0 -- tessera assurance manifest examples/contract.tes --only smallest --prove
+```
+
+The versioned reports identify the selected definition, edition, package
+version and resolved snapshot. Source clauses have module and one-based line
+locations. Possible effects and runtime conditions are static information;
+the manifest's adequacy counts and witnesses record what the bounded scalar
+probe actually observed. `weak` supplies counterexamples to candidate-uniqueness
+and account binding. `strong` reports `no_findings_in_bounds`, and
+`beyondSamples` reports bounded absence of an admitted input. Neither absence
+is a proof. Finite conflicts, concrete witnesses and static authority gaps
+have separate evidence labels. An adequacy finding's `index` points into
+`evidence.adequacy.findings` in the corresponding manifest.
+
+External providers are listed as unbound. `--allow` is the independent
+adequacy review allowlist; the `authority` example still reports an open
+deployment obligation even after acknowledging `io.stdout`. The query binds
+no providers, grants no authority, and runs no native test suite.
+
+By default the query lists eligible local Lean applications without
+requesting proofs. `--prove` uses Lean 4.36.0; `--require-proof CI.json` and
+`--reuse-proof CI.json` consume reports from
+[`test --ci`](#ci-evidence-and-proof-gates) and use its checker, admission
+policy, and dependency checks. For each application the query lists the
+statement, dependency key, entry assumptions, status, and any receipt's
+axioms and origin. When a CI report covers only part of the current entry,
+matching and uncovered applications are reported separately. A caller who
+supplies a CI report must trust its producer;
+the compatibility checks do not authenticate it. These proofs are about
+eligible local list-model claims; graph lowering and execution remain trusted.
+
+Use `unresolved_obligations` for missing bodies, uncovered proof applications,
+unconfirmed contracts, provider and callback gaps, and adequacy findings or
+limits. Exit status reports whether the subject could be resolved and the
+query produced a report. Findings, inconclusive searches, and missing, stale,
+or invalid evidence stay in JSON and do not fail the query. A missing source
+or definition emits a JSON setup error and exits nonzero. Use `test --ci`
+when you need a test or proof gate.
+
 ### Check contract and optimization proofs
 
 For eligible prefix optimizations, `check` verifies the generated ordered-prefix and short-input claims. The first claim needing a fresh proof triggers a build of the embedded proof library in a temporary directory. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
@@ -942,6 +1035,40 @@ can inspect that result or use its own `?` to return the error. A captured
 array view keeps its backing storage and logical layout; `compact` copies
 its logical elements into dense storage without changing the values.
 
+### Compose and handle recoverable errors
+
+Use `Result value (ErrorSet (ReadError, WriteError))` to let `?` return
+either error unchanged. The members are non-opaque, non-secret,
+non-parameterized variant types. You can name an error set with an alias
+and include that alias in another set: members flatten and duplicates
+collapse by type identity. A function without an annotation can infer
+the set from its `?` expressions and its final `Result`. An annotation
+must admit every returned or propagated error. Use `mapErr` when you need
+to convert an error, such as wrapping a shared `IOError` to distinguish a
+read failure from a write failure.
+
+Match every possible constructor or supply a catch-all. Guarded arms
+cannot supply coverage. Constructors with the same spelling in separate
+modules stay distinct. This handler is exercised in
+[`handled.tes`](tests/fixtures/error-sets/handled.tes):
+
+```tessera
+handle(result) : Result Int (ErrorSet (read.ReadError, write.WriteError)) → Int ←
+  match result
+    Ok(value) → value
+    Err(read.Failed(offset)) → offset
+    Err(write.Failed(written)) → if written then 22 else 23
+```
+
+`?` returns a modeled `Err` immediately. Checked arithmetic and contract
+failures, resource exhaustion, host aborts and task cancellation still take
+their own paths. A modeled uncertain outcome such as
+`CommitDurabilityUnknown` keeps that payload; propagation makes no claim about
+whether the operation committed. An unhandled error set at the CLI carries
+the original constructor and payload. When it directly wraps one located
+`IOError`, `--json` includes the operation's source spans in `related`.
+Composed `Result` propagation is a CPU interpreter feature.
+
 Scalar functions returning `Result` can declare pure `requires` and `ensures`
 predicates in a `spec`. A postcondition receives the actual `result`, including
 an `Err` returned by `?` or produced by scoped cleanup. To check a payload,
@@ -1006,6 +1133,34 @@ Function values are resolved while lowering the graph; they
 aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
 from [`withFile`](#native-paths-process-inputs-and-standard-streams) are
 available to lexical callbacks in the provider-backed interpreter.
+
+### Move owned resources
+
+On the scalar CPU interpreter, `OwnedFile`, `NetHandle`, and `Stream` are
+affine: a value may be dropped, but it cannot be moved twice. A file or
+socket moved into a tuple, record, variant, `Option`, `Result`, or sequence
+is thereafter used through that container. Fields and pattern bindings
+refer to the same storage; disjoint fields can be moved independently.
+`task.readFile` and socket `read`, `write`, and `accept` borrow the handle for
+the call. `task.send` transfers an owned file into a file channel, or returns
+it in `Err` if the channel is closed. In either case, use the returned or
+received handle rather than the original binding.
+
+Ordered `map` can move each element into its callback. A repeated callback
+can borrow a live captured resource synchronously; moving a capture could
+reuse it on a later iteration and is rejected. `parMap` and spawned tasks
+cannot capture these resources, even inside aggregates, and `parMap` cannot
+take affine elements. Streams remain standalone; they cannot contain affine
+elements or capture resources in their deferred callbacks. Indexing or
+slicing an affine sequence moves the sequence as a whole, and `scan` cannot
+save successive affine states. After a conditional move, a later use is
+rejected if any branch could have moved the value.
+
+An owned file stays registered to its task or channel until cleanup, even
+when dropped by an array operation or left unused on `?`, failure, or
+cancellation. Cleanup joins pending I/O before releasing each handle once.
+See the [transfer](tests/fixtures/resources/affine-transfer.tes) and
+[cancellation](tests/fixtures/resources/affine-cancel.tes) fixtures.
 
 An unannotated pure scalar helper can specialize independently at each
 call. `tessera type` checks its [numeric and equality constraints](TYPES.md#generic-helpers-and-local-values)
@@ -1577,6 +1732,52 @@ This syntax is available in the CPU scalar interpreter and in native CPU
 builds of supported scalar entries. See [record types](TYPES.md#records-and-tuples)
 for the row inference and visibility rules.
 
+### Keep rows, masks, and optimizer state aligned
+
+Import `std.origin`. `withRows(rows, callback)` binds a fresh origin for each
+load, even when two loads contain exactly the same values. Inside the callback,
+`project(f, rows)` and `mask(predicate, rows)` walk the same rows in order and
+keep their origin. `select(mask, rows, callback)` takes only a mask from those
+rows and gives the callback a new origin for the selected rows. Select whole
+rows before taking columns so one decision is applied to every column.
+`zipAligned(left, right)` pairs projections of the same origin; `values(rows)`
+returns an ordinary sequence. `join(left, right, callback)` inner-joins rows
+of `(key, value)` into `(key, leftValue, rightValue)` with a fresh origin.
+Duplicate keys produce all matches in left-row order, then right-row order.
+Keys must be hashable and have the same type.
+
+`withParameters(parameters, callback)` introduces a parameter origin.
+`state(init, parameters)` initializes one state value per parameter, and
+`pairState(state, parameters)` checks the origin before pairing. Scoped values
+may be passed to helper calls but cannot be returned from their owning
+callback, including inside a record, collection or variant. Origin scopes use
+ordered CPU interpreter calls; their callbacks cannot schedule tasks.
+
+```sh
+origins=tests/fixtures/scoped_origins
+printf '%s\n' '[[[2,"two"],[-1,"minus"],[4,"four"]],[5,3]]' | tessera run "$origins/aligned.tes"
+tessera type "$origins/foreign_mask.tes"    # rejected even at equal lengths
+tessera type "$origins/foreign_state.tes"   # rejected even at equal lengths
+tessera type "$origins/escape.tes"          # rejected inside a wrapped return
+```
+
+### Restore a persisted tenant ID
+
+Persist the ordinary `String` returned by `origin.tenantId(tenant)`.
+`origin.restoreTenant(storedId, callback)` checks the ID against all bound
+grant layers and asks a trusted Rust `EffectProvider::validate_tenant` to
+confirm it is still active. Only then does it pass a new scoped tenant value
+to the callback and wrap the callback's value in `Ok`. The host should use
+stable, non-recycled IDs. A stored string carries no authority; revalidation
+runs on every restore.
+A denied grant or a modeled registry error is returned as `Err(IOError)`;
+missing provider support is a preflight failure.
+
+For a complete provider-backed example, run
+`cargo test --locked --offline --test scoped_origins restore_revalidates`.
+The default CLI launcher does not supply a registry. Other protected
+operations still need their own grants.
+
 ### Derive a public record codec
 
 Add an indented `codec VERSION` after a public record type alias. The
@@ -1727,7 +1928,8 @@ main. The JSON report includes:
   integer planner reports shared slots. Primitive and potential failure
   sites are listed in compiler slot order, which does not predict the
   first runtime failure on an input. An unavailable plan remains unknown.
-  Suspension is always unknown until the language has suspension inference.
+  `suspension_changed` identifies changes in `noSuspend` constraints,
+  possible suspension reasons and latent stream pulls. Absent facts are unknown.
 - Before and after snapshot IDs, and evidence that needs rechecking when
   source provenance, a declaration, its authority, or its dependencies
   change. A formatting-only edit may change a snapshot without changing
@@ -2035,6 +2237,55 @@ value computations or exhausted per-cell analysis yield unknowns.
 Inspection neither executes commands nor establishes runtime safety
 against failures such as overflow or contract violations.
 
+#### Find and replay a shortest event history
+
+```sh
+tessera machine inspect tests/fixtures/machine/duplicate-shipment.tes \
+  --to DuplicateShipment --max-depth 6 --max-steps 100
+tessera machine inspect tests/fixtures/machine/duplicate-shipment.tes \
+  --step stepFixed --to DuplicateShipment --max-depth 6 --max-steps 100
+tessera run tests/fixtures/machine/duplicate-shipment.tes --only main
+tessera run tests/fixtures/machine/duplicate-shipment.tes --only fixedReplay
+```
+
+Supply a target constructor with `--to`. Search starts at the concrete value
+returned by `initial()` (or the function named with `--initial`). Use
+`--from CASE` to start at a specific nullary state constructor instead.
+The target matches any payload of its constructor. Search explores concrete
+states breadth-first, including payload changes that keep the same constructor.
+Ignores and rejections leave state unchanged and cannot shorten a witness.
+The `terminal` declaration is reported by static inspection; the search follows
+`step`, including any events the model accepts in a terminal state.
+
+By default, the event alphabet consists of every nullary event constructor in
+declaration order. Use `--events NAME` to provide concrete samples through a
+pure local `() → Seq Event` function. With `--event-field`, the sample function
+is required and supplies the full records consumed by `step`. Sample order
+breaks ties between equally short histories. Concrete queries currently require
+non-opaque state and event variants.
+
+The JSON `reachability` object gives the source value, target, alphabet,
+bounds, attempted steps and one of three results:
+
+| Status | Meaning |
+|---|---|
+| `reachable` | The CPU interpreter replayed a shortest history over the reported alphabet. Each step includes its concrete input, before/after state, ordered command intents, and source locations for the event constructor, step, and selected match arms. |
+| `unreachable` | Search closed the full reachable state space from this source within budget. This requires the automatically complete alphabet of nullary event constructors. |
+| `bounded_unknown` | A depth or step limit, incomplete alphabet, or checked execution failure prevented a negative conclusion. Payload-bearing events omitted by default and all user-supplied samples make the alphabet incomplete. |
+
+Both bounds are required: `--max-depth` is the longest permitted witness
+(0–256 events), and `--max-steps` caps search calls to `step` (0–10,000).
+Search may probe outgoing transitions at the depth boundary to determine
+whether the state space is closed. Witness replay is separate from the search
+call count. An explicit alphabet is limited to 1,024 values. Only supported
+structural state values are merged; other payloads (such as floats) can
+consume the budget on repeated visits.
+
+The first query replays six events with two `Dispatch()` intents and two
+modeled `Dispatched()` replies. The fixed step ignores a repeated shipment
+request after the first reply. The interpreter records command intents and
+evaluates supplied replies; it never dispatches a command to a provider.
+
 ## Run pure callbacks in parallel
 
 Use `parMap` for independent calls on the CPU interpreter:
@@ -2165,6 +2416,48 @@ upstream uses when the result is pulled. A producer can have an empty
 construction. The `takeUpTo` consumer includes the producer's possible
 effects in its inferred set, even when a particular run requests zero
 items. `cancelStream` releases the continuation without invoking it.
+
+### Require a definition to run without suspension
+
+Put `noSuspend` on its own indented line after the signature and before
+`spec` or `←`. It can appear alongside an `effects` block. Calls use the
+ordinary syntax, and a generic helper can be used with both suspending and
+non-suspending callbacks.
+
+```tessera
+batch(f, items) ← map(f, items)
+
+pub main() : () → Seq Int
+  noSuspend
+  ← batch(n ↦ n + 1, [2,3])
+```
+
+Resolution rejects a `noSuspend` definition if its execution may wait,
+including through an imported helper, a callback, or a stream pull. A
+definition invoking an unconstrained callback cannot establish `noSuspend`;
+put the constraint at the caller that supplies the concrete callback.
+Constructing and discarding a lazy stream can satisfy `noSuspend` even
+when pulling that stream would suspend. Checked failures can still occur.
+Some operations still have effects in a `noSuspend` definition: allocating
+a task channel, for example, does not wait for another task.
+`noSuspend` makes no promise about runtime, isolation, or transactions.
+
+Provider-backed calls are treated as potential suspension points across all
+bindings, including when the provider selected for a particular run returns
+immediately. Changing an imported adapter to invoke a provider rechecks its
+callers. The CLI diagnostics and editor diagnostics show the call chain to
+the first rejection. `effects` and hover show suspension witnesses;
+`exports` summarizes the reasons without exposing implementation sites.
+In `effects --json`, `suspension.witnesses` maps each known cause to source
+sites in call order; `parameter` and
+`unresolved` record sites whose suspension could not be determined.
+`latent_stream_suspension` describes the additional work at pull time.
+
+Run `tessera run tests/fixtures/no-suspend/app.tes` for the working example
+and `tessera effects tests/fixtures/no-suspend/reject.tes` to see the
+rejected callback's witness.
+
+### Declare permitted effects
 
 ```tessera
 use std.fs (readText)
@@ -2370,6 +2663,11 @@ bounded word, and the bounded frequency table. It lowercases each
 complete word with Unicode context; whitespace terminates that context.
 It reports malformed UTF-8 at the original byte offset and prints
 only after the input and limits have been checked.
+Its `count` helper uses `?` twice to flatten the nested results into a
+single `Result`: a read or decoding failure carries `Read(IOError)`, and
+`WordTooLong` and `TooManyKeys` retain their original constructors from
+`std.text`. The CLI adds argument and write errors through the same
+checked propagation.
 
 ```sh
 tessera run examples/std-word-count-stream.tes --args --stdout \
@@ -2428,6 +2726,71 @@ These APIs run on the CPU interpreter and require no provider grants or CUDA.
 ```sh
 tessera run tests/fixtures/bytes-utf8.tes - <<<'[4,[240,159],[153,130]]'
 ```
+
+### Search, edit and build Unicode text with `std.text`
+
+Import `use std.text as text`. These pure operations run on the CPU
+interpreter. They use Unicode 18.0.0 whitespace, extended grapheme and
+normalization data.
+
+| Operation | Semantics |
+|---|---|
+| `trim(text)` | Remove leading and trailing Unicode `White_Space`. Interior whitespace, the BOM and zero-width space are preserved. |
+| `find(text, needle)` | Return the first exact match as `Some` with a source-relative, half-open `ByteSpan`, or `None`. The empty needle matches at `0..0`. |
+| `split(text, separator)` | Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
+| `replace(capacity, text, needle, replacement)` | Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
+| `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
+
+Exact matches compare scalars without case folding or normalization, and
+can start or end inside an extended grapheme cluster. `length` and the
+built-in `slice` on strings use scalar positions. `scalarOffsets(text)`
+and `graphemeOffsets(text)` map zero-based scalar and extended grapheme
+positions to UTF-8 byte offsets. Both include the terminal offset, so empty
+input yields `[0]`. Look up two grapheme offsets to slice an intact cluster
+range with `sliceBytes(text, start, end)`. This function accepts half-open
+byte ranges only when both endpoints are scalar boundaries; it returns
+`Err(InvalidRange)` for an out-of-range, negative, reversed, or mid-scalar
+range, even if that range is empty.
+
+```sh
+tessera run tests/fixtures/text-search.tes - <<<'["e\u0301👩‍💻","\u0301",3,14]'
+tessera run tests/fixtures/text-search.tes - <<<'["é","",1,1]'
+tessera run tests/fixtures/text-edit.tes - <<<'["🙂a🙂","🙂","-",3]'
+tessera run tests/fixtures/text-edit.tes - <<<'["abc","","-",3]'
+```
+
+`builder(capacity)` starts an immutable text snapshot. `append(builder,
+text)` accepts complete `String` fragments and returns a new snapshot; keep
+the old one to retry or branch. `finish(builder)` concatenates those
+fragments verbatim. `join(capacity, separator, pieces)` inserts the separator
+between pieces, returns empty text for no pieces, and preserves empty
+pieces in a nonempty sequence. `formatInt(value)` prints a signed `Int`
+in ASCII decimal; `formatSignedInt(value)` also writes `+` for zero and
+positive values. Use these fragments or ordinary `f"…"` interpolation with
+the builder. These APIs don't apply locale-specific formatting or escaping.
+
+The capacity for a builder, join or replace counts **output UTF-8 bytes**.
+A negative capacity returns `ByteError(InvalidCapacity)`, and the first
+append that would go over capacity returns `ByteError(CapacityExceeded)`.
+The limit bounds the materialized output; `replace` first materializes the
+split pieces, and the builder encodes each fragment before appending.
+For incoming bytes, use `std.bytes.utf8Feed` and `utf8Finish` with a separate
+input byte limit. A successful feed can emit only part of an extended
+grapheme cluster; normalize after joining if the input may contain combining
+sequences across chunks.
+
+```sh
+tessera run tests/fixtures/text-builder.tes - <<<'[8,"é","🙂","ß",42]'
+tessera run tests/fixtures/text-utf8-builder.tes - <<<'[7,[[101],[204],[129],[240],[159],[153],[130]]]'
+tessera run tests/fixtures/text-utf8-builder.tes - <<<'[7,[[101],[204],[129],[240],[159],[255]]]'
+```
+
+Tessera composes search and builders from `std.bytes`, and implements
+replacement, joining, and formatting as ordinary library functions.
+Private CPU kernels traverse native UTF-8 for exact splitting, byte-range
+validation and offset enumeration, avoiding repeated suffix copies and
+scalar rescans. Trimming, grapheme segmentation and normalization use
+the toolchain's pinned Unicode tables.
 
 ### Round-trip text with ordinary Tessera functions
 
@@ -3112,10 +3475,8 @@ its TLS transport.
 
 `std.net` provides `resolve`, `connect`, `listen`, `accept`, `read`,
 `write` and `close`. `net.stream` operations use the originating connect
-or listen grant. `NetHandle` is scoped to one invocation; aliases share
-the same resource, and all remaining resources close at the end of the
-run. `parMap` callbacks cannot capture or receive network handles,
-including handles inside another value.
+or listen grant. `NetHandle` is [affine](#move-owned-resources); `close`
+consumes it, and all remaining resources close at the end of the run.
 A successful positive-size read returns up to 8 KiB, or empty at
 EOF. Failed writes close the connection because a prefix may already
 have reached the peer.

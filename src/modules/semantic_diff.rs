@@ -386,6 +386,9 @@ pub fn compare(old: &Project, new: &Project) -> Result<Review, String> {
                 if x.facts.capabilities != y.facts.capabilities {
                     aspects.push("capabilities_changed");
                 }
+                if x.facts.suspension != y.facts.suspension {
+                    aspects.push("suspension_changed");
+                }
                 if x.facts.schema != y.facts.schema {
                     aspects.push("schema_changed");
                 }
@@ -417,13 +420,13 @@ pub fn compare(old: &Project, new: &Project) -> Result<Review, String> {
         renames,
         definitions,
         diagnostics,
-        suspension: "unknown",
+        suspension: "static_possible",
         limitations: &[
             "Static review: no equivalence, compatibility or proof claim. Rename matches are candidates, and a renamed export may still break callers.",
             "Caller edges are resolved source references, including contracts and types; dynamic callbacks, unsupported constructs and unseen consumers may add dependencies.",
             "Dependency packages contribute only loaded modules; added or removed definitions in them may reflect a change in what is reachable.",
             "Checks and plans cover affected definitions in available frontends; plans are descriptive summaries, not a guarantee of failure order or native code behavior.",
-            "Suspension inference is unavailable; a pure effect set or unchanged plan does not establish non-suspension.",
+            "Suspension summaries cover possible calls and latent stream pulls. Missing facts are unknown; provider implementations can complete immediately.",
             "Evidence entries request rechecking; they do not assert that evidence exists or that a theorem key changed. Out-of-scope files and external assumptions are not reviewed.",
         ],
     })

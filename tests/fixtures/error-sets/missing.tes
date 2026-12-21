@@ -1,0 +1,12 @@
+use reading as read
+use writing as write
+
+work(selector) : Int → Result Int (ErrorSet (read.ReadError, write.WriteError)) ←
+  value ← read.read(selector)?
+  done ← write.write(selector)?
+  Ok(value)
+
+main(selector) : Int → Int ←
+  match work(selector)
+    Ok(value) → value
+    Err(read.Failed(offset)) → offset

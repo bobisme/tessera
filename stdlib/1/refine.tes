@@ -1,0 +1,23 @@
+## Port numbers exclude the zero used to request automatic binding.
+pub type PortNumber ← Int[1..65535]
+
+## Narrow an integer without aborting when the value is out of range.
+pub port(n) : Int → Result PortNumber String ←
+  if 1 ≤ n ≤ 65535 then Ok(toInt[1..65535](n)) else Err("port out of range")
+
+pub opaque type NonEmpty[item] ← NonEmptyParts(Type item, Seq (Type item))
+
+## Establish nonemptiness by supplying the first item explicitly.
+pub cons(first, rest) : Type item × Seq (Type item) → NonEmpty[Type item] ← NonEmptyParts(first, rest)
+
+## Narrow a sequence. An empty sequence has no witness.
+pub nonEmpty(items) : Seq (Type item) → Option (NonEmpty[Type item]) ←
+  count ← length(items)
+  if count > 0 then Some(NonEmptyParts(items[0], slice(1, count, items))) else None()
+
+pub first(value) : NonEmpty[Type item] → Type item ← match value
+  NonEmptyParts(first, rest) → first
+
+## The remaining sequence may be empty.
+pub rest(value) : NonEmpty[Type item] → Seq (Type item) ← match value
+  NonEmptyParts(first, rest) → rest

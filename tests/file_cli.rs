@@ -437,10 +437,19 @@ fn check_host_word_count(program: &str) {
     for (grant, error) in [(false, "Denied"), (true, "InvalidUtf8(byteOffset: 13)")] {
         fs::write(&path, b"valid prefix \xff").unwrap();
         let output = with_root(grant).output().unwrap();
+        let diagnostic = failure(&output);
         assert_eq!(
-            failure(&output)["message"],
+            diagnostic["message"],
             format!("entry returned Err(Read({error}))")
         );
+        if program == WORD_STREAM {
+            let origins = diagnostic["related"].as_array().unwrap();
+            let declaration = if grant { "text.tes" } else { WORD_STREAM };
+            assert!(
+                origins[0]["file"].as_str().unwrap().ends_with(declaration),
+                "{diagnostic}"
+            );
+        }
     }
 
     fs::write(&path, "Β β A").unwrap();

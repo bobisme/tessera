@@ -1,0 +1,6 @@
+use std.text as text
+use std.text (Error)
+use std.bytes (Span)
+
+main(source, needle, start, end) : String × String × Int × Int → ⟨scalars: Seq Int ∥ graphemes: Seq Int ∥ found: Option Span ∥ slice: Result String Error ∥ trimmed: String⟩ ←
+  ⟨scalars: text.scalarOffsets(source) ∥ graphemes: text.graphemeOffsets(source) ∥ found: text.find(source, needle) ∥ slice: text.sliceBytes(source, start, end) ∥ trimmed: text.trim(source)⟩

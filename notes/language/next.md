@@ -55,8 +55,8 @@ fill the budget.
 
 [`tessera semantic-diff OLD NEW`](../../GUIDE.md#compare-package-behavior)
 provides a read-only comparison of resolved package snapshots. It compares
-available static facts and flags evidence for rechecking. Suspension and
-full behavior equivalence remain unknown.
+available static facts, including suspension summaries, and flags evidence
+for rechecking. Full behavior equivalence remains unknown.
 
 `tessera review change.diff` should stage an ordinary patch in isolation.
 Show changed behavior, sharing, failure order, schemas, authority and
@@ -97,13 +97,14 @@ and keeps its constructor private across re-exports. Future work should
 track whether a proof or a runtime check discharged each obligation and
 prevent reuse of the original handle after consuming an open transaction.
 
-Loading two populations generates distinct scoped origins even at equal
-length. A customer mask cannot filter invoices. Preserve alignment through
-projection, mint a fresh origin after filtering or joining, and apply one
-selection to every aligned column. Pair examples with labels and parameters
-with optimizer state by the same rule. A persisted tenant identifier needs
-validation and authorized rebinding on restore. A brand alone grants no
-access.
+[`std.origin`](../../GUIDE.md#keep-rows-masks-and-optimizer-state-aligned)
+checks scoped origins for ordered CPU interpreter callbacks. Distinct loads
+cannot share masks or optimizer state, even at equal lengths. Projections
+retain the origin and selection and joins introduce fresh ones.
+[Tenant restore](../../GUIDE.md#restore-a-persisted-tenant-id) checks the
+persisted ID against the current grants and a trusted provider before opening
+a fresh scope. A brand alone grants no access. General identity-kind
+annotations, native lowering and deployment providers remain future work.
 
 Infer restricted record rows so updating `price` retains unknown fields
 and their types. [Preserving updates](../../TYPES.md#records-and-tuples)

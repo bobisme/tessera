@@ -406,8 +406,16 @@ impl InterfaceItem<'_> {
     }
 
     pub fn text(&self) -> String {
+        self.render(false)
+    }
+
+    pub fn text_with_witnesses(&self) -> String {
+        self.render(true)
+    }
+
+    fn render(&self, witnesses: bool) -> String {
         let prose = self.prose();
-        let details = self.details(&self.name, |path| path.display().to_string());
+        let details = self.details(&self.name, |path| path.display().to_string(), witnesses);
         if prose.is_empty() {
             details
         } else {
@@ -415,7 +423,12 @@ impl InterfaceItem<'_> {
         }
     }
 
-    pub(super) fn details(&self, name: &str, display: impl Fn(&Path) -> String) -> String {
+    pub(super) fn details(
+        &self,
+        name: &str,
+        display: impl Fn(&Path) -> String,
+        witnesses: bool,
+    ) -> String {
         let mut out = String::new();
         let visibility = if self.public { "pub " } else { "" };
         match &self.declaration {
@@ -513,7 +526,11 @@ impl InterfaceItem<'_> {
                 for binding in inferred_shape_bindings {
                     writeln!(out, "Inferred shape binding: {binding}").unwrap();
                 }
-                writeln!(out, "{effects}").unwrap();
+                if witnesses {
+                    writeln!(out, "{}", effects.with_witnesses()).unwrap();
+                } else {
+                    writeln!(out, "{effects}").unwrap();
+                }
                 match evidence {
                     Evidence::Unresolved => writeln!(out, "Evidence: unresolved").unwrap(),
                     Evidence::Missing => {

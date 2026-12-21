@@ -15,6 +15,7 @@ pub enum NodeKind {
     /// An import, type, test, property or sim declaration, with its tokens intact.
     Declaration,
     Effects,
+    NoSuspend,
     Spec,
     Clause,
     Suite,
@@ -613,6 +614,7 @@ impl Parser<'_> {
                 let expected = *base.get_or_insert(if line.indent == 0 { 2 } else { line.indent });
                 let kind = match word {
                     "effects" => Some(NodeKind::Effects),
+                    "noSuspend" => Some(NodeKind::NoSuspend),
                     "spec" => Some(NodeKind::Spec),
                     _ => None,
                 };
@@ -631,10 +633,18 @@ impl Parser<'_> {
                 }) {
                     self.report(
                         line.start,
-                        "expected optional 'effects', then optional 'spec', then '←'",
+                        "expected optional 'effects' and 'noSuspend' before optional 'spec', then '←'",
                     );
                 }
-                children.push(self.header_block(lines, &mut row, kind));
+                if kind == NodeKind::NoSuspend {
+                    children.push(self.take(kind));
+                    if self.pos != self.end {
+                        return Err(self.error("expected 'noSuspend' on its own line"));
+                    }
+                    row += 1;
+                } else {
+                    children.push(self.header_block(lines, &mut row, kind));
+                }
             }
         }
         let arrow = self.expect("←")?;
@@ -696,6 +706,9 @@ impl Parser<'_> {
             if line.indent <= header.indent || matches!(self.first(line), "←" | "spec" | "effects")
             {
                 break;
+            }
+            if kind == NodeKind::Effects && self.first(line) == "noSuspend" {
+                self.report(line.start, "align 'noSuspend' with 'effects' and '←'");
             }
             let expected = *indent.get_or_insert(line.indent);
             if line.indent != expected {

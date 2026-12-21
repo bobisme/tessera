@@ -1,0 +1,11 @@
+use std.text as text
+use std.text (Error)
+
+main(capacity, prefix, left, right, number) : Int × String × String × String × Int → Result (String, String, String, String, Result String Error) Error ←
+  empty ← text.builder(capacity)?
+  shared ← text.append(empty, prefix)?
+  leftBranch ← text.append(shared, left)?
+  rightBranch ← text.append(shared, right)?
+  signed ← text.formatSignedInt(number)
+  line ← text.join(capacity, ":", [text.formatInt(number),signed])
+  Ok((text.finish(empty), text.finish(shared), text.finish(leftBranch), text.finish(rightBranch), line))

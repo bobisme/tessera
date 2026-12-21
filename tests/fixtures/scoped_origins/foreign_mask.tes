@@ -1,0 +1,8 @@
+use std.origin as origin
+
+main(n) : Int → Seq Int ←
+  origin.withRows([n,n+1], customers ↦ cross(customers, n))
+
+cross(customers, n) ←
+  keep ← origin.mask(n ↦ n > 0, customers)
+  origin.withRows([n,n+1], invoices ↦ origin.select(keep, invoices, origin.values))

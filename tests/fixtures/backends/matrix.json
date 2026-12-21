@@ -126,6 +126,32 @@
     "input": "[[]]",
     "reject": {"all": {"line": 1, "reason": "private name 'ByteView'"}}
   },
+  "text_search": {
+    "source": "tests/fixtures/text-search.tes",
+    "dependencies": ["stdlib/1/text.tes", "stdlib/1/bytes.tes", "stdlib/1/valueOps.tes"],
+    "input": "[\"e\\u0301👩‍💻\",\"\\u0301\",3,14]"
+  },
+  "text_edit": {
+    "source": "tests/fixtures/text-edit.tes",
+    "dependencies": ["stdlib/1/text.tes", "stdlib/1/bytes.tes", "stdlib/1/valueOps.tes"],
+    "input": "[\"🙂a🙂\",\"🙂\",\"-\",3]"
+  },
+  "text_builder": {
+    "source": "tests/fixtures/text-builder.tes",
+    "dependencies": ["stdlib/1/text.tes", "stdlib/1/bytes.tes", "stdlib/1/valueOps.tes"],
+    "input": "[8,\"é\",\"🙂\",\"ß\",42]"
+  },
+  "text_utf8_builder": {
+    "source": "tests/fixtures/text-utf8-builder.tes",
+    "dependencies": ["stdlib/1/text.tes", "stdlib/1/bytes.tes", "stdlib/1/valueOps.tes"],
+    "input": "[7,[[101],[204],[129],[240],[159],[153],[130]]]"
+  },
+  "text_private_builder": {
+    "source": "tests/fixtures/text-private-builder.tes",
+    "dependencies": ["stdlib/1/text.tes", "stdlib/1/bytes.tes", "stdlib/1/valueOps.tes"],
+    "input": "[]",
+    "reject": {"all": {"line": 1, "reason": "private name 'TextBuilder'"}}
+  },
   "seq_transforms": {
     "source": "tests/fixtures/seq-transforms.tes",
     "dependencies": ["stdlib/1/seq.tes"],
@@ -176,5 +202,55 @@
   "parcel_history": {
     "source": "examples/parcel-history.tes",
     "dependencies": ["stdlib/1/test.tes", "stdlib/1/machine.tes", "stdlib/1/random.tes"]
+  },
+  "error_sets": {
+    "source": "tests/fixtures/error-sets/handled.tes",
+    "dependencies": ["tests/fixtures/error-sets/reading.tes", "tests/fixtures/error-sets/writing.tes"],
+    "input": "2"
+  },
+  "error_sets_missing": {
+    "source": "tests/fixtures/error-sets/missing.tes",
+    "dependencies": ["tests/fixtures/error-sets/reading.tes", "tests/fixtures/error-sets/writing.tes"],
+    "reject": {"all": {"line": 10, "reason": "non-exhaustive match; missing Err\\(Failed\\(false\\) from WriteError@"}}
+  },
+  "error_sets_narrow": {
+    "source": "tests/fixtures/error-sets/narrow.tes",
+    "dependencies": ["tests/fixtures/error-sets/reading.tes", "tests/fixtures/error-sets/writing.tes"],
+    "reject": {"all": {"line": 6, "reason": "postfix \\? cannot propagate WriteError@"}}
+  },
+  "scoped_origins": {
+    "source": "tests/fixtures/scoped_origins/aligned.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "[[[2,\"two\"],[-1,\"minus\"],[4,\"four\"]],[5,3]]"
+  },
+  "scoped_tenant_restore": {
+    "source": "tests/fixtures/scoped_origins/restore_id.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "[\"acme\"]",
+    "reject": {"interpreter": {"line": 3, "reason": "no provider bound for tenant.restore"}}
+  },
+  "scoped_foreign_mask": {
+    "source": "tests/fixtures/scoped_origins/foreign_mask.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "1",
+    "reject": {"all": {"line": 8, "reason": "origin mismatch: rows from"}}
+  },
+  "scoped_foreign_state": {
+    "source": "tests/fixtures/scoped_origins/foreign_state.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "1",
+    "reject": {"all": {"line": 8, "reason": "origin mismatch: parameters from"}}
+  },
+  "scoped_origin_escape": {
+    "source": "tests/fixtures/scoped_origins/escape.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "1",
+    "reject": {"all": {"line": 4, "reason": "cannot escape withRows"}}
+  },
+  "scoped_forged_tenant": {
+    "source": "tests/fixtures/scoped_origins/forged_tenant.tes",
+    "dependencies": ["stdlib/1/origin.tes"],
+    "input": "[\"acme\"]",
+    "reject": {"all": {"line": 4, "reason": "expected scoped Tenant, got String"}}
   }
 }

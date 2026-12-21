@@ -27,6 +27,7 @@ fn header(def: &Definition) -> Value {
         def.parameters.as_deref().map(fragments),
         fragments(&def.signature),
         def.effects.as_deref().map(fragments),
+        def.no_suspend.is_some(),
         def.spec.is_some(),
     ])
 }

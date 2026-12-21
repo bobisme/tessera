@@ -216,14 +216,161 @@ run(path, unit) ←
   task.readFile(file, 1)
 main(path) : String → Result Bytes IOError ← task.scope(run(path))
 "#;
+    let (_dir, entry) = fixture(source);
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let error = linked.ordered_plan().err().expect("accepted a moved file");
+    assert!(error.contains("already moved"), "{error}");
+}
+
+#[test]
+fn affine_files_move_through_generic_variants_records_and_ordered_maps() {
+    let source = include_str!("fixtures/resources/affine-transfer.tes");
     let (outcome, events, _) = run_script(source, Script::default());
-    let failure = outcome.unwrap_err();
-    assert_eq!(failure.class, FailureClass::Precondition);
-    assert!(
-        failure.message.contains("owned file has moved"),
-        "{failure}"
+    assert_eq!(outcome.unwrap(), "⟨result: Ok([7])⟩");
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "inner:open",
+            "outer:read",
+            "inner:join",
+            "inner:release",
+            "outer:complete",
+            "outer:join",
+            "outer:release",
+        ]
     );
-    assert_eq!(events, ["outer:open", "outer:join", "outer:release"]);
+
+    let (outcome, events, _) = run_script(
+        source,
+        Script {
+            fail_open: Some("inner"),
+            ..Script::default()
+        },
+    );
+    assert_eq!(outcome.unwrap_err().operation.as_deref(), Some("openFile"));
+    assert_eq!(
+        events,
+        ["outer:open", "inner:open", "outer:join", "outer:release"]
+    );
+}
+
+#[test]
+fn cancelling_a_child_with_affine_items_joins_and_releases_each_acquisition_once() {
+    let source = include_str!("fixtures/resources/affine-cancel.tes");
+    let (outcome, events, _) = run_script(source, Script::default());
+    assert_eq!(
+        outcome.unwrap(),
+        "⟨result: ⟨value: None ∥ timedOut: true ∥ tied: false⟩⟩"
+    );
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "inner:open",
+            "outer:read",
+            "inner:read",
+            "inner:complete",
+            "inner:join",
+            "inner:release",
+            "outer:complete",
+            "outer:join",
+            "outer:release",
+        ]
+    );
+}
+
+#[test]
+fn early_exit_from_ordered_fold_releases_the_unvisited_affine_items() {
+    let source = include_str!("fixtures/resources/affine-early-exit.tes");
+    let (outcome, events, _) = run_script(
+        source,
+        Script {
+            fail_read: Some("outer"),
+            ..Script::default()
+        },
+    );
+    assert_eq!(outcome.unwrap_err().operation.as_deref(), Some("readFile"));
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "inner:open",
+            "outer:read",
+            "inner:join",
+            "inner:release",
+            "outer:join",
+            "outer:release",
+        ]
+    );
+}
+
+#[test]
+fn affine_moves_reject_duplicates_and_callback_escapes_at_check_time() {
+    for (source, expected) in [
+        (
+            r#"use std.task as task
+type Parcel ← Parcel(OwnedFile)
+type Missing ← Absent | Gone
+type Errors ← ErrorSet (Parcel, Missing)
+wrap(file) : OwnedFile → Result Unit Errors ← Err(Parcel(file))
+run(path, unit) ← Ok(wrap(task.openFile(path)?))
+main(path) : String → Unit ← discard(task.scope(run(path)))"#,
+            "cannot return an affine value outside its task scope",
+        ),
+        (
+            include_str!("fixtures/resources/affine-duplicate.tes"),
+            "already moved",
+        ),
+        (
+            "use std.task as task\n\
+             run(path, unit) ←\n  file ← task.openFile(path)?\n  \
+             _ ← if path = \"outer\" then length([file]) else 0\n  \
+             task.readFile(file, 1)\n\
+             main(path) : String → Result Bytes IOError ← task.scope(run(path))",
+            "already moved",
+        ),
+        (
+            include_str!("fixtures/resources/affine-capture.tes"),
+            "cannot move an affine capture",
+        ),
+        (
+            include_str!("fixtures/resources/affine-parallel.tes"),
+            "parMap cannot send or capture an affine value",
+        ),
+        (
+            "use std.task as task\n\
+             type Parcel ← Parcel(OwnedFile)\n\
+             child(parcel, unit) ←\n  match parcel\n    Parcel(f) → discard(task.readFile(f, 1))\n\
+             run(path, unit) ←\n  file ← task.openFile(path)?\n  \
+             item ← Parcel(file)\n  \
+             _ ← task.spawn(child(item), [])\n  \
+             Ok(())\n\
+             main(path) : String → Result Unit IOError ← task.scope(run(path))",
+            "spawn cannot capture an affine value",
+        ),
+        (
+            "use std.task as task\n\
+             type Parcel ← Parcel(OwnedFile)\n\
+             run(path, unit) ← Ok(Parcel(task.openFile(path)?))\n\
+             main(path) : String → Unit ← discard(task.scope(run(path)))",
+            "cannot return an affine value outside its task scope",
+        ),
+        (
+            "use std.task as task\n\
+             run(path, unit) ←\n  file ← task.openFile(path)?\n  \
+             items ← [file]\n  \
+             _ ← task.readFile(items[0], 1)?\n  \
+             task.readFile(items[0], 1)\n\
+             main(path) : String → Result Bytes IOError ← task.scope(run(path))",
+            "already moved",
+        ),
+    ] {
+        let (_dir, entry) = fixture(source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let error = linked.ordered_plan().err().expect(source);
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[test]

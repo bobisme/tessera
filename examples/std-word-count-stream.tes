@@ -3,19 +3,25 @@ use textFormats (printReport)
 use std.fs (streamFile)
 use std.io (print)
 use std.path (fromNative)
-use std.text (countUtf8Words, WordLimitError, WordTooLong as LongWord)
+use std.text (countUtf8Words, WordLimitError)
 
-type CountError ← Usage | Arguments(IOError) | Read(IOError) | WordTooLong | TooManyKeys | Write(IOError)
+type UsageError ← Usage()
+type ArgumentsError ← Arguments(IOError)
+type ReadError ← Read(IOError)
+type WriteError ← Write(IOError)
+type InputError ← ErrorSet (ReadError, WordLimitError)
+type ReportError ← ErrorSet (InputError, WriteError)
+type CountError ← ErrorSet (UsageError, ArgumentsError, ReportError)
 
-limit(error) : WordLimitError → CountError ←
-  if error = LongWord then WordTooLong else TooManyKeys
-
-report(path) : Path → Result Unit CountError ←
+count(path) : Path → Result (Map String Int) InputError ←
   chunks ← streamFile(1, path)
   result ← (countUtf8Words((8388608, 64, 128), chunks) → mapErr(Read))?
-  counts ← (result → mapErr(limit))?
-  counts → printReport → print → mapErr(Write)
+  Ok(result?)
+
+report(path) : Path → Result Unit ReportError ←
+  counts ← count(path)?
+  Ok((counts → printReport → print → mapErr(Write))?)
 
 main() : () → Result Unit CountError ←
   argv ← (args() → mapErr(Arguments))?
-  if length argv ≠ 1 then Err(Usage) else report(fromNative(argv[0]))
+  if length argv ≠ 1 then Err(Usage) else Ok(report(fromNative(argv[0]))?)

@@ -1,0 +1,5 @@
+use std.text as text
+use std.text (Error, NFC, NFD, NFKC, NFKD)
+
+main(source, needle, replacement, capacity) : String × String × String × Int → ⟨split: Result (Seq String) Error ∥ replaced: Result String Error ∥ nfc: String ∥ nfd: String ∥ nfkc: String ∥ nfkd: String⟩ ←
+  ⟨split: text.split(source, needle) ∥ replaced: text.replace(capacity, source, needle, replacement) ∥ nfc: text.normalize(source, NFC) ∥ nfd: text.normalize(source, NFD) ∥ nfkc: text.normalize(source, NFKC) ∥ nfkd: text.normalize(source, NFKD)⟩

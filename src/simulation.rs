@@ -1493,7 +1493,8 @@ impl EffectProvider for WorldProvider<'_, '_> {
             Capability::NetResolve
             | Capability::NetConnect
             | Capability::NetListen
-            | Capability::NetStream => return false,
+            | Capability::NetStream
+            | Capability::TenantRestore => return false,
             Capability::MonotonicClock | Capability::Timer => ProviderVersion::VirtualMonotonicV1,
         };
         self.0.providers.contains(&version)

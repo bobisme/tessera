@@ -1,0 +1,44 @@
+use std.machine (scanMachine)
+
+type State ← Pending() | Authorized(Bool) | Shipping(Bool) | Shipped() | DuplicateShipment() | Cancelled()
+type Event ← Authorize() | Confirm() | RequestShip() | Dispatched() | Cancel()
+type Command ← Dispatch()
+type Rejection ← UnexpectedEvent()
+type Change ← ⟨state: State ∥ commands: Seq Command⟩
+type Decision ← Result (Option Change) Rejection
+type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
+
+initial() : () → State ← Pending()
+
+terminal(state) : State → Bool ←
+  match state
+    Shipped → true
+    DuplicateShipment → true
+    Cancelled → true
+    _ → false
+
+step(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Shipped, RequestShip) → accept(Shipping(true), [Dispatch()])
+    _ → stepFixed(state, event)
+
+stepFixed(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Pending, Authorize) → accept(Authorized(false), [])
+    (Pending, Cancel) → accept(Cancelled(), [])
+    (Authorized(false), Confirm) → accept(Authorized(true), [])
+    (Authorized(true), RequestShip) → accept(Shipping(false), [Dispatch()])
+    (Shipping(false), Dispatched) → accept(Shipped(), [])
+    (Shipping(true), Dispatched) → accept(DuplicateShipment(), [])
+    (Shipped, RequestShip) → Ok(None())
+    _ → Err(UnexpectedEvent())
+
+accept(state, commands) : State × Seq Command → Decision ←
+  Ok(Some(⟨state: state ∥ commands: commands⟩))
+
+duplicateEvents() : () → Seq Event ←
+  [Authorize(),Confirm(),RequestShip(),Dispatched(),RequestShip(),Dispatched()]
+
+main() : () → Seq Snapshot ← scanMachine(step, initial(), duplicateEvents())
+
+fixedReplay() : () → Seq Snapshot ← scanMachine(stepFixed, initial(), duplicateEvents())

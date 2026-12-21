@@ -200,7 +200,11 @@ impl Page<'_> {
                 writeln!(self.out, "{}", plain_text(prose_line(doc))).unwrap();
             }
         }
-        let details = item.details(&item.name, |path| self.sites[path].1.display().to_string());
+        let details = item.details(
+            &item.name,
+            |path| self.sites[path].1.display().to_string(),
+            false,
+        );
         self.out.push('\n');
         code(&mut self.out, &details);
         if self.options.source_links

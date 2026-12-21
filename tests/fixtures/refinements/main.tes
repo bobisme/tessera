@@ -1,0 +1,15 @@
+use self.api as refine
+
+main(n, items) : Int × Seq Int → (Result Int String, Option Int, Option Int, String) ←
+  number ← match refine.checkedPort(n)
+    Ok(port) → refine.checkedPort(port + 1)
+    Err(error) → Err(error)
+  (number, firstItem(refine.nonEmpty(items)), firstTail(refine.nonEmpty(items)), refine.first(refine.cons("hello", ["world"])))
+
+firstItem(value) : Option (refine.NonEmpty[Int]) → Option Int ← match value
+  Some(items) → Some(refine.first(items))
+  None → None
+
+firstTail(value) : Option (refine.NonEmpty[Int]) → Option Int ← match value
+  Some(items) → firstItem(refine.nonEmpty(refine.rest(items)))
+  None → None

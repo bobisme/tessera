@@ -261,6 +261,7 @@ impl Kind {
             | Self::Dense(el, _)
             | Self::Option(el)
             | Self::Transition(el)
+            | Self::Branded(_, _, el)
             | Self::Secret(el) => el.has_stream(),
             Self::Map(a, b) | Self::Result(a, b) => a.has_stream() || b.has_stream(),
             Self::Tuple(items) => items.iter().any(Self::has_stream),
@@ -320,6 +321,9 @@ pub(super) fn check_operands(
         let captures: BTreeSet<_> = captures(body, &previous[body.steps.clone()]).collect();
         if captures.iter().any(|&id| slots[id].has_stream()) {
             return Err("a stream callback cannot capture another Stream".into());
+        }
+        if captures.iter().any(|&id| slots[id].contains_brand(None)) {
+            return Err("a stream callback cannot capture a scoped origin".into());
         }
         region.captures = captures.into_iter().collect();
     }

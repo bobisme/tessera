@@ -1,0 +1,19 @@
+use std.task as task
+
+pub opaque type Parcel[a] ← ParcelValue(Type a)
+
+takeFirst(queue, parcel) ←
+  match parcel
+    ParcelValue(file) → task.send(queue, file)
+
+run(path, unit) ←
+  queue ← task.fileChannel(2)
+  first ← task.openFile(path)?
+  second ← task.openFile("inner")?
+  parcels ← ⟨first: ParcelValue(first) ∥ second: ParcelValue(second)⟩
+  _ ← map(takeFirst(queue.sender), [parcels.first,parcels.second])
+  match task.receive(queue.receiver)
+    Some(file) → task.readFile(file, 1)
+    None → Ok(encodeUtf8(""))
+
+main(path) : String → Result Bytes IOError ← task.scope(run(path))

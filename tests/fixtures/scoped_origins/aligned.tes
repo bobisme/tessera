@@ -1,0 +1,18 @@
+use std.origin as origin
+
+main(rows, parameters) : Seq (Int, String) × Seq Int → (Seq Int, Seq String, Seq (Int, Int)) ←
+  aligned ← origin.withRows(rows, align)
+  (aligned.0, aligned.1, origin.withParameters(parameters, optimize))
+
+align(rows) ←
+  keep ← origin.mask(row ↦ row.0 > 0, rows)
+  origin.select(keep, rows, columns)
+
+columns(rows) ←
+  examples ← origin.project(row ↦ row.0, rows)
+  labels ← origin.project(row ↦ row.1, rows)
+  (origin.values(examples), origin.values(labels))
+
+optimize(parameters) ←
+  state ← origin.state(x ↦ 2 × x, parameters)
+  origin.pairState(state, parameters)

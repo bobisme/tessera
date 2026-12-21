@@ -1,0 +1,20 @@
+use std.task as task
+use std.time as clock
+
+readOne(count, entry) ← task.readFile(entry.file, count)
+
+worker(path, unit) ←
+  first ← task.openFile(path)?
+  second ← task.openFile("inner")?
+  files ← [⟨file:first⟩,⟨file:second⟩]
+  _ ← map(readOne(1), files)
+  _ ← clock.sleep(clock.nanoseconds(5))
+  _ ← task.yield()
+  Ok(())
+
+run(path, unit) ←
+  start ← clock.monotonicNow()
+  ticket ← task.spawn(worker(path), ["fs.readFile","time.timer"])
+  task.joinUntil(ticket, clock.after(start, clock.nanoseconds(5)))
+
+main(path) : String → ⟨value: Option (Result Unit IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))

@@ -30,6 +30,27 @@ fn diff(root: &Path, args: &[&str]) -> Vec<Value> {
 }
 
 #[test]
+fn removing_a_suspension_constraint_changes_the_public_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "pub identity(x) : Int → Int\n  noSuspend\n  ← x\n";
+    package(root, "old", "1.0.0", "", source);
+    package(
+        root,
+        "new",
+        "1.0.1",
+        "",
+        &source.replace("  noSuspend\n", ""),
+    );
+    let changes = diff(root, &["old", "new"]);
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["aspect"] == "no_suspend" && c["risk"] == "potentially_breaking")
+    );
+}
+
+#[test]
 fn ignores_version_labels_docs_and_formatting_but_checks_expanded_types() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

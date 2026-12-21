@@ -3181,3 +3181,27 @@
 1797814072756402	1	itc:AQ		item.move	bn-203	{"state":"doing"}	blake3:gYGavQV-15oo65eU30Q_jOrTIqCaDf5CO78V6QP6wSE
 1797814072768023	1	itc:AQ		item.assign	bn-203	{"action":"assign","agent":"1"}	blake3:oYwjORaVsKD5FwkpPMcyl-Ur9kor7m0NyK7xaIaQG4Q
 1797814524680129	1	itc:AQ		item.move	bn-203	{"reason":"Added opt-in factored residual search with verified partitions, additive depth and local replay. Documented 6699 to 401 solves and 89 to 153 regression. 84 release tests, six unit tests, Lean, Clippy, formatting and example passed.","state":"done"}	blake3:DAUPlJZVzo8hHowp2AAShDcNY2nr4fDMJaXQ_CfzMgA
+1797814241819194	tessera-i5b	itc:AQ		item.move	bn-1i52	{"reason":"Reviewed noSuspend and semantic diff integration, Unicode offset and capacity semantics, concrete BFS with witness replay and bounded unknown. 75 tests passed across five suites, 10 ignored.","state":"done"}	blake3:3YgmdWuFL5x9c5QYR5o8eBu-rjQD04jLvQRdNO0N4Mo
+1797814241842304	tessera-i5b	itc:AQ		item.move	bn-rgw6	{"reason":"Reviewed noSuspend and semantic diff integration, Unicode offset and capacity semantics, concrete BFS with witness replay and bounded unknown. 75 tests passed across five suites, 10 ignored.","state":"done"}	blake3:_02U3rCYZO33nI0HLLKFQn8DdI0-iEKKQYPcDxuJ0Fw
+1797814241862851	tessera-i5b	itc:AQ		item.move	bn-27cs	{"reason":"Reviewed noSuspend and semantic diff integration, Unicode offset and capacity semantics, concrete BFS with witness replay and bounded unknown. 75 tests passed across five suites, 10 ignored.","state":"done"}	blake3:Jzwt_2RB_a6exy66kH3xa9CRsvwBSVXrGBDZPP4Tw8I
+1797814241885483	tessera-i5b	itc:AQ		item.move	bn-2ow9	{"state":"doing"}	blake3:jW3-lsRm4xLX-YqyBJ8I4gdTtmvdvE8G9jo6Y-9KBb8
+1797814241890789	tessera-i5b	itc:AQ		item.assign	bn-2ow9	{"action":"assign","agent":"tessera-i5b"}	blake3:Hrd1v9xWz02zknvXzDy3UkzoaZItqFZwasZSE6IIi3o
+1797814271308037	tessera-i5b	itc:AQ		item.move	bn-31oc	{"reason":"Reviewed narrowing evidence, affine move and cleanup paths and exhaustive error-set propagation. 121 integrated tests passed in 10 suites.","state":"done"}	blake3:SuniS_smLhEd5Y1GTKE_JO5ifSAfPbStkRyuR7eKyO0
+1797814271346412	tessera-i5b	itc:AQ		item.move	bn-zlz5	{"reason":"Reviewed narrowing evidence, affine move and cleanup paths and exhaustive error-set propagation. 121 integrated tests passed in 10 suites.","state":"done"}	blake3:T8a_aD0t5oTLcdmE4y_BNqgV8nj-LOZBw2BXM41V37Y
+1797814271380656	tessera-i5b	itc:AQ		item.move	bn-3dea	{"reason":"Reviewed narrowing evidence, affine move and cleanup paths and exhaustive error-set propagation. 121 integrated tests passed in 10 suites.","state":"done"}	blake3:vfk32iGJQfdnmBSxorWki5P8KaRTvE1YYGOdIMWctqg
+1797814271434435	tessera-i5b	itc:AQ		item.move	bn-39n2	{"state":"doing"}	blake3:Ggv0sKPOj3AgQupVFvn5Bhlk29ToRcdA8qqYzgG8myM
+1797814271442732	tessera-i5b	itc:AQ		item.assign	bn-39n2	{"action":"assign","agent":"tessera-i5b"}	blake3:UPQV4ykuy6gUBadICLMRSYfT0mnRUISkx5ldPRjpDBw
+1797814271470989	tessera-i5b	itc:AQ		item.move	bn-1mkw	{"state":"doing"}	blake3:xeALbAAIYahu4bvUe_pyqPN_19zE_yTH230LW0zGACg
+1797814271480902	tessera-i5b	itc:AQ		item.assign	bn-1mkw	{"action":"assign","agent":"tessera-i5b"}	blake3:R2-RTUYBdW3-4Z1YSZCrG-9vHmAu-oEF4TnxN9kTdac
+1797814271514303	tessera-i5b	itc:AQ		item.move	bn-9f0g	{"state":"doing"}	blake3:5PvO0ij8BlRpanj5ErMbID_NdyXL98pkysTgf_J8WJs
+1797814271522525	tessera-i5b	itc:AQ		item.assign	bn-9f0g	{"action":"assign","agent":"tessera-i5b"}	blake3:pk0YFYRU1Bhs7T-c5xoPhjAjhxDqWVLSZvYWUXdtF5c
+1797814374817040	tessera-i5b	itc:AQ		item.create	bn-kj2c	{"kind":"task","title":"Reconcile affine error-set traversal and integrated capability probes"}	blake3:Xi3_3Kjl2BL0PyJ1mwk6m-9Kbig4o0bXye1gWnZIDiA
+1797814383812760	tessera-i5b	itc:AQ		item.move	bn-kj2c	{"state":"doing"}	blake3:GDeoZQ2n7RgPhOhiE-qS1aguD_48GykDEyMUmTBs05o
+1797814383817950	tessera-i5b	itc:AQ		item.assign	bn-kj2c	{"action":"assign","agent":"tessera-i5b"}	blake3:YGICWSbTN-pORhgV6N5XmqZfiEo7p_YjgjBniTGzHug
+1797814482683640	tessera-i5b	itc:AQ		item.move	bn-kj2c	{"reason":"Resource traversal now follows error set members; test rejects an escaping owned file. API diff tests passed. 10 unmatched matrix diagnostics are documented in the existing capability matrix (helper arity, free axis and missing precision locations).","state":"done"}	blake3:ey8KW9BJnx8SRKfE0XnMQXSy6MMsb46dzZiOQNuteJI
+1797814593249081	tessera-i5b	itc:AQ		item.move	bn-zjk5	{"reason":"Reviewed proof and adequacy provenance, generative identities, tenant grant checks and affine boundaries. 61 integrated tests passed with Lean 4.36.0 including ignored cases.","state":"done"}	blake3:gVdTg9LnTr4_zXWPECrEOf_M-f3l2qMBkIUaBBgjFss
+1797814593298945	tessera-i5b	itc:AQ		item.move	bn-2e9s	{"reason":"Reviewed proof and adequacy provenance, generative identities, tenant grant checks and affine boundaries. 61 integrated tests passed with Lean 4.36.0 including ignored cases.","state":"done"}	blake3:GKYx2W_NFOP7NnqvnvwyxTp57LItThIae-wwWZlD65U
+1797814593339687	tessera-i5b	itc:AQ		item.move	bn-v0u5	{"state":"doing"}	blake3:QdAXUOaFmr-N3S_l30Rg0IwpRY0KPJQ72rhGgfb9HWk
+1797814593357377	tessera-i5b	itc:AQ		item.assign	bn-v0u5	{"action":"assign","agent":"tessera-i5b"}	blake3:tsUUqH70HGf3ZLSkh0yGGZjjfw-AjK7Mw-3P3F_j1DA
+1797814593386417	tessera-i5b	itc:AQ		item.move	bn-6v0b	{"state":"doing"}	blake3:PBlH10aYFQ1_OkcgBV5aRUXiWPi75INSD-8iWVzUI-c
+1797814593398589	tessera-i5b	itc:AQ		item.assign	bn-6v0b	{"action":"assign","agent":"tessera-i5b"}	blake3:adAwVVBJ6AWeqil_clTAMgEhrtBY7pLbSmGwlV6CVGw

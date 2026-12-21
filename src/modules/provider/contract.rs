@@ -152,6 +152,13 @@ impl EffectBindings<'_> {
             Capability::Stdout => allowed(&|grant| grant.stdout),
             Capability::Stderr => allowed(&|grant| grant.stderr),
             Capability::Arguments => allowed(&|grant| grant.args),
+            Capability::TenantRestore => {
+                common_key(self.grants[0], allowed, |grant| &grant.tenant_restore)
+                    && keys.into_iter().flatten().all(|key| {
+                        key.to_str()
+                            .is_some_and(|id| allowed(&|grant| grant.tenant_restore.contains(id)))
+                    })
+            }
             Capability::Environment => {
                 common_key(self.grants[0], allowed, |grant| &grant.env)
                     && keys.into_iter().flatten().all(|key| {

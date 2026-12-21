@@ -93,8 +93,10 @@ Use `Option a = None | Some(a)` for ordinary absence and
 `Result a e = Ok(a) | Err(e)` for expected failure with information.
 Both are ordinary values. Ignoring a result requires explicit handling or
 discard with a lint. Postfix `?` unwraps `Ok` or returns `Err` from the
-nearest enclosing result-returning function or lambda. Require the same
-error type or an explicit `mapErr`. No implicit conversion from `Option`.
+nearest enclosing result-returning function or lambda. The return type
+must admit the propagated error, including by membership in a closed
+[`ErrorSet`](../../GUIDE.md#compose-and-handle-recoverable-errors). Use
+`mapErr` for explicit conversion. No implicit conversion from `Option`.
 `?` never catches a checked failure. A whole-body `← ?` remains a hole.
 
 ```tessera

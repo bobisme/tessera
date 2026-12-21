@@ -51,6 +51,20 @@ execution. Run the positive and negative import fixtures with
 See [CI evidence and proof gates](../../GUIDE.md#ci-evidence-and-proof-gates)
 for the report, dependency keys and trust boundary.
 
+## Assurance queries
+
+| Evidence | CPU | CUDA / CUDA Tree / cuBLAS |
+|---|---|---|
+| Resolved subject, source clauses, possible effects and host declarations | `assurance manifest` and `assurance assumptions`; no providers or Lean needed by default | No device analysis or execution |
+| Local list-model proof applications and receipts | Same proof scope as `test --ci`; proof flags require Lean 4.36.0 for checker identification or elaboration | No GPU proof coverage |
+| Specification adequacy | Pure scalar `Result` probe with explicit finite bounds, observations and negative/inconclusive cases; static authority comparison | No GPU probe |
+| Deployment, native executable correctness and temporal guarantees | Unverified by these queries | Unverified |
+
+Run `cargo test --locked --offline --test assurance` for the CPU-only
+fixtures. With Lean 4.36.0, add `-- --include-ignored` to exercise fresh
+proofs and compatible, stale and selectively reused CI receipts. See
+[assurance manifests and assumptions](../../GUIDE.md#inspect-assurance-manifests-and-assumptions).
+
 ## Native dependency inventory
 
 | Build path | Tessera components | Deployment inventory |
@@ -193,23 +207,45 @@ The UTF-8 fixture decodes a scalar split across chunks. The tests in
 capacity overflow, view spans and search, signed and unsigned reads,
 and builder snapshots.
 
+## Unicode text probes
+
+These fixtures exercise
+[`std.text`](../../GUIDE.md#search-edit-and-build-unicode-text-with-stdtext).
+The new pure text kernels and ordered builders are interpreter features.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `text_search` | A | A | A | A | U | U | A |
+| `text_edit` | A | A | A | A | U | U | A |
+| `text_builder` | A | A | A | A | U | U | A |
+| `text_utf8_builder` | A | A | A | A | U | U | A |
+| `text_private_builder` | R | R | R | R | R | R | R |
+
+[`std_text.rs`](../../tests/std_text.rs) also checks mid-scalar slices,
+trim boundaries, canonical and compatibility normalization, capacity
+failures, and malformed or truncated UTF-8 across multiple chunks.
+
 ## State machine coverage
 
 The CPU-hosted [`machine inspect`](../../GUIDE.md#inspect-transition-coverage)
-command analyzes ordinary scalar definitions without executing a workload
-or lowering to native CPU or CUDA code:
+command analyzes ordinary scalar definitions and optionally
+[searches and replays concrete histories](../../GUIDE.md#find-and-replay-a-shortest-event-history)
+on the scalar interpreter. It does not lower to native CPU or CUDA code.
 
 | Source | `machine inspect` |
 |---|---|
 | `order_machine` | Constructor-pair graph with source links and payload guard uncertainty |
 | `http_queue_machine` (`src/service.tes`, `--initial open --event-field event`) | Constructor-pair graph through the timed event wrapper and expanded helpers |
-| [`coverage.tes`](../../tests/fixtures/machine/coverage.tes) | Guard-dependent overlap, unreachable state and nonterminal dead end; alternate `--step stepUnknown` reports unknown destination |
+| [`coverage.tes`](../../tests/fixtures/machine/coverage.tes) | Guard-dependent overlap, dead end, unknown destination and unreachable constructor in static analysis; concrete payload samples traverse real guards and give bounded evidence |
+| [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes) | Six-event shortest replay with two dispatch intents; `--step stepFixed` exhausts the complete finite alphabet without reaching duplicate shipment |
 | [`missing.tes`](../../tests/fixtures/machine/missing.tes), [`unreachable-arm.tes`](../../tests/fixtures/machine/unreachable-arm.tes) | Rejected by the typed match checker with source locations |
 | `machine_effect_bound` | The effectful step is rejected |
 
-The inspection graph over-approximates policy decisions by constructor,
-and does not provide concrete reachability witnesses or analyze command
-payloads. These probes run in `cargo test --locked --test machine`.
+The static graph over-approximates policy decisions by constructor.
+Concrete queries report observed commands without executing them. A negative
+query is conclusive only when the complete nullary-event alphabet and the
+reachable state space have both been explored within budget. These probes
+run in `cargo test --locked --test machine`.
 
 ## Specification adequacy
 
@@ -266,8 +302,10 @@ scalar signatures.
 |---|---|---|---|
 | Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Effectful callbacks are unsupported; existing pure array lowering is separate | Effectful callbacks are unsupported |
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | Higher-order provider-backed streams are unsupported | Higher-order provider-backed streams are unsupported |
+| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | Affine execution unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
 | Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Provider-backed entries unsupported | Provider-backed entries unsupported |
+| Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
 under `ordered_effects` and `streams`. They compare interpreter modes and
@@ -275,6 +313,31 @@ cover rejected effect bounds, denied grants without provider dispatch, and
 latent effects of a producer returned by a supplied factory. This source
 inference does not extend the scalar interpreter's type or callable
 representation restrictions.
+
+## Recoverable error sets
+
+[`ErrorSet` and checked `?`](../../GUIDE.md#compose-and-handle-recoverable-errors)
+compose closed sets of inspectable nominal variants on the scalar CPU
+interpreter. The [streaming word-count CLI](../../examples/std-word-count-stream.tes)
+uses the same mechanism with providers bound explicitly. Standalone
+native CPU and CUDA do not lower these `Result` paths.
+
+```sh
+python3 tests/capability_matrix.py --fixture error_sets \
+  --fixture error_sets_missing --fixture error_sets_narrow
+```
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `error_sets` | A | A | A | A | U | U | A |
+| `error_sets_missing` | R | R | R | R | R | R | R |
+| `error_sets_narrow` | R | R | R | R | R | R | R |
+
+The negative fixtures are rejected during source checking, before effects
+or target lowering. The first is missing one module's `Failed` constructor;
+handling the other module's identically named constructor does not cover it.
+The second tries to propagate an error absent from the declared return type.
+Checks and editor diagnostics use explicitly typed linked definitions.
 
 ## Parameterized opaque variants
 
@@ -305,6 +368,57 @@ exercise bounded reads through callbacks, live and simulated providers,
 scalar replay and static task delegations. See the
 [provider binding guide](../../GUIDE.md#bind-provider-requirements)
 for the grant and recovery limits.
+
+## Suspension constraints
+
+The [`noSuspend` fixtures](../../tests/fixtures/no-suspend) cover a pure
+ordered map and fold, a latent provider operation, and rejected transitive
+callback and stream calls. Suspension is conservatively inferred across
+provider bindings; this check does not introduce new target support for
+provider-backed code.
+
+## Checked refinements
+
+| Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
+|---|---|---|---|
+| `std.refine.PortNumber` (`Int[1..65535]`) and recoverable `port` factory | Supported; arithmetic produces an ordinary `Int` that can be checked again | Existing interval support; the library factory's `Result` needs the interpreter | Library factory unsupported |
+| `std.refine.NonEmpty[a]` | Opaque head/tail witness; narrow a `Seq a` or supply its first item; tails need a new check | Generic opaque variants unsupported | Generic opaque variants unsupported |
+| `tessera obligations` | Static JSON report over the typed scalar entry, with `proved`, `runtime_checked` and `unresolved` statuses | No native or GPU artifact required | No CUDA toolchain or device required |
+
+The [refinement fixtures](../../tests/fixtures/refinements) cover validated
+construction across re-exports, empty and out-of-range input, guarantees lost
+after a transformation, opaque constructor visibility and branch-local
+evidence. The report does not certify arbitrary predicates or establish
+backend parity. See [how to inspect refinements](../../GUIDE.md#narrow-values-and-inspect-refinement-obligations).
+
+## Scoped origins
+
+The [scoped origin fixtures](../../tests/fixtures/scoped_origins) exercise
+same-origin projection, selection, keyed joins, parameter/state pairing,
+nested escape rejection and grant-checked revalidation. Rerun the CLI and
+editor probes with:
+
+```sh
+python3 tests/capability_matrix.py --fixture scoped_origins --fixture scoped_tenant_restore \
+  --fixture scoped_foreign_mask --fixture scoped_foreign_state \
+  --fixture scoped_origin_escape --fixture scoped_forged_tenant
+cargo test --locked --offline --test scoped_origins
+```
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `scoped_origins` | A | A | A | A | U | U | A |
+| `scoped_tenant_restore` | A | R (no CLI provider) | A | A | U | U | A |
+| `scoped_foreign_mask` | R | R | R | R | R | R | R |
+| `scoped_foreign_state` | R | R | R | R | R | R | R |
+| `scoped_origin_escape` | R | R | R | R | R | R | R |
+| `scoped_forged_tenant` | R | R | R | R | R | R | R |
+
+`check` type-checks the reachable specialized callbacks. It does not generate
+a proof. The Rust test embeds a registry and checks successful rebind,
+revocation, unknown IDs and each denied grant layer. The default CLI,
+simulation and replay do not provide a tenant registry. Neither scoped
+values nor fresh runtime identity witnesses have a wire representation.
 
 ## Seeded execution comparisons
 
@@ -372,7 +486,8 @@ command over resolved production snapshots.
 |---|---|---|---|
 | API, declarations, callers, contracts, authority and codec schemas | Compared across package snapshots, with source-linked reference candidates | Not required | Not required |
 | Lowered plans and diagnostics | Available frontend summaries and static diagnostics; unavailable checks remain unknown | Not executed | Not executed |
-| Suspension, compatibility, observed behavior and proof validity | No inference or certification; affected evidence is flagged for rechecking | Not executed | Not executed |
+| Suspension | Compares static immediate and latent summaries and `noSuspend` constraints when available | Not executed | Not executed |
+| Compatibility, observed behavior and proof validity | Affected evidence is flagged for rechecking | Not executed | Not executed |
 
 Run `cargo test --locked --offline --test semantic_diff` for the
 [two-package comparison](../../tests/fixtures/semantic-diff), staged

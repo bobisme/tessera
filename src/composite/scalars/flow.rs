@@ -310,6 +310,7 @@ fn operands(step: &Step) -> impl Iterator<Item = usize> + '_ {
 
 fn authority_operands(step: &Step) -> impl Iterator<Item = usize> {
     match step.op {
+        ScalarOp::Origin(_) => [Some(step.src), None],
         ScalarOp::Host(HostOp::Rename | HostOp::TryRename, args) => [Some(step.src), args[0]],
         ScalarOp::Host(HostOp::Network(NetworkOp::Resolve), args) => [Some(step.src), args[0]],
         ScalarOp::Host(

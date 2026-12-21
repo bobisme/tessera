@@ -158,8 +158,9 @@ unequal. String ordering compares Unicode scalar sequences.
 | `text.words(s)` | Nonempty tokens split on Unicode 18.0.0 `White_Space`, preserving punctuation |
 | `text.lower(s)` | Unicode 18.0.0 full default lowercase mapping with context, without locale tailoring or normalization |
 
-Use `use std.text as text` for all five named text operations, or import
-`lower` and `words` selectively. The UTF-8 operations and `toByte` are
+Use `use std.text as text` for these and the
+[search, normalization, and builder APIs](GUIDE.md#search-edit-and-build-unicode-text-with-stdtext),
+or import individual operations. The UTF-8 operations and `toByte` are
 also available through `use std.bytes as bytes`.
 
 Offsets are zero-based. Negative or out-of-range indices and reversed
@@ -562,11 +563,19 @@ decode(bytes) : Bytes → Result Int Utf8Error ←
 
 Postfix `?` extracts the `Ok` payload. On `Err`, it immediately returns
 that error from the enclosing function or callback. The boundary must
-return `Result` with the same error type. Use `value → mapErr(convert)`
-to change the error type; `convert` is called only on `Err`. A constructor,
+return `Result` with the same error type or a closed `ErrorSet` containing
+it. Use `value → mapErr(convert)` to change the error type; `convert` is
+called only on `Err`. A constructor,
 a unary helper, or an inline lambda such as `e ↦ Decode(e)` can serve as
 the converter. `?` neither unwraps `Option` nor catches checked failures
 such as arithmetic overflow. A whole body of `← ?` still denotes a hole.
+
+`ErrorSet (A, B)` joins transparent, non-secret, non-parameterized
+nominal types. Aliases can name a set or any of its members. Sets flatten
+on substitution and compare independently of ordering or duplicates. The
+error remains a value of its originating variant, with its existing
+constructor and payload. `match` covers each member's constructor
+and payload patterns, including when members reuse constructor names.
 
 `getOr(option, fallback)` returns the optional payload or the fallback.
 Both arguments are evaluated. `isOk(result)` tests the variant. If a local

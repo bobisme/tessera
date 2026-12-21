@@ -1,0 +1,35 @@
+## Introduce a fresh origin for a sequence of rows during the callback.
+pub withRows(rows, callback) ← ?
+
+## Project each row once in order, retaining the origin.
+pub project(callback, rows) ← ?
+
+## Evaluate one Boolean per row, retaining the origin.
+pub mask(callback, rows) ← ?
+
+## Select aligned rows and introduce a fresh origin during the callback.
+pub select(mask, rows, callback) ← ?
+
+## Inner-join keyed rows and introduce a fresh origin during the callback.
+pub join(left, right, callback) ← ?
+
+## Pair aligned projections from one origin.
+pub zipAligned(left, right) ← ?
+
+## Forget alignment and return an ordinary sequence.
+pub values(rows) ← ?
+
+## Introduce a fresh origin for parameters during the callback.
+pub withParameters(parameters, callback) ← ?
+
+## Initialize one optimizer state value per parameter.
+pub state(callback, parameters) ← ?
+
+## Pair each parameter with its state from the same origin.
+pub pairState(state, parameters) ← ?
+
+## Validate a stored tenant ID with the trusted provider and open a fresh scope.
+pub restoreTenant(id, callback) ← ?
+
+## Extract the stable ID for storage; the resulting string confers no authority.
+pub tenantId(tenant) ← ?

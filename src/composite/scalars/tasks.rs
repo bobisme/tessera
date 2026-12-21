@@ -12,15 +12,28 @@ use channels::Channels;
 
 impl Kind {
     pub(super) fn contains_task(&self) -> bool {
+        self.contains_task_kind(true)
+    }
+
+    pub(super) fn contains_task_control(&self) -> bool {
+        self.contains_task_kind(false)
+    }
+
+    fn contains_task_kind(&self, include_file: bool) -> bool {
+        let contains = |kind: &Self| kind.contains_task_kind(include_file);
         match self {
-            Self::Task(_) | Self::Sender(_) | Self::Receiver(_) | Self::OwnedFile => true,
-            Self::Transition(value) | Self::Secret(value) => value.contains_task(),
-            Self::Option(value) | Self::Seq(value) | Self::Set(value) | Self::Dense(value, _) => {
-                value.contains_task()
-            }
-            Self::Map(a, b) | Self::Result(a, b) => a.contains_task() || b.contains_task(),
-            Self::Tuple(items) => items.iter().any(Self::contains_task),
-            Self::Record(fields) => fields.iter().any(|(_, kind)| kind.contains_task()),
+            Self::Task(_) | Self::Sender(_) | Self::Receiver(_) => true,
+            Self::OwnedFile => include_file,
+            Self::Transition(value)
+            | Self::Branded(_, _, value)
+            | Self::Secret(value)
+            | Self::Option(value)
+            | Self::Seq(value)
+            | Self::Set(value)
+            | Self::Dense(value, _) => contains(value),
+            Self::Map(a, b) | Self::Result(a, b) => contains(a) || contains(b),
+            Self::Tuple(items) => items.iter().any(contains),
+            Self::Record(fields) => fields.iter().any(|(_, kind)| contains(kind)),
             _ => false,
         }
     }

@@ -82,6 +82,8 @@ pub struct Definition {
     /// None infers the bound; an explicit empty suite requires purity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<Vec<Fragment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_suspend: Option<Fragment>,
     pub spec: Option<Fragment>,
     pub clauses: Vec<Fragment>,
     pub arrow: Fragment,
@@ -251,6 +253,7 @@ fn definition(
     let parameters = head.parameters()?;
     let mut signature = vec![];
     let mut effects = None;
+    let mut no_suspend = None;
     let mut spec = None;
     let mut clauses = vec![];
     let mut lines = suite.iter().copied().peekable();
@@ -284,6 +287,9 @@ fn definition(
                 let mut seen = std::collections::BTreeSet::new();
                 let mut indent = None;
                 while let Some(effect) = lines.next_if(|l| l.column > base) {
+                    if effect.rest == "noSuspend" {
+                        return Err(effect.error("align 'noSuspend' with 'effects' and '←'"));
+                    }
                     if *indent.get_or_insert(effect.column) != effect.column {
                         return Err(effect.error("effect names must align"));
                     }
@@ -299,6 +305,16 @@ fn definition(
                 line = lines
                     .next()
                     .ok_or_else(|| line.error("expected '←' after effects"))?;
+                continue;
+            }
+            if line.rest == "noSuspend" {
+                if no_suspend.is_some() {
+                    return Err(line.error("duplicate noSuspend constraint"));
+                }
+                no_suspend = Some(line.finish());
+                line = lines
+                    .next()
+                    .ok_or_else(|| line.error("expected '←' after noSuspend"))?;
                 continue;
             }
             if line.rest == "spec" {
@@ -329,8 +345,8 @@ fn definition(
                 }
                 break;
             }
-            if effects.is_some() {
-                return Err(line.error("expected spec or '←' after effects"));
+            if effects.is_some() || no_suspend.is_some() {
+                return Err(line.error("expected effects, noSuspend, spec or '←'"));
             }
             let leading = if signature.is_empty() {
                 line.rest.starts_with(':')
@@ -399,6 +415,7 @@ fn definition(
         docs,
         signature,
         effects,
+        no_suspend,
         spec,
         clauses,
         arrow,
@@ -608,6 +625,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                     docs: vec![],
                     signature: vec![],
                     effects: None,
+                    no_suspend: None,
                     spec: None,
                     clauses: vec![],
                     arrow: arrow.clone(),
@@ -625,6 +643,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 docs: std::mem::take(&mut docs),
                 signature: vec![],
                 effects: None,
+                no_suspend: None,
                 spec: None,
                 clauses: vec![],
                 arrow,

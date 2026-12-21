@@ -5,39 +5,60 @@ use std::collections::BTreeSet;
 
 impl Kind {
     pub(super) fn has_net_handle(&self, types: &LinkedTypes) -> bool {
-        fn visit(kind: &Kind, types: &LinkedTypes, seen: &mut BTreeSet<Nominal>) -> bool {
+        self.contains_resource(types, |kind| matches!(kind, Self::NetHandle))
+    }
+
+    pub(super) fn contains_resource(
+        &self,
+        types: &LinkedTypes,
+        test: impl Fn(&Kind) -> bool,
+    ) -> bool {
+        fn visit(
+            kind: &Kind,
+            types: &LinkedTypes,
+            test: &impl Fn(&Kind) -> bool,
+            seen: &mut BTreeSet<Nominal>,
+        ) -> bool {
+            if test(kind) {
+                return true;
+            }
             match kind {
-                Kind::NetHandle => true,
                 Kind::Seq(item)
                 | Kind::Dense(item, _)
                 | Kind::Set(item)
                 | Kind::Secret(item)
+                | Kind::Branded(_, _, item)
                 | Kind::Option(item)
-                | Kind::Transition(item) => visit(item, types, seen),
+                | Kind::Transition(item) => visit(item, types, test, seen),
                 Kind::Map(first, second)
                 | Kind::Result(first, second)
                 | Kind::Stream(first, second) => {
-                    visit(first, types, seen) || visit(second, types, seen)
+                    visit(first, types, test, seen) || visit(second, types, test, seen)
                 }
-                Kind::Tuple(items) => items.iter().any(|item| visit(item, types, seen)),
-                Kind::Record(fields) => fields.iter().any(|(_, field)| visit(field, types, seen)),
+                Kind::Tuple(items) => items.iter().any(|item| visit(item, types, test, seen)),
+                Kind::Record(fields) => fields
+                    .iter()
+                    .any(|(_, field)| visit(field, types, test, seen)),
+                Kind::ErrorSet(members) => members
+                    .iter()
+                    .any(|member| visit(&Kind::Nominal(member.clone()), types, test, seen)),
                 Kind::Nominal(nominal) | Kind::Applied(nominal, _) => {
                     if let Kind::Applied(_, args) = kind
-                        && args.iter().any(|arg| visit(arg, types, seen))
+                        && args.iter().any(|arg| visit(arg, types, test, seen))
                     {
                         return true;
                     }
                     seen.insert(nominal.clone())
                         && types.cases.get(nominal).into_iter().flatten().any(|case| {
                             case.payload_kinds(kind, &types.names).is_ok_and(|payload| {
-                                payload.iter().any(|kind| visit(kind, types, seen))
+                                payload.iter().any(|kind| visit(kind, types, test, seen))
                             })
                         })
                 }
                 _ => false,
             }
         }
-        visit(self, types, &mut BTreeSet::new())
+        visit(self, types, &test, &mut BTreeSet::new())
     }
 }
 

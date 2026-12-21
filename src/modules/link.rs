@@ -84,6 +84,20 @@ impl OrderedPlan<'_> {
         &self.scalar
     }
 
+    pub(crate) fn run_machine<const TRACE: bool>(
+        &self,
+        args: &[scalars::Scalar],
+        mut record: impl FnMut(SourceSpan),
+    ) -> Result<scalars::Scalar, ExecutionFailure> {
+        self.scalar
+            .run_machine::<TRACE>(args, |site| {
+                if let Some(site) = self.linked.observation_span(site) {
+                    record(site);
+                }
+            })
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
     pub(crate) fn run_recording(
         &self,
         raw: &str,
@@ -111,6 +125,14 @@ impl OrderedPlan<'_> {
 
     pub fn primitive_plan(&self) -> serde_json::Value {
         self.scalar.primitive_plan()
+    }
+
+    pub fn refinement_obligations(&self) -> Vec<super::RefinementObligation> {
+        self.scalar.refinement_obligations(|span| {
+            self.linked
+                .observation_span(span)
+                .or_else(|| self.linked.observation_fragment(span.line).cloned())
+        })
     }
 
     pub fn first_intrinsic(&self) -> &'static str {
@@ -701,6 +723,23 @@ impl Project {
                 module: file.to_owned(),
                 definition: Some(def.name.text.clone()),
             }))
+    }
+
+    /// An unannotated origin helper gets its branded arguments from a
+    /// specialized call, since scoped origins cannot occur in a signature.
+    pub fn uses_contextual_origins(&self, file: &Path, def: &Definition) -> bool {
+        def.signature.is_empty()
+            && def
+                .parameters
+                .as_ref()
+                .is_some_and(|params| !params.is_empty())
+            && self
+                .reachable(&Target {
+                    module: file.to_owned(),
+                    definition: Some(def.name.text.clone()),
+                })
+                .iter()
+                .any(|target| matches!(host_op(target), Some(HostOp::Origin(_))))
     }
 
     pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
@@ -1302,6 +1341,16 @@ impl Project {
                     out.push_body(file, part, refs, |target| ids[target].as_str());
                 }
             }
+        }
+        if out.hosts.values().any(|op| matches!(op, HostOp::Origin(_)))
+            && let Some(types) = out.linked_types.as_mut()
+        {
+            types.origin_sites = out
+                .origins
+                .iter()
+                .enumerate()
+                .map(|(line, origin)| (line + 1, origin.fragment.clone()))
+                .collect();
         }
         if completions || scalar_signature {
             return Ok(out);

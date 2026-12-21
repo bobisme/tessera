@@ -1,0 +1,8 @@
+use std.origin as origin
+
+main(n) : Int → Seq Int ←
+  origin.withRows([n,n+1], selectTwice)
+
+selectTwice(rows) ←
+  keep ← origin.mask(n ↦ true, rows)
+  origin.select(keep, rows, filtered ↦ origin.select(keep, filtered, origin.values))

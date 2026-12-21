@@ -1,0 +1,5 @@
+main(value, items, other) : Int × Seq Int × Seq Int → (Int, Int, Int, Int) ←
+  guarded ← if 1 ≤ value ≤ 65535 then toInt[1..65535](value) else 0
+  unrelated ← if length(items) > 0 then other[0] else 0
+  changed ← if length(items) > 0 then slice(1, length(items), items)[0] else 0
+  (guarded, unrelated, changed, toInt[1..65535](value))

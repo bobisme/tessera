@@ -68,6 +68,9 @@ impl fmt::Display for IoError {
 pub(crate) struct IoFailure {
     pub error: IoError,
     pub diagnostic: Option<Arc<IoDiagnostic>>,
+    // Scoped failures already report their full diagnostic at a bare entry.
+    // Other provider failures keep the entry's existing presentation.
+    pub report_at_entry: bool,
 }
 
 impl PartialEq for IoFailure {
@@ -95,6 +98,31 @@ impl fmt::Display for Nominal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Brand {
+    pub scope: usize,
+    pub file: Option<std::path::PathBuf>,
+    pub line: usize,
+}
+
+impl fmt::Display for Brand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "{}:", file.display())?;
+        }
+        write!(f, "{} (scope {})", self.line, self.scope)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrandRole {
+    Rows,
+    Mask,
+    Parameters,
+    State,
+    Tenant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Int(Option<(i64, i64)>),
     Real,
@@ -116,8 +144,10 @@ pub(crate) enum Kind {
     Stream(Arc<Kind>, Arc<Kind>),
     Utf8Error,
     IoError,
+    ErrorSet(Arc<[Nominal]>),
     Nominal(Nominal),
     Applied(Nominal, Arc<[Kind]>),
+    Branded(BrandRole, Brand, Arc<Kind>),
     RandomKey,
     RandomSeedError,
     EntropyError,
@@ -166,8 +196,10 @@ impl Kind {
                 | Self::Stream(..)
                 | Self::Utf8Error
                 | Self::IoError
+                | Self::ErrorSet(_)
                 | Self::Nominal(_)
                 | Self::Applied(..)
+                | Self::Branded(..)
                 | Self::RandomKey
                 | Self::RandomSeedError
                 | Self::EntropyError
@@ -202,6 +234,7 @@ impl Kind {
             Self::Secret(_) | Self::SigningKey => true,
             Self::Nominal(id) => id.secret,
             Self::Applied(id, args) => id.secret || args.iter().any(Self::is_secret),
+            Self::Branded(_, _, payload) => payload.is_secret(),
             Self::Seq(element)
             | Self::Set(element)
             | Self::Dense(element, _)
@@ -277,6 +310,16 @@ impl fmt::Display for Kind {
             }
             Self::Utf8Error => f.write_str("Utf8Error"),
             Self::IoError => f.write_str("IOError"),
+            Self::ErrorSet(members) => {
+                f.write_str("ErrorSet (")?;
+                for (index, member) in members.iter().enumerate() {
+                    if index != 0 {
+                        f.write_str(", ")?;
+                    }
+                    member.fmt(f)?;
+                }
+                f.write_str(")")
+            }
             Self::Nominal(id) => id.fmt(f),
             Self::Applied(id, args) => {
                 write!(f, "{}[", id.name)?;
@@ -304,6 +347,7 @@ impl fmt::Display for Kind {
             Self::NativeString => f.write_str("NativeString"),
             Self::Path => f.write_str("Path"),
             Self::NetHandle => f.write_str("NetHandle"),
+            Self::Branded(role, brand, payload) => write!(f, "{role:?}[{brand}, {payload}]"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -350,6 +394,7 @@ pub(crate) enum Scalar {
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
+    Branded(Opaque<()>, Arc<Scalar>),
     AppendBuffer(super::json::Buffer),
     Transition {
         stop: bool,
@@ -510,6 +555,7 @@ impl fmt::Display for Scalar {
             Self::NativeString(_) => f.write_str("<native string>"),
             Self::Path(_) => f.write_str("<path>"),
             Self::NetHandle(_) => f.write_str("<network handle>"),
+            Self::Branded(..) => f.write_str("<scoped origin value>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
             Self::Transition { stop, state } => {

@@ -17,17 +17,17 @@ const STRINGS: [&str; 5] = ["", "account-a", "account-b", "DivisionByZero", "Ove
 
 #[derive(Serialize)]
 pub struct AdequacyReport {
-    version: u32,
+    pub version: u32,
     module: PathBuf,
     definition: String,
     clauses: Vec<Value>,
-    status: &'static str,
-    bounds: Value,
+    pub status: &'static str,
+    pub bounds: Value,
     allowed_authority: BTreeSet<&'static str>,
-    required_authority: BTreeSet<&'static str>,
-    skipped: Option<&'static str>,
-    inputs_exhaustive: bool,
-    returns_exhaustive: bool,
+    pub required_authority: BTreeSet<&'static str>,
+    pub skipped: Option<&'static str>,
+    pub inputs_exhaustive: bool,
+    pub returns_exhaustive: bool,
     counts: Counts,
     findings: Vec<Finding>,
 }
@@ -54,6 +54,11 @@ struct Finding {
 }
 
 impl AdequacyReport {
+    /// Finding indices match the serialized `findings` array.
+    pub fn finding_kinds(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        self.findings.iter().map(|f| (f.kind, f.evidence))
+    }
+
     fn add(
         &mut self,
         kind: &'static str,

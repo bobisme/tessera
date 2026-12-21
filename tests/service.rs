@@ -1772,10 +1772,71 @@ fn hover_shows_effects_for_local_and_imported_definitions() {
         );
         let value = hover["contents"]["value"].as_str().unwrap();
         assert!(value.contains("Inferred effects: {fs.read}"), "{value}");
+        assert!(value.contains("Possible suspension:"), "{value}");
+        assert!(
+            value.contains("fs.read:") && value.contains("readText at"),
+            "{value}"
+        );
         assert!(
             value.contains(&format!("Declared effects: {bound}")),
             "{value}"
         );
+    }
+    client.finish();
+}
+
+#[test]
+fn no_suspend_lsp_rechecks_calls_when_a_provider_adapter_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.tes");
+    let adapter = dir.path().join("adapter.tes");
+    let app = "use adapter (fetch)\npub main() : () → Seq (Result String IOError)\n  noSuspend\n  ← map(fetch, [\"data\"])\n";
+    let pure = "pub fetch(path) : String → Result String IOError ← Ok(path)\n";
+    let provider = "use std.fs (tryReadText)\npub fetch(path) : String → Result String IOError ← tryReadText(path)\n";
+    std::fs::write(&entry, app).unwrap();
+    std::fs::write(&adapter, pure).unwrap();
+    let entry_uri = format!("file://{}", entry.display());
+    let adapter_uri = format!("file://{}", adapter.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":entry_uri,"version":1,"text":app}}),
+    );
+    let opened = client.read();
+    assert_eq!(opened["params"]["diagnostics"], json!([]), "{opened}");
+    let hover = client.call(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":entry_uri},"position":{"line":1,"character":5}}),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("noSuspend: verified"),
+        "{hover}"
+    );
+
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":adapter_uri,"version":1,"text":provider}}),
+    );
+    let update = [client.read(), client.read()]
+        .into_iter()
+        .find(|event| event["params"]["uri"] == entry_uri)
+        .unwrap();
+    let issue = &update["params"]["diagnostics"][0];
+    assert_eq!(issue["range"]["start"]["line"], 2, "{issue}");
+    let message = issue["message"].as_str().unwrap();
+    for part in [
+        "noSuspend",
+        "fs.read",
+        "map at",
+        "adapter.tes",
+        "tryReadText at",
+    ] {
+        assert!(message.contains(part), "{message}");
     }
     client.finish();
 }

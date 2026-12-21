@@ -1,0 +1,8 @@
+use std.origin as origin
+
+main(left, right) : Seq (Int, String) × Seq (Int, Bool) → Seq (Int, String, Bool) ←
+  origin.withRows(left, a ↦ origin.withRows(right, b ↦ reject(a, b)))
+
+reject(left, right) ←
+  keep ← origin.mask(row ↦ true, left)
+  origin.join(left, right, joined ↦ origin.select(keep, joined, origin.values))

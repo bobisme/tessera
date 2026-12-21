@@ -1,6 +1,9 @@
-//! Source-linked constructor abstraction of ordinary `std.machine` steps.
+//! Source-linked inspection of ordinary `std.machine` steps.
+mod reachability;
+
 use super::{Definition, Linked, Project, link::source_span};
 use crate::{SourceSpan, composite::scalars::machine as extract};
+pub use reachability::{Query, Reachability};
 use serde::Serialize;
 use std::path::Path;
 
@@ -103,6 +106,8 @@ pub struct Report {
     pub events: Vec<Case>,
     pub cells: Vec<Cell>,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reachability: Option<Reachability>,
 }
 
 impl Report {
@@ -138,6 +143,22 @@ fn destinations<'a>(
 /// This command shares the ordinary compiler's errors for missing and
 /// completely shadowed match arms.
 pub fn inspect(path: impl AsRef<Path>, options: Options<'_>) -> Result<Report, String> {
+    inspect_impl(path.as_ref(), options, None)
+}
+
+pub fn inspect_reachability(
+    path: impl AsRef<Path>,
+    options: Options<'_>,
+    query: Query<'_>,
+) -> Result<Report, String> {
+    inspect_impl(path.as_ref(), options, Some(query))
+}
+
+fn inspect_impl(
+    path: &Path,
+    options: Options<'_>,
+    query: Option<Query<'_>>,
+) -> Result<Report, String> {
     let project = Project::load(path)?;
     let file = &project.workspace.entry;
     let load = |name: &str| -> Result<(&Definition, Linked), String> {
@@ -311,7 +332,7 @@ pub fn inspect(path: impl AsRef<Path>, options: Options<'_>) -> Result<Report, S
             ));
         }
     }
-    Ok(Report {
+    let mut report = Report {
         schema: "tessera.machine.v1",
         scope: "constructor_overapproximation",
         step: step_site,
@@ -323,5 +344,24 @@ pub fn inspect(path: impl AsRef<Path>, options: Options<'_>) -> Result<Report, S
         events,
         cells,
         diagnostics,
-    })
+        reachability: None,
+    };
+    if let Some(query) = query {
+        let events = query.events.map(&load).transpose()?;
+        let events = events
+            .as_ref()
+            .map(|(def, linked)| {
+                let plan = linked.scalar_plan()?;
+                plan.check_disclosure(true).map_err(|e| e.to_string())?;
+                model.validate_events(plan.scalar_plan()).map_err(|why| {
+                    format!("{}: {why}", super::resolve::location(file, &def.name))
+                })?;
+                Ok::<_, String>((plan, source_span(file, &def.name)))
+            })
+            .transpose()?;
+        report.reachability = Some(reachability::search(
+            query, &report, &model, &step_plan, &init_plan, events,
+        )?);
+    }
+    Ok(report)
 }

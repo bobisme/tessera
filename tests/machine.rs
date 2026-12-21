@@ -2,6 +2,8 @@ use serde_json::Value;
 use std::process::{Command, Output};
 
 const ORDER: &str = "examples/order-machine.tes";
+const DUPLICATE: &str = "tests/fixtures/machine/duplicate-shipment.tes";
+const COVERAGE: &str = "tests/fixtures/machine/coverage.tes";
 
 fn tessera(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -230,4 +232,279 @@ fn missing_events_and_shadowed_rows_keep_compiler_source_diagnostics() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn shortest_duplicate_shipment_witness_replays_concrete_values_and_commands() {
+    let report = graph(
+        DUPLICATE,
+        &[
+            "--to",
+            "DuplicateShipment",
+            "--max-depth",
+            "6",
+            "--max-steps",
+            "100",
+        ],
+    );
+    let search = &report["reachability"];
+    assert_eq!(search["status"], "reachable", "{search}");
+    assert_eq!(search["source"], "Pending()");
+    assert_eq!(search["exhaustive_alphabet"], true);
+    let witness = search["witness"].as_array().unwrap();
+    let events = witness
+        .iter()
+        .map(|step| step["event"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            "Authorize()",
+            "Confirm()",
+            "RequestShip()",
+            "Dispatched()",
+            "RequestShip()",
+            "Dispatched()"
+        ]
+    );
+    assert_eq!(witness[0]["to"], "Authorized(false)");
+    assert_eq!(witness[1]["to"], "Authorized(true)");
+    assert_eq!(witness[2]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(witness[4]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(witness[5]["to"], "DuplicateShipment()");
+    assert_eq!(witness[4]["arms"][0]["line"], 22);
+    assert_eq!(witness[4]["event_site"]["line"], 4);
+    assert_eq!(witness[5]["arms"].as_array().unwrap().len(), 2);
+
+    for (entry, final_state, commands) in [
+        ("main", "DuplicateShipment()", 2),
+        ("fixedReplay", "Shipped()", 1),
+    ] {
+        let output = tessera(&["run", DUPLICATE, "--only", entry]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let history = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            history.matches("[Dispatch()]").count(),
+            commands,
+            "{history}"
+        );
+        assert!(
+            history
+                .rsplit("state: ")
+                .next()
+                .unwrap()
+                .starts_with(final_state),
+            "{history}"
+        );
+    }
+}
+
+#[test]
+fn negative_reachability_distinguishes_closed_search_from_bounds() {
+    for (flags, status, reason) in [
+        (
+            [
+                "--step",
+                "stepFixed",
+                "--max-depth",
+                "6",
+                "--max-steps",
+                "100",
+            ],
+            "unreachable",
+            None,
+        ),
+        (
+            ["--step", "step", "--max-depth", "5", "--max-steps", "100"],
+            "bounded_unknown",
+            Some("depth_limit"),
+        ),
+        (
+            ["--step", "step", "--max-depth", "6", "--max-steps", "1"],
+            "bounded_unknown",
+            Some("step_limit"),
+        ),
+    ] {
+        let mut args = vec!["--to", "DuplicateShipment"];
+        args.extend(flags);
+        let report = graph(DUPLICATE, &args);
+        let search = &report["reachability"];
+        assert_eq!(search["status"], status, "{search}");
+        assert_eq!(search["reason"].as_str(), reason, "{search}");
+        assert!(search["witness"].is_null());
+    }
+
+    let report = graph(
+        DUPLICATE,
+        &[
+            "--from",
+            "Shipped",
+            "--to",
+            "DuplicateShipment",
+            "--max-depth",
+            "2",
+            "--max-steps",
+            "30",
+        ],
+    );
+    assert_eq!(report["reachability"]["source"], "Shipped()");
+    assert_eq!(
+        report["reachability"]["witness"].as_array().unwrap().len(),
+        2
+    );
+
+    let report = graph(
+        DUPLICATE,
+        &[
+            "--from",
+            "Shipped",
+            "--to",
+            "Shipped",
+            "--max-depth",
+            "0",
+            "--max-steps",
+            "0",
+        ],
+    );
+    assert_eq!(report["reachability"]["status"], "reachable");
+    assert_eq!(report["reachability"]["witness"], serde_json::json!([]));
+    assert_eq!(report["reachability"]["attempted_steps"], 0);
+}
+
+#[test]
+fn payload_samples_need_concrete_guards_and_cannot_establish_absence() {
+    let query = [
+        "--events",
+        "sampleEvents",
+        "--to",
+        "Done",
+        "--max-depth",
+        "2",
+        "--max-steps",
+        "20",
+    ];
+    let report = graph(COVERAGE, &query);
+    let search = &report["reachability"];
+    assert_eq!(search["status"], "reachable", "{search}");
+    assert_eq!(search["exhaustive_alphabet"], false);
+    assert_eq!(search["witness"][0]["event"], "Submit(-1)");
+    assert_eq!(search["witness"][0]["arms"][0]["line"], 23);
+    assert_eq!(search["witness"][1]["to"], "Done()");
+
+    let report = graph(
+        COVERAGE,
+        &["--to", "Done", "--max-depth", "2", "--max-steps", "20"],
+    );
+    assert!(
+        report["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|state| { state["name"] == "Done" && state["possibly_reachable"] == true })
+    );
+    assert_eq!(report["reachability"]["status"], "bounded_unknown");
+    assert_eq!(
+        report["reachability"]["reason"],
+        "incomplete_event_alphabet"
+    );
+
+    let mut query = query;
+    query[1] = "overflowEvents";
+    let mut args = vec!["--step", "stepOverflow"];
+    args.extend(query);
+    let report = graph(COVERAGE, &args);
+    let search = &report["reachability"];
+    assert_eq!(search["status"], "bounded_unknown");
+    assert_eq!(search["reason"], "execution_failure");
+    assert!(
+        search["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("overflow"),
+        "{search}"
+    );
+}
+
+#[test]
+fn machine_queries_validate_endpoints_budgets_and_sample_types() {
+    for (flags, error) in [
+        (
+            &["--to", "Done"][..],
+            "requires --to, --max-depth and --max-steps",
+        ),
+        (
+            &["--to", "missing", "--max-depth", "4", "--max-steps", "100"][..],
+            "unknown machine state constructor 'missing'",
+        ),
+        (
+            &[
+                "--from",
+                "Payload",
+                "--to",
+                "Done",
+                "--max-depth",
+                "4",
+                "--max-steps",
+                "100",
+            ][..],
+            "needs a nullary state constructor",
+        ),
+        (
+            &[
+                "--events",
+                "initial",
+                "--to",
+                "Done",
+                "--max-depth",
+                "4",
+                "--max-steps",
+                "100",
+            ][..],
+            "returning Seq of the full step event input",
+        ),
+        (
+            &["--to", "Done", "--max-depth", "257", "--max-steps", "100"][..],
+            "requires --max-depth ≤ 256",
+        ),
+    ] {
+        let mut args = vec!["machine", "inspect", COVERAGE];
+        args.extend_from_slice(flags);
+        let output = tessera(&args);
+        assert!(!output.status.success());
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains(error), "{message}");
+    }
+}
+
+#[test]
+fn wrapped_event_search_replays_the_full_record() {
+    let report = graph(
+        COVERAGE,
+        &[
+            "--step",
+            "timedStep",
+            "--event-field",
+            "event",
+            "--events",
+            "timedEvents",
+            "--to",
+            "Done",
+            "--max-depth",
+            "2",
+            "--max-steps",
+            "20",
+        ],
+    );
+    let search = &report["reachability"];
+    assert_eq!(search["status"], "reachable", "{search}");
+    assert_eq!(
+        search["witness"][0]["event"],
+        "⟨event: Submit(-1) ∥ now: 3⟩"
+    );
+    assert_eq!(search["witness"][0]["to"], "Payload(-1)");
+    assert_eq!(search["witness"][0]["event_site"]["line"], 5);
 }

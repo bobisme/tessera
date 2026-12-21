@@ -45,7 +45,9 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "nn.tes" => Some(include_str!("../../stdlib/1/nn.tes")),
         "observe.tes" => Some(include_str!("../../stdlib/1/observe.tes")),
+        "origin.tes" => Some(include_str!("../../stdlib/1/origin.tes")),
         "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
+        "refine.tes" => Some(include_str!("../../stdlib/1/refine.tes")),
         "seq.tes" => Some(include_str!("../../stdlib/1/seq.tes")),
         "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
@@ -62,7 +64,15 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
         Some("text.tes") => matches!(
             name,
-            "unicodeLower" | "unicodeWords" | "unicodeWordFrequencies"
+            "unicodeLower"
+                | "unicodeWords"
+                | "unicodeWordFrequencies"
+                | "unicodeTrim"
+                | "unicodeNormalize"
+                | "unicodeScalarOffsets"
+                | "unicodeGraphemeOffsets"
+                | "unicodeSliceBytes"
+                | "unicodeSplitLiteral"
         ),
         Some("bytes.tes") => crate::composite::scalars::ByteOp::named(name).is_some(),
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
@@ -100,6 +110,9 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
         ("crypto.tes", name) => CryptoOp::named(name).map(HostOp::Crypto),
         ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
+        ("origin.tes", name) => {
+            crate::composite::scalars::origins::Intrinsic::named(name).map(HostOp::Origin)
+        }
         ("net.tes", "resolve" | "connect" | "listen" | "accept" | "read" | "write" | "close")
         | ("http.tes", "get" | "receive" | "respond") => {
             NetworkOp::named(name).map(HostOp::Network)
@@ -141,6 +154,7 @@ pub const PRELUDE: &[&str] = &[
     "Bytes",
     "Duration",
     "Err",
+    "ErrorSet",
     "F32",
     "F64",
     "IOError",
@@ -154,6 +168,7 @@ pub const PRELUDE: &[&str] = &[
     "None",
     "Ok",
     "Option",
+    "OwnedFile",
     "Path",
     "Real",
     "ReadOnly",

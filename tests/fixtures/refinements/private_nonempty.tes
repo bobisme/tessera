@@ -1,0 +1,5 @@
+use std.refine (NonEmptyParts)
+
+main(n) : Int → Int ←
+  _ ← NonEmptyParts(n, [])
+  n

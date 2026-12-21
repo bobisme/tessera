@@ -15,14 +15,16 @@ use tessera::{
     verification::{Application, Backend, Claim, lean},
 };
 
-const SCHEMA: &str = "tessera.ci-evidence";
-const VERSION: u32 = 2;
+pub(crate) const SCHEMA: &str = "tessera.ci-evidence";
+pub(crate) const VERSION: u32 = 2;
+pub(crate) const TARGET: &str = "cpu_unoptimized_native_graph";
+pub(crate) const NUMERICS: &str =
+    "checked i64; finite f64; exact unless assertNear specifies tolerances";
 const PROOF_BOUNDARY: &str = "selected local Lean list-model claims; trusts graph lowering and Rust execution; does not prove executable correctness";
-const TARGET: &str = "cpu_unoptimized_native_graph";
-const NUMERICS: &str = "checked i64; finite f64; exact unless assertNear specifies tolerances";
-const RUNTIME_ASSUMPTIONS: [&str; 2] =
+pub(crate) const RUNTIME_ASSUMPTIONS: [&str; 2] =
     ["no host grants or providers", "fresh state per native case"];
 
+#[derive(Clone, Copy)]
 pub enum Policy<'a> {
     TestsOnly,
     Prove,
@@ -31,7 +33,7 @@ pub enum Policy<'a> {
 }
 
 impl Policy<'_> {
-    fn label(&self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::TestsOnly => "tests_only",
             Self::Prove => "require_fresh_proof",
@@ -54,9 +56,8 @@ struct EvidenceReport {
     runtime_assumptions: [&'static str; 2],
     test_status: Status,
     tests: Option<Report>,
-    entry_analysis: Option<EntryAnalysis>,
-    unresolved_obligations: Vec<String>,
-    proof: Proof,
+    #[serde(flatten)]
+    entry: EntryEvidence,
     setup_error: Option<String>,
 }
 
@@ -68,16 +69,23 @@ struct Snapshot {
 }
 
 #[derive(Serialize)]
-struct EntryAnalysis {
-    status: &'static str,
-    contracts: Vec<String>,
-    runtime_conditions: Vec<String>,
-    missing_implementations: Vec<String>,
+pub(crate) struct EntryAnalysis {
+    pub(crate) status: &'static str,
+    pub(crate) contracts: Vec<String>,
+    pub(crate) runtime_conditions: Vec<String>,
+    pub(crate) missing_implementations: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct EntryEvidence {
+    pub(crate) entry_analysis: Option<EntryAnalysis>,
+    unresolved_obligations: Vec<String>,
+    pub(crate) proof: Proof,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum ProofStatus {
+pub(crate) enum ProofStatus {
     NotEvaluated,
     NotRequested,
     Missing,
@@ -90,16 +98,18 @@ enum ProofStatus {
 }
 
 #[derive(Serialize)]
-struct Proof {
-    status: ProofStatus,
-    boundary: &'static str,
-    scope: Option<ProofScope>,
+pub(crate) struct Proof {
+    pub(crate) status: ProofStatus,
+    pub(crate) boundary: &'static str,
+    pub(crate) scope: Option<ProofScope>,
     obligations: Vec<String>,
-    applications: BTreeMap<String, Obligation>,
-    receipts: Vec<Receipt>,
+    pub(crate) applications: BTreeMap<String, Obligation>,
+    pub(crate) receipts: Vec<Receipt>,
     reused: usize,
     checked: usize,
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
+    #[serde(skip)]
+    pub(crate) reused_ids: BTreeSet<String>,
 }
 
 impl Proof {
@@ -114,6 +124,7 @@ impl Proof {
             reused: 0,
             checked: 0,
             reason: None,
+            reused_ids: BTreeSet::new(),
         }
     }
 
@@ -125,18 +136,18 @@ impl Proof {
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct ProofScope {
+pub(crate) struct ProofScope {
     tool: String,
     policy: String,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Obligation {
-    dependencies: String,
-    entry_assumptions: Vec<String>,
-    statement: String,
-    rule: String,
+pub(crate) struct Obligation {
+    pub(crate) dependencies: String,
+    pub(crate) entry_assumptions: Vec<String>,
+    pub(crate) statement: String,
+    pub(crate) rule: String,
 }
 
 impl Obligation {
@@ -156,11 +167,11 @@ impl Obligation {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
-    application: String,
+pub(crate) struct Receipt {
+    pub(crate) application: String,
     checker: String,
     rule: String,
-    axioms: Vec<String>,
+    pub(crate) axioms: Vec<String>,
 }
 
 // Read only the proof from a trusted CI report; its runtime results are never
@@ -198,9 +209,7 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
         runtime_assumptions: RUNTIME_ASSUMPTIONS,
         test_status: Status::Inconclusive,
         tests: None,
-        entry_analysis: None,
-        unresolved_obligations: vec![],
-        proof: Proof::new(),
+        entry: EntryEvidence::empty(),
         setup_error: None,
     };
     match Project::discover_tests(path) {
@@ -213,7 +222,7 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
                 edition: package.edition.to_owned(),
                 module: relative_module(project, entry),
             };
-            check_entry(project, &policy, &mut report);
+            report.entry = check_entry(project, project.entry_definition(None), &policy);
             report.snapshot = Some(snapshot);
             let tests = suite.run_seeded(seed);
             report.test_status = if tests.failed > 0 {
@@ -228,7 +237,7 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
             report.tests = Some(tests);
             if report.test_status == Status::Passed
                 && (matches!(policy, Policy::TestsOnly)
-                    || report.proof.status == ProofStatus::Confirmed)
+                    || report.entry.proof.status == ProofStatus::Confirmed)
             {
                 report.outcome = Status::Passed;
             }
@@ -246,16 +255,41 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
     })
 }
 
-fn relative_module(project: &Project, file: &Path) -> PathBuf {
+pub(crate) fn relative_module(project: &Project, file: &Path) -> PathBuf {
     file.strip_prefix(&project.workspace.root)
         .unwrap_or(file)
         .to_owned()
 }
 
-fn check_entry(project: &Project, policy: &Policy<'_>, report: &mut EvidenceReport) {
+impl EntryEvidence {
+    fn empty() -> Self {
+        Self {
+            entry_analysis: None,
+            unresolved_obligations: vec![],
+            proof: Proof::new(),
+        }
+    }
+}
+
+pub(crate) fn check_entry(
+    project: &Project,
+    definition: Option<&tessera::modules::Definition>,
+    policy: &Policy<'_>,
+) -> EntryEvidence {
+    let mut evidence = EntryEvidence::empty();
+    collect_entry(project, definition, policy, &mut evidence);
+    evidence
+}
+
+fn collect_entry(
+    project: &Project,
+    definition: Option<&tessera::modules::Definition>,
+    policy: &Policy<'_>,
+    report: &mut EntryEvidence,
+) {
     let file = &project.workspace.entry;
     let proof = &mut report.proof;
-    let Some(definition) = project.entry_definition(None) else {
+    let Some(definition) = definition else {
         proof.unavailable(ProofStatus::Missing, "no selected entry definition");
         return;
     };
@@ -436,6 +470,11 @@ fn check_proofs(policy: &Policy<'_>, required: &BTreeMap<String, Claim>, proof: 
             .filter(|receipt| proof.applications.contains_key(&receipt.application))
             .collect();
         proof.reused = proof.receipts.len();
+        proof.reused_ids = proof
+            .receipts
+            .iter()
+            .map(|receipt| receipt.application.clone())
+            .collect();
     }
 
     let covered: BTreeSet<_> = proof

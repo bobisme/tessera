@@ -136,6 +136,7 @@ impl Kind {
 pub(super) fn boundary_kind(
     result: &Kind,
     errors: &[(usize, Kind)],
+    expected: Option<&Kind>,
     line_of: impl Fn(usize) -> usize,
 ) -> Result<Kind, String> {
     let line = line_of(errors[0].0);
@@ -144,18 +145,25 @@ pub(super) fn boundary_kind(
             "line {line}: postfix ? needs an enclosing Result return, got {result}"
         ));
     };
+    let declared_error = match expected {
+        Some(Kind::Result(_, err)) => Some(err.as_ref()),
+        _ => None,
+    };
     let mut error = err.as_ref().clone();
     for (step, actual) in errors {
-        if *actual == Kind::Bottom || *actual == error {
-            continue;
-        }
-        if error != Kind::Bottom {
-            return Err(format!(
+        let cannot_propagate = |target: &Kind| {
+            format!(
                 "line {}: postfix ? cannot propagate {actual} as {error}; convert it with mapErr",
-                line_of(*step)
-            ));
+                line_of(*step),
+                error = target,
+            )
+        };
+        if let Some(declared) = declared_error
+            && !declared.accepts(actual)
+        {
+            return Err(cannot_propagate(declared));
         }
-        error = actual.clone();
+        error = super::error_sets::join(&error, actual).ok_or_else(|| cannot_propagate(&error))?;
     }
     Ok(Kind::result(ok.as_ref().clone(), error))
 }

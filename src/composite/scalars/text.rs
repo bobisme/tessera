@@ -9,6 +9,7 @@ use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointSetData, props::WhiteSpace};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +24,12 @@ pub(crate) enum TextOp {
     Graphemes,
     Lower,
     Words,
+    Trim,
+    Normalize,
+    ScalarOffsets,
+    GraphemeOffsets,
+    SliceBytes,
+    SplitLiteral,
     Length,
     Index,
     Slice,
@@ -56,6 +63,12 @@ impl TextOp {
             "graphemes" => Self::Graphemes,
             "unicodeLower" => Self::Lower,
             "unicodeWords" => Self::Words,
+            "unicodeTrim" => Self::Trim,
+            "unicodeNormalize" => Self::Normalize,
+            "unicodeScalarOffsets" => Self::ScalarOffsets,
+            "unicodeGraphemeOffsets" => Self::GraphemeOffsets,
+            "unicodeSliceBytes" => Self::SliceBytes,
+            "unicodeSplitLiteral" => Self::SplitLiteral,
             "length" => Self::Length,
             "slice" => Self::Slice,
             "concatSeq" => Self::ConcatSeq,
@@ -94,6 +107,12 @@ impl TextOp {
             Self::Graphemes => "graphemes",
             Self::Lower => "unicodeLower",
             Self::Words => "unicodeWords",
+            Self::Trim => "unicodeTrim",
+            Self::Normalize => "unicodeNormalize",
+            Self::ScalarOffsets => "unicodeScalarOffsets",
+            Self::GraphemeOffsets => "unicodeGraphemeOffsets",
+            Self::SliceBytes => "unicodeSliceBytes",
+            Self::SplitLiteral => "unicodeSplitLiteral",
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
@@ -117,12 +136,14 @@ impl TextOp {
 
     pub(crate) fn arity(self) -> usize {
         match self {
-            Self::Slice => 3,
+            Self::Slice | Self::SliceBytes => 3,
             Self::ByteStorage(op) => op.arity(),
             Self::Json(op) => op.arity(),
             Self::Table(op) => op.arity(),
             Self::Random(op) => op.arity(),
             Self::Index
+            | Self::Normalize
+            | Self::SplitLiteral
             | Self::GetOr
             | Self::Filter
             | Self::EqualEach
@@ -176,8 +197,10 @@ impl TextOp {
             _ => {}
         }
         let valid = match self {
-            Self::Index | Self::Slice => extras.all(Kind::integer),
-            Self::GetOr | Self::RuneIds => extras.eq([&String]),
+            Self::Index | Self::Slice | Self::SliceBytes | Self::Normalize => {
+                extras.all(Kind::integer)
+            }
+            Self::GetOr | Self::RuneIds | Self::SplitLiteral => extras.eq([&String]),
             Self::Filter => match extras.next() {
                 Some(Seq(el)) => **el == Bool,
                 Some(Dense(el, shape)) => **el == Bool && shape.len() == 1,
@@ -189,6 +212,8 @@ impl TextOp {
             return Err(match self {
                 Self::GetOr => "utf8Or expects a String fallback".into(),
                 Self::RuneIds => "runeIds expects a String alphabet".into(),
+                Self::SplitLiteral => "unicodeSplitLiteral expects a String separator".into(),
+                Self::Normalize => "unicodeNormalize expects an Int form".into(),
                 Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
                 _ => format!("{} expects Int offsets", self.name()),
             });
@@ -201,8 +226,10 @@ impl TextOp {
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
             (Self::RuneIds, String) => Kind::result(Kind::seq(Kind::INT), Kind::INT),
-            (Self::Graphemes | Self::Words, String) => Kind::seq(String),
-            (Self::Lower, String) => String,
+            (Self::Graphemes | Self::Words | Self::SplitLiteral, String) => Kind::seq(String),
+            (Self::Lower | Self::Trim | Self::Normalize, String) => String,
+            (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
+            (Self::SliceBytes, String) => Option(String.into()),
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
             (Self::Index, Bytes) => Kind::BYTE,
@@ -292,6 +319,46 @@ impl TextOp {
                 let whitespace = CodePointSetData::new::<WhiteSpace>();
                 value.words(|ch| whitespace.contains(ch))
             }
+            (Self::Trim, String(s)) => {
+                let whitespace = CodePointSetData::new::<WhiteSpace>();
+                String(s.trim_matches(|ch: char| whitespace.contains(ch)).into())
+            }
+            (Self::Normalize, String(s)) => {
+                let Some(Int(form)) = extra.next() else {
+                    unreachable!("checked normalization form type");
+                };
+                let normalized: std::string::String = match form {
+                    0 => s.nfc().collect(),
+                    1 => s.nfd().collect(),
+                    2 => s.nfkc().collect(),
+                    3 => s.nfkd().collect(),
+                    _ => return Err("unknown Unicode normalization form".into()),
+                };
+                String(normalized.into())
+            }
+            (Self::ScalarOffsets, String(s)) => {
+                Seq(byte_offsets(s.char_indices().map(|(at, _)| at), s.len()))
+            }
+            (Self::GraphemeOffsets, String(s)) => Seq(byte_offsets(
+                s.grapheme_indices(true).map(|(at, _)| at),
+                s.len(),
+            )),
+            (Self::SliceBytes, String(s)) => {
+                let part = offset()
+                    .ok()
+                    .zip(offset().ok())
+                    .and_then(|(start, end)| s.get(start..end));
+                Option(part.map(|s| String(s.into()).into()))
+            }
+            (Self::SplitLiteral, String(s)) => {
+                let Some(String(separator)) = extra.next() else {
+                    unreachable!("checked String separator");
+                };
+                Seq(s
+                    .split(separator.as_ref())
+                    .map(|s| String(s.into()))
+                    .collect())
+            }
             (Self::Length, _) => value.length(),
             (Self::Table(op), _) => op.apply(value, extra, kind)?,
             (Self::Stack, _) => collections::stack(value, kind)?,
@@ -355,6 +422,13 @@ impl TextOp {
             _ => unreachable!("checked text operation"),
         })
     }
+}
+
+fn byte_offsets(starts: impl Iterator<Item = usize>, end: usize) -> Arc<[Scalar]> {
+    starts
+        .chain([end])
+        .map(|at| Scalar::Int(at as i64))
+        .collect()
 }
 
 fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
@@ -461,7 +535,11 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .ok()
             .map(Into::into)
             .map(Scalar::RandomKey),
-        Kind::Nominal(_) | Kind::Applied(..) | Kind::SigningKey | Kind::Transition(_) => {
+        Kind::Nominal(_)
+        | Kind::Applied(..)
+        | Kind::ErrorSet(_)
+        | Kind::SigningKey
+        | Kind::Transition(_) => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));

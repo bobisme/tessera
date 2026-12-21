@@ -1,14 +1,15 @@
 //! Source-level possible effects. This pass runs after lexical and module
 //! resolution, before linking or selecting an execution backend.
 use super::{
-    Definition, Fragment, Project, Reference, Resolved, Target, resolve::location, stdlib,
+    ChannelOp, Definition, Fragment, HostOp, Project, Reference, Resolved, Target, TaskOp, TimeOp,
+    resolve::location, stdlib,
 };
 use crate::{
     catalogue,
     source::{self, Kind},
     syntax_tree::{self, Node, NodeId, NodeKind},
 };
-use serde::Serialize;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -31,12 +32,113 @@ pub struct EffectSummary {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub latent_stream_checked_failures: BTreeSet<&'static str>,
     pub unresolved_callback: bool,
+    pub no_suspend: bool,
+    #[serde(
+        rename = "suspension_summary",
+        serialize_with = "SuspensionSummary::serialize_reasons"
+    )]
+    suspension: SuspensionSummary,
+    #[serde(
+        rename = "latent_stream_suspension_summary",
+        skip_serializing_if = "SuspensionSummary::is_empty",
+        serialize_with = "SuspensionSummary::serialize_reasons"
+    )]
+    latent_stream_suspension: SuspensionSummary,
     #[serde(skip)]
     behavior: Behavior,
     #[serde(skip)]
     arity: Option<usize>,
     #[serde(skip)]
     result: Value,
+}
+
+#[derive(Serialize)]
+struct EffectWitnessView<'a> {
+    #[serde(flatten)]
+    summary: &'a EffectSummary,
+    suspension: &'a SuspensionSummary,
+    #[serde(skip_serializing_if = "SuspensionSummary::is_empty")]
+    latent_stream_suspension: &'a SuspensionSummary,
+}
+
+impl fmt::Display for EffectWitnessView<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.summary.describe(f, true)
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+struct SuspensionSummary {
+    witnesses: BTreeMap<&'static str, Witness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unresolved: Option<Witness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameter: Option<Witness>,
+}
+
+impl SuspensionSummary {
+    fn from_behavior(behavior: &Behavior, deferred_start: usize) -> Self {
+        Self {
+            witnesses: behavior
+                .suspension
+                .iter()
+                .map(|(&reason, cause)| (reason, Witness(cause.clone())))
+                .collect(),
+            unresolved: behavior
+                .unknown
+                .clone()
+                .or_else(|| behavior.suspension_unknown.clone())
+                .map(Witness),
+            parameter: behavior.deferred[deferred_start..]
+                .first()
+                .map(|operation| Witness(operation.cause().clone())),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.witnesses.is_empty() && self.unresolved.is_none() && self.parameter.is_none()
+    }
+
+    fn serialize_reasons<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Reasons<'a> {
+            reasons: Vec<&'a str>,
+            unresolved: bool,
+            depends_on_parameter: bool,
+        }
+        Reasons {
+            reasons: self.witnesses.keys().copied().collect(),
+            unresolved: self.unresolved.is_some(),
+            depends_on_parameter: self.parameter.is_some(),
+        }
+        .serialize(serializer)
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, label: &str, witnesses: bool) -> fmt::Result {
+        if self.is_empty() {
+            return write!(f, "\n{label}: none");
+        }
+        write!(f, "\n{label}:")?;
+        for (reason, cause) in &self.witnesses {
+            write!(f, "\n  {reason}")?;
+            if witnesses {
+                write!(f, ": {cause}")?;
+            }
+        }
+        if let Some(cause) = &self.unresolved {
+            write!(f, "\n  unresolved")?;
+            if witnesses {
+                write!(f, ": {cause}")?;
+            }
+        }
+        if let Some(cause) = &self.parameter {
+            write!(f, "\n  depends on supplied callable or stream")?;
+            if witnesses {
+                write!(f, ": {cause}")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Uses of a definition's parameters that a concrete call must instantiate.
@@ -72,6 +174,21 @@ impl fmt::Display for EffectParameters {
 
 impl fmt::Display for EffectSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, false)
+    }
+}
+
+impl EffectSummary {
+    /// Inspect implementation sites; public interfaces only expose the reasons.
+    pub fn with_witnesses(&self) -> impl Serialize + fmt::Display + '_ {
+        EffectWitnessView {
+            summary: self,
+            suspension: &self.suspension,
+            latent_stream_suspension: &self.latent_stream_suspension,
+        }
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, witnesses: bool) -> fmt::Result {
         fn set<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
             format!("{{{}}}", values.into_iter().collect::<Vec<_>>().join(", "))
         }
@@ -127,25 +244,83 @@ impl fmt::Display for EffectSummary {
                 self.latent_stream_parameters
             )?;
         }
+        self.suspension
+            .describe(f, "Possible suspension", witnesses)?;
+        if self.no_suspend {
+            write!(f, "\nnoSuspend: verified")?;
+        }
+        if !self.latent_stream_suspension.is_empty() {
+            self.latent_stream_suspension
+                .describe(f, "Latent stream suspension", witnesses)?;
+        }
         Ok(())
     }
 }
 
+#[derive(Debug, Serialize)]
+struct CauseSite {
+    module: PathBuf,
+    site: Fragment,
+}
+
 #[derive(Debug)]
 struct Cause {
-    site: String,
+    site: Arc<CauseSite>,
     next: Option<Arc<Self>>,
 }
 
 impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.site)?;
-        let mut next = self.next.as_deref();
-        while let Some(cause) = next {
-            write!(f, " → {}", cause.site)?;
-            next = cause.next.as_deref();
+        for (i, site) in self.sites().enumerate() {
+            if i != 0 {
+                write!(f, " → ")?;
+            }
+            write!(
+                f,
+                "{} at {}",
+                site.site.text,
+                location(&site.module, &site.site)
+            )?;
         }
         Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct Witness(Arc<Cause>);
+
+impl fmt::Display for Witness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl Serialize for Witness {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut sequence = serializer.serialize_seq(None)?;
+        for site in self.0.sites() {
+            sequence.serialize_element(site.as_ref())?;
+        }
+        sequence.end()
+    }
+}
+
+// All replaceable providers are conservatively treated as possibly suspending.
+// A synchronous implementation used today cannot strengthen the source claim
+// about a future binding. The task scheduler has its own suspension points.
+fn host_suspension(op: HostOp) -> Option<&'static str> {
+    match op {
+        HostOp::Task(TaskOp::Scope | TaskOp::Join | TaskOp::Cancel | TaskOp::Yield)
+        | HostOp::Channel(
+            ChannelOp::Send
+            | ChannelOp::Receive
+            | ChannelOp::CloseReceive
+            | ChannelOp::JoinUntil
+            | ChannelOp::ReceiveUntil
+            | ChannelOp::DrainUntil,
+        ) => Some("task.schedule"),
+        HostOp::Time(TimeOp::Sleep | TimeOp::SleepUntil) => Some("time.timer"),
+        _ => op.capability().map(super::Capability::name),
     }
 }
 
@@ -160,13 +335,12 @@ impl Drop for Cause {
 }
 
 impl Cause {
+    fn sites(&self) -> impl Iterator<Item = &Arc<CauseSite>> {
+        std::iter::successors(Some(self), |cause| cause.next.as_deref()).map(|cause| &cause.site)
+    }
+
     fn followed_by(&self, tail: Arc<Self>) -> Arc<Self> {
-        let mut sites = vec![&self.site];
-        let mut next = self.next.as_deref();
-        while let Some(cause) = next {
-            sites.push(&cause.site);
-            next = cause.next.as_deref();
-        }
+        let sites = self.sites().collect::<Vec<_>>();
         sites.into_iter().rev().fold(tail, |next, site| {
             Arc::new(Self {
                 site: site.clone(),
@@ -182,6 +356,8 @@ struct Behavior {
     failures: BTreeSet<&'static str>,
     deferred: Vec<Deferred>,
     unknown: Option<Arc<Cause>>,
+    suspension: BTreeMap<&'static str, Arc<Cause>>,
+    suspension_unknown: Option<Arc<Cause>>,
 }
 
 #[derive(Clone, Debug)]
@@ -260,7 +436,7 @@ enum Value {
         Vec<Value>,
     ),
     Stream(Arc<StreamEffects>),
-    FileStream,
+    FileStream(Arc<Cause>),
     Alternatives(Vec<Value>),
 }
 
@@ -268,18 +444,41 @@ enum Value {
 struct StreamEffects {
     upstream: Option<Value>,
     callback: Option<Value>,
+    origin: Arc<Cause>,
 }
 
 impl Value {
-    fn stream(upstream: Option<Self>, callback: Option<Self>) -> Self {
-        Self::Stream(Arc::new(StreamEffects { upstream, callback }))
+    fn stream(upstream: Option<Self>, callback: Option<Self>, origin: Arc<Cause>) -> Self {
+        Self::Stream(Arc::new(StreamEffects {
+            upstream,
+            callback,
+            origin,
+        }))
     }
 
     fn may_be_stream(&self) -> bool {
         matches!(
             self,
-            Self::Stream(_) | Self::FileStream | Self::Parameter(_) | Self::Returned { .. }
+            Self::Stream(_) | Self::FileStream(_) | Self::Parameter(_) | Self::Returned { .. }
         ) || matches!(self, Self::Alternatives(values) if values.iter().all(Self::may_be_stream))
+    }
+
+    fn record_producer_call(self, call: &Arc<Cause>) -> Self {
+        match self {
+            Self::FileStream(origin) => Self::FileStream(call.followed_by(origin)),
+            Self::Stream(producer) => Self::stream(
+                producer.upstream.clone(),
+                producer.callback.clone(),
+                call.followed_by(producer.origin.clone()),
+            ),
+            Self::Alternatives(values) => Self::Alternatives(
+                values
+                    .into_iter()
+                    .map(|value| value.record_producer_call(call))
+                    .collect(),
+            ),
+            value => value,
+        }
     }
 }
 
@@ -306,7 +505,7 @@ impl Value {
                 substitute(captured),
             ),
             Self::Data => Self::Data,
-            Self::FileStream => Self::FileStream,
+            Self::FileStream(cause) => Self::FileStream(cause),
             Self::Stream(producer) => Self::stream(
                 producer
                     .upstream
@@ -316,6 +515,7 @@ impl Value {
                     .callback
                     .clone()
                     .map(|value| value.specialize(args, results)),
+                producer.origin.clone(),
             ),
             Self::Alternatives(values) => Self::Alternatives(substitute(values)),
         }
@@ -347,6 +547,7 @@ struct Analysis<'a> {
     behavior: Behavior,
     active_lambdas: BTreeSet<(PathBuf, NodeId)>,
     specialization_depth: usize,
+    lambda_cause: Option<Arc<Cause>>,
 }
 
 impl Analysis<'_> {
@@ -362,10 +563,17 @@ impl Analysis<'_> {
     }
 
     fn cause(&self, at: &Fragment, next: Option<Arc<Cause>>) -> Arc<Cause> {
-        Arc::new(Cause {
-            site: format!("{} at {}", at.text, location(&self.syntax.module, at)),
+        let cause = Arc::new(Cause {
+            site: Arc::new(CauseSite {
+                module: self.syntax.module.clone(),
+                site: at.clone(),
+            }),
             next,
-        })
+        });
+        match &self.lambda_cause {
+            Some(prefix) => prefix.followed_by(cause),
+            None => cause,
+        }
     }
 
     fn summary(&self, target: &Target) -> &EffectSummary {
@@ -408,6 +616,8 @@ impl Analysis<'_> {
         let failures = summary.behavior.failures.clone();
         let deferred = summary.behavior.deferred.clone();
         let unknown = summary.behavior.unknown.clone();
+        let suspension = summary.behavior.suspension.clone();
+        let suspension_unknown = summary.behavior.suspension_unknown.clone();
         let result = summary.result.clone();
         let witness = |cause: Arc<Cause>| match &through {
             Some(prefix) => Some(prefix.followed_by(cause)),
@@ -418,6 +628,16 @@ impl Analysis<'_> {
                 let cause = self.cause(at, witness(cause));
                 self.behavior.effects.insert(effect, cause);
             }
+        }
+        for (reason, cause) in suspension {
+            if !self.behavior.suspension.contains_key(reason) {
+                let cause = self.cause(at, witness(cause));
+                self.behavior.suspension.insert(reason, cause);
+            }
+        }
+        if self.behavior.suspension_unknown.is_none() {
+            self.behavior.suspension_unknown =
+                suspension_unknown.map(|cause| self.cause(at, witness(cause)));
         }
         self.behavior.failures.extend(failures);
         self.specialization_depth += 1;
@@ -447,7 +667,12 @@ impl Analysis<'_> {
         if self.behavior.unknown.is_none() {
             self.behavior.unknown = unknown.map(|cause| self.cause(at, witness(cause)));
         }
-        result.specialize(args, &results)
+        let result = result.specialize(args, &results);
+        if result.may_be_stream() {
+            result.record_producer_call(&self.cause(at, through))
+        } else {
+            result
+        }
     }
 
     fn defer(&mut self, operation: Deferred) -> Option<usize> {
@@ -473,12 +698,23 @@ impl Analysis<'_> {
     }
 
     fn pull(&mut self, producer: Value, at: &Fragment, through: Option<Arc<Cause>>) {
+        let with_origin = |origin: &Arc<Cause>| {
+            Some(match &through {
+                Some(prefix) => prefix.followed_by(origin.clone()),
+                None => origin.clone(),
+            })
+        };
         match producer {
-            Value::FileStream => {
-                let cause = self.cause(at, through);
+            Value::FileStream(origin) => {
+                let cause = self.cause(at, with_origin(&origin));
+                self.behavior
+                    .suspension
+                    .entry(super::Capability::ReadFile.name())
+                    .or_insert_with(|| cause.clone());
                 self.behavior.effects.entry("fs.read").or_insert(cause);
             }
             Value::Stream(producer) => {
+                let through = with_origin(&producer.origin);
                 if let Some(upstream) = producer.upstream.clone() {
                     self.pull(upstream, at, through.clone());
                 }
@@ -531,12 +767,22 @@ impl Analysis<'_> {
                 }
                 self.primitive(&name, at, through.clone());
                 match (name.as_str(), captured.as_slice()) {
-                    ("streamFrom", [_]) => return Value::stream(None, None),
+                    ("streamFrom", [_]) => {
+                        return Value::stream(None, None, self.cause(at, through));
+                    }
                     ("unfoldStream", [callback, _]) => {
-                        return Value::stream(None, Some(callback.clone()));
+                        return Value::stream(
+                            None,
+                            Some(callback.clone()),
+                            self.cause(at, through),
+                        );
                     }
                     ("mapStream", [callback, upstream]) => {
-                        return Value::stream(Some(upstream.clone()), Some(callback.clone()));
+                        return Value::stream(
+                            Some(upstream.clone()),
+                            Some(callback.clone()),
+                            self.cause(at, through),
+                        );
                     }
                     ("takeUpTo" | "unicodeWordFrequencies", [_, producer]) => {
                         self.pull(producer.clone(), at, through.clone())
@@ -571,6 +817,7 @@ impl Analysis<'_> {
                 })
             }
             Value::Lambda(source, id, mut locals, mut captured) => {
+                let invocation = self.cause(at, through.clone());
                 let previous = std::mem::replace(&mut self.syntax, source.clone());
                 let children = &source.nodes[id].children;
                 let parameters = if source.nodes[children[0]].kind == NodeKind::Name {
@@ -591,7 +838,9 @@ impl Analysis<'_> {
                 for (p, value) in parameters.into_iter().zip(captured) {
                     locals.insert(source.text(p).into(), value);
                 }
+                let previous_cause = self.lambda_cause.replace(invocation);
                 let result = self.expression(children[2], &mut locals, None);
+                self.lambda_cause = previous_cause;
                 self.active_lambdas.remove(&key);
                 self.syntax = previous;
                 result
@@ -603,7 +852,7 @@ impl Analysis<'_> {
                     .collect();
                 Self::join(results)
             }
-            Value::Data | Value::Stream(_) | Value::FileStream => {
+            Value::Data | Value::Stream(_) | Value::FileStream(_) => {
                 if self.behavior.unknown.is_none() {
                     self.behavior.unknown = Some(self.cause(at, through));
                 }
@@ -800,6 +1049,16 @@ impl Analysis<'_> {
     /// drop effects because a region could not be parsed.
     fn conservative(&mut self, span: std::ops::Range<usize>, locals: &BTreeMap<String, Value>) {
         let syntax = self.syntax.clone();
+        if self.behavior.suspension_unknown.is_none() {
+            let line = syntax.starts.partition_point(|p| *p <= span.start) - 1;
+            let at = Fragment {
+                line,
+                start: span.start - syntax.starts[line],
+                end: span.start - syntax.starts[line],
+                text: "unparsed expression".into(),
+            };
+            self.behavior.suspension_unknown = Some(self.cause(&at, None));
+        }
         for (_, (target, site)) in syntax.sites.range(span.clone()) {
             self.include(target, &[], site, None);
         }
@@ -913,12 +1172,17 @@ impl Project {
                 behavior: Behavior::default(),
                 active_lambdas: BTreeSet::new(),
                 specialization_depth: 0,
+                lambda_cause: None,
             };
             if let Some(op) = stdlib::host_op(&file.module.file, name) {
                 analysis.primitive(op.catalogue_name(), &definition.name, None);
                 for effect in op.effects() {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.effects.insert(effect, cause);
+                }
+                if let Some(reason) = host_suspension(op) {
+                    let cause = analysis.cause(&definition.name, None);
+                    analysis.behavior.suspension.insert(reason, cause);
                 }
                 if matches!(
                     op,
@@ -931,14 +1195,22 @@ impl Project {
                         cause,
                     });
                 }
-                if matches!(op, super::HostOp::WithFile) {
+                let callback = match op {
+                    super::HostOp::WithFile => Some(2),
+                    super::HostOp::Origin(op) => op.callback(),
+                    _ => None,
+                };
+                if let Some(callback) = callback {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.defer(Deferred::Invoke {
-                        callee: Value::Parameter(2),
+                        callee: Value::Parameter(callback),
                         args: vec![Value::Data],
                         cause,
                     });
                 }
+            } else if definition.is_hole() {
+                analysis.behavior.suspension_unknown =
+                    Some(analysis.cause(&definition.body[0], None));
             }
             let mut locals = definition
                 .parameters
@@ -951,7 +1223,7 @@ impl Project {
                 stdlib::host_op(&file.module.file, name),
                 Some(super::HostOp::StreamFile)
             ) {
-                Value::FileStream
+                Value::FileStream(analysis.cause(&definition.name, None))
             } else if let Some(&suite) = suites.get(name) {
                 analysis.expression(suite, &mut locals, None)
             } else {
@@ -975,6 +1247,25 @@ impl Project {
                 0
             };
             let latent = analysis.behavior;
+            let suspension = SuspensionSummary::from_behavior(&behavior, 0);
+            let latent_stream_suspension = SuspensionSummary::from_behavior(&latent, latent_start);
+            if let Some(constraint) = &definition.no_suspend {
+                let at = location(&file.module.file, constraint);
+                if let Some((reason, cause)) = suspension.witnesses.first_key_value() {
+                    return Err(format!(
+                        "{at}: noSuspend for '{name}' rejects possible suspension ({reason}): {cause}"
+                    ));
+                }
+                if let Some(cause) = suspension
+                    .unresolved
+                    .as_ref()
+                    .or(suspension.parameter.as_ref())
+                {
+                    return Err(format!(
+                        "{at}: cannot verify noSuspend for '{name}' with unresolved suspension: {cause}"
+                    ));
+                }
+            }
             let latent_stream_parameters = effect_parameters(
                 &latent.deferred[latent_start..],
                 latent.unknown.is_some(),
@@ -1026,6 +1317,9 @@ impl Project {
                     effect_parameters,
                     latent_stream_parameters,
                     unresolved_callback: behavior.unknown.is_some(),
+                    no_suspend: definition.no_suspend.is_some(),
+                    suspension,
+                    latent_stream_suspension,
                     behavior,
                     result,
                     arity: self

@@ -1,0 +1,13 @@
+use std.task as task
+
+readNext(total, entry) ←
+  bytes ← task.readFile(entry.file, 1)?
+  Ok(total + length(bytes))
+
+run(path, unit) ←
+  first ← task.openFile(path)?
+  second ← task.openFile("inner")?
+  files ← [⟨file:first⟩,⟨file:second⟩]
+  tryFold(readNext, 0, files)
+
+main(path) : String → Result Int IOError ← task.scope(run(path))

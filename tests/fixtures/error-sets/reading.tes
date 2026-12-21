@@ -1,0 +1,4 @@
+pub type ReadError ← Failed(Int)
+
+pub read(selector) : Int → Result Int ReadError ←
+  if selector = 1 then Err(Failed(11)) else Ok(7)

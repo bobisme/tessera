@@ -1,3 +1,6 @@
+use super.bytes as bytes
+
+pub use super.bytes (Error as BytesError, Span as ByteSpan)
 pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, joinRunes as fromRunes)
 
 ## Lowercase the whole string using Unicode 18.0.0 default casing.
@@ -7,6 +10,91 @@ pub lower(text) ← unicodeLower text
 ## Split on Unicode 18.0.0 White_Space, omitting empty tokens.
 ## Preserve punctuation, case and the exact spelling of each token.
 pub words(text) ← unicodeWords text
+
+pub type Error ← InvalidRange | EmptyNeedle | ByteError(BytesError)
+pub type Normalization ← NFC | NFD | NFKC | NFKD
+
+## Trim Unicode White_Space from both ends. Preserve the interior verbatim.
+pub trim(text) : String → String ← unicodeTrim(text)
+
+## Normalization is explicit and processes the whole string.
+pub normalize(text, form) : String × Normalization → String ←
+  match form
+    NFC → unicodeNormalize(0, text)
+    NFD → unicodeNormalize(1, text)
+    NFKC → unicodeNormalize(2, text)
+    NFKD → unicodeNormalize(3, text)
+
+## UTF-8 byte offsets of the scalar boundaries, including the terminal offset.
+pub scalarOffsets(text) : String → Seq Int ← unicodeScalarOffsets(text)
+
+## UTF-8 byte offsets of the extended grapheme boundaries, including the terminal offset.
+pub graphemeOffsets(text) : String → Seq Int ← unicodeGraphemeOffsets(text)
+
+## Both zero-based, half-open byte endpoints must lie on scalar boundaries.
+pub sliceBytes(text, start, end) : String × Int × Int → Result String Error ←
+  match unicodeSliceBytes(start, end, text)
+    None → Err(InvalidRange)
+    Some(part) → Ok(part)
+
+## First exact match as a half-open byte span. An empty needle matches at zero.
+pub find(text, needle) : String × String → Option ByteSpan ←
+  encoded ← bytes.encodeUtf8(needle)
+  match bytes.find(bytes.view(bytes.encodeUtf8(text)), encoded)
+    None → None()
+    Some(at) → Some(⟨start: at ∥ end: at + length(encoded)⟩)
+
+## Split at exact, left-to-right nonoverlapping matches. Keep all empty pieces.
+pub split(text, separator) : String × String → Result (Seq String) Error ←
+  if separator = "" then Err(EmptyNeedle) else Ok(unicodeSplitLiteral(separator, text))
+
+pub opaque type Builder ← TextBuilder(bytes.Builder)
+
+## A snapshot builder with a nonnegative capacity in UTF-8 bytes.
+pub builder(capacity) : Int → Result Builder Error ←
+  chunks ← mapErr(ByteError, bytes.builder(capacity))?
+  Ok(TextBuilder(chunks))
+
+## Append a string without normalization or mutation of the old snapshot.
+pub append(input, text) : Builder × String → Result Builder Error ←
+  match input
+    TextBuilder(chunks) → appendText(chunks, text)
+
+appendText(chunks, text) : bytes.Builder × String → Result Builder Error ←
+  next ← mapErr(ByteError, bytes.append(chunks, bytes.encodeUtf8(text)))?
+  Ok(TextBuilder(next))
+
+## Concatenate the snapshot. Every chunk is an encoding of a valid string.
+pub finish(input) : Builder → String ←
+  match input
+    TextBuilder(chunks) → bytes.decodeUtf8Lossy(bytes.finish(chunks))
+
+type JoinState ← ⟨output: Builder ∥ first: Bool⟩
+
+## Join in order with separators between pieces, under a UTF-8 byte limit.
+pub join(capacity, separator, pieces) : Int × String × Seq String → Result String Error ←
+  output ← builder(capacity)?
+  step ← (state, piece) ↦ joinPiece(separator, state, piece)
+  joined ← tryFold(step, ⟨output: output ∥ first: true⟩, pieces)?
+  Ok(finish(joined.output))
+
+joinPiece(separator, state, piece) : String × JoinState × String → Result JoinState Error ←
+  prefix ← (if state.first then Ok(state.output) else append(state.output, separator))?
+  output ← append(prefix, piece)?
+  Ok(⟨output: output ∥ first: false⟩)
+
+## Replace all exact nonoverlapping matches, without searching replacement text.
+## Limit the result in UTF-8 bytes.
+pub replace(capacity, text, needle, replacement) : Int × String × String × String → Result String Error ←
+  pieces ← split(text, needle)?
+  join(capacity, replacement, pieces)
+
+## Format signed Int in ASCII decimal, without grouping or locale.
+pub formatInt(value) : Int → String ← f"{value}"
+
+## As formatInt, with an explicit plus on nonnegative values.
+pub formatSignedInt(value) : Int → String ←
+  if value < 0 then formatInt(value) else f"+{value}"
 
 pub type WordLimitError ← WordTooLong | TooManyKeys
 

@@ -1,0 +1,12 @@
+use std.origin as origin
+
+main(left, right)
+  : Seq (Int, String) × Seq (Int, Bool)
+  → Seq (String, Bool)
+  effects
+  ← origin.withRows(left, a ↦ origin.withRows(right, b ↦ origin.join(a, b, columns)))
+
+columns(rows) ←
+  labels ← origin.project(row ↦ row.1, rows)
+  flags ← origin.project(row ↦ row.2, rows)
+  origin.zipAligned(labels, flags)

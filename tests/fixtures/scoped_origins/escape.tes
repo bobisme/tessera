@@ -1,0 +1,5 @@
+use std.origin as origin
+
+main(n) : Int → Int ←
+  _ ← origin.withRows([n], rows ↦ Some(⟨wrapped: [rows]⟩))
+  n

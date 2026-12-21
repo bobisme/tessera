@@ -19,6 +19,7 @@ pub(crate) enum ScalarEvent {
         decision: usize,
         selected: usize,
     },
+    MatchSelected(usize, usize),
 }
 
 pub(crate) struct StepShape {
@@ -225,6 +226,7 @@ impl<'a> ScalarCoverage<'a> {
                     .taken
                     .add(1);
             }
+            ScalarEvent::MatchSelected(..) => {}
         }
     }
 

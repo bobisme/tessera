@@ -1,0 +1,8 @@
+use std.task as task
+
+run(path, unit) ←
+  file ← task.openFile(path)?
+  items ← [Some(file),Some(file)]
+  Ok(length(items))
+
+main(path) : String → Result Int IOError ← task.scope(run(path))

@@ -1,0 +1,430 @@
+//! Static scope identities and fresh, unforgeable interpreter witnesses.
+use super::{
+    Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarEvent, Step,
+    keys::Key,
+    resources,
+    runtime::{Brand, BrandRole, Opaque},
+    table_storage::Table,
+};
+use crate::{ExecutionFailure, FailureClass, modules::Capability};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Intrinsic {
+    WithRows,
+    Project,
+    Mask,
+    Select,
+    Join,
+    ZipAligned,
+    Values,
+    WithParameters,
+    State,
+    Pair,
+    RestoreTenant,
+    TenantId,
+}
+
+impl Intrinsic {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "withRows" => Self::WithRows,
+            "project" => Self::Project,
+            "mask" => Self::Mask,
+            "select" => Self::Select,
+            "join" => Self::Join,
+            "zipAligned" => Self::ZipAligned,
+            "values" => Self::Values,
+            "withParameters" => Self::WithParameters,
+            "state" => Self::State,
+            "pairState" => Self::Pair,
+            "restoreTenant" => Self::RestoreTenant,
+            "tenantId" => Self::TenantId,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        self.catalogue_name().strip_prefix("origin.").unwrap()
+    }
+
+    pub(crate) fn catalogue_name(self) -> &'static str {
+        match self {
+            Self::WithRows => "origin.withRows",
+            Self::Project => "origin.project",
+            Self::Mask => "origin.mask",
+            Self::Select => "origin.select",
+            Self::Join => "origin.join",
+            Self::ZipAligned => "origin.zipAligned",
+            Self::Values => "origin.values",
+            Self::WithParameters => "origin.withParameters",
+            Self::State => "origin.state",
+            Self::Pair => "origin.pairState",
+            Self::RestoreTenant => "origin.restoreTenant",
+            Self::TenantId => "origin.tenantId",
+        }
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        match self {
+            Self::Values | Self::TenantId => 1,
+            Self::Select | Self::Join => 3,
+            _ => 2,
+        }
+    }
+
+    pub(crate) fn callback(self) -> Option<usize> {
+        match self {
+            Self::WithRows | Self::WithParameters | Self::RestoreTenant => Some(1),
+            Self::Select | Self::Join => Some(2),
+            Self::Project | Self::Mask | Self::State => Some(0),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn capability(self) -> Option<Capability> {
+        matches!(self, Self::RestoreTenant).then_some(Capability::TenantRestore)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Op {
+    Scope {
+        intrinsic: Intrinsic,
+        brand: Brand,
+        body: Block,
+    },
+    Mint(BrandRole, Brand),
+    Payload(BrandRole),
+    Derive(BrandRole, usize),
+    Select(usize),
+    Join(usize),
+    ZipAligned(usize),
+    Pair(usize),
+}
+
+impl Op {
+    pub(super) fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
+        let intrinsic = match self {
+            Self::Scope { intrinsic, .. } => *intrinsic,
+            Self::Payload(BrandRole::Rows) => Intrinsic::Values,
+            Self::Payload(BrandRole::Tenant) => Intrinsic::TenantId,
+            Self::Derive(BrandRole::Rows, _) => Intrinsic::Project,
+            Self::Derive(BrandRole::Mask, _) => Intrinsic::Mask,
+            Self::Derive(BrandRole::State, _) => Intrinsic::State,
+            Self::ZipAligned(_) => Intrinsic::ZipAligned,
+            Self::Pair(_) => Intrinsic::Pair,
+            _ => return None,
+        };
+        crate::catalogue::find(intrinsic.catalogue_name()).next()
+    }
+
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::Scope { intrinsic, .. } => intrinsic.name(),
+            Self::Mint(..) => "origin.mint",
+            Self::Payload(BrandRole::Tenant) => "tenantId",
+            Self::Payload(_) => "origin.values",
+            Self::Derive(BrandRole::Rows, _) => "project",
+            Self::Derive(BrandRole::Mask, _) => "mask",
+            Self::Derive(..) => "state",
+            Self::Select(_) => "select",
+            Self::Join(_) => "join",
+            Self::ZipAligned(_) => "zipAligned",
+            Self::Pair(_) => "pairState",
+        }
+    }
+
+    pub(super) fn operand(&self) -> Option<usize> {
+        match self {
+            Self::Scope { body, .. } => Some(body.result),
+            Self::Derive(_, id)
+            | Self::Select(id)
+            | Self::Join(id)
+            | Self::ZipAligned(id)
+            | Self::Pair(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn capability(&self) -> Option<Capability> {
+        match self {
+            Self::Scope { intrinsic, .. } => intrinsic.capability(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn kind(&self, src: &Kind, slots: &[Kind]) -> Result<Kind, String> {
+        Ok(match self {
+            Self::Scope { brand, body, .. } => {
+                let result = &slots[body.result];
+                if result.contains_brand(Some(brand)) {
+                    return Err(format!(
+                        "scoped origin from {brand} cannot escape {}",
+                        self.name()
+                    ));
+                }
+                if self.capability().is_some() {
+                    Kind::result(result.clone(), Kind::IoError)
+                } else {
+                    result.clone()
+                }
+            }
+            Self::Mint(role, brand) => {
+                let inner = match (role, src) {
+                    (BrandRole::Rows | BrandRole::Parameters, Kind::Seq(_))
+                    | (BrandRole::Tenant, Kind::String) => src.clone(),
+                    (BrandRole::Rows | BrandRole::Parameters, Kind::Dense(item, shape))
+                        if shape.len() == 1 =>
+                    {
+                        Kind::Seq(item.clone())
+                    }
+                    _ => return Err(format!("cannot introduce a {role:?} origin for {src}")),
+                };
+                Kind::Branded(*role, brand.clone(), inner.into())
+            }
+            Self::Payload(role) => branded(src, *role)?.1.clone(),
+            Self::Derive(role, parent) => {
+                let parent_role = match role {
+                    BrandRole::Rows | BrandRole::Mask => BrandRole::Rows,
+                    BrandRole::State => BrandRole::Parameters,
+                    _ => unreachable!("only rows, masks and state derive an origin"),
+                };
+                let (brand, _) = branded(&slots[*parent], parent_role)?;
+                if *role == BrandRole::Mask && *src != Kind::seq(Kind::Bool) {
+                    return Err(format!("mask callback must return Bool, got {src}"));
+                }
+                Kind::Branded(*role, brand.clone(), src.clone().into())
+            }
+            Self::Select(mask) => {
+                let (rows_origin, rows) = branded(src, BrandRole::Rows)?;
+                let (mask_origin, _) = branded(&slots[*mask], BrandRole::Mask)?;
+                require_same("rows", rows_origin, "mask", mask_origin)?;
+                rows.clone()
+            }
+            Self::Join(right) => {
+                let (left_key, left_value) = keyed_row(src)?;
+                let (right_key, right_value) = keyed_row(&slots[*right])?;
+                let key = left_key.common(&right_key).ok_or_else(|| {
+                    format!("join expects the same key type, got {left_key} and {right_key}")
+                })?;
+                key.require_hashable()?;
+                Kind::seq(Kind::Tuple([key, left_value, right_value].into()))
+            }
+            Self::ZipAligned(right) => {
+                let (a, left) = branded(src, BrandRole::Rows)?;
+                let (b, right) = branded(&slots[*right], BrandRole::Rows)?;
+                require_same("left rows", a, "right rows", b)?;
+                Kind::seq(Kind::Tuple(
+                    [left.element().unwrap(), right.element().unwrap()].into(),
+                ))
+            }
+            Self::Pair(state) => {
+                let (params_origin, params) = branded(src, BrandRole::Parameters)?;
+                let (state_origin, state) = branded(&slots[*state], BrandRole::State)?;
+                require_same("parameters", params_origin, "optimizer state", state_origin)?;
+                Kind::seq(Kind::Tuple(
+                    [params.element().unwrap(), state.element().unwrap()].into(),
+                ))
+            }
+        })
+    }
+}
+
+fn keyed_row(kind: &Kind) -> Result<(Kind, Kind), String> {
+    let (_, rows) = branded(kind, BrandRole::Rows)?;
+    if let Some(Kind::Tuple(items)) = rows.element()
+        && let [key, item] = items.as_ref()
+    {
+        return Ok((key.clone(), item.clone()));
+    }
+    Err(format!("join expects rows of (key, value), got {rows}"))
+}
+
+fn branded(kind: &Kind, expected: BrandRole) -> Result<(&Brand, &Kind), String> {
+    match kind {
+        Kind::Branded(role, brand, inner) if *role == expected => Ok((brand, inner)),
+        _ => Err(format!("expected scoped {expected:?}, got {kind}")),
+    }
+}
+
+fn require_same(left: &str, a: &Brand, right: &str, b: &Brand) -> Result<(), String> {
+    if a == b {
+        Ok(())
+    } else {
+        Err(format!(
+            "origin mismatch: {left} from {a}; {right} from {b}"
+        ))
+    }
+}
+
+impl Kind {
+    pub(super) fn contains_brand(&self, target: Option<&Brand>) -> bool {
+        let contains = |kind: &Self| kind.contains_brand(target);
+        match self {
+            Self::Branded(_, brand, inner) => target.is_none_or(|b| b == brand) || contains(inner),
+            Self::Seq(inner)
+            | Self::Set(inner)
+            | Self::Dense(inner, _)
+            | Self::Option(inner)
+            | Self::Secret(inner)
+            | Self::Transition(inner)
+            | Self::Task(inner)
+            | Self::Sender(inner)
+            | Self::Receiver(inner) => contains(inner),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Stream(a, b) => contains(a) || contains(b),
+            Self::Tuple(items) | Self::Applied(_, items) => items.iter().any(contains),
+            Self::Record(fields) => fields.iter().any(|(_, field)| contains(field)),
+            _ => false,
+        }
+    }
+}
+
+fn payload(value: &Scalar) -> (&Opaque<()>, &Scalar) {
+    let Scalar::Branded(witness, payload) = value else {
+        unreachable!("checked branded operand");
+    };
+    (witness, payload)
+}
+
+fn aligned<'a>(
+    left: &'a Scalar,
+    right: &'a Scalar,
+) -> Result<(&'a [Scalar], &'a [Scalar]), String> {
+    let (a, left) = payload(left);
+    let (b, right) = payload(right);
+    if a != b {
+        return Err("origin mismatch between runtime witnesses".into());
+    }
+    let (Scalar::Seq(left), Scalar::Seq(right)) = (left, right) else {
+        unreachable!("checked aligned sequences");
+    };
+    if left.len() != right.len() {
+        return Err("aligned sequences disagree on length".into());
+    }
+    Ok((left, right))
+}
+
+impl Plan {
+    pub(super) fn eval_origin<const RECORD: bool>(
+        &self,
+        op: &Op,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let source = &run.values[step.src];
+        let fail = |message| {
+            resources::at(
+                step,
+                op.name(),
+                ExecutionFailure::new(FailureClass::Precondition, op.name(), message),
+            )
+        };
+        Ok(match op {
+            Op::Scope { body, .. } => {
+                let restore = op.capability().is_some();
+                if restore {
+                    let Scalar::String(id) = source else {
+                        unreachable!("checked tenant identifier");
+                    };
+                    let provider = run.provider.as_deref_mut().expect("explicit provider");
+                    if let Err(error) = provider.validate_tenant(id) {
+                        return resources::provider_error(step, op.name(), error);
+                    }
+                }
+                self.evaluate_steps::<RECORD>(body.steps.clone(), run, record)?;
+                let result = run.values[body.result].clone();
+                if restore { Scalar::ok(result) } else { result }
+            }
+            Op::Mint(..) => {
+                let value = match source {
+                    Scalar::Dense { cells, .. } => Scalar::Seq(cells.clone()),
+                    value => value.clone(),
+                };
+                Scalar::Branded(Opaque::new(()), value.into())
+            }
+            Op::Payload(_) => payload(source).1.clone(),
+            Op::Derive(_, parent) => Scalar::Branded(
+                payload(&run.values[*parent]).0.clone(),
+                source.clone().into(),
+            ),
+            Op::Select(mask) => {
+                let (rows, mask) = aligned(source, &run.values[*mask]).map_err(fail)?;
+                Scalar::Seq(
+                    rows.iter()
+                        .zip(mask)
+                        .filter(|(_, keep)| keep.boolean())
+                        .map(|(row, _)| row.clone())
+                        .collect(),
+                )
+            }
+            Op::Join(right) => {
+                let (Scalar::Seq(left), Scalar::Seq(right)) =
+                    (payload(source).1, payload(&run.values[*right]).1)
+                else {
+                    unreachable!("checked join inputs");
+                };
+                let mut index = Table::<Vec<&Scalar>>::default();
+                for row in right.iter() {
+                    let key = Key::try_from(row.field(0)).expect("checked hashable key");
+                    index.get_or_insert(key, Vec::new()).push(row.field(1));
+                }
+                let mut joined = Vec::new();
+                for row in left.iter() {
+                    let key = Key::try_from(row.field(0)).expect("checked hashable key");
+                    if let Some(matches) = index.get(&key) {
+                        joined.try_reserve(matches.len()).map_err(|_| {
+                            resources::at(
+                                step,
+                                op.name(),
+                                ExecutionFailure::new(
+                                    FailureClass::ResourceLimit,
+                                    op.name(),
+                                    "cannot allocate joined rows",
+                                ),
+                            )
+                        })?;
+                        for value in matches {
+                            joined.push(Scalar::Tuple(
+                                [row.field(0).clone(), row.field(1).clone(), (*value).clone()]
+                                    .into(),
+                            ));
+                        }
+                    }
+                }
+                Scalar::Seq(joined.into())
+            }
+            Op::Pair(state) | Op::ZipAligned(state) => {
+                let (params, state) = aligned(source, &run.values[*state]).map_err(fail)?;
+                Scalar::Seq(
+                    params
+                        .iter()
+                        .zip(state)
+                        .map(|(param, item)| Scalar::Tuple([param.clone(), item.clone()].into()))
+                        .collect(),
+                )
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alignment_requires_the_same_live_witness_even_for_equal_lengths() {
+        let rows = Scalar::Seq(vec![Scalar::Int(1)].into());
+        let mask = Scalar::Seq(vec![Scalar::Bool(true)].into());
+        let witness = Opaque::new(());
+        let rows = Scalar::Branded(witness.clone(), rows.into());
+        let foreign = Scalar::Branded(Opaque::new(()), mask.clone().into());
+        let local = Scalar::Branded(witness, mask.into());
+
+        assert_eq!(
+            aligned(&rows, &foreign).unwrap_err(),
+            "origin mismatch between runtime witnesses"
+        );
+        assert!(aligned(&rows, &local).is_ok());
+    }
+}

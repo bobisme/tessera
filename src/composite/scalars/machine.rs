@@ -94,6 +94,45 @@ impl<'a> Model<'a> {
         self.event
     }
 
+    fn event_input(&self) -> &Kind {
+        &self.plan.inputs[1]
+    }
+
+    pub(crate) fn event_value<'v>(&self, input: &'v Scalar) -> &'v Scalar {
+        self.event_field.map_or(input, |field| {
+            input.field(self.event_input().field(field).unwrap().0)
+        })
+    }
+
+    pub(crate) fn validate_events(&self, plan: &Plan) -> Result<(), &'static str> {
+        if plan.inputs.is_empty()
+            && matches!(result_kind(plan), Some(Kind::Seq(item)) if item.as_ref() == self.event_input())
+        {
+            Ok(())
+        } else {
+            Err("events must be a nullary function returning Seq of the full step event input")
+        }
+    }
+
+    pub(crate) fn change<'v>(&self, result: &'v Scalar) -> Option<(&'v Scalar, &'v [Scalar])> {
+        let Scalar::Result(Ok(decision)) = result else {
+            return None;
+        };
+        let Scalar::Option(Some(value)) = decision.as_ref() else {
+            return None;
+        };
+        let Some(Kind::Result(ok, _)) = result_kind(self.plan) else {
+            unreachable!("checked machine step result");
+        };
+        let Kind::Option(change) = ok.as_ref() else {
+            unreachable!("checked machine step decision");
+        };
+        let Scalar::Seq(commands) = value.field(change.field("commands").unwrap().0) else {
+            unreachable!("checked machine command sequence");
+        };
+        Some((value.field(change.field("state").unwrap().0), commands))
+    }
+
     pub(crate) fn validate_initial(&self, plan: &Plan) -> Result<(), &'static str> {
         if plan.inputs.is_empty()
             && matches!(result_kind(plan), Some(Kind::Nominal(id)) if id == self.state)

@@ -34,7 +34,7 @@ pub fileChannel(capacity) ← ?
 ## Acquire an owned read handle. Its task scope joins and releases it.
 pub openFile(path) ← ?
 
-## Read from an owned handle. A successful send invalidates the sender's handle.
+## Borrow an owned handle for a read. After send, use the received or returned handle.
 pub readFile(file, count) ← ?
 
 ## Wait for a child or deadline; cancel and join a losing child.

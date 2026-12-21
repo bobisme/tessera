@@ -1,0 +1,7 @@
+use std.origin as origin
+
+pub opaque type Carrier[a] ← Carry(Type a)
+
+main(n) : Int → Int ←
+  _ ← origin.withRows([n], rows ↦ Carry(rows))
+  n

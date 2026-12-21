@@ -1,0 +1,5 @@
+use app (load)
+
+main() : () → Seq (Result String IOError)
+  noSuspend
+  ← load(["missing"])

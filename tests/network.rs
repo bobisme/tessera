@@ -482,7 +482,6 @@ fn http_reply_is_consumed_on_success_or_partial_failure() {
         };
         let output = run(&plan, r#"["127.0.0.1:18080", 3]"#, &mut transport, &grants);
         assert!(output.contains(r#"target: "/submit""#), "{output}");
-        assert!(output.contains("repeat: Err(NotFound)"), "{output}");
         let transcript = transcript.borrow();
         assert!(transcript.dropped);
         if fail {
@@ -493,6 +492,32 @@ fn http_reply_is_consumed_on_success_or_partial_failure() {
             assert!(transcript.sent.starts_with(b"HTTP/1.1 200 OK\r\n"));
             assert!(transcript.sent.ends_with(b"\r\n\r\nabc"));
         }
+    }
+}
+
+#[test]
+fn closing_or_responding_cannot_leave_a_usable_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    for (source, marker, reuse) in [
+        (
+            include_str!("fixtures/network/tcp.tes"),
+            "  _ ← close(socket)?\n",
+            "  _ ← read(socket, count)\n",
+        ),
+        (
+            include_str!("fixtures/network/serve.tes"),
+            "  first ← respond(request.reply, 200, request.body)\n",
+            "  _ ← respond(request.reply, 500, request.body)\n",
+        ),
+    ] {
+        fs::write(&path, source.replace(marker, &format!("{marker}{reuse}"))).unwrap();
+        let linked = Project::load(&path).unwrap().link().unwrap();
+        let error = linked
+            .ordered_plan()
+            .err()
+            .expect("accepted a stale handle");
+        assert!(error.contains("already moved"), "{error}");
     }
 }
 
@@ -549,7 +574,6 @@ fn raw_tcp_separates_resolve_connect_and_listen_permissions() {
         "{result}"
     );
     assert!(result.contains("body: [97, 98, 99]"), "{result}");
-    assert!(result.contains("closed: Err(NotFound)"), "{result}");
     let transcript = transcript.borrow();
     assert_eq!(transcript.read, 3);
     assert_eq!(transcript.sent, b"abc");

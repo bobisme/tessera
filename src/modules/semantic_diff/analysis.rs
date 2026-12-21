@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 pub struct Facts {
     pub contracts: Option<Contracts>,
     pub capabilities: Option<Value>,
+    pub suspension: Option<Value>,
     pub schema: Option<Schema>,
 }
 
@@ -146,7 +147,19 @@ pub(super) fn inspect(
                 inferred_requirements,
                 inferred_shape_bindings,
             });
-            facts.capabilities = serde_json::to_value(effects).ok();
+            let mut summary = serde_json::to_value(effects).expect("serializable effect summary");
+            let mut suspension = serde_json::Map::new();
+            for key in [
+                "no_suspend",
+                "suspension_summary",
+                "latent_stream_suspension_summary",
+            ] {
+                if let Some(value) = summary.as_object_mut().unwrap().remove(key) {
+                    suspension.insert(key.into(), value);
+                }
+            }
+            facts.suspension = Some(Value::Object(suspension));
+            facts.capabilities = Some(summary);
         }
     }
     if !declaration.executable {

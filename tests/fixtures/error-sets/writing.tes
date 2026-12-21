@@ -1,0 +1,4 @@
+pub type WriteError ← Failed(Bool)
+
+pub write(selector) : Int → Result Unit WriteError ←
+  if selector = 2 then Err(Failed(true)) else Ok(())

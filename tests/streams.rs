@@ -248,18 +248,14 @@ fn stream_moves_captures_and_checked_bounds() {
         plan.run_scalars("-1", false).unwrap_err().class,
         FailureClass::Precondition
     );
-    let plan = Program::parse(
+    let reuse = Program::parse(
         "main : () → Result (Seq Int) String\n\
          main() ←\n  s ← streamFrom([1,2])\n  t ← s → mapStream(x ↦ Ok(x))\n  \
                               _ ← t → takeUpTo(0) → discard\n  s → takeUpTo(1)",
     )
-    .unwrap();
-    assert!(
-        plan.run_scalars("", false)
-            .unwrap_err()
-            .to_string()
-            .contains("already consumed")
-    );
+    .err()
+    .expect("accepted a second move of a stream");
+    assert!(reuse.contains("already moved"), "{reuse}");
     for (text, message) in [
         (
             "main : () → Stream Int Never\nmain() ← streamFrom([1])",

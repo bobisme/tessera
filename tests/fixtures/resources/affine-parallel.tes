@@ -1,0 +1,9 @@
+use std.task as task
+
+run(path, unit) ←
+  file ← task.openFile(path)?
+  items ← [Some(⟨file:file⟩)]
+  sizes ← parMap(item ↦ length([item]), items)
+  Ok(length(sizes))
+
+main(path) : String → Result Int IOError ← task.scope(run(path))

@@ -35,6 +35,7 @@ pub(crate) fn type_application_head(name: &str) -> bool {
     matches!(
         name,
         "Array"
+            | "ErrorSet"
             | "Map"
             | "Matrix"
             | "Option"
@@ -134,6 +135,7 @@ pub(crate) struct LinkedTypes {
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,
     pub result_contracts: std::collections::BTreeSet<String>,
+    pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
 }
 
 #[derive(Clone, Debug)]

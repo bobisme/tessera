@@ -172,7 +172,8 @@ impl Server {
                         continue;
                     }
                     if !selected.is_some_and(|entry| entry.name == def.name)
-                        && project.is_row_template(&entry, def)
+                        && (project.is_row_template(&entry, def)
+                            || project.uses_contextual_origins(&entry, def))
                     {
                         continue;
                     }
@@ -518,7 +519,9 @@ impl Server {
         }
         if hover {
             let item = project.interface_item(&file, name, true, false).ok()?;
-            return Some(json!({"contents":{"kind":"plaintext","value":item.text()}}));
+            return Some(
+                json!({"contents":{"kind":"plaintext","value":item.text_with_witnesses()}}),
+            );
         }
         let link = project.interface_source(target)?;
         let open = self

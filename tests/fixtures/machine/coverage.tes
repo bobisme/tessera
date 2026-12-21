@@ -54,3 +54,20 @@ unknownTarget(n) : Int → Decision ←
   change(choices[0])
 
 main() : () → State ← foldMachine(stepUnknown, initial(), [Submit(-1),Probe(),Finish()])
+
+sampleEvents() : () → Seq Event ← [Submit(1),Submit(-1),Finish()]
+
+stepOverflow(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Ready, Submit(n)) → change(Payload(n + 1))
+    _ → Err(Refused())
+
+overflowEvents() : () → Seq Event ← [Submit(9223372036854775807)]
+
+type TimedEvent ← ⟨event: Event ∥ now: Int⟩
+
+timedStep(state, input) : State × TimedEvent → Decision ←
+  if input.now ≥ 3 then step(state, input.event) else Ok(None())
+
+timedEvents() : () → Seq TimedEvent ←
+  [⟨event:Submit(-1)∥now:2⟩,⟨event:Submit(-1)∥now:3⟩,⟨event:Finish()∥now:4⟩]

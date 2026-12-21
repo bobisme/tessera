@@ -3,11 +3,124 @@ use std::{
     process::{Command, Output, Stdio},
 };
 use tessera::{
-    FailureClass,
+    ExecutionFailure, FailureClass,
     composite::Program,
-    modules::Project,
+    modules::{
+        Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Project, ProviderError,
+        VirtualProvider,
+    },
     observe::{CapturePolicy, Classification, Grant::Metadata, coverage::ScalarCoverage},
 };
+
+#[test]
+fn error_sets_keep_constructor_identity_and_require_exhaustive_handling() {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/error-sets");
+    let fixture = |name| Project::load(directory.join(name)).unwrap().link().unwrap();
+    let linked = fixture("handled.tes");
+    let plan = linked.scalar_plan().unwrap();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut effects = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    for (input, result) in [("0", 7), ("1", 11), ("2", 22)] {
+        assert_eq!(
+            plan.run(input, false, &mut effects).unwrap().0,
+            format!("⟨result: {result}⟩")
+        );
+    }
+    let failure = plan.run("3", false, &mut effects).unwrap_err();
+    assert_eq!(failure.class, FailureClass::Arithmetic);
+
+    for (file, line, message) in [
+        (
+            "missing.tes",
+            10,
+            "missing Err(Failed(false) from WriteError@",
+        ),
+        ("narrow.tes", 6, "postfix ? cannot propagate WriteError@"),
+    ] {
+        let linked = fixture(file);
+        let error = linked.scalar_plan().err().expect("invalid error set");
+        assert!(error.contains(&format!("line {line}:")), "{error}");
+        assert!(error.contains(message), "{error}");
+    }
+    let error =
+        Program::parse("main : Result Int String → Result Int Never\nmain(input) ← Ok(input?)")
+            .err()
+            .expect("Never cannot admit a propagated error");
+    assert!(
+        error.contains("postfix ? cannot propagate String as Never"),
+        "{error}"
+    );
+}
+
+#[test]
+fn error_sets_preserve_unknown_outcomes_without_catching_host_failures() {
+    struct FailingReplace;
+
+    impl EffectProvider for FailingReplace {
+        fn supports(&self, capability: Capability) -> bool {
+            capability == Capability::ReplaceFileAtomic
+        }
+
+        fn replace_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), ProviderError> {
+            Err(IoError::CommitDurabilityUnknown.into())
+        }
+    }
+
+    struct AbortingReplace(FailureClass);
+
+    impl EffectProvider for AbortingReplace {
+        fn supports(&self, capability: Capability) -> bool {
+            capability == Capability::ReplaceFileAtomic
+        }
+
+        fn replace_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), ProviderError> {
+            Err(ProviderError::Abort(ExecutionFailure::new(
+                self.0, "replace", "stopped",
+            )))
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("main.tes");
+    std::fs::write(
+        &path,
+        "use std.fs (replaceFileAtomic)\n\
+         type ReplaceError ← Replace(IOError)\n\
+         type InputError ← InvalidInput()\n\
+         main(valid) : Bool → Result Unit (ErrorSet (InputError, ReplaceError)) ←\n  \
+           if valid then Ok((replaceFileAtomic(\"data\", encodeUtf8(\"text\")) → mapErr(Replace))?) else Err(InvalidInput)\n",
+    )
+    .unwrap();
+    let linked = Project::load(path).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().write("data");
+    let run = |provider: &mut dyn EffectProvider| {
+        plan.run_entry(
+            "true",
+            false,
+            &mut EffectBindings::new(provider, &grants, &grants, &grants),
+        )
+        .unwrap_err()
+    };
+
+    let unknown = run(&mut FailingReplace);
+    assert_eq!(unknown.class, FailureClass::ReturnedError);
+    assert_eq!(
+        unknown.message,
+        "entry returned Err(Replace(CommitDurabilityUnknown))"
+    );
+    assert!(
+        unknown.related.iter().any(|span| span.line == 5),
+        "{unknown:?}"
+    );
+    for class in [FailureClass::HostAbort, FailureClass::ResourceLimit] {
+        let failure = run(&mut AbortingReplace(class));
+        assert_eq!(failure.class, class);
+        assert_eq!(failure.operation.as_deref(), Some("replace"));
+    }
+}
 
 #[test]
 fn parallel_sum_keeps_original_checked_integer_prefixes() {

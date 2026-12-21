@@ -13,6 +13,7 @@ use crate::source::{self, Kind, identifier};
 use std::collections::{BTreeMap, HashMap};
 
 mod matching;
+mod origins;
 mod resources;
 mod testing;
 pub(crate) use testing::{TestHelper, lower_test};
@@ -2704,6 +2705,9 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+            if let HostOp::Origin(op) = op {
+                return self.origin_call(op, args, site, start);
+            }
             if let HostOp::Task(op) = op {
                 return self.task_call(op, args, site, start);
             }

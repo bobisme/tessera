@@ -1,0 +1,9 @@
+use std.origin as origin
+use std.io as io
+
+main(stored) : String → Result String IOError ← origin.restoreTenant(stored, audit)
+
+audit(tenant) ←
+  id ← origin.tenantId(tenant)
+  _ ← io.printOrFail("restored")
+  id

@@ -36,7 +36,7 @@ impl Kind {
             Self::Tuple(items) => items.iter().try_for_each(Self::check_table_keys),
             Self::Applied(_, args) => {
                 for arg in args.iter() {
-                    if arg.has_stream() || arg.contains_task() {
+                    if arg.has_stream() || arg.contains_task_control() {
                         return Err(
                             "a variant type argument cannot contain a Stream or task resource"
                                 .into(),

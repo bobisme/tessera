@@ -1,10 +1,9 @@
 use std.net (listen, accept)
 use std.http (receive, respond)
 
-main(endpoint, maxBytes) : String × Int → Result (⟨method: String ∥ target: String ∥ first: Result Unit IOError ∥ repeat: Result Unit IOError⟩) IOError ←
+main(endpoint, maxBytes) : String × Int → Result (⟨method: String ∥ target: String ∥ first: Result Unit IOError⟩) IOError ←
   listener ← listen(endpoint)?
   connection ← accept(listener)?
   request ← receive(connection, maxBytes)?
   first ← respond(request.reply, 200, request.body)
-  repeat ← respond(request.reply, 500, request.body)
-  Ok(⟨method: request.method ∥ target: request.target ∥ first: first ∥ repeat: repeat⟩)
+  Ok(⟨method: request.method ∥ target: request.target ∥ first: first⟩)

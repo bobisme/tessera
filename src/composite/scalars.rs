@@ -19,10 +19,12 @@ use std::fmt::Write;
 use std::ops::Range;
 
 pub(crate) mod adequacy;
+mod affine;
 mod bytes;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod crypto;
+mod error_sets;
 mod flow;
 mod folding;
 pub use folding::FoldBudget;
@@ -32,11 +34,14 @@ mod keys;
 pub(crate) mod machine;
 mod network;
 mod order;
+pub(crate) mod origins;
+pub(crate) use runtime::{Brand, BrandRole};
 pub(crate) mod patterns;
 pub(crate) mod polymorphism;
 mod process;
 mod random;
 pub(crate) use random::RandomOp;
+mod refinements;
 mod repetition;
 mod resources;
 mod runtime;
@@ -140,6 +145,7 @@ impl Kind {
             "Timestamp" => Self::Timestamp,
             "NativeString" => Self::NativeString,
             "NetHandle" => Self::NetHandle,
+            "OwnedFile" => Self::OwnedFile,
             "Path" => Self::Path,
             "RandomSeedError" => Self::RandomSeedError,
             "CryptoEntropyError" => Self::EntropyError,
@@ -212,6 +218,7 @@ impl Kind {
                 (Self::Transition(a), Self::Transition(b)) => a.accepts(b),
                 (Self::Map(k, v), Self::Map(a, b)) => k.accepts(a) && v.accepts(b),
                 (Self::Option(a), Self::Option(b)) => a.accepts(b),
+                (Self::ErrorSet(members), actual) => error_sets::includes(members, actual),
                 (Self::Result(a, b), Self::Result(c, d)) => a.accepts(c) && b.accepts(d),
                 (Self::Stream(a, b), Self::Stream(c, d)) => a.accepts(c) && b.accepts(d),
                 (Self::Tuple(a), Self::Tuple(b)) => {
@@ -252,9 +259,11 @@ impl Kind {
                 Some(Self::Map(k.common(a)?.into(), v.common(b)?.into()))
             }
             (Self::Option(a), Self::Option(b)) => Some(Self::Option(a.common(b)?.into())),
-            (Self::Result(a, b), Self::Result(c, d)) => {
-                Some(Self::result(a.common(c)?, b.common(d)?))
-            }
+            (Self::Result(a, b), Self::Result(c, d)) => Some(Self::result(
+                a.common(c)?,
+                b.common(d).or_else(|| error_sets::union(b, d))?,
+            )),
+            (Self::ErrorSet(_), _) | (_, Self::ErrorSet(_)) => error_sets::union(self, other),
             (Self::Stream(a, b), Self::Stream(c, d)) => {
                 Some(Self::Stream(a.common(c)?.into(), b.common(d)?.into()))
             }
@@ -529,6 +538,9 @@ impl Binary {
 
     fn kind(self, a: &Kind, b: &Kind) -> Result<Kind, String> {
         if matches!(self, Self::Equal | Self::Unequal) {
+            if a.contains_brand(None) || b.contains_brand(None) {
+                return Err("scoped origin values cannot be compared".into());
+            }
             let common = a.common(b).ok_or_else(|| {
                 format!("equality (Eq) needs operands of the same kind, got {a} and {b}")
             })?;
@@ -608,6 +620,7 @@ pub(crate) enum ScalarOp {
     Host(HostOp, [Option<usize>; 2]),
     Task(TaskOp, Option<Block>),
     Channel(ChannelOp, Option<usize>),
+    Origin(origins::Op),
     WithFile {
         scope: usize,
         body: Block,
@@ -667,6 +680,7 @@ impl ScalarOp {
         }
         match self {
             Self::Host(host, _) => host.effects().next(),
+            Self::Origin(op) => op.capability().map(Capability::name),
             Self::WithFile { .. } | Self::ReadUpTo { .. } => Some(Capability::ReadText.name()),
             _ => None,
         }
@@ -777,6 +791,7 @@ impl ScalarOp {
             | Self::MapErr { mapper: block, .. }
             | Self::Map { body: block, .. }
             | Self::WithFile { body: block, .. }
+            | Self::Origin(origins::Op::Scope { body: block, .. })
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
             Self::Stream(op) => op
                 .region()
@@ -794,6 +809,7 @@ impl ScalarOp {
             Self::Host(_, args) => extra = *args,
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
             Self::Channel(_, arg) => extra[0] = *arg,
+            Self::Origin(op) => extra[0] = op.operand(),
             Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
@@ -876,6 +892,7 @@ impl ScalarOp {
                 | Scalar::Receiver(_)
                 | Scalar::OwnedFile(..)
                 | Scalar::Variant(..)
+                | Scalar::Branded(..)
                 | Scalar::AppendBuffer(_)
                 | Scalar::Transition { .. },
                 _,
@@ -1004,6 +1021,7 @@ impl ScalarOp {
                 op.kind(&slots[src], body.as_ref().map(|body| &slots[body.result]))?
             }
             Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
+            Self::Origin(ref op) => op.kind(&slots[src], slots)?,
             Self::WithFile { ref body, .. } => {
                 resources::with_file_kind(&slots[src], &slots[body.result])?
             }
@@ -1189,6 +1207,7 @@ impl ScalarOp {
             Self::Task(op, _) => op.name(),
             Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
+            Self::Origin(op) => op.name(),
             Self::ReadUpTo { .. } => "readUpTo",
             Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
@@ -1250,6 +1269,7 @@ pub(crate) struct Plan {
 enum Input<'a> {
     Launcher(&'a str),
     Simulation(&'a [serde_json::Value]),
+    Machine(&'a [Scalar]),
 }
 
 type Evaluated = (
@@ -1326,6 +1346,7 @@ fn host_value<T>(
             Ok(Scalar::Result(Err(Scalar::IoError(IoFailure {
                 error,
                 diagnostic: None,
+                report_at_entry: false,
             })
             .into())))
         }
@@ -1619,6 +1640,7 @@ impl Plan {
                 ScalarOp::Host(op, _) => Some(op.name()),
                 ScalarOp::Task(op, _) => Some(op.name()),
                 ScalarOp::Channel(op, _) => Some(op.name()),
+                ScalarOp::Origin(origins::Op::Scope { intrinsic, .. }) => Some(intrinsic.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
                 ScalarOp::Stream(StreamOp::File { .. }) => Some(step.op.name()),
                 _ => None,
@@ -1636,6 +1658,7 @@ impl Plan {
             ScalarOp::Map { .. } => crate::catalogue::find("map")
                 .find(|primitive| primitive.targets.contains(&"interpreter")),
             ScalarOp::Host(op, _) => crate::catalogue::find(op.catalogue_name()).next(),
+            ScalarOp::Origin(op) => op.primitive(),
             _ => crate::catalogue::find(op.name()).next(),
         }
     }
@@ -1844,6 +1867,11 @@ impl Plan {
                     {
                         return Err(format!("line {line}: spawn cannot capture a NetHandle"));
                     }
+                    if streams::captures(body, callback).any(|id| slots[id].contains_brand(None))
+                        || slots[src].contains_brand(None)
+                    {
+                        return Err(format!("line {line}: spawn cannot receive a scoped origin"));
+                    }
                 }
                 if slots[body.result].has_net_handle(linked) {
                     return Err(format!(
@@ -1855,6 +1883,22 @@ impl Plan {
                 && slots[*item].has_net_handle(linked)
             {
                 return Err(format!("line {line}: a channel cannot carry a NetHandle"));
+            }
+            if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
+                && slots[*item].contains_brand(None)
+            {
+                return Err(format!(
+                    "line {line}: a channel cannot carry a scoped origin"
+                ));
+            }
+            if let ScalarOp::Origin(origins::Op::Scope { body, .. }) = op
+                && previous[body.steps.clone()]
+                    .iter()
+                    .any(|step| matches!(step.op, ScalarOp::Task(..) | ScalarOp::Channel(..)))
+            {
+                return Err(format!(
+                    "line {line}: origin scope callbacks cannot schedule tasks"
+                ));
             }
             // The body contains the specialized invocation and all its
             // possible branches, but excludes already evaluated captures.
@@ -2005,8 +2049,12 @@ impl Plan {
                 }
                 ScalarOp::Boundary(block) => {
                     let start = propagations.partition_point(|(step, _)| *step < block.steps.start);
-                    kind =
-                        sums::boundary_kind(&kind, &propagations[start..], |i| previous[i].line)?;
+                    kind = sums::boundary_kind(
+                        &kind,
+                        &propagations[start..],
+                        hints[i + 1].as_ref(),
+                        |i| previous[i].line,
+                    )?;
                     propagations.truncate(start);
                 }
                 _ => {}
@@ -2016,7 +2064,7 @@ impl Plan {
         if !propagations.is_empty() {
             let returned = Kind::from_layout(&expected, Option::clone)
                 .ok_or_else(|| format!("line {line}: expected scalar output type, got {ret}"))?;
-            sums::boundary_kind(&returned, &propagations, |i| steps[i].line)?;
+            sums::boundary_kind(&returned, &propagations, Some(&returned), |i| steps[i].line)?;
         }
         let mut error = None;
         let mut leaves = graph.outputs.iter();
@@ -2104,6 +2152,7 @@ impl Plan {
             folds,
             lints,
         };
+        affine::check(&plan, linked)?;
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
@@ -2265,6 +2314,15 @@ impl Plan {
                     .unwrap(),
                     ScalarOp::ReadUpTo { scope } => {
                         write!(text, " = readUpTo %{} (scope {scope}) [fs.read]", step.src).unwrap()
+                    }
+                    ScalarOp::Origin(op) => {
+                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if let Some(operand) = op.operand() {
+                            write!(text, ", %{operand}").unwrap();
+                        }
+                        if let Some(effect) = op.capability() {
+                            write!(text, " [{}]", effect.name()).unwrap();
+                        }
                     }
                     ScalarOp::ArrayCall(call, args) => {
                         write!(text, " = array call {}", call.name()).unwrap();
@@ -2754,8 +2812,11 @@ impl Plan {
                             | HostOp::Network(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
-                            HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile => {
-                                unreachable!("lowered scoped file operation")
+                            HostOp::WithFile
+                            | HostOp::ReadUpTo
+                            | HostOp::StreamFile
+                            | HostOp::Origin(_) => {
+                                unreachable!("lowered scoped operation")
                             }
                         }
                     }
@@ -2766,9 +2827,7 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     failure
                 })?;
-                if !run.files.is_empty() {
-                    resources::locate_modeled(&mut scalar, step, op.name());
-                }
+                resources::locate_modeled(&mut scalar, step, op.name(), !run.files.is_empty());
                 Ok(scalar)
             }
             ScalarOp::Task(op, body) => {
@@ -2777,6 +2836,7 @@ impl Plan {
             ScalarOp::Channel(op, arg) => {
                 return self.eval_channel::<RECORD>(i, *op, *arg, run, record);
             }
+            ScalarOp::Origin(op) => return self.eval_origin::<RECORD>(op, step, run, record),
             ScalarOp::WithFile { scope, body } => {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
             }
@@ -2935,6 +2995,9 @@ impl Plan {
                         });
                     }
                     if selected {
+                        if RECORD {
+                            record(ScalarEvent::MatchSelected(i, decision));
+                        }
                         self.evaluate_steps::<RECORD>(regions[1].steps.clone(), run, record)?;
                         return Ok(run.values[regions[1].result].clone());
                     }
@@ -2991,17 +3054,16 @@ impl Plan {
     }
 
     fn required_capabilities(step: &Step) -> impl Iterator<Item = Capability> {
-        let (host, scoped_file) = match step.op {
+        let (host, extra) = match step.op {
             ScalarOp::Host(op, _) => (Some(op), None),
             ScalarOp::Channel(op, _) => (Some(HostOp::Channel(op)), None),
+            ScalarOp::Origin(ref op) => (None, op.capability()),
             ScalarOp::WithFile { .. }
             | ScalarOp::ReadUpTo { .. }
             | ScalarOp::Stream(StreamOp::File { .. }) => (None, Some(Capability::ReadFile)),
             _ => (None, None),
         };
-        host.into_iter()
-            .flat_map(HostOp::capabilities)
-            .chain(scoped_file)
+        host.into_iter().flat_map(HostOp::capabilities).chain(extra)
     }
 
     pub(crate) fn has_task_scheduling(&self) -> bool {
@@ -3087,6 +3149,7 @@ impl Plan {
                 _,
             )
             | ScalarOp::Channel(ChannelOp::OpenFile, _)
+            | ScalarOp::Origin(_)
             | ScalarOp::WithFile { .. }
             | ScalarOp::Stream(StreamOp::File { .. }) => [key(step.src), None],
             _ => [None, None],
@@ -3170,6 +3233,32 @@ impl Plan {
             |run| self.render(run, false, true),
         )
         .map(|(output, _, result)| crate::simulation::ApplicationResult { output, result })
+    }
+
+    /// Evaluate an already typed, pure machine call. A returned Result::Err
+    /// is a model decision, so it is not treated as a launcher failure.
+    pub(crate) fn run_machine<const TRACE: bool>(
+        &self,
+        inputs: &[Scalar],
+        mut arm_site: impl FnMut(&SourceSpan),
+    ) -> Result<Scalar, ExecutionFailure> {
+        let Layout::Leaf(id) = self.result_layout else {
+            return Err("machine call must return a single value".into());
+        };
+        self.run_evaluation::<TRACE, _>(
+            Input::Machine(inputs),
+            false,
+            None,
+            false,
+            |event| {
+                if let ScalarEvent::MatchSelected(step, arm) = event
+                    && let ScalarOp::Match(branch) = &self.steps[step].op
+                {
+                    arm_site(&branch.arms[arm].site);
+                }
+            },
+            |run| Ok(run.values[id].clone()),
+        )
     }
 
     pub(crate) fn run_recording(
@@ -3290,6 +3379,12 @@ impl Plan {
         let inputs = match input {
             Input::Launcher(raw) => self.read_inputs(raw),
             Input::Simulation(args) => self.read_json_inputs(args),
+            Input::Machine(_) if self.extent_signature.is_some() => {
+                Err(self.input_failure("machine queries require concrete input extents".into()))
+            }
+            Input::Machine(args) => {
+                Ok((args.to_vec(), Cow::Borrowed(self.output_kinds.as_slice())))
+            }
         };
         if RECORD {
             record(ScalarEvent::Admission(Progress::Finished(
@@ -3353,6 +3448,7 @@ impl Plan {
         {
             if let Scalar::IoError(IoFailure {
                 diagnostic: Some(failure),
+                report_at_entry: true,
                 ..
             }) = error.as_ref()
             {
@@ -3369,6 +3465,18 @@ impl Plan {
             let mut failure =
                 ExecutionFailure::new(class, "result", format!("entry returned Err({error})"));
             failure.declaration = self.signature.clone().map(Box::new);
+            if matches!(self.output_kinds.as_slice(), [Kind::Result(_, err)] if matches!(err.as_ref(), Kind::ErrorSet(_)))
+                && let Some(origin) = error_sets::io_origin(error)
+            {
+                failure.related = origin
+                    .declaration
+                    .iter()
+                    .chain(&origin.call)
+                    .map(|span| span.as_ref().clone())
+                    .chain(origin.related.iter().cloned())
+                    .collect();
+                failure.cleanup = origin.cleanup.clone();
+            }
             return Err(failure);
         }
         Ok(())
@@ -3577,7 +3685,7 @@ impl Plan {
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
-                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
+                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Origin(_)
                 | ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -3652,6 +3760,7 @@ impl Plan {
                         | ScalarOp::Task(..)
                         | ScalarOp::Channel(..)
                         | ScalarOp::WithFile { .. }
+                        | ScalarOp::Origin(_)
                         | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Interpolate(_)
                         | ScalarOp::Sum(_)

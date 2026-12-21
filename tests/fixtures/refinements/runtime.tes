@@ -1,0 +1,2 @@
+main(value, items) : Int × Seq Int → (Int[1..65535], Int) ←
+  (toInt[1..65535](value), items[0])

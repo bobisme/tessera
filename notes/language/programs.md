@@ -68,7 +68,10 @@ The [whole-file CLI](../../examples/std-word-count-cli.tes),
 [streaming CLI](../../examples/std-word-count-stream.tes), and
 [file-to-text CLI](../../examples/std-file-to-text.tes) are executable
 examples. Their [regressions](../../tests/file_cli.rs) compare virtual
-effects with CLI launches under exact read grants.
+effects with CLI launches under exact read grants. The streaming CLI uses
+[closed error sets](../../GUIDE.md#compose-and-handle-recoverable-errors)
+to return both levels of its nested result without remapping the word
+limit constructors.
 
 ## 3. A JSON parser
 

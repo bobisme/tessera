@@ -98,10 +98,9 @@ impl Projection {
                 .map(|(_, ty)| ty.clone())
                 .ok_or_else(|| format!("pattern field {key} does not exist on {subject}")),
             Self::Payload(ctor, index) => {
-                if subject.nominal() != Some(&ctor.nominal) {
-                    return Err(format!("pattern {} cannot match {subject}", ctor.case));
-                }
-                Ok(ctor.payload_kinds(subject, names)?[*index].clone())
+                let member = super::error_sets::member_for(subject, &ctor.nominal)
+                    .ok_or_else(|| format!("pattern {} cannot match {subject}", ctor.case))?;
+                Ok(ctor.payload_kinds(&member, names)?[*index].clone())
             }
             Self::SumPayload(case) => case
                 .payload(subject)
@@ -229,10 +228,14 @@ impl Pattern {
                     kinds.iter().map(|(_, k)| k.clone()).collect(),
                 )
             }
-            (Self::Case(ctor, items), ty) if ty.nominal() == Some(&ctor.nominal) => (
-                items.iter().collect(),
-                ctor.payload_kinds(ty, &types.names)?,
-            ),
+            (Self::Case(ctor, items), ty) => {
+                let member = super::error_sets::member_for(ty, &ctor.nominal)
+                    .ok_or_else(|| format!("pattern {} cannot match {ty}", ctor.case))?;
+                (
+                    items.iter().collect(),
+                    ctor.payload_kinds(&member, &types.names)?,
+                )
+            }
             (Self::Sum(case, items), ty) => {
                 let kind = case
                     .payload(ty)
@@ -324,7 +327,7 @@ enum Head {
     Unit,
     Tuple,
     Record(Vec<String>),
-    Case(String),
+    Case(Nominal, String),
     Sum(SumCase),
 }
 
@@ -337,7 +340,9 @@ impl Head {
             (Self::Unit, Pattern::Unit) => vec![],
             (Self::Tuple, Pattern::Tuple(items)) => items.iter().collect(),
             (Self::Record(_), Pattern::Record(fields)) => fields.iter().map(|(_, p)| p).collect(),
-            (Self::Case(name), Pattern::Case(ctor, items)) if name == &ctor.case => {
+            (Self::Case(id, name), Pattern::Case(ctor, items))
+                if id == &ctor.nominal && name == &ctor.case =>
+            {
                 items.iter().collect()
             }
             (Self::Sum(a), Pattern::Sum(b, items)) if a == b => items.iter().collect(),
@@ -345,7 +350,7 @@ impl Head {
         })
     }
 
-    fn witness(&self, fields: &[String]) -> String {
+    fn witness(&self, fields: &[String], qualify_case: bool) -> String {
         match self {
             Self::Other => "_".into(),
             Self::Bool(x) => x.to_string(),
@@ -360,8 +365,18 @@ impl Head {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Case(name) if fields.is_empty() => name.clone(),
-            Self::Case(name) => format!("{name}({})", fields.join(", ")),
+            Self::Case(id, name) => {
+                let case = if fields.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}({})", fields.join(", "))
+                };
+                if qualify_case {
+                    format!("{case} from {id}")
+                } else {
+                    case
+                }
+            }
             Self::Sum(case) if fields.is_empty() => case.name().into(),
             Self::Sum(case) => format!("{}({})", case.name(), fields.join(", ")),
         }
@@ -433,6 +448,10 @@ impl Space<'_> {
                 Head::Record(fields.iter().map(|(key, _)| key.clone()).collect()),
                 fields.iter().map(|(_, ty)| ty.clone()).collect(),
             )],
+            Kind::ErrorSet(members) => members
+                .iter()
+                .flat_map(|member| self.heads(&Kind::Nominal(member.clone()), std::iter::empty()))
+                .collect(),
             Kind::Nominal(id) | Kind::Applied(id, _)
                 if !id.opaque || self.owner == Some(id.module.as_path()) =>
             {
@@ -442,7 +461,7 @@ impl Space<'_> {
                     .filter(|ctor| delta.is_none_or(|d| !d.removed.contains(&ctor.case)))
                     .map(|ctor| {
                         (
-                            Head::Case(ctor.case.clone()),
+                            Head::Case(id.clone(), ctor.case.clone()),
                             ctor.payload_kinds(ty, &self.types.names)
                                 .expect("well-formed variant payload"),
                         )
@@ -453,7 +472,7 @@ impl Space<'_> {
                         delta
                             .into_iter()
                             .flat_map(|d| d.added)
-                            .map(|name| (Head::Case(name.clone()), vec![])),
+                            .map(|name| (Head::Case(id.clone(), name.clone()), vec![])),
                     )
                     .collect()
             }
@@ -482,6 +501,7 @@ impl Space<'_> {
         let Some((first, tail)) = query.split_first() else {
             return Ok(Some(vec![]));
         };
+        let qualify_case = matches!(kinds[0], Kind::ErrorSet(_));
         for (head, fields) in self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first])) {
             let arity = fields.len();
             let Some(candidate) = head.specialize(first, arity) else {
@@ -506,7 +526,7 @@ impl Space<'_> {
             if let Some(mut witness) = self.witness(&kinds, &rows, &query, budget, depth + 1)? {
                 let rest = witness.split_off(arity);
                 return Ok(Some(
-                    std::iter::once(head.witness(&witness))
+                    std::iter::once(head.witness(&witness, qualify_case))
                         .chain(rest)
                         .collect(),
                 ));

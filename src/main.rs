@@ -1,4 +1,5 @@
 use std::{env, fs, io, process::ExitCode};
+mod assurance_cli;
 mod case_cli;
 mod ci_evidence;
 mod context_cli;
@@ -123,6 +124,12 @@ fn check_project(
             }
             if !selected && !def.is_hole() && project.is_row_template(source, def) {
                 note(&format!("{label}: record rows checked at call sites"));
+                continue;
+            }
+            if !selected && !def.is_hole() && project.uses_contextual_origins(source, def) {
+                note(&format!(
+                    "{label}: scoped origin helper checked at call sites"
+                ));
                 continue;
             }
             if !selected
@@ -1228,12 +1235,16 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
         }
         let effects = project
             .effects(target)
-            .ok_or_else(|| format!("missing effect summary for {name}"))?;
-        lines.push(format!(
-            "{name}\n  {}",
-            effects.to_string().replace('\n', "\n  ")
-        ));
-        rows.push(serde_json::json!({"name":name,"origin":target,"effects":effects}));
+            .ok_or_else(|| format!("missing effect summary for {name}"))?
+            .with_witnesses();
+        if json {
+            rows.push(serde_json::json!({"name":name,"origin":target,"effects":effects}));
+        } else {
+            lines.push(format!(
+                "{name}\n  {}",
+                effects.to_string().replace('\n', "\n  ")
+            ));
+        }
     }
     if json {
         serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
@@ -1309,6 +1320,23 @@ fn execute(
             .map_err(|err| format!("after snapshot: {err}"))?;
         let review = semantic_diff::compare(&old, &new)?;
         return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
+    if args.first().is_some_and(|s| s == "obligations") {
+        const USAGE: &str = "usage: tessera obligations PATH [--only NAME]";
+        let (path, only) = match &args[1..] {
+            [flag] if flag == "--help" => return Ok(USAGE.into()),
+            [path] if !path.starts_with('-') => (path, None),
+            [path, flag, name]
+                if !path.starts_with('-')
+                    && flag == "--only"
+                    && tessera::source::identifier(name) =>
+            {
+                (path, Some(name.as_str()))
+            }
+            _ => return Err(USAGE.into()),
+        };
+        let report = tessera::modules::inspect_refinements(std::path::Path::new(path), only)?;
+        return Ok(serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     }
     if args.first().is_some_and(|s| s == "codec") {
         use std::io::Read;
@@ -1528,11 +1556,12 @@ fn execute(
         context_cli::USAGE
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera obligations PATH [--only NAME]\n       {}\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
         native_tests::USAGE,
         coverage_cli::USAGE,
         simulation_cli::USAGE,
-        machine_cli::USAGE
+        machine_cli::USAGE,
+        assurance_cli::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -2262,6 +2291,7 @@ fn main() -> ExitCode {
         Some("learn") => learn(&args[1..]),
         Some("synth") => synth(&args[1..]),
         Some("spec") => spec(&args[1..]),
+        Some("assurance") => assurance_cli::run(&args[1..]),
         Some("completions") => completions(&args[1..]),
         Some("fmt") => fmt(&args[1..]),
         Some("rename") => rename(&args[1..]),

@@ -68,7 +68,7 @@ fn compares_renames_effects_schemas_plans_and_transitive_callers() {
     let fixtures = Path::new("tests/fixtures/semantic-diff");
     let report = review(&fixtures.join("before"), &fixtures.join("after"));
     assert_ne!(report["before"], report["after"]);
-    assert_eq!(report["suspension"], "unknown");
+    assert_eq!(report["suspension"], "static_possible");
     assert_eq!(rows(&report, "renames").len(), 1);
     let rename = &report["renames"][0];
     assert_eq!(rename["before"]["name"], "count");
@@ -101,6 +101,7 @@ fn compares_renames_effects_schemas_plans_and_transitive_callers() {
     assert_eq!(row["old"]["facts"]["schema"]["version"], 1);
     assert_eq!(row["new"]["facts"]["schema"]["version"], 2);
     assert!(has(change(&report, "out"), "capabilities_changed"));
+    assert!(has(change(&report, "out"), "suspension_changed"));
     assert_eq!(
         change(&report, "out")["new"]["plan"]["frontend"],
         "ordered_scalar"

@@ -1,0 +1,18 @@
+use reading as read
+use writing as write
+
+type ReadErrors ← ErrorSet (read.ReadError, read.ReadError)
+type AllErrors ← ErrorSet (write.WriteError, ReadErrors, read.ReadError)
+
+work(selector) : Int → Result Int AllErrors ←
+  value ← read.read(selector)?
+  done ← write.write(selector)?
+  Ok(if selector = 3 then quotient(value, 0) else value)
+
+handle(result) : Result Int AllErrors → Int ←
+  match result
+    Ok(value) → value
+    Err(read.Failed(offset)) → offset
+    Err(write.Failed(written)) → if written then 22 else 23
+
+main(selector) : Int → Int ← handle(work(selector))

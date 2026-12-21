@@ -22,6 +22,7 @@ impl Kind {
             "Seq" => return Some(Self::seq(parse(tail)?)),
             "Set" => return Some(Self::Set(parse(tail)?.into())),
             "Option" => return Some(Self::Option(parse(tail)?.into())),
+            "ErrorSet" => return super::error_sets::parse(tail, parse),
             "Map" | "Result" | "Stream" => {
                 let key = crate::products::split_where(tail, char::is_whitespace).next()?;
                 let value = &tail[key.len()..];

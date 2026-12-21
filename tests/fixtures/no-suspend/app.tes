@@ -1,0 +1,30 @@
+use helpers (batch, total, defer)
+use std.fs (tryReadText)
+use std.task as task
+
+pub main() : () → Int
+  noSuspend
+  effects
+  ← total((acc, n) ↦ acc + n, batch(n ↦ n + 1, [2,3]))
+
+pub load(paths) : Seq String → Seq (Result String IOError)
+  ← batch(path ↦ tryReadText(path), paths)
+
+pub producer(paths)
+  noSuspend
+  ← defer(tryReadText, paths)
+
+pub abandon() : () → Unit
+  noSuspend
+  ← cancelStream(producer(["missing"]))
+
+closeQueue(unit) : Unit → Unit
+  effects
+    task.schedule
+  noSuspend
+  ←
+    fifo ← task.channel(1, 0)
+    task.closeSend(fifo.sender)
+
+pub queueDemo() : () → Unit
+  ← task.scope(closeQueue)

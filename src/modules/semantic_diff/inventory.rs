@@ -275,6 +275,7 @@ fn form(def: &Definition, refs: &References) -> Result<String, String> {
         "tessera semantic declaration form v1",
         &(
             def.public,
+            def.no_suspend.is_some(),
             def.parameters
                 .as_ref()
                 .map(|ps| ps.iter().map(|p| &p.text).collect::<Vec<_>>()),

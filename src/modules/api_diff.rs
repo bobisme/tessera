@@ -194,6 +194,25 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                         "effects",
                         effects.inferred.iter().map(|s| s.to_string()).collect(),
                     );
+                    if effects.no_suspend {
+                        facts.insert("no_suspend", vec!["required".into()]);
+                    }
+                    facts.insert(
+                        "latent_stream_effects",
+                        effects
+                            .latent_stream_effects
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                    );
+                    facts.insert(
+                        "latent_stream_failures",
+                        effects
+                            .latent_stream_checked_failures
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                    );
                     facts.insert(
                         "failures",
                         effects

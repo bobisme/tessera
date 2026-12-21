@@ -61,12 +61,18 @@ fn modeled(step: &Step, operation: &str, error: IoError) -> ExecutionFailure {
     )
 }
 
-pub(super) fn locate_modeled(value: &mut Scalar, step: &Step, operation: &str) {
+pub(super) fn locate_modeled(
+    value: &mut Scalar,
+    step: &Step,
+    operation: &str,
+    report_at_entry: bool,
+) {
     if let Scalar::Result(Err(error)) = value
         && let Scalar::IoError(io) = Arc::make_mut(error)
-        && io.diagnostic.is_none()
     {
-        io.diagnostic = Some(modeled(step, operation, io.error).into());
+        io.diagnostic
+            .get_or_insert_with(|| modeled(step, operation, io.error).into());
+        io.report_at_entry |= report_at_entry;
     }
 }
 
@@ -76,7 +82,7 @@ pub(super) fn attach_modeled_cleanup(
     operation: &str,
     failures: impl IntoIterator<Item = ExecutionFailure>,
 ) {
-    locate_modeled(value, step, operation);
+    locate_modeled(value, step, operation, true);
     let Scalar::Result(Err(error)) = value else {
         unreachable!("checked modeled error");
     };
@@ -102,6 +108,7 @@ pub(super) fn provider_error(
         ProviderError::Modeled(error) => Ok(Scalar::Result(Err(Scalar::IoError(IoFailure {
             error,
             diagnostic: Some(modeled(step, operation, error).into()),
+            report_at_entry: true,
         })
         .into()))),
         ProviderError::Abort(failure) => Err(at(step, operation, failure).into()),

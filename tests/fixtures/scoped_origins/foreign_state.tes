@@ -1,0 +1,8 @@
+use std.origin as origin
+
+main(n) : Int → Seq (Int, Int) ←
+  origin.withParameters([n], first ↦ cross(first, n))
+
+cross(first, n) ←
+  state ← origin.state(n ↦ 0, first)
+  origin.withParameters([n], second ↦ origin.pairState(state, second))

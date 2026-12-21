@@ -387,6 +387,31 @@ main() : () → ⟨first: Option String ∥ end: Option String ∥ done: Option 
 }
 
 #[test]
+fn cancellation_does_not_turn_into_a_member_of_a_childs_error_set() {
+    let (result, _) = execute(
+        r#"use std.task as task
+type StartError ← AlreadyStarted()
+type EndError ← AlreadyEnded()
+start() : () → Result Unit StartError ← Ok(())
+finish() : () → Result Unit EndError ← Err(AlreadyEnded)
+worker(receiver, unit) ←
+  _ ← start()?
+  _ ← task.receive(receiver)
+  Ok(finish()?)
+run(unit) : Unit → Option (Result Unit (ErrorSet (StartError, EndError))) ←
+  fifo ← task.channel(1, "")
+  child ← task.spawn(worker(fifo.receiver), [])
+  _ ← task.yield()
+  _ ← task.cancel(child)
+  task.join(child)
+main() : () → Option (Result Unit (ErrorSet (StartError, EndError))) ← task.scope(run)
+"#,
+        &EffectGrants::default(),
+    );
+    assert_eq!(result.unwrap(), "⟨result: None⟩");
+}
+
+#[test]
 fn parked_children_are_cancelled_on_checked_failure_and_deadlock() {
     let base = r#"use std.task as task
 use std.io (printOrFail as print)

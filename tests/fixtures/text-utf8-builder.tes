@@ -1,0 +1,18 @@
+use std.bytes as bytes
+use std.bytes (Utf8Decoder)
+use std.text as text
+use std.text (Builder, Error, ByteError, NFC)
+
+type State ← ⟨decoder: Utf8Decoder ∥ output: Builder⟩
+
+feed(state, chunk) : State × Bytes → Result State Error ←
+  decoded ← mapErr(ByteError, bytes.utf8Feed(state.decoder, chunk))?
+  output ← text.append(state.output, decoded.text)?
+  Ok(⟨decoder: decoded.next ∥ output: output⟩)
+
+main(capacity, chunks) : Int × Seq Bytes → Result String Error ←
+  decoder ← mapErr(ByteError, bytes.utf8Decoder(capacity))?
+  output ← text.builder(capacity)?
+  state ← tryFold(feed, ⟨decoder: decoder ∥ output: output⟩, chunks)?
+  _ ← mapErr(ByteError, bytes.utf8Finish(state.decoder))?
+  Ok(text.normalize(text.finish(state.output), NFC))
