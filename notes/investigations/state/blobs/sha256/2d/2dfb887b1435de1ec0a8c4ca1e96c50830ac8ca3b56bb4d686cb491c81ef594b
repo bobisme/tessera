@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-10h","command_id":"batch-e114d057dca46920eec8fd3255587d70.source-2","extract_text":true,"paths":["grid-62d47e1d-repeat.jsonl"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"grid-62d47e1d-repeat.jsonl","verification_limits":[]}}
