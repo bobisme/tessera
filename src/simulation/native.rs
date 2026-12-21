@@ -9,6 +9,7 @@ use std::path::Path;
 
 mod fault_coverage;
 mod parse;
+pub mod vocabulary;
 pub use fault_coverage::{
     FaultCoverage, FaultHit, FaultObservation, FaultProposal, FaultSuggestions, FaultWitness,
     RecoveryEvidence, ReplacementCoverage, ReplacementObservation,

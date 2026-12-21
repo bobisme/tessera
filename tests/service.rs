@@ -1876,6 +1876,55 @@ fn editor_checks_a_standard_library_checkout() {
 }
 
 #[test]
+fn hover_explains_simulation_scenarios() {
+    let source = std::fs::read_to_string("examples/persistent-store.tes").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("store.tes");
+    std::fs::write(&file, &source).unwrap();
+    let uri = format!("file://{}", file.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    client.read();
+    let lines: Vec<&str> = source.lines().collect();
+    let first = lines.iter().position(|l| l.starts_with("sim ")).unwrap();
+    let mut hover = |needle: &str, nth: usize| {
+        let (line, col) = lines[first..]
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| l.match_indices(needle).map(move |(c, _)| (first + i, c)))
+            .nth(nth)
+            .unwrap();
+        let answer = client.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":line,"character":col}}),
+        );
+        answer["contents"]["value"].as_str().unwrap_or("").to_owned()
+    };
+    for (needle, nth, expected) in [
+        ("sim ", 0, "scenario keyword"),
+        ("setup", 0, "scenario section"),
+        ("model", 0, "files/2"),
+        ("next", 0, "next admitted occurrence"),
+        ("replaceFileAtomic", 0, "operation selector"),
+        ("restart()", 0, "new epoch"),
+        ("durableFile", 0, "expect inspector"),
+        // `main(...)` hovers as `main`; its result names the binding's type.
+        ("main", 0, "→ Result Reply StoreError"),
+        ("saved", 0, "saved : Result Reply StoreError"),
+        ("saved", 1, "outcome of this run's `main(...)`"),
+    ] {
+        let value = hover(needle, nth);
+        assert!(value.contains(expected), "{needle} #{nth}: {value}");
+    }
+    client.finish();
+}
+
+#[test]
 fn no_suspend_lsp_rechecks_calls_when_a_provider_adapter_changes() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.tes");

@@ -645,7 +645,7 @@ fn resolve_sim<'a>(
 
 /// Line ranges of `sim` scenarios, whose harness names `main` and its own
 /// bindings in text as well as in code.
-fn scenario_lines(source: &str) -> Vec<std::ops::Range<usize>> {
+pub fn scenario_lines(source: &str) -> Vec<std::ops::Range<usize>> {
     if !source.contains("sim") {
         return vec![];
     }

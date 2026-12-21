@@ -251,6 +251,67 @@ fn binding_type(doc: &Document, symbol: &tessera::names::Symbol) -> Option<Strin
         .map(|(_, _, t)| t.clone())
 }
 
+impl Server {
+    /// Hover inside a `sim` scenario: harness words from the scenario
+    /// vocabulary, run bindings by what they hold, and `main(...)` as `main`.
+    fn scenario_hover(
+        &self,
+        uri: &str,
+        line: usize,
+        col: usize,
+        symbol: Option<&tessera::names::Symbol>,
+    ) -> Option<Value> {
+        use tessera::simulation::native::vocabulary::{self, Role};
+        let doc = self.docs.get(uri)?;
+        let scenarios = tessera::names::scenario_lines(&doc.source);
+        if !scenarios.iter().any(|lines| lines.contains(&line)) {
+            return None;
+        }
+        let text = |value: String| Some(json!({"contents":{"kind":"plaintext","value":value}}));
+        if let Some((role, name)) = vocabulary::word_at(&doc.source, line, col) {
+            return text(vocabulary::entry(role, name)?.describe());
+        }
+        let symbol = symbol?;
+        let declared = symbol.declaration;
+        match symbol.kind {
+            tessera::names::Kind::Definition => {
+                self.import_at(uri, declared.line, declared.start, true)
+            }
+            tessera::names::Kind::Binding => {
+                let name = &symbol.name;
+                let value = vocabulary::binding_value(&doc.source, declared.line)?;
+                if value != "main" {
+                    // `binding ← sim.writeHandle(…)`, with this binding's name.
+                    let entry = vocabulary::entry(Role::Run, value)?;
+                    let call = entry.usage.rsplit('←').next().unwrap_or(entry.usage);
+                    return text(format!("{name} ← {} — run action\n\n{}", call.trim(), entry.doc));
+                }
+                let result = tessera::modules::parse_edition(
+                    uri,
+                    &doc.source,
+                    tessera::modules::EDITION,
+                )
+                .ok()
+                .and_then(|module| {
+                    let main = module.definitions.iter().find(|d| d.name.text == "main")?;
+                    let signature = main
+                        .signature
+                        .iter()
+                        .map(|part| part.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    Some(signature.rsplit_once('→')?.1.trim().to_owned())
+                })
+                .map_or(String::new(), |ty| format!(" : {ty}"));
+                text(format!(
+                    "{name}{result}\n\nThe outcome of this run's `main(...)` call, or `Crashed` if an injected crash stopped it. Compare it in `expect` with `{name} is Ok | Err | Crashed`, `{name} = Err(ERROR)` or `sim.output({name}) = \"…\"`, and retain it with `sim.acknowledge(\"{name}\")`."
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A lens on each native test declaration and table row in a module file.
 fn test_lenses(uri: &str, source: &str, version: i64) -> Vec<Value> {
     use tessera::modules::{TestDeclarationId, TestRowId};
@@ -946,6 +1007,9 @@ impl Server {
                     .iter()
                     .find(|d| word == Some(d.name.as_str()))
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
+                if let Some(answer) = self.scenario_hover(uri, line, col, symbol.as_ref()) {
+                    return Ok(answer);
+                }
                 if let Some(answer) = self.import_at(uri, line, col, true) {
                     return Ok(answer);
                 }
