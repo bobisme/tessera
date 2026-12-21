@@ -1,0 +1,15 @@
+use std.text as text
+use std.text (Error)
+
+main(log, separator, query) : String × String × String → Result (Seq String) Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, query) ≠ None(), lines)
+  Ok(filter(keep, lines))
+
+count(log, separator, query) : String × String × String → Result Int Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, query) ≠ None(), lines)
+  Ok(length(filter(keep, lines)))
+
+flags(lines, query) : Seq String × String → Seq Bool ←
+  map(line ↦ text.find(line, query) ≠ None(), lines)

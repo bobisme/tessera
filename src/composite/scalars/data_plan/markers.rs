@@ -1,24 +1,78 @@
-//! Recognize a complete ordered map of `std.text.find(line, literal) ≠ None()`
-//! or a lazy OR of two or three such predicates.
+//! Recognize `std.text.find(line, query) ≠ None()` over an ordered map,
+//! including a lazy OR of two or three literal predicates.
 mod scan;
 use super::super::{
-    Binary, Block, Kind, Layout, Plan, Scalar, ScalarOp, Step, Sum, TextOp,
+    Binary, Block, Evaluation, Exit, Kind, Layout, Plan, Scalar, ScalarOp, Step, Sum, TextOp,
     bytes::ByteOp,
     patterns::{Pattern, Projection, SumCase},
+    sums,
 };
-pub use scan::Markers;
+use scan::Markers;
 
-pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Markers> {
+pub(in crate::composite::scalars) enum Search {
+    Literals(Markers),
+    Captured(usize),
+}
+
+impl Search {
+    pub(in crate::composite::scalars) fn explanation(&self) -> &'static str {
+        match self {
+            Self::Captured(_) => " [prepared query per map]",
+            Self::Literals(m) if m.is_single() => " [prepared literal search]",
+            Self::Literals(_) => " [shared literal search]",
+        }
+    }
+
+    pub(in crate::composite::scalars) fn evaluate(
+        &self,
+        plan: &Plan,
+        map: usize,
+        run: &Evaluation<'_, '_, '_>,
+    ) -> Result<(Option<usize>, Scalar), Exit> {
+        match self {
+            Self::Literals(markers) => scan(plan, map, run, |line| markers.contains(line)),
+            Self::Captured(slot) => {
+                let Scalar::String(query) = &run.values[*slot] else {
+                    unreachable!("checked search query")
+                };
+                // Borrow from this invocation only. A surrounding map can
+                // supply a different query each time this body executes.
+                // Wait for a row long enough to match before paying the
+                // preprocessing cost of a potentially very long query.
+                let mut finder = None;
+                scan(plan, map, run, |line| {
+                    line.len() >= query.len()
+                        && finder
+                            .get_or_insert_with(|| memchr::memmem::Finder::new(query.as_bytes()))
+                            .find(line)
+                            .is_some()
+                })
+            }
+        }
+    }
+}
+
+pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search> {
     let mut base = body.steps.start;
-    // Each predicate expands to 34 steps. The first has a MapItem;
-    // each subsequent predicate has a lazy OR instead.
-    if !matches!(body.steps.len(), 35 | 70 | 105)
+    // Each literal predicate has 34 steps plus a MapItem or lazy OR.
+    // A captured query omits the literal step.
+    if !matches!(body.steps.len(), 34 | 35 | 70 | 105)
         || item != base + 1
         || body.result != body.steps.end
         || !matches!(plan.steps[base].op, ScalarOp::MapItem)
         || !matches!(plan.slots[item], Kind::String)
     {
         return None;
+    }
+    if body.steps.len() == 34 {
+        // With no literal step, MapItem occupies relative slot 1. The
+        // query ascription must read a string defined before this body.
+        let query = plan.steps[base + 2].src;
+        if query > base || !matches!(plan.slots[query], Kind::String) {
+            return None;
+        }
+        presence(&plan.steps, base, item, query)?;
+        return Some(Search::Captured(query));
     }
     base += 1;
     let mut literals = [""; 3];
@@ -37,23 +91,28 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Marker
         count += 1;
         base += 35;
     }
-    Some(Markers::new(&literals[..count]))
+    Some(Search::Literals(Markers::new(&literals[..count])))
 }
 
-// Relative slots 1..34 are local to one predicate. Check the complete
+fn predicate(steps: &[Step], base: usize, item: usize) -> Option<&str> {
+    let ScalarOp::Constant(Scalar::String(literal), _) = &steps[base].op else {
+        return None;
+    };
+    presence(steps, base, item, base + 1)?;
+    Some(literal)
+}
+
+// Relative slots 2..34 are common to both forms. Check the complete
 // expansion, including both matches: a guard, changed projection or extra
 // checked operation must fall back to the source interpreter.
-fn predicate(steps: &[Step], base: usize, item: usize) -> Option<&str> {
+fn presence(steps: &[Step], base: usize, item: usize, query: usize) -> Option<()> {
     let at = |n: usize| &steps[base + n - 1];
     let op = |n| &at(n).op;
     let src = |n| at(n).src;
-    let ScalarOp::Constant(Scalar::String(literal), _) = op(1) else {
-        return None;
-    };
     let cast = |n, from| src(n) == from && matches!(op(n), ScalarOp::Ascribe(_, None));
     if !cast(2, item)
+        || !cast(3, query)
         || ![
-            (3, 1),
             (6, 5),
             (9, 6),
             (10, 7),
@@ -153,5 +212,61 @@ fn predicate(steps: &[Step], base: usize, item: usize) -> Option<&str> {
     {
         return None;
     }
-    Some(literal)
+    Some(())
+}
+
+// A fused filter or count forwards its result to the consumer's slot.
+// A standalone map returns the Boolean sequence at the current step.
+fn scan(
+    plan: &Plan,
+    i: usize,
+    run: &Evaluation<'_, '_, '_>,
+    mut contains: impl FnMut(&[u8]) -> bool,
+) -> Result<(Option<usize>, Scalar), Exit> {
+    let values = &run.values;
+    let step = &plan.steps[i];
+    let select = plan.data.filters.get(&i).copied();
+    let count_only = select.is_some_and(|s| plan.data.marker_counts.contains(&(s + 1)));
+    let mut count = 0i64;
+    let mut output = Vec::new();
+    if let Some(&(text, sep)) = plan.data.borrowed_records.get(&i) {
+        let (Scalar::String(log), Scalar::String(separator)) = (&values[text], &values[sep]) else {
+            unreachable!("checked literal split")
+        };
+        for line in log.split(separator.as_ref()) {
+            run.tasks.check_cancelled()?;
+            let hit = contains(line.as_bytes());
+            if count_only {
+                count += i64::from(hit);
+            } else if hit {
+                output.push(Scalar::String(line.into()));
+            }
+        }
+    } else {
+        let rows = sums::linear_items(&values[step.src]);
+        if select.is_none() {
+            output.reserve_exact(rows.len());
+        }
+        for row in rows.iter() {
+            run.tasks.check_cancelled()?;
+            let Scalar::String(line) = row else {
+                unreachable!("checked text map")
+            };
+            let hit = contains(line.as_bytes());
+            if count_only {
+                // Bounded by the length of the input slice.
+                count += i64::from(hit);
+            } else if select.is_none() {
+                output.push(Scalar::Bool(hit));
+            } else if hit {
+                output.push(row.clone());
+            }
+        }
+    }
+
+    if count_only {
+        Ok((select.map(|s| s + 2), Scalar::Int(count)))
+    } else {
+        Ok((select.map(|s| s + 1), Scalar::Seq(output.into())))
+    }
 }

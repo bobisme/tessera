@@ -2635,11 +2635,7 @@ impl Plan {
                             && self.data.enabled
                             && let Some(markers) = self.data.markers.get(&(i - 1))
                         {
-                            text.push_str(if markers.is_single() {
-                                " [prepared literal search]"
-                            } else {
-                                " [shared literal search]"
-                            });
+                            text.push_str(markers.explanation());
                             if self.data.borrowed_records.contains_key(&(i - 1)) {
                                 text.push_str(" [borrowed records]");
                             }
@@ -3214,56 +3210,12 @@ impl Plan {
                 if let Some(markers) = self.data.markers.get(&i)
                     && self.data_optimizations(run)
                 {
-                    let select = self.data.filters.get(&i).copied();
-                    let count_only =
-                        select.is_some_and(|s| self.data.marker_counts.contains(&(s + 1)));
-                    let mut count = 0i64;
-                    let mut output = Vec::new();
-                    if let Some(&(text, sep)) = self.data.borrowed_records.get(&i) {
-                        let (Scalar::String(log), Scalar::String(separator)) =
-                            (&values[text], &values[sep])
-                        else {
-                            unreachable!("checked literal split")
-                        };
-                        for line in log.split(separator.as_ref()) {
-                            run.tasks.check_cancelled()?;
-                            let hit = markers.contains(line.as_bytes());
-                            if count_only {
-                                count += i64::from(hit);
-                            } else if hit {
-                                output.push(Scalar::String(line.into()));
-                            }
-                        }
-                    } else {
-                        let rows = sums::linear_items(&values[step.src]);
-                        if select.is_none() {
-                            output.reserve_exact(rows.len());
-                        }
-                        for row in rows.iter() {
-                            run.tasks.check_cancelled()?;
-                            let Scalar::String(line) = row else {
-                                unreachable!("checked text map")
-                            };
-                            let hit = markers.contains(line.as_bytes());
-                            if count_only {
-                                // Bounded by the length of the input slice.
-                                count += i64::from(hit);
-                            } else if select.is_none() {
-                                output.push(Scalar::Bool(hit));
-                            } else if hit {
-                                output.push(row.clone());
-                            }
-                        }
-                    }
-                    if let Some(select) = select {
-                        if count_only {
-                            run.values[select + 2] = Scalar::Int(count);
-                        } else {
-                            run.values[select + 1] = Scalar::Seq(output.into());
-                        }
+                    let (destination, output) = markers.evaluate(self, i, run)?;
+                    if let Some(slot) = destination {
+                        run.values[slot] = output;
                         return Ok(Scalar::Unit);
                     }
-                    return Ok(Scalar::Seq(output.into()));
+                    return Ok(output);
                 }
                 if let Some(&source) = self.data.gathers.get(&i)
                     && self.data_optimizations(run)

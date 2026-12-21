@@ -9,7 +9,7 @@ mod markers;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
-    pub markers: BTreeMap<usize, markers::Markers>,
+    pub markers: BTreeMap<usize, markers::Search>,
     pub direct_strings: BTreeSet<usize>, // fromRunes steps fed by a private gather
     pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots

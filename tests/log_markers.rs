@@ -2,6 +2,103 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn runtime_query_is_local_to_each_invocation() {
+    let project = Project::load("examples/log-query.tes").unwrap();
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "λ文",
+        "WARN",
+        "ERROR",
+        "WARN",
+        "a\0λ文",
+        "👩‍💻",
+        "e\u{301}",
+        "é",
+        "",
+    ];
+    for entry in ["main", "count", "flags"] {
+        let linked = project.link_entry(Some(entry), false).unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        let explain = plan.explain();
+        assert!(explain.contains("prepared query per map"), "{explain}");
+        assert_eq!(explain.contains("borrowed records"), entry != "flags");
+        assert_eq!(explain.contains("direct marker count"), entry == "count");
+        let mut strict = linked.scalar_plan().unwrap();
+        strict.require_verified_optimizations();
+        assert!(!strict.explain().contains("prepared query per map"));
+        let oversized = "x".repeat(8192);
+        for q in [
+            oversized.as_str(),
+            "WARN",
+            "λ文",
+            "",
+            "a\0",
+            "👩‍💻",
+            "e\u{301}",
+            "é",
+            "ERROR",
+            "WARN",
+        ] {
+            let raw = if entry == "flags" {
+                serde_json::to_string(&(rows, q)).unwrap()
+            } else {
+                serde_json::to_string(&(rows.join("💡"), "💡", q)).unwrap()
+            };
+            let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+            assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+            assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+            if entry == "count" {
+                let n = rows.iter().filter(|s| s.contains(q)).count();
+                assert_eq!(expected.0, format!("⟨result: Ok({n})⟩"));
+            }
+        }
+        let raw = if entry == "flags" {
+            r#"[[],"x"]"#
+        } else {
+            r#"["ERROR","","x"]"#
+        };
+        assert_eq!(
+            plan.run(raw, false, &mut bindings),
+            plan.reference(raw, false, &mut bindings)
+        );
+        assert_eq!(
+            plan.run(raw, true, &mut bindings),
+            plan.reference(raw, true, &mut bindings)
+        );
+    }
+}
+
+#[test]
+fn captured_queries_follow_outer_rows_and_preserve_lazy_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    for (query, tail, eligible) in [
+        ("q", "", true),
+        ("line", "", false),
+        ("q", " ∨ line[100] = 'x'", false),
+    ] {
+        std::fs::write(&file,format!("use std.text as text\nmain(lines, queries) : Seq String × Seq String → Seq (Seq Bool) ←\n  map(q ↦ map(line ↦ text.find(line, {query}) ≠ None(){tail}, lines), queries)\n")).unwrap();
+        let linked = Project::load(&file).unwrap().link().unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        assert_eq!(plan.explain().contains("prepared query per map"), eligible);
+        for raw in [
+            r#"[["a","b","λ"],["a","b","","λ","a"]]"#,
+            r#"[["a"],["a"]]"#,
+        ] {
+            let expected = plan.reference(raw, false, &mut bindings);
+            assert_eq!(expected.is_err(), !tail.is_empty() && raw.contains('b'));
+            assert_eq!(plan.run(raw, false, &mut bindings), expected);
+        }
+    }
+}
+
+#[test]
 fn single_literal_presence_reuses_map_filter_and_count() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
