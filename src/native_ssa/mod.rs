@@ -15,6 +15,14 @@ mod verify;
 
 #[cfg(test)]
 pub(crate) mod eval;
+#[cfg(all(
+    test,
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod scalar_replay;
 #[cfg(test)]
 mod tests;
 
