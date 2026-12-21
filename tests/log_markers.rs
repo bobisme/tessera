@@ -2,6 +2,68 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn borrowed_records_preserve_split_semantics() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let example = include_str!("../examples/log-records.tes");
+    let shared = example.replace(
+        "Ok(length(filter(keep, lines)))",
+        "Ok(length(filter(keep, lines)) + length(lines))",
+    );
+    for (program, marker, retained) in [
+        (example.to_owned(), "ERROR", false),
+        (example.replace("ERROR", ""), "", false),
+        (example.replace("ERROR", "λ文"), "λ文", false),
+        (shared, "ERROR", true),
+    ] {
+        std::fs::write(&file, program).unwrap();
+        let linked = Project::load(&file).unwrap().link().unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        assert_eq!(plan.explain().contains("borrowed records"), !retained);
+        let mut strict = linked.scalar_plan().unwrap();
+        strict.require_verified_optimizations();
+        assert!(!strict.explain().contains("borrowed records"));
+        let grants = EffectGrants::default();
+        let mut pure = Pure;
+        let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+        for (text, sep) in [
+            ("", "\n"),
+            ("WARN", ""),
+            ("", "\u{0}"),
+            ("\n\nWARN\n\n", "\n"),
+            ("ERR\nOR\nFA\nTAL\nWA\nRN", "\n"),
+            ("ERROR", "R"),
+            ("λ💡文💡λ文💡WARN💡", "💡"),
+            ("aaERRORaaaaaFATALaa", "aa"),
+            ("\"λ文\"\r\nWARN\\\r\nFATAL\r\n", "\r\n"),
+            ("WARN\0WARN\0", "\0"),
+        ] {
+            let raw = serde_json::to_string(&(text, sep)).unwrap();
+            let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+            assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+            assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+            if sep.is_empty() {
+                assert!(expected.0.contains("EmptyNeedle"));
+            } else {
+                let count: usize = text
+                    .split(sep)
+                    .map(|s| {
+                        usize::from([marker, "WARN", "FATAL"].iter().any(|m| s.contains(m)))
+                            + usize::from(retained)
+                    })
+                    .sum();
+                assert_eq!(expected.0, format!("⟨result: Ok({count})⟩"));
+            }
+        }
+        let raw = r#"["WARN\nλ文\n","\n"]"#;
+        assert_eq!(
+            plan.run(raw, true, &mut bindings),
+            plan.reference(raw, true, &mut bindings)
+        );
+    }
+}
+
+#[test]
 fn marker_selection_preserves_order_sharing_and_errors() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");

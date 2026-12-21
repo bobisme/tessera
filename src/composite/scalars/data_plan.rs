@@ -16,6 +16,7 @@ pub(super) struct DataPlan {
     pub deferred_splits: BTreeSet<usize>,
     pub filters: BTreeMap<usize, usize>, // ordered map step -> select or filter step
     pub marker_counts: BTreeSet<usize>,  // length step consuming a private marker filter
+    pub record_counts: BTreeMap<usize, (usize, usize)>, // map step -> text and separator slots
     pub elided_masks: BTreeSet<usize>,
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
@@ -113,6 +114,13 @@ impl DataPlan {
                     && matches!(next.op, ScalarOp::Text(super::TextOp::Length, _))
                 {
                     data.marker_counts.insert(i + 1);
+                    if let ScalarOp::Map { body, .. } = &plan.steps[i - 1].op
+                        && body.steps.start == step.src
+                        && plan.steps[body.steps.start].src == step.src
+                        && let Some(inputs) = data.defer_split(plan, step.src, &uses)
+                    {
+                        data.record_counts.insert(i - 1, inputs);
+                    }
                 }
             }
             if let ScalarOp::Repeat(repeat) = &step.op

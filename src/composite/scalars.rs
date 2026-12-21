@@ -2634,6 +2634,9 @@ impl Plan {
                         if optimize && self.data.enabled && self.data.markers.contains_key(&(i - 1))
                         {
                             text.push_str(" [shared literal search]");
+                            if self.data.record_counts.contains_key(&(i - 1)) {
+                                text.push_str(" [borrowed records]");
+                            }
                         }
                     }
                     ScalarOp::ParSum => {
@@ -2929,8 +2932,8 @@ impl Plan {
             ScalarOp::Text(TextOp::SplitLiteral, _)
                 if self.data_optimizations(run) && self.data.deferred_splits.contains(&i) =>
             {
-                // Pass an empty sequence through the original Result, map
-                // and filter. Only the fused length consumes their output.
+                // Keep the original Result and propagation steps. The
+                // private count reads the original text instead of this list.
                 Ok(Scalar::Seq([].into()))
             }
             ScalarOp::Text(TextOp::Length, _)
@@ -3205,6 +3208,22 @@ impl Plan {
                 if let Some(markers) = self.data.markers.get(&i)
                     && self.data_optimizations(run)
                 {
+                    if let Some(&(text, sep)) = self.data.record_counts.get(&i) {
+                        let (Scalar::String(log), Scalar::String(separator)) =
+                            (&values[text], &values[sep])
+                        else {
+                            unreachable!("checked literal split")
+                        };
+                        let mut count = 0i64;
+                        for line in log.split(separator.as_ref()) {
+                            run.tasks.check_cancelled()?;
+                            count += i64::from(markers.contains(line.as_bytes()));
+                        }
+                        // The adjacent private filter and length use the
+                        // same forwarding convention as a materialized input.
+                        run.values[self.data.filters[&i] + 2] = Scalar::Int(count);
+                        return Ok(Scalar::Unit);
+                    }
                     let rows = sums::linear_items(&values[step.src]);
                     let select = self.data.filters.get(&i).copied();
                     let count_only =

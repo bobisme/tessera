@@ -1,0 +1,7 @@
+entry	case	before_ns	after_ns	speedup	wins	rust_ns	bytes_saved
+records	tiny	1947	1765	1.103	3	90	672
+records	mixed	85745	52942	1.62	3	45330	460848
+records	unicode	94843	53626	1.769	3	50390	460848
+records	empty_records	81366	17274	4.71	3	11968	1097432
+records	dense	55690	22628	2.461	3	18117	564952
+records	single	23014	22835	1.008	2	25980	131608

@@ -1,52 +1,32 @@
-//! Fuse a literal split consumed only by a trimmed nonempty field count.
+//! Borrow a literal split consumed only by a field or marker count.
 use super::super::{Binary as Comparison, Plan, Scalar, ScalarOp, Sum as Variant, TextOp};
 use super::DataPlan;
 use icu_properties::{CodePointSetData, props::WhiteSpace};
 
 impl DataPlan {
-    pub(super) fn plan_fields(&mut self, plan: &Plan, length: usize, uses: &[usize]) {
+    // The caller checks all three consumers of `rows`: the item binding,
+    // ordered map and same-input filter. Keep the lazy separator check and
+    // error arm intact, including propagation through the original Result.
+    pub(super) fn defer_split(
+        &mut self,
+        plan: &Plan,
+        rows: usize,
+        uses: &[usize],
+    ) -> Option<(usize, usize)> {
         use ScalarOp::*;
-        // Match the checked graph, including the lazy Result wrapper of
-        // std.text.split. Leave the separator test and error arm untouched.
-        let Some(start) = length.checked_sub(13) else {
-            return;
-        };
-        let [
-            split,
-            ok,
-            select,
-            typed,
-            fields,
-            item,
-            input,
-            trim,
-            output,
-            empty,
-            neq,
-            map,
-            filter,
-            len,
-        ] = &plan.steps[start..=length]
-        else {
-            return;
+        let start = rows.checked_sub(5)?;
+        let [split, ok, select, typed, fields] = &plan.steps[start..rows] else {
+            return None;
         };
         let Text(TextOp::SplitLiteral, [Some(separator), None]) = split.op else {
-            return;
+            return None;
         };
         let Select {
             arms: [err, success],
             lazy: true,
         } = &select.op
         else {
-            return;
-        };
-        let Map {
-            item: arg,
-            body,
-            parallel: false,
-        } = &map.op
-        else {
-            return;
+            return None;
         };
         // Step k produces slot k+1. No other consumer may see an elided
         // sequence, including a return value or a captured field list.
@@ -63,7 +43,33 @@ impl DataPlan {
             || !matches!(fields.op, Sum(Variant::Propagate))
             || fields.src != base + 3
             || uses[base..base + 5] != [1, 1, 1, 1, 3]
-            || !matches!(item.op, MapItem)
+        {
+            return None;
+        }
+        self.deferred_splits.insert(start);
+        Some((split.src, separator))
+    }
+
+    pub(super) fn plan_fields(&mut self, plan: &Plan, length: usize, uses: &[usize]) {
+        use ScalarOp::*;
+        let Some(start) = length.checked_sub(13) else {
+            return;
+        };
+        let base = start + 1;
+        let [item, input, trim, output, empty, neq, map, filter, len] =
+            &plan.steps[start + 5..=length]
+        else {
+            return;
+        };
+        let Map {
+            item: arg,
+            body,
+            parallel: false,
+        } = &map.op
+        else {
+            return;
+        };
+        if !matches!(item.op, MapItem)
             || item.src != base + 4
             || *arg != base + 5
             || !matches!(input.op, Ascribe(_, None))
@@ -86,8 +92,9 @@ impl DataPlan {
         {
             return;
         }
-        self.deferred_splits.insert(start);
-        self.field_counts.insert(length, (split.src, separator));
+        if let Some(inputs) = self.defer_split(plan, map.src, uses) {
+            self.field_counts.insert(length, inputs);
+        }
     }
 }
 
