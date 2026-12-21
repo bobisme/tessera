@@ -1372,12 +1372,47 @@ source, or development tools to run. It is built with `target-cpu=native`, so
 use a compatible CPU and OS. The inventory flag rejects non-CPU targets and
 non-Linux hosts; a failed inspection does not publish the binary.
 
-On x86-64 Linux with glibc, `bwrap` and unprivileged namespaces, run
-`cargo test --locked --offline --test native_deployment clean_cpu_namespace -- --ignored`
-to check a numerical deployment. The test compares successful output and
-checked failures with the interpreter in a private network and a read-only
-filesystem containing only the application, loader and listed libraries.
-Removing libc must prevent startup. The test requires a compatible host CPU.
+### Run the clean CPU release gate
+
+From the checkout root, pass the path to your local copy of the pinned Tiny
+Shakespeare edition:
+
+```sh
+TESSERA_SHAKESPEARE_CORPUS=/path/to/tinyshakespeare.txt just clean-cpu-release
+```
+
+The gate requires x86-64 Linux with glibc, a Rust toolchain with the locked
+dependencies cached for offline builds, `readelf`, `bwrap`, GNU `timeout`,
+and unprivileged namespaces. `target/tmp` must be on a filesystem supported
+by the atomic replacement provider. The gate fails if a prerequisite is
+unavailable and checks the corpus edition as part of the workload.
+
+| Deployment | What the gate checks |
+| --- | --- |
+| Numerical | Successful output, bounds and arithmetic failures; missing loader or libc prevents startup |
+| Replicated register and contracts | Convergence, stale and repeated deliveries, conflicts, failed contracts and effect order |
+| Training and heterogeneous input | Grouped gradients, AdamW and checkpoint/resume parity, and checked shape and state failures |
+| Table, segmented and file ingestion | Joins, empty and ragged inputs, checked arithmetic, and framed input and migration errors; bounded streaming under a 32 MiB address-space cap |
+| Ordered directory applications | Whole-file and streaming word counts, exact grants, atomic replacement and staging cleanup |
+| HTTP workers | Wire parity, missing binding and denied grant, malformed request and deadline cancellation; mixed HTTP, SHA-256 and seeded random status with socket cleanup |
+| Simulation and replay | Seeded virtual scheduling, grant and fault outcomes, exact replay and divergence checks, and transcript mount restrictions |
+| Pinned Shakespeare corpus | Edition and read-grant checks, repeated and out-of-order batches, and parity with the interpreter |
+| Durable timers | Explicit provisioning, exclusive writer, restart from the committed deadline, duplicate starts and incompatible storage |
+
+The gate compares the deployed artifacts with the Tessera reference on the
+same inputs after removing their temporary build sources. It checks each
+binary's ELF interpreter and `DT_NEEDED` entries against its inventory and
+rejects embedded Tessera symbols and alternate loader search paths. The
+application sees a read-only root with just its executable, loader and
+declared libraries. Ordered directory applications also see their declared
+data directory, writable only when atomic replacement is declared. Virtual
+profiles mount a separate transcript directory: simulation can create
+recordings, and the replay profile mounts it read-only. Each application
+runs in a private network namespace; the HTTP fixtures share only their
+private loopback with the test peer. Negative controls verify that incomplete
+inventories and declared external services are rejected, and that the
+deployed environment cannot reach a live host service or launch the host
+Tessera interpreter by its absolute path.
 
 ### Build the Shakespeare corpus and batch launcher
 
@@ -1405,7 +1440,7 @@ with only the executable, inventoried libraries and a read-only data mount:
 
 ```sh
 TESSERA_SHAKESPEARE_CORPUS=/path/to/tinyshakespeare.txt \
-  cargo test --locked --offline --test shakespeare isolated_native_corpus -- --ignored
+  cargo test --locked --offline --test shakespeare pinned_corpus_matches_interpreter_in_clean_cpu_namespace -- --ignored
 ```
 
 ### Run standalone simulation and replay
@@ -1454,7 +1489,9 @@ require a fresh recording.
 
 Application files, output, and clocks remain virtual. The standalone
 launcher uses the host only for explicit transcript input/output and for
-reporting the result. Networking, GPU and training builds, process restart
+reporting the result. The dependency inventory lists `--replay FILE` under
+`transcripts.read`, and `--record FILE` under `transcripts.create` for the
+simulation profile. Networking, GPU and training builds, process restart
 and durable storage are unsupported by these profiles. The default
 `production` profile links the live launcher without seed, replay or fault
 controls. Standalone simulation runs the selected compiled entry; use
@@ -1520,13 +1557,14 @@ builds. Pure CPU builds also support `std.text.lower`.
 Standalone entries using the structured runtime (for example, tasks,
 timers or loopback HTTP) reject `withFile` at build time, even when the
 cursor loan and structured operation occur in separate scopes.
-General stream callbacks, simulation builds, and CUDA lowering of
-these effects are unsupported. `cargo test --locked --offline --test native_ordered` runs
+Standalone [simulation and replay](#run-standalone-simulation-and-replay)
+support the virtual subset of these effects. General stream callbacks
+and CUDA lowering of ordered effects are unsupported.
+`cargo test --locked --offline --test native_ordered` runs
 the applications after removing their source trees and checks denial,
 malformed input, short I/O, failure order, and cleanup. With bubblewrap
-and unprivileged namespaces, run the `ordered_apps_in_clean_cpu_namespace`
-test with `-- --ignored` to allow only the declared loader, libraries,
-executables and data directory.
+and unprivileged namespaces, the [clean CPU release gate](#run-the-clean-cpu-release-gate)
+also checks these applications with only the declared files mounted.
 
 ### Deploy the HTTP worker
 
@@ -4597,10 +4635,82 @@ executable's program identity separately. An executable can embed
 `serde_json::to_vec(plan.schema())` and load it with
 `Schema::from_compiled_manifest` and the pinned codec identity.
 `Plan::lowering(suspension)` gives code generation the current compilation's
-slot linkage. Renaming a suspension or
-changing the live schema makes existing state incompatible. The command
-and API provide the eligibility check and codecs; automatic native resume
-and timer recovery are not available yet.
+slot linkage. Renaming a suspension or changing the live schema makes
+existing state incompatible.
+
+#### Drive native frames from Rust
+
+`OrderedPlan::durable_cpu_artifact(workflow, version)` emits a Rust crate
+root. The unified native Cargo manifest selects `durable_frames` for its
+`serde` (derive), `serde_json` and `blake3` dependencies. Calling
+`CpuArtifact::include_sqlite_journal()` also selects `sqlite_journal` and
+includes the bundled SQLite journal for the caller's driver. The resulting
+application needs neither the Tessera toolchain nor the source at runtime.
+The generated functions are:
+
+- `start(raw: &str)` with the ordinary native entry's input format.
+- `resume(state: &[u8])` to complete the saved timer with Unit and run only
+  the following segment.
+- `validate_state(state: &[u8])` to validate a saved frame and recover its
+  operation ID without running a segment.
+
+`start` and `resume` return `Result<FrameStep, NativeFailure>`. `Park`
+contains `state`, the checked relative `delay_ns`, and an `operation_id`
+unique within the workflow instance. `Complete` contains the formatted
+`output`. Both carry warnings produced in that segment. Use the generated
+`PROGRAM_IDENTITY` and `SCHEMA_IDENTITY` to pin recovery. The frame includes
+the program identity and a corruption checksum; invalid frames are refused
+before code runs. Keep frame bytes in trusted storage. Scope operation IDs
+by the workflow instance when dispatching or deduplicating intents.
+
+The caller owns timer authority, scheduling, persistence and
+acknowledgement. Commit the frame and timer intent together, and call
+`resume` only after accepting that timer's completion. The generated code
+does not wait or store state itself. Package grants can deny timer emission.
+Run the cross-process fixture with
+`cargo test --locked --offline -j2 --test native_durable_frames`. Run
+`cargo test --locked --offline -j2 --bin tessera native_cargo::` to test
+reopening bundled SQLite and passing the recovered frames to `resume`.
+
+### Deploy a durable timer workflow
+
+On x86-64 GNU/Linux, select the durable profile and pin a workflow name
+and schema revision. The build uses the offline Cargo cache and a C
+compiler for bundled SQLite. Give the executable its own private, writable
+directory on local storage.
+
+```sh
+tessera build tests/fixtures/durable/timers.tes -o orders \
+  --profile durable --workflow orders --schema-version 1 \
+  --dependency-inventory > orders-deps.json
+mkdir -m 700 orders-data
+./orders --journal=orders-data/orders.db --create
+printf '7' | ./orders --journal=orders-data/orders.db --start=order-1
+./orders --journal=orders-data/orders.db
+```
+
+The example adds one to the request, waits, adds two, waits again and
+adds the original request. The result is 17. To restart after interruption,
+run the last command with the same binary and journal. `--create` is only
+for initial provisioning. Preserve the database and its rollback journal
+together. Reusing a start ID requires byte-identical input.
+
+`--start` drives the addressed instance. Restart without `--start` validates
+all heads and timer intents, then drives pending instances in deadline order.
+The journal records absolute Unix deadlines. Downtime counts toward the wait;
+a forward wall-clock adjustment can make a timer due, and a backward one
+extends the wait. The worker rechecks the clock at least once per second
+while waiting, subject to OS scheduling.
+
+After all selected instances finish, the worker prints their stored results
+in workflow ID order. This includes previously completed instances. A broken
+output pipe can therefore lead to repeated output on restart. Use `--json`
+for structured application failures; storage and launch errors use text.
+
+The profile accepts the named relative timers described above. It
+excludes simulation controls, training and GPU targets. Only one process
+can hold the journal at a time. The executable checks both the compiled
+program identity and the schema identity when opening existing storage.
 
 ### Store workflow transitions in SQLite
 

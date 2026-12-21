@@ -104,7 +104,7 @@ retained aliases directly. No CUDA dependency is required.
 | CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
 | CPU loopback HTTP | Shared HTTP framing and explicit loopback bindings; can combine with SHA-256 and seeded sampling | x86-64 GNU/Linux ELF with the selected network binding and exact grants |
 | CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
-| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers; an explicit transcript file is required for replay. Networking, GPU, training, restart and durable storage are unsupported. |
+| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers. The inventory lists explicit transcript read and optional create bindings; replay requires a transcript. Networking, GPU, training, restart and durable storage are unsupported. |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
 
@@ -138,7 +138,9 @@ write, and release when stopping a pull early. The optional
 `ordered_apps_in_clean_cpu_namespace` gate mounts only the executables,
 declared loader/libraries, and their data directory.
 See the [command guide](../../GUIDE.md#inventory-a-standalone-cpu-binary)
-for inventory scope and deployment requirements.
+for inventory scope and deployment requirements. The
+[clean CPU release gate](../../GUIDE.md#run-the-clean-cpu-release-gate)
+runs the isolated matrix together, including mixed HTTP and the pinned corpus.
 
 Run `cargo test --locked --offline --test native_simulation_profiles` for
 standalone seed and transcript parity, causal divergence, checked failure
@@ -616,7 +618,7 @@ scalar signatures.
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported | Higher-order provider-backed streams are unsupported |
 | [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans in ordered entries that do not use the structured runtime. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
-| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available. Native replay and provider recovery are unsupported. | Provider-backed entries unsupported |
+| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available in production. Standalone virtual profiles support causal replay; production bindings do not support replay or provider recovery. | Provider-backed entries unsupported |
 | Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
@@ -721,7 +723,7 @@ provider-backed code.
 |---|---|---|---|
 | In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Simulated timers and yields resume after the operation; blocked channels retry at readiness. | Generated Rust futures suspend through supported lexical control flow and callbacks. Bounded channels and child timers can park. Socket calls block cooperatively within the shorter of their provider and task budgets. | Unsupported |
 | Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Scope and deadline cancellation drop suspended futures and clean up sockets and channels. Frame inspection is unsupported. | Unsupported |
-| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live provider calls remain synchronous. Scalar execution contracts reject task groups before launch. | The same operations compile to separately scoped Rust futures with bounded active children and ordered results. Native replay and scalar execution contracts are unsupported. | Unsupported |
+| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live provider calls remain synchronous. Scalar execution contracts reject task groups before launch. | The same operations compile to separately scoped Rust futures with bounded active children and ordered results. The virtual profiles support causal replay of scheduling and provider events. Scalar execution contracts remain unsupported. | Unsupported |
 | Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported | Unsupported |
 
 See [resumable task calls](../../GUIDE.md#inspect-resumable-task-calls) for
@@ -930,12 +932,17 @@ rejected the map used by the fake provider. The successful check is static
 |---|---|
 | CPU scalar frontend, `tessera durable PATH WORKFLOW VERSION` | Checks named relative timers in the entry's direct statement sequence. Reports acquisition, suspension and next use for ineligible values and effects where applicable. |
 | Rust `OrderedPlan::durable_plan` | Same check, a versioned manifest, typed state encode/decode, and the current compilation's separate slot linkage for a recovery driver. No SQLite or CUDA dependency. |
-| Interpreter, standalone CPU and CUDA execution | No automatic durable timer dispatch, journal integration or continuation recovery. |
+| Rust `OrderedPlan::durable_cpu_artifact` | Generates standalone native start/resume functions with checked live-slot codecs for named relative timers. Resumes across processes without source. The driver supplies timer completion and persistence. |
+| [CPU `--profile durable`](../../GUIDE.md#deploy-a-durable-timer-workflow) | x86-64 GNU/Linux; named relative timers, bundled SQLite, one writer, explicit provisioning and automatic recovery. Requires `--workflow NAME --schema-version VERSION` at build time and `--journal=PATH` at launch. |
+| Native artifact with `CpuArtifact::include_sqlite_journal()` | The unified locked Cargo build can link the generated frames and bundled journal together. A Rust host can commit frame bytes and timer intents, reopen, and resume. |
+| Ordinary interpreter, CPU launcher and CUDA execution | No automatic durable timer dispatch or journal integration. |
 
 Run `cargo test --locked --offline -j2 --test durable_continuations`.
 The fixtures cover live-slot schemas across code movement, incompatible and
 malformed state, and refusal of sockets, file loans, process-local identities,
-secrets and unclassified effects. See the
+secrets and unclassified effects. `cargo test --locked --offline -j2 --test native_durable_frames`
+compiles the generated artifact and exercises cross-process resume and corrupt
+frame rejection. See the
 [guide](../../GUIDE.md#check-durable-continuations) for the supported subset.
 
 ## Information flow
@@ -945,7 +952,7 @@ secrets and unclassified effects. See the
 | CPU scalar interpreter, typed `Secret` | Classified payloads propagate through aggregates and helper boundaries. Classified conditions, formatting and provider sinks are rejected. Classified runs cannot be inspected or recorded. |
 | CPU ordered scalar interpreter, embedded `FlowPolicy` | Tracks untrusted arguments, provider results, aggregate and control dependencies. Refuses untrusted authority and disclosure of protected file/stdin read outcomes. Tasks, streams and scoped file operations are refused in this mode. |
 | Protected provider release | Embedding host requests a release; operator, package and delegation grants and an accepting audit sink are required before dispatch. The release does not endorse integrity or enable run observation. |
-| SQLite journal (`durable-sqlite`) | `commit_classified` admits only host-labeled public transitions; no language frame or codec integration. |
+| SQLite journal (`durable-sqlite`) | `commit_classified` admits only host-labeled public transitions. Generated timer frames separately reject `Secret` values during compilation. |
 | Standalone native CPU, CUDA | No binding policy support; existing typed `Secret` plans are refused by native scalar lowering. |
 
 Run `cargo test --locked --offline -j2 --test information_flow --test secret_data`
@@ -958,7 +965,8 @@ for policy setup and enforcement limits.
 |---|---|
 | Rust CPU host, `--features durable-sqlite` | Single writer, local bundled SQLite; atomic state, event and ordered intent commit; recovery reads. Tested on Linux. |
 | Default CPU build | SQLite feature disabled; no SQLite build or linkage. |
-| Tessera interpreter, standalone CPU build, and CUDA targets | No language or target integration for the journal. |
+| Standalone CPU `--profile durable` | Links bundled SQLite on demand, independently of the compiler's `durable-sqlite` feature. The native worker uses an exclusive journal and validates the compiled identities before resuming. |
+| Tessera interpreter and CUDA targets | No automatic journal integration. |
 
 Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests`
 with the [guide's build environment](../../GUIDE.md#store-workflow-transitions-in-sqlite).

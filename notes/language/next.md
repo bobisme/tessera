@@ -292,7 +292,9 @@ provider state. The optional [SQLite journal](../../GUIDE.md#store-workflow-tran
 provides writer exclusion, startup validation, and atomic transition commits
 to Rust hosts. The [durable eligibility check](../../GUIDE.md#check-durable-continuations)
 derives versioned, typed state codecs for named relative timer suspensions.
-Native deployment and provider attempt recovery remain open.
+The [standalone durable profile](../../GUIDE.md#deploy-a-durable-timer-workflow)
+uses that journal to resume named relative timers. External activities
+require a separate recovery policy for each provider.
 
 ```tessera
 fulfill(order) ←
