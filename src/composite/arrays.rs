@@ -34,6 +34,7 @@ mod budget;
 mod calls;
 mod gpu;
 mod groups;
+pub(crate) mod native_ssa;
 mod products;
 mod specializations;
 pub use groups::{

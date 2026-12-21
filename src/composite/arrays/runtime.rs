@@ -109,6 +109,34 @@ fn volume(d: &[usize]) -> ResultOf<usize> {
     volume_checked(d).map_err(|failure| failure.to_string())
 }
 
+fn broadcast_layout(
+    operands: [(&[usize], &[usize]); 2],
+) -> TensorResult<(Vec<usize>, [Vec<usize>; 2])> {
+    let rank = operands[0].0.len().max(operands[1].0.len());
+    let mut shape = vec![1; rank];
+    let mut strides = [vec![0; rank], vec![0; rank]];
+    for ((axes, source_strides), steps) in operands.into_iter().zip(&mut strides) {
+        let pad = rank - axes.len();
+        for (j, &extent) in axes.iter().enumerate() {
+            if extent == 1 {
+                continue;
+            }
+            let i = j + pad;
+            if shape[i] != 1 && shape[i] != extent {
+                return Err(TensorFailure::bounds(format!(
+                    "broadcast mismatch at trailing axis {}: {} and {extent} are unequal and neither is 1",
+                    rank - i,
+                    shape[i]
+                )));
+            }
+            shape[i] = extent;
+            steps[i] = source_strides[j];
+        }
+    }
+    volume_checked(&shape)?;
+    Ok((shape, strides))
+}
+
 fn resolve(axes: &[&str], env: &Bindings) -> TensorResult<Vec<usize>> {
     axes
         .iter()
@@ -850,28 +878,8 @@ impl<T: Element> Tensor<T> {
         Self::binary_into(d, views, op, Vec::with_capacity(n))
     }
     fn broadcast_views(&self, r: &Self) -> Result<(Vec<usize>, [Self; 2]), TensorFailure> {
-        let rank = self.shape.len().max(r.shape.len());
-        let mut d = vec![1; rank];
-        let mut strides = [vec![0; rank], vec![0; rank]];
-        for (v, steps) in [self, r].into_iter().zip(&mut strides) {
-            let pad = rank - v.shape.len();
-            for (j, &k) in v.shape.iter().enumerate() {
-                if k == 1 {
-                    continue;
-                }
-                let i = j + pad;
-                if d[i] != 1 && d[i] != k {
-                    return Err(TensorFailure::bounds(format!(
-                        "broadcast mismatch at trailing axis {}: {} and {k} are unequal and neither is 1",
-                        rank - i, d[i]
-                    )));
-                }
-                d[i] = k;
-                steps[i] = v.strides[j];
-            }
-        }
-        volume_checked(&d)?;
-        let [left, right] = strides;
+        let (d, [left, right]) =
+            broadcast_layout([(&self.shape, &self.strides), (&r.shape, &r.strides)])?;
         let make = |v: &Self, steps| {
             ArrayView::from_owner(v.data.clone(), v.base_offset(), steps, d.clone())
                 .map(Self)

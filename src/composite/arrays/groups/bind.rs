@@ -5,21 +5,60 @@ fn bind_group<'a, T: Element, E>(
     roots: &[usize],
     failure: impl Fn(&str, TensorFailure) -> E,
 ) -> Result<Bindings, E> {
+    let (env, names) = bind_view_shapes(
+        ordered
+            .iter()
+            .zip(inputs)
+            .map(|(tensor, (name, axes))| (name, axes, tensor.shape.as_slice())),
+        &failure,
+    )?;
+    for (i, &root) in roots.iter().enumerate() {
+        if i == root {
+            continue;
+        }
+        let (a, b) = (&ordered[i], &ordered[root]);
+        let same_view =
+            a.shares_storage(b) && a.base_offset() == b.base_offset() && a.strides() == b.strides();
+        if a.shape != b.shape
+            || (!same_view && !a.values().zip(b.values()).all(|(a, b)| a.same_value(b)))
+        {
+            return Err(failure(
+                "input_group",
+                TensorFailure::precondition(format!(
+                    "tied inputs {} and {} must have identical shapes and values",
+                    names[root], names[i]
+                )),
+            ));
+        }
+        ordered[i] = ordered[root].clone();
+    }
+    Ok(env)
+}
+
+fn bind_view_shapes<'a, 'shape, E>(
+    inputs: impl IntoIterator<
+        Item = (
+            &'a str,
+            impl ExactSizeIterator<Item = &'a str>,
+            &'shape [usize],
+        ),
+    >,
+    failure: &impl Fn(&str, TensorFailure) -> E,
+) -> Result<(Bindings, Vec<&'a str>), E> {
     let mut env = Bindings::new();
     let mut products = Vec::new();
-    let names = ordered
-        .iter()
-        .zip(inputs)
-        .map(|(tensor, (name, axes))| {
+    let names = inputs
+        .into_iter()
+        .map(|(name, axes, shape)| {
             let invalid = |message| failure("input_shape", TensorFailure::precondition(message));
-            if tensor.shape.len() != axes.len() {
+            if shape.len() != axes.len() {
                 return Err(invalid(format!(
                     "{name}: expected rank {}, got {}",
                     axes.len(),
-                    tensor.shape.len()
+                    shape.len()
                 )));
             }
-            for (axis, &actual) in axes.zip(&tensor.shape) {
+            for (axis, &actual) in axes.zip(shape) {
                 if axis.contains('*') {
                     products.push((name, axis, actual));
                     continue;
@@ -78,25 +117,5 @@ fn bind_group<'a, T: Element, E>(
         }
         products = pending;
     }
-    for (i, &root) in roots.iter().enumerate() {
-        if i == root {
-            continue;
-        }
-        let (a, b) = (&ordered[i], &ordered[root]);
-        let same_view =
-            a.shares_storage(b) && a.base_offset() == b.base_offset() && a.strides() == b.strides();
-        if a.shape != b.shape
-            || (!same_view && !a.values().zip(b.values()).all(|(a, b)| a.same_value(b)))
-        {
-            return Err(failure(
-                "input_group",
-                TensorFailure::precondition(format!(
-                    "tied inputs {} and {} must have identical shapes and values",
-                    names[root], names[i]
-                )),
-            ));
-        }
-        ordered[i] = ordered[root].clone();
-    }
-    Ok(env)
+    Ok((env, names))
 }

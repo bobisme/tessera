@@ -459,6 +459,24 @@ impl<'p> GroupedProgram<'p> {
 
 include!("groups/bind.rs");
 
+pub(super) fn bind_native_shapes<'a>(
+    plan: &'a Plan,
+    shapes: impl IntoIterator<Item = &'a [usize]>,
+) -> Result<Bindings, ExecutionFailure> {
+    let inputs =
+        plan.input_names
+            .iter()
+            .zip(&plan.inputs)
+            .zip(shapes)
+            .map(|((name, input), shape)| {
+                (name.as_str(), input.shape.iter().map(String::as_str), shape)
+            });
+    bind_view_shapes(inputs, &|operation, error| {
+        plan.input_failure(operation, error)
+    })
+    .map(|(env, _)| env)
+}
+
 fn enumerate_leaves(node: &Layout<usize>, path: &mut Vec<String>, slots: &mut Vec<GradientSlot>) {
     match node {
         Layout::Leaf(i) => {

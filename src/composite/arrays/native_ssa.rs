@@ -1,0 +1,569 @@
+//! Verified whole-buffer kernels and their ordered private-ABI binding.
+#![allow(dead_code)] // Machine-backend launcher is a separate integration.
+
+use super::*;
+use crate::composite::native_entry::{invalid_ssa, unsupported};
+use crate::modules::Linked;
+use crate::native_ssa as ssa;
+
+mod bind;
+mod kernel;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use bind::{DenseInput, InputLayout};
+
+enum Source<'a> {
+    Ranked(&'a Plan),
+    Vector(&'a Graph, types::Input),
+}
+
+#[derive(Clone, Copy)]
+enum Kernel {
+    Literal(ssa::Constant),
+    Length,
+    Sum,
+    Positive,
+    Binary {
+        math: ssa::Math,
+        dense: [bool; 2],
+        rank: usize,
+    },
+}
+
+struct Stage {
+    kernel: Kernel,
+    operands: Vec<usize>,
+    sites: kernel::Sites,
+    function: ssa::FunctionId,
+}
+
+enum StepAction {
+    Input(usize),
+    Run(Stage),
+}
+
+pub(crate) struct NativeArray<'a> {
+    source: Source<'a>,
+    linked: Option<&'a Linked>,
+    module: ssa::Module,
+    element: ssa::Scalar,
+    steps: Vec<StepAction>,
+    result: usize,
+}
+
+pub(crate) struct BoundArray<'entry, 'plan> {
+    entry: &'entry NativeArray<'plan>,
+    binding: bind::InputBinding,
+}
+
+/// Flatten in this order for the private ABI: `operands` from `run`, the
+/// fresh private destination buffer if `capacity` is present, then `scalars`.
+/// Buffer operands represent exactly their logical initialized extent.
+pub(crate) struct Invocation {
+    pub(crate) function: ssa::FunctionId,
+    pub(crate) element: ssa::Scalar,
+    pub(crate) shape: Vec<usize>,
+    pub(crate) capacity: Option<usize>,
+    pub(crate) scalars: Vec<ssa::Constant>,
+}
+
+pub(crate) enum KernelReply<T> {
+    Success {
+        value: T,
+        written: Option<usize>,
+    },
+    Failed {
+        site: ssa::SiteId,
+        lane: Option<i64>,
+    },
+}
+
+impl<'a> NativeArray<'a> {
+    pub(in crate::composite) fn ranked(
+        plan: &'a Plan,
+        linked: Option<&'a Linked>,
+    ) -> Result<Self, ExecutionFailure> {
+        let crate::products::Layout::Leaf(result) = plan.result_layout else {
+            return Err(unsupported(
+                "entry",
+                "native arrays require one flat result",
+            ));
+        };
+        if plan.structured
+            || plan
+                .inputs
+                .iter()
+                .any(|input| input.range.is_some() || input.shape.len() > 8)
+            || plan.slots.iter().any(|shape| shape.len() > 8)
+        {
+            return Err(unsupported(
+                "entry",
+                "native arrays require unrefined inputs and rank at most eight",
+            ));
+        }
+        let element = match plan.precision() {
+            ArrayPrecision::Int64 => ssa::Scalar::I64,
+            ArrayPrecision::Float32 => ssa::Scalar::F32,
+            ArrayPrecision::Float64 => ssa::Scalar::F64,
+        };
+        let mut entry = Self::new(Source::Ranked(plan), linked, element, result);
+        for (index, step) in plan.steps.iter().enumerate() {
+            if let Argument(input) = step.op {
+                entry.steps.push(StepAction::Input(input));
+                continue;
+            }
+            let (kernel, args) = match step.op {
+                IntLiteral(value) => (Kernel::Literal(ssa::Constant::I64(value)), vec![]),
+                Literal(value) => {
+                    let value = if element == ssa::Scalar::F32 {
+                        let value = value as f32;
+                        if !value.is_finite() {
+                            return Err(entry.refuse(index, "non-finite F32 literal"));
+                        }
+                        ssa::Constant::F32(value.to_bits())
+                    } else {
+                        ssa::Constant::F64(value.to_bits())
+                    };
+                    (Kernel::Literal(value), vec![])
+                }
+                Sum => (Kernel::Sum, vec![step.src]),
+                Length => (Kernel::Length, vec![step.src]),
+                Binary(op, rhs) => {
+                    let math = match op {
+                        "+" => ssa::Math::Add,
+                        "-" => ssa::Math::Sub,
+                        "*" => ssa::Math::Mul,
+                        "/" => ssa::Math::Div,
+                        _ => return Err(entry.refuse(index, "unsupported pointwise operator")),
+                    };
+                    let dense = [step.src, rhs].map(|slot| !plan.slots[slot].is_empty());
+                    let rank = plan.slots[index + 1].len();
+                    (Kernel::Binary { math, dense, rank }, vec![step.src, rhs])
+                }
+                _ => return Err(entry.refuse(index, "outside the native array subset")),
+            };
+            // A scalar tensor already holds its sum except for Real signed
+            // zero: the reference starts at +0 and performs one addition.
+            let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
+            entry.add_stage(index, kernel, args, scalar_sum)?;
+        }
+        Ok(entry)
+    }
+
+    pub(in crate::composite) fn vector(
+        graph: &'a Graph,
+        input: types::Input,
+        linked: Option<&'a Linked>,
+    ) -> Result<Self, ExecutionFailure> {
+        let crate::products::Layout::Leaf(result) = graph.result_layout() else {
+            return Err(unsupported(
+                "entry",
+                "native vectors require one flat result",
+            ));
+        };
+        if input.range.is_some()
+            || !graph.contracts.is_empty()
+            || !graph.helper_contracts.is_empty()
+        {
+            return Err(unsupported(
+                "entry",
+                "native vectors require unrefined inputs without contracts",
+            ));
+        }
+        let mut entry = Self::new(
+            Source::Vector(graph, input),
+            linked,
+            ssa::Scalar::I64,
+            result,
+        );
+        for (index, node) in graph.nodes.iter().enumerate() {
+            let src = node.source;
+            let (kernel, args) = match node.op {
+                Op::Positive => (Kernel::Positive, vec![src]),
+                Op::Length => (Kernel::Length, vec![src]),
+                Op::Sum => (Kernel::Sum, vec![src]),
+                Op::Binary(op, rhs) if matches!(node.ty, Ty::Int | Ty::Vector) => {
+                    let math = match op {
+                        crate::Binary::Add => ssa::Math::Add,
+                        crate::Binary::Sub => ssa::Math::Sub,
+                        crate::Binary::Mul => ssa::Math::Mul,
+                        crate::Binary::Div => unreachable!("vector division returns Real"),
+                    };
+                    let dense = [src, rhs].map(|slot| graph.ty(slot) == Ty::Vector);
+                    let rank = usize::from(node.ty == Ty::Vector);
+                    (Kernel::Binary { math, dense, rank }, vec![src, rhs])
+                }
+                _ => return Err(entry.refuse(index, "outside the native vector subset")),
+            };
+            entry.add_stage(index, kernel, args, false)?;
+        }
+        Ok(entry)
+    }
+
+    fn new(
+        source: Source<'a>,
+        linked: Option<&'a Linked>,
+        element: ssa::Scalar,
+        result: usize,
+    ) -> Self {
+        Self {
+            source,
+            linked,
+            module: ssa::Module::default(),
+            element,
+            steps: Vec::new(),
+            result,
+        }
+    }
+
+    fn add_stage(
+        &mut self,
+        index: usize,
+        operation: Kernel,
+        operands: Vec<usize>,
+        scalar_sum: bool,
+    ) -> Result<(), ExecutionFailure> {
+        let (name, origin, call) = self.site(index);
+        let origin = match self.linked {
+            Some(linked) => ssa::Origin::from_linked(
+                linked,
+                Some(index + 1),
+                origin,
+                call.into_iter().collect(),
+            ),
+            None => ssa::Origin {
+                graph_slot: Some(index + 1),
+                operation: origin,
+                inlined_at: call.into_iter().collect(),
+            },
+        };
+        let (function, sites) = kernel::compile(
+            &mut self.module,
+            operation,
+            self.element,
+            scalar_sum,
+            index + 1,
+            name,
+            origin,
+        )
+        .map_err(invalid_ssa)?;
+        self.steps.push(StepAction::Run(Stage {
+            function,
+            kernel: operation,
+            operands,
+            sites,
+        }));
+        Ok(())
+    }
+
+    fn site(&self, index: usize) -> (&'static str, Option<SourceSpan>, Option<SourceSpan>) {
+        match self.source {
+            Source::Ranked(plan) => {
+                let step = &plan.steps[index];
+                (step.operation(), step.origin.clone(), step.call.clone())
+            }
+            Source::Vector(graph, _) => {
+                let node = &graph.nodes[index];
+                (
+                    node.op.operation(),
+                    node.operation_span
+                        .clone()
+                        .or_else(|| graph.span(node.line)),
+                    node.call_span.clone(),
+                )
+            }
+        }
+    }
+
+    fn remap(&self, error: ExecutionFailure) -> ExecutionFailure {
+        match self.linked {
+            Some(source) => source.execution_failure(error),
+            None => error,
+        }
+    }
+
+    fn refuse(&self, index: usize, reason: &str) -> ExecutionFailure {
+        let (name, declaration, call) = self.site(index);
+        let mut failure = unsupported(
+            name,
+            format!("native SSA does not lower '{name}': {reason}"),
+        );
+        failure.declaration = declaration.map(Box::new);
+        failure.call = call.map(Box::new);
+        self.remap(failure)
+    }
+
+    pub(crate) fn verified(&self) -> Result<ssa::Verified<'_>, ExecutionFailure> {
+        self.module.verify().map_err(invalid_ssa)
+    }
+
+    pub(crate) fn bind_flat(
+        &self,
+        count: usize,
+        dims: &str,
+    ) -> Result<BoundArray<'_, 'a>, ExecutionFailure> {
+        let binding = match self.source {
+            Source::Ranked(plan) => {
+                bind::InputBinding::flat(plan, count, dims).map_err(|error| self.remap(error))?
+            }
+            Source::Vector(_, input) => {
+                if !dims.is_empty() {
+                    return Err(unsupported(
+                        "input_shape",
+                        "native integer vectors do not accept dimension bindings",
+                    ));
+                }
+                if let Some(expected) = input.len
+                    && count != expected
+                {
+                    return Err(ExecutionFailure::new(
+                        FailureClass::Precondition,
+                        "input",
+                        format!("expected length {expected}, got {count}"),
+                    )
+                    .with_counts("elements", count, expected));
+                }
+                volume_checked(&[count]).map_err(|error| error.execution("input_shape"))?;
+                bind::InputBinding {
+                    inputs: vec![InputLayout {
+                        shape: vec![count],
+                        elements: 0..count,
+                    }],
+                }
+            }
+        };
+        Ok(BoundArray {
+            entry: self,
+            binding,
+        })
+    }
+
+    pub(crate) fn bind_shaped(
+        &self,
+        inputs: &[DenseInput<'_>],
+    ) -> Result<BoundArray<'_, 'a>, ExecutionFailure> {
+        let binding = match self.source {
+            Source::Ranked(plan) => {
+                bind::InputBinding::shaped(plan, inputs).map_err(|error| self.remap(error))?
+            }
+            Source::Vector(..) => {
+                let [input] = inputs else {
+                    return Err(unsupported(
+                        "input_shape",
+                        "native integer vectors require one input view",
+                    ));
+                };
+                let layout =
+                    bind::dense_layout(input, 8).map_err(|error| error.execution("input_shape"))?;
+                let [len] = layout.shape.as_slice() else {
+                    return Err(unsupported(
+                        "input_shape",
+                        "native integer vector input must have rank one",
+                    ));
+                };
+                self.bind_flat(*len, "")?;
+                bind::InputBinding {
+                    inputs: vec![layout],
+                }
+            }
+        };
+        Ok(BoundArray {
+            entry: self,
+            binding,
+        })
+    }
+
+    fn array_failure(&self, index: usize, error: TensorFailure) -> ExecutionFailure {
+        let Source::Ranked(plan) = self.source else {
+            unreachable!("ranked step");
+        };
+        self.remap(plan.steps[index].failure(error))
+    }
+
+    fn vector_failure(&self, index: usize, mut failure: ExecutionFailure) -> ExecutionFailure {
+        let Source::Vector(graph, _) = self.source else {
+            unreachable!("vector step");
+        };
+        let node = &graph.nodes[index];
+        if let Op::Binary(op, rhs) = node.op {
+            failure.message = format!("{op:?} %{} %{rhs}: {failure}", node.source);
+        }
+        self.remap(graph.operation_failure(node, failure))
+    }
+
+    fn arithmetic_failure(&self, index: usize, kernel: Kernel, lane: usize) -> ExecutionFailure {
+        match self.source {
+            Source::Ranked(_) => {
+                let reason = match kernel {
+                    Kernel::Sum => "sum overflow",
+                    Kernel::Binary { .. } => "elementwise overflow or division by zero",
+                    _ => unreachable!("kernel has no arithmetic failure"),
+                };
+                self.array_failure(
+                    index,
+                    TensorFailure::ArithmeticAt {
+                        reason,
+                        index: lane,
+                    },
+                )
+            }
+            Source::Vector(graph, _) => {
+                let message = match kernel {
+                    Kernel::Sum => "sum overflow (i64)".into(),
+                    Kernel::Binary { .. } => format!("integer overflow at index {lane}"),
+                    _ => unreachable!("kernel has no arithmetic failure"),
+                };
+                self.vector_failure(index, graph.nodes[index].op.arithmetic_failure(message))
+            }
+        }
+    }
+
+    fn prepare(
+        &self,
+        index: usize,
+        stage: &Stage,
+        shapes: &[Vec<usize>],
+    ) -> Result<Invocation, ExecutionFailure> {
+        let mut scalars = vec![];
+        let (shape, capacity) = match stage.kernel {
+            Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
+            Kernel::Length if self.element == ssa::Scalar::F32 => {
+                // All admitted vector lengths fit the exact-integer range
+                // of F32. Pass the already-bound bits instead of adding a
+                // floating conversion instruction to the shared core.
+                let len = shapes[stage.operands[0]][0];
+                scalars.extend([
+                    ssa::Constant::I64(len as i64),
+                    ssa::Constant::F32((len as f32).to_bits()),
+                ]);
+                (vec![], None)
+            }
+            Kernel::Binary { rank, .. } if rank != 0 => {
+                let a = &shapes[stage.operands[0]];
+                let b = &shapes[stage.operands[1]];
+                if matches!(self.source, Source::Vector(..))
+                    && let ([m], [n]) = (a.as_slice(), b.as_slice())
+                    && m != n
+                {
+                    return Err(self.vector_failure(
+                        index,
+                        ExecutionFailure::new(
+                            FailureClass::Bounds,
+                            self.site(index).0,
+                            format!("incompatible lengths {m} and {n}"),
+                        )
+                        .with_counts("elements", *n, *m),
+                    ));
+                }
+                let (shape, [left, right]) =
+                    broadcast_layout([(a, &array_view::strides(a)), (b, &array_view::strides(b))])
+                        .map_err(|error| self.array_failure(index, error))?;
+                let count = volume_checked(&shape).expect("broadcast layout checked");
+                scalars.extend(
+                    [
+                        count,
+                        volume_checked(a).expect("admitted operand"),
+                        volume_checked(b).expect("admitted operand"),
+                    ]
+                    .map(|n| ssa::Constant::I64(n as i64)),
+                );
+                for ((extent, left), right) in shape.iter().zip(left).zip(right) {
+                    scalars.extend([*extent, left, right].map(|n| ssa::Constant::I64(n as i64)));
+                }
+                (shape, Some(count))
+            }
+            _ => (vec![], None),
+        };
+        Ok(Invocation {
+            function: stage.function,
+            element: self.element,
+            shape,
+            capacity,
+            scalars,
+        })
+    }
+}
+
+impl BoundArray<'_, '_> {
+    /// The input callback supplies an admitted scalar or a canonical buffer
+    /// slice. The invoke callback must retain all operand roots and use a
+    /// disjoint, initialized private staging buffer. It publishes nothing.
+    pub(crate) fn run<T>(
+        &self,
+        mut input: impl FnMut(usize, &InputLayout, ssa::Scalar) -> Result<T, ExecutionFailure>,
+        mut invoke: impl FnMut(
+            ssa::Verified<'_>,
+            &Invocation,
+            &[&T],
+        ) -> Result<KernelReply<T>, ExecutionFailure>,
+    ) -> Result<(T, Vec<usize>), ExecutionFailure> {
+        let entry = self.entry;
+        let module = entry.verified()?;
+        let mut admit = |i| input(i, &self.binding.inputs[i], entry.element);
+        let mut values = vec![Some(admit(0)?)];
+        let mut shapes = vec![self.binding.inputs[0].shape.clone()];
+        for (index, next) in entry.steps.iter().map(Some).chain([None]).enumerate() {
+            if let Source::Ranked(plan) = entry.source {
+                plan.check_guards(index, &|slot, axis| shapes[slot][axis])
+                    .map_err(|failure| entry.remap(failure))?;
+            }
+            let Some(next) = next else { break };
+            let (value, shape) = match next {
+                StepAction::Input(i) => (admit(*i)?, self.binding.inputs[*i].shape.clone()),
+                StepAction::Run(stage) => {
+                    let call = entry.prepare(index, stage, &shapes)?;
+                    let args = stage
+                        .operands
+                        .iter()
+                        .map(|&i| values[i].as_ref().expect("typed operand"))
+                        .collect::<Vec<_>>();
+                    match invoke(module, &call, &args)? {
+                        KernelReply::Success { value, written } => {
+                            let shape = match (stage.kernel, written) {
+                                (Kernel::Positive, Some(n)) if Some(n) <= call.capacity => vec![n],
+                                (Kernel::Positive, _) | (_, Some(_)) => {
+                                    return Err(protocol_error());
+                                }
+                                (_, None) => call.shape,
+                            };
+                            (value, shape)
+                        }
+                        KernelReply::Failed { site, lane }
+                            if Some(site) == stage.sites.arithmetic =>
+                        {
+                            let logical_len = match stage.kernel {
+                                Kernel::Sum => volume_checked(&shapes[stage.operands[0]])
+                                    .expect("bound sum shape"),
+                                _ => call.capacity.unwrap_or(1),
+                            };
+                            let lane = lane
+                                .and_then(|i| usize::try_from(i).ok())
+                                .filter(|&i| i < logical_len)
+                                .ok_or_else(protocol_error)?;
+                            return Err(entry.arithmetic_failure(index, stage.kernel, lane));
+                        }
+                        KernelReply::Failed { site, .. } if Some(site) == stage.sites.bounds => {
+                            return Err(module.static_failure(site).ok_or_else(protocol_error)?);
+                        }
+                        KernelReply::Failed { .. } => return Err(protocol_error()),
+                    }
+                }
+            };
+            values.push(Some(value));
+            shapes.push(shape);
+        }
+        Ok((
+            values[entry.result].take().expect("typed output"),
+            std::mem::take(&mut shapes[entry.result]),
+        ))
+    }
+}
+
+fn protocol_error() -> ExecutionFailure {
+    ExecutionFailure::new(
+        FailureClass::Diagnostic,
+        "native array kernel",
+        "invalid private kernel reply",
+    )
+}

@@ -1,5 +1,6 @@
 //! The opt-in boundary from existing typed plans to verified native SSA.
 use super::Program;
+use super::arrays::native_ssa::NativeArray;
 use crate::modules::Linked;
 use crate::native_ssa::{self, FunctionId, Verified};
 use crate::{ExecutionFailure, FailureClass};
@@ -7,6 +8,25 @@ use crate::{ExecutionFailure, FailureClass};
 pub(crate) const TARGET: &str = "native-ssa";
 
 impl Program {
+    /// Prepare an ordered sequence of verified private-ABI whole-buffer
+    /// kernels. Bind shapes separately for each invocation.
+    #[allow(dead_code)]
+    pub(crate) fn native_array<'a>(
+        &'a self,
+        linked: Option<&'a Linked>,
+    ) -> Result<NativeArray<'a>, ExecutionFailure> {
+        if let Some(plan) = &self.arrays {
+            NativeArray::ranked(plan, linked)
+        } else if self.scalars.is_none() {
+            NativeArray::vector(&self.graph, self.input, linked)
+        } else {
+            Err(unsupported(
+                "entry",
+                "expected a typed array or vector plan",
+            ))
+        }
+    }
+
     /// Consume a verified kernel over already-admitted, unrefined scalar
     /// inputs. Input admission, execution limits and runtime dispatch belong
     /// to the caller; this boundary does not perform them or fall back.

@@ -60,6 +60,41 @@ order. Unsupported typed steps refuse before the consumer runs, even if they
 appear inside a dead region. Launcher admission and metering are outside this
 kernel boundary.
 
+## Ordered array reference path
+
+`Program::native_array` lowers the ranked plan or integer vector graph
+into one verified whole-buffer kernel per operation. `NativeArray` binds
+input metadata from the production flat or shaped binder. Bindings can
+reuse the same verified module at different sizes. `BoundArray::run` checks
+each operation's shape after its predecessors succeed, then calls the
+kernel. This keeps later broadcast failures behind earlier arithmetic
+failures without evaluating or allocating the later stage. The buffer
+loader admits payloads in the plan's input order.
+
+For each invocation, flatten operand scalars/buffers, then the optional
+private staging buffer, then the bound scalar metadata, in the private
+ABI's signature order. A buffer word pair starts at logical element zero,
+including for an admitted nonzero source offset. Pass a disjoint initialized
+stage; a failed invocation never publishes it. `positive` returns the valid
+prefix count, and its consumers see only that prefix. Public ABI negotiation,
+pointer byte/address checks, storage and final publication stay in the
+launcher. A public boundary without dynamic result support must refuse
+variable-sized outputs there. A result that aliases an input still needs
+an independent copy before owned publication.
+
+For matrix products (`bn-3gd4`), extend the stage binder in
+`src/composite/arrays/native_ssa.rs` and the ordered loops in
+`src/composite/arrays/native_ssa/kernel.rs`. Validate contraction and batch
+extents before preparing private output. Check depth in order for each
+row-major cell and carry the cell lane independently of the depth index.
+The integer oracle distinguishes `matmul product overflow` from
+`matmul sum overflow`; floating operands use the oracle's `non-finite
+matrix product` diagnostic. Zero depth writes the additive identity without
+reading either operand. Test the matrix stage before a following reduction
+so a later cell's product failure still wins over that reduction. Admit
+canonical offset views only; explicitly materialize transposed views before
+the private binding or refuse them.
+
 ## Examples
 
 Loop and exit join, with block arguments on both the entry edge and backedge
