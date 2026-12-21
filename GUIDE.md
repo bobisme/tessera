@@ -5036,7 +5036,9 @@ main() : () → Decision ←
 Pair it with [`tessera::workflow_activities::Activities`](src/workflow_activities.rs)
 in a CPU provider host built with `durable-sqlite`. This source can also be
 embedded in a standalone Rust host with `crate::journal`, `serde`,
-`serde_json`, and `blake3`. The host selects the provider and consumes
+`serde_json`, and `blake3`. Enable the `float_roundtrip` feature on
+`serde_json` in standalone hosts so decimal request and receipt values
+survive recovery exactly. The host selects the provider and consumes
 committed results in its continuation:
 
 1. Provision a dedicated activity database with `Activities::create`, then
