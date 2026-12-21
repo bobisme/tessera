@@ -22,13 +22,17 @@ pub shutdownBudget() : () → Int ← 5
 # IDs denote single-use connection identities. Times are nonnegative,
 # nondecreasing ticks from the same monotonic clock.
 pub type Event ← Arrived(Int) | Received(Int) | Handled(Int) | Finished(Int) | Failed(Int) | Expired(Int) | Shutdown() | Tick()
-pub type Action ← Idle() | Analyze(Int, Int) | Reply(Int, Int) | Close(Seq Int, Seq Int)
 pub type Read ← ⟨id: Int ∥ limit: Int ∥ timeout: Int ∥ queueTime: Int⟩
+pub type Command ← ReadBody(Read) | Analyze(Int, Int) | Reply(Int, Int) | Close(Seq Int, Seq Int)
+pub type Rejection ← IntakeClosed() | StaleId() | QueueFull()
+pub type TimedEvent ← ⟨now: Int ∥ event: Event⟩
 type Phase ← Reading() | Handling(Int) | Writing()
 type Worker ← ⟨started: Int ∥ phase: Phase⟩
 type State ← ⟨waiting: Map Int Int ∥ workers: Map Int Worker ∥ lastId: Int ∥ stopping: Option Int⟩
-pub opaque type Service ← Running(State)
-pub type Step ← ⟨service: Service ∥ read: Option Read ∥ action: Action⟩
+pub opaque type Service ← Running(State) | Stopped()
+pub type Change ← ⟨state: Service ∥ commands: Seq Command⟩
+pub type Decision ← Result (Option Change) Rejection
+pub type Snapshot ← ⟨state: Service ∥ outcome: Result (Option (Seq Command)) Rejection⟩
 pub type Load ← ⟨working: Int ∥ queued: Int ∥ accepting: Bool ∥ stopped: Bool⟩
 
 pub open() : () → Service ← Running(state(mapFromEntries([]), mapFromEntries([]), -1, None()))
@@ -36,6 +40,7 @@ pub open() : () → Service ← Running(state(mapFromEntries([]), mapFromEntries
 pub load(service) : Service → Load ←
   match service
     Running(current) → loadState(current)
+    Stopped → ⟨working: 0 ∥ queued: 0 ∥ accepting: false ∥ stopped: true⟩
 
 loadState(current) : State → Load ←
   working ← length(mapEntries(current.workers))
@@ -46,83 +51,104 @@ loadState(current) : State → Load ←
   ⟨working: working ∥ queued: queued ∥ accepting: not(stopping) ∧ queued < 16 ∥ stopped: stopping ∧ working = 0 ∧ queued = 0⟩
 
 ## Apply one transport or timer event, returning commands for the adapter.
-## The adapter owns all bytes. It emits Arrived only after checking
-## load.accepting and closes any connection acquired after intake stops.
-## Execute Close before Read when both are returned. Arm Expired at the Read
-## timeout and Tick at the shutdown budget. Close lists active workers first
-## and queued connections second. Join active workers before reporting stopped.
-pub step(service, now, event) : Service × Int × Event → Step ←
-  match service
-    Running(current) → dispatch(current, now, event)
+## The adapter owns all bytes. It checks load.accepting before admission
+## and remains responsible for any rejected connection. Execute commands in
+## order. Arm Expired at the ReadBody timeout and Tick at the shutdown budget.
+## Close lists active workers first and queued connections second. Join active
+## workers before reporting stopped.
+pub step(service, input) : Service × TimedEvent → Decision
+  effects
+  ←
+    match service
+      Stopped →
+        match input.event
+          Arrived(_) → Err(IntakeClosed())
+          _ → Ok(None())
+      Running(current) → dispatch(current, input.now, input.event)
 
-dispatch(current, now, event) : State × Int × Event → Step ←
+dispatch(current, now, event) : State × Int × Event → Decision ←
   match current.stopping
+    Some(_) if isArrival(event) → Err(IntakeClosed())
     Some(started) if now - started ≥ shutdownBudget() → abort(current)
     _ → apply(current, now, event)
 
-apply(current, now, event) : State × Int × Event → Step ←
+isArrival(event) : Event → Bool ←
   match event
-    Arrived(id) if loadState(current).accepting ∧ id > current.lastId →
+    Arrived(_) → true
+    _ → false
+
+apply(current, now, event) : State × Int × Event → Decision ←
+  match event
+    Arrived(id) if id ≤ current.lastId → Err(StaleId())
+    Arrived(_) if not(loadState(current).accepting) → Err(QueueFull())
+    Arrived(id) →
       next ← state(mapInsert(id, now, current.waiting), current.workers, id, current.stopping)
-      promote(next, now, Idle())
+      promote(next, now, None())
     Shutdown() →
       match current.stopping
-        None → stay(state(current.waiting, current.workers, current.lastId, Some(now)), Idle())
-        Some(_) → stay(current, Idle())
+        None → accept(state(current.waiting, current.workers, current.lastId, Some(now)), [])
+        Some(_) → Ok(None())
     Received(id) → advance(current, now, id, event)
     Handled(id) → advance(current, now, id, event)
     Finished(id) → advance(current, now, id, event)
     Failed(id) → advance(current, now, id, event)
     Expired(id) → advance(current, now, id, event)
-    _ → stay(current, Idle())
+    Tick → Ok(None())
 
-advance(current, now, id, event) : State × Int × Int × Event → Step ←
-  if containsKey(id, current.workers) then advanceWorker(current, now, id, event, mapGet(id, current.workers)) else stay(current, Idle())
+advance(current, now, id, event) : State × Int × Int × Event → Decision ←
+  if containsKey(id, current.workers) then advanceWorker(current, now, id, event, mapGet(id, current.workers)) else Ok(None())
 
-advanceWorker(current, now, id, event, worker) : State × Int × Int × Event × Worker → Step ←
+advanceWorker(current, now, id, event, worker) : State × Int × Int × Event × Worker → Decision ←
   match event
     _ if now - worker.started ≥ requestBudget() → release(current, now, id)
     Received(_) →
       match worker.phase
         Reading → update(current, id, worker.started, Handling(now), Analyze(id, now - worker.started))
-        _ → stay(current, Idle())
+        _ → Ok(None())
     Handled(_) →
       match worker.phase
         Handling(started) → update(current, id, worker.started, Writing(), Reply(id, now - started))
-        _ → stay(current, Idle())
+        _ → Ok(None())
     Finished(_) →
       match worker.phase
         Writing → release(current, now, id)
-        _ → stay(current, Idle())
+        _ → Ok(None())
     Failed(_) → release(current, now, id)
-    _ → stay(current, Idle())
+    _ → Ok(None())
 
 state(waiting, workers, lastId, stopping) : Map Int Int × Map Int Worker × Int × Option Int → State ←
   ⟨waiting: waiting ∥ workers: workers ∥ lastId: lastId ∥ stopping: stopping⟩
 
-stay(current, action) : State × Action → Step ←
-  ⟨service: Running(current) ∥ read: None() ∥ action: action⟩
+accept(current, commands) : State × Seq Command → Decision ←
+  service ← if loadState(current).stopped then Stopped() else Running(current)
+  Ok(Some(⟨state: service ∥ commands: commands⟩))
 
-update(current, id, started, phase, action) : State × Int × Int × Phase × Action → Step ←
+update(current, id, started, phase, command) : State × Int × Int × Phase × Command → Decision ←
   worker ← ⟨started: started ∥ phase: phase⟩
-  stay(state(current.waiting, mapInsert(id, worker, current.workers), current.lastId, current.stopping), action)
+  accept(state(current.waiting, mapInsert(id, worker, current.workers), current.lastId, current.stopping), [command])
 
-release(current, now, id) : State × Int × Int → Step ←
+release(current, now, id) : State × Int × Int → Decision ←
   next ← state(current.waiting, mapRemove(id, current.workers), current.lastId, current.stopping)
-  promote(next, now, Close([id], []))
+  promote(next, now, Some(Close([id], [])))
 
-promote(current, now, action) : State × Int × Action → Step ←
+promote(current, now, beforeRead) : State × Int × Option Command → Decision ←
   waiting ← mapEntries(current.waiting)
-  if length(waiting) > 0 ∧ loadState(current).working < 4 then start(current, now, waiting[0].0, waiting[0].1, action) else stay(current, action)
+  if length(waiting) > 0 ∧ loadState(current).working < 4 then start(current, now, waiting[0].0, waiting[0].1, beforeRead) else accept(current, commands(beforeRead, None()))
 
-start(current, now, id, arrived, action) : State × Int × Int × Int × Action → Step ←
+start(current, now, id, arrived, beforeRead) : State × Int × Int × Int × Option Command → Decision ←
   worker ← ⟨started: now ∥ phase: Reading()⟩
   next ← state(mapRemove(id, current.waiting), mapInsert(id, worker, current.workers), current.lastId, current.stopping)
   read ← ⟨id: id ∥ limit: bodyLimit() ∥ timeout: requestBudget() ∥ queueTime: now - arrived⟩
-  ⟨service: Running(next) ∥ read: Some(read) ∥ action: action⟩
+  accept(next, commands(beforeRead, Some(ReadBody(read))))
 
-abort(current) : State → Step ←
+commands(first, second) : Option Command × Option Command → Seq Command ←
+  match (first, second)
+    (Some(a), Some(b)) → [a, b]
+    (Some(a), None) → [a]
+    (None, Some(b)) → [b]
+    (None, None) → []
+
+abort(current) : State → Decision ←
   pending ← map(entry ↦ entry.0, mapEntries(current.waiting))
   active ← map(entry ↦ entry.0, mapEntries(current.workers))
-  next ← state(mapFromEntries([]), mapFromEntries([]), current.lastId, current.stopping)
-  if length(pending) + length(active) = 0 then stay(next, Idle()) else stay(next, Close(active, pending))
+  Ok(Some(⟨state: Stopped() ∥ commands: [Close(active, pending)]⟩))

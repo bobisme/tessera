@@ -1,0 +1,4 @@
+pub readable(xs) ←
+  low ← xs → sort
+  high ← xs → positive → sort → reverse
+  ⟨low: low ∥ high: high⟩

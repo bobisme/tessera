@@ -7,6 +7,9 @@ fn cli(command: &str, path: &Path, input: &str) -> (bool, String) {
     fs::write(&input_path, input).unwrap();
     let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
     cli.arg(command).arg(path);
+    if command == "check" {
+        cli.arg("--no-lean");
+    }
     if matches!(command, "run" | "inspect") {
         cli.arg(&input_path);
     }
@@ -45,6 +48,109 @@ fn imported_specializations_match_monomorphic_helpers() {
         let (success, output) = cli("type", &entry, "");
         assert!(
             success && output.contains("Int × Real × String"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn symbolic_signatures_instantiate_each_call_including_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(&entry, include_str!("fixtures/polymorphism/kinded.tes")).unwrap();
+    fs::write(
+        dir.path().join("kinded_helpers.tes"),
+        include_str!("fixtures/polymorphism/kinded_helpers.tes"),
+    )
+    .unwrap();
+    let (success, output) = cli("run", &entry, r#"[7,"seven"]"#);
+    assert!(
+        success && output.trim() == "⟨result: (7, \"seven\", 7, 8, [1, 2], [1, 2, 3])⟩",
+        "{output}"
+    );
+    for command in ["type", "check"] {
+        let (success, output) = cli(command, &entry, "");
+        assert!(success, "{output}");
+    }
+}
+
+#[test]
+fn nested_symbolic_calls_compile_to_native_scalar_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let executable = dir.path().join("program");
+    fs::write(
+        &entry,
+        include_str!("fixtures/polymorphism/kinded_native.tes"),
+    )
+    .unwrap();
+    let input = "7 2.5";
+    let (success, interpreted) = cli("run", &entry, input);
+    assert!(success, "{interpreted}");
+    assert_eq!(interpreted.trim(), "⟨result: (7, 2.5)⟩");
+    let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(executable)
+        .stdin(fs::File::open(entry.with_extension("txt")).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, interpreted.as_bytes());
+}
+
+#[test]
+fn symbolic_signatures_report_kind_and_substitution_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    for (source, reasons) in [
+        (
+            include_str!("fixtures/polymorphism/bad_kind.tes"),
+            ["kind Type", "argument 2 requires Nat"],
+        ),
+        (
+            include_str!("fixtures/polymorphism/bad_identity.tes"),
+            ["Identity 'origin' from argument 1", "argument 2"],
+        ),
+        (
+            "bad(x) : Type a → Nominal a ← x\nmain() : () → Int ← bad(7)",
+            ["kind Type in argument 1", "result requires Identity"],
+        ),
+        (
+            "same(a,b) : Type t × Type t → Type t ← a\nmain() : () → Int ← same(1, \"one\")",
+            ["Type 't' from argument 1", "argument 2"],
+        ),
+        (
+            "first(a,b) : Vec (Type t) n × Vec (Type t) n → Vec (Type t) n ← a
+main() : () → Vec Int 2 ← first([1, 2], [1, 2, 3])",
+            ["Nat 'n' from argument 1", "argument 2"],
+        ),
+        (
+            "bad(x) : Type a → Type a ← \"not an Int\"\nmain() : () → Int ← bad(7)",
+            ["Type 'a' from argument 1", "result"],
+        ),
+        (
+            "bad(x) : Int → Type a ← x\nmain() : () → Int ← bad(7)",
+            ["unbound output symbol 'a'", "kind Type"],
+        ),
+    ] {
+        fs::write(&entry, source).unwrap();
+        let (success, output) = cli("type", &entry, "");
+        assert!(
+            !success && reasons.iter().all(|reason| output.contains(reason)),
             "{output}"
         );
     }

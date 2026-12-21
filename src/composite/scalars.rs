@@ -36,6 +36,7 @@ mod runtime;
 mod sums;
 pub(crate) use sums::Sum;
 mod streams;
+pub(crate) mod symbolic;
 pub(crate) use streams::{Region as StreamRegion, StreamOp};
 mod table_storage;
 mod tables;
@@ -536,7 +537,7 @@ pub(crate) enum ScalarOp {
     Collection(Vec<usize>),
     Product(Layout<usize>, Vec<usize>),
     Construct(Constructor, Vec<usize>),
-    Ascribe(String),
+    Ascribe(String, Option<symbolic::Boundary>),
     Field(String),
     MatchProject(patterns::Projection),
     Match(patterns::Match),
@@ -830,7 +831,7 @@ impl ScalarOp {
             }
             Self::Construct(ref ctor, _) => Kind::Nominal(ctor.nominal.clone()),
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
-            Self::Ascribe(ref ty) => {
+            Self::Ascribe(ref ty, _) => {
                 let expected = Kind::parse_at(ty, 0, names)
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
                 expected.check_table_keys()?;
@@ -1081,7 +1082,7 @@ impl ScalarOp {
             Self::Argument(_) => "input",
             Self::Constant(..) | Self::Collection(_) | Self::Product(..) => "literal",
             Self::Construct(..) => "constructor",
-            Self::Ascribe(_) => "type ascription",
+            Self::Ascribe(..) => "type ascription",
             Self::Field(_) => "projection",
             Self::MatchProject(_) => "pattern projection",
             Self::Match(_) => "match",
@@ -1369,7 +1370,7 @@ fn collection_contexts(
             }
         };
         match &step.op {
-            ScalarOp::Ascribe(ty) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Ascribe(ty, None) => set(step.src, Kind::parse_at(ty, 0, names)),
             ScalarOp::Repeat(repeat) => {
                 if let Some(id) = repeat.seed {
                     let hint = if repeat.kind == Repetition::Scan {
@@ -1688,6 +1689,7 @@ impl Plan {
         collection_contexts(&steps, &mut hints, &linked.names);
         let mut slots = vec![inputs.first().cloned().unwrap_or(Kind::Unit)];
         let mut propagations = vec![];
+        let mut symbolic_calls = symbolic::Calls::default();
         for i in 0..steps.len() {
             let (previous, current) = steps.split_at_mut(i);
             let Step {
@@ -1756,7 +1758,7 @@ impl Plan {
                     ));
                 }
             }
-            if let ScalarOp::Ascribe(ty) = op {
+            if let ScalarOp::Ascribe(ty, None) = op {
                 match parse(ty) {
                     Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
                     Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
@@ -1836,9 +1838,11 @@ impl Plan {
             }
             let contextual = |e| format!("line {line}: {e}");
             streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
-            let mut kind = op
-                .kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names)
-                .map_err(contextual)?;
+            let mut kind = match op {
+                ScalarOp::Ascribe(_, Some(boundary)) => symbolic_calls.check(boundary, &slots[src]),
+                _ => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
+            }
+            .map_err(contextual)?;
             if !matches!(kind, Kind::Stream(..)) && kind.has_stream()
                 || matches!(&kind, Kind::Stream(item, error) if item.has_stream() || error.has_stream())
             {
@@ -1987,7 +1991,7 @@ impl Plan {
         &self.lints
     }
 
-    pub(crate) fn describe(&self) -> String {
+    pub(crate) fn inferred_signature(&self) -> String {
         let inputs = if self.inputs.is_empty() {
             "()".into()
         } else {
@@ -1998,7 +2002,11 @@ impl Plan {
                 .join(" × ")
         };
         let outputs = self.result_layout.label(&|id| self.slots[*id].to_string());
-        let mut text = format!("{inputs} → {outputs}");
+        format!("{inputs} → {outputs}")
+    }
+
+    pub(crate) fn describe(&self) -> String {
+        let mut text = self.inferred_signature();
         for (i, kind) in self
             .slots
             .iter()
@@ -2359,8 +2367,10 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
-            ScalarOp::Ascribe(_) => collections::check_value(&values[step.src], &self.slots[i + 1])
-                .map(|()| values[step.src].clone()),
+            ScalarOp::Ascribe(..) => {
+                collections::check_value(&values[step.src], &self.slots[i + 1])
+                    .map(|()| values[step.src].clone())
+            }
             ScalarOp::Construct(ctor, args) => Ok(Scalar::Variant(
                 ctor.nominal.clone(),
                 ctor.case.as_str().into(),
@@ -2789,7 +2799,7 @@ impl ScalarOp {
                 FailureClass::Precondition
             }
             ScalarOp::Collection(_)
-            | ScalarOp::Ascribe(_)
+            | ScalarOp::Ascribe(..)
             | ScalarOp::Text(
                 TextOp::Stack
                 | TextOp::Filter
@@ -3240,7 +3250,7 @@ impl Plan {
                     let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
                     write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())", ctor.nominal.rust(), ctor.case).unwrap();
                 }
-                ScalarOp::Ascribe(_) => write!(code, "{{check_value(&v{src}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?;v{src}.clone()}}", kind.rust()).unwrap(),
+                ScalarOp::Ascribe(..) => write!(code, "{{check_value(&v{src}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?;v{src}.clone()}}", kind.rust()).unwrap(),
                 ScalarOp::MatchProject(field) => {
                     write!(code, "v{src}.field({}).clone()", field.native_index(&self.slots[src])).unwrap();
                 }
@@ -3298,7 +3308,10 @@ impl Plan {
         }
     }
 
-    pub(super) fn rust(&self, sites: &super::native::Sites<'_>) -> Result<String, String> {
+    pub(super) fn rust(
+        &self,
+        sites: &super::native::Sites<'_>,
+    ) -> Result<super::native::CpuArtifact, String> {
         if let Some(step) = self.steps.iter().find(|step| {
             matches!(
                 step.op,
@@ -3359,17 +3372,18 @@ impl Plan {
                 "this entry uses inputs or operations that require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
-        let mut code =
-            String::from("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
-        super::native::runtime(&mut code);
-        code.push_str("\nmod array_view {\n");
-        code.push_str(include_str!("../array_view.rs"));
-        code.push_str("\n}\n");
+        let mut artifact = super::native::CpuArtifact::default();
+        artifact
+            .rust
+            .push_str("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
+        artifact.checked_stdio();
+        artifact.array_view();
         for (index, step) in self.steps.iter().enumerate() {
             if let ScalarOp::ArrayCall(call, _) = &step.op {
-                call.rust(&mut code, index);
+                call.rust(&mut artifact, index);
             }
         }
+        let code = &mut artifact.rust;
         code.push_str(
             "// Standalone numeric kernels cannot construct interpreter-only values.\n\
              type IoDiagnostic = std::convert::Infallible;\n\
@@ -3395,15 +3409,17 @@ impl Plan {
             "const INPUT_SITE: Site = {site};\nmod table_storage {{"
         )
         .unwrap();
-        code.push_str(include_str!("scalars/table_storage.rs"));
-        code.push_str("\n}\nmod time_values {\n");
-        code.push_str(include_str!("../modules/time_values.rs"));
-        code.push_str("\n}\nmod scalar {\n");
-        code.push_str(include_str!("scalars/runtime.rs"));
-        code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n");
-        code.push_str(include_str!("scalars/dense_runtime.rs"));
-        code.push_str(
-            r#"
+        artifact.include(
+            "scalar_values",
+            &[
+                include_str!("scalars/table_storage.rs"),
+                "\n}\nmod time_values {\n",
+                include_str!("../modules/time_values.rs"),
+                "\n}\nmod scalar {\n",
+                include_str!("scalars/runtime.rs"),
+                "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
+                include_str!("scalars/dense_runtime.rs"),
+                r#"
 fn dense_volume(shape: &[usize]) -> Result<usize, String> {
     use super::array_view::{ViewError, element_count};
     element_count(shape).map_err(|error| match error {
@@ -3412,7 +3428,9 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
     })
 }
 "#,
+            ],
         );
+        let code = &mut artifact.rust;
         let whitespace =
             icu_properties::CodePointSetData::new::<icu_properties::props::WhiteSpace>()
                 .iter_ranges()
@@ -3425,8 +3443,12 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         )
         .unwrap();
         if text_inputs {
-            code.push_str(include_str!("scalars/native_text_input.rs"));
+            artifact.include(
+                "scalar_text_input",
+                &[include_str!("scalars/native_text_input.rs")],
+            );
         }
+        let code = &mut artifact.rust;
         code.push_str(
             "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
         );
@@ -3450,7 +3472,7 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             code.push_str("let v0 = arg0.clone();\n");
         }
         code.push_str("let mut warnings = Vec::new();\n");
-        self.rust_steps(0..self.steps.len(), &mut code, sites);
+        self.rust_steps(0..self.steps.len(), code, sites);
         let site = sites.site("result", self.signature.clone(), None);
         for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
             let prefix = format!("{name}: ");
@@ -3462,7 +3484,7 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             |id| format!("{{v{id}}}"),
         );
         writeln!(code, "Ok((format!({:?}), warnings))\n}}\n}}", fields).unwrap();
-        code.push_str(
+        artifact.include("scalar_driver", &[
             r#"
 pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {
     scalar::run(raw).map_err(|e| e.to_string())
@@ -3483,7 +3505,7 @@ fn main() -> std::process::ExitCode {
     })
 }
 "#,
-        );
-        Ok(code)
+        ]);
+        Ok(artifact)
     }
 }

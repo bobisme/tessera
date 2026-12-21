@@ -1,0 +1,2 @@
+pub keep(x) : Type a → Type a ← x
+pub first(x, y) : Vec (Type a) n × Vec (Type a) n → Vec (Type a) n ← x

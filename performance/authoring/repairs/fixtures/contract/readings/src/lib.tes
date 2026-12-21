@@ -1,0 +1,8 @@
+## The verifier relies on these promises at the package boundary.
+pub window(xs) : Vec Int n → Vec Int 4
+  spec
+    requires n ≥ 4
+    ensures length result = 4
+    ensures smallestOf(result, xs)
+    ensures nondecreasing result
+  ← xs → sort → take 4

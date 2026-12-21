@@ -1,0 +1,5 @@
+keep(x) : Type a → Type a ← x
+outer(x) : Type a → Type a ←
+  _ ← keep(0)
+  keep(x)
+main(i, r) : Int × Real → (Int, Real) ← (outer(i), outer(r))

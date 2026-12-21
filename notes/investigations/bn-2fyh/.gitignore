@@ -1,0 +1,6 @@
+/cache/
+/local/
+/exports/
+/state/locks/
+/state/tmp/
+commit.lock

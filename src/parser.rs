@@ -1184,7 +1184,7 @@ impl<'a> Parser<'a> {
 
     fn ascribe(&mut self, value: Operand, ty: &str, span: &SourceSpan) -> Result<Operand, String> {
         let value = self.scalar_value(value, span)?;
-        self.scalar(value, ScalarOp::Ascribe(ty.into()), span.clone())
+        self.scalar(value, ScalarOp::Ascribe(ty.into(), None), span.clone())
     }
 
     fn is_constructor(&self, name: &str) -> bool {
@@ -2831,7 +2831,7 @@ impl<'a> Parser<'a> {
         let params = def.parameters.clone();
         let contracts = def.contracts.clone();
         let specialization = self.specialization(Callee::Named(name), &args);
-        let values: Vec<_> = args.into_iter().map(|(arg, _)| arg).collect();
+        let values: Vec<_> = args.iter().map(|(arg, _)| *arg).collect();
         let input = match values.as_slice() {
             &[value] => value,
             _ => self.product(Product::Tuple(values.clone())),
@@ -2868,8 +2868,28 @@ impl<'a> Parser<'a> {
             .linked_types
             .and_then(|linked| linked.helpers.get(name))
             .cloned();
-        let bound = if let Some((types, _)) = &typed {
-            self.ascribe_arguments(values, types, &site)?
+        let call = self.scalar_ops.len();
+        let bound = if let Some(helper) = &typed {
+            if args.len() != helper.arguments.len() {
+                return Err(format!(
+                    "line {line}: expected {} arguments",
+                    helper.arguments.len()
+                ));
+            }
+            args.into_iter()
+                .zip(&helper.arguments)
+                .enumerate()
+                .map(|(index, ((value, span), ty))| {
+                    let value = self.scalar_value(value, &site)?;
+                    let boundary = ty.boundary(call, Some(index), &helper.origin);
+                    let span = if boundary.is_some() {
+                        span
+                    } else {
+                        site.clone()
+                    };
+                    self.scalar(value, ScalarOp::Ascribe(ty.text.clone(), boundary), span)
+                })
+                .collect::<Result<_, String>>()?
         } else {
             values
         };
@@ -2911,8 +2931,15 @@ impl<'a> Parser<'a> {
         let body_start = self.graph.nodes.len();
         let arguments = (!contracts.is_empty()).then(|| self.names.clone());
         let mut result = self.body_expression(None)?;
-        if let Some((_, ty)) = &typed {
-            result = self.ascribe(result, ty, &site)?;
+        if let Some(helper) = &typed {
+            let result_value = self.scalar_value(result, &site)?;
+            let ty = &helper.result;
+            let boundary = ty.boundary(call, None, &helper.origin);
+            result = self.scalar(
+                result_value,
+                ScalarOp::Ascribe(ty.text.clone(), boundary),
+                site.clone(),
+            )?;
         }
         result = self.finish_scalar_boundary(body_start, result, &site, outer_propagation)?;
         if let Some(arguments) = arguments {

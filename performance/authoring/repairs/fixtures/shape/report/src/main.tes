@@ -1,0 +1,7 @@
+use readings (baseline)
+
+main(xs) : Vec Int n → Vec Int 3
+  spec
+    requires n ≥ 3
+    ensures length result = 3
+  ← baseline xs

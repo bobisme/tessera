@@ -1,0 +1,156 @@
+use workflow (Workflow, OperationId, Command, Event, Decision, Policy, queue, snapshot, step, ReconcileOnly, SameKey, Ready, InFlight, Unknown, Paid, Declined, Dispatch, Restart, Retry, Reconcile, Outcome, Charge, Charged, Uncertain, Applied, Ignored, Rejected)
+use fake_billing (Provider, empty, charges, deliver)
+use std.machine (applyEvent)
+
+# Only workflow and provider survive Crash. They stand in for two
+# independently committed stores. Commands and replies are volatile.
+type Sim ← ⟨workflow: Workflow ∥ provider: Provider ∥ command: Option Command ∥ reply: Option Event ∥ decision: Decision ∥ valid: Bool⟩
+type Action ← Input(Event) | Send(Bool) | Receive() | Crash()
+
+init(policy, amount) : Policy × Int → Sim ←
+  ⟨workflow: queue(17, amount, policy) ∥ provider: empty() ∥ command: None() ∥ reply: None() ∥ decision: Applied() ∥ valid: true⟩
+
+advance(sim, action) : Sim × Action → Sim ←
+  match action
+    Input(event) →
+      next ← commit(sim, event, sim.reply)
+      # A stale event emits no command. It cannot retract a charge or
+      # lookup that the driver has already accepted for dispatch.
+      match next.decision
+        Applied → next
+        _ → ⟨workflow: next.workflow ∥ provider: sim.provider ∥ command: sim.command ∥ reply: sim.reply ∥ decision: next.decision ∥ valid: sim.valid⟩
+    Crash() → commit(sim, Restart(), None())
+    Send(available) →
+      match sim.command
+        Some(command) →
+          sent ← deliver(sim.provider, command, available)
+          ⟨workflow: sim.workflow ∥ provider: sent.provider ∥ command: None() ∥ reply: Some(sent.event) ∥ decision: sim.decision ∥ valid: sim.valid⟩
+        None → invalid(sim)
+    Receive() →
+      match sim.reply
+        Some(event) → commit(sim, event, None())
+        None → invalid(sim)
+
+commit(sim, event, reply) : Sim × Event × Option Event → Sim ←
+  next ← applyEvent(step, sim.workflow, event)
+  match next.outcome
+    Ok(Some(commands)) →
+      command ← if length(commands) = 0 then None() else Some(commands[0])
+      ⟨workflow: next.state ∥ provider: sim.provider ∥ command: command ∥ reply: reply ∥ decision: Applied() ∥ valid: sim.valid ∧ length(commands) ≤ 1⟩
+    Ok(None) → ⟨workflow: next.state ∥ provider: sim.provider ∥ command: None() ∥ reply: reply ∥ decision: Ignored() ∥ valid: sim.valid⟩
+    Err(reason) → ⟨workflow: next.state ∥ provider: sim.provider ∥ command: None() ∥ reply: reply ∥ decision: reason ∥ valid: sim.valid⟩
+
+invalid(sim) : Sim → Sim ←
+  ⟨workflow: sim.workflow ∥ provider: sim.provider ∥ command: None() ∥ reply: None() ∥ decision: sim.decision ∥ valid: false⟩
+
+run(sim, actions) : Sim × Seq Action → Sim ← fold(advance, sim, actions)
+
+uncertain(sim) : Sim → Bool ←
+  current ← snapshot(sim.workflow)
+  sim.valid ∧ current.phase = Unknown(current.operation) ∧ sim.command = None()
+
+# The ledger is independent of the workflow's claims about payment.
+paidOnce(sim, calls, ordinal) : Sim × Int × Int → Bool ←
+  current ← snapshot(sim.workflow)
+  ledger ← charges(sim.provider)
+  match length(ledger)
+    1 →
+      sim.valid ∧ sim.provider.calls = calls ∧ current.ordinal = ordinal ∧ current.phase = Paid(ledger[0].receipt) ∧ ledger[0].attempt.operation = current.operation
+    _ → false
+
+pub intentBeforeDispatch() : () → Bool ←
+  restored ← advance(init(ReconcileOnly(), 50), Crash())
+  current ← snapshot(restored.workflow)
+  done ← run(restored, [Input(Dispatch()),Send(true),Receive()])
+  current.phase = Ready() ∧ current.ordinal = 0 ∧ restored.command = None() ∧ restored.provider.calls = 0 ∧ paidOnce(done, 1, 1)
+
+pub attemptBeforeDispatch() : () → Bool ←
+  restored ← run(init(ReconcileOnly(), 50), [Input(Dispatch()),Crash()])
+  ready ← run(restored, [Input(Reconcile()),Send(true),Receive()])
+  current ← snapshot(ready.workflow)
+  done ← run(ready, [Input(Dispatch()),Send(true),Receive()])
+  uncertain(restored) ∧ restored.provider.calls = 0 ∧ current.phase = Ready() ∧ current.ordinal = 1 ∧ ready.command = None() ∧ paidOnce(done, 1, 2)
+
+pub reconcileRemoteSuccess() : () → Bool ←
+  restored ← run(init(ReconcileOnly(), 50), [Input(Dispatch()),Send(true),Crash()])
+  done ← run(restored, [Input(Reconcile()),Send(true),Receive(),Crash()])
+  uncertain(restored) ∧ length(charges(restored.provider)) = 1 ∧ paidOnce(done, 1, 1)
+
+pub blockUnsafeRetry() : () → Bool ←
+  restored ← run(init(ReconcileOnly(), 50), [Input(Dispatch()),Send(true),Crash()])
+  blocked ← advance(restored, Input(Retry()))
+  unavailable ← run(blocked, [Input(Reconcile()),Send(false),Receive()])
+  refused ← advance(unavailable, Input(Dispatch()))
+  blocked.decision = Rejected() ∧ refused.decision = Rejected() ∧ uncertain(blocked) ∧ uncertain(unavailable) ∧ uncertain(refused) ∧ refused.provider.calls = 1 ∧ length(charges(refused.provider)) = 1
+
+pub retryWithStableKey() : () → Bool ←
+  initial ← advance(init(SameKey(), 50), Input(Dispatch()))
+  restored ← run(initial, [Send(true),Crash()])
+  retry ← advance(restored, Input(Retry()))
+  done ← run(retry, [Send(true),Receive()])
+  uncertain(restored) ∧ sameKey(initial.command, retry.command) ∧ paidOnce(done, 2, 2)
+
+sameKey(first, second) : Option Command × Option Command → Bool ←
+  match (first, second)
+    (Some(Charge(a, amount, Some(key))), Some(Charge(b, retryAmount, Some(retryKey)))) →
+      key = a.operation ∧ key = retryKey ∧ a.operation = b.operation ∧ a.ordinal = 1 ∧ b.ordinal = 2 ∧ amount = retryAmount
+    _ → false
+
+pub ignoreStaleAndDuplicateReplies() : () → Bool ←
+  original ← run(init(SameKey(), 50), [Input(Dispatch()),Send(true)])
+  retried ← run(original, [Crash(),Input(Retry()),Send(true)])
+  current ← snapshot(retried.workflow)
+  match original.reply
+    Some(old) →
+      stale ← advance(retried, Input(old))
+      foreign ← advance(stale, Input(foreignReply(current.operation)))
+      done ← advance(foreign, Receive())
+      restarted ← advance(done, Crash())
+      match retried.reply
+        Some(reply) →
+          duplicate ← advance(restarted, Input(reply))
+          stale.decision = Ignored() ∧ foreign.decision = Ignored() ∧ snapshot(stale.workflow) = current ∧ current.phase = InFlight() ∧ snapshot(foreign.workflow) = current ∧ duplicate.decision = Ignored() ∧ duplicate.command = None() ∧ paidOnce(duplicate, 2, 2)
+        None → false
+    None → false
+
+foreignReply(operation) : OperationId → Event ←
+  foreign ← ⟨workflow: 18 ∥ activity: operation.activity⟩
+  Outcome(⟨operation: foreign ∥ ordinal: 2⟩, Charged(999))
+
+pub preservePendingDispatch() : () → Bool ←
+  pending ← run(init(SameKey(), 50), [Input(Dispatch()),Send(true),Crash(),Input(Retry())])
+  stale ← advance(pending, Input(foreignReply(snapshot(pending.workflow).operation)))
+  rejected ← advance(stale, Input(Dispatch()))
+  done ← run(rejected, [Send(true),Receive()])
+  stale.decision = Ignored() ∧ rejected.decision = Rejected() ∧ rejected.command = pending.command ∧ paidOnce(done, 2, 2)
+
+pub restartDuringLookup() : () → Bool ←
+  restored ← run(init(ReconcileOnly(), 50), [Input(Dispatch()),Send(true),Crash(),Input(Reconcile()),Send(true),Crash()])
+  done ← run(restored, [Input(Reconcile()),Send(true),Receive()])
+  uncertain(restored) ∧ restored.reply = None() ∧ paidOnce(done, 1, 1)
+
+pub decline() : () → Bool ←
+  done ← run(init(ReconcileOnly(), 0), [Input(Dispatch()),Send(true),Receive(),Crash()])
+  done.valid ∧ snapshot(done.workflow).phase = Declined() ∧ done.provider.calls = 1 ∧ length(charges(done.provider)) = 0
+
+pub timeoutWithoutRestart() : () → Bool ←
+  sent ← run(init(ReconcileOnly(), 50), [Input(Dispatch()),Send(true)])
+  current ← snapshot(sent.workflow)
+  id ← ⟨operation: current.operation ∥ ordinal: current.ordinal⟩
+  timeout ← commit(sent, Outcome(id, Uncertain()), None())
+  done ← run(timeout, [Input(Reconcile()),Send(true),Receive()])
+  uncertain(timeout) ∧ paidOnce(done, 1, 1)
+
+# Bypass the workflow guard to model an adapter that blindly resends the
+# unkeyed request after remote success. The ledger must expose two charges.
+pub blindRetryCounterexample() : () → Bool ←
+  initial ← advance(init(ReconcileOnly(), 50), Input(Dispatch()))
+  restored ← run(initial, [Send(true),Crash()])
+  match initial.command
+    Some(command) →
+      unsafe ← deliver(restored.provider, command, true)
+      uncertain(restored) ∧ length(charges(unsafe.provider)) = 2
+    None → false
+
+main() : () → Bool ←
+  intentBeforeDispatch() ∧ attemptBeforeDispatch() ∧ reconcileRemoteSuccess() ∧ blockUnsafeRetry() ∧ retryWithStableKey() ∧ ignoreStaleAndDuplicateReplies() ∧ preservePendingDispatch() ∧ restartDuringLookup() ∧ decline() ∧ timeoutWithoutRestart() ∧ blindRetryCounterexample()

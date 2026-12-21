@@ -1,0 +1,49 @@
+use std.machine (foldMachine, scanMachine)
+
+pub type State ← Pending() | Authorized(Int) | Shipping(Int) | Shipped(String) | Cancelled()
+pub type Event ← Authorize(Int) | RequestShip() | Dispatched(String) | Cancel()
+pub type Command ← Dispatch(Int)
+pub type Rejection ← UnexpectedEvent() | AlreadyTerminal()
+pub type Change ← ⟨state: State ∥ commands: Seq Command⟩
+pub type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
+
+pub initial() : () → State ← Pending()
+
+pub terminal(state) : State → Bool ←
+  match state
+    Shipped(_) → true
+    Cancelled → true
+    _ → false
+
+pub step(state, event) : State × Event → Result (Option Change) Rejection
+  effects
+  ←
+    match (state, event)
+      (Pending, Authorize(id)) → accept(Authorized(id), [])
+      (Pending, Cancel) → accept(Cancelled(), [])
+      (Authorized(id), RequestShip) → accept(Shipping(id), [Dispatch(id)])
+      (Shipping(_), Dispatched(tracking)) → accept(Shipped(tracking), [])
+      (Shipping(_), RequestShip) → Ok(None())
+      (Shipped(tracking), Dispatched(duplicate)) if tracking = duplicate → Ok(None())
+      (Cancelled, Cancel) → Ok(None())
+      _ → if terminal(state) then Err(AlreadyTerminal()) else Err(UnexpectedEvent())
+
+accept(state, commands) : State × Seq Command → Result (Option Change) Rejection ←
+  Ok(Some(⟨state: state ∥ commands: commands⟩))
+
+pub finalState(events) : Seq Event → State ← foldMachine(step, initial(), events)
+pub history(events) : Seq Event → Seq Snapshot ← scanMachine(step, initial(), events)
+
+shipment() : () → Seq Event ← [Authorize(7), RequestShip(), RequestShip(), Dispatched("track-7")]
+
+pub main() : () → Seq Snapshot ← history(shipment())
+
+pub cancelledHistory() : () → Seq Snapshot ←
+  history([RequestShip(), Cancel(), Authorize(7), Cancel()])
+
+pub replayCheck() : () → Bool ←
+  shipping ← finalState([Authorize(7), RequestShip()])
+  shipped ← main()[3].state
+  empty ← finalState([]) = initial() ∧ length(history([])) = 0 ∧ not(terminal(initial()))
+  agrees ← finalState(shipment()) = shipped ∧ terminal(shipped)
+  empty ∧ shipping = Shipping(7) ∧ not(terminal(shipping)) ∧ agrees

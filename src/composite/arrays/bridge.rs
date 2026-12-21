@@ -107,9 +107,9 @@ impl ArrayCall {
         )
     }
 
-    pub(crate) fn rust(&self, code: &mut String, id: usize) {
+    pub(crate) fn rust(&self, artifact: &mut super::super::native::CpuArtifact, id: usize) {
         self.plan.rust_module(
-            code,
+            artifact,
             true,
             &crate::composite::native::Sites(Some(&self.linked)),
             false,

@@ -7,6 +7,7 @@ pub use completions::{CompletionAnalysis, CompletionStatus, CompletionWitness, H
 pub mod constants;
 mod contracts;
 pub use contracts::{ContractBinding, ContractReference};
+pub mod context;
 pub mod doc_tests;
 mod edit;
 mod effects;

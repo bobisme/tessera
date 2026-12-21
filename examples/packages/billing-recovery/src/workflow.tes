@@ -1,0 +1,73 @@
+# An operation names one logical step in one workflow. The ordinal names
+# one dispatch attempt and is never part of the provider's idempotency key.
+pub type OperationId ← ⟨workflow: Int ∥ activity: String⟩
+pub type AttemptId ← ⟨operation: OperationId ∥ ordinal: Int⟩
+pub type Policy ← ReconcileOnly() | SameKey()
+pub type Phase ← Ready() | InFlight() | Unknown(OperationId) | Paid(Int) | Declined()
+pub type Snapshot ← ⟨operation: OperationId ∥ amount: Int ∥ policy: Policy ∥ ordinal: Int ∥ phase: Phase⟩
+pub opaque type Workflow ← Billing(Snapshot)
+
+pub type Command ← Charge(AttemptId, Int, Option OperationId) | Lookup(AttemptId)
+pub type Reply ← Charged(Int) | Refused() | Uncertain()
+pub type Evidence ← Found(Int) | ConfirmedAbsent() | Unavailable()
+pub type Event ← Dispatch() | Restart() | Retry() | Reconcile() | Outcome(AttemptId, Reply) | Reconciled(AttemptId, Evidence)
+pub type Decision ← Applied() | Ignored() | Rejected()
+pub type Change ← ⟨state: Workflow ∥ commands: Seq Command⟩
+pub type Step ← Result (Option Change) Decision
+
+## Record one charge intent. The driver commits the returned workflow before
+## calling step and commits every next workflow before acting on its command.
+pub queue(id, amount, policy) : Int × Int × Policy → Workflow ←
+  operation ← ⟨workflow: id ∥ activity: "billing.charge"⟩
+  Billing(⟨operation: operation ∥ amount: amount ∥ policy: policy ∥ ordinal: 0 ∥ phase: Ready()⟩)
+
+pub snapshot(workflow) : Workflow → Snapshot ←
+  match workflow
+    Billing(current) → current
+
+pub step(workflow, event) : Workflow × Event → Step
+  effects
+  ←
+    transition(workflow, event)
+
+transition(workflow, event) : Workflow × Event → Step ←
+  current ← snapshot(workflow)
+  attempt ← ⟨operation: current.operation ∥ ordinal: current.ordinal⟩
+  match (current.phase, event)
+    (Ready(), Dispatch()) → begin(current)
+    (InFlight(), Restart()) → update(current, Unknown(current.operation), None())
+    (InFlight(), Outcome(id, reply)) if id = attempt → receive(current, reply)
+    (Unknown(_), Retry()) if current.policy = SameKey() → begin(current)
+    (Unknown(_), Reconcile()) if current.policy = ReconcileOnly() →
+      update(current, current.phase, Some(Lookup(attempt)))
+    (Unknown(_), Reconciled(id, evidence)) if id = attempt ∧ current.policy = ReconcileOnly() →
+      resolve(current, evidence)
+    (_, Restart()) → Ok(None())
+    (_, Outcome(_, _)) → Ok(None())
+    (_, Reconciled(_, _)) → Ok(None())
+    _ → Err(Rejected())
+
+begin(current) : Snapshot → Step ←
+  id ← ⟨operation: current.operation ∥ ordinal: current.ordinal + 1⟩
+  key ← if current.policy = SameKey() then Some(id.operation) else None()
+  next ← ⟨operation: id.operation ∥ amount: current.amount ∥ policy: current.policy ∥ ordinal: id.ordinal ∥ phase: InFlight()⟩
+  Ok(Some(⟨state: Billing(next) ∥ commands: [Charge(id, current.amount, key)]⟩))
+
+receive(current, reply) : Snapshot × Reply → Step ←
+  match reply
+    Charged(receipt) → update(current, Paid(receipt), None())
+    Refused() → update(current, Declined(), None())
+    Uncertain() → update(current, Unknown(current.operation), None())
+
+resolve(current, evidence) : Snapshot × Evidence → Step ←
+  match evidence
+    Found(receipt) → update(current, Paid(receipt), None())
+    ConfirmedAbsent() → update(current, Ready(), None())
+    Unavailable() → update(current, current.phase, None())
+
+update(current, phase, command) : Snapshot × Phase × Option Command → Step ←
+  next ← ⟨operation: current.operation ∥ amount: current.amount ∥ policy: current.policy ∥ ordinal: current.ordinal ∥ phase: phase⟩
+  commands ← match command
+    Some(value) → [value]
+    None → []
+  Ok(Some(⟨state: Billing(next) ∥ commands: commands⟩))

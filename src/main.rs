@@ -1,8 +1,10 @@
 use std::{env, fs, io, process::ExitCode};
 mod case_cli;
 mod ci_evidence;
+mod context_cli;
 mod coverage_cli;
 mod migration_cli;
+mod native_inventory;
 mod native_tests;
 mod plan_test_cli;
 mod random_cli;
@@ -110,6 +112,12 @@ fn check_project(
                 source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
             if def.is_type_declaration() {
                 project.expanded_alias(source, def)?;
+                continue;
+            }
+            if !selected && !def.is_hole() && project.check_symbolic_helper(source, def)? {
+                note(&format!(
+                    "{label}: symbolic signature checked; body checked at call sites"
+                ));
                 continue;
             }
             if !selected
@@ -928,6 +936,11 @@ fn build_native(
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
     let mut args = args.to_vec();
+    let inventory = args
+        .iter()
+        .position(|arg| arg == "--dependency-inventory")
+        .map(|i| args.remove(i))
+        .is_some();
     let require_first_failure = args
         .iter()
         .position(|arg| arg == "--require-first-failure")
@@ -949,7 +962,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--require-first-failure] [--train INPUT]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT]"
                 .into(),
         );
     };
@@ -959,6 +972,11 @@ fn build_native(
     let unsupported = |message| ExecutionFailure::unsupported_target("build", &target, message);
     if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
         return Err(unsupported(format!("unknown build target: {target}")));
+    }
+    if inventory && (target != "cpu" || !cfg!(target_os = "linux")) {
+        return Err(unsupported(
+            "--dependency-inventory requires a Linux CPU ELF build".into(),
+        ));
     }
     if require_first_failure && target != "cpu" {
         return Err(unsupported(format!(
@@ -977,33 +995,42 @@ fn build_native(
     let graph = linked
         .composite_program_with_failure()
         .map_err(|e| linked.execution_failure(e))?;
-    let code = if target != "cpu" {
+    let (code, components) = if target != "cpu" {
         if profile.is_some() {
             return Err(unsupported("--train supports only CPU builds".into()));
         }
-        graph
-            .gpu_rust_with_failure(&target)
-            .map_err(|e| linked.execution_failure(e))?
-    } else if let Some(file) = profile {
-        if graph.scalar_inputs() {
-            return Err("training does not support scalar signatures".into());
-        }
-        if graph.real_inputs() {
-            return Err("training requires integer inputs".into());
-        }
-        let xs = read_input(file)?;
-        let plan = tessera::composite::Program::train(&[(&graph, &xs)])?[0];
-        if !json_failure {
-            eprintln!("Selected {plan:?} for {} training elements", xs.len());
-        }
-        graph.linked_rust_for(plan, &linked)?
-    } else if graph.scalar_inputs() {
-        // Scalar lowering rejects interpreter-only operations before emitting Rust.
-        graph
-            .linked_rust_for(tessera::composite::NativePlan::Auto, &linked)
-            .map_err(unsupported)?
+        (
+            graph
+                .gpu_rust_with_failure(&target)
+                .map_err(|e| linked.execution_failure(e))?,
+            Default::default(),
+        )
     } else {
-        graph.linked_rust_for(tessera::composite::NativePlan::Auto, &linked)?
+        use tessera::composite::{NativePlan, Program};
+        let plan = if let Some(file) = profile {
+            if graph.scalar_inputs() {
+                return Err("training does not support scalar signatures".into());
+            }
+            if graph.real_inputs() {
+                return Err("training requires integer inputs".into());
+            }
+            let xs = read_input(file)?;
+            let plan = Program::train(&[(&graph, &xs)])?[0];
+            if !json_failure {
+                eprintln!("Selected {plan:?} for {} training elements", xs.len());
+            }
+            plan
+        } else {
+            NativePlan::Auto
+        };
+        let artifact = graph.linked_cpu_artifact(plan, &linked);
+        // Scalar lowering rejects interpreter-only operations before emitting Rust.
+        let artifact = if graph.scalar_inputs() {
+            artifact.map_err(unsupported)?
+        } else {
+            artifact?
+        };
+        (artifact.rust, artifact.runtime_components)
     };
     let dest = std::path::Path::new(dest);
     let parent = dest
@@ -1032,9 +1059,14 @@ fn build_native(
         }
         return Err(message.into());
     }
-    // Publish only the finished binary. Never overwrite an existing file.
+    let output = if inventory {
+        native_inventory::report(&bin, dest, &components)?
+    } else {
+        format!("Built {}", dest.display())
+    };
+    // Publish only the finished, inspected binary. Never overwrite an existing file.
     fs::hard_link(&bin, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    Ok(format!("Built {}", dest.display()))
+    Ok(output)
 }
 
 const REFERENCE_USAGE: &str =
@@ -1202,6 +1234,9 @@ fn execute(
             consumer.as_ref(),
         )?;
         return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
+    if args.first().is_some_and(|s| s == "context") {
+        return Ok(context_cli::run(&args[1..])?);
     }
     if args.first().is_some_and(|s| s == "codec") {
         use std::io::Read;
@@ -1414,10 +1449,11 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--require-first-failure] [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
-        "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+        "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",
+        context_cli::USAGE
     );
     let help = format!(
         "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       {}\n       tessera random --help",

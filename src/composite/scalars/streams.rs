@@ -292,7 +292,7 @@ pub(super) fn check_operands(
     if slots[source].has_stream()
         && !matches!(
             op,
-            ScalarOp::Ascribe(_)
+            ScalarOp::Ascribe(..)
                 | ScalarOp::Stream(
                     StreamOp::Item
                         | StreamOp::Map(_)

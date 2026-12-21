@@ -1,0 +1,2 @@
+bad(x, ys) : Type n × Vec Int n → Type n ← x
+main() : () → Int ← bad(0, [1, 2])

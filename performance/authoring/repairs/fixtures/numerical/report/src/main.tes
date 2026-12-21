@@ -1,0 +1,4 @@
+use readings (halfUnits)
+
+main(xs) : Vec F32 n → F32
+  ← halfUnits xs

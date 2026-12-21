@@ -1723,21 +1723,22 @@ impl Plan {
         fast: bool,
         sites: &super::native::Sites<'_>,
         observed: bool,
-    ) -> String {
-        let mut code = String::from("#![allow(dead_code,unused_variables)]\n");
-        super::native::runtime(&mut code);
-        code.push_str("\nmod array_view {\n");
-        code.push_str(include_str!("../array_view.rs"));
-        code.push_str("\n}\n");
-        self.rust_module(&mut code, fast, sites, observed, None);
+    ) -> super::native::CpuArtifact {
+        let mut artifact = super::native::CpuArtifact::default();
+        artifact
+            .rust
+            .push_str("#![allow(dead_code,unused_variables)]\n");
+        artifact.checked_stdio();
+        artifact.array_view();
+        self.rust_module(&mut artifact, fast, sites, observed, None);
         if observed {
-            code.push_str(
+            artifact.rust.push_str(
                 "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
                 pub fn kernel_dims_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
                     array_runtime::run_observed(xs,dims,recorder)}\n",
             );
         }
-        code.push_str(r#"
+        artifact.include("array_driver", &[r#"
 use array_runtime::Scalar;
 pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
 pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{kernel_dims_checked(xs,dims).map_err(|e|e.to_string())}
@@ -1755,26 +1756,31 @@ fn main()->std::process::ExitCode{
         array_runtime::run(&xs, dims)
     })
 }
-"#);
-        code
+"#]);
+        artifact
     }
 
     fn rust_module(
         &self,
-        code: &mut String,
+        artifact: &mut super::native::CpuArtifact,
         fast: bool,
         sites: &super::native::Sites<'_>,
         observed: bool,
         embedded: Option<(usize, &str)>,
     ) {
         let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
-        writeln!(code, "mod {module} {{").unwrap();
-        code.push_str(
+        writeln!(artifact.rust, "mod {module} {{").unwrap();
+        artifact.rust.push_str(
             "use super::{FailureClass, NativeFailure, Site, array_view};\nuse array_view::LIMIT;\n",
         );
         if embedded.is_some() {
-            code.push_str("use super::scalar::Scalar as Value;\n");
-            code.push_str(include_str!("arrays/bridge_runtime.rs"));
+            artifact.include(
+                "array_bridge",
+                &[
+                    "use super::scalar::Scalar as Value;\n",
+                    include_str!("arrays/bridge_runtime.rs"),
+                ],
+            );
         }
         let input_site = sites.site("input", self.signature.clone(), None);
         let shape_site = sites.site(
@@ -1786,11 +1792,14 @@ fn main()->std::process::ExitCode{
             self.signature.clone(),
             None,
         );
-        writeln!(code, "pub(super) const INPUT_SITE: Site = {input_site};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
-        code.push_str(PATH_RUNTIME);
+        writeln!(artifact.rust, "pub(super) const INPUT_SITE: Site = {input_site};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
+        artifact.rust.push_str(PATH_RUNTIME);
         if observed {
-            code.push_str(include_str!("../observe/array_recording.rs"));
-            code.push_str(
+            artifact.include(
+                "array_observation",
+                &[include_str!("../observe/array_recording.rs")],
+            );
+            artifact.rust.push_str(
                 "impl ArrayFailure for NativeFailure {
                     fn array_failure_class(&self)->FailureClass {self.class()}
                 }
@@ -1809,10 +1818,15 @@ fn main()->std::process::ExitCode{
         } else {
             ("i64", "Int")
         };
-        writeln!(code, "pub type Scalar={elem};").unwrap();
-        code.push_str(include_str!("arrays/runtime.rs"));
-        code.push_str(include_str!("arrays/failure.rs"));
-        code.push_str(
+        writeln!(artifact.rust, "pub type Scalar={elem};").unwrap();
+        artifact.include(
+            "array_kernels",
+            &[
+                include_str!("arrays/runtime.rs"),
+                include_str!("arrays/failure.rs"),
+            ],
+        );
+        artifact.rust.push_str(
             r#"
 fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> NativeFailure {
     let message = match line {
@@ -1828,8 +1842,9 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
 "#,
         );
         if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
-            code.push_str(include_str!("arrays/reverse.rs"));
+            artifact.include("array_reverse_mode", &[include_str!("arrays/reverse.rs")]);
         }
+        let code = &mut artifact.rust;
         let precision = self.precision();
         if fast {
             self.specializations.rust(code, observed, precision);

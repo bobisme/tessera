@@ -1,0 +1,3 @@
+## Remove the largest readings before reporting the baseline.
+pub baseline(xs) : Vec Int n → Vec Int 2
+  ← xs → sort → take 2

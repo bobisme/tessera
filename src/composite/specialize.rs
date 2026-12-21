@@ -40,7 +40,7 @@ impl Program {
 
     // Elide a histogram only if none of its rows or source transformations
     // are observable. Reject outliers by replaying the entire checked graph.
-    pub(super) fn packed_keys(&self) -> Option<String> {
+    pub(super) fn packed_keys(&self) -> Option<(String, bool)> {
         let nodes = &self.graph.nodes;
         let freq = nodes.iter().position(|n| n.op == Op::Frequencies)?;
         let keys = freq + 2;
@@ -103,6 +103,6 @@ impl Program {
             }
         }
         writeln!(code, "Some(format!({:?}))}}", self.output_format()).unwrap();
-        Some(code)
+        Some((code, guard))
     }
 }

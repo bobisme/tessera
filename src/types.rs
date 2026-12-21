@@ -2,6 +2,7 @@
 //! Shapes describe successful results. Unresolved obligations stay dynamic.
 use super::*;
 use crate::products::Layout;
+use crate::symbols::{Extents, Term};
 use composite::stages::Stage;
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -217,7 +218,7 @@ impl Report {
         &self,
         actual: &Layout<usize>,
         expected: &Layout<&str>,
-        mut dims: Option<(&mut std::collections::BTreeMap<String, Dim>, bool)>,
+        mut dims: Option<(&mut Extents<Dim, ()>, bool)>,
     ) -> bool {
         actual.matches(expected, &mut |slot, ty| {
             let actual = &self.slots[*slot];
@@ -228,10 +229,13 @@ impl Report {
                 && let Some(dim) = &actual.size
                 && actual.accepts(&format!("{kind} {el} _"))
             {
-                if *bind {
-                    return dims.entry((*name).into()).or_insert_with(|| dim.clone()) == dim;
+                if let Some((expected, ())) = dims.extent(name) {
+                    return expected == dim;
                 }
-                return dims.get(*name) == Some(dim);
+                if *bind {
+                    dims.bind(name, Term::Nat(dim.clone()), ());
+                }
+                return *bind;
             }
             actual.accepts(ty)
         })
@@ -277,7 +281,7 @@ pub(crate) fn check_module_inputs(
             result,
         }) = expected.get(name.as_str())
         {
-            let mut dims = std::collections::BTreeMap::new();
+            let mut dims = Extents::default();
             let label = |id: &usize| report.slots[*id].label();
             if !report.accepts_dims(
                 actual,

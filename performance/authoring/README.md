@@ -132,7 +132,11 @@ harness cannot see; retain those separately when the agent runner has them.
 
 The [agent pilot](agent-trials/README.md) records eight fresh agent sessions
 on these tasks, one per task and view. These eight cells define the
-authoring benchmark. Scripted controls are scored separately.
+ranking benchmark. Scripted controls are scored separately.
+
+The [held-out package repairs](repairs/README.md) extend this baseline with
+five tasks, genuine-trial instructions, separate scripted regression controls
+and a replay report for the four arms.
 
 ### Comparing views
 

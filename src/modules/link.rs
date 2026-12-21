@@ -9,7 +9,7 @@ use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 struct LinkedOrigin {
@@ -22,7 +22,7 @@ struct RewrittenBody {
     references: Vec<(Range<usize>, Range<usize>)>,
 }
 
-fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
+pub(super) fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
     SourceSpan {
         file: Some(file.to_owned()),
         line: fragment.line + 1,
@@ -665,6 +665,24 @@ impl Project {
         self.link_entry(None, true)
     }
 
+    /// Check a template signature without choosing types for its body.
+    pub fn check_symbolic_helper(&self, file: &Path, def: &Definition) -> Result<bool, String> {
+        if !has_symbolic_signature(def) {
+            return Ok(false);
+        }
+        let names = self.nominal_names();
+        let def = self.with_linked_signature(file, def, &names)?;
+        let (input, result) = def.signature_parts().ok_or("missing helper signature")?;
+        scalar_helper(
+            file,
+            &def,
+            &input,
+            result,
+            &self.classified_nominals(&names)?,
+        )?;
+        Ok(true)
+    }
+
     pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
         self.link_entry_with_failure(only, package_path)
             .map_err(|e| e.to_string())
@@ -718,7 +736,7 @@ impl Project {
             .map_err(|e| e.to_string())
     }
 
-    fn link_definition_with_failure(
+    pub(super) fn link_definition_with_failure(
         &self,
         entry: &std::path::Path,
         main: &Definition,
@@ -831,6 +849,13 @@ impl Project {
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
+        if has_symbolic_signature(main) {
+            return Err(format!(
+                "{}:{}: symbolic Type and Identity require a helper called from a concrete entry",
+                entry.display(),
+                main.name.line + 1
+            ));
+        }
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
         let scalar_signature =
             !ranked_entry && (classified || has_scalar_signature(main, repetition));
@@ -1031,7 +1056,10 @@ impl Project {
                         },
                     );
                 } else if let Some((input, result)) = signatures[target].signature_parts() {
-                    if crate::composite::arrays::ArrayCall::supports(&input, &result) {
+                    if !scalars::symbolic::explicit(&input)
+                        && !scalars::symbolic::explicit(&result)
+                        && crate::composite::arrays::ArrayCall::supports(&input, &result)
+                    {
                         let reachable = self.reachable(target);
                         let pure = !reachable.iter().any(|callee| {
                             let def = &signatures[callee];
@@ -1073,26 +1101,14 @@ impl Project {
                             }
                         }
                     }
-                    let args = if input == "()" {
-                        vec![]
-                    } else {
-                        crate::products::split(&input, '×')
-                            .map(str::to_owned)
-                            .collect()
-                    };
-                    let arity = signatures[target].parameters.as_ref().map_or(1, Vec::len);
-                    if args.len() != arity {
-                        return Err(format!(
-                            "{}: '{}' signature requires {} arguments, declaration has {arity}",
-                            target.module.display(),
-                            signatures[target].name.text,
-                            args.len()
-                        ));
-                    }
-                    for ty in args.iter().chain([&result]) {
-                        scalars::validate_type(ty, &types.names)?;
-                    }
-                    types.helpers.insert(ids[target].clone(), (args, result));
+                    let helper = scalar_helper(
+                        &target.module,
+                        &signatures[target],
+                        &input,
+                        result,
+                        &types.names,
+                    )?;
+                    types.helpers.insert(ids[target].clone(), helper);
                 }
             }
             Some(types)
@@ -1337,6 +1353,42 @@ impl Project {
 
 fn host_op(target: &Target) -> Option<HostOp> {
     stdlib::host_op(&target.module, target.definition.as_deref()?)
+}
+
+fn has_symbolic_signature(def: &Definition) -> bool {
+    def.signature
+        .iter()
+        .any(|part| scalars::symbolic::explicit(&part.text))
+}
+
+fn scalar_helper(
+    file: &Path,
+    def: &Definition,
+    input: &str,
+    result: String,
+    names: &BTreeMap<String, scalars::Nominal>,
+) -> Result<scalars::symbolic::Helper, String> {
+    let args = if input == "()" {
+        vec![]
+    } else {
+        crate::products::split(input, '×')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let arity = def.parameters.as_ref().map_or(1, Vec::len);
+    let origin = format!(
+        "{}:{}: helper '{}'",
+        file.display(),
+        def.name.line + 1,
+        def.name.text
+    );
+    if args.len() != arity {
+        return Err(format!(
+            "{origin}: signature requires {} arguments, declaration has {arity}",
+            args.len()
+        ));
+    }
+    scalars::symbolic::Helper::parse(args, result, origin, names)
 }
 
 fn has_scalar_signature(def: &Definition, repetition: bool) -> bool {

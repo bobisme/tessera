@@ -110,3 +110,8 @@ fn deadline_order_partial_write_and_bounded_shutdown_release_connections() {
         assert_eq!(workload("", Some(fixture)), "⟨result: true⟩", "{fixture}");
     }
 }
+
+#[test]
+fn queue_machine_records_rejections_and_close_before_read() {
+    assert_eq!(workload("", Some("machineHistory")), "⟨result: true⟩");
+}

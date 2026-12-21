@@ -1,0 +1,4 @@
+source: 5/5 passed, 5/5 first submissions passed, 2684 visible tokens, 12 calls, 0 initial buffers fell back to source.
+pipeline: 5/5 passed, 5/5 first submissions passed, 8876 visible tokens, 19 calls, 6 initial buffers fell back to source.
+glyph: 5/5 passed, 5/5 first submissions passed, 8801 visible tokens, 18 calls, 6 initial buffers fell back to source.
+graph: 5/5 passed, 5/5 first submissions passed, 8407 visible tokens, 17 calls, 6 initial buffers fell back to source.

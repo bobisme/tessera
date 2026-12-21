@@ -1,0 +1,10 @@
+use std.io (print)
+use std.machine (foldMachine)
+
+step(state, event) : Int × Int → Result (Option ⟨state: Int ∥ commands: Seq Int⟩) String ←
+  print("unexpected effect")
+  Ok(Some(⟨state: state + event ∥ commands: []⟩))
+
+main() : () → Int
+  effects
+  ← foldMachine(step, 0, [1])

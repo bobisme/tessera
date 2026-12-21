@@ -1,0 +1,3 @@
+## The meter displays readings in half units.
+pub halfUnits(xs) : Vec F32 n → F32
+  ← (sum xs) × 0.5

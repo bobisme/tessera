@@ -39,7 +39,7 @@ impl Program {
         powers: &BTreeSet<usize>,
         rank: Option<(usize, usize, bool)>,
         body: &str,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         use stages::Feature::*;
         if steps.len() > 12
             || steps
@@ -239,7 +239,7 @@ impl Program {
             full_value = format!("{{let next=full(xs,i+8);last=next;{full_value}}}");
         }
         let prologue = if align { "let first=last;" } else { "" };
-        Some(format!(
+        let code = format!(
             r#"
         #[cfg(target_arch="x86_64")]
         if xs.len()>={cutoff} && is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512dq"){{
@@ -282,6 +282,7 @@ impl Program {
             return unsafe{{run(xs)}};
         }}
         "#
-        ))
+        );
+        Some((code, !signs))
     }
 }

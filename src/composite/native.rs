@@ -1,7 +1,7 @@
 //! Standalone composite backend. All identifiers in generated code are slot
 //! numbers. Output labels enter the program only as escaped string literals.
 use super::*;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const DRIVER: &str = r#"
 fn main() -> std::process::ExitCode {
@@ -63,9 +63,42 @@ impl Sites<'_> {
     }
 }
 
-pub(super) fn runtime(code: &mut String) {
-    code.push_str(include_str!("../failure_class.rs"));
-    code.push_str(include_str!("native_failure.rs"));
+/// Standalone Rust and the Tessera runtime components selected during emission.
+/// The host linker may eliminate unused routines within a selected component.
+#[derive(Default)]
+pub struct CpuArtifact {
+    pub rust: String,
+    pub runtime_components: BTreeSet<&'static str>,
+}
+
+impl CpuArtifact {
+    pub(super) fn include(&mut self, name: &'static str, sources: &[&str]) {
+        self.runtime_components.insert(name);
+        for source in sources {
+            self.rust.push_str(source);
+        }
+    }
+
+    pub(super) fn checked_stdio(&mut self) {
+        self.include(
+            "checked_stdio",
+            &[
+                include_str!("../failure_class.rs"),
+                include_str!("native_failure.rs"),
+            ],
+        );
+    }
+
+    pub(super) fn array_view(&mut self) {
+        self.include(
+            "array_view",
+            &[
+                "\nmod array_view {\n",
+                include_str!("../array_view.rs"),
+                "\n}\n",
+            ],
+        );
+    }
 }
 
 fn vector(t: Ty) -> bool {
@@ -188,7 +221,7 @@ if use{src} {{for &x in v{src}.iter() {{
         self.rust_for(NativePlan::Auto)
     }
     pub fn rust_for(&self, choice: NativePlan) -> Result<String, String> {
-        self.rust_with_sites(choice, Sites(None))
+        Ok(self.cpu_artifact(choice, Sites(None))?.rust)
     }
 
     /// Emit standalone CPU array Rust with an additional opt-in recorder entry.
@@ -210,7 +243,9 @@ if use{src} {{for &x in v{src}.iter() {{
         sites: Sites<'_>,
     ) -> Result<String, String> {
         let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
-        Ok(plan.rust(choice != NativePlan::Materialized, &sites, true))
+        Ok(plan
+            .rust(choice != NativePlan::Materialized, &sites, true)
+            .rust)
     }
 
     pub fn linked_rust_for(
@@ -218,30 +253,40 @@ if use{src} {{for &x in v{src}.iter() {{
         choice: NativePlan,
         linked: &crate::modules::Linked,
     ) -> Result<String, String> {
-        self.rust_with_sites(choice, Sites(Some(linked)))
+        Ok(self.linked_cpu_artifact(choice, linked)?.rust)
     }
 
-    fn rust_with_sites(&self, choice: NativePlan, sites: Sites<'_>) -> Result<String, String> {
+    pub fn linked_cpu_artifact(
+        &self,
+        choice: NativePlan,
+        linked: &crate::modules::Linked,
+    ) -> Result<CpuArtifact, String> {
+        self.cpu_artifact(choice, Sites(Some(linked)))
+    }
+
+    fn cpu_artifact(&self, choice: NativePlan, sites: Sites<'_>) -> Result<CpuArtifact, String> {
         if let Some(p) = &self.scalars {
             return p.rust(&sites);
         }
         if let Some(p) = &self.arrays {
             return Ok(p.rust(choice != NativePlan::Materialized, &sites, false));
         }
-        let mut code =
-            String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
-        runtime(&mut code);
+        let mut artifact = CpuArtifact::default();
+        artifact
+            .rust
+            .push_str("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
+        artifact.checked_stdio();
         let input = sites.site("input", self.graph.span(1), None);
-        writeln!(code, "const INPUT_SITE: Site = {input};").unwrap();
-        self.vector_kernel(&mut code, choice, None)?;
-        self.vector_kernel(&mut code, NativePlan::Materialized, Some(&sites))?;
-        code.push_str(DRIVER);
-        Ok(code)
+        writeln!(artifact.rust, "const INPUT_SITE: Site = {input};").unwrap();
+        self.vector_kernel(&mut artifact, choice, None)?;
+        self.vector_kernel(&mut artifact, NativePlan::Materialized, Some(&sites))?;
+        artifact.include("vector_driver", &[DRIVER]);
+        Ok(artifact)
     }
 
     fn vector_kernel(
         &self,
-        out: &mut String,
+        artifact: &mut CpuArtifact,
         choice: NativePlan,
         sites: Option<&Sites<'_>>,
     ) -> Result<(), String> {
@@ -254,10 +299,11 @@ if use{src} {{for &x in v{src}.iter() {{
         let typed = sites.is_some();
         let lazy = !typed && !structural && self.fuse_reals();
         let mut code = String::new();
-        code.push_str(include_str!("runtime.rs"));
-        code.push_str(include_str!("prefix.rs"));
+        let mut ordering = false;
+        let mut streaming = false;
+        let mut filtering = false;
         if typed {
-            code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\npub fn run(v0:&[i64])->Result<String,NativeFailure>{");
+            code.push_str("\npub fn run(v0:&[i64])->Result<String,NativeFailure>{");
             if let Some(n) = self.input.len {
                 writeln!(code, "if v0.len()!={n}{{return Err(INPUT_SITE.fail(FailureClass::Precondition,format!(\"expected length {n}, got {{}}\",v0.len())).with_counts(\"elements\",v0.len(),{n}))}}").unwrap();
             }
@@ -273,15 +319,19 @@ if use{src} {{for &x in v{src}.iter() {{
             code.push_str(&c.native(self.graph.nodes.len(), &self.output_format()));
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else if choice != NativePlan::Separate
-            && let Some(keys) = self.packed_keys()
+            && let Some((keys, uses_magnitude)) = self.packed_keys()
         {
+            ordering = true;
+            streaming = uses_magnitude;
             code.push_str(&keys);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else if let Some(fused) = self.fused() {
-            code.push_str(include_str!("positive.rs"));
+            artifact.include("vector_fused_positive", &[include_str!("positive.rs")]);
             code.push_str(&fused);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else if let Some(plan) = self.stream_for(choice) {
+            streaming = plan.uses_stream_runtime;
+            ordering = plan.ranks;
             code.push_str(&plan.code);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else {
@@ -303,6 +353,7 @@ if use{src} {{for &x in v{src}.iter() {{
                 continue;
             }
             if let Some(&(_, _, _, input)) = distinct.iter().find(|&&(sink, _, _, _)| sink == id) {
+                ordering = true;
                 writeln!(code, "let v{id}=cardinality(&v{input});").unwrap();
                 continue;
             }
@@ -330,15 +381,24 @@ if use{src} {{for &x in v{src}.iter() {{
                         Scan => format!(
                             "{{let mut s=0i64;v{a}.iter().map(|&v|{{s=s.checked_add(v)?;Some(s)}}).collect::<Option<Vec<_>>>()?}}"
                         ),
-                        Row(k) => format!(
-                            "v{a}.chunks_exact({k}).map(checked_sum).collect::<Option<Vec<_>>>()?"
-                        ),
-                        Window(k) => format!(
-                            "if magnitude(&v{a})*{k}<=i64::MAX as u128{{rolling(&v{a},{k}).collect::<Vec<_>>()}}else{{v{a}.windows({k}).map(checked_sum).collect::<Option<Vec<_>>>()?}}"
-                        ),
+                        Row(k) => {
+                            streaming = true;
+                            format!(
+                                "v{a}.chunks_exact({k}).map(checked_sum).collect::<Option<Vec<_>>>()?"
+                            )
+                        }
+                        Window(k) => {
+                            streaming = true;
+                            format!(
+                                "if magnitude(&v{a})*{k}<=i64::MAX as u128{{rolling(&v{a},{k}).collect::<Vec<_>>()}}else{{v{a}.windows({k}).map(checked_sum).collect::<Option<Vec<_>>>()?}}"
+                            )
+                        }
                     }
                 }
-                (_, Route::Rank { input, k, desc }) => format!("prefix(&v{input},{k},{desc})?"),
+                (_, Route::Rank { input, k, desc }) => {
+                    ordering = true;
+                    format!("prefix(&v{input},{k},{desc})?")
+                }
                 (Op::Indexed(p), Route::Summary) => {
                     let plan = p.plan().unwrap();
                     let f = &plan.fields[0];
@@ -384,6 +444,7 @@ if use{src} {{for &x in v{src}.iter() {{
                     format!("v{a}.iter().copied().try_fold(1i64,i64::checked_mul)?")
                 }
                 (Op::Positive, _) if choice != NativePlan::Materialized => {
+                    filtering = true;
                     format!("compact_positive(&v{a})")
                 }
                 (Op::Positive, _) => {
@@ -396,7 +457,10 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Sort, _) if choice == NativePlan::Materialized => {
                     format!("{{let mut v=v{a}.to_vec();v.sort_unstable();v}}")
                 }
-                (Op::Sort, _) => format!("adaptive_sort(&v{a})"),
+                (Op::Sort, _) => {
+                    ordering = true;
+                    format!("adaptive_sort(&v{a})")
+                }
                 (Op::Reverse, _) => format!("v{a}.iter().rev().copied().collect::<Vec<_>>()"),
                 (Op::Take(k), _) => format!("v{a}.get(..{k})?.to_vec()"),
                 (Op::SelectRank(rank), _) => {
@@ -406,7 +470,10 @@ if use{src} {{for &x in v{src}.iter() {{
                         "{{if len{a}==0{{return None}}let mut v=v{a}.to_vec();let at=(len{a} as u128*{p}-{adjust})/{q};*v.select_nth_unstable(at as usize).1}}"
                     )
                 }
-                (Op::Frequencies, _) => format!("histogram(&v{a})"),
+                (Op::Frequencies, _) => {
+                    ordering = true;
+                    format!("histogram(&v{a})")
+                }
                 (Op::KeysByCount { descending }, _) => {
                     let key = if *descending { "usize::MAX-r.1" } else { "r.1" };
                     format!(
@@ -469,11 +536,37 @@ if use{src} {{for &x in v{src}.iter() {{
                 writeln!(code, "let len{id}=v{id}.len();").unwrap();
             }
         }
+        // Helpers are shared by the fast and checked kernels. Include the
+        // union once at the top level, outside either generated module.
+        for (needed, component, sources) in [
+            (
+                ordering,
+                "vector_ordering",
+                &[
+                    include_str!("vector_order_runtime.rs"),
+                    include_str!("prefix.rs"),
+                ][..],
+            ),
+            (
+                streaming,
+                "vector_streaming",
+                &[include_str!("vector_stream_runtime.rs")][..],
+            ),
+            (
+                filtering,
+                "vector_filter",
+                &[include_str!("vector_filter_runtime.rs")][..],
+            ),
+        ] {
+            if needed && !artifact.runtime_components.contains(component) {
+                artifact.include(component, sources);
+            }
+        }
         if typed {
             writeln!(code, "Ok(format!({:?}))\n}}", self.output_format()).unwrap();
             writeln!(
-                out,
-                "mod checked_runtime{{{code}}}\nuse checked_runtime::run as checked_failure;"
+                artifact.rust,
+                "mod checked_runtime{{#[allow(unused_imports)] use super::*;\n{code}}}\nuse checked_runtime::run as checked_failure;"
             )
             .unwrap();
             return Ok(());
@@ -491,10 +584,10 @@ if use{src} {{for &x in v{src}.iter() {{
                 writeln!(entry,"if {len}xs.len() as u128<=i64::MAX as u128/255{{let mut high=0u64;let mut v1=0i64;for &x in xs{{high|=x as u64;v1=v1.wrapping_add(x);}}if high>255{{return None}}return Some(format!({:?}));}}",self.output_format()).unwrap();
             }
             code = format!(
-                "mod inner{{\n{code}\n}}\npub fn kernel(xs:&[i64])->Option<String>{{{entry}{guard}inner::kernel(xs)}}\n"
+                "mod inner{{\n#[allow(unused_imports)] use super::*;\n{code}\n}}\npub fn kernel(xs:&[i64])->Option<String>{{{entry}{guard}inner::kernel(xs)}}\n"
             );
         }
-        out.push_str(&code);
+        artifact.rust.push_str(&code);
         Ok(())
     }
     pub(super) fn output_format(&self) -> String {

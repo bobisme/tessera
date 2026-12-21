@@ -16,6 +16,7 @@ mod discovery;
 mod extract;
 mod fusion;
 mod native;
+pub use native::CpuArtifact;
 mod specialize;
 mod train;
 pub use specialize::NativePlan;

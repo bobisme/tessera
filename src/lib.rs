@@ -41,6 +41,7 @@ pub mod random;
 pub mod replay;
 pub mod simulation;
 pub mod source;
+mod symbols;
 pub mod syntax_tree;
 pub mod testing;
 pub mod types;

@@ -62,6 +62,8 @@ Support varies by program and target. See the [capability matrix](notes/language
 - [Nominal and opaque variants](TYPES.md#nominal-variants), exhaustive matches, records, tuples, sequences, lexical closures, specialization and pipeline captures.
 - [Unicode text and bytes](TYPES.md#text-and-bytes), graphemes, UTF-8 errors, [bounded JSON](GUIDE.md#bounded-json) and [single-use streams](TYPES.md#single-use-streams).
 - [Ordered iteration](GUIDE.md#traverse-and-update-state-in-order), folds, scans, short-circuit exits and checked progress limits.
+- [`std.machine`](GUIDE.md#model-state-machines-with-stdmachine) folds and scans event histories with typed rejections, ignores and ordered command values.
+- [Billing recovery simulation](GUIDE.md#simulate-billing-recovery) models lost replies, reconciliation and keyed retries with an independent in-memory ledger.
 
 ### Effects, tasks and simulation
 
@@ -86,6 +88,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 - Three ways to call a unary helper: `mean xs`, `mean(xs)` and `xs → mean`.
 - Shared results when the same helper receives the same graph input.
 - [Generic helpers](TYPES.md#generic-helpers-and-local-values) specialized at their call sites.
+- [Symbolic helper signatures](TYPES.md#symbolic-helper-signatures) bind shared value types, extents and nominal identities independently at each call.
 - Named functions as arguments: `x → apply(square)` calls `apply(square, x)`.
 - Multiple array parameters in a typed entry function, as in [matrix multiplication](examples/matmul.tes).
 - Ordered, named results: `⟨mean: μ ∥ variance: v⟩`.
@@ -173,6 +176,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 - Guarded linear-time rewrites of supported pairwise sums, with [integer safety diagnostics](GUIDE.md#inspect-integer-safety-on-an-input).
 - [Sliding-window plans](GUIDE.md#derive-a-sliding-calculation) chosen using input length and magnitude.
 - Native CPU compilation for supported reports and shape-polymorphic arrays.
+- Linux CPU builds can emit a `--dependency-inventory` with selected runtime components, the ELF loader and direct shared libraries.
 - Checked symbolic extents, ranked maps, shared forward computations, backing-storage accounting, opt-in buffer reuse and memory budgets for selected CPU kernels.
 - Checked scalar and array C interfaces and typed host-array transfers on supported paths.
 - [Optional NVIDIA backends](GPU.md#numerical-choices) with ordered PTX, tree reductions and cuBLAS matrix products.
@@ -181,6 +185,7 @@ Support varies by program and target. See the [capability matrix](notes/language
 - `lsp` for editor diagnostics, hover, navigation and code actions.
 - [JSON-RPC sessions](verification/session.md) for speculative edits, graph inspection, plan comparisons and proof-gated promotion.
 - Source-linked pipeline, glyph and typed graph views with reviewed edits against exact source snapshots. See the [matched agent trials](performance/authoring/agent-trials/README.md).
+- [`tessera context`](GUIDE.md#retrieve-source-linked-context) returns budgeted JSON pages for symbols, expression positions and static failures.
 
 ## What works today
 

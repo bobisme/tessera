@@ -12,6 +12,15 @@ pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
     let mut paths = vec![];
     let mut i = 0;
     while i < tokens.len() {
+        // These binders are local to the signature, not module references.
+        if matches!(word(i), "Type" | "Nominal")
+            && tokens
+                .get(i + 1)
+                .is_some_and(|token| token.kind == Kind::Name)
+        {
+            i += 2;
+            continue;
+        }
         // An extent has its own expression resolver. Its helper names are
         // values even when the extent appears in a constructor payload.
         if word(i) == "extent" && i + 1 < tokens.len() && word(i + 1) == "(" {

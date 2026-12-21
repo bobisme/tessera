@@ -1,5 +1,9 @@
 use super::*;
-use crate::{SourceSpan, products::Layout};
+use crate::{
+    SourceSpan,
+    products::Layout,
+    symbols::{self, Extents, Term},
+};
 
 // The linker assigns one name per resolved definition. Within one plan the
 // element kind is fixed; the ordered slots and their inferred axes identify
@@ -128,20 +132,27 @@ impl Signature {
         if inputs.len() > 64 {
             return Err("expected at most 64 array inputs".into());
         }
+        let mut scope = symbols::Scope::default();
+        for (i, input) in inputs.iter().enumerate() {
+            for dim in input.shape.iter().flat_map(|axis| axis.split('*')) {
+                if dim.parse::<usize>().is_err() {
+                    scope.use_symbol(
+                        dim,
+                        symbols::Kind::Nat,
+                        format!("argument {}", i + 1),
+                        true,
+                    )?;
+                }
+            }
+        }
         let result = crate::products::parse_type(result)?.try_map(&mut |ty| {
             let output = shape(ty, true)?;
             for dim in output.shape.iter().flat_map(|axis| axis.split('*')) {
-                if dim != "_"
-                    && dim.parse::<usize>().is_err()
-                    && !inputs
-                        .iter()
-                        .flat_map(|input| &input.shape)
-                        .any(|axis| axis.split('*').any(|factor| factor == dim))
-                {
-                    return Err(format!("unbound output dimension '{dim}'"));
+                if dim != "_" && dim.parse::<usize>().is_err() {
+                    scope.use_symbol(dim, symbols::Kind::Nat, "result".into(), false)?;
                 }
             }
-            Ok(output)
+            Ok::<_, String>(output)
         })?;
         Ok(Self {
             inputs,
@@ -306,7 +317,6 @@ impl Guard {
 }
 
 struct Witness {
-    extent: Extent,
     argument: String,
     span: SourceSpan,
 }
@@ -314,15 +324,15 @@ struct Witness {
 pub(super) struct Frame<'a> {
     pub name: &'a str,
     signature: &'a Signature,
-    dims: BTreeMap<String, Witness>,
+    dims: Extents<Extent, Witness>,
     origin: Origin,
 }
 
 impl<'a> Frame<'a> {
     pub fn bindings(&self, slots: &[Shape]) -> Vec<String> {
         self.dims
-            .iter()
-            .map(|(name, value)| format!("{name} = {}", value.extent.label(slots)))
+            .extents()
+            .map(|(name, extent)| format!("{name} = {}", extent.label(slots)))
             .collect()
     }
 
@@ -347,7 +357,7 @@ impl<'a> Frame<'a> {
         let mut frame = Self {
             name,
             signature,
-            dims: BTreeMap::new(),
+            dims: Extents::default(),
             origin,
         };
         for ((slot, span), (input, &name)) in
@@ -385,19 +395,19 @@ impl<'a> Frame<'a> {
                         vec![span.clone()],
                         facts,
                     )?;
-                } else if let Some(first) = frame.dims.get(dim) {
+                } else if let Some((&expected, first)) = frame.dims.extent(dim) {
                     frame.equal(
-                        first.extent,
+                        expected,
                         extent,
                         format!("{dim} from {} and {argument}", first.argument),
                         vec![first.span.clone(), span.clone()],
                         facts,
                     )?;
                 } else {
-                    frame.dims.insert(
-                        dim.clone(),
+                    frame.dims.bind(
+                        dim,
+                        Term::Nat(extent),
                         Witness {
-                            extent,
                             argument,
                             span: span.clone(),
                         },
@@ -471,8 +481,8 @@ impl<'a> Frame<'a> {
                 let (expected, related) = if let Ok(value) = dim.parse() {
                     (Extent::Fixed(value), vec![])
                 } else {
-                    let first = &self.dims[dim];
-                    (first.extent, vec![first.span.clone()])
+                    let (&extent, first) = self.dims.extent(dim).expect("input dimension");
+                    (extent, vec![first.span.clone()])
                 };
                 if let Err(error) = self.equal(
                     expected,
@@ -516,13 +526,13 @@ impl<'a> Frame<'a> {
             if axis.contains('*') {
                 return Err("product extents in helper reshape are unsupported".into());
             }
-            let binding = self
+            let (&extent, _) = self
                 .dims
-                .get(axis)
+                .extent(axis)
                 .ok_or_else(|| format!("unknown helper reshape dimension {axis}"))?;
-            *axis = binding.extent.label(slots);
+            *axis = extent.label(slots);
             if axis.parse::<usize>().is_err() {
-                runtime.push((axis.clone(), binding.extent));
+                runtime.push((axis.clone(), extent));
             }
         }
         Ok(runtime)

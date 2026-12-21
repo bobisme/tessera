@@ -457,6 +457,50 @@ This intentionally exits nonzero: the empty vector causes division by zero in `m
 
 These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
 
+### Retrieve source-linked context
+
+Use `context` to get a ranked JSON page about a definition, an expression
+position, or a static failure. It reads saved source without running the
+program or tests, granting provider access, or invoking Lean.
+
+```sh
+tessera context tests/fixtures/context/summary.tes summarize --budget 1200
+tessera context tests/fixtures/context/summary.tes --at 7:7 --budget 1200
+tessera context tests/fixtures/backends/bad-shape.tes main --budget 1200
+```
+
+`PATH` selects a `.tes` file or a package entry. A symbol can be local or a
+visible import, including dotted namespace names. `--at` uses one-based lines
+and UTF-8 **byte** columns. It shows the syntax at that position with its
+enclosing definition's compiler context, plus an expression type when the
+typed frontend has a matching operation span. Anchors use one-based lines
+and zero-based, half-open UTF-8 byte columns.
+
+The page prioritizes causes and warnings, then the selected expression,
+definition, types, contracts, remaining checks, effects, references, callers,
+and native tests. References include higher-order uses as well as direct calls.
+The report includes tests that directly name the target; it does not infer
+transitive test coverage or attest that a contract or test passes. Imported
+definitions expose the declaration, signature if present, contract locations,
+and effects. Private dependency bodies and their callers are out of scope.
+Secret-dependent context is reduced to its declaration and an omission reason.
+If package-wide discovery fails, the report falls back to the entry's import
+closure. When that cannot resolve, only an entry-anchored diagnostic category
+is available. Some legacy source forms, such as separate signatures, are
+accepted by other frontends but are outside this resolver-based view.
+
+`--budget` defaults to 1200. It charges one unit per UTF-8 byte of the entire
+compact JSON response, including its newline, as a conservative proxy for
+input tokens. `cost` is the actual charge. `remaining` counts facts still
+available by kind; `limitations` describes unavailable context and
+`withheld_warnings` counts suppressed resolver or compiler warnings. Pass
+`next` back as `--cursor CURSOR` with the same path and query. If a fact
+doesn't fit on an empty page, raise the budget to the returned `minimum_budget`
+and use its `next` cursor. The source `snapshot` and query bind cursors to the
+same revision. To reopen a `cause`, pass its `id` as `--failure ID` in place
+of the symbol or `--at` query. IDs refer to static causes from this command;
+they do not open runtime incidents or read trace payloads.
+
 ### Discover a contract
 
 ```sh
@@ -844,6 +888,36 @@ tessera build tests/fixtures/application/text-array.tes -o target/text-array
 printf '["one two"]\n' | target/text-array
 # ⟨result: ([9, 1], 10)⟩
 ```
+
+### Inventory a standalone CPU binary
+
+On Linux, add `--dependency-inventory` to `build` to print a versioned JSON
+inventory on stdout after the binary is built:
+
+```sh
+tessera build examples/day1.tes -o target/day1 --dependency-inventory > target/day1-deps.json
+printf '5 5 2 3 3 3 1 7\n' | target/day1
+# ⟨most: 30, least: 14⟩
+```
+
+`runtime_components` lists the Tessera runtime source bundles selected during
+code generation for the entry, including checked fallback paths. For example,
+frequency queries select `vector_ordering`, ranked helpers called from scalar
+code select `array_bridge`, and gradient calculations select
+`array_reverse_mode`. The linker can discard unused routines inside any bundle.
+The standalone CPU build uses neither the Tessera frontend nor the interpreter,
+CUDA, persistent storage, debug collectors, or simulation.
+
+The build uses `rustc` and, for the inventory, `readelf` from binutils.
+`elf_interpreter` is the binary's dynamic loader path (or `null`), and
+`system_libraries` lists its direct ELF dependencies. The destination system
+must supply those libraries and their transitive dependencies; the inventory
+does not resolve them or check ABI versions. `external_services` and `storage`
+are empty for the supported CPU entries. The binary reads input from stdin and
+uses the normal output and diagnostic streams. It needs no Tessera executable,
+source, or development tools to run. It is built with `target-cpu=native`, so
+use a compatible CPU and OS. The inventory flag rejects non-CPU targets and
+non-Linux hosts; a failed inspection does not publish the binary.
 
 ## Comments and documentation
 
@@ -1487,6 +1561,53 @@ A repetition's input collection or count must be public: the number of
 steps or effects can reveal its value. Wrapping a `Secret` state in
 `Continue` or `Stop` preserves its classification; `foldWhile` cannot
 branch on a classified transition.
+
+### Model state machines with `std.machine`
+
+Define state, event, command and rejection variants. A transition takes
+`(state, event)` and returns `Result (Option Change) Rejection`, where
+`Change` is a record `⟨state: State ∥ commands: Seq Command⟩`. Use an empty
+`effects` bound on the concrete transition to check its purity.
+
+| Transition result | Meaning | Snapshot outcome |
+|---|---|---|
+| `Ok(Some(change))` | Accept and adopt `change.state`, even if the command list is empty. | `Ok(Some(commands))` |
+| `Ok(None())` | Explicitly ignore; keep the state and emit nothing. | `Ok(None())` |
+| `Err(reason)` | Reject with a typed reason; keep the state and emit nothing. | `Err(reason)` |
+
+Import `applyEvent`, `foldMachine` and `scanMachine` from `std.machine`.
+`applyEvent(step, state, event)` returns the post-event `⟨state, outcome⟩`
+snapshot. `foldMachine(step, initial, events)` returns only the final state.
+`scanMachine(step, initial, events)` records one snapshot for every event,
+with commands in their original order. For a pure transition, the last
+snapshot has the same state as the fold over that history. Empty input
+returns `initial` for the fold and `[]` for the scan. A rejection does not
+end either traversal; an interpreter failure such as checked overflow does.
+
+The model supplies its initial state and defines what each terminal state
+does with later events. Drivers interpret command values and report the
+actual outcomes as new events. The library has no automatic terminal
+short-circuit or command execution. The generic helpers inherit the
+effects of their callbacks, so declare purity on the transition or on a
+concrete caller that must remain pure.
+
+```sh
+tessera run examples/order-machine.tes
+tessera run examples/order-machine.tes --only cancelledHistory
+tessera run examples/packages/http-service/src/workload.tes --only machineHistory
+```
+
+The order example emits `Dispatch(7)` once and needs a `Dispatched` event
+before reaching `Shipped`. Cancellation rejects late authorization and
+ignores repeated cancellation. The HTTP queue starts empty, rejects stale
+or over-capacity arrivals and ignores stale worker notifications. Shutdown
+refuses new arrivals, drains or closes the remaining connections, and
+reaches `Stopped`. A subsequent arrival is rejected; other late events
+are ignored. When releasing a worker promotes the FIFO head, the command
+list closes the old connection before starting the new read.
+
+These runs use the CPU interpreter. See the
+[target capability matrix](notes/language/capability-matrix.md#state-machine-probes).
 
 ## Run pure callbacks in parallel
 
@@ -2144,6 +2265,39 @@ cleanup before the task joins. Four-worker saturation and FIFO wait are
 exercised by the event driver because the transport is synchronous and
 task-owned handles cannot cross task boundaries.
 
+### Simulate billing recovery
+
+The [billing recovery example](examples/packages/billing-recovery/src/scenarios.tes)
+runs fixed crash and restart histories for a single charge. Its
+[pure transition function](examples/packages/billing-recovery/src/workflow.tes)
+uses `std.machine.applyEvent` to distinguish accepted changes from ignored
+replies and rejected requests. Ignored and rejected events leave a pending
+dispatch intact. The driver commits the new state before handing
+the command to the [fake provider](examples/packages/billing-recovery/src/fake_billing.tes),
+whose ledger survives independently of the workflow. No real billing, host
+effects, or process restarts are involved.
+
+```sh
+tessera run examples/packages/billing-recovery/src/scenarios.tes - </dev/null
+tessera run examples/packages/billing-recovery/src/scenarios.tes - --only blockUnsafeRetry </dev/null
+cargo test --locked --offline --test billing_recovery
+```
+
+The commands return or assert `true`. An untouched intent can be dispatched
+after restart. An outstanding attempt becomes `Unknown(operation)` whether
+the crash happened just before sending the request or after the provider
+charged the customer. An unkeyed charge stays blocked while lookup is
+unavailable. A receipt resolves it as paid; authoritative absence permits a
+new attempt. The fake lookup can confirm absence because it has no delayed
+requests. A keyed charge can retry with the same operation ID and a fresh
+attempt ordinal. The ledger counts one charge even if two requests were sent.
+The `blindRetryCounterexample` fixture bypasses the workflow and observes two
+charges for an unkeyed resend.
+
+This is a CPU interpreter simulation with in-memory commit boundaries and a
+single synchronous fake provider. Real persistence, provider fencing, retry
+scheduling, and crash recovery for deployed binaries are outside the model.
+
 ### Run untrusted scalar code
 
 ```sh
@@ -2418,6 +2572,12 @@ its operation row in Neovim. The review shows the source patch, graph
 sharing and any differences found in results or first failures on bounded
 inputs before you approve the edit. The same workflow is available through
 [`prepareViewEdit` and `applyViewEdit`](verification/session.md#review-a-view-edit).
+
+To compare source and derived views on unfamiliar packages, run the
+[multi-package repair benchmark](performance/authoring/repairs/README.md).
+It uses the real editor views for supported library buffers and reports
+source fallback for imports and F32. Edits and package verification use
+the same interface in every arm.
 
 ## Record an integer run
 

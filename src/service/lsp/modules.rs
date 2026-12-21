@@ -167,6 +167,9 @@ impl Server {
                     if def.is_hole() || def.is_type_declaration() {
                         continue;
                     }
+                    if def.name.text != "main" && project.check_symbolic_helper(&entry, def)? {
+                        continue;
+                    }
                     let linked = project.link_definition(&entry, def)?;
                     if linked.ordered_plan()?.is_some() {
                         continue;

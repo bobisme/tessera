@@ -45,12 +45,13 @@ the derived views took 2,586–2,684 despite smaller outgoing edits. Five
 sessions repaired request formatting before submission. Two small ranking
 edits give little evidence about debugging or unfamiliar programs.
 
-Default to source. A proposed `tessera context SYMBOL --budget 1200` or
-`context --failure ID` ranks definitions, field and shape facts, callers,
-tests, contracts, effects, failure paths and outstanding obligations.
-Include snapshot IDs, costs, omissions and follow-up handles. Reuse
-dictionaries and send validated deltas. Never omit a warning silently
-or disclose a protected value to fill the budget.
+Default to source. [`tessera context PATH SYMBOL --budget 1200`](../../GUIDE.md#retrieve-source-linked-context)
+provides an initial source-linked view with ranked facts, snapshot IDs,
+costs, omissions and follow-up handles, including positional queries and
+static failure IDs. Extend it to cover more field and shape facts, failure
+paths and outstanding obligations. Reuse dictionaries and send validated
+deltas. Never omit a warning silently or disclose a protected value to
+fill the budget.
 
 `tessera review change.diff` should stage an ordinary patch in isolation.
 Show changed behavior, sharing, failure order, schemas, authority and
@@ -65,6 +66,10 @@ cross-module contracts, shared subexpressions, numerical failures and
 related edits. Compare cold and warm costs, actual success, navigation,
 tool errors, submissions, repairs and all visible tokens through verification.
 Publish unsuccessful runs and separate scripted controls.
+
+The [held-out repair harness](../../performance/authoring/repairs/README.md)
+freezes those five tasks and records source fallback where a derived view
+cannot render. Its CPU controls can run before collecting fresh agent trials.
 
 ## Symbolic foundations
 
@@ -205,11 +210,16 @@ including late authorization after cancellation. The sketch above omits
 those cases deliberately. A `machine` declaration earns its place only
 if it improves checking or navigation over this representation.
 
-Use the [HTTP service](../../examples/packages/http-service/src/service.tes)
-as a reference. `std.machine` folds events for final state and scans for
-history, preserving command order. Map independent instances and reuse
-unchanged prefixes. Parallelize composition only when associative summaries
-preserve failures and observations.
+The [`std.machine` prototype](../../GUIDE.md#model-state-machines-with-stdmachine)
+uses `Result (Option Change) Error` to distinguish an accepted change from
+an explicit ignore and a rejection. The
+[order](../../examples/order-machine.tes) and
+[HTTP queue](../../examples/packages/http-service/src/service.tes) models
+declare initial and terminal behavior in their own functions and variants.
+The library folds events for final state and scans for history, preserving
+command order. Future work can map independent instances and reuse unchanged
+prefixes. Parallelize composition only when associative summaries preserve
+failures and observations.
 
 Expose transition coverage, overlaps, guard uncertainty, reachability,
 dead ends and stranded resources. A reachability query should return a
@@ -246,6 +256,10 @@ Optimizations must preserve authority, information flow, checked failures
 and promised resource bounds. Report the limits of enforcement.
 
 ## Durable execution
+
+The [billing recovery simulation](../../GUIDE.md#simulate-billing-recovery)
+exercises the transition protocol with separate in-memory workflow and
+provider state. The storage and deployment requirements below remain open.
 
 ```tessera
 fulfill(order) ←

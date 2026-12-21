@@ -7,6 +7,8 @@ mod wide;
 pub(super) struct Stream {
     pub code: String,
     pub explain: String,
+    pub ranks: bool,
+    pub uses_stream_runtime: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +200,8 @@ impl Program {
         Some(Stream {
             code,
             explain: format!("fixed-shape maps → sums {sums:?}; checked fallback"),
+            ranks: false,
+            uses_stream_runtime: !late,
         })
     }
     pub(super) fn stream(&self) -> Option<Stream> {
@@ -232,6 +236,9 @@ impl Program {
         }
         let chosen = optimize(&path);
         let (it, pos) = iterator(&chosen)?;
+        let mut uses_stream_runtime = chosen
+            .iter()
+            .any(|step| matches!(step, Step::Stage(Window(_))));
         let filtered = if pos {
             format!("{it}.filter(|&v|v>0)")
         } else {
@@ -334,8 +341,11 @@ impl Program {
         );
         let use_wide = matches!(choice, NativePlan::Auto | NativePlan::Wide)
             && (terminal.is_none() || rank.is_some());
-        if use_wide && let Some(simd) = self.wide(&chosen, &path, &powers, rank, &body) {
+        if use_wide
+            && let Some((simd, uses_magnitude)) = self.wide(&chosen, &path, &powers, rank, &body)
+        {
             code.push_str(&simd);
+            uses_stream_runtime |= uses_magnitude;
         }
         let mut deferred = String::new();
         let mut inputs = it.clone();
@@ -351,6 +361,7 @@ impl Program {
             {
                 // A lag chain shortens the iteration domain. Include every
                 // omitted input in the guard, even for empty output streams.
+                uses_stream_runtime = true;
                 let lost = chosen.iter().fold(0usize, |n, s| {
                     if let Step::Stage(Lag(k)) = s {
                         n.saturating_add(*k)
@@ -367,6 +378,7 @@ impl Program {
                 step = "let (x,raw)=x;peak=peak.max(raw.unsigned_abs());".into();
                 deferred.push_str("let bound=peak as u128;if bound>i64::MAX as u128{return None}");
             } else {
+                uses_stream_runtime = true;
                 code.push_str("let bound=magnitude(xs);if bound>i64::MAX as u128{return None}");
             }
             let dst = if deferred.is_empty() {
@@ -404,6 +416,8 @@ impl Program {
         Some(Stream {
             code,
             explain: format!("{path:?} => {chosen:?}; powers {powers:?}; checked fallback"),
+            ranks: rank.is_some(),
+            uses_stream_runtime,
         })
     }
 }

@@ -1,0 +1,6 @@
+use readings (window)
+
+main(xs) : Vec Int n → Vec Int 4
+  spec
+    ensures length result = 4
+  ← window xs

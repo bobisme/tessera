@@ -9,6 +9,7 @@ pub use self.http
 pub use self.io
 pub use self.json
 pub use self.linalg
+pub use self.machine
 pub use self.math
 pub use self.net
 pub use self.nn

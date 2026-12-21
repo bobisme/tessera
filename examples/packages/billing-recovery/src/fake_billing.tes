@@ -1,0 +1,42 @@
+pub use workflow (Command, Event, OperationId, AttemptId)
+use workflow (Charge, Lookup, Outcome, Reconciled, Charged, Refused, Found, ConfirmedAbsent, Unavailable)
+
+pub type ChargeRecord ← ⟨attempt: AttemptId ∥ receipt: Int ∥ key: Option OperationId⟩
+pub type Provider ← ⟨calls: Int ∥ ledger: Map Int ChargeRecord⟩
+pub type Delivery ← ⟨provider: Provider ∥ event: Event⟩
+
+pub empty() : () → Provider ← ⟨calls: 0 ∥ ledger: mapFromEntries([])⟩
+
+pub charges(provider) : Provider → Seq ChargeRecord ←
+  map(entry ↦ entry.1, mapEntries(provider.ledger))
+
+## Independent provider ledger. A synchronous dispatch either mutates it
+## completely or not at all. Dropping the reply does not erase the ledger.
+## An available lookup is authoritative in this fake: no requests can still
+## be in flight when it returns ConfirmedAbsent.
+pub deliver(provider, command, available) : Provider × Command × Bool → Delivery ←
+  match command
+    Charge(attempt, amount, key) → charge(provider, attempt, amount, key)
+    Lookup(attempt) →
+      records ← charges(provider)
+      matches ← filter(map(record ↦ record.attempt.operation = attempt.operation, records), records)
+      evidence ← match available
+        false → Unavailable()
+        true if length(matches) = 0 → ConfirmedAbsent()
+        true → Found(matches[0].receipt)
+      ⟨provider: provider ∥ event: Reconciled(attempt, evidence)⟩
+
+charge(provider, attempt, amount, key) : Provider × AttemptId × Int × Option OperationId → Delivery ←
+  calls ← provider.calls + 1
+  records ← charges(provider)
+  matches ← filter(map(record ↦ key ≠ None() ∧ record.key = key, records), records)
+  match amount
+    _ if amount ≤ 0 →
+      ⟨provider: ⟨calls: calls ∥ ledger: provider.ledger⟩ ∥ event: Outcome(attempt, Refused())⟩
+    _ if length(matches) > 0 →
+      ⟨provider: ⟨calls: calls ∥ ledger: provider.ledger⟩ ∥ event: Outcome(attempt, Charged(matches[0].receipt))⟩
+    _ →
+      receipt ← length(mapEntries(provider.ledger)) + 1
+      record ← ⟨attempt: attempt ∥ receipt: receipt ∥ key: key⟩
+      ledger ← mapInsert(receipt, record, provider.ledger)
+      ⟨provider: ⟨calls: calls ∥ ledger: ledger⟩ ∥ event: Outcome(attempt, Charged(receipt))⟩

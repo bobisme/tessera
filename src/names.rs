@@ -1700,6 +1700,13 @@ mod tree_agreement {
     fn declared(tree: &Tree, id: usize, out: &mut Vec<(Kind, Span)>) {
         let node = &tree.nodes[id];
         match node.kind {
+            NodeKind::Lambda => {
+                // Parenthesized lambdas have a Parameters child handled below.
+                let head = node.children[0];
+                if tree.nodes[head].kind == NodeKind::Name {
+                    out.push((Kind::Parameter, span(tree, head)));
+                }
+            }
             NodeKind::Parameters => {
                 for &c in &node.children {
                     if tree.nodes[c].kind == NodeKind::Name {
@@ -1731,8 +1738,8 @@ mod tree_agreement {
     }
 
     /// Wherever the shared tree parses a file, the resolver declares the
-    /// same parameters and `x ←` bindings at the same spans. Lambda
-    /// parameters, generators and match arm bindings are the resolver's own.
+    /// same parameters and `x ←` bindings at the same spans, including
+    /// lambda parameters. Generators and match arm bindings are separate.
     #[test]
     fn resolver_agrees_with_the_syntax_tree() {
         let mut files = vec![];
@@ -1753,10 +1760,7 @@ mod tree_agreement {
             let got: Vec<(Kind, Span)> = symbols(&src)
                 .iter()
                 .filter(|s| match s.kind {
-                    Kind::Parameter => {
-                        !lines[s.declaration.line].contains('↦')
-                            && !lines[s.declaration.line].trim_start().starts_with("for ")
-                    }
+                    Kind::Parameter => !lines[s.declaration.line].trim_start().starts_with("for "),
                     Kind::Binding => lines[s.declaration.line][s.declaration.end..]
                         .trim_start()
                         .starts_with('←'),

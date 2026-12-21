@@ -120,7 +120,7 @@ impl Definition {
 pub(crate) struct LinkedTypes {
     pub names: BTreeMap<String, Nominal>,
     pub constructors: BTreeMap<String, Constructor>,
-    pub helpers: BTreeMap<String, (Vec<String>, String)>,
+    pub helpers: BTreeMap<String, scalars::symbolic::Helper>,
     pub arrays: BTreeMap<String, std::sync::Arc<crate::composite::arrays::ArrayCall>>,
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,

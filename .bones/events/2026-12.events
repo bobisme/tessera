@@ -3064,3 +3064,25 @@
 1797811003942146	tessera-dni	itc:AQ		item.move	bn-1tx	{"state":"doing"}	blake3:ICS_Er4sLgCHpkQY80eu3S6_-LOuOof0ILiLtsB5Qwg
 1797811003946508	tessera-dni	itc:AQ		item.assign	bn-1tx	{"action":"assign","agent":"tessera-dni"}	blake3:6P1_fjacUVN8Ajz6AfR0S38olLgNKbj9U0vAZP61af4
 1797811281368241	tessera-dni	itc:AQ		item.move	bn-1tx	{"reason":"Checked directed branch permutations and Lean orbit coverage. Repeated paths need 3k+2 states; 64 branches use 194 states at depth 128. 79 release tests, three internal unit tests, Clippy, formatting and example passed.","state":"done"}	blake3:yiqQXpgWzytkMtsIi7HsHbnlU5jWzGO1rdpmWtKKySM
+1797811071911287	tessera-i5b	itc:AQ		item.move	bn-1i36	{"state":"doing"}	blake3:o5Et7TR4Mx-Jq4oqKzLDqrh3ClegFAlWRpUNHMlk4II
+1797811071916246	tessera-i5b	itc:AQ		item.assign	bn-1i36	{"action":"assign","agent":"tessera-i5b"}	blake3:uW3Je0XUvFBF_p-Kr_NWkJQYepN2mb3zPRqsp5Iwf1k
+1797811071939778	tessera-i5b	itc:AQ		item.move	bn-2fyh	{"state":"doing"}	blake3:xy4wRYZ4ruKQN5EgTTtnHLqSS5FnETj4Mydqk2rdtYE
+1797811071947034	tessera-i5b	itc:AQ		item.assign	bn-2fyh	{"action":"assign","agent":"tessera-i5b"}	blake3:U0D8laNHb-RsES4OaQXQwT1GOlXT0fKx1bvQ2LIX_cU
+1797811071968503	tessera-i5b	itc:AQ		item.move	bn-30ct	{"state":"doing"}	blake3:X3hu7MlAUAPv_b6j2MlFAFM60xRR8wTZFB3lh4PdUj8
+1797811071975417	tessera-i5b	itc:AQ		item.assign	bn-30ct	{"action":"assign","agent":"tessera-i5b"}	blake3:w61AWYcIY-HAEgrHButCWJYw-0irzA7zRH4HtQo-7HM
+1797811071997806	tessera-i5b	itc:AQ		item.move	bn-3r4r	{"state":"doing"}	blake3:nSfREB66JG_oYdSy4M58eZ-hbBvBUHzQmOD_2N6m1H4
+1797811072005142	tessera-i5b	itc:AQ		item.assign	bn-3r4r	{"action":"assign","agent":"tessera-i5b"}	blake3:JnT6cVV_sZtKb9cNOrLDEXgeJsFTnpVNZLkjjg8CDoc
+1797811072029846	tessera-i5b	itc:AQ		item.move	bn-22ar	{"state":"doing"}	blake3:3gaKmU7a6fFdhCUcHqRIDtdZBRmJ-4N-K4BRHOueAMc
+1797811072034038	tessera-i5b	itc:AQ		item.assign	bn-22ar	{"action":"assign","agent":"tessera-i5b"}	blake3:qEMeqnOkbTBL9_SgG1Ce2w13dF2SDFyzHNVzZRmUzSg
+1797811627915550	tessera-i5b	itc:AQ		item.move	bn-22ar	{"reason":"Reviewed pure std.machine driver and ports of orders and HTTP. Empty inputs, terminal handling, ignored and rejected events, ordered commands and effect denial passed in combined CPU build.","state":"done"}	blake3:8ikL_j1tlNtZxZ_OBApc8zQVnVXebrQObBwTHI6zL8I
+1797811642345046	tessera-i5b	itc:AQ		item.move	bn-1fmj	{"state":"doing"}	blake3:UF-xPrZwPVgFAsHXtSeeyQZg-jpUtH07G9xXiWQxlbM
+1797811642350743	tessera-i5b	itc:AQ		item.assign	bn-1fmj	{"action":"assign","agent":"tessera-i5b"}	blake3:L3jtTiPfSBiyeBqikFTj52MVrwylZetgrHHyNUiEI94
+1797811646695477	tessera-i5b	itc:AQ		item.move	bn-1fmj	{"reason":"Adapted pure billing transitions to std.machine and verified eleven scenarios, including ignored input before dispatch, crash during lookup, unresolved outcomes, stable keys, fresh attempts and blind double-charge control. CPU simulation only.","state":"done"}	blake3:GnEEuiCU5_TpvhhoVwjWKP9SHGvycqbhckDbRlrbjkw
+1797811753617183	tessera-i5b	itc:AQ		item.move	bn-30ct	{"reason":"Reviewed per-invocation bindings and verified positive, mismatch and native tests across typed and ranked helpers. Identity binds nominal declarations; fresh population identities remain bn-2e9s.","state":"done"}	blake3:j04_eD7f9NMh8JeJv0xJ0EIEuVa8KHpOAAv_7XGG0nY
+1797811759483340	tessera-i5b	itc:AQ		item.move	bn-3r4r	{"reason":"Verified selected components, interpreter-free numerical ELF with source and PATH removed, unsupported build rejection and no partial artifact. Linux readelf inventory lists direct dependencies only.","state":"done"}	blake3:JwiplniMC9076eRemK2phv6he11JwzOw549fs4XiE50
+1797811910985257	tessera-i5b	itc:AQ		item.move	bn-1i36	{"reason":"Reviewed ranked context, source visibility and secret suppression, budget accounting and cursor invalidation. Exercised main in the kinded fixture at 1200 bytes. Failure IDs address static checks only.","state":"done"}	blake3:J4Zm_8EDUvmirg2PPVZ7VP28UgznNsBkY19sighn7g0
+1797811950447320	tessera-i5b	itc:AQ		item.create	bn-2bum	{"kind":"task","title":"Correct syntax agreement check for multi-argument lambdas in std.machine"}	blake3:y03RxzAmtOql50UiVXQ6zoKidzD93yiWyV6xnMEUT3c
+1797811957473423	tessera-i5b	itc:AQ		item.move	bn-2bum	{"state":"doing"}	blake3:qU4D4nF6Mv5O-8zEwRsZ8wCyLL04SBmTYRf80Ep8hTQ
+1797811957479382	tessera-i5b	itc:AQ		item.assign	bn-2bum	{"action":"assign","agent":"tessera-i5b"}	blake3:hTFJUl_JkIdlEHouQ7pyG930CwFJU8X0cKlz-ri72Zk
+1797812021170829	tessera-i5b	itc:AQ		item.move	bn-2bum	{"reason":"Tree agreement now compares both bare and parenthesized lambda parameters by span, including std.machine; corpus test passed.","state":"done"}	blake3:sgKRJ3PiUB0dk_PEuZrZJ2Bksx3k-fBYpuM0aVJ2lMw
+1797812050465537	tessera-i5b	itc:AQ		item.move	bn-2fyh	{"reason":"Five tasks across four arms, 20 fresh Sol sessions; all passed first submission and replayed byte-for-byte on the frozen binary. Published per-trial logs, view fallback and navigation. Checked case-llo with same-session self-review. Scripted controls separate.","state":"done"}	blake3:Qjn_56Al82u32hZiYmxKj053LpowMNihuDRkmpaOTHY

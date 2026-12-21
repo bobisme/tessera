@@ -385,7 +385,7 @@ impl Project {
         Self::resolve_entry(workspace, overlays, false)
     }
 
-    fn resolve_entry(
+    pub(super) fn resolve_entry(
         workspace: Workspace,
         overlays: BTreeMap<PathBuf, String>,
         keep_sources: bool,

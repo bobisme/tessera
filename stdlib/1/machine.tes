@@ -1,0 +1,30 @@
+## Apply one transition. Ok(Some(change)) accepts change.state and its ordered
+## change.commands; Ok(None()) ignores the event; Err(error) rejects it.
+## The snapshot reports Ok(Some(commands)), Ok(None()), or Err(error).
+pub applyEvent(step, current, event) ←
+  match step(current, event)
+    Ok(Some(change)) → ⟨state: change.state ∥ outcome: Ok(Some(change.commands))⟩
+    Ok(None) → ⟨state: current ∥ outcome: Ok(None())⟩
+    Err(error) → ⟨state: current ∥ outcome: Err(error)⟩
+
+## Return the final state, starting at initial and processing events in order.
+## Ignored and rejected events keep the current state and do not stop a fold.
+pub foldMachine(step, initial, events) ←
+  fold((current, event) ↦ applyEvent(step, current, event).state, initial, events)
+
+## Return one snapshot per event, starting at initial without emitting a seed
+## snapshot. Commands in each snapshot are data for the caller, never effects.
+pub scanMachine(step, initial, events) ←
+  if length(events) = 0 then map(event ↦ applyEvent(step, initial, event), events) else scanNonempty(step, initial, events)
+
+# Use the real first snapshot as a seed: the invariant scan state needs its
+# concrete command and rejection types. Reuse the snapshot at the first event.
+scanNonempty(step, initial, events) ←
+  first ← applyEvent(step, initial, events[0])
+  seed ← ⟨snapshot: first ∥ first: true⟩
+  visited ← scan((previous, event) ↦ visit(step, previous, event), seed, events)
+  map(entry ↦ entry.snapshot, visited)
+
+visit(step, previous, event) ←
+  next ← if previous.first then previous.snapshot else applyEvent(step, previous.snapshot.state, event)
+  ⟨snapshot: next ∥ first: false⟩

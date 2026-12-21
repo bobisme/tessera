@@ -1,0 +1,7 @@
+type LeftType ← LeftTag(Int)
+type RightType ← RightTag(Int)
+
+choose(a, b) : Nominal origin × Nominal origin → Nominal origin ← a
+main() : () → Int ←
+  match choose(LeftTag(1), RightTag(2))
+    LeftTag(n) → n

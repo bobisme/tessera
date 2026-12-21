@@ -90,5 +90,33 @@
     "dependencies": ["stdlib/1/stats.tes"],
     "input": "1 2",
     "reject": {"all": {"line": 1, "reason": "no export 'noSuchExport'"}}
+  },
+  "billing_recovery": {
+    "source": "examples/packages/billing-recovery/src/scenarios.tes",
+    "dependencies": [
+      "examples/packages/billing-recovery/tessera.toml",
+      "examples/packages/billing-recovery/src/workflow.tes",
+      "examples/packages/billing-recovery/src/fake_billing.tes",
+      "stdlib/1/machine.tes"
+    ],
+    "input": ""
+  },
+  "order_machine": {
+    "source": "examples/order-machine.tes",
+    "dependencies": ["stdlib/1/machine.tes"]
+  },
+  "http_queue_machine": {
+    "source": "examples/packages/http-service/src/workload.tes",
+    "dependencies": [
+      "examples/packages/http-service/tessera.toml",
+      "examples/packages/http-service/src/service.tes",
+      "stdlib/1/machine.tes"
+    ],
+    "input": "20"
+  },
+  "machine_effect_bound": {
+    "source": "tests/fixtures/backends/effectful-machine.tes",
+    "dependencies": ["stdlib/1/machine.tes", "stdlib/1/io.tes"],
+    "reject": {"all": {"line": 8, "reason": "effects bound for 'main' does not include 'io.stdout'"}}
   }
 }

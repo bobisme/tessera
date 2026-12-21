@@ -426,6 +426,35 @@ by evaluating an effectful expression each retain one type across their
 uses. Aliasing or partially applying a restricted function keeps that
 restriction. Checked arithmetic can still fail in a pure helper.
 
+### Symbolic helper signatures
+
+In a module with a concrete scalar entry, a helper signature can name the
+types and identities its arguments must share:
+
+```tessera
+keep(x) : Type a → Type a ← x
+choose(x, y) : Nominal origin × Nominal origin → Nominal origin ← x
+first(x, y) : Vec (Type a) n × Vec (Type a) n → Vec (Type a) n ← x
+```
+
+`Type a` names an inferred value type. `Nominal origin` names the `Identity`
+of an existing nominal variant declaration, including its defining module.
+Cases of the same variant share its identity. A symbolic extent such as `n`
+has kind `Nat`. Every symbol is local to its helper signature and must have
+one kind there. Result symbols must be introduced by arguments. Each call
+gets its own substitution; a later call can use a different type, extent,
+or identity. See the [runnable module fixture](tests/fixtures/polymorphism/kinded.tes).
+
+Symbolic annotations can appear directly or in tuple and record signatures;
+a dense element can use `(Type a)`. Scalar helpers infer a named extent from
+a statically known dense axis. Use the ranked array path below for symbolic
+execution shapes and runtime extent checks. The scalar checker also needs a
+known type for `Type a`: a bare `None` cannot infer a payload type. Integer
+refinements at a `Type a` occurrence are treated as `Int`. `Nominal origin`
+preserves the actual variant type through specialization. Generic variant
+declarations, phantom parameters, and freshly minted dataset identities are
+separate features.
+
 ### Typed array helpers
 
 [Typed array helpers](ARRAYS.md#typed-array-helper-calls) take up to 64

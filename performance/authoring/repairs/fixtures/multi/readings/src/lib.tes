@@ -1,0 +1,2 @@
+## Keep the highest readings for the upper end of the report.
+pub crest(xs) ← xs → sort → reverse → take 3
