@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-slw","command_id":"batch-8794c2943a9bd9b8eb65c2b773a52b08.source-2","extract_text":true,"paths":["matrix-raw.txt","matrix_probe.rs","matrix_probe.py"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"Attached files","verification_limits":[]}}

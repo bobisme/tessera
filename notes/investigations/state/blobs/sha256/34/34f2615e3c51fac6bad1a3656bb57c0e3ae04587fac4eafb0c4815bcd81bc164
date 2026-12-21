@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1c8","command_id":"batch-7ced8854e48efe536450930d98605e28.source-1","extract_text":true,"paths":["vector-summary.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"vector-summary.txt","verification_limits":[]}}
