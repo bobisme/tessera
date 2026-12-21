@@ -1,5 +1,4 @@
-//! Recognize ordered maps testing presence or absence, and lazy ORs
-//! of two or three literal presence tests.
+//! Recognize ordered maps testing whether any marker occurs or all are absent.
 mod scan;
 use super::super::{
     Binary, Block, Evaluation, Exit, Kind, Layout, Plan, Scalar, ScalarOp, Step, Sum, TextOp,
@@ -23,6 +22,9 @@ impl Search {
     pub(in crate::composite::scalars) fn explanation(&self) -> &'static str {
         match &self.source {
             Source::Captured(_) if self.exclude => " [prepared query per map; exclude matches]",
+            Source::Literals(m) if self.exclude && !m.is_single() => {
+                " [shared literal search; exclude matches]"
+            }
             Source::Literals(_) if self.exclude => " [prepared literal search; exclude matches]",
             Source::Captured(_) => " [prepared query per map]",
             Source::Literals(m) if m.is_single() => " [prepared literal search]",
@@ -64,7 +66,7 @@ impl Search {
 
 pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search> {
     let mut base = body.steps.start;
-    // Each literal predicate has 34 steps plus a MapItem or lazy OR.
+    // Each literal predicate has 34 steps plus a MapItem or lazy connective.
     // A captured query omits the literal step.
     if !matches!(body.steps.len(), 34 | 35 | 70 | 105)
         || item != base + 1
@@ -90,23 +92,27 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
     base += 1;
     let mut literals = [""; 3];
     let (first, exclude) = predicate(&plan.steps, base, item)?;
-    if exclude && body.steps.len() != 35 {
-        return None;
-    }
     literals[0] = first;
     let mut count = 1;
     base += 34;
     while base < body.steps.end {
-        let or = &plan.steps[base + 34];
-        let ScalarOp::Logical { rhs, and: false } = &or.op else {
+        // Only OR of presence tests and AND of absence tests reduce to
+        // one existential search, with the latter negating its result.
+        let join = &plan.steps[base + 34];
+        let ScalarOp::Logical { rhs, and } = &join.op else {
             return None;
         };
-        if or.src != base || rhs.steps != (base..base + 34) || rhs.result != base + 34 {
+        if *and != exclude
+            || join.src != base
+            || rhs.steps != (base..base + 34)
+            || rhs.result != base + 34
+        {
             return None;
         }
-        let (literal, false) = predicate(&plan.steps, base, item)? else {
+        let (literal, next_exclude) = predicate(&plan.steps, base, item)?;
+        if next_exclude != exclude {
             return None;
-        };
+        }
         literals[count] = literal;
         count += 1;
         base += 35;

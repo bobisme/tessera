@@ -1,0 +1,22 @@
+use std.text as text
+use std.text (Error)
+
+main(log, separator) : String × String → Result (Seq String) Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, "DEBUG") = None() ∧ text.find(line, "TRACE") = None(), lines)
+  Ok(filter(keep, lines))
+
+count(log, separator) : String × String → Result Int Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, "DEBUG") = None() ∧ text.find(line, "TRACE") = None(), lines)
+  Ok(length(filter(keep, lines)))
+
+quiet(log, separator) : String × String → Result (Seq String) Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, "DEBUG") = None() ∧ text.find(line, "TRACE") = None() ∧ text.find(line, "INFO") = None(), lines)
+  Ok(filter(keep, lines))
+
+quietCount(log, separator) : String × String → Result Int Error ←
+  lines ← text.split(log, separator)?
+  keep ← map(line ↦ text.find(line, "DEBUG") = None() ∧ text.find(line, "TRACE") = None() ∧ text.find(line, "INFO") = None(), lines)
+  Ok(length(filter(keep, lines)))

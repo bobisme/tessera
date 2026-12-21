@@ -2,6 +2,80 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn shared_exclusion_complements_any_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "DEBUG",
+        "TRACE",
+        "WARN",
+        "INFO",
+        "WARN",
+        "λ文",
+        "λ",
+        "e\u{301}",
+        "DEBUGTRACE",
+        "",
+    ];
+    for tags in [
+        ["DEBUG", "TRACE", "INFO"],
+        ["λ文", "λ", "e\u{301}"],
+        ["DEBUG", "DEBUG", ""],
+        ["", "TRACE", "INFO"],
+    ] {
+        let source = include_str!("../examples/log-noise.tes")
+            .replace("DEBUG", tags[0])
+            .replace("TRACE", tags[1])
+            .replace("INFO", tags[2]);
+        std::fs::write(&file, source).unwrap();
+        let project = Project::load(&file).unwrap();
+        for (entry, n, count) in [
+            ("main", 2, false),
+            ("count", 2, true),
+            ("quiet", 3, false),
+            ("quietCount", 3, true),
+        ] {
+            let linked = project.link_entry(Some(entry), false).unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            let explain = plan.explain();
+            assert!(
+                explain.contains("shared literal search; exclude matches"),
+                "{entry} {tags:?}"
+            );
+            assert!(explain.contains("borrowed records"));
+            assert_eq!(explain.contains("direct marker count"), count);
+            let kept: Vec<_> = rows
+                .iter()
+                .filter(|s| !tags[..n].iter().any(|tag| s.contains(tag)))
+                .collect();
+            let raw = serde_json::to_string(&(rows.join("💡"), "💡")).unwrap();
+            let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+            assert_eq!(
+                expected.0,
+                if count {
+                    format!("⟨result: Ok({})⟩", kept.len())
+                } else {
+                    format!("⟨result: Ok({kept:?})⟩")
+                }
+            );
+            assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+            assert_eq!(
+                plan.run(&raw, true, &mut bindings),
+                plan.reference(&raw, true, &mut bindings)
+            );
+            let mut strict = linked.scalar_plan().unwrap();
+            strict.require_verified_optimizations();
+            assert!(!strict.explain().contains("shared literal search"));
+            assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn exclusion_keeps_exactly_the_nonmatching_rows() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
@@ -230,6 +304,18 @@ fn single_literal_leaves_spans_and_fallible_branches_alone() {
     let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
     for (kind, expr) in [
         ("Seq (Option Span)", r#"text.find(line, "ERROR")"#),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") = None() ∧ text.find(line, "X") ≠ None()"#,
+        ),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") = None() ∨ text.find(line, "X") = None()"#,
+        ),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") = None() ∧ text.find(line, "X") = None() ∧ line[99] = 'x'"#,
+        ),
         (
             "Seq Bool",
             r#"text.find(line, "ERROR") ≠ None() ∨ line[99] = 'x'"#,

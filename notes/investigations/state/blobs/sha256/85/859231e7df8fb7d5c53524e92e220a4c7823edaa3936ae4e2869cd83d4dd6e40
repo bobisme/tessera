@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-2mz","command_id":"ingest-noise","extract_text":true,"content":{"kind":"stdin","name":"medians.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Paired multi-exclusion medians"}}
