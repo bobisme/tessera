@@ -45,6 +45,13 @@ fn compare_joint_search_and_reject_bad_partitions() {
         assert_eq!(plan.depth(), joint.depth());
         if k == 8 && len == 4 {
             assert_eq!(plan.states() < joint.states(), slot == 3);
+            let budget = plan.states().min(joint.states());
+            let auto = book.automatic(&set, 0, budget).unwrap().unwrap();
+            auto.verify(&set, 0).unwrap();
+            assert_eq!((auto.states(), auto.depth()), (budget, joint.depth()));
+            let mut dual = auto.graph.clone();
+            std::mem::swap(&mut dual.before, &mut dual.after);
+            assert_eq!(dual.prefer_factors(), slot == 3);
         }
         let (key, parts) = plan
             .states
@@ -85,6 +92,25 @@ pub(super) fn depth(
 }
 
 impl Graph {
+    // A high answer just before a join can detach a prefix from a
+    // shared source. Require a two-edge path into that join, so the
+    // private predecessor is itself a possible internal question.
+    // The transpose tests the same pattern for low answers.
+    pub(super) fn prefer_factors(&self) -> bool {
+        let joins = |before: &[Vec<usize>], after: &[Vec<usize>]| {
+            before.iter().any(|row| {
+                row.len() > 1
+                    && row
+                        .iter()
+                        .any(|&i| before[i].is_empty() && after[i].len() > 1)
+                    && row
+                        .iter()
+                        .any(|&j| !before[j].is_empty() && after[j].len() == 1)
+            })
+        };
+        joins(&self.before, &self.after) || joins(&self.after, &self.before)
+    }
+
     pub(super) fn factors(&self, key: &[usize]) -> Option<Vec<Remaining>> {
         let mut seen = vec![false; key.len()];
         let mut parts = vec![];

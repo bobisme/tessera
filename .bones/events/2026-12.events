@@ -3251,3 +3251,7 @@
 1797815569851623	tessera-i5b	itc:AQ		item.move	bn-9f0g	{"reason":"Reviewed sparse parked frames, shared repetition cursor and cancellation handling. Integrated eight suites passed including no repeated effects, tenant validation and segment reset checks.","state":"done"}	blake3:BTbwP_sHzdFJBKRvm_srw2JQXOXcSq0oeO29wfRdJ7c
 1797815569877986	tessera-i5b	itc:AQ		item.move	bn-12av	{"state":"doing"}	blake3:-W_Pta6H0yK5GwYH5QwKN-swNm5ldJgg14e8fR0H3SA
 1797815569882915	tessera-i5b	itc:AQ		item.assign	bn-12av	{"action":"assign","agent":"tessera-i5b"}	blake3:H0f_FGPUlruy0qdHhcd-G4AQE2bX5JQ3geikLz36Qm4
+1797815211940304	1	itc:AQ		item.create	bn-2hp	{"kind":"task","title":"Select residual factorization automatically and validate against both fixed planners under equal budgets"}	blake3:jpV08ENiA1r26Expb4-Az-dr5b6Ekt58bGfJbO25rcs
+1797815218639051	1	itc:AQ		item.move	bn-2hp	{"state":"doing"}	blake3:DbcD6MPOWQahw9hEb52GF7c3v-XEL9CUnEzDCXOSloE
+1797815218646344	1	itc:AQ		item.assign	bn-2hp	{"action":"assign","agent":"1"}	blake3:iZtPekb-nasqu7akPoLslyOXewfA-6KKjY0d6yvE1CA
+1797815547941851	1	itc:AQ		item.move	bn-2hp	{"reason":"Automatic joint/factored selection matched smaller solve counts on 28 development and 36 additional layouts. 84 targeted release and six unit tests, strict Clippy, formatting, release example and report check passed.","state":"done"}	blake3:8JTEJ9akWgFCfbLnCCbLmWl4dBIM7kw12bSXAAwItnw

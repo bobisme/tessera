@@ -277,7 +277,7 @@ impl QuestionBook {
         block: usize,
         budget: usize,
     ) -> Result<Option<InternalInterview>, String> {
-        Self::solve_internal(set, block, budget, false)
+        Self::solve_internal(set, block, budget, |_| false)
     }
 
     /// As `internal`, but solve disconnected residuals above height three
@@ -289,14 +289,25 @@ impl QuestionBook {
         block: usize,
         budget: usize,
     ) -> Result<Option<InternalInterview>, String> {
-        Self::solve_internal(set, block, budget, true)
+        Self::solve_internal(set, block, budget, |_| true)
+    }
+
+    /// Choose joint or factored search once from the block's comparisons.
+    /// No trial solves or retries. Either choice uses the same exact checker.
+    pub fn automatic(
+        &self,
+        set: &Optima<'_>,
+        block: usize,
+        budget: usize,
+    ) -> Result<Option<InternalInterview>, String> {
+        Self::solve_internal(set, block, budget, Graph::prefer_factors)
     }
 
     fn solve_internal(
         set: &Optima<'_>,
         block: usize,
         budget: usize,
-        factor: bool,
+        select: fn(&Graph) -> bool,
     ) -> Result<Option<InternalInterview>, String> {
         let Some(graph) = Graph::binary(set, block)? else {
             return Ok(None);
@@ -304,6 +315,7 @@ impl QuestionBook {
         if budget == 0 {
             return Ok(None);
         }
+        let factor = select(&graph);
         let mut states = BTreeMap::new();
         let mut index = Index::default();
         // Explicit postorder, one child at a time. A frame resumes at

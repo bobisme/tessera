@@ -181,8 +181,13 @@ fn main() -> Result<(), String> {
         );
     }
     println!("Separating independent chains:");
-    for (k, slot) in [(2, 1), (4, 1), (8, 1), (2, 3), (4, 3), (8, 3)] {
-        let n = 4 * k + 1;
+    let controls = [(2, 1), (4, 1), (8, 1), (2, 3), (4, 3), (8, 3)].map(|(k, s)| (k, 4, s));
+    let sweep = (4..=7).flat_map(|len| (0..len).map(move |slot| (3, len, slot)));
+    let extra = [2, 4]
+        .into_iter()
+        .flat_map(|k| (5..=7).flat_map(move |len| (0..len).map(move |s| (k, len, s))));
+    for (k, len, slot) in controls.into_iter().chain(sweep).chain(extra) {
+        let n = len * k + 1;
         let rule = |from, to| Difference {
             from,
             to,
@@ -190,8 +195,9 @@ fn main() -> Result<(), String> {
             max: 1,
         };
         let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
-        for i in (1..n).step_by(4) {
-            for (a, b) in [(0, i + slot), (i, i + 1), (i + 1, i + 2), (i + 2, i + 3)] {
+        for i in (1..n).step_by(len) {
+            for (a, b) in std::iter::once((0, i + slot)).chain((i..i + len - 1).map(|j| (j, j + 1)))
+            {
                 rules.push(rule(Output(a), Output(b)));
             }
         }
@@ -209,13 +215,21 @@ fn main() -> Result<(), String> {
             .ok_or("joint budget exceeded")?;
         joint.verify(&set, 0)?;
         assert_eq!(plan.depth(), joint.depth());
+        let auto = book
+            .automatic(&set, 0, 10000)?
+            .ok_or("automatic budget exceeded")?;
+        auto.verify(&set, 0)?;
+        assert_eq!(auto.depth(), joint.depth());
+        // Regression check for this family only.
+        assert_eq!(auto.states(), joint.states().min(plan.states()));
         println!(
-            "{k} chains, link to reading {}: {} joint solves, {} factored including {} products, {} reuses, {} questions.",
+            "{k} chains of {len}, link to reading {}: {} joint solves, {} factored including {} products, {} reuses, {} automatic solves, {} questions.",
             slot + 1,
             joint.states(),
             plan.states(),
             plan.products(),
             plan.reused(),
+            auto.states(),
             plan.depth()
         );
     }

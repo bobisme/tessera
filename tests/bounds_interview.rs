@@ -639,6 +639,16 @@ fn independent_residuals_consume_only_their_own_answers() {
         plan.verify(&set, 0).unwrap();
         assert!(plan.products() > 0 && plan.reused() > 0);
         assert!(book.factored(&set, 0, plan.states() - 1).unwrap().is_none());
+        let joint = book.internal(&set, 0, 1000).unwrap().unwrap();
+        let expected = if slot == 3 { &plan } else { &joint };
+        let limit = expected.states();
+        let auto = book.automatic(&set, 0, limit).unwrap().unwrap();
+        auto.verify(&set, 0).unwrap();
+        assert_eq!(
+            (auto.depth(), auto.states(), auto.products()),
+            (plan.depth(), limit, expected.products())
+        );
+        assert!(book.automatic(&set, 0, limit - 1).unwrap().is_none());
         let rows: Vec<_> = (0..1usize << n)
             .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
             .collect();

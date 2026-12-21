@@ -508,3 +508,22 @@ crosses parts, and that the recorded sum is correct. Replay consumes
 only the answers needed by each part and keeps its coordinate map and
 reversal flag local. The chain-family argument above is separate from
 the Lean proof.
+
+### Choosing a planner automatically
+
+`book.automatic(&set, block, budget)` scans the original block once in
+each direction. It chooses factored search if a reading has both:
+
+- a predecessor with no incoming edges and at least two outgoing edges;
+- another predecessor with an incoming edge and just one outgoing edge.
+
+The same test on reversed comparisons covers the opposite answer. A high
+answer at the second predecessor can fix the join and detach a prefix.
+Other paths can keep that prefix connected, so this is a heuristic.
+Only the selected planner runs. Both use the same certificate checker.
+If the budget runs out, the result is `None` even if the other strategy
+could have succeeded. `internal` and `factored` remain available directly.
+
+For the eight-chain examples above, automatic search uses 89 solves
+at the second reading and 401 at the fourth. The [comparison](../../notes/investigations/bn-2hp/report.md)
+records the first rule's misses and the revised rule's results on 64 layouts.
