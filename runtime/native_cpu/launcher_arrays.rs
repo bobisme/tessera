@@ -293,6 +293,28 @@ fn evaluate<T: Cell>(
             ranges.push(range);
             continue;
         }
+        if matches!(stage.action, Action::Take) {
+            // Same check, message and counts as the stock `take`.
+            let count = stage.count.ok_or_else(protocol)?;
+            let root = *slots.get(stage.index).ok_or_else(protocol)?;
+            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+            let &[len] = shapes.get(stage.index).ok_or_else(protocol)?.as_slice() else {
+                return Err(protocol());
+            };
+            if range.len() != len {
+                return Err(protocol());
+            }
+            if len < count {
+                let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+                let mut failure = describe(site, "bounds", &len.to_string());
+                failure.counts = Some(("elements", len, count));
+                return Err(failure);
+            }
+            slots.push(root);
+            shapes.push(vec![count]);
+            ranges.push(range.start..range.start + count);
+            continue;
+        }
         if matches!(stage.action, Action::Slice) {
             let [axis, start, end] = stage.operands.as_slice() else {
                 return Err(protocol());

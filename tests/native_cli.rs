@@ -153,6 +153,12 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
     )
     .unwrap();
     fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
+    // The deployment fixture: `frequencies` is unreachable from `main`.
+    fs::write(
+        root.join("take.tes"),
+        include_str!("fixtures/native-deployment/numerical.tes"),
+    )
+    .unwrap();
     fs::write(
         root.join("array.tes"),
         "f(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
@@ -431,15 +437,25 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                 ][..],
             ),
             ("reuse", &[("1 2 3", &[][..])][..]),
+            (
+                "take",
+                &[
+                    ("1 2 3 400", &[][..]),
+                    ("1 2", &[]),
+                    ("", &[]),
+                    ("9223372036854775807 1 7", &[]),
+                    ("1 2 3 9223372036854775807 9223372036854775807", &[]),
+                ][..],
+            ),
         ] {
             let input_source = root.join(format!("{name}.tes"));
             let executable = root.join(format!("{backend}-{name}"));
             let mut command = build(backend, &input_source, &executable, path);
             let dump = root.join(format!("{backend}-{name}.ssa"));
-            if matches!(name, "fusion" | "vector" | "array") {
+            if matches!(name, "fusion" | "vector" | "array" | "take") {
                 command.arg("--native-fusion");
             }
-            let explain = matches!(name, "fusion" | "vector" | "reuse" | "array");
+            let explain = matches!(name, "fusion" | "vector" | "reuse" | "array" | "take");
             if explain {
                 command.arg("--dump-ssa").arg(&dump);
             }
@@ -470,6 +486,14 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                         "ordered: publish slot=0",
                         "runtime-reuse=eligible candidates=0",
                     ],
+                    "take" => &[
+                        "fn0 \"slot2_sum\"",
+                        "fusion=no-eligible-region regions=0",
+                        "fusion-barrier start=0 before=0 reason=take-view",
+                        "ordered: stage=0 result-slot=1 take-view source-slot=0 prefix=3 checked-length",
+                        "ordered: stage=1 result-slot=2 sum kernel=fn0 operand-slots=[1]",
+                        "runtime-reuse=refused reason=Unsupported",
+                    ],
                     "reuse" => &[
                         "fusion=disabled regions=0",
                         "runtime-reuse=eligible candidates=1",
@@ -480,6 +504,22 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                 };
                 for explanation in explanations {
                     assert!(text.contains(explanation), "{explanation}\n{text}");
+                }
+                if name == "take" {
+                    // Only `main`'s sum kernel is emitted; the unreachable
+                    // `frequencies` helper never enters the module or the
+                    // artifact.
+                    assert_eq!(text.matches("\nfn").count(), 1, "{text}");
+                    assert!(!text.contains("frequencies") && !text.contains("unselected"));
+                    let artifact = fs::read(&executable).unwrap();
+                    for absent in [&b"frequencies"[..], b"unselected", b"nc_table_i64", b"tessera_fn_1"] {
+                        assert!(
+                            !artifact.windows(absent.len()).any(|w| w == absent),
+                            "{}",
+                            String::from_utf8_lossy(absent)
+                        );
+                    }
+                    assert!(artifact.windows(12).any(|w| w == b"tessera_fn_0"));
                 }
             }
             let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();

@@ -19,6 +19,7 @@ fn explanations_show_view_actions_and_fusion_barriers() {
             "main(x) : Matrix Int m n → Matrix Int m 2 ← x → sliceAxis 1 1 3\n",
             "slice-view",
         ),
+        ("take", "main(xs) ← xs → take 2 → sum\n", "take-view"),
     ] {
         let entry = dir.path().join(format!("{name}.tes"));
         fs::write(&entry, source).unwrap();
@@ -43,6 +44,109 @@ fn explanations_show_view_actions_and_fusion_barriers() {
                 );
             })
             .unwrap();
+    }
+}
+
+#[test]
+fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(&entry, "main(xs) ← (xs → take 2) + (xs → take 2 → take 1 → sum)\n").unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    linked
+        .with_native_launcher(false, false, |_, launcher, _| {
+            let program = array_wire::Array::decode(&launcher.bytes).unwrap();
+            let takes = program
+                .boundaries
+                .iter()
+                .filter_map(|boundary| boundary.stage.as_ref())
+                .filter(|stage| matches!(stage.action, array_wire::Action::Take))
+                .map(|stage| {
+                    let site = stage.shape_error.as_ref().unwrap();
+                    assert_eq!(site.operation, "take");
+                    assert!(site.before.ends_with("got "), "{}", site.before);
+                    assert!(stage.operands.is_empty() && stage.arithmetic.is_empty());
+                    (stage.index, stage.count.unwrap(), site.after)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                takes,
+                [(0, 2, " (from %0)"), (0, 2, " (from %0)"), (2, 1, " (from %2)")]
+            );
+            // The 8-byte prefix follows the action, source slot and a zero
+            // operand count. A nonzero operand count or a truncated prefix
+            // must not decode.
+            let mut pattern = vec![array_wire::Action::Take as u8, 0, 0, 0, 0, 0];
+            pattern.extend_from_slice(&2u64.to_le_bytes());
+            let at = launcher
+                .bytes
+                .windows(pattern.len())
+                .position(|w| w == pattern)
+                .unwrap();
+            let mut operands = launcher.bytes.clone();
+            operands[at + 5] = 1;
+            assert!(array_wire::Array::decode(&operands).is_none());
+            let mut truncated = launcher.bytes.clone();
+            truncated.truncate(at + 9);
+            assert!(array_wire::Array::decode(&truncated).is_none());
+            let mut action_only = launcher.bytes.clone();
+            action_only[at] = 0xff;
+            assert!(array_wire::Array::decode(&action_only).is_none());
+        })
+        .unwrap();
+    let clang = Clang::discover().ok();
+    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let launcher = distribution_launcher(dir.path());
+    let reference = linked.composite_program().unwrap();
+    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+        for input in [&b"1 2 3"[..], b"1", b"", b"9223372036854775807 0 5"] {
+            let mut command = Command::new(&executable);
+            command.arg("--json");
+            command.env("TESSERA_TEST_ARRAY_ALLOCATIONS", "1");
+            let output = invoke(&mut command, input);
+            let xs = std::str::from_utf8(input)
+                .unwrap()
+                .split_whitespace()
+                .map(|word| word.parse().unwrap())
+                .collect::<Vec<i64>>();
+            let staging = String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .filter(|line| line.starts_with("array staging: "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            match reference.run_with_failure(&xs, false) {
+                Ok(expected) => {
+                    assert!(output.status.success(), "{output:?}");
+                    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+                    // Only the pointwise result is staged; takes are views.
+                    assert_eq!(staging, ["array staging: 2"], "{output:?}");
+                }
+                Err(expected) => {
+                    assert_eq!(output.status.code(), Some(1), "{output:?}");
+                    assert!(output.stdout.is_empty());
+                    let json = String::from_utf8_lossy(&output.stderr)
+                        .lines()
+                        .filter(|line| !line.starts_with("array staging: "))
+                        .collect::<String>();
+                    let failure: serde_json::Value = serde_json::from_str(&json).unwrap();
+                    let expected = linked.execution_failure(expected);
+                    assert_eq!(failure["message"], expected.message);
+                    assert_eq!(failure["operation"], expected.operation.unwrap());
+                    if expected.class == FailureClass::Bounds {
+                        // Short inputs fail at the first take, before staging.
+                        assert_eq!(failure["class"], "bounds");
+                        assert_eq!(failure["counts"]["observed"], input.len().min(1));
+                        assert_eq!(failure["counts"]["permitted"], 2);
+                    } else {
+                        assert_eq!(failure["class"], "arithmetic");
+                    }
+                    let staged = usize::from(expected.class != FailureClass::Bounds);
+                    assert_eq!(staging.len(), staged, "{output:?}");
+                }
+            }
+        }
     }
 }
 

@@ -26,6 +26,45 @@
       ]
     },
     {
+      "name": "vector-take",
+      "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← xs → take 3 → sum\n",
+      "cases": [
+        {"args": [], "input": "1 2 3 400"},
+        {"args": [], "input": "1 2 3"},
+        {"args": [], "input": "1 2 3 9223372036854775807 9223372036854775807"},
+        {"args": [], "input": "", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 0, "permitted": 3, "unit": "elements"}, "declaration": {"end": 24, "file": "$SOURCE", "line": 3, "start": 20}, "message": "$SOURCE:line 3: take 3 requires length ≥ 3, got 0 (from %0)", "operation": "take"}}},
+        {"args": [], "input": "1 2", "failure": true, "stock_plain_stderr": "take 3 requires length ≥ 3, got 2\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 2, "permitted": 3, "unit": "elements"}, "declaration": {"end": 24, "file": "$SOURCE", "line": 3, "start": 20}, "message": "$SOURCE:line 3: take 3 requires length ≥ 3, got 2 (from %0)", "operation": "take"}}},
+        {"args": [], "input": "9223372036854775807 1 7", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 34, "file": "$SOURCE", "line": 3, "start": 31}, "message": "$SOURCE:line 3: sum overflow (i64) (from %1)", "operation": "sum"}}},
+        {"args": [], "input": "1 2 nope", "failure": true}
+      ]
+    },
+    {
+      "name": "vector-take-view",
+      "source": "main(xs) ← xs → take 3 → take 2\n",
+      "cases": [
+        {"args": [], "input": "5 6 7 8"},
+        {"args": [], "input": "-4 9 1"},
+        {"args": [], "input": "5 6", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 2, "permitted": 3, "unit": "elements"}, "declaration": {"end": 24, "file": "$SOURCE", "line": 1, "start": 20}, "message": "$SOURCE:line 1: take 3 requires length ≥ 3, got 2 (from %0)", "operation": "take"}}}
+      ]
+    },
+    {
+      "name": "vector-take-shared",
+      "source": "main(xs) ← (xs → take 2) + (xs → take 2)\n",
+      "cases": [
+        {"args": [], "input": "1 2 3"},
+        {"args": [], "input": "-5 6"},
+        {"args": [], "input": "1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 1, "permitted": 2, "unit": "elements"}, "declaration": {"end": 25, "file": "$SOURCE", "line": 1, "start": 21}, "message": "$SOURCE:line 1: take 2 requires length ≥ 2, got 1 (from %0)", "operation": "take"}}}
+      ]
+    },
+    {
+      "name": "vector-take-zero",
+      "source": "main(xs) ← xs → take 0 → length\n",
+      "cases": [
+        {"args": [], "input": ""},
+        {"args": [], "input": "1 2"}
+      ]
+    },
+    {
       "name": "array",
       "generate": true,
       "source": "f(x, y) : Vec Int n × Int → Int ← sum ((x + y) × (x - 2))\n",
@@ -96,6 +135,7 @@
   ],
   "unsupported": [
     {"name": "to-byte", "source": "f(n) : Int → Int ← toByte(n)\n", "reason": "outside the native scalar subset"},
+    {"name": "reachable-frequencies", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← xs → take 3 → frequencies\n", "reason": "native SSA does not lower 'frequencies'"},
     {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"},
     {
       "name": "ordered-effects",

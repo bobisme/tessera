@@ -82,6 +82,7 @@ fn verified_reuse_on_real_array_launcher() {
                 operands: vec![],
                 axes: None,
                 reshape: None,
+                count: None,
                 arithmetic: vec![],
                 shape_error: None,
             };

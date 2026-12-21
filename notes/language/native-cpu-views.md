@@ -15,7 +15,18 @@ read-only operands and disjoint writable staging. A slice on any axis retains
 its owner when the selected logical range is contiguous. Noncontiguous slices
 are materialized in row-major order to satisfy the existing contiguous kernel
 ABI; unlike the stock view, that materialization can fail at allocation. Empty
-slices share their owner without staging. Flatten, reshape and slice all refuse
+slices share their owner without staging.
+
+Integer vector `take k` is a leading-prefix view of the same owner; it
+never copies. Before any later stage runs, it checks that the source has at
+least `k` elements. A shorter source fails with the interpreter's bounds
+message, authored span, `(from %n)` source slot and element counts. The
+count is a static nonnegative integer up to `usize::MAX`; the parser rejects
+negative or unrepresentable counts, and the checker rejects statically
+impossible takes. Unselected helpers that use unsupported operations are not
+lowered or linked. Reaching one from `main` still refuses the build.
+
+Flatten, reshape, slice and take all refuse
 the opt-in reuse planner for the whole plan, even after a view's last use.
 Fusion treats each view as a barrier and accounts for source and shape witnesses.
 

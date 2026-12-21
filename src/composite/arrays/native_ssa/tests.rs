@@ -587,6 +587,52 @@ fn vector_filter_compacts_and_reduces_in_filtered_logical_order() {
 }
 
 #[test]
+fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
+    use Constant::I64 as I;
+    let max = i64::MAX;
+    let rows: &[(&str, &[&[i64]])] = &[
+        (
+            "f(xs) ← xs → take 3 → sum\n",
+            &[&[1, 2, 3, 400], &[1, 2, 3], &[], &[1, 2], &[max, 1, 7], &[1, 2, 3, max, max]],
+        ),
+        ("f(xs) ← xs → take 3 → take 2\n", &[&[5, 6, 7, 8], &[5, 6], &[-4, 9, 1]]),
+        ("f(xs) ← (xs → take 2) + (xs → take 2)\n", &[&[1, 2, 3], &[1], &[max, 0]]),
+        ("f(xs) ← xs → take 0 → length\n", &[&[], &[1, 2]]),
+        ("f(xs) ← xs → take 18446744073709551615 → sum\n", &[&[1]]),
+    ];
+    for (source, inputs) in rows {
+        let program = Program::parse(source).unwrap();
+        let entry = program.native_array(None).unwrap();
+        assert!(
+            entry.steps.iter().any(|step| matches!(step, StepAction::Take { .. })),
+            "{source}"
+        );
+        for xs in *inputs {
+            let cells = xs.iter().copied().map(I).collect::<Vec<_>>();
+            let got = run(&entry, &cells, "", &mut vec![]);
+            let expected = program
+                .graph
+                .run_with_failure(xs.to_vec(), false, crate::Value::clone)
+                .map(|output| output.fields.into_iter().next().unwrap().1);
+            match (got, expected) {
+                (Ok((Value::Scalar(I(got)), shape)), Ok(crate::Value::Int(want))) => {
+                    assert!(shape.is_empty());
+                    assert_eq!(got, want, "{source} {xs:?}");
+                }
+                (Ok((Value::Dense(got), shape)), Ok(crate::Value::Vector(want))) => {
+                    assert_eq!(shape, [want.len()], "{source} {xs:?}");
+                    assert_eq!(got, want.iter().copied().map(I).collect::<Vec<_>>());
+                }
+                (Err(got), Err(want)) => assert_eq!(got, want, "{source} {xs:?}"),
+                (got, want) => panic!("{source} {xs:?}: {got:?} vs {want:?}"),
+            }
+        }
+    }
+    // Statically impossible takes are refused before any native lowering.
+    assert!(Program::parse("f(xs) : Vec Int 1 → Int ← xs → take 2 → sum\n").is_err());
+}
+
+#[test]
 fn bad_private_capacity_is_rejected_before_any_store() {
     use Constant::I64 as I;
     let program =

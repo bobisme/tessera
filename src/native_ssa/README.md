@@ -293,7 +293,8 @@ For dense ranks two through eight, [axis reductions](../../notes/language/native
 iterate output cells in row-major order and report the failing input's
 logical index. A zero-length reduction axis contributes the additive identity.
 The [view and gradient profile](../../notes/language/native-cpu-views.md)
-describes retained roots, materialization and reuse restrictions.
+describes retained roots, materialization and reuse restrictions. It also
+covers the checked integer vector `take` prefix view, which emits no kernel.
 
 ## Opt-in pointwise fusion
 

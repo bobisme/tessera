@@ -11,7 +11,8 @@ the same comparison; there are no stock Rust diagnostic exceptions.
 
 Rebuild a stock executable to get the aligned `--json` diagnostics. Tools
 that consume the earlier JSON may see different messages and source fields:
-vector sum and array arithmetic now report authored locations; invalid
+vector sum, vector `take` bounds failures and array arithmetic now report
+authored locations; invalid
 vector words report the input line without a source declaration; unescaped
 string controls and invalid surrogate pairs include a reason and byte
 location; invalid UTF-8 in scalar stdin is a diagnostic
@@ -28,6 +29,11 @@ Seed 734 generates the original scalar, vector, array and matrix inputs,
 plus varied array lengths and rectangular and empty matrix dimensions. Text
 covers the eight original `text.tes` rows, embedded NUL, malformed UTF-8 and
 JSON, owned Unicode slices, checked byte boundaries, and split counts.
+The `vector-take` rows use the deployment fixture: an unselected
+`frequencies` helper beside `take 3 → sum`. They cover short and empty
+inputs, an exact-length prefix, overflow inside the prefix and ignored
+overflowing elements after it. Chained, shared and zero-length takes cover
+the prefix view. Reaching `frequencies` from `main` is a refusal control.
 Frozen failure traces assert the selected
 operation, source span and any reported logical index when failures compete.
 The interpreter and stock Rust additionally verify exact effect output up

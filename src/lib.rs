@@ -211,6 +211,17 @@ impl Op {
         }
     }
 
+    /// The unlocated failure of `take n` on a vector of `len < n` elements.
+    /// Native launchers reproduce this message and its counts exactly.
+    fn take_failure(n: usize, len: usize) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::Bounds,
+            "take",
+            format!("take {n} requires length ≥ {n}, got {len}"),
+        )
+        .with_counts("elements", len, n)
+    }
+
     fn arithmetic_failure(&self, message: impl Into<String>) -> ExecutionFailure {
         ExecutionFailure::new(FailureClass::Arithmetic, self.operation(), message)
     }
@@ -287,14 +298,7 @@ impl Op {
                 Value::Vector(ranked.into_iter().map(|(key, _)| key).collect())
             }
             (Self::Take(n), Value::Vector(xs)) => {
-                let prefix = xs.get(..*n).ok_or_else(|| {
-                    ExecutionFailure::new(
-                        FailureClass::Bounds,
-                        self.operation(),
-                        format!("take {n} requires length ≥ {n}, got {}", xs.len()),
-                    )
-                    .with_counts("elements", xs.len(), *n)
-                })?;
+                let prefix = xs.get(..*n).ok_or_else(|| Self::take_failure(*n, xs.len()))?;
                 Value::Vector(prefix.to_vec())
             }
             (Self::SelectRank(rank), Value::Vector(xs)) => Self::select_rank(*rank, xs, false)?,

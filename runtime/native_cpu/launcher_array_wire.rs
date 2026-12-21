@@ -28,6 +28,8 @@ pub enum Action {
     Reshape = 12,
     Slice = 13,
     SumAxis = 14,
+    /// Checked leading prefix of a rank-one vector; no kernel.
+    Take = 15,
 }
 
 impl Action {
@@ -47,6 +49,7 @@ impl Action {
             12 => Self::Reshape,
             13 => Self::Slice,
             14 => Self::SumAxis,
+            15 => Self::Take,
             _ => return None,
         })
     }
@@ -103,6 +106,8 @@ pub struct Stage<'a> {
     pub operands: Vec<usize>,
     pub axes: Option<[usize; 2]>,
     pub reshape: Option<Vec<ViewAxis>>,
+    /// Required prefix length of a `Take` view.
+    pub count: Option<usize>,
     pub arithmetic: Vec<(usize, Diagnostic<'a>)>,
     pub shape_error: Option<Diagnostic<'a>>,
 }
@@ -218,7 +223,8 @@ impl<'a> Array<'a> {
                     return None;
                 }
                 if matches!(action, Action::Slice) && operands != 3
-                    || matches!(action, Action::Reshape | Action::Flatten) && operands != 0
+                    || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
+                        && operands != 0
                 {
                     return None;
                 }
@@ -229,6 +235,11 @@ impl<'a> Array<'a> {
                     Some([usize::from(cursor.byte()?), 0])
                 } else if matches!(action, Action::SwapAxes) {
                     Some([usize::from(cursor.byte()?), usize::from(cursor.byte()?)])
+                } else {
+                    None
+                };
+                let prefix = if matches!(action, Action::Take) {
+                    Some(cursor.wide()?)
                 } else {
                     None
                 };
@@ -295,6 +306,7 @@ impl<'a> Array<'a> {
                     operands,
                     axes,
                     reshape,
+                    count: prefix,
                     arithmetic,
                     shape_error,
                 })

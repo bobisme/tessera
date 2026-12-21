@@ -544,7 +544,12 @@ if use{src} {{for &x in v{src}.iter() {{
                     node.call_span.clone(),
                 );
                 match node.op {
-                    Op::Take(k) => writeln!(code, "if len{a}<{k}{{return Err({site}.fail(FailureClass::Bounds,format!(\"take {k} requires length ≥ {k}, got {{}}\",len{a})).with_counts(\"elements\",len{a},{k}))}}"),
+                    // JSON carries the interpreter's located message, as for `sum`.
+                    Op::Take(k) => {
+                        let prefix = sites.line_prefix(node.line);
+                        let suffix = format!(" (from %{a})");
+                        writeln!(code, "if len{a}<{k}{{return Err({site}.fail(FailureClass::Bounds,format!(\"take {k} requires length ≥ {k}, got {{}}\",len{a})).with_counts(\"elements\",len{a},{k}).with_json_message_affixes({prefix:?},{suffix:?}))}}")
+                    }
                     Op::SelectRank(_) => writeln!(code, "if len{a}==0{{return Err({site}.fail(FailureClass::Bounds,\"rank selection requires nonempty input\").with_counts(\"elements\",0,1))}}"),
                     Op::Binary(_, b) if a != b && vector(self.graph.ty(a)) && vector(self.graph.ty(b)) => writeln!(code, "if len{a}!=len{b}{{return Err({site}.fail(FailureClass::Bounds,format!(\"incompatible lengths {{}} and {{}}\",len{a},len{b})).with_counts(\"elements\",len{b},len{a}))}}"),
                     _ => Ok(()),

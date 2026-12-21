@@ -68,6 +68,12 @@ enum StepAction {
         start: usize,
         end: usize,
     },
+    /// Checked leading prefix of a rank-one vector (`take count`). It
+    /// fails before any later stage when the source is shorter.
+    Take {
+        source: usize,
+        count: usize,
+    },
     Run(Stage),
 }
 
@@ -218,6 +224,12 @@ impl<'a> NativeArray<'a> {
         );
         for (index, node) in graph.nodes.iter().enumerate() {
             let src = node.source;
+            if let Op::Take(count) = node.op {
+                // A view needs no kernel; the launcher and in-process
+                // binder check the source extent in plan order.
+                entry.steps.push(StepAction::Take { source: src, count });
+                continue;
+            }
             let (kernel, args) = match node.op {
                 Op::Positive => (Kernel::Positive, vec![src]),
                 Op::Length => (Kernel::Length, vec![src]),
@@ -432,6 +444,11 @@ impl<'a> NativeArray<'a> {
             failure.message = format!("{op:?} %{} %{rhs}: {failure}", node.source);
         }
         self.remap(graph.operation_failure(node, failure))
+    }
+
+    /// The located interpreter failure for `take count` on `len` elements.
+    fn take_failure(&self, index: usize, count: usize, len: usize) -> ExecutionFailure {
+        self.vector_failure(index, Op::take_failure(count, len))
     }
 
     fn arithmetic_failure(
@@ -670,6 +687,23 @@ impl BoundArray<'_, '_> {
                     )?;
                     values.push(Some(value));
                     (values.len() - 1, layout.shape)
+                }
+                StepAction::Take { source, count } => {
+                    let &[len] = shapes[*source].as_slice() else {
+                        return Err(protocol_error());
+                    };
+                    if len < *count {
+                        return Err(entry.take_failure(index, *count, len));
+                    }
+                    let value = slice(
+                        values[roots[*source]].as_ref().expect("typed operand"),
+                        &shapes[*source],
+                        0,
+                        0,
+                        *count,
+                    )?;
+                    values.push(Some(value));
+                    (values.len() - 1, vec![*count])
                 }
                 StepAction::Run(stage) => {
                     let call = entry.prepare(index, stage, &shapes)?;

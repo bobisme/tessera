@@ -93,6 +93,13 @@ fn explain_array(
         match stage.action {
             Action::Input => writeln!(out, "admit input={}", stage.index).unwrap(),
             Action::Alias => writeln!(out, "alias source-slot={}", stage.index).unwrap(),
+            Action::Take => writeln!(
+                out,
+                "take-view source-slot={} prefix={} checked-length",
+                stage.index,
+                stage.count.unwrap_or_default()
+            )
+            .unwrap(),
             Action::Flatten | Action::Reshape | Action::Slice => {
                 let kind = match stage.action {
                     Action::Flatten => "flatten-view",
@@ -122,7 +129,8 @@ fn explain_array(
                     | Action::Alias
                     | Action::Flatten
                     | Action::Reshape
-                    | Action::Slice => unreachable!(),
+                    | Action::Slice
+                    | Action::Take => unreachable!(),
                 };
                 writeln!(
                     out,

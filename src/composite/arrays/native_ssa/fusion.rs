@@ -49,7 +49,9 @@ impl NativeArray<'_> {
                         _ => {}
                     }
                 }
-            } else if let StepAction::Slice { source, .. } = action {
+            } else if let StepAction::Slice { source, .. } | StepAction::Take { source, .. } =
+                action
+            {
                 last_use[*source] = Some(index);
             }
         }
@@ -80,6 +82,7 @@ impl NativeArray<'_> {
                 StepAction::Flatten(_) => Err("flatten-view"),
                 StepAction::Reshape { .. } => Err("reshape-view"),
                 StepAction::Slice { .. } => Err("slice-view"),
+                StepAction::Take { .. } => Err("take-view"),
             }
         };
         let mut barrier = |start, before, reason| {

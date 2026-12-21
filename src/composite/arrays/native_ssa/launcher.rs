@@ -139,6 +139,17 @@ impl NativeArray<'_> {
                     template(&mut bytes, &failure, array_wire::DETAIL)?;
                     continue;
                 }
+                if let StepAction::Take { source, count } = next {
+                    operation(&mut bytes, Action::Take, *source, &[])?;
+                    bytes.extend_from_slice(&(*count as u64).to_le_bytes());
+                    bytes.extend([0, 1]);
+                    // The launcher substitutes the observed length for the
+                    // last occurrence of this sample in the stock message.
+                    let sample = usize::MAX;
+                    let failure = self.take_failure(index, *count, sample);
+                    template(&mut bytes, &failure, &sample.to_string())?;
+                    continue;
+                }
                 if let StepAction::Reshape { source, axes } = next {
                     operation(&mut bytes, Action::Reshape, *source, &[])?;
                     bytes.push(axes.len() as u8);
@@ -182,9 +193,10 @@ impl NativeArray<'_> {
                 let (action, input) = match next {
                     StepAction::Input(input) => (Action::Input, *input),
                     StepAction::Flatten(slot) => (Action::Flatten, *slot),
-                    StepAction::Run(_) | StepAction::Reshape { .. } | StepAction::Slice { .. } => {
-                        unreachable!()
-                    }
+                    StepAction::Run(_)
+                    | StepAction::Reshape { .. }
+                    | StepAction::Slice { .. }
+                    | StepAction::Take { .. } => unreachable!(),
                 };
                 operation(&mut bytes, action, input, &[])?;
                 bytes.extend([0, 0]);
