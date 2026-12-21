@@ -92,18 +92,17 @@ launcher. A public boundary without dynamic result support must refuse
 variable-sized outputs there. A result that aliases an input still needs
 an independent copy before owned publication.
 
-For matrix products (`bn-3gd4`), extend the stage binder in
-`src/composite/arrays/native_ssa.rs` and the ordered loops in
-`src/composite/arrays/native_ssa/kernel.rs`. Validate contraction and batch
-extents before preparing private output. Check depth in order for each
-row-major cell and carry the cell lane independently of the depth index.
-The integer oracle distinguishes `matmul product overflow` from
-`matmul sum overflow`; floating operands use the oracle's `non-finite
-matrix product` diagnostic. Zero depth writes the additive identity without
-reading either operand. Test the matrix stage before a following reduction
-so a later cell's product failure still wins over that reduction. Admit
-canonical offset views only; explicitly materialize transposed views before
-the private binding or refuse them.
+Matrix products use two input buffers, one private output buffer, then
+`[batches, rows, depth, columns]` as I64 arguments. The stage binder checks
+contraction and batch extents before preparing output. The kernel checks
+all three buffer lengths, then visits each row-major cell and accumulates
+its depth terms in order. The cell lane is independent of the depth index.
+Integer multiply and accumulation have distinct sites and diagnostics;
+floating multiply and accumulation have distinct sites and share the
+interpreter's non-finite matrix product diagnostic. Zero depth writes the
+additive identity without reading either operand. The complete matrix
+stage precedes any following reduction. Authored axis swaps materialize a
+canonical buffer; raw noncanonical views still refuse at ABI admission.
 
 ## Examples
 

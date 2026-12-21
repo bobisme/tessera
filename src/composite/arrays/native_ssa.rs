@@ -24,6 +24,11 @@ enum Kernel {
     Length,
     Sum,
     Positive,
+    Matmul,
+    SwapAxes {
+        axes: [usize; 2],
+        rank: usize,
+    },
     Binary {
         math: ssa::Math,
         dense: [bool; 2],
@@ -129,6 +134,14 @@ impl<'a> NativeArray<'a> {
                 }
                 Sum => (Kernel::Sum, vec![step.src]),
                 Length => (Kernel::Length, vec![step.src]),
+                Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
+                Swap(a, b) => (
+                    Kernel::SwapAxes {
+                        axes: [a, b],
+                        rank: plan.slots[step.src].len(),
+                    },
+                    vec![step.src],
+                ),
                 Binary(op, rhs) => {
                     let math = match op {
                         "+" => ssa::Math::Add,
@@ -392,9 +405,25 @@ impl<'a> NativeArray<'a> {
         self.remap(graph.operation_failure(node, failure))
     }
 
-    fn arithmetic_failure(&self, index: usize, kernel: Kernel, lane: usize) -> ExecutionFailure {
+    fn arithmetic_failure(
+        &self,
+        index: usize,
+        kernel: Kernel,
+        lane: usize,
+        accumulation: bool,
+    ) -> ExecutionFailure {
         match self.source {
             Source::Ranked(_) => {
+                if matches!(kernel, Kernel::Matmul) {
+                    // The private reply includes the cell lane. The Rust
+                    // diagnostic has no index for matrix arithmetic.
+                    let reason = match (self.element, accumulation) {
+                        (ssa::Scalar::I64, false) => "matmul product overflow",
+                        (ssa::Scalar::I64, true) => "matmul sum overflow",
+                        _ => "non-finite matrix product",
+                    };
+                    return self.array_failure(index, TensorFailure::arithmetic(reason));
+                }
                 let reason = match kernel {
                     Kernel::Sum => "sum overflow",
                     Kernel::Binary { .. } => "elementwise overflow or division by zero",
@@ -428,6 +457,44 @@ impl<'a> NativeArray<'a> {
         let mut scalars = vec![];
         let (shape, capacity) = match stage.kernel {
             Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
+            Kernel::Matmul => {
+                let left = &shapes[stage.operands[0]];
+                let right = &shapes[stage.operands[1]];
+                // Check the same runtime conditions as Tensor::matmul_path,
+                // even when the typed plan proved them symbolically.
+                let mismatch = || {
+                    self.array_failure(index, TensorFailure::bounds("matmul dimension mismatch"))
+                };
+                let (Some((batch, &[rows, depth])), Some((rhs_batch, &[inner, columns]))) =
+                    (left.split_last_chunk::<2>(), right.split_last_chunk::<2>())
+                else {
+                    return Err(mismatch());
+                };
+                if batch != rhs_batch || depth != inner {
+                    return Err(mismatch());
+                }
+                let mut shape = left.clone();
+                *shape.last_mut().expect("matrix rank") = columns;
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                let batch = volume_checked(batch).expect("bound matrix batch");
+                scalars.extend([batch, rows, depth, columns].map(|n| ssa::Constant::I64(n as i64)));
+                (shape, Some(count))
+            }
+            Kernel::SwapAxes { axes: [a, b], .. } => {
+                let input = &shapes[stage.operands[0]];
+                let mut shape = input.clone();
+                let mut strides = array_view::strides(input);
+                shape.swap(a, b);
+                strides.swap(a, b);
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                scalars.push(ssa::Constant::I64(count as i64));
+                for (&extent, stride) in shape.iter().zip(strides) {
+                    scalars.extend([extent, stride].map(|n| ssa::Constant::I64(n as i64)));
+                }
+                (shape, Some(count))
+            }
             Kernel::Length if self.element == ssa::Scalar::F32 => {
                 // All admitted vector lengths fit the exact-integer range
                 // of F32. Pass the already-bound bits instead of adding a
@@ -530,7 +597,8 @@ impl BoundArray<'_, '_> {
                             (value, shape)
                         }
                         KernelReply::Failed { site, lane }
-                            if Some(site) == stage.sites.arithmetic =>
+                            if Some(site) == stage.sites.arithmetic
+                                || Some(site) == stage.sites.accumulation =>
                         {
                             let logical_len = match stage.kernel {
                                 Kernel::Sum => volume_checked(&shapes[stage.operands[0]])
@@ -541,7 +609,12 @@ impl BoundArray<'_, '_> {
                                 .and_then(|i| usize::try_from(i).ok())
                                 .filter(|&i| i < logical_len)
                                 .ok_or_else(protocol_error)?;
-                            return Err(entry.arithmetic_failure(index, stage.kernel, lane));
+                            return Err(entry.arithmetic_failure(
+                                index,
+                                stage.kernel,
+                                lane,
+                                Some(site) == stage.sites.accumulation,
+                            ));
                         }
                         KernelReply::Failed { site, .. } if Some(site) == stage.sites.bounds => {
                             return Err(module.static_failure(site).ok_or_else(protocol_error)?);

@@ -5,6 +5,7 @@ use crate::native_ssa::builder::Builder;
 #[derive(Clone, Copy)]
 pub(super) struct Sites {
     pub(super) arithmetic: Option<SiteId>,
+    pub(super) accumulation: Option<SiteId>,
     pub(super) bounds: Option<SiteId>,
 }
 
@@ -32,6 +33,26 @@ pub(super) fn compile(
         Kernel::Sum if scalar_sum => (vec![ty], vec![ty], false, false, true),
         Kernel::Sum => (vec![buffer], vec![ty], true, false, true),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
+        Kernel::Matmul => (
+            vec![
+                buffer,
+                buffer,
+                buffer,
+                Type::I64,
+                Type::I64,
+                Type::I64,
+                Type::I64,
+            ],
+            vec![],
+            true,
+            true,
+            true,
+        ),
+        Kernel::SwapAxes { rank, .. } => {
+            let mut params = vec![buffer, buffer, Type::I64];
+            params.extend(std::iter::repeat_n(Type::I64, 2 * rank));
+            (params, vec![], true, true, false)
+        }
         Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
         Kernel::Binary { dense, rank, .. } => {
             let mut params: Vec<_> = dense
@@ -44,6 +65,16 @@ pub(super) fn compile(
     };
     let origin = module.add_origin(origin);
     let arithmetic = arithmetic
+        .then(|| {
+            module.add_failure_site(FailureSite {
+                class: FailureClass::Arithmetic,
+                operation: operation.into(),
+                message: None,
+                origin: Some(origin),
+            })
+        })
+        .transpose()?;
+    let accumulation = matches!(kernel, Kernel::Matmul)
         .then(|| {
             module.add_failure_site(FailureSite {
                 class: FailureClass::Arithmetic,
@@ -75,7 +106,11 @@ pub(super) fn compile(
             can_fail: arithmetic.is_some() || bounds.is_some(),
         },
     )?;
-    let sites = Sites { arithmetic, bounds };
+    let sites = Sites {
+        arithmetic,
+        accumulation,
+        bounds,
+    };
     let metadata = Metadata {
         origin: Some(origin),
         reason: None,
@@ -105,6 +140,14 @@ pub(super) fn compile(
             }
             Kernel::Sum => vec![builder.sum(args[0], element, scalar_sum)?],
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
+            Kernel::Matmul => {
+                builder.matmul(&args, element)?;
+                vec![]
+            }
+            Kernel::SwapAxes { .. } => {
+                builder.permute(&args)?;
+                vec![]
+            }
             Kernel::Binary { math, rank: 0, .. } => {
                 let lane = builder.int(0)?;
                 vec![builder.checked(math, args[0], args[1], sites.arithmetic.unwrap(), lane)?]
@@ -119,8 +162,6 @@ pub(super) fn compile(
     Ok((function, sites))
 }
 
-/// Future matrix products use the same ordered fold and checked element
-/// access. Carry the row-major cell lane separately from its depth cursor.
 struct LoopBuilder<'a, 'module> {
     b: &'a mut Builder<'module>,
     current: BlockId,
@@ -135,6 +176,15 @@ impl LoopBuilder<'_, '_> {
 
     fn int(&mut self, value: i64) -> Result<ValueId, Error> {
         self.one(Op::Const(Constant::I64(value)))
+    }
+
+    fn zero(&mut self, element: Scalar) -> Result<ValueId, Error> {
+        self.one(Op::Const(match element {
+            Scalar::I64 => Constant::I64(0),
+            Scalar::F32 => Constant::F32(0),
+            Scalar::F64 => Constant::F64(0),
+            Scalar::Bool => unreachable!("numeric array kernel"),
+        }))
     }
 
     fn block(&mut self, types: &[Type]) -> Result<BlockId, Error> {
@@ -242,12 +292,7 @@ impl LoopBuilder<'_, '_> {
     }
 
     fn sum(&mut self, source: ValueId, element: Scalar, scalar: bool) -> Result<ValueId, Error> {
-        let zero = self.one(Op::Const(match element {
-            Scalar::I64 => Constant::I64(0),
-            Scalar::F32 => Constant::F32(0),
-            Scalar::F64 => Constant::F64(0),
-            Scalar::Bool => unreachable!("numeric sum"),
-        }))?;
+        let zero = self.zero(element)?;
         let site = self.sites.arithmetic.unwrap();
         if scalar {
             let lane = self.int(0)?;
@@ -259,6 +304,101 @@ impl LoopBuilder<'_, '_> {
             b.checked(Math::Add, acc.unwrap(), x, site, i).map(Some)
         })?;
         Ok(result.unwrap())
+    }
+
+    fn matmul(&mut self, args: &[ValueId], element: Scalar) -> Result<(), Error> {
+        let [left, right, dest, batches, rows, depth, columns] = *args else {
+            unreachable!("matrix kernel signature")
+        };
+        let bounds = self.sites.bounds.unwrap();
+        let product = self.sites.arithmetic.unwrap();
+        let accumulation = self.sites.accumulation.unwrap();
+        let zero = self.int(0)?;
+        for extent in [batches, rows, depth, columns] {
+            let negative = self.one(Op::Compare(Compare::Lt, extent, zero))?;
+            self.guard(negative, bounds, None)?;
+        }
+        let row_count = self.checked(Math::Mul, batches, rows, bounds, zero)?;
+        let left_len = self.checked(Math::Mul, row_count, depth, bounds, zero)?;
+        let right_batch = self.checked(Math::Mul, depth, columns, bounds, zero)?;
+        let right_len = self.checked(Math::Mul, batches, right_batch, bounds, zero)?;
+        let dest_len = self.checked(Math::Mul, row_count, columns, bounds, zero)?;
+        self.exact_len(left, left_len)?;
+        self.exact_len(right, right_len)?;
+        self.exact_len(dest, dest_len)?;
+
+        // Flatten batch and row, but keep columns and depth ordered inside
+        // each row. Empty results never enter the row loop.
+        let empty = self.one(Op::Compare(Compare::Eq, dest_len, zero))?;
+        let row_limit = self.one(Op::Select(empty, zero, row_count))?;
+        let identity = self.zero(element)?;
+        self.fold(row_limit, None, |b, row, _| {
+            let lane_base = b.checked(Math::Mul, row, columns, bounds, zero)?;
+            let left_base = b.checked(Math::Mul, row, depth, bounds, lane_base)?;
+            let batch = b.checked(Math::Div, row, rows, bounds, lane_base)?;
+            let right_base = b.checked(Math::Mul, batch, right_batch, bounds, lane_base)?;
+            b.fold(columns, None, |b, col, _| {
+                let lane = b.checked(Math::Add, lane_base, col, bounds, lane_base)?;
+                let right_column = b.checked(Math::Add, right_base, col, bounds, lane)?;
+                let total = b.fold(
+                    depth,
+                    Some((Type::Scalar(element), identity)),
+                    |b, t, acc| {
+                        let lhs = b.checked(Math::Add, left_base, t, bounds, lane)?;
+                        let right_row = b.checked(Math::Mul, t, columns, bounds, lane)?;
+                        let rhs = b.checked(Math::Add, right_column, right_row, bounds, lane)?;
+                        let lhs = b.load(left, lhs, lane)?;
+                        let rhs = b.load(right, rhs, lane)?;
+                        let term = b.checked(Math::Mul, lhs, rhs, product, lane)?;
+                        b.checked(Math::Add, acc.unwrap(), term, accumulation, lane)
+                            .map(Some)
+                    },
+                )?;
+                b.store(dest, lane, total.unwrap(), lane)?;
+                Ok(None)
+            })?;
+            Ok(None)
+        })?;
+        Ok(())
+    }
+
+    fn coordinate(
+        &mut self,
+        rest: &mut ValueId,
+        extent: ValueId,
+        lane: ValueId,
+    ) -> Result<ValueId, Error> {
+        // A zero extent never reaches a bound loop body. Keep the checked
+        // division to reject a malformed private binding.
+        let bounds = self.sites.bounds.unwrap();
+        let quotient = self.checked(Math::Div, *rest, extent, bounds, lane)?;
+        let consumed = self.checked(Math::Mul, quotient, extent, bounds, lane)?;
+        let coordinate = self.checked(Math::Sub, *rest, consumed, bounds, lane)?;
+        *rest = quotient;
+        Ok(coordinate)
+    }
+
+    fn permute(&mut self, args: &[ValueId]) -> Result<(), Error> {
+        let [source, dest, count, ref axes @ ..] = *args else {
+            unreachable!("axis swap kernel signature");
+        };
+        self.exact_len(source, count)?;
+        self.exact_len(dest, count)?;
+        let bounds = self.sites.bounds.unwrap();
+        let zero = self.int(0)?;
+        self.fold(count, None, |b, lane, _| {
+            let mut rest = lane;
+            let mut source_index = zero;
+            for &[extent, stride] in axes.as_chunks::<2>().0.iter().rev() {
+                let coordinate = b.coordinate(&mut rest, extent, lane)?;
+                let displacement = b.checked(Math::Mul, coordinate, stride, bounds, lane)?;
+                source_index = b.checked(Math::Add, source_index, displacement, bounds, lane)?;
+            }
+            let value = b.load(source, source_index, lane)?;
+            b.store(dest, lane, value, lane)?;
+            Ok(None)
+        })?;
+        Ok(())
     }
 
     fn positive(&mut self, source: ValueId, dest: ValueId) -> Result<ValueId, Error> {
@@ -307,12 +447,7 @@ impl LoopBuilder<'_, '_> {
             let mut rest = lane;
             let mut offsets = [zero; 2];
             for &[extent, left_stride, right_stride] in axes.as_chunks::<3>().0.iter().rev() {
-                // No zero extent reaches a loop body under checked shape
-                // binding. Retain checks even if a private caller is wrong.
-                let quotient = b.checked(Math::Div, rest, extent, bounds, lane)?;
-                let consumed = b.checked(Math::Mul, quotient, extent, bounds, lane)?;
-                let coordinate = b.checked(Math::Sub, rest, consumed, bounds, lane)?;
-                rest = quotient;
+                let coordinate = b.coordinate(&mut rest, extent, lane)?;
                 for ((offset, stride), used) in offsets
                     .iter_mut()
                     .zip([left_stride, right_stride])

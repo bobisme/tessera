@@ -406,3 +406,327 @@ fn linked_ranked_failure_keeps_both_authored_spans() {
     assert_eq!(got.call.unwrap().file, Some(main));
     assert_eq!(sites[0].1, Some(1));
 }
+
+const MATMUL: &str = include_str!("../../../../examples/matmul.tes");
+
+#[test]
+fn matrix_products_return_rectangular_and_batched_row_major_results() {
+    use Constant::I64 as I;
+    let values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    assert_eq!(
+        ranked(MATMUL, &values, "m=2,k=3,n=2", I).0,
+        Ok((Value::Dense([58, 64, 139, 154].map(I).into()), vec![2, 2])),
+    );
+    let batched = "f : Array Int [b,m,k] × Array Int [b,k,n] → Array Int [b,m,n]\nf(x,y) ← x @ y\n";
+    assert_eq!(
+        ranked(batched, &[1, 2, 3, 4, 5, 6, 7, 8], "b=2,m=1,k=2,n=1", I).0,
+        Ok((Value::Dense([17, 53].map(I).into()), vec![2, 1, 1])),
+    );
+    assert_eq!(
+        ranked(batched, &[], "b=0,m=1,k=2,n=1", I).0,
+        Ok((Value::Dense(vec![]), vec![0, 1, 1])),
+    );
+    let (outcome, lanes) = ranked(
+        batched,
+        &[1, 2, 3, i64::MAX, 5, 6, 7, 8],
+        "b=2,m=1,k=2,n=1",
+        I,
+    );
+    assert!(
+        outcome
+            .unwrap_err()
+            .message
+            .contains("matmul product overflow")
+    );
+    assert_eq!(lanes, [Some(1)]);
+}
+
+#[test]
+fn zero_matrix_axes_skip_products_and_zero_depth_initializes_staging() {
+    use Constant::I64 as I;
+    for (m, k, n) in [(0, 3, 2), (2, 0, 3), (3, 2, 0)] {
+        let inputs = vec![i64::MAX; m * k + k * n];
+        let dims = format!("m={m},k={k},n={n}");
+        assert_eq!(
+            ranked(MATMUL, &inputs, &dims, I).0,
+            Ok((Value::Dense(vec![I(0); m * n]), vec![m, n])),
+        );
+    }
+    let (result, lanes) = ranked(MATMUL, &[], "m=4097,k=0,n=4096", I);
+    let failure = result.unwrap_err();
+    assert_eq!(failure.class, FailureClass::ResourceLimit);
+    assert_eq!(failure.counts.unwrap().observed, 4097 * 4096);
+    assert!(lanes.is_empty());
+    let program = Program::parse(MATMUL).unwrap();
+    let entry = program.native_array(None).unwrap();
+    let module = entry.verified().unwrap();
+    let StepAction::Run(stage) = entry.steps.last().unwrap() else {
+        unreachable!();
+    };
+    let call = entry
+        .prepare(entry.steps.len() - 1, stage, &[vec![2, 0], vec![0, 3]])
+        .unwrap();
+    let mut buffers = [vec![], vec![], vec![I(99); 6]].map(|cells| eval::Buffer {
+        element: ssa::Scalar::I64,
+        cells,
+    });
+    let args = (0..3)
+        .map(eval::Value::Buffer)
+        .chain(call.scalars.iter().copied().map(eval::Value::from))
+        .collect::<Vec<_>>();
+    let result = eval::execute(
+        module,
+        stage.function,
+        &args,
+        &mut buffers,
+        eval::Limits::default(),
+    );
+    assert_eq!(result.outcome, Ok(vec![]));
+    assert_eq!(buffers[2].cells, [I(0); 6]);
+}
+
+#[test]
+fn transpose_materializes_before_matmul_but_raw_noncanonical_views_refuse() {
+    use Constant::I64 as I;
+    let source =
+        "f : Matrix Int k m × Matrix Int k n → Matrix Int m n\nf(a,b) ← (a → transpose) @ b\n";
+    let inputs = [1, 4, 2, 5, 3, 6, 7, 8, 9, 10, 11, 12];
+    assert_eq!(
+        ranked(source, &inputs, "m=2,k=3,n=2", I).0,
+        Ok((Value::Dense([58, 64, 139, 154].map(I).into()), vec![2, 2])),
+    );
+    let program = Program::parse(MATMUL).unwrap();
+    let entry = program.native_array(None).unwrap();
+    let views = [
+        DenseInput {
+            shape: &[2, 3],
+            strides: &[1, 2],
+            offset: 0,
+            backing_len: 6,
+        },
+        DenseInput {
+            shape: &[3, 2],
+            strides: &[2, 1],
+            offset: 0,
+            backing_len: 6,
+        },
+    ];
+    let failure = entry
+        .bind_shaped(&views)
+        .err()
+        .expect("noncanonical ABI input is rejected");
+    assert!(failure.message.contains("not canonical row-major"));
+}
+
+#[test]
+fn adverse_matrix_cases_keep_cell_and_depth_priority_and_distinct_sites() {
+    use Constant::I64 as I;
+    let program = Program::parse(MATMUL).unwrap();
+    let reference = program.arrays.as_ref().unwrap();
+    let entry = program.native_array(None).unwrap();
+    let StepAction::Run(stage) = entry.steps.last().unwrap() else {
+        unreachable!();
+    };
+    let product = stage.sites.arithmetic.unwrap();
+    let sum = stage.sites.accumulation.unwrap();
+    assert_ne!(product, sum);
+    let (m, k, n) = (3, 7, 5);
+    let dims = "m=3,k=7,n=5";
+    let mut left = vec![0; m * k];
+    let mut right = vec![0; k * n];
+
+    let check = |left: &[i64], right: &[i64], dims: &str, site, lane, message: &str| {
+        let input = [left, right].concat();
+        let mut failures = vec![];
+        let got = run(
+            &entry,
+            &input.iter().copied().map(I).collect::<Vec<_>>(),
+            dims,
+            &mut failures,
+        )
+        .unwrap_err();
+        assert_eq!(
+            got,
+            reference
+                .evaluate_checked(&input, dims, false, false)
+                .unwrap_err()
+        );
+        assert!(got.message.contains(message));
+        assert_eq!(failures, [(site, Some(lane))]);
+    };
+
+    // The small last-product, competing, and row-vs-column vectors from
+    // performance/native-ir/research/adverse.py.
+    left[m * k - 1] = i64::MAX;
+    right[k * n - 1] = 2;
+    check(&left, &right, dims, product, 14, "matmul product overflow");
+    left[..2].copy_from_slice(&[i64::MAX, 1]);
+    right[0] = 1;
+    right[n] = 1;
+    check(&left, &right, dims, sum, 0, "matmul sum overflow");
+    left.fill(0);
+    right.fill(0);
+    left[0] = i64::MAX;
+    left[k + 1] = i64::MAX;
+    right[n - 1] = 2;
+    right[n] = 2;
+    check(&left, &right, dims, product, 4, "matmul product overflow");
+
+    // An overflowing prefix beats a later multiplication in the same cell.
+    check(
+        &[i64::MAX, 1, i64::MAX],
+        &[1, 1, 2],
+        "m=1,k=3,n=1",
+        sum,
+        0,
+        "matmul sum overflow",
+    );
+}
+
+#[test]
+fn matrix_failure_wins_over_a_following_sum_failure() {
+    use Constant::I64 as I;
+    let source = "f : Matrix Int m k × Matrix Int k n → Int\nf(a,b) ← sum (a @ b)\n";
+    let mut input = [i64::MAX, 1, 1, 0, 2, 0, 1, 0];
+    let (got, lanes) = ranked(source, &input, "m=1,k=2,n=3", I);
+    let failure = got.unwrap_err();
+    assert_eq!(failure.operation.as_deref(), Some("matmul"));
+    assert!(failure.message.contains("matmul product overflow"));
+    assert_eq!(lanes, [Some(2)]);
+    input[4] = 0;
+    let (got, lanes) = ranked(source, &input, "m=1,k=2,n=3", I);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("sum"));
+    assert_eq!(lanes, [Some(1)]);
+}
+
+#[test]
+fn floating_matrix_products_keep_operand_precision_and_the_rust_diagnostic() {
+    let f32s = "f : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n\nf(a,b) ← a @ b\n";
+    let f64s = "f : Matrix F64 m k × Matrix F64 k n → Matrix F64 m n\nf(a,b) ← a @ b\n";
+    let f32v = |x: f32| Constant::F32(x.to_bits());
+    let f64v = |x: f64| Constant::F64(x.to_bits());
+    let data = [16_777_216.0_f32, 1.0, -16_777_216.0, 1.0, 1.0, 1.0];
+    assert_eq!(
+        ranked(f32s, &data, "m=1,k=3,n=1", f32v).0,
+        Ok((Value::Dense(vec![f32v(0.0)]), vec![1, 1])),
+    );
+    assert_eq!(
+        ranked(f64s, &data.map(f64::from), "m=1,k=3,n=1", f64v).0,
+        Ok((Value::Dense(vec![f64v(1.0)]), vec![1, 1])),
+    );
+    let (got, lanes) = ranked(f32s, &[f32::MAX, 2.0], "m=1,k=1,n=1", f32v);
+    assert!(
+        got.unwrap_err()
+            .message
+            .contains("non-finite matrix product")
+    );
+    assert_eq!(lanes, [Some(0)]);
+    let (got, lanes) = ranked(f64s, &[f64::MAX, f64::MAX, 1.0, 1.0], "m=1,k=2,n=1", f64v);
+    assert!(
+        got.unwrap_err()
+            .message
+            .contains("non-finite matrix product")
+    );
+    assert_eq!(lanes, [Some(0)]);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn emitted_matrix_kernel_obeys_the_private_word_and_failure_abi() {
+    use crate::native_ssa::llvm::toolchain::{Clang, Error as ToolError, Optimization};
+    use std::{fs, process::Command};
+
+    let clang = match Clang::discover() {
+        Ok(clang) => clang,
+        Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping matrix object test: clang-23 is unavailable");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let program = Program::parse(MATMUL).unwrap();
+    let entry = program.native_array(None).unwrap();
+    let StepAction::Run(stage) = entry.steps.last().unwrap() else {
+        unreachable!();
+    };
+    let id = stage.function.0;
+    let product = stage.sites.arithmetic.unwrap().0;
+    let sum = stage.sites.accumulation.unwrap().0;
+    let module = entry.verified().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ir = dir.path().join("matrix.ll");
+    let object = dir.path().join("matrix.o");
+    let fixture = dir.path().join("fixture.c");
+    let executable = dir.path().join("fixture");
+    fs::write(&ir, ssa::llvm::emit(module, &[]).unwrap()).unwrap();
+    fs::write(
+        &fixture,
+        format!(
+            r#"
+#include <assert.h>
+#include <stdint.h>
+extern uint32_t tessera_fn_{id}(const uint64_t *, uint64_t *, uint64_t *);
+
+int main(void) {{
+    int64_t a[] = {{1, 2, 3, 4, 5, 6}};
+    int64_t b[] = {{7, 8, 9, 10, 11, 12}};
+    int64_t out[] = {{99, 99, 99, 99, 99, 99}};
+    uint64_t failure[3] = {{0}};
+    uint64_t args[] = {{(uintptr_t)a, 6, (uintptr_t)b, 6, (uintptr_t)out, 4, 1, 2, 3, 2}};
+    assert(tessera_fn_{id}(args, 0, failure) == 0);
+    assert(out[0] == 58 && out[1] == 64 && out[2] == 139 && out[3] == 154 && out[4] == 99);
+
+    a[5] = INT64_MAX;
+    b[4] = 0;
+    b[5] = 2;
+    assert(tessera_fn_{id}(args, 0, failure) == 1);
+    assert(failure[0] == {product} && failure[1] == 1 && failure[2] == 3);
+
+    a[0] = INT64_MAX;
+    a[1] = 1;
+    b[0] = 1;
+    b[2] = 1;
+    assert(tessera_fn_{id}(args, 0, failure) == 1);
+    assert(failure[0] == {sum} && failure[1] == 1 && failure[2] == 0);
+
+    uint64_t empty_depth[] = {{0, 0, 0, 0, (uintptr_t)out, 6, 1, 2, 0, 3}};
+    assert(tessera_fn_{id}(empty_depth, 0, failure) == 0);
+    for (unsigned i = 0; i < 6; ++i) assert(out[i] == 0);
+    return 0;
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let execute = |platform: &str| {
+        let link = Command::new("clang-23")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg(&fixture)
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            link.status.success(),
+            "{platform}: {}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{platform}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    for (level, name) in [(Optimization::O0, "LLVM O0"), (Optimization::O3, "LLVM O3")] {
+        clang.compile_object(&ir, &object, level).unwrap();
+        execute(name);
+    }
+    #[cfg(feature = "native-cranelift")]
+    {
+        fs::write(&object, ssa::clif::emit(module, &[]).unwrap()).unwrap();
+        execute("Cranelift");
+    }
+}
