@@ -9,6 +9,62 @@ use crate::{
 };
 use std::{fmt::Write, fs, path::Path};
 
+#[test]
+fn frequency_owner_is_released_after_lookup_and_on_each_checked_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = linked(
+        dir.path(),
+        "main(xs, key) : Seq Int × Int → Int ← mapGet(key, frequencies(xs))\n",
+    );
+    linked
+        .with_native_tables(|checked, entry| {
+            let module = checked.ssa();
+            let site = |class, operation| {
+                module
+                    .failure_sites
+                    .iter()
+                    .position(|site| site.class == class && site.operation == operation)
+                    .unwrap()
+            };
+            let absent = site(FailureClass::Precondition, "mapGet");
+            let allocation = site(FailureClass::HostAbort, "frequencies");
+            let code = format!(
+                r#"
+use sequence_i64_v1::accounting;
+fn main() {{
+    let input = [i64::MAX, i64::MIN, i64::MAX];
+    let mut args = [input.as_ptr() as u64, input.len() as u64, 0];
+    let mut out = [71,72,73];
+    let mut failure = [91,92,93,94];
+
+    assert_eq!(invoke(&args, &mut out, &mut failure), 1);
+    assert_eq!(out, [71,72,73]);
+    assert_eq!(failure, [{absent},0,0,94]);
+    assert_eq!(accounting::counts(), (1,1,0));
+    assert_eq!(accounting::release_calls(), 1);
+    assert_eq!(accounting::peak_bytes(), 32);
+
+    args[2] = i64::MAX as u64;
+    accounting::deny_next();
+    assert_eq!(invoke(&args, &mut out, &mut failure), 1);
+    assert_eq!(out, [71,72,73]);
+    assert_eq!(failure, [{allocation},0,0,94]);
+    assert_eq!(accounting::counts(), (1,1,0));
+    assert_eq!(accounting::release_calls(), 2);
+
+    failure = [91,92,93,94];
+    assert_eq!(invoke(&args, &mut out, &mut failure), 0);
+    assert_eq!(out, [2,72,73]);
+    assert_eq!(failure, [91,92,93,94]);
+    assert_eq!(accounting::counts(), (2,2,0));
+    assert_eq!(accounting::release_calls(), 3);
+    assert_eq!(accounting::peak_bytes(), 32);
+}}"#
+            );
+            execute_fixture(dir.path(), module, entry, &code);
+        })
+        .unwrap();
+}
 fn linked(root: &Path, source: &str) -> Linked {
     let path = root.join("entry.tes");
     fs::write(&path, source).unwrap();

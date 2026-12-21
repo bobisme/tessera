@@ -125,7 +125,7 @@ fn count(table: &mut Table<Scalar>, key: Key) -> Result<(), String> {
     let Scalar::Int(count) = table.get_or_insert(key, Scalar::Int(0)) else {
         unreachable!("frequency count")
     };
-    *count = count.checked_add(1).ok_or("frequency count overflow")?;
+    super::table_storage::increment_frequency(count)?;
     Ok(())
 }
 

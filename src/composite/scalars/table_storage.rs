@@ -1,5 +1,12 @@
 use std::{collections::HashMap, sync::Arc};
 
+pub(super) const FREQUENCY_OVERFLOW: &str = "frequency count overflow";
+
+pub(super) fn increment_frequency(count: &mut i64) -> Result<(), &'static str> {
+    *count = count.checked_add(1).ok_or(FREQUENCY_OVERFLOW)?;
+    Ok(())
+}
+
 /// Immutable exact key identity. Ordering is used only when explicitly sorting.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Key {
@@ -108,6 +115,14 @@ impl<V> Table<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frequency_increment_keeps_the_last_valid_count_on_overflow() {
+        let mut count = i64::MAX - 1;
+        assert_eq!(increment_frequency(&mut count), Ok(()));
+        assert_eq!(increment_frequency(&mut count), Err(FREQUENCY_OVERFLOW));
+        assert_eq!(count, i64::MAX);
+    }
 
     #[test]
     fn independent_hash_seeds_and_insertions_do_not_affect_equality_or_sorting() {

@@ -49,6 +49,32 @@ impl Lowering<'_> {
                 guard_with_lane(builder, block, bad, failure, Some(offset), metadata)?;
                 Ok(vec![result[0], result[1]])
             }
+            Operation::Frequencies {
+                callee,
+                overflow,
+                allocation,
+            } => {
+                let result =
+                    builder.emit(*block, Op::Call(callee, vec![source]), metadata.clone())?;
+                let overflow_status = int(builder, *block, 2)?;
+                let overflowed = one(
+                    builder,
+                    *block,
+                    Op::Compare(Compare::Eq, result[1], overflow_status),
+                    metadata,
+                )?;
+                guard(builder, block, overflowed, overflow, metadata)?;
+                let success = int(builder, *block, 0)?;
+                let refused = one(
+                    builder,
+                    *block,
+                    Op::Compare(Compare::Ne, result[1], success),
+                    metadata,
+                )?;
+                guard(builder, block, refused, allocation, metadata)?;
+                self.collection_owners.push((BUFFER, result[0]));
+                Ok(vec![result[0]])
+            }
             Operation::Call {
                 callee,
                 width,
@@ -58,6 +84,15 @@ impl Lowering<'_> {
                 let mut args = vec![source, width];
                 let (storage, failure) = match mode {
                     Call::Build { storage, failure } => (storage, failure),
+                    Call::Equal { rhs, negate } => {
+                        args.push(self.value(rhs));
+                        let equal = one(builder, *block, Op::Call(callee, args), metadata)?;
+                        return Ok(vec![if negate {
+                            absent(builder, *block, equal)?
+                        } else {
+                            equal
+                        }]);
+                    }
                     Call::Query { key, failure } => {
                         args.push(self.value(key));
                         let result =

@@ -1,6 +1,50 @@
 use super::{TESSERA, call, fs, success};
 use std::{path::Path, process::Command};
 
+const TABLE_OPERATIONS: &[(&str, &str, &[&str])] = &[
+    (
+        "integer-map-equal",
+        "main(left, right) : Map Int Int × Map Int Int → Bool ← left = right\n",
+        &[
+            "[[],[]]",
+            "[[],[[1,0]]]",
+            "[[[7,1],[-3,4],[7,2]],[[-3,4],[7,2]]]",
+            "[[[7,1],[-3,4]],[[-3,4],[7,2]]]",
+            "[[[7,1],[-3,4]],[[-4,4],[7,1]]]",
+            "[[[9223372036854775807,-9223372036854775808],[-9223372036854775808,0]],[[-9223372036854775808,0],[9223372036854775807,-9223372036854775808]]]",
+        ],
+    ),
+    (
+        "integer-set-unequal",
+        "main(left, right) : Set Int × Set Int → Bool ← left ≠ right\n",
+        &[
+            "[[],[]]",
+            "[[7,-3,7],[-3,7]]",
+            "[[7,-3],[-3,8]]",
+            "[[-9223372036854775808,9223372036854775807],[-9223372036854775808]]",
+        ],
+    ),
+    (
+        "integer-frequency-order",
+        "main(xs) : Seq Int → Map Int Int ← frequencies(xs)\n",
+        &[
+            "[[]]",
+            "[[7,2,7,-4,2,7]]",
+            "[[9223372036854775807,0,-9223372036854775808,0,9223372036854775807]]",
+        ],
+    ),
+    (
+        "integer-frequency-equality",
+        "main(left, right) : Seq Int × Seq Int → Bool ← frequencies(left) = frequencies(right)\n",
+        &["[[],[]]", "[[7,2,7], [2,7,7]]", "[[7,2,7], [2,7,2]]"],
+    ),
+    (
+        "integer-frequency-lookup",
+        "main(xs, key) : Seq Int × Int → Int ← mapGet(key, frequencies(xs))\n",
+        &["[[],0]", "[[7,-4,7],0]", "[[7,-4,7],7]"],
+    ),
+];
+
 pub(super) fn verify(
     root: &Path,
     backend: &str,
@@ -103,7 +147,9 @@ pub(super) fn verify(
             &[r#"[[],""]"#, r#"[[[7,23]],"AΣ İ AΣA"]"#],
         ),
     ];
-    for &(name, source, inputs) in cases {
+    let flat = cases.iter().map(|case| (case, false));
+    let tables = TABLE_OPERATIONS.iter().map(|case| (case, true));
+    for (&(name, source, inputs), compare_stock) in flat.chain(tables) {
         let source_path = root.join(format!("{name}.tes"));
         let binary = root.join(format!("{backend}-{name}"));
         fs::write(&source_path, source).unwrap();
@@ -112,6 +158,19 @@ pub(super) fn verify(
                 .output()
                 .unwrap(),
         );
+        let stock = compare_stock.then(|| {
+            let stock = root.join(format!("{backend}-{name}-stock"));
+            success(
+                &Command::new(TESSERA)
+                    .arg("build")
+                    .arg(&source_path)
+                    .args(["--backend", "rust", "-o"])
+                    .arg(&stock)
+                    .output()
+                    .unwrap(),
+            );
+            stock
+        });
         for input in inputs {
             for json in [false, true] {
                 let mut reference = Command::new(TESSERA);
@@ -123,6 +182,30 @@ pub(super) fn verify(
                 }
                 let expected = call(&mut reference, tools, input);
                 let actual = call(&mut artifact, tools, input);
+                if let Some(stock) = &stock {
+                    let mut command = Command::new(stock);
+                    if json {
+                        command.arg("--json");
+                    }
+                    let result = call(&mut command, tools, input);
+                    assert_eq!(
+                        (result.status.code(), &result.stdout),
+                        (expected.status.code(), &expected.stdout),
+                        "stock {name} {input} (json={json})",
+                    );
+                    if json && !expected.status.success() {
+                        let diagnostic = |output: &[u8]| -> serde_json::Value {
+                            serde_json::from_slice(output).unwrap()
+                        };
+                        assert_eq!(
+                            diagnostic(&result.stderr),
+                            diagnostic(&expected.stderr),
+                            "stock {name} {input}",
+                        );
+                    } else {
+                        assert_eq!(result.stderr, expected.stderr, "stock {name} {input}");
+                    }
+                }
                 assert_eq!(
                     (actual.status.code(), actual.stdout, actual.stderr),
                     (expected.status.code(), expected.stdout, expected.stderr),

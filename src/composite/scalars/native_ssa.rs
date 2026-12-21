@@ -582,13 +582,15 @@ impl Plan {
             || steps.iter().any(|step| {
                 matches!(
                     step.op,
-                    Operation::Table(tables::Operation::Call {
-                        mode: tables::Call::Build {
-                            storage: sequence::BUFFER,
+                    Operation::Table(
+                        tables::Operation::Call {
+                            mode: tables::Call::Build {
+                                storage: sequence::BUFFER,
+                                ..
+                            } | tables::Call::Change { .. },
                             ..
-                        } | tables::Call::Change { .. },
-                        ..
-                    })
+                        } | tables::Operation::Frequencies { .. }
+                    )
                 )
             });
         let has_sorted_text = steps.iter().any(|step| {

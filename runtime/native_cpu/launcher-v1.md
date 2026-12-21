@@ -160,6 +160,7 @@ cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1 \
   -Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1 \
   -Wl,-u,nc_table_i64_build_v1,-u,nc_table_i64_change_v1,-u,nc_table_i64_query_v1,-u,nc_table_i64_pair_v1,-u,nc_table_i64_sorted_v1 \
+  -Wl,-u,nc_table_i64_equal_v1,-u,nc_table_i64_frequencies_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```

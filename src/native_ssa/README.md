@@ -233,6 +233,9 @@ must be even for pair spans.
 Admitted table inputs already have unique keys in insertion order; constructor
 inputs (`Seq (Int, Int)` and `Seq Int`) may contain duplicates. `mapEntries`
 and `setItems` view that order, and `serializeSorted` explicitly orders by key.
+Map and set equality compare keys and map values regardless of insertion
+order. `frequencies` on `Seq Int` counts in first-appearance order and
+publishes an independent `Map Int Int`.
 
 The runtime uses production `Table` storage for lookup, updates, and sorting.
 It materializes that storage from the flat span for each helper invocation.

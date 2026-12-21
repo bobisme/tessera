@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{TextOp, tables::TableOp},
+    composite::scalars::{TextOp, table_storage::FREQUENCY_OVERFLOW, tables::TableOp},
 };
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -39,6 +39,11 @@ pub(super) enum Operation {
         offset: usize,
         failure: SiteId,
     },
+    Frequencies {
+        callee: FunctionId,
+        overflow: SiteId,
+        allocation: SiteId,
+    },
     Call {
         callee: FunctionId,
         width: i64,
@@ -60,6 +65,10 @@ pub(super) enum Call {
     Query {
         key: usize,
         failure: Option<SiteId>,
+    },
+    Equal {
+        rhs: usize,
+        negate: bool,
     },
 }
 
@@ -98,6 +107,17 @@ pub(super) fn operation(
         1
     };
     let (helper, mode) = match step.op {
+        ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
+            if table && *input == plan.slots[rhs] =>
+        {
+            (
+                Helper::TableEqual,
+                Call::Equal {
+                    rhs,
+                    negate: matches!(op, Binary::Unequal),
+                },
+            )
+        }
         ScalarOp::Text(TextOp::Length, _) if pairs || table => {
             return Ok(Some(Operation::Length { pairs: width == 2 }));
         }
@@ -111,6 +131,13 @@ pub(super) fn operation(
             }));
         }
         ScalarOp::Text(TextOp::Table(op), args) => match (op, args) {
+            (TableOp::Frequencies, _) if sequence::is_sequence(input) && is_table(result) => {
+                return Ok(Some(Operation::Frequencies {
+                    callee: sequence::declare(Helper::TableFrequencies, module, contracts)?,
+                    overflow: site(module, FailureClass::Arithmetic, Some(FREQUENCY_OVERFLOW))?,
+                    allocation: allocation(module)?,
+                }));
+            }
             (TableOp::MapFromEntries, _) if pairs && is_table(result) => (
                 Helper::TableBuild,
                 Call::Build {

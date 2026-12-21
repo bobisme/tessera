@@ -4,7 +4,7 @@
 #[allow(dead_code)] // The production storage also supports non-integer keys.
 mod table_storage;
 
-use self::table_storage::{Key, Table};
+use self::table_storage::{Key, Table, increment_frequency};
 use super::{sequence_i64_v1, utf8_v1};
 use std::{fmt::Write, ptr, slice};
 
@@ -108,6 +108,46 @@ pub unsafe extern "C" fn nc_table_i64_query_v1(
     };
     unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 2) };
     0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_table_i64_equal_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [left, left_len, width, right, right_len] = unsafe { args.cast::<[u64; 5]>().read() };
+    // Admission has already removed duplicates. Unequal extents therefore
+    // mean unequal cardinalities, and identical spans need no table index.
+    let mut equal = false;
+    if left_len == right_len {
+        let left = unsafe { words(left, left_len) };
+        let right = unsafe { words(right, right_len) };
+        let width = width as usize;
+        equal = left == right || ordered(left, width) == ordered(right, width);
+    }
+    unsafe { out.write(u64::from(equal)) };
+    0
+}
+
+/// `(address, word count, status)` with 0 on success, 1 on allocation
+/// refusal, and 2 on count overflow. Both failures return an empty owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_table_i64_frequencies_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, len] = unsafe { args.cast::<[u64; 2]>().read() };
+    let mut table = Table::default();
+    for &item in unsafe { words(address, len) } {
+        let count = table.get_or_insert(Key::Int(item), 0);
+        if increment_frequency(count).is_err() {
+            unsafe { out.cast::<[u64; 3]>().write([0, 0, 2]) };
+            return 0;
+        }
+    }
+    unsafe { publish(&table, 2, out) }
 }
 
 #[unsafe(no_mangle)]

@@ -20,12 +20,14 @@ pub(crate) enum Helper {
     TableBuild,
     TableChange,
     TableQuery,
+    TableEqual,
+    TableFrequencies,
     TablePair,
     TableSorted,
 }
 
 impl Helper {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Get,
         Self::Allocate,
         Self::Copy,
@@ -33,6 +35,8 @@ impl Helper {
         Self::TableBuild,
         Self::TableChange,
         Self::TableQuery,
+        Self::TableEqual,
+        Self::TableFrequencies,
         Self::TablePair,
         Self::TableSorted,
     ];
@@ -79,6 +83,18 @@ impl Helper {
                 "nc_table_i64_query_v1",
                 &[LOAN, INT, INT],
                 &[NUMBER, FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::TableEqual => (
+                "nc_table_i64_equal_v1",
+                &[LOAN, INT, LOAN],
+                &[FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::TableFrequencies => (
+                "nc_table_i64_frequencies_v1",
+                &[LOAN],
+                &[OWNER, NUMBER],
                 &[Effect::ReadMemory, Effect::Host],
             ),
             Self::TablePair => (
