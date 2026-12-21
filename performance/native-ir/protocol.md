@@ -45,3 +45,19 @@ Compare output checksums, error positions and lifetime counters before
 timing. Cover tiny and large inputs, empty and irregular lengths, both
 failure extremes and escapes. Keep single-core and parallel results apart.
 Smoke: from the repo root run `python3 -B performance/native-ir/smoke.py`.
+
+## Optimization controls (bn-3ixv and bn-22w5)
+
+Freeze `research/adverse.py` before tuning. It emits JSON Lines containing
+integer inputs in parameter order for `sum` and `matmul` in `check.SOURCES`.
+Replay each case against the interpreter and stock first. Retain the first
+failure's operation, site and logical index alongside the visible outcome.
+Record disagreements separately and block promotion on unresolved cases.
+Check the unoptimized and optimized SSA with both object emitters. Measure
+every admitted case under the paired protocol above, including rejected
+fast-path guards and replay. Include packing and scratch allocation in
+each matrix call. Report zero-work and failure cases by latency alone.
+Compare each candidate to its own backend with that pass disabled and
+to stock; label ISA differences. Test feature-disabled fallback separately.
+Keep strict floating-point reductions ordered. This grid is public tuning
+data; reserve fresh inputs for release qualification.
