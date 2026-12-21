@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-2hd","command_id":"batch-bbbf7fadf2e5996220a72436d44bfa8e.source-1","extract_text":true,"paths":["cli-processes.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"cli-processes.txt","verification_limits":[]}}

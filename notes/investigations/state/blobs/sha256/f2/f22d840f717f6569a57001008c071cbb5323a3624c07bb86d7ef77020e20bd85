@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-2hd","command_id":"batch-5f388ec73f04a079742e0ecfb68a611c.source-1","extract_text":true,"paths":["cli-paired.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"cli-paired.txt","verification_limits":[]}}

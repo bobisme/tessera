@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-2hd","command_id":"batch-62759f81a70c0a8f4e457b56ab89b9e1.source-2","extract_text":true,"paths":["cli.jsonl"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"cli.jsonl","verification_limits":[]}}

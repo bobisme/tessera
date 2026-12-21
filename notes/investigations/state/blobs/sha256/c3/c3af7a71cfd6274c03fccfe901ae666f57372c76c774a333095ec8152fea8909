@@ -1,0 +1,3 @@
+ld samples assembly_ms target_ms emitter_nm_ms launcher_nm_ms metadata_nm_ms core_nm_ms link_ms readelf_ms total_nm_ms
+bfd 33 1.460 0.329 8.378 7.092 6.082 5.817 11.076 2.328 27.837
+mold 33 1.484 0.325 8.798 7.532 6.450 6.199 6.060 2.306 28.660
