@@ -2,6 +2,10 @@
 
 Tessera is an experimental **array programming language for AI agents**. Write a calculation as a pipeline, inspect every intermediate value, or describe the result you want and ask Tessera to find a program that produces it.
 
+## Primary directives
+
+1. **Iterate quickly.** If any step in the development cycle is too slow, whether it be build time, test time, review time, etc, then fix it or call it out.
+
 ## Goals
 
 - **Keep array programs short and readable.** Name a shared value when it helps. Use compact array notation when the pattern is clearer in symbols.
