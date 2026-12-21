@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 const MANIFEST: &str = "runtime-manifest.json";
@@ -204,6 +204,12 @@ pub fn create(root: &Path, spec: Spec) -> Result<(), String> {
 
 /// Check exact identity, required components, and all manifest object bytes.
 pub fn verify(root: &Path, expected: &Requirement) -> Result<(), String> {
+    verified_components(root, expected).map(|_| ())
+}
+
+/// Validate the complete package and return the selected component paths.
+/// The trusted installation must remain immutable until the caller is done.
+pub fn verified_components(root: &Path, expected: &Requirement) -> Result<Vec<PathBuf>, String> {
     identity(&expected.identity)?;
     let path = root.join(MANIFEST);
     let bytes = fs::read(&path).map_err(|e| {
@@ -289,6 +295,7 @@ pub fn verify(root: &Path, expected: &Requirement) -> Result<(), String> {
         }
     }
     let mut files = BTreeSet::new();
+    let mut selected = Vec::new();
     for (name, object) in manifest.components {
         label(&name, "component name")?;
         if !files.insert(object.file.clone()) {
@@ -301,6 +308,9 @@ pub fn verify(root: &Path, expected: &Requirement) -> Result<(), String> {
                 object.file
             ));
         }
+        if expected.components.contains(&name) {
+            selected.push(root.join(&object.file));
+        }
     }
-    Ok(())
+    Ok(selected)
 }
