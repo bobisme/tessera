@@ -2,15 +2,53 @@
 
 This launcher runs pure primitive scalar kernels under the private
 `tessera_fn_N` ABI on x86-64 GNU/Linux. The scalar plan and production Rust
-interpreter remain the oracle. No CLI or linker changes are required.
+interpreter remain the oracle.
 
 ## Distribution and application build
 
-Build `launcher-v1.o` once, when staging a distribution (from this directory):
+From the repository root, build the CLI and stage a matching runtime:
+
+```sh
+CUDA_VISIBLE_DEVICES= CARGO_PROFILE_DEV_DEBUG=0 cargo build -j4 --locked \
+  --no-default-features --features native-cranelift \
+  --bin tessera --example native-runtime-distribution
+stage=$(mktemp -d)
+mkdir "$stage/runtime"
+target/debug/examples/native-runtime-distribution \
+  "$stage/runtime" runtime/native_cpu/package_core_v1.c > "$stage/requirement.json"
+printf 'main(x) : Int → Int ← x + 1\n' > "$stage/main.tes"
+```
+
+Keep the requirement as trusted distribution configuration and pass it
+separately from the runtime manifest. Use that same CLI and requirement for
+application builds. Rust is the default backend. On GNU/Linux, the explicit
+`cranelift` and `llvm` backends compile admitted scalar programs using the
+prebuilt launcher. They require the system C toolchain and binutils; LLVM
+also requires `clang-23`. Application builds do not need Rust or Cargo.
+
+```sh
+for backend in cranelift llvm; do
+  target/debug/tessera build "$stage/main.tes" --backend "$backend" \
+    --runtime-dir "$stage/runtime" --runtime-requirement "$stage/requirement.json" \
+    --dump-ssa "$stage/$backend.ssa" --build-timings -o "$stage/$backend"
+  printf '41\n' | "$stage/$backend"
+done
+target/debug/tessera build "$stage/main.tes" --backend rust \
+  --build-timings -o "$stage/rust"
+```
+
+`--build-timings` emits a JSON record with stage durations in nanoseconds to
+stderr on success. `--dump-ssa` creates a new file with the common verified
+SSA. Use fresh dump and executable paths for each build. An unsupported plan
+or unavailable selected backend fails without falling back to Rust.
+
+The distribution builder uses these equivalent launcher build steps
+(from `runtime/native_cpu`):
 
 ```sh
 rustc --edition 2024 --crate-type staticlib \
-  -C panic=abort -C relocation-model=pic -C lto=fat -O \
+  --target=x86_64-unknown-linux-gnu \
+  -C panic=abort -C relocation-model=pic -C target-cpu=x86-64 -C lto=fat -O \
   launcher_v1.rs -o liblauncher-v1.a
 cc -r -Wl,--gc-sections,-u,main -o launcher-v1.o liblauncher-v1.a
 strip --strip-debug launcher-v1.o

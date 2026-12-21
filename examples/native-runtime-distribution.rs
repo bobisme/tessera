@@ -1,4 +1,4 @@
-//! Build the v1 core object once when assembling a compiler distribution.
+//! Build the v1 core and scalar launcher once when assembling a distribution.
 #[path = "../src/native_runtime_package.rs"]
 mod package;
 use package::{Identity, Requirement, Spec};
@@ -9,6 +9,21 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
+
+const LAUNCHER: &str = "scalar-launcher-v1";
+const LAUNCHER_FILE: &str = "launcher-v1.o";
+const PARTIAL_LINK_FLAGS: &[&str] = &["-r", "-Wl,--gc-sections,-u,main"];
+const STRIP_FLAGS: &[&str] = &["--strip-debug"];
+const LAUNCHER_FLAGS: &[&str] = &[
+    "--edition=2024",
+    "--crate-type=staticlib",
+    "--target=x86_64-unknown-linux-gnu",
+    "-Cpanic=abort",
+    "-Crelocation-model=pic",
+    "-Ctarget-cpu=x86-64",
+    "-Clto=fat",
+    "-O",
+];
 
 fn executable(name: &str) -> Result<PathBuf, String> {
     let path = Path::new(name);
@@ -25,8 +40,13 @@ fn executable(name: &str) -> Result<PathBuf, String> {
 }
 
 fn output(program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let result = Command::new(program)
-        .args(args)
+    checked(Command::new(program).args(args))
+}
+
+fn checked(command: &mut Command) -> Result<Vec<u8>, String> {
+    let program = command.get_program().to_owned();
+    let program = Path::new(&program);
+    let result = command
         .output()
         .map_err(|e| format!("{}: {e}", program.display()))?;
     if !result.status.success() {
@@ -61,6 +81,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     let flags = [
         "-std=c11",
         "-O2",
+        "-march=x86-64",
         "-fPIC",
         "-ffreestanding",
         "-fno-stack-protector",
@@ -68,14 +89,25 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         "-Wextra",
         "-Werror",
     ];
+    let launcher = source.with_file_name("launcher_v1.rs");
+    let wire = source.with_file_name("launcher_wire.rs");
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rustc = Path::new(&rustc);
+    let strip = executable("strip")?;
+    let linker =
+        String::from_utf8(output(&cc, &["-print-prog-name=ld"])?).map_err(|e| e.to_string())?;
+    let linker = executable(linker.trim())?;
     let mut digest = Sha256::new();
     digest.update(env!("TESSERA_BUILD_ID").as_bytes());
     digest.update(fs::read(&cc).map_err(|e| format!("read C compiler {}: {e}", cc.display()))?);
     digest.update(output(&cc, &["--version"])?);
     digest.update(triple.as_bytes());
-    digest.update(
-        fs::read(source).map_err(|e| format!("read runtime source {}: {e}", source.display()))?,
-    );
+    for file in [source, launcher.as_path(), wire.as_path()] {
+        let bytes =
+            fs::read(file).map_err(|e| format!("read runtime source {}: {e}", file.display()))?;
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    }
     let assembler = output(&cc, &["-print-prog-name=as"])?;
     let assembler = String::from_utf8(assembler).map_err(|e| e.to_string())?;
     let assembler = executable(assembler.trim())?;
@@ -83,40 +115,52 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         fs::read(&assembler).map_err(|e| format!("read assembler {}: {e}", assembler.display()))?,
     );
     digest.update(output(&assembler, &["--version"])?);
-    for flag in flags {
+    digest.update(output(rustc, &["-vV"])?);
+    for tool in [&linker, &strip] {
+        digest.update(fs::read(tool).map_err(|e| format!("read tool {}: {e}", tool.display()))?);
+        digest.update(output(tool, &["--version"])?);
+    }
+    for flag in flags
+        .iter()
+        .chain(LAUNCHER_FLAGS)
+        .chain(PARTIAL_LINK_FLAGS)
+        .chain(STRIP_FLAGS)
+    {
         digest.update(flag.as_bytes());
         digest.update([0]);
     }
     let identity = Identity {
         target: target.into(),
-        features: BTreeSet::from(["base".into(), "array".into()]),
+        features: BTreeSet::from(["base".into(), "array".into(), "scalar".into()]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(
-            "tessera-build:{};cc-sha256:{:x}",
+            "tessera-build:{};runtime-sha256:{:x}",
             env!("TESSERA_BUILD_ID"),
             digest.finalize()
         ),
     };
-    let object = root.join("cpu-core-v1.o");
-    if object.exists() || root.join("runtime-manifest.json").exists() {
-        return Err(
-            "runtime object or manifest already exists; use a fresh staging directory".into(),
-        );
+    for name in ["cpu-core-v1.o", LAUNCHER_FILE, "runtime-manifest.json"] {
+        match fs::symlink_metadata(root.join(name)) {
+            Ok(_) => {
+                return Err(format!(
+                    "{name} already exists; use a fresh staging directory"
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("inspect staging directory: {e}")),
+        }
     }
-    let result = Command::new(&cc)
-        .args(flags)
-        .arg("-c")
-        .arg(source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .map_err(|e| format!("compile runtime: {e}"))?;
-    if !result.status.success() {
-        return Err(format!(
-            "compile runtime failed: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
-    }
+    let scratch = tempfile::tempdir_in(root).map_err(|e| format!("stage runtime: {e}"))?;
+    let stage = scratch.path();
+    let object = stage.join("cpu-core-v1.o");
+    checked(
+        Command::new(&cc)
+            .args(flags)
+            .arg("-c")
+            .arg(source)
+            .arg("-o")
+            .arg(&object),
+    )?;
     let undefined = Command::new("nm")
         .arg("-u")
         .arg(&object)
@@ -129,24 +173,51 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
+    let archive = stage.join("launcher.a");
+    let launcher_object = stage.join(LAUNCHER_FILE);
+    checked(
+        Command::new(rustc)
+            .args(LAUNCHER_FLAGS)
+            .arg(&launcher)
+            .arg("-o")
+            .arg(&archive),
+    )?;
+    checked(
+        Command::new(&cc)
+            .args(PARTIAL_LINK_FLAGS)
+            .arg("-o")
+            .arg(&launcher_object)
+            .arg(&archive),
+    )?;
+    checked(Command::new(strip).args(STRIP_FLAGS).arg(&launcher_object))?;
     let system = BTreeSet::from(["x86_64-linux-gnu-sysv".to_string()]);
     package::create(
-        root,
+        stage,
         Spec {
             identity,
-            components: BTreeMap::from([("cpu-core-v1".into(), "cpu-core-v1.o".into())]),
-            component_requirements: BTreeMap::from([("cpu-core-v1".into(), system.clone())]),
-            component_dependencies: BTreeMap::from([("cpu-core-v1".into(), BTreeSet::new())]),
+            components: BTreeMap::from([
+                ("cpu-core-v1".into(), "cpu-core-v1.o".into()),
+                (LAUNCHER.into(), LAUNCHER_FILE.into()),
+            ]),
+            component_requirements: BTreeMap::from([
+                ("cpu-core-v1".into(), system.clone()),
+                (LAUNCHER.into(), system.clone()),
+            ]),
+            component_dependencies: BTreeMap::new(),
         },
     )?;
-    let manifest = fs::read(root.join("runtime-manifest.json")).map_err(|e| e.to_string())?;
+    let manifest = fs::read(stage.join("runtime-manifest.json")).map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
     let requirement = Requirement {
         identity: serde_json::from_value(value["identity"].clone()).map_err(|e| e.to_string())?,
-        components: BTreeSet::from(["cpu-core-v1".into()]),
+        components: BTreeSet::from(["cpu-core-v1".into(), LAUNCHER.into()]),
         available_system_requirements: system,
     };
-    package::verify(root, &requirement)?;
+    package::verify(stage, &requirement)?;
+    for file in ["cpu-core-v1.o", LAUNCHER_FILE, "runtime-manifest.json"] {
+        fs::hard_link(stage.join(file), root.join(file))
+            .map_err(|e| format!("publish {file}: {e}"))?;
+    }
     serde_json::to_string_pretty(&requirement).map_err(|e| e.to_string())
 }
 

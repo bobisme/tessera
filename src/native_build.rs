@@ -1,0 +1,247 @@
+//! Build driver for the first-party CLI's precompiled scalar launcher.
+
+use crate::{
+    ExecutionFailure,
+    modules::Linked,
+    native_link::{self, CpuPolicy, LinkReport, LinkRequest, TARGET, runtime_package},
+    native_ssa::llvm,
+};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const CORE: &str = "cpu-core-v1";
+const LAUNCHER: &str = "scalar-launcher-v1";
+const SYSV: &str = "x86_64-linux-gnu-sysv";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Cranelift,
+    Llvm,
+}
+
+impl Backend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cranelift => "cranelift",
+            Self::Llvm => "llvm",
+        }
+    }
+
+    pub fn check(self) -> Result<(), ExecutionFailure> {
+        if !cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu",
+            target_pointer_width = "64"
+        )) {
+            return Err(self.unavailable("requires an x86-64 GNU/Linux host"));
+        }
+        if self == Self::Cranelift && !cfg!(feature = "native-cranelift") {
+            return Err(self.unavailable("compiler was built without the native-cranelift feature"));
+        }
+        Ok(())
+    }
+
+    fn unavailable(self, reason: impl std::fmt::Display) -> ExecutionFailure {
+        ExecutionFailure::unsupported_target(
+            "build",
+            "cpu",
+            format!("{} backend unavailable: {reason}", self.name()),
+        )
+    }
+}
+
+pub struct Options<'a> {
+    pub backend: Backend,
+    pub destination: &'a Path,
+    pub runtime_directory: &'a Path,
+    pub runtime_requirement: &'a Path,
+    pub dump_ssa: Option<&'a Path>,
+    pub source_root: Option<&'a Path>,
+}
+
+#[derive(Default)]
+pub struct Timings {
+    pub lower_verify: Duration,
+    pub runtime_validate: Duration,
+    pub toolchain_probe: Duration,
+    pub object_emit: Duration,
+    pub metadata_assemble: Duration,
+    pub link_publish: Duration,
+}
+
+pub fn scalar(
+    linked: &Linked,
+    options: &Options<'_>,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    let backend = options.backend;
+    backend.check()?;
+    let mut timings = Timings::default();
+    let start = Instant::now();
+    linked.with_native_ssa_launcher(|module, _, launcher| {
+        timings.lower_verify = start.elapsed();
+        let stage = |name: &str, error: &dyn std::fmt::Display| {
+            format!("{} backend {name}: {error}", backend.name())
+        };
+        let start = Instant::now();
+        let mut requirement =
+            load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
+        requirement.components = BTreeSet::from([LAUNCHER.into()]);
+        let mut launcher_objects =
+            runtime_package::verified_components(options.runtime_directory, &requirement)
+                .map_err(|e| stage("runtime", &e))?;
+        requirement.components = BTreeSet::from([CORE.into()]);
+        timings.runtime_validate = start.elapsed();
+
+        let start = Instant::now();
+        let clang = match backend {
+            Backend::Llvm => {
+                Some(llvm::toolchain::Clang::discover().map_err(|e| backend.unavailable(e))?)
+            }
+            Backend::Cranelift => None,
+        };
+        timings.toolchain_probe = start.elapsed();
+        if let Some(path) = options.dump_ssa {
+            if same_destination(path, options.destination)? {
+                return Err("--dump-ssa and -o must name separate files".into());
+            }
+            // Keep the project and any preexisting dumps intact.
+            write_dump(path, &module.dump(options.source_root))?;
+        }
+
+        let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let scratch = work
+            .path()
+            .canonicalize()
+            .map_err(|e| stage("resolve build directory", &e))?;
+        let scratch_error = |name: &str, error: &dyn std::fmt::Display| {
+            stage(
+                name,
+                &error
+                    .to_string()
+                    .replace(&*scratch.to_string_lossy(), "<build>"),
+            )
+        };
+        let kernel = scratch.join("kernel.o");
+        let start = Instant::now();
+        match clang {
+            Some(clang) => {
+                let ir = llvm::emit(module, &[]).map_err(|e| stage("lower LLVM IR", &e))?;
+                let path = scratch.join("kernel.ll");
+                fs::write(&path, ir).map_err(|e| stage("stage LLVM IR", &e))?;
+                clang
+                    .compile_object(&path, &kernel, llvm::toolchain::Optimization::O3)
+                    .map_err(|e| scratch_error("compile LLVM IR", &e))?;
+            }
+            None => {
+                #[cfg(feature = "native-cranelift")]
+                {
+                    let bytes = crate::native_ssa::clif::emit(module, &[])
+                        .map_err(|e| stage("emit object", &e))?;
+                    fs::write(&kernel, bytes).map_err(|e| stage("stage object", &e))?;
+                }
+                #[cfg(not(feature = "native-cranelift"))]
+                return Err(
+                    backend.unavailable("compiler was built without the native-cranelift feature")
+                );
+            }
+        }
+        timings.object_emit = start.elapsed();
+
+        let start = Instant::now();
+        let metadata = scratch.join("metadata.s");
+        let metadata_object = scratch.join("metadata.o");
+        fs::write(&metadata, launcher.assembly()).map_err(|e| stage("stage metadata", &e))?;
+        let cc = Path::new("cc");
+        let result = Command::new(cc)
+            .args(["-c", "-x", "assembler", "-o"])
+            .arg(&metadata_object)
+            .arg(&metadata)
+            .env("LC_ALL", "C")
+            .output()
+            .map_err(|e| stage("launch metadata assembler (cc)", &e))?;
+        if !result.status.success() {
+            return Err(scratch_error(
+                "assemble metadata",
+                &String::from_utf8_lossy(&result.stderr).trim(),
+            )
+            .into());
+        }
+        launcher_objects.push(metadata_object);
+        timings.metadata_assemble = start.elapsed();
+
+        let start = Instant::now();
+        let report = native_link::link(&LinkRequest {
+            target: TARGET,
+            cpu_policy: CpuPolicy::X86_64Baseline,
+            emitter_object: &kernel,
+            launcher_objects: &launcher_objects,
+            runtime_directory: options.runtime_directory,
+            runtime_requirement: &requirement,
+            destination: options.destination,
+            cc,
+        })
+        .map_err(|e| scratch_error("link", &e))?;
+        timings.link_publish = start.elapsed();
+        Ok((report, timings))
+    })?
+}
+
+fn output_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+fn write_dump(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let error = |e| format!("write SSA dump {}: {e}", path.display());
+    let mut staged = tempfile::NamedTempFile::new_in(output_parent(path)).map_err(error)?;
+    staged.write_all(text.as_bytes()).map_err(error)?;
+    staged.persist_noclobber(path).map_err(|e| error(e.error))?;
+    Ok(())
+}
+
+fn same_destination(first: &Path, second: &Path) -> Result<bool, String> {
+    fn location(path: &Path) -> Result<std::path::PathBuf, String> {
+        let parent = output_parent(path);
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("invalid output path {}", path.display()))?;
+        Ok(parent
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", parent.display()))?
+            .join(name))
+    }
+    Ok(location(first)? == location(second)?)
+}
+
+fn load_requirement(path: &Path) -> Result<runtime_package::Requirement, String> {
+    let bytes =
+        fs::read(path).map_err(|e| format!("read trusted requirement {}: {e}", path.display()))?;
+    let requirement: runtime_package::Requirement = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("invalid runtime requirement {}: {e}", path.display()))?;
+    let identity = &requirement.identity;
+    let prefix = concat!("tessera-build:", env!("TESSERA_BUILD_ID"), ";");
+    if identity.target != TARGET
+        || identity.abi != "tessera-native-cpu-v1.0"
+        || !identity.features.contains("scalar")
+        || !identity.toolchain.starts_with(prefix)
+    {
+        return Err("requirement is not for this Tessera build and the scalar v1 runtime".into());
+    }
+    if requirement.components != BTreeSet::from([CORE.into(), LAUNCHER.into()]) {
+        return Err(format!(
+            "scalar runtime requirement must select {CORE} and {LAUNCHER}"
+        ));
+    }
+    if requirement.available_system_requirements != BTreeSet::from([SYSV.into()]) {
+        return Err(format!("scalar runtime requires system capability {SYSV}"));
+    }
+    Ok(requirement)
+}

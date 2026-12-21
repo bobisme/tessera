@@ -1,0 +1,135 @@
+use std::{path::Path, time::Duration};
+use tessera::{
+    ExecutionFailure,
+    modules::Linked,
+    native_build::{self, Backend},
+};
+
+pub(super) struct Options {
+    pub(super) backend: Option<Backend>,
+    pub(super) timings: bool,
+    runtime_dir: Option<String>,
+    runtime_requirement: Option<String>,
+    dump_ssa: Option<String>,
+}
+
+impl Options {
+    pub(super) fn take(args: &mut Vec<String>) -> Result<Self, ExecutionFailure> {
+        let backend = match super::build_option(args, "--backend")?.as_deref() {
+            None | Some("rust") => None,
+            Some("cranelift") => Some(Backend::Cranelift),
+            Some("llvm") => Some(Backend::Llvm),
+            Some(name) => {
+                return Err(format!(
+                    "unknown build backend {name:?}; expected rust, cranelift or llvm"
+                )
+                .into());
+            }
+        };
+        let runtime_dir = super::build_option(args, "--runtime-dir")?;
+        let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
+        let dump_ssa = super::build_option(args, "--dump-ssa")?;
+        let timings = args.extract_if(.., |arg| arg == "--build-timings").count();
+        if timings > 1 {
+            return Err("duplicate --build-timings".into());
+        }
+        if backend.is_none()
+            && (runtime_dir.is_some() || runtime_requirement.is_some() || dump_ssa.is_some())
+        {
+            return Err("--runtime-dir, --runtime-requirement and --dump-ssa require --backend cranelift or llvm".into());
+        }
+        Ok(Self {
+            backend,
+            runtime_dir,
+            runtime_requirement,
+            dump_ssa,
+            timings: timings == 1,
+        })
+    }
+
+    pub(super) fn build(
+        &self,
+        linked: &Linked,
+        source: &str,
+        destination: &str,
+        inventory: bool,
+        source_time: Duration,
+    ) -> Result<String, ExecutionFailure> {
+        let backend = self.backend.expect("native backend was selected");
+        let runtime_directory = self
+            .runtime_dir
+            .as_deref()
+            .ok_or("native builds require --runtime-dir DIR")?;
+        let runtime_requirement = self.runtime_requirement.as_deref().ok_or(
+            "native builds require --runtime-requirement FILE from the trusted distribution",
+        )?;
+        let source_path = Path::new(source);
+        let root = if source_path.is_dir() {
+            Some(source_path)
+        } else {
+            source_path.parent()
+        };
+        let root = root.and_then(|path| {
+            let path = if path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                path
+            };
+            path.canonicalize().ok()
+        });
+        let (report, duration) = native_build::scalar(
+            linked,
+            &native_build::Options {
+                backend,
+                destination: Path::new(destination),
+                runtime_directory: Path::new(runtime_directory),
+                runtime_requirement: Path::new(runtime_requirement),
+                dump_ssa: self.dump_ssa.as_deref().map(Path::new),
+                source_root: root.as_deref(),
+            },
+        )?;
+        if self.timings {
+            timings(
+                backend.name(),
+                &[
+                    ("source", source_time),
+                    ("lower_verify", duration.lower_verify),
+                    ("runtime_validate", duration.runtime_validate),
+                    ("toolchain_probe", duration.toolchain_probe),
+                    ("object_emit", duration.object_emit),
+                    ("metadata_assemble", duration.metadata_assemble),
+                    ("link_publish", duration.link_publish),
+                ],
+            );
+        }
+        if !inventory {
+            return Ok(format!("Built {destination}"));
+        }
+        Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "version": 1,
+            "artifact": destination,
+            "backend": backend.name(),
+            "target": "cpu",
+            "os": "linux",
+            "arch": "x86_64",
+            "target_cpu": "x86-64-baseline",
+            "profile": "production",
+            "runtime_components": report.runtime_components,
+            "launcher": "scalar-launcher-v1",
+            "elf_interpreter": report.elf_interpreter,
+            "system_libraries": report.system_libraries,
+            "external_services": [],
+            "storage": [],
+        }))
+        .map_err(|e| format!("dependency inventory: {e}"))?)
+    }
+}
+
+pub(super) fn timings(backend: &str, stages: &[(&str, Duration)]) {
+    let report = serde_json::json!({
+        "backend": backend,
+        "stages_ns": stages.iter().map(|&(stage, elapsed)| (stage, elapsed.as_nanos().min(u128::from(u64::MAX)) as u64))
+            .collect::<std::collections::BTreeMap<_, _>>(),
+    });
+    eprintln!("{report}");
+}

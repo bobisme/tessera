@@ -10,6 +10,7 @@ mod fulfillment;
 mod machine_cli;
 mod migration_cli;
 mod native_cargo;
+mod native_cli;
 mod native_inventory;
 mod native_tests;
 mod plan_test_cli;
@@ -1033,6 +1034,7 @@ fn build_native(
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
     let mut args = args.to_vec();
+    let native_options = native_cli::Options::take(&mut args)?;
     let inventory = args
         .iter()
         .position(|arg| arg == "--dependency-inventory")
@@ -1064,7 +1066,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--backend rust|cranelift|llvm] [--runtime-dir DIR --runtime-requirement FILE] [--dump-ssa FILE] [--build-timings] [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };
@@ -1143,7 +1145,27 @@ fn build_native(
             "target {target} cannot guarantee the first checked failure in source and logical index order; use --target cpu"
         )));
     }
+    if let Some(backend) = native_options.backend {
+        if target != "cpu"
+            || durable.is_some()
+            || simulation.is_some()
+            || train_input.is_some()
+            || grouped_training.is_some()
+        {
+            return Err(unsupported(format!(
+                "--backend {} requires a production CPU build without training",
+                backend.name()
+            )));
+        }
+        backend.check()?;
+    }
+    let start = std::time::Instant::now();
     let linked = program_source(source, only, requested, json_failure)?;
+    let source_time = start.elapsed();
+    if native_options.backend.is_some() {
+        return native_options.build(&linked, source, dest, inventory, source_time);
+    }
+    let start = std::time::Instant::now();
     let ordered = if durable.is_some() {
         Some(linked.scalar_plan().map_err(|message| {
             ExecutionFailure::unsupported_target("build", "cpu-durable", message)
@@ -1243,6 +1265,8 @@ fn build_native(
         (artifact.rust, artifact.runtime_components)
     };
     let dest = std::path::Path::new(dest);
+    let lower_time = start.elapsed();
+    let start = std::time::Instant::now();
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1279,6 +1303,8 @@ fn build_native(
         }
         return Err(message.into());
     }
+    let compile_time = start.elapsed();
+    let start = std::time::Instant::now();
     let output = if inventory {
         native_inventory::report(
             &bin,
@@ -1292,6 +1318,17 @@ fn build_native(
     };
     // Publish only the finished, inspected binary. Never overwrite an existing file.
     fs::hard_link(&bin, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    if native_options.timings {
+        native_cli::timings(
+            "rust",
+            &[
+                ("source", source_time),
+                ("lower", lower_time),
+                ("compile", compile_time),
+                ("inspect_publish", start.elapsed()),
+            ],
+        );
+    }
     Ok(output)
 }
 
@@ -1791,7 +1828,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay|durable] [--workflow NAME --schema-version VERSION] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--build-timings] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --backend cranelift|llvm --runtime-dir DIR --runtime-requirement FILE [--dump-ssa FILE] [--build-timings] [--dependency-inventory] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",

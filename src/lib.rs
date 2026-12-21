@@ -36,6 +36,8 @@ pub mod format;
 pub mod modules;
 pub mod lint;
 pub mod names;
+#[doc(hidden)]
+pub mod native_build;
 pub mod native_link;
 mod native_ssa;
 mod numeric;
