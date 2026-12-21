@@ -394,6 +394,17 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let step = &self.steps[i];
+        if let Some(kernel) = self.data.sorted_folds.get(&i)
+            && self.data_optimizations(run)
+        {
+            run.tasks.check_cancelled()?;
+            let (source, seed) = (&run.values[step.src], &run.values[repeat.seed.unwrap()]);
+            if let Some(total) =
+                kernel.evaluate(i, source, seed, &run.values, &mut run.fold_indexes)
+            {
+                return Ok(Scalar::Int(total));
+            }
+        }
         let mut cursor = Cursor::new(step, repeat, run)?;
         if let Some(&(site, op)) = self.data.segments.get(&i)
             && self.data_optimizations(run)

@@ -493,6 +493,7 @@ impl<'a> Search<'a> {
             task_checkpoint: None,
             worker: false,
             meter: Default::default(),
+            fold_indexes: Default::default(),
         }
     }
 

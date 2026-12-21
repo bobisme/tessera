@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod fields;
 mod gather;
 mod markers;
+pub(super) mod sorted_folds;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
@@ -20,6 +21,7 @@ pub(super) struct DataPlan {
     pub elided_masks: BTreeSet<usize>,
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
+    pub sorted_folds: BTreeMap<usize, sorted_folds::Kernel>, // fold step -> body
     pub enabled: bool,
 }
 
@@ -32,6 +34,7 @@ impl DataPlan {
         if plan.has_secret_data {
             return data;
         }
+        data.sorted_folds = sorted_folds::recognize(plan);
         let mut uses = vec![0; plan.slots.len()];
         // Consecutive steps can straddle a lazy arm or callback. Never
         // forward a destination across those evaluation boundaries.

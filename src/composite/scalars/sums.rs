@@ -273,6 +273,7 @@ impl Plan {
                 optimize: true,
                 worker: true,
                 meter: Default::default(),
+                fold_indexes: Default::default(),
                 tasks: Default::default(),
                 task_checkpoint: None,
             };

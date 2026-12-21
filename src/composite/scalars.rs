@@ -1419,6 +1419,7 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     task_checkpoint: Option<usize>,
     worker: bool,
     meter: limits::Meter,
+    fold_indexes: data_plan::sorted_folds::Indexes,
 }
 
 impl Evaluation<'_, '_, '_> {
@@ -2450,6 +2451,14 @@ impl Plan {
                         } else if optimize && self.recycles_map(repeat) {
                             text.push_str(" (can reuse exclusive previous map buffer)");
                         }
+                        if optimize
+                            && self.data.enabled
+                            && self.data.sorted_folds.contains_key(&(i - 1))
+                        {
+                            text.push_str(
+                                " [sorted prefix sums if no step can overflow; else ordered loop]",
+                            );
+                        }
                         if repeat.kind.segmented() {
                             let cardinality = if repeat.kind == Repetition::SegmentScan {
                                 "flat value count"
@@ -2862,8 +2871,11 @@ impl Plan {
                     .run(args.iter().map(|&id| &values[id]), run.optimize)
                     .map_err(|failure| {
                         crate::composite::arrays::ArrayCall::at_scalar_call(
-                            failure, step.origin.clone(), step.call.clone(),
-                        ).into()
+                            failure,
+                            step.origin.clone(),
+                            step.call.clone(),
+                        )
+                        .into()
                     });
             }
             ScalarOp::Collection(elements) => collections::literal(
@@ -3801,6 +3813,7 @@ impl Plan {
             task_checkpoint: None,
             worker: false,
             meter,
+            fold_indexes: Default::default(),
         };
         if RECORD {
             record(ScalarEvent::Entry(Progress::Enter(None)));

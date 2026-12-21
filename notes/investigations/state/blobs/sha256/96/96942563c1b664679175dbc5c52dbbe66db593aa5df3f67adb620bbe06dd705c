@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-8kp","command_id":"timings","extract_text":true,"content":{"kind":"stdin","name":"timings"},"schema_version":"inv.ingest.v1","source":{"title":"timings"}}

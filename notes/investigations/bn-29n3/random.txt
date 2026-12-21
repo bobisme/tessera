@@ -1,0 +1,5 @@
+594 planned, 18032 fast folds, 1269 failures, 22 after a fast fold
+.29588 planned, 882444 fast folds, 60389 failures, 1214 after a fast fold
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 355 filtered out; finished in 13.87s
+
+Existing programs: 1 of 496 .tes files under examples, stdlib, corpus and tests/fixtures plan a sorted fold at their default entry; the one is examples/pair-loops.tes, written for this work.

@@ -1,0 +1,20 @@
+cost(x, y) : Int × Int → Int ←
+  if y < x then (x - y) × (x - y) else 3 × (y - x)
+
+distances(xs) : Seq Int → Seq Int ←
+  map(x ↦ fold((total, y) ↦ total + (if x < y then y - x else x - y), 0, xs), xs)
+
+main(xs) : Seq Int → Seq Int ←
+  map(x ↦ fold((total, y) ↦ total + cost(x, y), 0, xs), xs)
+
+rank(xs) : Seq Int → Seq Int ←
+  map(x ↦ fold((n, y) ↦ if y < x then n + 1 else n, 0, xs), xs)
+
+near(queries, data, radius) : Seq Int × Seq Int × Int → Seq Int ←
+  map(q ↦ fold((n, y) ↦ if q - radius ≤ y ∧ y ≤ q + radius then n + 1 else n, 0, data), queries)
+
+crossing(xs) : Seq Int → Seq Int ←
+  map(x ↦ fold((total, y) ↦ total + (if x < 0 then 0 - x else x) × (if y < 0 then 0 - y else y) + (if y < x then x - y else y - x), 0, xs), xs)
+
+quadratic(xs) : Seq Int → Seq Int ←
+  map(x ↦ fold((total, y) ↦ if y × y < x then total + y else total, 0, xs), xs)
