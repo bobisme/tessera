@@ -3750,3 +3750,24 @@
 1797827556436772	native-terra	itc:AQ		item.comment	bn-2unn	{"body":"Verified all 16 required suite rows in split runs (9+5+2), plus 8 executable inventory comparisons and documented composite-contract rejection; GPU excluded. Optional SQLite row passed with durable-sqlite. Existing failure_order/native_deployment run: 14 passed, 5 namespace release tests ignored. CPU 6 excluded."}	blake3:Miru90jT-kBR5aw86TERFoqqk6Gm77rVxvH90KW1MMI
 1797827558949604	native-terra	itc:AQ		item.move	bn-2unn	{"state":"done"}	blake3:N96d0Yh_r6-BVa799SXfHr7-hj8M78YeVkqHeBaD-vQ
 1797827637923095	tessera-i5b	itc:AQ		item.move	bn-1z5y	{"reason":"Reviewed comparator and raw outcomes. Oracle delivered; case-2rj draft rpt-19s revision 5 records unsupported native fields, to replay under bn-4fv4 and bn-ify7.","state":"done"}	blake3:e6i1MRWxlPPiH-LWar3ggKcQho0awvCdfXAS-N81N3g
+1797826882682052	native-sol	itc:AQ		item.move	bn-3atf	{"state":"doing"}	blake3:t-1NnrAXZlxcNFI7VklqQh-aC_d3KgI31PRYCRiLY8E
+1797826882706034	native-sol	itc:AQ		item.assign	bn-3atf	{"action":"assign","agent":"native-sol"}	blake3:XO9D2O0Cft7OQOR_Mys__tSBF2yT74y3KzsKnKnW7MA
+1797826947395519	native-sol	itc:AQ		item.comment	bn-3atf	{"body":"Specified the private checked SSA and valid/invalid examples in native-sol:src/native_ssa/README.md. No ABI or ownership layout assumed; CPU build verification will cover the implementation."}	blake3:F1AF5Q9gZWeo8HHTLDi1krliQXT02KM2VzGvcwhwnTs
+1797826947422301	native-sol	itc:AQ		item.move	bn-3atf	{"state":"done"}	blake3:KrrXYUZm_zdhOGUEKoTXB4NxxV_PDKJ1o0rJNGeRpn4
+1797826947451293	native-sol	itc:AQ		item.move	bn-2sq6	{"state":"doing"}	blake3:sIMmnjmbBXmJ5S_meubVw5kdf7dFcpfaAtApsisEXH0
+1797826947458504	native-sol	itc:AQ		item.assign	bn-2sq6	{"action":"assign","agent":"native-sol"}	blake3:6ZlhjJT7PMUQgv59YoWOdGpR7XY2tWMZdj35SvaBkQI
+1797827146822793	native-sol	itc:AQ		item.comment	bn-2sq6	{"body":"Staged function construction and checked typed CFG builder in native-sol:src/native_ssa; includes deterministic nested loops, lazy calls with multiple results, and recoverable builder-error fixtures."}	blake3:nEGPBg4yKD7aJfCPZt3EpEFGWdS96vbOBgpb61WZKHw
+1797827146846412	native-sol	itc:AQ		item.move	bn-2sq6	{"state":"done"}	blake3:yT65KNJE66brLNkGj1ghk007RcrQIP1hLXmT6cPeyYY
+1797827146869585	native-sol	itc:AQ		item.move	bn-2c7i	{"state":"doing"}	blake3:YqJ_-pU5RUZJRmkX-V-iTP5nLzFmpRYQ3oIOebpUD4w
+1797827146874544	native-sol	itc:AQ		item.assign	bn-2c7i	{"action":"assign","agent":"native-sol"}	blake3:B2YsGOBhHlMvK1x4vvBjgytXHiWc8_N7ii0i-zUHE5Q
+1797827265142797	native-sol	itc:AQ		item.comment	bn-2c7i	{"body":"Added whole-module verification with nonrecursive CFG traversal, immediate dominators, stable diagnostics, mutation tests, and a 50,001-block chain. Emitter-facing Verified borrows the unchanged module."}	blake3:RChQV_2rHAQ0eeVGT6oRCwDDr93wEvOQzl-7TsEmfqQ
+1797827265166690	native-sol	itc:AQ		item.move	bn-2c7i	{"state":"done"}	blake3:b1s7aKtRL9qPj2h9sMSSdp0zQ2RPirzPuqxfxdf8IXw
+1797827265190458	native-sol	itc:AQ		item.move	bn-31xk	{"state":"doing"}	blake3:_w_7OJhTl8GXNCNh2IbkHSYJHfR8fR8gxHcH05ML0Ww
+1797827265198269	native-sol	itc:AQ		item.assign	bn-31xk	{"action":"assign","agent":"native-sol"}	blake3:9G6XFG4E-yxLDImbXx4u4qloUMUWG0KotyfcsZJ9Uv0
+1797827357742571	native-sol	itc:AQ		item.comment	bn-31xk	{"body":"Added deterministic rendering for verified SSA and original Tessera operation/call spans, with source-root-relative paths and an inlined-helper snapshot fixture."}	blake3:D8BSMEtYGZXvuaDXDfq6x6EY0u4sdq3ugsvfKzV9faY
+1797827357766182	native-sol	itc:AQ		item.move	bn-31xk	{"state":"done"}	blake3:6UcxnYrqRaROkaCKahPUn3Zpxv2_Nd7WP4uzjkT0G64
+1797827357789974	native-sol	itc:AQ		item.move	bn-w1ex	{"state":"doing"}	blake3:Zu23jH_GCMVzfIeMFRHWJSBmVbVt-HxLKxDmiEzrjLI
+1797827357798085	native-sol	itc:AQ		item.assign	bn-w1ex	{"action":"assign","agent":"native-sol"}	blake3:ghQqNshXKO_PjhKqnleul0PQJFqKXKeLI1ALAUsZ7P8
+1797827628635953	native-sol	itc:AQ		item.comment	bn-w1ex	{"body":"Implemented test-only reference execution of verified SSA, with finite typed inputs, checked arithmetic and element accesses, parallel edge argument assignment, exact block traces, and explicit memory/step budgets. Focused CPU tests passed, including seeded widened integer comparisons and static float/lazy-control expectations."}	blake3:kz1UUAn9GtJfe4KFo1Gc0SQP46idRiDjBpdGOCT1Kgg
+1797827628661588	native-sol	itc:AQ		item.move	bn-w1ex	{"state":"done"}	blake3:Ymydb6LqGYd_LrzV6XbNolu7HxZjLmRmd_TP0aFxdM4
+1797827632381260	native-sol	itc:AQ		item.comment	bn-w1ex	{"body":"Final native-sol checks (CPU affinity 8–15): CPU-only lib suite 177 passed / 4 ignored; all 15 SSA tests passed again with native-ir-trial enabled; CPU-only cargo check and rustfmt check passed. Left for parent integration."}	blake3:WcS2QzTljQ8PswFeISzviHwLw1z5fm739DInj84enFM

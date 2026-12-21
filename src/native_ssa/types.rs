@@ -1,0 +1,417 @@
+use crate::{FailureClass, SourceSpan};
+use std::{collections::BTreeSet, fmt};
+
+macro_rules! arena_ids {
+    ($($name:ident => $prefix:literal),+ $(,)?) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub(crate) struct $name(pub(crate) usize);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!($prefix, "{}"), self.0)
+            }
+        }
+    )+};
+}
+
+arena_ids!(FunctionId => "fn", OriginId => "origin", SiteId => "site");
+
+macro_rules! local_ids {
+    ($($name:ident => $prefix:literal),+ $(,)?) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub(crate) struct $name(pub(crate) FunctionId, pub(crate) usize);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!($prefix, "{}"), self.1)
+            }
+        }
+    )+};
+}
+
+local_ids!(BlockId => "bb", ValueId => "%");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scalar {
+    I64,
+    F32,
+    F64,
+    Bool,
+}
+
+impl Scalar {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::I64 => "i64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::Bool => "bool",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Type {
+    Scalar(Scalar),
+    Buffer(Scalar),
+}
+
+impl Type {
+    pub(crate) const I64: Self = Self::Scalar(Scalar::I64);
+    pub(crate) const F32: Self = Self::Scalar(Scalar::F32);
+    pub(crate) const F64: Self = Self::Scalar(Scalar::F64);
+    pub(crate) const BOOL: Self = Self::Scalar(Scalar::Bool);
+
+    pub(super) fn numeric(self) -> bool {
+        matches!(self, Self::I64 | Self::F32 | Self::F64)
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scalar(scalar) => f.write_str(scalar.name()),
+            Self::Buffer(element) => write!(f, "buffer<{}>", element.name()),
+        }
+    }
+}
+
+/// Float constants preserve source rounding and the sign of zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Constant {
+    I64(i64),
+    F32(u32),
+    F64(u64),
+    Bool(bool),
+}
+
+impl Constant {
+    pub(crate) fn ty(self) -> Type {
+        match self {
+            Self::I64(_) => Type::I64,
+            Self::F32(_) => Type::F32,
+            Self::F64(_) => Type::F64,
+            Self::Bool(_) => Type::BOOL,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Math {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl Math {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::Mul => "mul",
+            Self::Div => "div",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Compare {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Compare {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Ne => "ne",
+            Self::Lt => "lt",
+            Self::Le => "le",
+            Self::Gt => "gt",
+            Self::Ge => "ge",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Effect {
+    ReadMemory,
+    WriteMemory,
+    Host,
+}
+
+impl Effect {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::ReadMemory => "read-memory",
+            Self::WriteMemory => "write-memory",
+            Self::Host => "host",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Signature {
+    pub(crate) params: Vec<Type>,
+    pub(crate) results: Vec<Type>,
+    pub(crate) effects: BTreeSet<Effect>,
+    pub(crate) can_fail: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub(crate) graph_slot: Option<usize>,
+    pub(crate) operation: Option<SourceSpan>,
+    pub(crate) inlined_at: Vec<SourceSpan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FailureSite {
+    pub(crate) class: FailureClass,
+    pub(crate) operation: String,
+    pub(crate) origin: Option<OriginId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Metadata {
+    pub(crate) origin: Option<OriginId>,
+    pub(crate) reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Op {
+    Const(Constant),
+    Checked(Math, ValueId, ValueId),
+    WrapAdd(ValueId, ValueId),
+    Compare(Compare, ValueId, ValueId),
+    Select(ValueId, ValueId, ValueId),
+    Len(ValueId),
+    Load(ValueId, ValueId),
+    Store(ValueId, ValueId, ValueId),
+    Call(FunctionId, Vec<ValueId>),
+}
+
+impl Op {
+    pub(crate) fn memory_effect(&self) -> Option<Effect> {
+        match self {
+            Self::Load(..) => Some(Effect::ReadMemory),
+            Self::Store(..) => Some(Effect::WriteMemory),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Instruction {
+    pub(crate) op: Op,
+    pub(crate) results: Vec<ValueId>,
+    pub(crate) metadata: Metadata,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Edge {
+    pub(crate) target: BlockId,
+    pub(crate) args: Vec<ValueId>,
+}
+
+impl Edge {
+    pub(crate) fn new(target: BlockId, args: impl Into<Vec<ValueId>>) -> Self {
+        Self {
+            target,
+            args: args.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Terminator {
+    Jump(Edge),
+    Branch(ValueId, Edge, Edge),
+    Return(Vec<ValueId>),
+    Fail { site: SiteId, lane: Option<ValueId> },
+}
+
+impl Terminator {
+    pub(super) fn edges(&self) -> impl DoubleEndedIterator<Item = &Edge> {
+        let edges = match self {
+            Self::Jump(edge) => [Some(edge), None],
+            Self::Branch(_, yes, no) => [Some(yes), Some(no)],
+            Self::Return(_) | Self::Fail { .. } => [None, None],
+        };
+        edges.into_iter().flatten()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Exit {
+    pub(crate) term: Terminator,
+    pub(crate) metadata: Metadata,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Block {
+    pub(crate) params: Vec<ValueId>,
+    pub(crate) instructions: Vec<Instruction>,
+    pub(crate) exit: Option<Exit>,
+    pub(crate) metadata: Metadata,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Body {
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) value_types: Vec<Type>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Function {
+    pub(crate) name: String,
+    pub(crate) signature: Signature,
+    /// Absent for a declared external function.
+    pub(crate) body: Option<Body>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Module {
+    pub(crate) functions: Vec<Function>,
+    pub(crate) origins: Vec<Origin>,
+    pub(crate) failure_sites: Vec<FailureSite>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Location {
+    pub(crate) function: Option<FunctionId>,
+    pub(crate) block: Option<BlockId>,
+    pub(crate) instruction: Option<usize>,
+}
+
+impl Location {
+    pub(super) fn function(function: FunctionId) -> Self {
+        Self {
+            function: Some(function),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn block(block: BlockId) -> Self {
+        Self {
+            function: Some(block.0),
+            block: Some(block),
+            instruction: None,
+        }
+    }
+
+    pub(super) fn instruction(block: BlockId, instruction: usize) -> Self {
+        Self {
+            instruction: Some(instruction),
+            ..Self::block(block)
+        }
+    }
+
+    pub(super) fn error(self, kind: Problem) -> Error {
+        Error {
+            location: self,
+            kind,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    MissingFunction(FunctionId),
+    DuplicateFunction(FunctionId),
+    AlreadyDefined,
+    MissingBlock(BlockId),
+    MissingEntry,
+    EntryPredecessor,
+    MissingValue(ValueId),
+    DuplicateValue(ValueId),
+    UndefinedValue(ValueId),
+    DoesNotDominate(ValueId),
+    MissingOrigin(OriginId),
+    MissingSite(SiteId),
+    MissingTerminator,
+    AfterTerminator,
+    Unreachable,
+    Arity {
+        role: &'static str,
+        expected: usize,
+        actual: usize,
+    },
+    Type {
+        value: ValueId,
+        expected: Type,
+        actual: Type,
+    },
+    ExpectedNumeric(ValueId),
+    ExpectedComparable(ValueId),
+    ExpectedBuffer(ValueId),
+    NonFiniteConstant,
+    UndeclaredEffect(Effect),
+    FallibleCall(FunctionId),
+    UndeclaredFailure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Error {
+    pub(crate) location: Location,
+    pub(crate) kind: Problem,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(function) = self.location.function {
+            write!(f, "{function}: ")?;
+        }
+        if let Some(block) = self.location.block {
+            write!(f, "{block}: ")?;
+        }
+        if let Some(instruction) = self.location.instruction {
+            write!(f, "instruction {instruction}: ")?;
+        }
+        match self.kind {
+            Problem::MissingFunction(id) => write!(f, "unknown function {id}"),
+            Problem::DuplicateFunction(id) => write!(f, "name already used by {id}"),
+            Problem::AlreadyDefined => f.write_str("function already has a body"),
+            Problem::MissingBlock(id) => write!(f, "unknown block {id} in {}", id.0),
+            Problem::MissingEntry => f.write_str("missing entry block"),
+            Problem::EntryPredecessor => f.write_str("branch to entry block"),
+            Problem::MissingValue(id) => write!(f, "unknown value {id} in {}", id.0),
+            Problem::DuplicateValue(id) => write!(f, "{id} has more than one definition"),
+            Problem::UndefinedValue(id) => write!(f, "{id} has no definition"),
+            Problem::DoesNotDominate(id) => write!(f, "{id} does not dominate its use"),
+            Problem::MissingOrigin(id) => write!(f, "unknown origin {id}"),
+            Problem::MissingSite(id) => write!(f, "unknown failure site {id}"),
+            Problem::MissingTerminator => f.write_str("missing terminator"),
+            Problem::AfterTerminator => f.write_str("block already terminated"),
+            Problem::Unreachable => f.write_str("block is unreachable"),
+            Problem::Arity {
+                role,
+                expected,
+                actual,
+            } => {
+                write!(f, "{role}: expected {expected} values, got {actual}")
+            }
+            Problem::Type {
+                value,
+                expected,
+                actual,
+            } => {
+                write!(f, "{value}: expected {expected}, got {actual}")
+            }
+            Problem::ExpectedNumeric(id) => write!(f, "{id}: expected a numeric scalar"),
+            Problem::ExpectedComparable(id) => write!(f, "{id}: expected comparable scalars"),
+            Problem::ExpectedBuffer(id) => write!(f, "{id}: expected a buffer"),
+            Problem::NonFiniteConstant => f.write_str("non-finite float constant"),
+            Problem::UndeclaredEffect(effect) => write!(f, "undeclared effect {}", effect.name()),
+            Problem::FallibleCall(id) => write!(f, "call to fallible {id} requires a failure edge"),
+            Problem::UndeclaredFailure => f.write_str("failure not declared by signature"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}

@@ -1,0 +1,105 @@
+# Native SSA core
+
+This is a typed control-flow representation between Tessera's linked plans and
+machine emitters. The graph or ordered plan still decides evaluation and
+failure priority. The production Rust backend remains the reference.
+
+Values and blocks have dense, function-scoped IDs. The entry block parameters
+are the function inputs; other block parameters take their values from the
+selected predecessor edge. Edge arguments are read before assigning any of
+the parameters, so backedges can swap two values. A definition may be used
+later in its own block or in blocks it dominates. All blocks must be reachable
+and terminated; a transformation that removes an edge must also remove any
+blocks it strands before verification.
+Emitters receive a read-only `Verified` module. Reverify after every
+transformation before handing the result to an emitter.
+
+The core types are `i64`, `f32`, `f64`, `bool`, and logical buffers of one
+scalar type. Buffers are typed handles, with an immutable length representable
+as `i64` and zero-based logical element indices. A handle carries no address,
+element layout, ownership class or calling-convention promise in this IR.
+There is no implicit conversion of booleans, numeric widths or buffer elements.
+Float arguments, constants and buffer elements are finite.
+
+`checked.add`, `checked.sub`, `checked.mul` and `checked.div` each produce two
+independent definitions `(value, failed: bool)`. Integer arithmetic is signed,
+and division truncates toward zero. Integer overflow (including
+`MIN / -1`), integer division by zero and non-finite float results set
+`failed`. Float operations round at their declared width and are not
+contracted. A failed computation supplies a deterministic zero payload, and
+does not trap or select a Tessera error on its own. The lowering must inspect
+the flag and use explicit control flow or carry a pending failure according
+to the source plan. A `fail` terminator names the source site and optionally
+supplies a logical lane; it does not encode a native status word.
+
+`load` returns `(value, failed)` and `store` returns `failed`. A negative or
+out-of-bounds index sets the flag; an invalid load has a zero/false payload, and
+an invalid store changes no memory. `len` reads the handle's immutable extent.
+Loads, stores and calls execute in block order
+and only on the selected path. Do not speculate or reorder them based on
+instruction results being unused. Signatures declare allowed memory reads,
+writes, host effects, and whether a body can end in `fail`. The verifier
+checks each operation against that declaration, including the effects of a
+callee. Direct calls take and return ordered lists of SSA values. Calls to
+fallible signatures are reserved for a future explicit failure-transfer
+mechanism; signatures and effect summaries do not grant host permissions.
+
+Origins can identify a Tessera graph slot, an authored operation span, and
+innermost-to-outermost inlining call sites. Guard failure sites reference
+origins independently of the branch or instruction that uses them.
+Optimization reasons are annotations, never proof that a rewrite is legal.
+
+## Examples
+
+Loop and exit join, with block arguments on both the entry edge and backedge
+(`wrap.add` is deliberately modular, unlike Tessera's checked `+`):
+
+```text
+bb0(%0: i64):
+  %1: i64 = const 0
+  %2: i64 = const 1
+  jump bb1(%1)
+bb1(%3: i64):
+  %4: bool = cmp.lt %3, %0
+  branch %4, bb2(), bb3(%3)
+bb2():
+  %5: i64 = wrap.add %3, %2
+  jump bb1(%5)
+bb3(%6: i64):
+  return (%6)
+```
+
+Replacing `bb1(%5)` with `bb1()` is invalid (missing argument). Returning
+`%5` directly from `bb3` is invalid: the zero-iteration path never defines it.
+
+Checked arithmetic and a lazy failure edge (`site0` records the authored
+operation, including the helper span when inlined):
+
+```text
+bb0(%0: i64, %1: i64):
+  %2: i64, %3: bool = checked.mul %0, %1
+  branch %3, bb1(), bb2(%2)
+bb1():
+  fail site0
+bb2(%4: i64):
+  return (%4)
+```
+
+Branching on `%2` is invalid (`i64` is not `bool`). Naming a missing failure
+site, or using `fail` in a function not declared fallible, is invalid.
+
+A function that writes an element declares `write-memory`. A caller of a
+host callback whose signature declares `host` and `write-memory` must declare
+both, even for a call in only one branch:
+
+```text
+%4: bool = store %0[%1], %2
+branch %4, bb1(), bb2()
+…
+bb2():
+  call fn1(%0)
+  return ()
+```
+
+Passing an `f64` to `store` with a `buffer<i64>` is invalid. A signature
+with only `read-memory` does not permit either the store or the callback.

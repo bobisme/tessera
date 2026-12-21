@@ -1,0 +1,619 @@
+use super::{builder::Builder, *};
+
+pub(super) fn plain() -> Metadata {
+    Metadata::default()
+}
+
+pub(super) fn one(builder: &mut Builder<'_>, block: BlockId, op: Op) -> Result<ValueId, Error> {
+    Ok(builder.emit(block, op, plain())?[0])
+}
+
+pub(super) fn end(
+    builder: &mut Builder<'_>,
+    block: BlockId,
+    term: Terminator,
+) -> Result<(), Error> {
+    builder.terminate(block, term, plain())
+}
+
+pub(super) fn nested_loops() -> Module {
+    let mut module = Module::default();
+    let function = module
+        .declare(
+            "nested",
+            Signature {
+                params: vec![Type::I64, Type::I64],
+                results: vec![Type::I64],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(function, plain(), |b| {
+            let start = b.entry();
+            let [outer_limit, inner_limit] = *b.params(start)? else {
+                unreachable!()
+            };
+            let zero = one(b, start, Op::Const(Constant::I64(0)))?;
+            let one_value = one(b, start, Op::Const(Constant::I64(1)))?;
+            let outer = b.block(&[Type::I64, Type::I64], plain())?;
+            let inner = b.block(&[Type::I64, Type::I64], plain())?;
+            let inner_step = b.block(&[], plain())?;
+            let outer_step = b.block(&[], plain())?;
+            let done = b.block(&[], plain())?;
+            end(b, start, Terminator::Jump(Edge::new(outer, [zero, zero])))?;
+
+            let [i, total] = *b.params(outer)? else {
+                unreachable!()
+            };
+            let more_outer = one(b, outer, Op::Compare(Compare::Lt, i, outer_limit))?;
+            end(
+                b,
+                outer,
+                Terminator::Branch(
+                    more_outer,
+                    Edge::new(inner, [zero, total]),
+                    Edge::new(done, []),
+                ),
+            )?;
+
+            let [j, acc] = *b.params(inner)? else {
+                unreachable!()
+            };
+            let more_inner = one(b, inner, Op::Compare(Compare::Lt, j, inner_limit))?;
+            end(
+                b,
+                inner,
+                Terminator::Branch(
+                    more_inner,
+                    Edge::new(inner_step, []),
+                    Edge::new(outer_step, []),
+                ),
+            )?;
+            let j_next = one(b, inner_step, Op::WrapAdd(j, one_value))?;
+            let acc_next = one(b, inner_step, Op::WrapAdd(acc, one_value))?;
+            end(
+                b,
+                inner_step,
+                Terminator::Jump(Edge::new(inner, [j_next, acc_next])),
+            )?;
+
+            let i_next = one(b, outer_step, Op::WrapAdd(i, one_value))?;
+            end(
+                b,
+                outer_step,
+                Terminator::Jump(Edge::new(outer, [i_next, acc])),
+            )?;
+            end(b, done, Terminator::Return(vec![total]))
+        })
+        .unwrap();
+    module
+}
+
+#[test]
+fn builder_constructs_deterministic_nested_loops() {
+    let module = nested_loops();
+    assert_eq!(module, nested_loops());
+    let body = module.functions[0].body.as_ref().unwrap();
+    assert_eq!(body.blocks.len(), 6);
+    assert_eq!(body.value_types.len(), 13);
+    assert_eq!(
+        body.blocks[1].params,
+        [ValueId(FunctionId(0), 4), ValueId(FunctionId(0), 5)]
+    );
+}
+
+#[test]
+fn builder_constructs_lazy_branch_with_multiple_call_results() {
+    let mut module = Module::default();
+    let buffer = Type::Buffer(Scalar::I64);
+    let host = module
+        .declare(
+            "host",
+            Signature {
+                params: vec![buffer],
+                results: vec![Type::I64, Type::BOOL],
+                effects: [Effect::Host, Effect::WriteMemory].into(),
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    let function = module
+        .declare(
+            "choose",
+            Signature {
+                params: vec![Type::BOOL, buffer],
+                results: vec![Type::I64, Type::BOOL],
+                effects: [Effect::Host, Effect::WriteMemory].into(),
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(function, plain(), |b| {
+            let start = b.entry();
+            let [cond, input] = *b.params(start)? else {
+                unreachable!()
+            };
+            let call = b.block(&[], plain())?;
+            let no = b.block(&[], plain())?;
+            let join = b.block(&[Type::I64, Type::BOOL], plain())?;
+            end(
+                b,
+                start,
+                Terminator::Branch(cond, Edge::new(call, []), Edge::new(no, [])),
+            )?;
+            let results = b.emit(call, Op::Call(host, vec![input]), plain())?;
+            assert_eq!(results.len(), 2);
+            end(b, call, Terminator::Jump(Edge::new(join, results)))?;
+            let zero = one(b, no, Op::Const(Constant::I64(0)))?;
+            end(b, no, Terminator::Jump(Edge::new(join, [zero, cond])))?;
+            end(b, join, Terminator::Return(b.params(join)?.to_vec()))
+        })
+        .unwrap();
+}
+
+#[test]
+fn malformed_builder_input_is_recoverable_and_does_not_consume_ids() {
+    let mut module = Module::default();
+    let function = module
+        .declare(
+            "retry",
+            Signature {
+                params: vec![Type::I64],
+                results: vec![Type::I64],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    let error = module.define(function, plain(), |_| Ok(())).unwrap_err();
+    assert_eq!(error.kind, Problem::MissingTerminator);
+    assert!(module.functions[0].body.is_none());
+    module
+        .define(function, plain(), |b| {
+            let start = b.entry();
+            let input = b.params(start)?[0];
+            let join = b.block(&[Type::I64], plain())?;
+            let err = end(b, start, Terminator::Jump(Edge::new(join, []))).unwrap_err();
+            assert_eq!(
+                err.kind,
+                Problem::Arity {
+                    role: "edge arguments",
+                    expected: 1,
+                    actual: 0
+                }
+            );
+            let unknown = ValueId(FunctionId(1), input.1);
+            let err = b
+                .emit(start, Op::WrapAdd(input, unknown), plain())
+                .unwrap_err();
+            assert_eq!(err.kind, Problem::MissingValue(unknown));
+            let add = one(b, start, Op::WrapAdd(input, input))?;
+            assert_eq!(add, ValueId(function, 2));
+            end(b, start, Terminator::Jump(Edge::new(join, [add])))?;
+            let err = b
+                .emit(start, Op::Const(Constant::Bool(true)), plain())
+                .unwrap_err();
+            assert_eq!(err.kind, Problem::AfterTerminator);
+            end(b, join, Terminator::Return(b.params(join)?.to_vec()))
+        })
+        .unwrap();
+}
+
+fn body_mut(module: &mut Module) -> &mut Body {
+    module.functions[0].body.as_mut().unwrap()
+}
+
+#[test]
+fn verifier_rejects_invalid_definitions_and_edges_after_edits() {
+    let original = nested_loops();
+    original.verify().unwrap();
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[0].instructions.swap(0, 1);
+    edited.verify().unwrap();
+
+    let function = FunctionId(0);
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[0].instructions[0].op =
+        Op::WrapAdd(ValueId(function, 3), ValueId(function, 3));
+    let error = edited.verify().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "fn0: bb0: instruction 0: %3 does not dominate its use"
+    );
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[5].exit.as_mut().unwrap().term =
+        Terminator::Return(vec![ValueId(function, 12)]);
+    let error = edited.verify().unwrap_err();
+    assert_eq!(error.to_string(), "fn0: bb5: %12 does not dominate its use");
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[3].exit.as_mut().unwrap().term =
+        Terminator::Jump(Edge::new(BlockId(function, 2), [ValueId(function, 10)]));
+    let error = edited.verify().unwrap_err();
+    assert_eq!(
+        error.kind,
+        Problem::Arity {
+            role: "edge arguments",
+            expected: 2,
+            actual: 1
+        }
+    );
+    assert_eq!(error.location.block, Some(BlockId(function, 3)));
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[0].instructions[1].results[0] = ValueId(function, 2);
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::DuplicateValue(ValueId(function, 2))
+    );
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).value_types.push(Type::BOOL);
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::UndefinedValue(ValueId(function, 13))
+    );
+
+    let mut edited = original.clone();
+    body_mut(&mut edited).blocks[5].exit = None;
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::MissingTerminator
+    );
+
+    let mut edited = original;
+    body_mut(&mut edited).blocks[0].exit.as_mut().unwrap().term =
+        Terminator::Jump(Edge::new(BlockId(function, 5), []));
+    let error = edited.verify().unwrap_err();
+    assert_eq!(error.kind, Problem::Unreachable);
+    assert_eq!(error.location.block, Some(BlockId(function, 1)));
+}
+
+#[test]
+fn verifier_checks_checked_results_edges_returns_and_failure_sites() {
+    let mut module = Module::default();
+    let fail = module
+        .add_failure_site(FailureSite {
+            class: crate::FailureClass::Arithmetic,
+            operation: "add".into(),
+            origin: None,
+        })
+        .unwrap();
+    let function = module
+        .declare(
+            "checked",
+            Signature {
+                params: vec![Type::I64, Type::I64],
+                results: vec![Type::I64],
+                can_fail: true,
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(function, plain(), |b| {
+            let start = b.entry();
+            let [lhs, rhs] = *b.params(start)? else {
+                unreachable!()
+            };
+            let success = b.block(&[Type::I64], plain())?;
+            let failure = b.block(&[], plain())?;
+            let results = b.emit(start, Op::Checked(Math::Add, lhs, rhs), plain())?;
+            end(
+                b,
+                start,
+                Terminator::Branch(
+                    results[1],
+                    Edge::new(failure, []),
+                    Edge::new(success, [results[0]]),
+                ),
+            )?;
+            end(b, success, Terminator::Return(b.params(success)?.to_vec()))?;
+            end(
+                b,
+                failure,
+                Terminator::Fail {
+                    site: fail,
+                    lane: Some(rhs),
+                },
+            )
+        })
+        .unwrap();
+    module.verify().unwrap();
+
+    let mut edited = module.clone();
+    body_mut(&mut edited).value_types[4] = Type::I64;
+    assert_eq!(
+        edited.verify().unwrap_err().to_string(),
+        "fn0: bb0: instruction 0: %4: expected bool, got i64"
+    );
+
+    let mut edited = module.clone();
+    let Terminator::Branch(_, _, success) =
+        &mut body_mut(&mut edited).blocks[0].exit.as_mut().unwrap().term
+    else {
+        unreachable!()
+    };
+    success.args[0] = ValueId(function, 4);
+    assert_eq!(
+        edited.verify().unwrap_err().to_string(),
+        "fn0: bb0: %4: expected i64, got bool"
+    );
+
+    let mut edited = module.clone();
+    body_mut(&mut edited).blocks[1].exit.as_mut().unwrap().term = Terminator::Return(vec![]);
+    assert_eq!(
+        edited.verify().unwrap_err().to_string(),
+        "fn0: bb1: return: expected 1 values, got 0"
+    );
+
+    let mut edited = module.clone();
+    edited.failure_sites.clear();
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::MissingSite(fail)
+    );
+
+    module.functions[function.0].signature.can_fail = false;
+    assert_eq!(
+        module.verify().unwrap_err().kind,
+        Problem::UndeclaredFailure
+    );
+}
+
+#[test]
+fn verifier_checks_memory_and_transitive_call_effects() {
+    let mut module = Module::default();
+    let buffer = Type::Buffer(Scalar::I64);
+    let signature = Signature {
+        params: vec![buffer, Type::I64, Type::I64, Type::F64],
+        results: vec![],
+        effects: [Effect::Host, Effect::WriteMemory].into(),
+        ..Signature::default()
+    };
+    let external = module.declare("external_write", signature.clone()).unwrap();
+    let function = module.declare("store_then_call", signature).unwrap();
+    module
+        .define(function, plain(), |b| {
+            let start = b.entry();
+            let args = b.params(start)?.to_vec();
+            b.emit(start, Op::Store(args[0], args[1], args[2]), plain())?;
+            b.emit(start, Op::Call(external, args), plain())?;
+            end(b, start, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    module.verify().unwrap();
+
+    let mut edited = module.clone();
+    edited.functions[function.0]
+        .signature
+        .effects
+        .remove(&Effect::Host);
+    assert_eq!(
+        edited.verify().unwrap_err().to_string(),
+        "fn1: bb0: instruction 1: undeclared effect host"
+    );
+
+    let mut edited = module.clone();
+    edited.functions[function.0]
+        .signature
+        .effects
+        .remove(&Effect::WriteMemory);
+    assert_eq!(
+        edited.verify().unwrap_err().to_string(),
+        "fn1: bb0: instruction 0: undeclared effect write-memory"
+    );
+
+    let mut edited = module.clone();
+    edited.functions[external.0].signature.can_fail = true;
+    assert_eq!(
+        edited.verify().unwrap_err().kind,
+        Problem::FallibleCall(external)
+    );
+
+    let block = &mut module.functions[function.0].body.as_mut().unwrap().blocks[0];
+    block.instructions[0].op = Op::Store(block.params[0], block.params[1], block.params[3]);
+    assert_eq!(
+        module.verify().unwrap_err().to_string(),
+        "fn1: bb0: instruction 0: %3: expected i64, got f64"
+    );
+}
+
+#[test]
+fn verifier_handles_deep_graphs_without_recursion() {
+    let mut module = Module::default();
+    let signature = Signature {
+        params: vec![Type::I64],
+        results: vec![Type::I64],
+        ..Signature::default()
+    };
+    let function = module.declare("long_chain", signature).unwrap();
+    module
+        .define(function, plain(), |b| {
+            let mut current = b.entry();
+            let input = b.params(current)?[0];
+            for _ in 0..50_000 {
+                let next = b.block(&[], plain())?;
+                end(b, current, Terminator::Jump(Edge::new(next, [])))?;
+                current = next;
+            }
+            end(b, current, Terminator::Return(vec![input]))
+        })
+        .unwrap();
+    module.verify().unwrap();
+}
+
+#[test]
+fn verifier_checks_backedges_in_a_loop_with_two_entries() {
+    let mut module = Module::default();
+    let id = module
+        .declare(
+            "two_entries",
+            Signature {
+                params: vec![Type::BOOL],
+                results: vec![Type::I64],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let start = b.entry();
+            let condition = b.params(start)?[0];
+            let zero = one(b, start, Op::Const(Constant::I64(0)))?;
+            let left = b.block(&[], plain())?;
+            let right = b.block(&[], plain())?;
+            let join = b.block(&[Type::I64], plain())?;
+            end(
+                b,
+                start,
+                Terminator::Branch(condition, Edge::new(left, []), Edge::new(right, [])),
+            )?;
+            let left_value = one(b, left, Op::Const(Constant::I64(1)))?;
+            end(
+                b,
+                left,
+                Terminator::Branch(
+                    condition,
+                    Edge::new(right, []),
+                    Edge::new(join, [left_value]),
+                ),
+            )?;
+            end(
+                b,
+                right,
+                Terminator::Branch(condition, Edge::new(left, []), Edge::new(join, [zero])),
+            )?;
+            end(b, join, Terminator::Return(b.params(join)?.to_vec()))
+        })
+        .unwrap();
+    module.verify().unwrap();
+
+    let left_value = body_mut(&mut module).blocks[1].instructions[0].results[0];
+    let Terminator::Branch(_, _, exit) =
+        &mut body_mut(&mut module).blocks[2].exit.as_mut().unwrap().term
+    else {
+        unreachable!()
+    };
+    exit.args[0] = left_value;
+    let error = module.verify().unwrap_err();
+    assert_eq!(error.location.block, Some(BlockId(id, 2)));
+    assert_eq!(error.kind, Problem::DoesNotDominate(left_value));
+}
+
+#[test]
+fn dump_traces_an_output_and_failed_guard_to_linked_source() {
+    use crate::{SourceSpan, modules::Project};
+    use std::{fs, path::Path};
+
+    fn build(root: &Path) -> String {
+        let entry = root.join("main.tes");
+        let linked = Project::load(&entry).unwrap().link().unwrap();
+        let span_at = |file: &str, token: Option<&str>| {
+            linked
+                .source
+                .lines()
+                .enumerate()
+                .find_map(|(index, line)| {
+                    let (path, _) = linked.origin(index + 1)?;
+                    if !path.ends_with(file) || !line.starts_with(' ') {
+                        return None;
+                    }
+                    let (start, end) = match token {
+                        Some(token) => {
+                            let start = line.find(token)?;
+                            (start, start + token.len())
+                        }
+                        None => (line.len() - line.trim_start().len(), line.trim_end().len()),
+                    };
+                    Some(SourceSpan {
+                        file: None,
+                        line: index + 1,
+                        start,
+                        end,
+                    })
+                })
+                .unwrap()
+        };
+        let mut module = Module::default();
+        let origin = module.add_origin(Origin::from_linked(
+            &linked,
+            Some(9),
+            Some(span_at("arithmetic.tes", Some("+"))),
+            vec![span_at("main.tes", None)],
+        ));
+        let site = module
+            .add_failure_site(FailureSite {
+                class: crate::FailureClass::Arithmetic,
+                operation: "add".into(),
+                origin: Some(origin),
+            })
+            .unwrap();
+        let signature = Signature {
+            params: vec![Type::I64],
+            results: vec![Type::I64],
+            can_fail: true,
+            ..Signature::default()
+        };
+        let function = module.declare("main", signature).unwrap();
+        let metadata = Metadata {
+            origin: Some(origin),
+            reason: Some("inlined direct helper".into()),
+        };
+        module
+            .define(function, plain(), |b| {
+                let start = b.entry();
+                let input = b.params(start)?[0];
+                let fail = b.block(&[], plain())?;
+                let success = b.block(&[Type::I64], plain())?;
+                let results = b.emit(start, Op::Checked(Math::Add, input, input), metadata)?;
+                end(
+                    b,
+                    start,
+                    Terminator::Branch(
+                        results[1],
+                        Edge::new(fail, []),
+                        Edge::new(success, [results[0]]),
+                    ),
+                )?;
+                end(b, fail, Terminator::Fail { site, lane: None })?;
+                end(b, success, Terminator::Return(b.params(success)?.to_vec()))
+            })
+            .unwrap();
+        module.verify().unwrap().dump(Some(root))
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(
+        root.join("main.tes"),
+        "use arithmetic (twice)\nmain(x) : Int → Int ← twice(x)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("arithmetic.tes"),
+        "pub twice(x) : Int → Int ← x + x\n",
+    )
+    .unwrap();
+    let dump = build(&root);
+    assert_eq!(dump, build(&root));
+    assert_eq!(
+        dump,
+        concat!(
+            "origin0 graph=%9 operation=\"arithmetic.tes\":1:33..34 inlined-at=\"main.tes\":2:26..34\n",
+            "site0 arithmetic \"add\" @origin0\n",
+            "fn0 \"main\"(i64) -> (i64) can-fail {\n",
+            "bb0(%0: i64):\n",
+            "  %2: i64, %3: bool = checked.add %0, %0 @origin0 reason=\"inlined direct helper\"\n",
+            "  branch %3, bb1(), bb2(%2)\n",
+            "bb1():\n",
+            "  fail site0\n",
+            "bb2(%1: i64):\n",
+            "  return (%1)\n",
+            "}\n",
+        )
+    );
+}
