@@ -1,6 +1,8 @@
 use super::*;
 use crate::native_ssa::{Constant, Verified, eval};
 
+mod trial_replay;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Value {
     Scalar(Constant),
