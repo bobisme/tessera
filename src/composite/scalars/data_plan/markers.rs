@@ -1,5 +1,5 @@
-//! Recognize only a complete ordered map of two or three literal
-//! `std.text.find(line, literal) ≠ None()` predicates joined by lazy OR.
+//! Recognize a complete ordered map of `std.text.find(line, literal) ≠ None()`
+//! or a lazy OR of two or three such predicates.
 mod scan;
 use super::super::{
     Binary, Block, Kind, Layout, Plan, Scalar, ScalarOp, Step, Sum, TextOp,
@@ -10,7 +10,9 @@ pub use scan::Markers;
 
 pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Markers> {
     let mut base = body.steps.start;
-    if !matches!(body.steps.len(), 70 | 105)
+    // Each predicate expands to 34 steps. The first has a MapItem;
+    // each subsequent predicate has a lazy OR instead.
+    if !matches!(body.steps.len(), 35 | 70 | 105)
         || item != base + 1
         || body.result != body.steps.end
         || !matches!(plan.steps[base].op, ScalarOp::MapItem)
@@ -19,7 +21,9 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Marker
         return None;
     }
     base += 1;
-    let mut literals = vec![predicate(&plan.steps, base, item)?];
+    let mut literals = [""; 3];
+    literals[0] = predicate(&plan.steps, base, item)?;
+    let mut count = 1;
     base += 34;
     while base < body.steps.end {
         let or = &plan.steps[base + 34];
@@ -29,10 +33,11 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Marker
         if or.src != base || rhs.steps != (base..base + 34) || rhs.result != base + 34 {
             return None;
         }
-        literals.push(predicate(&plan.steps, base, item)?);
+        literals[count] = predicate(&plan.steps, base, item)?;
+        count += 1;
         base += 35;
     }
-    Some(Markers::new(&literals))
+    Some(Markers::new(&literals[..count]))
 }
 
 // Relative slots 1..34 are local to one predicate. Check the complete

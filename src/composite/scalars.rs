@@ -2631,9 +2631,15 @@ impl Plan {
                         {
                             text.push_str(" [UTF-8 scalar cursor; lazy checkpoints]");
                         }
-                        if optimize && self.data.enabled && self.data.markers.contains_key(&(i - 1))
+                        if optimize
+                            && self.data.enabled
+                            && let Some(markers) = self.data.markers.get(&(i - 1))
                         {
-                            text.push_str(" [shared literal search]");
+                            text.push_str(if markers.is_single() {
+                                " [prepared literal search]"
+                            } else {
+                                " [shared literal search]"
+                            });
                             if self.data.borrowed_records.contains_key(&(i - 1)) {
                                 text.push_str(" [borrowed records]");
                             }

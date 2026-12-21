@@ -2,6 +2,97 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn single_literal_presence_reuses_map_filter_and_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "a",
+        "λ文",
+        "WARN",
+        "ERROR",
+        "ERROR",
+        "ERROERROR",
+        "a\0λ文",
+        "👩‍💻",
+        "e\u{301}",
+        "é",
+        "",
+    ];
+    for needle in ["ERROR", "", "λ文", "👩‍💻", "e\u{301}"] {
+        std::fs::write(
+            &file,
+            include_str!("../examples/log-error.tes").replace("ERROR", needle),
+        )
+        .unwrap();
+        let project = Project::load(&file).unwrap();
+        for entry in ["flags", "main", "count"] {
+            let linked = project.link_entry(Some(entry), false).unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            let explain = plan.explain();
+            assert!(
+                explain.contains("prepared literal search"),
+                "{entry}: {needle}"
+            );
+            assert_eq!(explain.contains("borrowed records"), entry != "flags");
+            assert_eq!(explain.contains("direct marker count"), entry == "count");
+            let mut strict = linked.scalar_plan().unwrap();
+            strict.require_verified_optimizations();
+            assert!(!strict.explain().contains("prepared literal search"));
+            let inputs = if entry == "flags" {
+                vec![serde_json::to_string(&[rows]).unwrap(), "[[]]".into()]
+            } else {
+                ["\n", "💡", ""]
+                    .map(|sep| serde_json::to_string(&(rows.join(sep), sep)).unwrap())
+                    .to_vec()
+            };
+            for raw in inputs {
+                let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+                assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(
+                    plan.run(&raw, true, &mut bindings),
+                    plan.reference(&raw, true, &mut bindings)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn single_literal_leaves_spans_and_fallible_branches_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    for (kind, expr) in [
+        ("Seq (Option Span)", r#"text.find(line, "ERROR")"#),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") ≠ None() ∨ line[99] = 'x'"#,
+        ),
+        ("Seq Bool", r#"text.find(line, "ERROR") = None()"#),
+    ] {
+        std::fs::write(&file,format!("use std.text as text\nuse std.bytes (Span)\nmain(lines) : Seq String → {kind} ← map(line ↦ {expr}, lines)\n")).unwrap();
+        let linked = Project::load(&file).unwrap().link().unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        assert!(!plan.explain().contains("prepared literal search"));
+        for raw in [r#"[["λERROR"]]"#, r#"[["λERROR","miss"]]"#] {
+            let expected = plan.reference(raw, false, &mut bindings);
+            assert_eq!(
+                expected.is_err(),
+                expr.contains("99") && raw.contains("miss")
+            );
+            assert_eq!(plan.run(raw, false, &mut bindings), expected);
+        }
+    }
+}
+
+#[test]
 fn borrowed_filter_copies_only_selected_records_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
