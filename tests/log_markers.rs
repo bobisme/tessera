@@ -2,6 +2,87 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn ordered_literal_pair_preserves_both_orders_and_empty_needles() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "ERROR /health",
+        "ERROR /api",
+        "/health",
+        "ERROR /api",
+        "λ",
+        "λ文",
+        "文λ",
+        "é",
+        "e\u{301}",
+        "",
+    ];
+    for (yes, no) in [
+        ("ERROR", "/health"),
+        ("λ", "λ文"),
+        ("λ", "λ"),
+        ("", "é"),
+        ("λ", ""),
+    ] {
+        let a = format!(r#"text.find(line, "{yes}") ≠ None()"#);
+        let b = format!(r#"text.find(line, "{no}") = None()"#);
+        let flags = rows.map(|s| s.contains(yes) && !s.contains(no));
+        let kept: Vec<_> = rows
+            .iter()
+            .zip(flags)
+            .filter_map(|(s, keep)| keep.then_some(*s))
+            .collect();
+        for (expr, order) in [
+            (format!("{a} ∧ {b}"), "require then exclude"),
+            (format!("{b} ∧ {a}"), "exclude then require"),
+        ] {
+            let mut source = include_str!("../examples/log-actionable.tes").replace(
+                r#"text.find(line, "ERROR") ≠ None() ∧ text.find(line, "/health") = None()"#,
+                &expr,
+            );
+            source.push_str(&format!(
+                "\nflags(lines) : Seq String → Seq Bool ← map(line ↦ {expr}, lines)\n"
+            ));
+            std::fs::write(&file, source).unwrap();
+            let project = Project::load(&file).unwrap();
+            for entry in ["flags", "main", "count"] {
+                let linked = project.link_entry(Some(entry), false).unwrap();
+                let plan = linked.scalar_plan().unwrap();
+                let explain = plan.explain();
+                assert!(explain.contains(order), "{entry} {expr}");
+                assert_eq!(explain.contains("borrowed records"), entry != "flags");
+                assert_eq!(explain.contains("direct marker count"), entry == "count");
+                let raw = if entry == "flags" {
+                    serde_json::to_string(&[rows]).unwrap()
+                } else {
+                    serde_json::to_string(&(rows.join("💡"), "💡")).unwrap()
+                };
+                let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+                let rendered = match entry {
+                    "flags" => format!("⟨result: {flags:?}⟩"),
+                    "main" => format!("⟨result: Ok({kept:?})⟩"),
+                    _ => format!("⟨result: Ok({})⟩", kept.len()),
+                };
+                assert_eq!(expected.0, rendered);
+                assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(
+                    plan.run(&raw, true, &mut bindings),
+                    plan.reference(&raw, true, &mut bindings)
+                );
+                let mut strict = linked.scalar_plan().unwrap();
+                strict.require_verified_optimizations();
+                assert!(!strict.explain().contains("ordered literal pair"));
+                assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn shared_exclusion_complements_any_match() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");
@@ -306,7 +387,11 @@ fn single_literal_leaves_spans_and_fallible_branches_alone() {
         ("Seq (Option Span)", r#"text.find(line, "ERROR")"#),
         (
             "Seq Bool",
-            r#"text.find(line, "ERROR") = None() ∧ text.find(line, "X") ≠ None()"#,
+            r#"text.find(line, "ERROR") = None() ∧ text.find(line, "m") ≠ None() ∧ line[99] = 'x'"#,
+        ),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") ≠ None() ∧ text.find(line, "X") = None() ∧ text.find(line, "Y") = None()"#,
         ),
         (
             "Seq Bool",
@@ -338,6 +423,7 @@ fn single_literal_leaves_spans_and_fallible_branches_alone() {
         let plan = linked.scalar_plan().unwrap();
         assert!(!plan.explain().contains("prepared literal search"));
         assert!(!plan.explain().contains("shared literal search"));
+        assert!(!plan.explain().contains("ordered literal pair"));
         for raw in [r#"[["λERROR"]]"#, r#"[["λERROR","miss"]]"#] {
             let expected = plan.reference(raw, false, &mut bindings);
             assert_eq!(

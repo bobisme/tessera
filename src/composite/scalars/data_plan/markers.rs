@@ -1,4 +1,4 @@
-//! Recognize ordered maps testing whether any marker occurs or all are absent.
+//! Recognize ordered marker maps: any present, all absent, or one of each.
 mod scan;
 use super::super::{
     Binary, Block, Evaluation, Exit, Kind, Layout, Plan, Scalar, ScalarOp, Step, Sum, TextOp,
@@ -6,21 +6,28 @@ use super::super::{
     patterns::{Pattern, Projection, SumCase},
     sums,
 };
+use memchr::memmem::Finder;
 use scan::Markers;
 
 pub(in crate::composite::scalars) struct Search {
     source: Source,
+    // For an ordered pair this describes the first test; the second is opposite.
     exclude: bool,
 }
 
 enum Source {
     Literals(Markers),
+    OrderedPair(Box<[Finder<'static>; 2]>),
     Captured(usize),
 }
 
 impl Search {
     pub(in crate::composite::scalars) fn explanation(&self) -> &'static str {
         match &self.source {
+            Source::OrderedPair(_) if self.exclude => {
+                " [ordered literal pair; exclude then require]"
+            }
+            Source::OrderedPair(_) => " [ordered literal pair; require then exclude]",
             Source::Captured(_) if self.exclude => " [prepared query per map; exclude matches]",
             Source::Literals(m) if self.exclude && !m.is_single() => {
                 " [shared literal search; exclude matches]"
@@ -39,6 +46,10 @@ impl Search {
         run: &Evaluation<'_, '_, '_>,
     ) -> Result<(Option<usize>, Scalar), Exit> {
         match &self.source {
+            Source::OrderedPair(pair) => scan(plan, map, run, |line| {
+                let first = pair[0].find(line).is_some() != self.exclude;
+                first && (pair[1].find(line).is_some() == self.exclude)
+            }),
             Source::Literals(markers) => scan(plan, map, run, |line| {
                 markers.contains(line) != self.exclude
             }),
@@ -54,7 +65,7 @@ impl Search {
                 scan(plan, map, run, |line| {
                     let found = line.len() >= query.len()
                         && finder
-                            .get_or_insert_with(|| memchr::memmem::Finder::new(query.as_bytes()))
+                            .get_or_insert_with(|| Finder::new(query.as_bytes()))
                             .find(line)
                             .is_some();
                     found != self.exclude
@@ -96,21 +107,26 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
     let mut count = 1;
     base += 34;
     while base < body.steps.end {
-        // Only OR of presence tests and AND of absence tests reduce to
-        // one existential search, with the latter negating its result.
         let join = &plan.steps[base + 34];
         let ScalarOp::Logical { rhs, and } = &join.op else {
             return None;
         };
-        if *and != exclude
-            || join.src != base
-            || rhs.steps != (base..base + 34)
-            || rhs.result != base + 34
-        {
+        if join.src != base || rhs.steps != (base..base + 34) || rhs.result != base + 34 {
             return None;
         }
         let (literal, next_exclude) = predicate(&plan.steps, base, item)?;
-        if next_exclude != exclude {
+        // A mixed conjunction must consume the entire body. Never skip a
+        // later branch, even when the first two comparisons are eligible.
+        if body.steps.len() == 70 && *and && next_exclude != exclude {
+            let pair = [first, literal].map(|s| Finder::new(s).into_owned());
+            return Some(Search {
+                source: Source::OrderedPair(Box::new(pair)),
+                exclude,
+            });
+        }
+        // Only OR of presence tests and AND of absence tests reduce to
+        // one existential search, with the latter negating its result.
+        if *and != exclude || next_exclude != exclude {
             return None;
         }
         literals[count] = literal;
