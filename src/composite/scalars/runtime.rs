@@ -770,6 +770,18 @@ pub(crate) enum Binary {
 }
 
 impl Binary {
+    pub(super) fn checked_int(self, left: i64, right: i64) -> Result<i64, String> {
+        match self {
+            Self::Add => left.checked_add(right),
+            Self::Sub => left.checked_sub(right),
+            Self::Mul => left.checked_mul(right),
+            Self::Quotient if right == 0 => return Err("division by zero".into()),
+            Self::Quotient => left.checked_div(right),
+            _ => unreachable!("integer result"),
+        }
+        .ok_or_else(overflow)
+    }
+
     pub(super) fn test_order(self, order: Ordering) -> bool {
         match self {
             Self::Less => order.is_lt(),
@@ -805,16 +817,7 @@ impl Binary {
                     None => Scalar::Result(Err(String("Overflow".into()).into())),
                 })
             }
-            (Kind::INT, Int(x), Int(y)) => match self {
-                Self::Add => x.checked_add(y),
-                Self::Sub => x.checked_sub(y),
-                Self::Mul => x.checked_mul(y),
-                Self::Quotient if y == 0 => return Err(zero()),
-                Self::Quotient => x.checked_div(y),
-                _ => unreachable!("integer result"),
-            }
-            .map(Int)
-            .ok_or_else(overflow),
+            (Kind::INT, Int(x), Int(y)) => self.checked_int(x, y).map(Int),
             (Kind::F32, F32(x), F32(y)) => finite_f32(match self {
                 Self::Add => x + y,
                 Self::Sub => x - y,

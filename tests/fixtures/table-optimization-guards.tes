@@ -1,0 +1,27 @@
+use std.table as table
+
+main(items) : Seq Int → Seq Int ←
+  table.withRows(items, rows ↦ filterChecked(rows))
+
+filterChecked(rows) ←
+  table.filterRows(keep, rows, selected ↦ table.values(selected))
+
+keep(value) : Int → Bool ←
+  if value = 0 then quotient(1, value) > 0 else value + 1 > 0
+
+shared(items) : Seq Int → (Seq Int, Seq Int) ←
+  table.withRows(items, rows ↦ selectTwice(rows))
+
+selectTwice(rows) ←
+  flags ← table.mask(value ↦ value > 0, rows)
+  first ← table.select(flags, rows, selected ↦ table.values(selected))
+  second ← table.select(flags, rows, selected ↦ table.values(selected))
+  (first, second)
+
+projected(items) : Seq Int → Seq Int ←
+  table.withRows(items, rows ↦ projectBeforeSelection(rows))
+
+projectBeforeSelection(rows) ←
+  projected ← table.project(value ↦ quotient(100, value), rows)
+  flags ← table.mask(value ↦ value > 0, rows)
+  table.select(flags, projected, selected ↦ table.values(selected))

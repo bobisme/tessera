@@ -23,7 +23,7 @@ impl JsonOp {
         let (arg, extra) = (args.next(), args.next());
         use Scalar::*;
         match (self, input, arg, extra) {
-            (Self::Look | Self::Token, Variant(_, _, args), Some(Int(offset)), Some(limits)) => {
+            (Self::Look | Self::Token, Variant(_, case, args), Some(Int(offset)), Some(limits)) => {
                 let input = match args.as_ref() {
                     [Bytes(bytes)] => bytes,
                     [String(text)] => text.as_bytes(),
@@ -31,12 +31,13 @@ impl JsonOp {
                 };
                 let limits = Limits::read(&limits).expect("validated JSON limits");
                 let offset = usize::try_from(offset).expect("nonnegative JSON cursor");
+                let open = case.as_ref() == "OpenBytes";
                 let outcome = if matches!(self, Self::Look) {
-                    decode::look(input, offset, limits).map(|(offset, rune)| {
+                    decode::look(input, offset, limits, open).map(|(offset, rune)| {
                         record([("at", Int(offset as i64)), ("rune", Int(rune))])
                     })
                 } else {
-                    decode::token(input, offset, limits).map(|(offset, text)| {
+                    decode::token(input, offset, limits, open).map(|(offset, text)| {
                         record([("at", Int(offset as i64)), ("text", String(text))])
                     })
                 };

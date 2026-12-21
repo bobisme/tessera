@@ -240,7 +240,8 @@ pub(super) fn alphabet(
         }
         None if report.event_field.is_some() => {
             return Err(
-                "--event-field reachability requires --events producing full event records".into(),
+                "--event-field requires --events producing full event records for concrete search"
+                    .into(),
             );
         }
         None => {
@@ -411,7 +412,7 @@ fn tag(value: &Scalar) -> &str {
 // Rust equality is sufficient for these immutable structural values. Do not
 // merge histories using display text, opaque handles, or floating equality
 // (which would identify signed zeros).
-fn has_structural_equality(value: &Scalar) -> bool {
+pub(super) fn has_structural_equality(value: &Scalar) -> bool {
     match value {
         Scalar::Int(_)
         | Scalar::Bool(_)

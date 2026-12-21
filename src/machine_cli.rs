@@ -1,5 +1,6 @@
 use tessera::modules::machine::{
-    self, InvariantQuery, MonitorQuery, Options, Query, Report, TemporalAssumptions, TemporalQuery,
+    self, InvariantQuery, LivenessQuery, MonitorQuery, Options, Query, Report, TemporalAssumptions,
+    TemporalQuery,
 };
 
 pub const USAGE: &str = "\
@@ -7,6 +8,7 @@ tessera machine inspect PATH [--to CASE --max-depth N --max-steps N [--from CASE
 tessera machine check PATH --invariant NAME --max-depth N --max-steps N [--events NAME]
 tessera machine check PATH --trigger NAME --goal NAME --max-depth N --max-steps N [--events NAME]
     [--fairness TEXT] [--availability TEXT] [--retry TEXT]
+tessera machine liveness PATH --fairness NAME [--fairness NAME] --max-depth N --max-steps N [--events NAME]
 tessera machine monitor PATH --monitor NAME --history NAME --max-steps N
 All commands accept [--step NAME] [--initial NAME] [--terminal NAME] [--event-field NAME]";
 
@@ -22,7 +24,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
 }
 
 pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<Report, String> {
-    if !matches!(command, "inspect" | "check" | "monitor") || path.starts_with('-') {
+    if !matches!(command, "inspect" | "check" | "liveness" | "monitor") || path.starts_with('-') {
         return Err(format!("usage: {USAGE}"));
     }
     let mut options = Options::default();
@@ -30,13 +32,14 @@ pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<
     let (mut invariant, mut monitor, mut history) = (None, None, None);
     let (mut trigger, mut goal) = (None, None);
     let mut assumptions = TemporalAssumptions::default();
+    let mut fairness = Vec::new();
     let (mut max_depth, mut max_steps) = (None, None);
     let mut seen = std::collections::BTreeSet::new();
     for pair in flags.chunks(2) {
         let [flag, name] = pair else {
             return Err(format!("expected a value after {}", pair[0]));
         };
-        if !seen.insert(flag) {
+        if !(command == "liveness" && flag == "--fairness") && !seen.insert(flag) {
             return Err(format!("duplicate machine {command} option {flag}"));
         }
         let limit = match flag.as_str() {
@@ -78,6 +81,7 @@ pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<
             "--invariant" if command == "check" => invariant = Some(name.as_str()),
             "--trigger" if command == "check" => trigger = Some(name.as_str()),
             "--goal" if command == "check" => goal = Some(name.as_str()),
+            "--fairness" if command == "liveness" => fairness.push(name.as_str()),
             "--monitor" if command == "monitor" => monitor = Some(name.as_str()),
             "--history" if command == "monitor" => history = Some(name.as_str()),
             _ => return Err(format!("usage: {USAGE}")),
@@ -133,6 +137,18 @@ pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<
                     max_depth,
                     max_steps,
                     assumptions,
+                },
+            )
+        }
+        ("liveness", _, Some(max_depth), Some(max_steps)) if !fairness.is_empty() => {
+            machine::check_liveness(
+                path,
+                options,
+                LivenessQuery {
+                    fairness: &fairness,
+                    events,
+                    max_depth,
+                    max_steps,
                 },
             )
         }

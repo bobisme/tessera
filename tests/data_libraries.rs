@@ -187,6 +187,69 @@ fn segmented_repetitions_match_the_first_nested_failure() {
 }
 
 #[test]
+fn segmented_optimization_preserves_results_and_exact_first_failure() {
+    for (fixture, optimized, input, failure) in [
+        (
+            "segmented.tes",
+            true,
+            "[[[2,3],[],[7],[]],[[],[\"é\"]]]",
+            None,
+        ),
+        (
+            "segmented.tes",
+            true,
+            "[[[],[-9223372036854775808],[2]],[]]",
+            Some("subtract"),
+        ),
+        ("segmented-offsets.tes", true, "[[0,2,2,3],[4,5,6]]", None),
+        (
+            "segmented-offsets.tes",
+            true,
+            "[[0,2,2,3],[9223372036854775807,1,-1]]",
+            Some("add"),
+        ),
+        ("segmented-offsets.tes", true, "[[0,2,1,4],[1,2,3]]", None),
+        ("segmented-failures.tes", false, "[[[1,2],[],[3]]]", None),
+        (
+            "segmented-failures.tes",
+            false,
+            "[[[-2,9223372036854775807]]]",
+            Some("add"),
+        ),
+        (
+            "segmented-failures.tes",
+            false,
+            "[[[-2,3]]]",
+            Some("quotient"),
+        ),
+    ] {
+        let fused = cli("plan", fixture, "", &["--explain"]);
+        let baseline = cli("plan", fixture, "", &["--explain", "--no-data-opt"]);
+        assert!(
+            fused.status.success() && baseline.status.success(),
+            "{fixture}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fused.stdout).contains("fused checked Int"),
+            optimized
+        );
+        assert!(!String::from_utf8_lossy(&baseline.stdout).contains("fused checked Int"));
+        let actual = cli("run", fixture, input, &["--json"]);
+        let expected = cli("run", fixture, input, &["--json", "--no-data-opt"]);
+        assert_eq!(actual.status, expected.status);
+        assert_eq!(actual.stdout, expected.stdout);
+        assert_eq!(actual.stderr, expected.stderr);
+        assert_eq!(actual.status.success(), failure.is_none());
+        if let Some(operation) = failure {
+            let error: serde_json::Value = serde_json::from_slice(&actual.stderr).unwrap();
+            assert_eq!(error["class"], "arithmetic", "{error}");
+            assert_eq!(error["operation"], operation, "{error}");
+            assert!(error["declaration"].is_object(), "{error}");
+        }
+    }
+}
+
+#[test]
 fn segmented_storage_constructor_is_private() {
     let output = cli("type", "backends/segmented-private.tes", "", &[]);
     assert!(!output.status.success());

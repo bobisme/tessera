@@ -1,0 +1,14 @@
+use std.parse
+
+type Token ← ⟨value: Byte ∥ span: parse.Span⟩
+type Parsed ← Result (⟨value: Token ∥ span: parse.Span⟩) parse.Error
+
+digit(byte) : Byte → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
+
+main(left, right) : Bytes × Bytes → ⟨before: Option Parsed ∥ after: Parsed⟩ ←
+  look ← parse.spanned(parse.peek(digit, "digit"))
+  take ← parse.satisfy(digit, "digit")
+  grammar ← parse.mapValue(parts ↦ parts.0, parse.sequence(look, take))
+  first ← parse.feed(grammar, parse.start(grammar), left)
+  second ← parse.feed(grammar, first, right)
+  ⟨before: parse.status(first) ∥ after: parse.finish(grammar, second)⟩

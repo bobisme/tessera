@@ -1,0 +1,154 @@
+//! Interpreter-only choices over the checked graph. The source graph stays
+//! intact for native capability checks, reference execution and observation.
+use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::BrandRole};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+pub(super) struct DataPlan {
+    pub filters: BTreeMap<usize, usize>, // ordered map step -> select step
+    pub elided_masks: BTreeSet<usize>,
+    pub selected: BTreeSet<usize>,
+    pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
+    pub enabled: bool,
+}
+
+impl DataPlan {
+    pub(super) fn plan(plan: &Plan) -> Self {
+        let mut data = Self {
+            enabled: true,
+            ..Self::default()
+        };
+        if plan.has_secret_data {
+            return data;
+        }
+        let mut uses = vec![0; plan.slots.len()];
+        for step in &plan.steps {
+            for operand in std::iter::once(step.src).chain(step.op.operands()) {
+                uses[operand] += 1;
+            }
+        }
+        for (_, slot) in &plan.outputs {
+            uses[*slot] += 1;
+        }
+        for (i, step) in plan.steps.iter().enumerate() {
+            if let ScalarOp::Origin(Op::Select(mask)) = step.op
+                && let Some((map, derive)) = plan.filter_steps(i, mask, &uses)
+            {
+                data.filters.insert(map, i);
+                data.elided_masks.insert(derive);
+                data.selected.insert(i);
+            }
+            if let ScalarOp::Repeat(repeat) = &step.op
+                && repeat.kind.segmented()
+                && let Some(kernel) = plan.segment_arithmetic(step.src, repeat)
+            {
+                data.segments.insert(i, kernel);
+            }
+        }
+        data
+    }
+}
+
+impl Plan {
+    pub(super) fn data_optimizations<const RECORD: bool>(
+        &self,
+        run: &Evaluation<'_, '_, '_>,
+    ) -> bool {
+        self.data.enabled
+            && !self.has_secret_data
+            && run.parallel::<RECORD>()
+            && run
+                .provider
+                .as_ref()
+                .is_none_or(|provider| !provider.schedules_tasks())
+    }
+
+    fn filter_steps(&self, select: usize, mask: usize, uses: &[usize]) -> Option<(usize, usize)> {
+        let rows = self.steps[select].src;
+        let derive = mask.checked_sub(1)?;
+        let mask_step = &self.steps[derive];
+        let ScalarOp::Origin(Op::Derive(BrandRole::Mask, parent)) = mask_step.op else {
+            return None;
+        };
+        let map = mask_step.src.checked_sub(1)?;
+        let map_step = &self.steps[map];
+        let ScalarOp::Map {
+            body,
+            parallel: false,
+            ..
+        } = &map_step.op
+        else {
+            return None;
+        };
+        let payload = self.steps.get(map_step.src.checked_sub(1)?)?;
+        // Only the same rows (not just the same static origin) can be
+        // emitted while running the predicate. No intervening source steps.
+        if rows != parent
+            || payload.src != rows
+            || !matches!(payload.op, ScalarOp::Origin(Op::Payload(BrandRole::Rows)))
+            || uses[mask] != 1
+            || uses[map + 1] != 1
+            || map + 1 != derive
+            || derive + 1 != select
+            || !matches!(self.ordering.as_ref()?.after(select), super::order::After::Success(slot) if slot == mask)
+            || !matches!(self.ordering.as_ref()?.after(derive), super::order::After::Success(slot) if slot == map + 1)
+            || self.steps[body.steps.clone()].iter().any(|step| {
+                step.op.effect().is_some()
+                    || matches!(step.op, ScalarOp::Stream(_) | ScalarOp::ArrayCall(..))
+            })
+        {
+            return None;
+        }
+        Some((map, derive))
+    }
+
+    fn segment_arithmetic(
+        &self,
+        flat: usize,
+        repeat: &super::repetition::Repeat,
+    ) -> Option<(usize, Binary)> {
+        let seed = repeat.seed?;
+        if self.slots[seed] != Kind::INT || self.slots[flat].element()? != Kind::INT {
+            return None;
+        }
+        let state = repeat.state?;
+        let item = repeat.item?;
+        let [state_step, item_step, rest @ ..] = &self.steps[repeat.body.steps.clone()] else {
+            return None;
+        };
+        if state != repeat.body.steps.start + 1
+            || item != state + 1
+            || !matches!(state_step.op, ScalarOp::LoopInput { item: false })
+            || !matches!(item_step.op, ScalarOp::LoopInput { item: true })
+        {
+            return None;
+        }
+        // Named helpers introduce argument and return ascriptions. Erase
+        // only identity Int checks; refinements, contracts, and every other
+        // callback operation retain the ordinary ordered interpreter.
+        let mut alias = vec![state, item];
+        let mut kernel = None;
+        for (index, step) in (item..).zip(rest) {
+            let resolve = |id: usize| alias.get(id.checked_sub(state)?).copied();
+            if self.slots[index + 1] != Kind::INT {
+                return None;
+            }
+            let original = match step.op {
+                ScalarOp::Ascribe(..) => resolve(step.src)?,
+                ScalarOp::Binary(op @ (Binary::Add | Binary::Sub), rhs)
+                    if kernel.is_none()
+                        && resolve(step.src) == Some(state)
+                        && resolve(rhs) == Some(item) =>
+                {
+                    kernel = Some((index, op));
+                    index + 1
+                }
+                _ => return None,
+            };
+            alias.push(original);
+        }
+        let (site, op) = kernel?;
+        (alias.get(repeat.body.result.checked_sub(state)?) == Some(&(site + 1)))
+            .then_some((site, op))
+    }
+}

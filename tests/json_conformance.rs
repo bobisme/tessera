@@ -131,15 +131,23 @@ const DECODE_ERROR: &str = "⟨stage: \"decode\", result: Err(";
 
 fn run(plan: &OrderedPlan<'_>, input: &[u8], text: bool, limits: &Value) -> String {
     let arguments = if text {
-        json!([[], {"some": std::str::from_utf8(input).unwrap()}, limits])
+        json!([[], {"some": std::str::from_utf8(input).unwrap()}, null, limits])
     } else {
-        json!([input, null, limits])
+        json!([input, null, null, limits])
     };
+    run_arguments(plan, &arguments)
+}
+
+fn run_chunks(plan: &OrderedPlan<'_>, chunks: &[&[u8]], limits: &Value) -> String {
+    run_arguments(plan, &json!([[], null, {"some": chunks}, limits]))
+}
+
+fn run_arguments(plan: &OrderedPlan<'_>, arguments: &Value) -> String {
     let grants = EffectGrants::default();
     let mut provider = VirtualProvider::default();
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
     plan.run(&arguments.to_string(), false, &mut bindings)
-        .unwrap_or_else(|error| panic!("input {input:?}, text={text}, limits {limits}: {error}"))
+        .unwrap_or_else(|error| panic!("arguments {arguments}: {error}"))
         .0
 }
 
@@ -255,6 +263,7 @@ fn minimized_rejections_match_first_error_and_byte_path() {
         if std::str::from_utf8(input).is_ok() {
             assert_eq!(run(&plan, input, true, &limits), expected, "{}", case.name);
         }
+        assert_splits(&plan, input, &limits, &expected);
     }
 }
 
@@ -267,6 +276,12 @@ fn independent_decoder_matches_the_full_generated_corpus() {
     let mut invalid = 0;
     for (index, (unmodified, input)) in fuzz_inputs(71).enumerate() {
         let output = run(&plan, &input, false, &limits);
+        let drip = input.chunks(1).collect::<Vec<_>>();
+        assert_eq!(
+            run_chunks(&plan, &drip, &limits),
+            output,
+            "seed 71 case {index}: {input:?}"
+        );
         if std::str::from_utf8(&input).is_ok() {
             let text = run(&plan, &input, true, &limits);
             assert_eq!(text, output, "seed 71 case {index}: {input:?}");
@@ -308,6 +323,32 @@ fn nested_roundtrip_preserves_order_and_exact_decimal_spelling() {
     assert_eq!(bytes, compact.as_bytes());
     assert_eq!(oracle(&bytes).unwrap(), oracle(NESTED.as_bytes()).unwrap());
     assert_eq!(run(&plan, &bytes, false, &limits), output);
+    assert_splits(&plan, NESTED.as_bytes(), &limits, &output);
+    for input in [
+        b"".as_slice(),
+        b"1",
+        b"1e-10 ",
+        b"false",
+        br#""\uD834\uDD1E""#,
+    ] {
+        assert_splits(&plan, input, &limits, &run(&plan, input, false, &limits));
+    }
+}
+
+fn assert_splits(plan: &OrderedPlan<'_>, input: &[u8], limits: &Value, expected: &str) {
+    for split in 0..=input.len() {
+        let (left, right) = input.split_at(split);
+        assert_eq!(
+            run_chunks(plan, &[left, b"", right], limits),
+            expected,
+            "input {input:?} split at byte {split}, limits {limits}",
+        );
+    }
+    assert_eq!(
+        run_chunks(plan, &input.chunks(1).collect::<Vec<_>>(), limits),
+        expected,
+        "one byte per chunk: {input:?}, limits {limits}",
+    );
 }
 
 #[test]
@@ -341,6 +382,7 @@ fn depth_and_byte_budgets_follow_the_next_demanded_value() {
         let expected = rejection(cap as usize, &path, "byteLimit");
         assert_eq!(run(&plan, input, false, &budget), expected);
         assert_eq!(run(&plan, input, true, &budget), expected);
+        assert_splits(&plan, input, &budget, &expected);
     }
     let budget = limits(full, 3, 4, 8);
     let bytes = encoded(&run(&plan, input, false, &budget)).unwrap();

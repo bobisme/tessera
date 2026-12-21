@@ -400,11 +400,43 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let step = &self.steps[i];
+        let mut cursor = Cursor::new(step, repeat, &run.values)?;
+        if let Some(&(site, op)) = self.data.segments.get(&i)
+            && self.data_optimizations::<RECORD>(run)
+        {
+            let mut prefixes = cursor.output;
+            let offsets = offsets(&run.values[repeat.offsets.unwrap()]);
+            let (Scalar::Seq(items), Scalar::Int(seed)) =
+                (&run.values[step.src], seed(repeat, &run.values))
+            else {
+                unreachable!("checked Int segmented kernel");
+            };
+            let mut start = 0;
+            for end in offsets[1..].iter().map(|value| offset(value).unwrap()) {
+                let mut state = seed;
+                for item in &items[start..end] {
+                    run.tasks.check_cancelled()?;
+                    let Scalar::Int(item) = item else {
+                        unreachable!("checked Int segment item");
+                    };
+                    state = op
+                        .checked_int(state, *item)
+                        .map_err(|error| self.steps[site].failure(error))?;
+                    if repeat.kind == Repetition::SegmentScan {
+                        prefixes.push(Scalar::Int(state));
+                    }
+                }
+                if repeat.kind == Repetition::SegmentReduce {
+                    prefixes.push(Scalar::Int(state));
+                }
+                start = end;
+            }
+            return Ok(Scalar::Seq(prefixes.into()));
+        }
         // Only recycle a map result defined by this iteration. A returned
         // capture can be an earlier slot outside the body, even another map.
         let recycle =
             !RECORD && !run.reference && run.output.is_none() && self.recycles_map(repeat);
-        let mut cursor = Cursor::new(step, repeat, &run.values)?;
         let mut next = cursor.start(step, repeat, &mut run.values, recycle);
         loop {
             match next {

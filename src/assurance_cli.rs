@@ -10,7 +10,7 @@ use tessera::modules::{AdequacyReport, Capability, Project, Target, semantic_dif
 
 pub(crate) const USAGE: &str = "\
 tessera assurance (manifest|assumptions) PATH [--only NAME] [--json] [--account PARAM:FIELD] [--allow CAPABILITY]... [--prove | --require-proof CI.json | --reuse-proof CI.json]
-tessera assurance (manifest|assumptions) PATH --machine (check|monitor) [machine options]";
+tessera assurance (manifest|assumptions) PATH --machine (check|monitor|liveness) [machine options]";
 
 #[derive(Clone, Copy)]
 enum View {
@@ -121,7 +121,7 @@ fn machine_report(
     command: &str,
     flags: &[String],
 ) -> Result<ExitCode, String> {
-    if !matches!(command, "check" | "monitor") {
+    if !matches!(command, "check" | "monitor" | "liveness") {
         return Err(format!("usage: {USAGE}"));
     }
     let mut output = json!({
@@ -141,7 +141,11 @@ fn machine_report(
             output["assumptions"] = json!({
                 "query": report.query,
                 "provenance": "local_cpu_interpreter",
-                "environmental_declarations": report.temporal.as_ref().map(|_| "caller_declared_unverified"),
+                "environmental_declarations": match (&report.temporal, &report.liveness) {
+                    (Some(_), _) => Some("caller_declared_unverified"),
+                    (_, Some(_)) => Some("model_predicates_only"),
+                    _ => None,
+                },
                 "execution_grants": [],
                 "external_providers": "not_exercised",
             });
@@ -160,6 +164,22 @@ fn machine_report(
                         .iter()
                         .map(|finding| json!({"kind": "temporal_adequacy", "finding": finding})),
                 );
+            }
+            if let Some(liveness) = &report.liveness {
+                output["assumptions"]["liveness_conclusion"] = json!(liveness.conclusion);
+                unresolved.push(json!({
+                    "kind": "fairness_in_deployment", "status": "unverified",
+                    "reason": "fairness predicates classify modeled cycles; they do not establish provider or scheduler behavior in deployment",
+                }));
+                if matches!(
+                    liveness.conclusion,
+                    tessera::modules::machine::LivenessConclusion::Inconclusive
+                ) {
+                    unresolved.push(json!({
+                        "kind": "eventuality", "status": "inconclusive",
+                        "reason": "the liveness exploration did not close the model",
+                    }));
+                }
             }
             output["unresolved_obligations"] = json!(unresolved);
             if matches!(view, View::Manifest) {

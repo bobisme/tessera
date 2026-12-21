@@ -1,6 +1,10 @@
 use std.segmented as ragged
 use std.seq as seq
 
+main(histories) : Seq (Seq Int) → Seq Int ←
+  mapped ← ragged.mapValues(value ↦ value + 1, ragged.fromNested(histories))
+  ragged.reduce(advance, 0, mapped)
+
 scanFlat(histories) : Seq (Seq Int) → Seq Int ←
   ragged.values(ragged.scanAfter(advance, 0, ragged.fromNested(histories)))
 

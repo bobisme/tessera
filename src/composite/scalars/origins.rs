@@ -252,6 +252,72 @@ fn keyed_row(kind: &Kind) -> Result<(Kind, Kind), String> {
     Err(format!("join expects rows of (key, value), got {rows}"))
 }
 
+pub(super) const DENSE_INDEX_BYTES: usize = 1024 * 1024;
+
+pub(super) fn dense_domain(right: &Kind) -> Option<(i64, usize)> {
+    let (Kind::Int(Some((min, max))), _) = keyed_row(right).ok()? else {
+        return None;
+    };
+    let width = usize::try_from(i128::from(max) - i128::from(min) + 1).ok()?;
+    (width < DENSE_INDEX_BYTES / size_of::<usize>()).then_some((min, width))
+}
+
+struct DenseIndex {
+    min: i64,
+    offsets: Vec<usize>,
+    rows: Vec<usize>,
+}
+
+impl DenseIndex {
+    fn bucket(key: &Scalar, min: i64) -> Option<usize> {
+        let Scalar::Int(key) = key else {
+            unreachable!("checked integer join key");
+        };
+        usize::try_from(i128::from(*key) - i128::from(min)).ok()
+    }
+
+    fn build(min: i64, width: usize, right: &[Scalar]) -> Option<Self> {
+        let entries = (width + 1).checked_add(right.len())?;
+        if entries > DENSE_INDEX_BYTES / size_of::<usize>()
+            || width > right.len().saturating_mul(4).max(64)
+        {
+            return None;
+        }
+        let mut offsets = Vec::new();
+        offsets.try_reserve_exact(width + 1).ok()?;
+        offsets.resize(width + 1, 0);
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(right.len()).ok()?;
+        rows.resize(right.len(), 0);
+        for row in right {
+            let bucket = Self::bucket(row.field(0), min)?;
+            *offsets.get_mut(bucket).filter(|_| bucket < width)? += 1;
+        }
+        let mut end = 0;
+        for count in &mut offsets {
+            end += *count;
+            *count = end;
+        }
+        // Scatter backwards from the bucket ends to keep right-row order.
+        for (position, row) in right.iter().enumerate().rev() {
+            let bucket = Self::bucket(row.field(0), min).expect("counted domain");
+            offsets[bucket] -= 1;
+            rows[offsets[bucket]] = position;
+        }
+        Some(Self { min, offsets, rows })
+    }
+
+    fn get(&self, key: &Scalar) -> &[usize] {
+        if let Some(bucket) = Self::bucket(key, self.min)
+            && bucket < self.offsets.len() - 1
+        {
+            &self.rows[self.offsets[bucket]..self.offsets[bucket + 1]]
+        } else {
+            &[]
+        }
+    }
+}
+
 fn branded(kind: &Kind, expected: BrandRole) -> Result<(&Brand, &Kind), String> {
     match kind {
         Kind::Branded(role, brand, inner) if *role == expected => Ok((brand, inner)),
@@ -378,24 +444,44 @@ impl Plan {
                 )
             }
             Op::Join(kind, right) => {
+                let optimize = self.data_optimizations::<RECORD>(run);
+                let domain = optimize
+                    .then(|| dense_domain(&self.slots[*right]))
+                    .flatten();
                 let (Scalar::Seq(left), Scalar::Seq(right)) =
                     (payload(source).1, payload(&run.values[*right]).1)
                 else {
                     unreachable!("checked join inputs");
                 };
+                let left_join = matches!(kind, JoinKind::Left);
+                if optimize && (left.is_empty() || (!left_join && right.is_empty())) {
+                    return Ok(Scalar::Seq([].into()));
+                }
+                let dense = domain
+                    .filter(|_| !right.is_empty())
+                    .and_then(|(min, width)| DenseIndex::build(min, width, right));
                 let mut index = Table::<Vec<&Scalar>>::default();
-                for row in right.iter() {
-                    let key = Key::try_from(row.field(0)).expect("checked hashable key");
-                    index.get_or_insert(key, Vec::new()).push(row.field(1));
+                if dense.is_none() {
+                    for row in right.iter() {
+                        let key = Key::try_from(row.field(0)).expect("checked hashable key");
+                        index.get_or_insert(key, Vec::new()).push(row.field(1));
+                    }
                 }
                 let mut joined = Vec::new();
                 for row in left.iter() {
-                    let key = Key::try_from(row.field(0)).expect("checked hashable key");
-                    let matches = index.get(&key).map(Vec::as_slice).unwrap_or_default();
-                    let left_join = matches!(kind, JoinKind::Left);
-                    let missing = left_join && matches.is_empty();
+                    let (positions, matches) = if let Some(dense) = &dense {
+                        (dense.get(row.field(0)), &[][..])
+                    } else {
+                        let key = Key::try_from(row.field(0)).expect("checked hashable key");
+                        (
+                            &[][..],
+                            index.get(&key).map(Vec::as_slice).unwrap_or_default(),
+                        )
+                    };
+                    let count = positions.len() + matches.len();
+                    let missing = left_join && count == 0;
                     joined
-                        .try_reserve(matches.len() + usize::from(missing))
+                        .try_reserve(count + usize::from(missing))
                         .map_err(|_| {
                             resources::at(
                                 step,
@@ -410,7 +496,11 @@ impl Plan {
                     let tuple = |value| {
                         Scalar::Tuple([row.field(0).clone(), row.field(1).clone(), value].into())
                     };
-                    for &value in matches {
+                    for value in matches
+                        .iter()
+                        .copied()
+                        .chain(positions.iter().map(|&p| right[p].field(1)))
+                    {
                         let value = if left_join {
                             Scalar::Option(Some(value.clone().into()))
                         } else {
@@ -456,5 +546,12 @@ mod tests {
             "origin mismatch between runtime witnesses"
         );
         assert!(aligned(&rows, &local).is_ok());
+    }
+
+    #[test]
+    fn dense_index_checks_density_and_combined_buffer_budget_before_building() {
+        assert!(DenseIndex::build(0, 65, &[Scalar::Unit]).is_none());
+        let too_many_rows = vec![Scalar::Unit; DENSE_INDEX_BYTES / size_of::<usize>()];
+        assert!(DenseIndex::build(0, 1, &too_many_rows).is_none());
     }
 }

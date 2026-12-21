@@ -2007,9 +2007,31 @@ at most one row per input row, and both return empty rows on empty input.
 These are cardinality bounds; both joins materialize their outputs and
 have no caller-supplied row budget.
 
+`tessera plan --explain` shows where selection is pushed into the ordered
+predicate scan: when the mask is used once, immediately selects the same
+rows, and the predicate has no effects, Tessera emits the selected rows
+without allocating a Boolean mask. The predicate still runs once per
+row in source order, and the result callback still receives a fresh
+origin after all decisions succeed. Reused masks and masks applied to a
+separate aligned projection stay materialized. Tessera does not move a
+filter across a projection, join or group fold; doing so could drop
+failures or change left-join misses.
+
+Joins index the right side and retain its within-key order. For a small
+bounded `Int` key type, the planner can use a dense index with `width + 1`
+offsets and `R` row positions (machine words). At runtime it requires
+`width ≤ max(64, 4 × R)` and at most 1 MiB of index buffers; if the
+domain is unsuitable or the buffers cannot be reserved, it uses the hash
+index. The hash index uses memory proportional to the right input and
+has no separate fixed budget. The 1 MiB limit does not include inputs
+or output rows. Duplicate keys can still make the output much larger
+than either input.
+
 ```sh
 printf '%s\n' '[[{"key":2,"label":"sale","active":true}],[{"key":2,"text":null}]]' |
   tessera run tests/fixtures/relational-table.tes
+tessera plan tests/fixtures/relational-table.tes --explain
+tessera plan tests/fixtures/relational-table.tes --explain --no-data-opt
 tessera type tests/fixtures/backends/table-key-mismatch.tes
 tessera type tests/fixtures/backends/table-null-key.tes
 tessera type tests/fixtures/backends/table-stale-mask.tes
@@ -2381,9 +2403,27 @@ checked failure. One level is packed; storing text preserves each string
 as a value. Scan and reduction traverse the flat buffer directly without
 materializing a sequence per segment.
 
+For an unrefined `Int` state and item, the CPU interpreter can fuse a
+callback consisting only of `state + item` or `state - item` into the
+segment traversal. The plan displays the checked arithmetic operation
+and its typed slot. Each segment still resets the seed, and each
+addition or subtraction is checked before moving on. The kernel uses
+one accumulator; scan materializes one output per value, while reduce
+materializes one per segment. Other callbacks use the ordered
+interpreter. Separate `mapValues` and `reduce`/`scanAfter` calls remain
+separate: a checked mapper must finish before the next stage can fail.
+
+Pass `--no-data-opt` to typed scalar `run` or `plan --explain` to compare
+with the unfused interpreter and its ordinary table indexes. `inspect`,
+source recording and providers that meter source steps or schedule
+virtual task turns retain the source schedule. These rewrites do not
+extend native or CUDA lowering.
+
 ```sh
 echo '[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]' | tessera run tests/fixtures/segmented.tes
+tessera plan tests/fixtures/segmented.tes --explain
 echo '[[0,2,1,4],[4,5,6]]' | tessera run tests/fixtures/segmented-offsets.tes
+echo '[[[-2,9223372036854775807]]]' | tessera run tests/fixtures/segmented-failures.tes --json
 ```
 
 These operations use the CPU interpreter. See the
@@ -2764,6 +2804,62 @@ Manifest evidence includes the concrete witness and source sites.
 The assumptions view reports the same context and outstanding obligations
 without including the witness. Re-run the query after a source or query
 change. Neither command contacts an external provider.
+
+#### Check liveness under fairness assumptions
+
+```sh
+model=tests/fixtures/machine/conditional-shipment.tes
+tessera machine liveness "$model" --fairness providerAnswers --fairness retryScheduled \
+  --max-depth 3 --max-steps 30
+tessera machine liveness "$model" --step stepFixed --fairness providerAnswers \
+  --max-depth 3 --max-steps 30
+tessera machine liveness "$model" --step stepLoss --fairness providerAnswers \
+  --max-depth 3 --max-steps 30
+```
+
+`machine liveness` checks whether every modeled execution from `initial()`
+eventually reaches a state where `terminal(state)` is true, assuming the
+declared fairness conditions. The check stops each execution at its first
+terminal state. Each `--fairness NAME` names a pure local function
+`State × EventInput → Bool`. The temporal `machine check --trigger … --goal …`
+command instead records `--fairness TEXT` as an unverified declaration.
+For a continuing execution to be fair, each
+function must return true infinitely often on the state and event **before**
+a transition. These are recurrence assumptions on event delivery or scheduling;
+they do not require that the program accept an event or that a real provider
+honor the assumption. A rejected or ignored event leaves the state unchanged
+and can participate in a cycle.
+
+| `liveness.status` | Meaning |
+|---|---|
+| `exhaustive` | The finite reachable graph closed and every modeled execution reached a terminal state, even without the fairness assumptions. |
+| `counterexample` | A reachable nonterminal cycle can repeat while meeting every fairness assumption. Its prefix and closed cycle replay concrete events, decisions, command intents and source locations; each cycle step lists which assumptions it meets. |
+| `assumption_unmet` | The finite graph closed and has non-progress cycles, but every such execution violates at least one declared assumption. The report replays one excluded cycle and lists the assumptions it fails to meet. |
+| `bounded_unknown` | Incomplete events, unsupported state equality, a checked execution failure, or a search bound prevented a conclusion. |
+
+The first command finds a cycle across both `Waiting` values: the provider
+answers and a retry is scheduled, but the workflow never finishes.
+`stepFixed` reaches `Shipped` or `Refunded`. `stepLoss` can also model permanent
+provider loss; its excluded cycle stays in `ProviderLost` and never witnesses
+`providerAnswers`. Emitting a dispatch intent is not an answer.
+
+Supply one to sixteen distinct fairness declarations. The CPU interpreter
+enumerates nullary and Boolean-payload event variants where supported, up to
+1,024 event values. All `--events` samples are incomplete; wrapped events
+require samples of the full event record. States are merged only with supported
+structural equality. `--max-depth` (0–256) bounds discovery of new states from
+`initial()`; `--max-steps` (0–10,000) counts search calls to `step`. The replayed
+cycle can revisit states to meet multiple assumptions. Replay does not count
+against the search limits, and no external commands are executed.
+
+Use `tessera assurance manifest "$model" --machine liveness` with the same
+options to publish the witness, or `assurance assumptions` to see the context
+and conclusion without the witness. Both share the machine query's `context_id`,
+which includes the resolved machine snapshot, selected definitions, every
+fairness predicate name and both bounds. The `conclusion` distinguishes
+termination on all modeled executions, termination conditional on the named
+fairness predicates, refutation under those predicates, and an inconclusive
+search. Fairness in deployment remains unverified.
 
 ## Run pure callbacks in parallel
 
@@ -3270,6 +3366,65 @@ Private CPU kernels traverse native UTF-8 for exact splitting, byte-range
 validation and offset enumeration, avoiding repeated suffix copies and
 scalar rescans. Trimming, grapheme segmentation and normalization use
 the toolchain's pinned Unicode tables.
+
+### Compose streaming grammars with `std.parse`
+
+Import `use std.parse as parse`. Grammars operate on bytes, retain their
+current position and grammar state between chunks, and produce typed values.
+For a complete document, sequence your grammar with `end(())`. Without
+`end`, a successful prefix parse reports where it stopped, even when the
+last chunk contains more bytes.
+
+| Combinator | Result |
+|---|---|
+| `literal(bytes, label)` | The exact matched `Bytes`. |
+| `satisfy(predicate, label)` / `peek(predicate, label)` | One `Byte` accepted by `predicate`. `peek` leaves that byte unconsumed. |
+| `pure(value)` / `end(value)` | `value`, consuming no bytes. `end` succeeds only at EOF. |
+| `sequence(left, right)` | The tuple `(leftValue, rightValue)`, in that order. |
+| `alternative(left, right)` | The left match if possible; the right branch is tried only if the left fails before consuming any bytes. Both branches must produce the same type. Factor a common prefix before choosing a branch. |
+| `repeat(grammar, minimum, maximum)` | A `Seq` in source order. A mismatch before the next item ends the repetition if the minimum is met. Failure after an item starts is an error. Bounds must satisfy `0 ≤ minimum ≤ maximum`. An item that succeeds without advancing fails with `noProgress`. |
+| `mapValue(mapper, grammar)` / `spanned(grammar)` | A mapped value or a record with `value` and `span`. |
+
+Use `start(grammar)` to open a session, `feed(grammar, session, chunk)` to
+return a new snapshot, and `finish(grammar, session)` to signal EOF.
+Use the same grammar for all calls on a session. `status(session)` returns
+`None` while more input is needed and `Some(Ok(match))` or `Some(Err(error))`
+once terminal. Empty chunks do not signal EOF, and feeds after a terminal
+status leave it unchanged. A match holds `value` and a half-open `span`;
+all offsets are absolute byte positions starting at zero. `spanned` also
+records the span of a subgrammar, including empty spans for lookahead.
+
+An error reports `span`, `code`, `expected` labels and `committed`. An
+unexpected byte occupies one byte in the error span. An unfinished match
+at EOF reports `unexpectedEnd` with an empty span. If both alternatives
+reject their first byte, their expected labels appear in branch order.
+`committed` means the failure cannot fall back to another branch.
+
+The [fixture](tests/fixtures/backends/parse-stream.tes) matches `yes` or
+`no` followed by one to eight UTF-8 spellings of `é`. In this run the
+first spelling straddles a chunk boundary:
+
+```sh
+tessera run tests/fixtures/backends/parse-stream.tes - <<<'[[[121,101,115,195],[],[169,195,169]]]'
+tessera run tests/fixtures/backends/parse-no-progress.tes - <<<'[[],0,3]'
+```
+
+These combinators run on the CPU interpreter and support standalone CPU
+builds. Lookahead is one byte; the driver does not retain or replay input
+chunks. Repetition collects a strict sequence with repeated copies, so
+choose a bound appropriate to the grammar. The combinators compose finite
+grammar definitions, including bounded repetition.
+
+For recursive JSON documents, `std.json.decodeChunks(chunks, limits)`
+accepts a `Seq Bytes` and treats its end as EOF. It keeps the JSON parser's
+frames and completed values across chunks and reports the same byte
+offsets, decoded paths and limits as `decode`. It retains up to the byte
+limit plus one byte, reassembles that input as new chunks arrive, and may
+retry an unfinished token or whitespace run. It uses the same JSON
+lexical primitives as the one-shot decoder. `decodeChunks` currently
+requires the interpreter's byte builder. The
+[conformance tests](tests/json_conformance.rs) compare both paths across
+chunk boundaries and against the malformed JSON corpus.
 
 ### Round-trip text with ordinary Tessera functions
 

@@ -215,6 +215,25 @@
     "input": "[]",
     "reject": {"all": {"line": 1, "reason": "private name 'TextBuilder'"}}
   },
+  "parse_stream": {
+    "source": "tests/fixtures/backends/parse-stream.tes",
+    "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
+    "input": "[[[121,101,115,195],[],[169,195,169]]]"
+  },
+  "parse_no_progress": {
+    "source": "tests/fixtures/backends/parse-no-progress.tes",
+    "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
+    "input": "[[],0,3]"
+  },
+  "parse_type_error": {
+    "source": "tests/fixtures/backends/parse-type-error.tes",
+    "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
+    "input": "[[]]",
+    "reject": {
+      "all": {"line": 53, "reason": "common arm type, got Seq Int and Seq String"},
+      "editor": {"line": 1, "reason": "common arm type, got Seq Int and Seq String"}
+    }
+  },
   "seq_transforms": {
     "source": "tests/fixtures/seq-transforms.tes",
     "dependencies": ["stdlib/1/seq.tes"],
@@ -244,6 +263,11 @@
     "dependencies": ["stdlib/1/segmented.tes", "stdlib/1/seq.tes"],
     "input": "[[0,2,1,4],[4,5,6]]"
   },
+  "segmented_unfused_pipeline": {
+    "source": "tests/fixtures/segmented-failures.tes",
+    "dependencies": ["stdlib/1/segmented.tes", "stdlib/1/seq.tes"],
+    "input": "[[[1,2],[],[3]]]"
+  },
   "segmented_private": {
     "source": "tests/fixtures/backends/segmented-private.tes",
     "dependencies": ["stdlib/1/segmented.tes"],
@@ -254,6 +278,11 @@
     "source": "tests/fixtures/relational-table.tes",
     "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"key\":2,\"label\":\"first\",\"active\":true},{\"key\":7,\"label\":\"other\",\"active\":true},{\"key\":2,\"label\":\"last\",\"active\":true}],[{\"key\":2,\"text\":null},{\"key\":2,\"text\":{\"some\":\"note\"}}]]"
+  },
+  "table_optimization_guards": {
+    "source": "tests/fixtures/table-optimization-guards.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "input": "[[-1,2,4]]"
   },
   "table_key_mismatch": {
     "source": "tests/fixtures/backends/table-key-mismatch.tes",

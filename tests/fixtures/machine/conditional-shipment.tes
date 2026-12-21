@@ -1,0 +1,75 @@
+use std.machine (scanMachine)
+
+type State ← Ready() | Waiting(Bool) | Shipped() | Refunded() | ProviderLost()
+type Event ← Poll() | Reply(Bool) | Retry() | LoseProvider()
+type Command ← Dispatch()
+type Rejection ← UnexpectedEvent()
+type Change ← ⟨state: State ∥ commands: Seq Command⟩
+type Decision ← Result (Option Change) Rejection
+type Snapshot ← ⟨state: State ∥ outcome: Result (Option (Seq Command)) Rejection⟩
+
+initial() : () → State ← Ready()
+
+terminal(state) : State → Bool ←
+  match state
+    Shipped → true
+    Refunded → true
+    _ → false
+
+providerAnswers(state, event) : State × Event → Bool ←
+  match (state, event)
+    (Waiting(true), Reply(true)) → true
+    _ → false
+
+retryScheduled(state, event) : State × Event → Bool ←
+  match (state, event)
+    (Waiting(false), Retry) → true
+    _ → false
+
+step(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Ready, _) → accept(Waiting(true), [Dispatch()])
+    (Waiting(true), Reply(true)) → accept(Waiting(false), [])
+    (Waiting(false), Retry) → accept(Waiting(true), [Dispatch()])
+    (Waiting(_), LoseProvider) → accept(ProviderLost(), [])
+    (ProviderLost, Reply(_)) → Err(UnexpectedEvent())
+    _ → Ok(None())
+
+stepFixed(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Ready, _) → accept(Waiting(true), [Dispatch()])
+    (Waiting(_), Reply(true)) → accept(Shipped(), [])
+    (Waiting(_), _) → accept(Refunded(), [])
+    _ → Ok(None())
+
+stepLoss(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Waiting(_), LoseProvider) → accept(ProviderLost(), [])
+    (ProviderLost, _) → step(state, event)
+    _ → stepFixed(state, event)
+
+# Each assumption recurs in a different region, and there is no return edge.
+stepSeparated(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Ready, _) → accept(Waiting(true), [Dispatch()])
+    (Waiting(true), Poll) → accept(Waiting(false), [])
+    _ → Ok(None())
+
+accept(state, commands) : State × Seq Command → Decision ←
+  Ok(Some(⟨state: state ∥ commands: commands⟩))
+
+samples() : () → Seq Event ← [Poll(),Reply(true),Retry(),LoseProvider()]
+
+main() : () → Seq Snapshot ← scanMachine(stepFixed, initial(), [Poll(),Reply(true)])
+
+loopReplay() : () → Seq Snapshot ← scanMachine(step, initial(), [Poll(),Reply(true),Retry()])
+
+badFairness(state) : State → Bool ← terminal(state)
+
+failedFairness(state, event) : State × Event → Bool ←
+  items ← [true]
+  at ← if event = Retry() then 1 else 0
+  items[at]
+
+staleReplyDelivered(state, event) : State × Event → Bool ←
+  state = ProviderLost() ∧ event = Reply(false)

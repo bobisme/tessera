@@ -80,6 +80,11 @@ pub struct OrderedPlan<'a> {
 }
 
 impl OrderedPlan<'_> {
+    /// Keep the checked source schedule and disable interpreter data rewrites.
+    pub fn disable_data_optimizations(&mut self) {
+        self.scalar.disable_data_optimizations();
+    }
+
     pub(crate) fn scalar_plan(&self) -> &scalars::Plan {
         &self.scalar
     }

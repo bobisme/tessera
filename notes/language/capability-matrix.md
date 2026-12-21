@@ -170,25 +170,29 @@ Rerun with:
 
 ```sh
 python3 tests/capability_matrix.py --fixture segmented \
-  --fixture segmented_invalid_offsets --fixture segmented_private
+  --fixture segmented_invalid_offsets --fixture segmented_unfused_pipeline --fixture segmented_private
 ```
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
 | `segmented` | A | A | A | A | U | U | A |
 | `segmented_invalid_offsets` | A | A | A | A | U | U | A |
+| `segmented_unfused_pipeline` | A | A | A | A | U | U | A |
 | `segmented_private` | R | R | R | R | R | R | R |
 
 Invalid input offsets produce a typed `Err` inside the successful CLI
 run. Attempting to import the opaque constructor is rejected at the import.
 The CPU interpreter does not require CUDA. Standalone build and
 `cuda-tree` lowering do not support these fixtures. `tessera plan` shows
-the repeated callback and segment offsets. Runtime `inspect` retains its
+segment offsets, output cardinality and any checked `Int` callback
+fused into the segment traversal. Runtime `inspect` retains its
 existing restriction on programs that construct opaque values.
 
 `cargo test --test data_libraries` checks validation, empty segments,
 nested strings, ragged histories and first checked failures against nested
-loops. See the [allocation and throughput comparison](../investigations/bn-cma3-case/report.md).
+loops and `--no-data-opt`. The unfused probe also checks that a mapper's
+failure wins over a reducer that would fail on an earlier item. See the
+[original segmented layout comparison](../investigations/bn-cma3-case/report.md).
 
 ## Typed tables
 
@@ -198,6 +202,7 @@ folds. Rerun with:
 
 ```sh
 python3 tests/capability_matrix.py --fixture relational_table \
+  --fixture table_optimization_guards \
   --fixture table_key_mismatch --fixture table_null_key \
   --fixture table_stale_mask --fixture table_stale_join_mask
 ```
@@ -205,6 +210,7 @@ python3 tests/capability_matrix.py --fixture relational_table \
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
 | `relational_table` | A | A | A | A | U | U | A |
+| `table_optimization_guards` | A | A | A | A | U | U | A |
 | `table_key_mismatch` | R | R | R | R | R | R | R |
 | `table_null_key` | R | R | R | R | R | R | R |
 | `table_stale_mask` | R | R | R | R | R | R | R |
@@ -215,6 +221,10 @@ compares projection, filtering, both joins and aggregation against a nested-loop
 Rust reference, including empty inputs, duplicate matches, optional payloads and
 noncommutative folds. The negative probes reject incompatible or nullable keys and
 reject applying an input mask to regrouped or joined rows, even at equal lengths.
+Interpreter plans report single-use predicate pushdown, cardinality bounds and
+the bounded dense right index with hash fallback. The suite also compares
+against data rewrites disabled and checks that separate aligned projections
+and shared masks retain their original order.
 
 ## Restricted record rows
 
@@ -333,6 +343,26 @@ grapheme segmentation, normalization, byte search or chunk storage.
 trim boundaries, canonical and compatibility normalization, capacity
 failures, and malformed or truncated UTF-8 across multiple chunks.
 
+## Typed streaming parser probes
+
+These fixtures exercise [`std.parse`](../../GUIDE.md#compose-streaming-grammars-with-stdparse)
+on the CPU interpreter and in standalone CPU builds.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `parse_stream` | A | A | A | A | A | U | A |
+| `parse_no_progress` | A | A | A | A | A | U | A |
+| `parse_type_error` | R | R | R | R | R | R | R |
+
+`parse_stream` composes typed alternatives, sequencing, bounded repetition,
+and absolute byte spans across chunks. `parse_no_progress` returns a
+structured `noProgress` error from a well-typed grammar; `parse_type_error`
+rejects alternatives with different result types before execution.
+[`std_parse.rs`](../../tests/std_parse.rs) also exercises bounded lookahead
+and explicit EOF. [`json_conformance.rs`](../../tests/json_conformance.rs)
+compares one-shot and chunked JSON against the same corpus, including
+byte offsets and paths for malformed inputs.
+
 ## State machine coverage
 
 The CPU-hosted [`machine inspect`](../../GUIDE.md#inspect-transition-coverage)
@@ -379,6 +409,19 @@ inconclusive sampled search. The checks do not establish liveness or provider
 behavior. Run `cargo test --offline --locked --test machine --test assurance`
 for both CPU report surfaces. See the
 [guide](../../GUIDE.md#check-a-temporal-trigger-and-publish-history-evidence).
+
+### Conditional liveness evidence
+
+| Probe | CPU interpreter CLI | Native CPU artifact | CUDA |
+|---|---|---|---|
+| Eventual terminal state under declared fairness | [`machine liveness`](../../GUIDE.md#check-liveness-under-fairness-assumptions); exhausts the reachable finite graph, replays a fair non-progress cycle, reports an excluded cycle with unmet assumptions, or returns bounded unknown | Not used | Not used |
+| Conditional liveness evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine liveness`; binds the snapshot, checked bounds and all fairness predicates to the shared context ID | Not used | Not used |
+
+[`conditional-shipment.tes`](../../tests/fixtures/machine/conditional-shipment.tes)
+demonstrates completion, a fair cycle despite modeled provider replies and
+retries, and permanent provider loss excluded by the provider assumption.
+The checker evaluates the declarations on modeled events; it neither
+dispatches commands nor certifies external availability.
 
 ## Specification adequacy
 

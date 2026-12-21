@@ -1,24 +1,37 @@
 use super::{Error, Limits, Parsed};
 use std::sync::Arc;
 
-pub(super) fn look(bytes: &[u8], offset: usize, limits: Limits) -> Parsed<(usize, i64)> {
+pub(super) fn look(
+    bytes: &[u8],
+    offset: usize,
+    limits: Limits,
+    open: bool,
+) -> Parsed<(usize, i64)> {
     let mut reader = Reader {
         bytes,
         offset,
         limits,
+        open,
     };
     reader.whitespace()?;
     if reader.peek()?.is_none() {
+        reader.check_boundary()?;
         return Ok((reader.offset, -1));
     }
     Ok((reader.offset, i64::from(u32::from(reader.scalar(None)?))))
 }
 
-pub(super) fn token(bytes: &[u8], offset: usize, limits: Limits) -> Parsed<(usize, Arc<str>)> {
+pub(super) fn token(
+    bytes: &[u8],
+    offset: usize,
+    limits: Limits,
+    open: bool,
+) -> Parsed<(usize, Arc<str>)> {
     let mut reader = Reader {
         bytes,
         offset,
         limits,
+        open,
     };
     let spelling = match reader.required()? {
         b'"' => reader.string()?,
@@ -44,6 +57,7 @@ struct Reader<'a> {
     bytes: &'a [u8],
     offset: usize,
     limits: Limits,
+    open: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -58,8 +72,22 @@ impl<'a> Reader<'a> {
     }
 
     fn required(&self) -> Parsed<u8> {
-        self.peek()?
-            .ok_or_else(|| Error::new(self.offset, "unexpectedEnd"))
+        self.peek()?.ok_or_else(|| {
+            let code = if self.open {
+                "needMore"
+            } else {
+                "unexpectedEnd"
+            };
+            Error::new(self.offset, code)
+        })
+    }
+
+    fn check_boundary(&self) -> Parsed<()> {
+        if self.open && self.offset == self.bytes.len() {
+            Err(Error::new(self.offset, "needMore"))
+        } else {
+            Ok(())
+        }
     }
 
     fn whitespace(&mut self) -> Parsed<()> {
@@ -115,6 +143,9 @@ impl<'a> Reader<'a> {
                 };
                 Err(Error::new(cap, code))
             }
+            Err(error) if self.open && error.error_len().is_none() && end == self.bytes.len() => {
+                Err(Error::new(self.offset, "needMore"))
+            }
             Err(_) => Err(Error::new(self.offset, "invalidUtf8")),
         }
     }
@@ -165,6 +196,7 @@ impl<'a> Reader<'a> {
             self.eat_token(start, |b| matches!(b, b'+' | b'-'))?;
             self.digits(start)?;
         }
+        self.check_boundary()?;
         let spelling = std::str::from_utf8(&self.bytes[start..self.offset]).expect("ASCII number");
         Ok(spelling.into())
     }
@@ -218,11 +250,14 @@ impl<'a> Reader<'a> {
         if let Some(ch) = char::from_u32(first) {
             return Ok(ch);
         }
-        if first >= 0xdc00
-            || !self.eat_token(start, |b| b == b'\\')?
-            || !self.eat_token(start, |b| b == b'u')?
-        {
+        if first >= 0xdc00 {
             return Err(invalid());
+        }
+        for expected in *b"\\u" {
+            self.check_boundary()?;
+            if !self.eat_token(start, |b| b == expected)? {
+                return Err(invalid());
+            }
         }
         let second = self.hex_quad(start)?;
         if !(0xdc00..=0xdfff).contains(&second) {

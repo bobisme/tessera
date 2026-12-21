@@ -1,0 +1,14 @@
+use std.bytes (Span)
+use std.parse
+
+type Token ← ⟨value: Bytes ∥ span: Span⟩
+type Match ← ⟨value: (Bytes, Seq Token) ∥ span: Span⟩
+type Parsed ← Result Match parse.Error
+
+main(chunks) : Seq Bytes → ⟨result: Parsed⟩ ←
+  prefix ← parse.alternative(parse.literal(encodeUtf8("yes"), "yes"), parse.literal(encodeUtf8("no"), "no"))
+  token ← parse.spanned(parse.literal(encodeUtf8("é"), "é"))
+  message ← parse.sequence(prefix, parse.repeat(token, 1, 8))
+  grammar ← parse.mapValue(parts ↦ parts.0, parse.sequence(message, parse.end(())))
+  state ← fold((session, chunk) ↦ parse.feed(grammar, session, chunk), parse.start(grammar), chunks)
+  ⟨result: parse.finish(grammar, state)⟩

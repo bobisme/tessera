@@ -45,7 +45,7 @@ impl Reader<'_> {
             bytes: self.raw.len(),
             token_bytes: self.raw.len(),
         };
-        let (next, spelling) = decode::token(self.raw, self.at, limits).ok()?;
+        let (next, spelling) = decode::token(self.raw, self.at, limits, false).ok()?;
         self.at = next;
         Some(spelling)
     }

@@ -1910,53 +1910,91 @@ impl<'a> Parser<'a> {
         if self.test.is_some() {
             self.mark_test_coverage(line, false);
         }
-        let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
-        let mut id = if self.lambda_code.contains_key(&start) {
+        // Keep dispatch frames small: a helper expansion can parse another atom
+        // before the current call, its arguments, or its match arm has returned.
+        let id = if self.lambda_code.contains_key(&start) {
             return self.closure();
         } else if self.eat("match") {
             self.match_expression(start)?
         } else if self.eat("for") {
             self.for_expression(start)?
         } else if self.eat("if") {
-            if self.scalars.is_none() {
-                return Err(format!(
-                    "line {line}: if needs a scalar entry signature and a scalar Bool condition"
-                ));
-            }
-            let condition = self.pipeline()?;
-            self.expect("then")?;
-            let yes = self.lazy_block(Self::pipeline)?;
-            self.expect("else")?;
-            let no = self.lazy_block(Self::pipeline)?;
-            self.scalar(
-                condition,
-                ScalarOp::Select {
-                    arms: [yes, no],
-                    lazy: true,
-                },
-                self.token_span(start),
-            )?
+            self.if_atom(start, line)?
         } else if self.test.is_some() && self.test_literal_start(name) {
             self.test_literal()?
         } else if self.scalars.is_some() && self.eat("[") {
-            let mut elements = Vec::new();
-            while !self.eat("]") {
-                let item = self.pipeline()?;
-                elements.push(
-                    self.scalar_value(item, &self.token_span(start))?
-                        .slot(line)?,
-                );
-                if !self.eat(",") {
-                    self.expect("]")?;
-                    break;
-                }
+            self.collection_atom(start, line)?
+        } else if name == "∑" {
+            self.indexed_atom(start, line)?
+        } else if self.eat("⟨") {
+            if source::record_update_starts(
+                self.current().0,
+                self.tokens.get(self.pos + 1).map_or("", |token| token.0),
+            ) {
+                self.record_update(start)?
+            } else {
+                let fields = self.record_fields(Self::pipeline)?;
+                self.resource_safe_product(Product::Record(fields), line)?
             }
-            self.scalar(
-                Operand::Slot(0),
-                ScalarOp::Collection(elements),
-                self.token_span(start),
-            )?
-        } else if self.scalars.is_some() && name.starts_with("f\"") {
+        } else if self.eat("(") {
+            self.group_atom(start, line)?
+        } else if let Some(literal) = self.literal_atom(start, name, line)? {
+            literal
+        } else {
+            self.named_atom(start, name, line)?
+        };
+        self.atom_postfix(start, id)
+    }
+
+    fn if_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
+        if self.scalars.is_none() {
+            return Err(format!(
+                "line {line}: if needs a scalar entry signature and a scalar Bool condition"
+            ));
+        }
+        let condition = self.pipeline()?;
+        self.expect("then")?;
+        let yes = self.lazy_block(Self::pipeline)?;
+        self.expect("else")?;
+        let no = self.lazy_block(Self::pipeline)?;
+        self.scalar(
+            condition,
+            ScalarOp::Select {
+                arms: [yes, no],
+                lazy: true,
+            },
+            self.token_span(start),
+        )
+    }
+
+    fn collection_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
+        let mut elements = Vec::new();
+        while !self.eat("]") {
+            let item = self.pipeline()?;
+            elements.push(
+                self.scalar_value(item, &self.token_span(start))?
+                    .slot(line)?,
+            );
+            if !self.eat(",") {
+                self.expect("]")?;
+                break;
+            }
+        }
+        self.scalar(
+            Operand::Slot(0),
+            ScalarOp::Collection(elements),
+            self.token_span(start),
+        )
+    }
+
+    fn literal_atom(
+        &mut self,
+        start: usize,
+        name: &str,
+        line: usize,
+    ) -> Result<Option<Operand>, String> {
+        let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+        let literal = if self.scalars.is_some() && name.starts_with("f\"") {
             self.pos += 1;
             self.interpolate(name, self.token_span(start))?
         } else if self.scalars.is_some() && name.starts_with(['"', '\'']) {
@@ -2000,253 +2038,254 @@ impl<'a> Parser<'a> {
             .map_err(|e| format!("line {line}: {e}"))?;
             self.pos += 1;
             self.array(Operand::Slot(0), op, line)?
-        } else if name == "∑" {
-            let (input, transform, reduction) =
-                crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
-                    .map_err(|e| format!("line {line}: {e}"))?;
-            if !self.composite && (transform.is_some() || !reduction.is_distance()) {
-                return Err(format!(
-                    "line {line}: indexed operations require a composite plan"
-                ));
-            }
-            let &src = self
-                .names
-                .get(input)
-                .ok_or_else(|| format!("line {line}: unknown vector {input}"))?;
-            let src = src.slot(line)?;
-            let src = if let Some(map) = transform {
-                let op = if map == "abs" { Op::Abs } else { Op::Sign };
-                if let Some(i) = self
-                    .graph
-                    .nodes
-                    .iter()
-                    .position(|n| n.source == src && n.op == op)
-                {
-                    i + 1
-                } else {
-                    self.graph.push(src, op, line)?
-                }
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(literal))
+    }
+
+    fn indexed_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
+        let (input, transform, reduction) =
+            crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
+                .map_err(|e| format!("line {line}: {e}"))?;
+        if !self.composite && (transform.is_some() || !reduction.is_distance()) {
+            return Err(format!(
+                "line {line}: indexed operations require a composite plan"
+            ));
+        }
+        let &src = self
+            .names
+            .get(input)
+            .ok_or_else(|| format!("line {line}: unknown vector {input}"))?;
+        let src = src.slot(line)?;
+        let src = if let Some(map) = transform {
+            let op = if map == "abs" { Op::Abs } else { Op::Sign };
+            if let Some(i) = self
+                .graph
+                .nodes
+                .iter()
+                .position(|n| n.source == src && n.op == op)
+            {
+                i + 1
             } else {
-                src
-            };
-            self.push_at(
-                Operand::Slot(src),
-                Op::Indexed(Box::new(reduction)),
-                self.observed_span(start, self.token_span(start)),
-            )?
-        } else if self.eat("⟨") {
-            if source::record_update_starts(
-                self.current().0,
-                self.tokens.get(self.pos + 1).map_or("", |token| token.0),
-            ) {
-                self.record_update(start)?
-            } else {
-                let fields = self.record_fields(Self::pipeline)?;
-                self.resource_safe_product(Product::Record(fields), line)?
-            }
-        } else if self.eat("(") {
-            if self.eat(")") {
-                if self.scalars.is_some() {
-                    self.scalar(Operand::Slot(0), ScalarOp::unit(), self.token_span(start))?
-                } else if self.test.is_some() {
-                    self.test_node(crate::testing::Node::Tuple(vec![]), self.token_span(start))?
-                } else {
-                    self.product(Product::Tuple(vec![]))
-                }
-            } else {
-                let first = self.pipeline()?;
-                if self.eat(",") {
-                    let mut values = vec![first];
-                    while !self.eat(")") {
-                        values.push(self.pipeline()?);
-                        if !self.eat(",") {
-                            self.expect(")")?;
-                            break;
-                        }
-                    }
-                    if self.test.is_some() {
-                        let slots = values
-                            .into_iter()
-                            .map(|value| value.slot(line))
-                            .collect::<Result<_, _>>()?;
-                        self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))?
-                    } else {
-                        self.resource_safe_product(Product::Tuple(values), line)?
-                    }
-                } else {
-                    self.expect(")")?;
-                    first
-                }
+                self.graph.push(src, op, line)?
             }
         } else {
-            self.name()?;
-            if let Some(&id) = self.names.get(name) {
-                if let Operand::Function(index) = id
-                    && ((self.on_callee_line() && self.current().0 == "(")
-                        || self.starts_argument())
-                {
-                    let function = self.functions[index].clone();
-                    self.application(
-                        function.callee,
-                        function.actuals,
-                        None,
-                        start,
-                        function.restriction,
-                    )?
-                } else {
-                    id
-                }
-            } else if name == "where" && !self.defs.contains_key(name) {
-                if self.scalars.is_none() {
-                    return Err(format!(
-                        "line {line}: where currently needs a scalar entry signature"
-                    ));
-                }
-                self.expect("(")?;
-                let condition = self.pipeline()?;
-                self.expect(",")?;
-                let yes = self.pipeline()?.slot(line)?;
-                self.expect(",")?;
-                let no = self.pipeline()?.slot(line)?;
-                self.expect(")")?;
-                let end = self.graph.nodes.len();
-                self.scalar(
-                    condition,
-                    ScalarOp::Select {
-                        arms: [yes, no].map(|result| Block {
-                            steps: end..end,
-                            result,
-                        }),
-                        lazy: false,
-                    },
-                    self.token_span(start),
-                )?
-            } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
-                let op = self.range_conversion()?;
-                self.expect("(")?;
-                let input = self.pipeline()?;
-                self.expect(")")?;
-                self.scalar(input, ScalarOp::Unary(op), self.token_span(start))?
-            } else if self.scalars.is_some() && matches!(name, "quotient" | "quotientResult") {
-                self.expect("(")?;
-                let left = self.pipeline()?;
-                self.expect(",")?;
-                let right = self.pipeline()?;
-                self.expect(")")?;
-                self.scalar(
-                    left,
-                    ScalarOp::quotient(right.slot(line)?, name == "quotientResult"),
-                    self.token_span(start),
-                )?
-            } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
-                let loss = self.pipeline()?;
-                self.expect(",")?;
-                let target = self.pipeline()?;
-                self.expect(")")?;
-                self.array(target, ArrayOp::Grad(loss.slot(line)?), line)?
-            } else if self.arrays.is_some()
-                && matches!(name, "embedding" | "crossEntropy" | "causalSoftmax")
-                && self.eat("(")
-            {
-                let x = self.pipeline()?;
-                let op = if name == "causalSoftmax" {
-                    ArrayOp::Causal
-                } else {
-                    self.expect(",")?;
-                    let ids = self.pipeline()?;
-                    if name == "embedding" {
-                        ArrayOp::Embedding(ids.slot(line)?)
-                    } else {
-                        ArrayOp::CrossEntropy(ids.slot(line)?)
-                    }
-                };
-                self.expect(")")?;
-                self.array(x, op, line)?
-            } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
-                let q = self.pipeline()?;
-                self.expect(",")?;
-                let k = self.pipeline()?;
-                self.expect(",")?;
-                let v = self.pipeline()?;
-                self.expect(")")?;
-                self.array(q, ArrayOp::Attention(k.slot(line)?, v.slot(line)?), line)?
-            } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
-                let mut labels = vec![self.name()?.to_owned()];
-                if self.eat(",") {
-                    labels.push(self.name()?.to_owned());
-                }
-                self.expect("→")?;
-                let output = if self.eat("]") {
-                    String::new()
-                } else {
-                    let s = self.name()?.to_owned();
-                    self.expect("]")?;
-                    s
-                };
-                if !labels
-                    .iter()
-                    .chain([&output])
-                    .all(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
-                {
-                    return Err(format!("line {line}: einsum labels must be ASCII letters"));
-                }
-                self.expect("(")?;
-                let a = self.pipeline()?;
-                let b = if labels.len() == 2 {
-                    self.expect(",")?;
-                    Some(self.pipeline()?.slot(line)?)
-                } else {
-                    None
-                };
-                self.expect(")")?;
-                self.array(a, ArrayOp::Contract(labels, output, b), line)?
-            } else if self.composite && name == "pair" && !self.defs.contains_key(name) {
-                self.expect("(")?;
-                let first = self.pipeline()?;
-                self.expect(",")?;
-                let second = self.pipeline()?;
-                self.expect(")")?;
-                self.resource_safe_product(
-                    Product::Record(vec![("first", first), ("second", second)]),
-                    line,
-                )?
-            } else if self.composite
-                && self.scalars.is_none()
-                && name == "getOr"
-                && !self.defs.contains_key(name)
-            {
-                self.expect("(")?;
-                let var = self.name()?;
-                let opt = *self
-                    .options
-                    .get(var)
-                    .ok_or_else(|| format!("line {line}: expected Option binding"))?;
-                self.expect(",")?;
-                let fallback = self.pipeline()?.slot(line)?;
-                self.expect(")")?;
-                if let Some(value) = opt
-                    && self.graph.ty(value) != self.graph.ty(fallback)
-                {
-                    return Err(format!("line {line}: incompatible Option fallback"));
-                }
-                Operand::Slot(opt.unwrap_or(fallback))
-            } else if name == "ReadOnly" && self.scalars.is_some() && !self.defs.contains_key(name)
-            {
-                Operand::ReadOnly
-            } else if self.test.is_some() && self.test_callable(name) {
-                self.test_atom_call(name, self.token_span(start))?
-            } else if self.is_constructor(name) {
-                self.constructor_call(name, None, self.token_span(start))?
-            } else if self.is_special_sum_call(name) {
-                self.sum_call(name, None, self.token_span(start))?
-            } else if self.is_stream_call(name) {
-                self.stream_call(name, None, self.token_span(start))?
-            } else if self.arity(name).is_some() {
-                self.application(Callee::Named(name), vec![], None, start, None)?
-            } else {
-                return Err(format!("line {line}: unknown binding {name}"));
-            }
+            src
         };
+        self.push_at(
+            Operand::Slot(src),
+            Op::Indexed(Box::new(reduction)),
+            self.observed_span(start, self.token_span(start)),
+        )
+    }
+
+    fn group_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
+        if self.eat(")") {
+            if self.scalars.is_some() {
+                self.scalar(Operand::Slot(0), ScalarOp::unit(), self.token_span(start))
+            } else if self.test.is_some() {
+                self.test_node(crate::testing::Node::Tuple(vec![]), self.token_span(start))
+            } else {
+                Ok(self.product(Product::Tuple(vec![])))
+            }
+        } else {
+            let first = self.pipeline()?;
+            if self.eat(",") {
+                let mut values = vec![first];
+                while !self.eat(")") {
+                    values.push(self.pipeline()?);
+                    if !self.eat(",") {
+                        self.expect(")")?;
+                        break;
+                    }
+                }
+                if self.test.is_some() {
+                    let slots = values
+                        .into_iter()
+                        .map(|value| value.slot(line))
+                        .collect::<Result<_, _>>()?;
+                    self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))
+                } else {
+                    self.resource_safe_product(Product::Tuple(values), line)
+                }
+            } else {
+                self.expect(")")?;
+                Ok(first)
+            }
+        }
+    }
+
+    fn named_atom(&mut self, start: usize, name: &'a str, line: usize) -> Result<Operand, String> {
+        self.name()?;
+        let id = if let Some(&id) = self.names.get(name) {
+            if let Operand::Function(index) = id
+                && ((self.on_callee_line() && self.current().0 == "(") || self.starts_argument())
+            {
+                let function = self.functions[index].clone();
+                self.application(
+                    function.callee,
+                    function.actuals,
+                    None,
+                    start,
+                    function.restriction,
+                )?
+            } else {
+                id
+            }
+        } else if name == "where" && !self.defs.contains_key(name) {
+            if self.scalars.is_none() {
+                return Err(format!(
+                    "line {line}: where currently needs a scalar entry signature"
+                ));
+            }
+            self.expect("(")?;
+            let condition = self.pipeline()?;
+            self.expect(",")?;
+            let yes = self.pipeline()?.slot(line)?;
+            self.expect(",")?;
+            let no = self.pipeline()?.slot(line)?;
+            self.expect(")")?;
+            let end = self.graph.nodes.len();
+            self.scalar(
+                condition,
+                ScalarOp::Select {
+                    arms: [yes, no].map(|result| Block {
+                        steps: end..end,
+                        result,
+                    }),
+                    lazy: false,
+                },
+                self.token_span(start),
+            )?
+        } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
+            let op = self.range_conversion()?;
+            self.expect("(")?;
+            let input = self.pipeline()?;
+            self.expect(")")?;
+            self.scalar(input, ScalarOp::Unary(op), self.token_span(start))?
+        } else if self.scalars.is_some() && matches!(name, "quotient" | "quotientResult") {
+            self.expect("(")?;
+            let left = self.pipeline()?;
+            self.expect(",")?;
+            let right = self.pipeline()?;
+            self.expect(")")?;
+            self.scalar(
+                left,
+                ScalarOp::quotient(right.slot(line)?, name == "quotientResult"),
+                self.token_span(start),
+            )?
+        } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
+            let loss = self.pipeline()?;
+            self.expect(",")?;
+            let target = self.pipeline()?;
+            self.expect(")")?;
+            self.array(target, ArrayOp::Grad(loss.slot(line)?), line)?
+        } else if self.arrays.is_some()
+            && matches!(name, "embedding" | "crossEntropy" | "causalSoftmax")
+            && self.eat("(")
+        {
+            let x = self.pipeline()?;
+            let op = if name == "causalSoftmax" {
+                ArrayOp::Causal
+            } else {
+                self.expect(",")?;
+                let ids = self.pipeline()?;
+                if name == "embedding" {
+                    ArrayOp::Embedding(ids.slot(line)?)
+                } else {
+                    ArrayOp::CrossEntropy(ids.slot(line)?)
+                }
+            };
+            self.expect(")")?;
+            self.array(x, op, line)?
+        } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
+            let q = self.pipeline()?;
+            self.expect(",")?;
+            let k = self.pipeline()?;
+            self.expect(",")?;
+            let v = self.pipeline()?;
+            self.expect(")")?;
+            self.array(q, ArrayOp::Attention(k.slot(line)?, v.slot(line)?), line)?
+        } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
+            let mut labels = vec![self.name()?.to_owned()];
+            if self.eat(",") {
+                labels.push(self.name()?.to_owned());
+            }
+            self.expect("→")?;
+            let output = if self.eat("]") {
+                String::new()
+            } else {
+                let s = self.name()?.to_owned();
+                self.expect("]")?;
+                s
+            };
+            if !labels
+                .iter()
+                .chain([&output])
+                .all(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
+            {
+                return Err(format!("line {line}: einsum labels must be ASCII letters"));
+            }
+            self.expect("(")?;
+            let a = self.pipeline()?;
+            let b = if labels.len() == 2 {
+                self.expect(",")?;
+                Some(self.pipeline()?.slot(line)?)
+            } else {
+                None
+            };
+            self.expect(")")?;
+            self.array(a, ArrayOp::Contract(labels, output, b), line)?
+        } else if self.composite && name == "pair" && !self.defs.contains_key(name) {
+            self.expect("(")?;
+            let first = self.pipeline()?;
+            self.expect(",")?;
+            let second = self.pipeline()?;
+            self.expect(")")?;
+            self.resource_safe_product(
+                Product::Record(vec![("first", first), ("second", second)]),
+                line,
+            )?
+        } else if self.composite
+            && self.scalars.is_none()
+            && name == "getOr"
+            && !self.defs.contains_key(name)
+        {
+            self.expect("(")?;
+            let var = self.name()?;
+            let opt = *self
+                .options
+                .get(var)
+                .ok_or_else(|| format!("line {line}: expected Option binding"))?;
+            self.expect(",")?;
+            let fallback = self.pipeline()?.slot(line)?;
+            self.expect(")")?;
+            if let Some(value) = opt
+                && self.graph.ty(value) != self.graph.ty(fallback)
+            {
+                return Err(format!("line {line}: incompatible Option fallback"));
+            }
+            Operand::Slot(opt.unwrap_or(fallback))
+        } else if name == "ReadOnly" && self.scalars.is_some() && !self.defs.contains_key(name) {
+            Operand::ReadOnly
+        } else if self.test.is_some() && self.test_callable(name) {
+            self.test_atom_call(name, self.token_span(start))?
+        } else if self.is_constructor(name) {
+            self.constructor_call(name, None, self.token_span(start))?
+        } else if self.is_special_sum_call(name) {
+            self.sum_call(name, None, self.token_span(start))?
+        } else if self.is_stream_call(name) {
+            self.stream_call(name, None, self.token_span(start))?
+        } else if self.arity(name).is_some() {
+            self.application(Callee::Named(name), vec![], None, start, None)?
+        } else {
+            return Err(format!("line {line}: unknown binding {name}"));
+        };
+        Ok(id)
+    }
+
+    fn atom_postfix(&mut self, start: usize, mut id: Operand) -> Result<Operand, String> {
         loop {
             let postfix = self.pos;
             if let Operand::Function(index) = id

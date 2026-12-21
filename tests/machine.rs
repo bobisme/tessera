@@ -5,6 +5,7 @@ const ORDER: &str = "examples/order-machine.tes";
 const DUPLICATE: &str = "tests/fixtures/machine/duplicate-shipment.tes";
 const COVERAGE: &str = "tests/fixtures/machine/coverage.tes";
 const TEMPORAL: &str = "tests/fixtures/machine/temporal-adequacy.tes";
+const CONDITIONAL: &str = "tests/fixtures/machine/conditional-shipment.tes";
 
 fn tessera(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -70,6 +71,220 @@ fn machine(command: &str, path: &str, flags: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn liveness(step: &str, depth: &str, steps: &str, flags: &[&str]) -> Value {
+    let mut args = vec![
+        "--step",
+        step,
+        "--fairness",
+        "providerAnswers",
+        "--fairness",
+        "retryScheduled",
+        "--max-depth",
+        depth,
+        "--max-steps",
+        steps,
+    ];
+    args.extend_from_slice(flags);
+    machine("liveness", CONDITIONAL, &args)["liveness"].clone()
+}
+
+#[test]
+fn liveness_replays_a_nonprogress_cycle_meeting_separate_assumptions() {
+    let check = liveness("step", "3", "30", &[]);
+    assert_eq!(check["status"], "counterexample", "{check}");
+    assert_eq!(check["conclusion"], "refuted_under_declared_fairness");
+    assert_eq!(check["exhaustive_alphabet"], true);
+    assert_eq!(check["attempted_steps"], 20);
+    assert_eq!(check["assumptions"][0]["name"], "providerAnswers");
+    assert_eq!(check["assumptions"][0]["site"]["line"], 19);
+    assert_eq!(check["assumptions"][1]["name"], "retryScheduled");
+    let prefix = check["witness"]["prefix"].as_array().unwrap();
+    let cycle = check["witness"]["cycle"].as_array().unwrap();
+    assert_eq!(prefix[0]["from"], "Ready()");
+    assert_eq!(prefix[0]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(prefix.last().unwrap()["to"], cycle[0]["from"]);
+    assert_eq!(cycle.last().unwrap()["to"], cycle[0]["from"]);
+    assert!(
+        cycle.iter().any(|step| step["event"] == "Reply(true)"
+            && step["from"] == "Waiting(true)"
+            && step["to"] == "Waiting(false)"
+            && step["fairness_met"] == serde_json::json!(["providerAnswers"])
+            && step["arms"][0]["line"] == 32),
+        "{cycle:?}"
+    );
+    assert!(cycle.iter().any(|step| step["event"] == "Retry()"
+        && step["from"] == "Waiting(false)"
+        && step["to"] == "Waiting(true)"
+        && step["fairness_met"] == serde_json::json!(["retryScheduled"])));
+    assert!(!cycle.iter().any(|step| step["to"] == "ProviderLost()"));
+
+    let replay = tessera(&["run", CONDITIONAL, "--only", "loopReplay"]);
+    assert!(replay.status.success(), "{replay:?}");
+    let history = String::from_utf8(replay.stdout).unwrap();
+    assert_eq!(history.matches("Waiting(true)").count(), 2, "{history}");
+}
+
+#[test]
+fn liveness_distinguishes_exhaustive_completion_provider_loss_and_bounds() {
+    let fixed = liveness("stepFixed", "2", "10", &[]);
+    assert_eq!(fixed["status"], "exhaustive", "{fixed}");
+    assert_eq!(fixed["conclusion"], "terminal_on_all_modeled_executions");
+    assert_eq!(fixed["attempted_steps"], 10);
+    assert!(fixed["witness"].is_null());
+    let replay = tessera(&["run", CONDITIONAL, "--only", "main"]);
+    assert!(replay.status.success(), "{replay:?}");
+    assert!(
+        String::from_utf8(replay.stdout)
+            .unwrap()
+            .contains("Shipped()")
+    );
+
+    let loss = liveness("stepLoss", "2", "15", &[]);
+    assert_eq!(loss["status"], "assumption_unmet", "{loss}");
+    assert_eq!(
+        loss["unmet_assumptions"],
+        serde_json::json!(["providerAnswers", "retryScheduled"])
+    );
+    assert_eq!(loss["witness"]["prefix"][1]["to"], "ProviderLost()");
+    assert_eq!(loss["witness"]["cycle"][0]["from"], "ProviderLost()");
+    assert_eq!(loss["witness"]["cycle"][0]["to"], "ProviderLost()");
+
+    let stale = machine(
+        "liveness",
+        CONDITIONAL,
+        &[
+            "--step",
+            "stepLoss",
+            "--fairness",
+            "staleReplyDelivered",
+            "--max-depth",
+            "2",
+            "--max-steps",
+            "15",
+        ],
+    );
+    assert_eq!(stale["liveness"]["status"], "counterexample");
+    let cycle = stale["liveness"]["witness"]["cycle"].as_array().unwrap();
+    assert!(cycle.iter().any(|step| step["event"] == "Reply(false)"
+        && step["disposition"] == "rejected"
+        && step["fairness_met"] == serde_json::json!(["staleReplyDelivered"])));
+
+    let separated = liveness("stepSeparated", "2", "15", &[]);
+    assert_eq!(separated["status"], "assumption_unmet", "{separated}");
+
+    for (step, depth, steps, flags, reason) in [
+        ("step", "1", "30", &[][..], "depth_limit"),
+        ("step", "3", "19", &[][..], "step_limit"),
+        (
+            "step",
+            "3",
+            "30",
+            &["--events", "samples"],
+            "incomplete_event_alphabet",
+        ),
+        (
+            "step",
+            "3",
+            "30",
+            &["--fairness", "failedFairness"],
+            "execution_failure",
+        ),
+    ] {
+        let check = liveness(step, depth, steps, flags);
+        assert_eq!(check["status"], "bounded_unknown", "{check}");
+        assert_eq!(check["reason"], reason, "{check}");
+        assert!(check["witness"].is_null());
+    }
+}
+
+#[test]
+fn liveness_rejects_mistyped_and_duplicate_fairness_declarations() {
+    for (declaration, error) in [
+        (
+            "badFairness",
+            "fairness must have signature State × EventInput → Bool",
+        ),
+        (
+            "providerAnswers",
+            "duplicate machine liveness fairness declaration",
+        ),
+    ] {
+        let output = tessera(&[
+            "machine",
+            "liveness",
+            CONDITIONAL,
+            "--fairness",
+            "providerAnswers",
+            "--fairness",
+            declaration,
+            "--max-depth",
+            "3",
+            "--max-steps",
+            "30",
+        ]);
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(error), "{stderr}");
+    }
+}
+
+#[test]
+fn fairness_text_and_fairness_predicates_stay_distinct() {
+    let report = temporal(
+        "waiting",
+        "2",
+        "30",
+        &["--fairness", "Reply eventually arrives"],
+    );
+    assert_eq!(
+        report["query"]["assumptions"]["fairness"],
+        "Reply eventually arrives"
+    );
+    assert_eq!(report["temporal"]["eventuality"], "unverified");
+
+    for (args, error) in [
+        (
+            &[
+                "machine",
+                "check",
+                TEMPORAL,
+                "--trigger",
+                "waiting",
+                "--goal",
+                "delivered",
+                "--fairness",
+                "first text",
+                "--fairness",
+                "second text",
+                "--max-depth",
+                "2",
+                "--max-steps",
+                "30",
+            ][..],
+            "duplicate machine check option --fairness",
+        ),
+        (
+            &[
+                "machine",
+                "liveness",
+                CONDITIONAL,
+                "--fairness",
+                "Reply eventually arrives",
+                "--max-depth",
+                "3",
+                "--max-steps",
+                "30",
+            ][..],
+            "usage:",
+        ),
+    ] {
+        let output = tessera(args);
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(error), "{stderr}");
+    }
 }
 
 fn invariant(path: &str, predicate: &str, depth: &str, steps: &str, flags: &[&str]) -> Value {

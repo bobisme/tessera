@@ -59,6 +59,14 @@ fn projection_selection_joins_and_group_folds_match_reference() {
         .link()
         .unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let mut unfused = linked.ordered_plan().unwrap().unwrap();
+    unfused.disable_data_optimizations();
+    let explanation = plan.explain();
+    assert!(explanation.contains("selection pushed into ordered predicate scan"));
+    assert!(explanation.contains("prefer dense Int index: minimum 1, width 7"));
+    assert!(explanation.contains("rows ≤ L × R"));
+    assert!(explanation.contains("rows ≤ L × max(1, R)"));
+    assert!(!unfused.explain().contains("prefer dense"));
     let grants = EffectGrants::default();
     let mut provider = VirtualProvider::default();
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
@@ -102,7 +110,54 @@ fn projection_selection_joins_and_group_folds_match_reference() {
                 .collect();
             let input = json!([sales_json, notes_json]).to_string();
             let (actual, _) = plan.run(&input, false, &mut bindings).unwrap();
+            assert_eq!(actual, unfused.run(&input, false, &mut bindings).unwrap().0);
             assert_eq!(actual.trim(), reference_report(sales, notes), "{input}");
+        }
+    }
+}
+
+#[test]
+fn predicate_pushdown_preserves_first_failure_and_leaves_shared_or_aligned_masks() {
+    let fixture = Path::new(FIXTURES).join("table-optimization-guards.tes");
+    let entry = |name: &str| {
+        Project::load(&fixture)
+            .unwrap()
+            .link_entry_with_failure(Some(name), false)
+            .unwrap()
+    };
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    for (name, optimized) in [("main", true), ("shared", false), ("projected", false)] {
+        let linked = entry(name);
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let mut disabled = linked.ordered_plan().unwrap().unwrap();
+        disabled.disable_data_optimizations();
+        assert_eq!(
+            plan.explain().contains("selection pushed"),
+            optimized,
+            "{name}"
+        );
+        assert_eq!(
+            plan.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
+            disabled.run("[[-1,2,4]]", false, &mut bindings).unwrap(),
+        );
+        if name == "shared" {
+            continue;
+        }
+        for (input, operation) in [
+            ("[[1,0,9223372036854775807]]", "quotient"),
+            (
+                "[[1,9223372036854775807,0]]",
+                if optimized { "add" } else { "quotient" },
+            ),
+        ] {
+            let failure = plan.run(input, false, &mut bindings).unwrap_err();
+            assert_eq!(failure.operation.as_deref(), Some(operation));
+            assert_eq!(
+                failure,
+                disabled.run(input, false, &mut bindings).unwrap_err()
+            );
         }
     }
 }

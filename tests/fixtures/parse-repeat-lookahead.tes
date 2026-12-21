@@ -1,0 +1,14 @@
+use std.parse
+
+type Item ← ⟨value: Byte ∥ span: parse.Span⟩
+type Parsed ← Result (⟨value: Seq Item ∥ span: parse.Span⟩) parse.Error
+
+digit(byte) : Byte → Bool ← toInt(byte) ≥ 48 ∧ toInt(byte) ≤ 57
+
+main(chunks) : Seq Bytes → ⟨result: Parsed⟩ ←
+  prefix ← parse.literal(encodeUtf8("a"), "a")
+  looked ← parse.mapValue(parts ↦ parts.1, parse.sequence(prefix, parse.peek(digit, "digit")))
+  item ← parse.spanned(parse.alternative(looked, parse.satisfy(digit, "digit")))
+  grammar ← parse.repeat(item, 2, 2)
+  state ← fold((session, chunk) ↦ parse.feed(grammar, session, chunk), parse.start(grammar), chunks)
+  ⟨result: parse.finish(grammar, state)⟩

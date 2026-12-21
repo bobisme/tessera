@@ -1,0 +1,7 @@
+use std.parse
+
+type Parsed ← Result (⟨value: Seq Int ∥ span: parse.Span⟩) parse.Error
+
+main(chunk, minimum, maximum) : Bytes × Int × Int → ⟨result: Parsed⟩ ←
+  grammar ← parse.repeat(parse.pure(42), minimum, maximum)
+  ⟨result: parse.finish(grammar, parse.feed(grammar, parse.start(grammar), chunk))⟩

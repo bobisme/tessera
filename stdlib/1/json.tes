@@ -1,3 +1,5 @@
+use super.bytes (Builder as ByteBuilder, builder as byteBuilder, append as appendBytes, finish as joinBytes)
+
 ## JSON numbers retain their original spelling and have no implicit numeric conversion.
 pub opaque type DecimalToken ← RawDecimal(String)
 
@@ -20,6 +22,10 @@ pub decode(input, limits) : Bytes × Limits → Result Json Error ←
 ## Decode already-valid Unicode text, counting UTF-8 bytes.
 pub decodeText(input, limits) : String × Limits → Result Json Error ←
   readDocument(RawText(input), limits)
+
+## Decode a document from successive byte chunks; end of the sequence is EOF.
+pub decodeChunks(chunks, limits) : Seq Bytes × Limits → Result Json Error ←
+  if validLimits(limits) then readChunks(chunks, limits) else Err(problem(0, [], "invalidLimits"))
 
 ## Write compact JSON, preserving object insertion order and number spelling.
 pub encode(value, limits) : Json × Limits → Result String Error ←
@@ -64,8 +70,8 @@ type ReadFrame ← ⟨object: Bool ∥ path: ValuePath ∥ members: Buffer ∥ k
 type ReadPhase ← ReadValue(ValuePath) | ReadMember(Bool) | ReadColon(ValuePath) | ReadSeparator | ReadEnd(Json) | ReadDone(Json)
 type ReadState ← ⟨offset: Int ∥ nodes: Int ∥ frames: Seq ReadFrame ∥ phase: ReadPhase⟩
 type Reading ← Result ReadState Error
-type ReadBatch ← ⟨count: Int ∥ reading: Reading⟩
-type ReadInput ← RawBytes(Bytes) | RawText(String)
+type ReadBatch ← ⟨count: Int ∥ reading: Reading ∥ waiting: Bool⟩
+type ReadInput ← RawBytes(Bytes) | RawText(String) | OpenBytes(Bytes)
 type Look ← ⟨at: Int ∥ rune: Int⟩
 type Token ← ⟨at: Int ∥ text: String⟩
 
@@ -78,16 +84,20 @@ readFrame(object, path, members, keys, index, field) : Bool × ValuePath × Buff
 startRead() : () → Reading ← Ok(readState(0, 0, [], ReadValue([])))
 
 readBatchState(count, reading) : Int × Reading → ReadBatch ←
-  ⟨count: count ∥ reading: reading⟩
+  ⟨count: count ∥ reading: reading ∥ waiting: false⟩
 
 readDocument(input, limits) : ReadInput × Limits → Result Json Error ←
-  initial ← readBatchState(1, startRead())
+  if validLimits(limits) then readResult(readAvailable(input, limits, startRead())) else Err(problem(0, [], "invalidLimits"))
+
+readAvailable(input, limits, reading) : ReadInput × Limits × Reading → Reading ←
   batch ← pending ↦ readBatch(input, limits, pending)
-  if validLimits(limits) then readResult(iterate(batch, 63, initial).reading) else Err(problem(0, [], "invalidLimits"))
+  iterate(batch, 63, readBatchState(1, reading)).reading
 
 readBatch(input, limits, pending) : ReadInput × Limits × ReadBatch → ReadBatch ←
-  tick ← state ↦ readTick(input, limits, state)
-  if readActive(pending.reading) then readBatchState(doubleBatch(pending.count), iterate(tick, pending.count, pending.reading)) else pending
+  tick ← current ↦ readTick(input, limits, current)
+  if readRunning(pending) then iterate(tick, pending.count, readBatchState(doubleBatch(pending.count), pending.reading)) else pending
+
+readRunning(pending) : ReadBatch → Bool ← not(pending.waiting) ∧ readActive(pending.reading)
 
 readActive(reading) : Reading → Bool ←
   match reading
@@ -101,10 +111,42 @@ readResult(reading) : Reading → Result Json Error ←
     ReadDone(value) → Ok(value)
     _ → Err(problem(state.offset, [], "byteLimit"))
 
-readTick(input, limits, reading) ←
-  match reading
-    Err(_) → reading
-    Ok(state) → readStep(input, limits, state)
+readTick(input, limits, pending) : ReadInput × Limits × ReadBatch → ReadBatch ←
+  if readRunning(pending) then readTickActive(input, limits, pending) else pending
+
+readTickActive(input, limits, pending) : ReadInput × Limits × ReadBatch → ReadBatch ←
+  match pending.reading
+    Err(_) → pending
+    Ok(state) →
+      match readStep(input, limits, state)
+        Err(error) if error.code = "needMore" → ⟨count: pending.count ∥ reading: pending.reading ∥ waiting: true⟩
+        next → readBatchState(pending.count, next)
+
+type ChunkRead ← ⟨bytes: ByteBuilder ∥ used: Int ∥ reading: Reading⟩
+
+readChunks(chunks, limits) : Seq Bytes × Limits → Result Json Error ←
+  # Keep one byte beyond the budget so the lexer can distinguish a source
+  # ending at the limit from a source that exceeds it.
+  capacity ← if limits.bytes = 9223372036854775807 then limits.bytes else limits.bytes + 1
+  match byteBuilder(capacity)
+    Err(_) → Err(problem(0, [], "invalidLimits"))
+    Ok(builder) →
+      feed ← (state, chunk) ↦ readChunk(limits, capacity, state, chunk)
+      initial ← ⟨bytes: builder ∥ used: 0 ∥ reading: startRead()⟩
+      state ← fold(feed, initial, chunks)
+      readResult(readAvailable(RawBytes(joinBytes(state.bytes)), limits, state.reading))
+
+readChunk(limits, capacity, state, chunk) : Limits × Int × ChunkRead × Bytes → ChunkRead ←
+  count ← length(chunk)
+  available ← capacity - state.used
+  if count = 0 ∨ available = 0 ∨ not(readActive(state.reading)) then state else extendChunk(limits, state, if count ≤ available then chunk else slice(0, available, chunk))
+
+extendChunk(limits, state, part) : Limits × ChunkRead × Bytes → ChunkRead ←
+  match appendBytes(state.bytes, part)
+    Err(_) → ⟨bytes: state.bytes ∥ used: state.used ∥ reading: Err(problem(state.used, [], "byteLimit"))⟩
+    Ok(builder) →
+      reading ← readAvailable(OpenBytes(joinBytes(builder)), limits, state.reading)
+      ⟨bytes: builder ∥ used: state.used + length(part) ∥ reading: reading⟩
 
 readStep(input, limits, state) ←
   match state.phase

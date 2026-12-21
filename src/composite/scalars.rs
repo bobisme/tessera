@@ -24,6 +24,7 @@ mod bytes;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod crypto;
+mod data_plan;
 mod error_sets;
 mod flow;
 mod folding;
@@ -1279,6 +1280,15 @@ struct Step {
     helper_depth: usize,
 }
 
+impl Step {
+    fn failure(&self, message: String) -> Exit {
+        let mut failure = ExecutionFailure::new(self.op.failure_class(), self.op.name(), message);
+        failure.declaration = self.origin.clone().map(Box::new);
+        failure.call = self.call.clone().map(Box::new);
+        failure.into()
+    }
+}
+
 pub(crate) struct Plan {
     inputs: Vec<Kind>,
     extent_signature: Option<symbolic::Entry>,
@@ -1292,6 +1302,7 @@ pub(crate) struct Plan {
     signature: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
     continuations: tasks::Lowering,
+    data: data_plan::DataPlan,
     folds: folding::Folds,
     lints: Vec<String>,
 }
@@ -2193,6 +2204,7 @@ impl Plan {
             has_secret_data,
             signature: graph.span(line),
             ordering: None,
+            data: data_plan::DataPlan::default(),
             folds,
             lints,
         };
@@ -2200,6 +2212,7 @@ impl Plan {
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
+        plan.data = data_plan::DataPlan::plan(&plan);
         Ok((graph, plan))
     }
 
@@ -2313,6 +2326,27 @@ impl Plan {
                         } else if self.recycles_map(repeat) {
                             text.push_str(" (can reuse exclusive previous map buffer)");
                         }
+                        if repeat.kind.segmented() {
+                            let cardinality = if repeat.kind == Repetition::SegmentScan {
+                                "flat value count"
+                            } else {
+                                "offset count - 1, including empty segments"
+                            };
+                            write!(text, " [rows = {cardinality}; materialized output]").unwrap();
+                            if self.data.enabled
+                                && let Some((site, op)) = self.data.segments.get(&(i - 1))
+                            {
+                                write!(
+                                    text,
+                                    " [fused checked Int {} at %{}; one accumulator; ordered]",
+                                    op.name(),
+                                    site + 1
+                                )
+                                .unwrap();
+                            } else {
+                                text.push_str(" [ordered callback; no arithmetic fusion]");
+                            }
+                        }
                     }
                     ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => {
                         write!(text, " = {} %{}", step.op.name(), step.src).unwrap();
@@ -2333,6 +2367,9 @@ impl Plan {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                         for arg in args.iter().flatten() {
                             write!(text, ", %{arg}").unwrap();
+                        }
+                        if matches!(op, TextOp::Table(tables::TableOp::GroupEntries)) {
+                            text.push_str(" [groups ≤ input; materialized, first-key order]");
                         }
                     }
                     ScalarOp::Interpolate(_) => {
@@ -2369,6 +2406,31 @@ impl Plan {
                         }
                         if let Some(effect) = op.capability() {
                             write!(text, " [{}]", effect.name()).unwrap();
+                        }
+                        if let origins::Op::Join(kind, right) = op {
+                            let cardinality = match kind {
+                                origins::JoinKind::Inner => "L × R",
+                                origins::JoinKind::Left => "L × max(1, R)",
+                            };
+                            write!(text, " [rows ≤ {cardinality}; materialized, no row budget]")
+                                .unwrap();
+                            if self.data.enabled
+                                && !self.has_secret_data
+                                && let Some((min, width)) =
+                                    origins::dense_domain(&self.slots[*right])
+                            {
+                                write!(text, " [prefer dense Int index: minimum {min}, width {width}; width ≤ max(64, 4 × R), {}-byte auxiliary budget, right hash fallback]", origins::DENSE_INDEX_BYTES).unwrap();
+                            } else {
+                                text.push_str(" [right hash index]");
+                            }
+                        }
+                        if matches!(op, origins::Op::Select(_)) {
+                            text.push_str(" [rows ≤ input]");
+                            if self.data.enabled && self.data.selected.contains(&(i - 1)) {
+                                text.push_str(" [selection pushed into ordered predicate scan; no mask buffer]");
+                            } else {
+                                text.push_str(" [materialized mask]");
+                            }
                         }
                     }
                     ScalarOp::ArrayCall(call, args) => {
@@ -2869,7 +2931,15 @@ impl Plan {
             ScalarOp::Channel(op, arg) => {
                 return self.eval_channel::<RECORD>(i, *op, *arg, run, record);
             }
-            ScalarOp::Origin(op) => return self.eval_origin::<RECORD>(op, step, run, record),
+            ScalarOp::Origin(op) => {
+                if self.data.elided_masks.contains(&i) && self.data_optimizations::<RECORD>(run) {
+                    return Ok(Scalar::Unit);
+                }
+                if self.data.selected.contains(&i) && self.data_optimizations::<RECORD>(run) {
+                    return Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit));
+                }
+                return self.eval_origin::<RECORD>(op, step, run, record);
+            }
             ScalarOp::WithFile { scope, body } => {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
             }
@@ -2929,6 +2999,20 @@ impl Plan {
                 body,
                 parallel,
             } => {
+                if let Some(&select) = self.data.filters.get(&i)
+                    && self.data_optimizations::<RECORD>(run)
+                {
+                    let items = sums::linear_items(&values[step.src]).clone();
+                    let mut selected = Vec::new();
+                    for row in items.iter() {
+                        run.values[*item] = row.clone();
+                        if self.eval_boundary::<RECORD>(body, run, record)?.boolean() {
+                            selected.push(row.clone());
+                        }
+                    }
+                    run.values[select + 1] = Scalar::Seq(selected.into());
+                    return Ok(Scalar::Unit);
+                }
                 if *parallel && run.parallel::<RECORD>() {
                     let items = sums::linear_items(&values[step.src]).clone();
                     if items.len() > 1 {
@@ -3038,12 +3122,7 @@ impl Plan {
                 unreachable!("match exhaustiveness checked before evaluation")
             }
         }
-        .map_err(|e| {
-            let mut failure = ExecutionFailure::new(step.op.failure_class(), step.op.name(), e);
-            failure.declaration = step.origin.clone().map(Box::new);
-            failure.call = step.call.clone().map(Box::new);
-            failure.into()
-        })
+        .map_err(|e| step.failure(e))
     }
 }
 
@@ -3078,6 +3157,10 @@ impl ScalarOp {
 }
 
 impl Plan {
+    pub(crate) fn disable_data_optimizations(&mut self) {
+        self.data.enabled = false;
+    }
+
     pub(super) fn run(
         &self,
         raw: &str,

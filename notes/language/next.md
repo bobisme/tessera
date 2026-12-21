@@ -199,15 +199,19 @@ cryptographic libraries. Specialize only against an executable reference.
 
 [`std.table`](../../GUIDE.md#project-filter-join-and-aggregate-tables) now
 supports scoped projections and filtering, inner and left joins, and stable
-grouped aggregation on the CPU interpreter. General ordering and relational
-plan optimization remain future work.
+grouped aggregation on the CPU interpreter. The typed interpreter pushes a
+single-use filter into its predicate scan and can use a bounded dense index
+for joins on refined integer keys. General ordering and pushdown across
+relational operators remain future work.
 
 Represent ragged data with flat values and monotone offsets starting at
 zero and ending at the value count. `[0,3,3,5]` includes an empty middle
 segment. Use segmented maps, reductions and scans for strings, nested
-collections and event histories. Compare parser specialization, fusion,
-predicate pushdown and index selection with reference execution, including
-first errors and peak memory. Measure ingestion on frozen and unseen data.
+collections and event histories. The CPU interpreter fuses simple checked
+integer callbacks into segmented scans and reductions. Compare parser
+specialization, fusion, predicate pushdown and index selection with
+reference execution, including first errors and peak memory. Measure
+ingestion on frozen and unseen data.
 
 ## State machines
 

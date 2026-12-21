@@ -107,6 +107,99 @@ fn temporal_manifest_binds_source_assumptions_and_limits() {
 }
 
 #[test]
+fn liveness_manifest_binds_each_checked_assumption_snapshot_and_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("machine.tes");
+    let source = include_str!("fixtures/machine/conditional-shipment.tes");
+    fs::write(&path, source).unwrap();
+    let report = |view, step, depth, steps, fairness: &[&str]| {
+        let mut args = vec![
+            view,
+            "machine.tes",
+            "--machine",
+            "liveness",
+            "--step",
+            step,
+            "--max-depth",
+            depth,
+            "--max-steps",
+            steps,
+        ];
+        for name in fairness {
+            args.extend(["--fairness", name]);
+        }
+        query(root, &args)
+    };
+    let fairness = ["providerAnswers", "retryScheduled"];
+    let manifest = report("manifest", "stepLoss", "3", "30", &fairness);
+    let assumptions = report("assumptions", "stepLoss", "3", "30", &fairness);
+    let machine = &manifest["evidence"]["machine"];
+    let liveness = &machine["liveness"];
+    assert_eq!(manifest["context_id"], machine["context_id"]);
+    assert_eq!(manifest["context_id"], assumptions["context_id"]);
+    assert_eq!(manifest["snapshot"], machine["subject"]["snapshot"]);
+    assert_eq!(assumptions["assumptions"]["query"], machine["query"]);
+    assert_eq!(machine["query"]["fairness"], json!(fairness));
+    assert_eq!(machine["query"]["max_depth"], 3);
+    assert_eq!(machine["query"]["max_steps"], 30);
+    assert!(assumptions.get("evidence").is_none());
+    assert_eq!(
+        assumptions["assumptions"]["environmental_declarations"],
+        "model_predicates_only"
+    );
+    assert_eq!(
+        assumptions["assumptions"]["liveness_conclusion"],
+        "terminal_under_declared_fairness"
+    );
+    assert_eq!(liveness["status"], "assumption_unmet");
+    assert_eq!(liveness["unmet_assumptions"], json!(fairness));
+    assert_eq!(liveness["witness"]["cycle"][0]["from"], "ProviderLost()");
+    assert!(obligations(&assumptions).iter().any(|entry| {
+        entry["kind"] == "fairness_in_deployment" && entry["status"] == "unverified"
+    }));
+    assert!(
+        !obligations(&assumptions)
+            .iter()
+            .any(|entry| entry["kind"] == "eventuality")
+    );
+
+    for (step, depth, steps, declarations) in [
+        ("step", "3", "30", &fairness[..]),
+        ("stepLoss", "2", "30", &fairness[..]),
+        ("stepLoss", "3", "31", &fairness[..]),
+        ("stepLoss", "3", "30", &fairness[..1]),
+        ("stepLoss", "3", "30", &fairness[1..]),
+    ] {
+        assert_ne!(
+            manifest["context_id"],
+            report("manifest", step, depth, steps, declarations)["context_id"]
+        );
+    }
+
+    let unknown = report("assumptions", "stepLoss", "3", "0", &fairness);
+    assert_eq!(
+        unknown["assumptions"]["liveness_conclusion"],
+        "inconclusive"
+    );
+    assert!(
+        obligations(&unknown)
+            .iter()
+            .any(|entry| { entry["kind"] == "eventuality" && entry["status"] == "inconclusive" })
+    );
+
+    let edited = source.replace(
+        "(Waiting(true), Reply(true)) → true",
+        "(Waiting(true), Reply(false)) → true",
+    );
+    assert_ne!(edited, source);
+    fs::write(&path, edited).unwrap();
+    let changed = report("manifest", "stepLoss", "3", "30", &fairness);
+    assert_ne!(manifest["snapshot"], changed["snapshot"]);
+    assert_ne!(manifest["context_id"], changed["context_id"]);
+}
+
+#[test]
 fn machine_assurance_retains_history_counterexamples_and_setup_errors() {
     let report = example(&[
         "manifest",

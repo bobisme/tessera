@@ -1,0 +1,5 @@
+use std.parse
+
+main(chunk) : Bytes → Result (⟨value: Int ∥ span: parse.Span⟩) parse.Error ←
+  grammar ← parse.alternative(parse.pure(42), parse.pure("word"))
+  parse.finish(grammar, parse.feed(grammar, parse.start(grammar), chunk))

@@ -126,6 +126,14 @@ impl<'a> Model<'a> {
         }
     }
 
+    pub(crate) fn validate_fairness(&self, plan: &Plan) -> Result<(), &'static str> {
+        if plan.inputs == self.plan.inputs && matches!(result_kind(plan), Some(Kind::Bool)) {
+            Ok(())
+        } else {
+            Err("fairness must have signature State × EventInput → Bool")
+        }
+    }
+
     pub(crate) fn finite_states(&self, limit: usize) -> Option<Vec<Scalar>> {
         self.finite_variant(self.state, limit)
     }

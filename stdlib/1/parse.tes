@@ -1,0 +1,244 @@
+use super.seq as seq
+pub use super.bytes (Span)
+
+pub type Error ← ⟨span: Span ∥ code: String ∥ expected: Seq String ∥ committed: Bool⟩
+type Input ← ⟨at: Int ∥ byte: Option Byte⟩
+
+event(at, byte) : Int × Option Byte → Input ← ⟨at: at ∥ byte: byte⟩
+
+problem(start, end, code, expected, committed) : Int × Int × String × Seq String × Bool → Error ←
+  ⟨span: ⟨start: start ∥ end: end⟩ ∥ code: code ∥ expected: expected ∥ committed: committed⟩
+
+expect(input, labels) : Input × Seq String → Error ←
+  match input.byte
+    None → problem(input.at, input.at, "unexpectedEnd", labels, false)
+    Some(_) → problem(input.at, input.at + 1, "mismatch", labels, false)
+
+commit(error, consumed) : Error × Bool → Error ←
+  problem(error.span.start, error.span.end, error.code, error.expected, error.committed ∨ consumed)
+
+advance(state) ← Ok((state, None()))
+accept(state, value, consumed) ← Ok((state, Some((value, consumed))))
+
+emptyOf(value) ← slice(0, 0, map(ignored ↦ value, [0]))
+noneOf(items) : Seq (Type item) → Option (Type item) ← None()
+emptyPairs(left, right) ← map(value ↦ (value, right[0]), left)
+
+# A grammar carries its initial state, a transition and an empty sequence
+# supplying the result type without running the transition or any mapper.
+# An unfinished transition consumes the byte; a success can leave it unused.
+call(grammar, state, input) ←
+  step ← grammar.1
+  step(state, input)
+
+## Match one byte accepted by predicate. Use label in diagnostics.
+pub satisfy(predicate, label) ←
+  ((), (state, input) ↦ testByte(predicate, label, true, state, input), emptyBytes())
+
+## Test one byte without consuming it.
+pub peek(predicate, label) ←
+  ((), (state, input) ↦ testByte(predicate, label, false, state, input), emptyBytes())
+
+emptyBytes() : () → Seq Byte ← []
+
+testByte(predicate, label, consumed, state, input) ←
+  match input.byte
+    Some(byte) if predicate(byte) → accept(state, byte, consumed)
+    _ → Err(expect(input, [label]))
+
+## Match an exact byte string, returning that string as the value.
+pub literal(pattern, label) ←
+  (0, (index, input) ↦ literalStep(pattern, label, index, input), emptyOf(pattern))
+
+literalStep(pattern, label, index, input) ←
+  match input.byte
+    _ if index = length(pattern) → accept(index, pattern, false)
+    Some(byte) if byte = pattern[index] →
+      if index + 1 = length(pattern) then accept(index, pattern, true) else advance(index + 1)
+    _ → Err(commit(expect(input, [label]), index > 0))
+
+## Return a value without consuming any input.
+pub pure(value) ←
+  mapValue(ignored ↦ value, literal(encodeUtf8(""), ""))
+
+## Match final end of input and return value. Empty chunks are not EOF.
+pub end(value) ← (value, endStep, emptyOf(value))
+
+endStep(state, input) ←
+  match input.byte
+    None → accept(state, state, false)
+    Some(_) → Err(expect(input, ["end of input"]))
+
+## Transform the successful value, preserving input consumption.
+pub mapValue(mapper, grammar) ←
+  (grammar.0, (state, input) ↦ mapStep(mapper, grammar, state, input), map(mapper, grammar.2))
+
+mapStep(mapper, grammar, state, input) ←
+  match call(grammar, state, input)
+    Ok((next, Some((value, consumed)))) → accept(next, mapper(value), consumed)
+    Ok((next, None)) → advance(next)
+    Err(error) → Err(error)
+
+## Match left, then right, returning their two (possibly different) values.
+pub sequence(left, right) ←
+  seed ← (left.0, right.0, noneOf(left.2), false)
+  (seed, (state, input) ↦ sequenceStep(left, right, state, input), emptyPairs(left.2, right.2))
+
+sequenceStep(left, right, state, input) ←
+  match state.2
+    Some(value) → sequenceRight(right, state, input, value)
+    None →
+      match call(left, state.0, input)
+        Err(error) → Err(commit(error, state.3))
+        Ok((next, None)) → advance((next, state.1, None(), true))
+        Ok((next, Some((value, true)))) → advance((next, state.1, Some(value), true))
+        Ok((next, Some((value, false)))) → sequenceRight(right, (next, state.1, Some(value), state.3), input, value)
+
+sequenceRight(right, state, input, leftValue) ←
+  match call(right, state.1, input)
+    Err(error) → Err(commit(error, state.3))
+    Ok((next, None)) → advance((state.0, next, state.2, true))
+    Ok((next, Some((value, consumed)))) → accept((state.0, next, state.2, state.3), (leftValue, value), consumed)
+
+## Try the right branch only if the left rejects without consuming input.
+## The two branches must produce the same value type.
+pub alternative(left, right) ←
+  seed ← (left.0, right.0, 0)
+  (seed, (state, input) ↦ alternativeStep(left, right, state, input), seq.append(left.2, right.2))
+
+alternativeStep(left, right, state, input) ←
+  match state.2
+    2 → chooseRight(right, state, input)
+    _ →
+      match call(left, state.0, input)
+        Ok((next, None)) → advance((next, state.1, 1))
+        Ok((next, Some((value, consumed)))) → accept((next, state.1, 1), value, consumed)
+        Err(error) if state.2 = 0 ∧ not(error.committed) → fallback(right, state, input, error)
+        Err(error) → Err(commit(error, state.2 = 1))
+
+chooseRight(right, state, input) ←
+  match call(right, state.1, input)
+    Ok((next, None)) → advance((state.0, next, 2))
+    Ok((next, Some((value, consumed)))) → accept((state.0, next, 2), value, consumed)
+    Err(error) → Err(commit(error, state.2 = 2))
+
+fallback(right, state, input, leftError) ←
+  match chooseRight(right, state, input)
+    Err(error) if not(error.committed) →
+      Err(problem(error.span.start, error.span.end, error.code, seq.append(leftError.expected, error.expected), false))
+    outcome → outcome
+
+## Return the value together with its half-open absolute byte span.
+pub spanned(grammar) ←
+  sample ← map(value ↦ withSpan(value, 0, 0), grammar.2)
+  ((grammar.0, noneOf(emptyOf(0))), (state, input) ↦ spanStep(grammar, state, input), sample)
+
+withSpan(value, start, stop) ← ⟨value: value ∥ span: ⟨start: start ∥ end: stop⟩⟩
+
+spanStep(grammar, state, input) ←
+  start ← getOr(state.1, input.at)
+  match call(grammar, state.0, input)
+    Err(error) → Err(error)
+    Ok((next, None)) → advance((next, Some(start)))
+    Ok((next, Some((value, consumed)))) →
+      stop ← if consumed then input.at + 1 else input.at
+      accept((next, Some(start)), withSpan(value, start, stop), consumed)
+
+## Match between minimum and maximum items, in input order.
+## An empty success is a hard error, even if the minimum has been met.
+pub repeat(grammar, minimum, maximum) ←
+  seed ← (grammar.0, grammar.2, false)
+  (seed, (state, input) ↦ repeatStep(grammar, minimum, maximum, state, input), emptyOf(grammar.2))
+
+repeatStep(grammar, minimum, maximum, state, input) ←
+  match ()
+    _ if minimum < 0 ∨ maximum < minimum → Err(problem(input.at, input.at, "invalidBounds", [], true))
+    _ if maximum = 0 → accept(state, state.1, false)
+    _ →
+      match call(grammar, state.0, input)
+        Ok((next, None)) → advance((next, state.1, true))
+        Ok((_, Some((value, consumed)))) → repeatItem(grammar, minimum, maximum, state, input, value, consumed)
+        Err(error) → repeatStop(minimum, state, error)
+
+repeatStop(minimum, state, error) ←
+  match ()
+    _ if state.2 ∨ error.committed → Err(commit(error, true))
+    _ if length(state.1) < minimum → Err(commit(error, length(state.1) > 0))
+    _ → accept(state, state.1, false)
+
+repeatItem(grammar, minimum, maximum, state, input, value, consumed) ←
+  if not(consumed ∨ state.2) then Err(problem(input.at, input.at, "noProgress", [], true)) else repeatNext(grammar, minimum, maximum, state.1, input, value, consumed)
+
+repeatNext(grammar, minimum, maximum, items, input, value, consumed) ←
+  collected ← seq.append(items, map(ignored ↦ value, [0]))
+  fresh ← (grammar.0, collected, false)
+  if length(collected) = maximum then accept(fresh, collected, consumed) else if consumed then advance(fresh) else repeatLook(grammar, minimum, maximum, fresh, input)
+
+# An item that ended before the lookahead leaves that same byte to the next
+# item. A second empty success cannot recurse: it fails the progress check.
+repeatLook(grammar, minimum, maximum, state, input) ←
+  match call(grammar, state.0, input)
+    Err(error) → repeatStop(minimum, state, error)
+    Ok((next, None)) → advance((next, state.1, true))
+    Ok((_, Some((value, true)))) →
+      items ← seq.append(state.1, map(ignored ↦ value, [0]))
+      next ← (grammar.0, items, false)
+      if length(items) = maximum then accept(next, items, true) else advance(next)
+    Ok((_, Some((_, false)))) → Err(problem(input.at, input.at, "noProgress", [], true))
+
+## Start a fresh grammar at byte zero.
+pub start(grammar) ←
+  matched ← seq.get(0, map(value ↦ withSpan(value, 0, 0), grammar.2))
+  ⟨at: 0 ∥ state: grammar.0 ∥ matched: matched ∥ failure: noError()⟩
+
+noError() : () → Option Error ← None()
+
+active(session) ←
+  match (session.matched, session.failure)
+    (None, None) → true
+    _ → false
+
+## None means more input is needed; Some carries a final match or error.
+pub status(session) ←
+  match (session.matched, session.failure)
+    (Some(matched), _) → Some(Ok(matched))
+    (_, Some(error)) → Some(Err(error))
+    _ → None()
+
+## Feed one chunk. Empty chunks are no-ops. A terminal session is unchanged.
+pub feed(grammar, session, chunk) ←
+  seed ← (0, session)
+  next ← cursor ↦ feedByte(grammar, chunk, cursor)
+  iterate(next, length(chunk), seed).1
+
+feedByte(grammar, chunk, cursor) ←
+  session ← cursor.1
+  match active(session)
+    true → feedActive(grammar, chunk, cursor.0, session)
+    false → cursor
+
+feedActive(grammar, chunk, index, session) ←
+  input ← event(session.at, Some(chunk[index]))
+  (index + 1, driveStep(grammar, session, input))
+
+## Signal EOF and return the match or structured error.
+pub finish(grammar, session) ←
+  closed ← match active(session)
+    true → driveStep(grammar, session, event(session.at, None()))
+    false → session
+  match status(closed)
+    Some(outcome) → outcome
+    None → Err(problem(session.at, session.at, "unexpectedEnd", [], true))
+
+driveStep(grammar, session, input) ←
+  match call(grammar, session.state, input)
+    Err(error) → ⟨at: session.at ∥ state: session.state ∥ matched: session.matched ∥ failure: Some(error)⟩
+    Ok((next, None)) → consumedByte(session, next, input)
+    Ok((next, Some((value, consumed)))) →
+      stop ← if consumed then session.at + 1 else session.at
+      ⟨at: stop ∥ state: next ∥ matched: Some(withSpan(value, 0, stop)) ∥ failure: session.failure⟩
+
+consumedByte(session, next, input) ←
+  match input.byte
+    Some(_) → ⟨at: input.at + 1 ∥ state: next ∥ matched: session.matched ∥ failure: session.failure⟩
+    None → ⟨at: input.at ∥ state: next ∥ matched: session.matched ∥ failure: Some(problem(input.at, input.at, "unexpectedEnd", [], true))⟩

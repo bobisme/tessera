@@ -51,6 +51,16 @@ fn scalar_arguments(xs: &[i64]) -> String {
 }
 
 impl Program {
+    /// Disable interpreter data rewrites for a typed scalar entry.
+    pub fn disable_data_optimizations(&mut self) -> Result<(), String> {
+        let plan = self
+            .scalars
+            .as_mut()
+            .ok_or("--no-data-opt requires a typed scalar entry")?;
+        plan.disable_data_optimizations();
+        Ok(())
+    }
+
     /// Exact-integer identities only. Each field quantifies over the vector
     /// at its own source slot, independently of upstream transformations.
     pub fn algebra(programs: &[Self]) -> Result<String, String> {

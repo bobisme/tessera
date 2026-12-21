@@ -1498,6 +1498,30 @@ fn execute(
     } else {
         None
     };
+    let no_data_opt = args
+        .iter()
+        .filter(|arg| arg.as_str() == "--no-data-opt")
+        .count();
+    if no_data_opt != 0 {
+        if no_data_opt != 1
+            || !matches!(args.first().map(String::as_str), Some("run" | "plan"))
+            || trace_out.is_some()
+            || args.iter().any(|arg| {
+                matches!(
+                    arg.as_str(),
+                    "--dims" | "--dictionary" | "--dictionary-source"
+                )
+            })
+        {
+            return Err(
+                "--no-data-opt is accepted once on typed scalar run or plan --explain".into(),
+            );
+        }
+        args.retain(|arg| arg != "--no-data-opt");
+        if args[0] == "plan" && args.get(2).is_some_and(|arg| arg != "--explain") {
+            return Err("--no-data-opt requires plan --explain".into());
+        }
+    }
     let grants = LaunchGrants::take(&mut args, native_args, read_flags)?;
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
@@ -1583,7 +1607,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain [--no-data-opt] | --primitives]\n       tessera run SCALAR.tes [INPUT|-] [--no-data-opt] [--json]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
     );
     let help = [
         help.as_str(),
@@ -1651,6 +1675,7 @@ fn execute(
         trace_out.as_ref(),
         trace_issue,
         grants,
+        no_data_opt != 0,
     )
 }
 
@@ -1904,11 +1929,15 @@ fn execute_source(
     trace_out: Option<&trace_cli::Destination>,
     trace_issue: &mut Option<&'static str>,
     grants: LaunchGrants,
+    no_data_opt: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
-    if let Some(plan) = linked.ordered_plan()? {
+    if let Some(mut plan) = linked.ordered_plan()? {
+        if no_data_opt {
+            plan.disable_data_optimizations();
+        }
         return match (args[0].as_str(), args.get(2).map(String::as_str)) {
             ("plan", None | Some("--explain")) => Ok(plan.explain()),
             ("plan", Some("--primitives")) => Ok(plan.primitive_plan().to_string()),
@@ -1935,7 +1964,8 @@ fn execute_source(
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export
         // for the original fragment. Execution always uses the mixed graph.
-        if args[0] == "plan"
+        if !no_data_opt
+            && args[0] == "plan"
             && arg.is_some()
             && arg != Some("--rust-observed")
             && let Ok(program) = tessera::indexed::Program::parse(source)
@@ -1947,9 +1977,12 @@ fn execute_source(
                 _ => Err("no such indexed export for this program".into()),
             };
         }
-        let mixed = linked
+        let mut mixed = linked
             .composite_program_with_failure()
             .map_err(|e| linked.execution_failure(e))?;
+        if no_data_opt {
+            mixed.disable_data_optimizations()?;
+        }
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain_linked(Some(linked))),
             ("plan", Some("--explain")) if mixed.scalar_inputs() => Ok(mixed.explain()),
@@ -1996,6 +2029,9 @@ fn execute_source(
                 .map_err(|failure| linked.execution_failure(failure)),
             _ => Err("unsupported command for composite graph".into()),
         };
+    }
+    if no_data_opt {
+        return Err("--no-data-opt requires a typed scalar entry".into());
     }
     let timing = (args[0] == "plan" && args.get(2).is_some_and(|flag| flag == "--costs"))
         .then(std::time::Instant::now);

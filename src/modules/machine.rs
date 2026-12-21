@@ -1,4 +1,5 @@
 //! Source-linked inspection of ordinary `std.machine` steps.
+mod liveness;
 mod reachability;
 mod safety;
 mod temporal;
@@ -8,6 +9,7 @@ use crate::{
     SourceSpan,
     composite::scalars::{Plan, machine as extract},
 };
+pub use liveness::{Conclusion as LivenessConclusion, LivenessCheck, LivenessQuery};
 pub use reachability::{Query, Reachability};
 pub use safety::{InvariantCheck, InvariantQuery, MonitorCheck, MonitorQuery};
 use serde::Serialize;
@@ -124,6 +126,8 @@ pub struct Report {
     pub monitor: Option<MonitorCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temporal: Option<TemporalCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub liveness: Option<LivenessCheck>,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,6 +149,7 @@ enum Request<'a> {
     Invariant(InvariantQuery<'a>),
     Monitor(MonitorQuery<'a>),
     Temporal(TemporalQuery<'a>),
+    Liveness(LivenessQuery<'a>),
 }
 
 impl Report {
@@ -213,6 +218,15 @@ pub fn check_temporal(
     query: TemporalQuery<'_>,
 ) -> Result<Report, String> {
     inspect_impl(path.as_ref(), options, Request::Temporal(query))
+}
+
+pub fn check_liveness(
+    path: impl AsRef<Path>,
+    options: Options<'_>,
+    query: LivenessQuery<'_>,
+) -> Result<Report, String> {
+    liveness::validate_query(query)?;
+    inspect_impl(path.as_ref(), options, Request::Liveness(query))
 }
 
 fn checked<'a>(
@@ -437,6 +451,7 @@ fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Resu
         invariant: None,
         monitor: None,
         temporal: None,
+        liveness: None,
     };
     match request {
         Request::Inspect => {}
@@ -462,6 +477,31 @@ fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Resu
                 .transpose()?;
             report.invariant = Some(safety::check(
                 query, &report, &model, &step_plan, &init_plan, predicate, events,
+            )?);
+        }
+        Request::Liveness(query) => {
+            let definitions = query
+                .fairness
+                .iter()
+                .map(|name| load(name))
+                .collect::<Result<Vec<_>, _>>()?;
+            let fairness = definitions
+                .iter()
+                .map(|entry| checked(file, entry, |plan| model.validate_fairness(plan)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let selected = query.events.map(&load).transpose()?;
+            let events = selected
+                .as_ref()
+                .map(|entry| checked(file, entry, |plan| model.validate_events(plan)))
+                .transpose()?;
+            report.liveness = Some(liveness::check(
+                query,
+                &report,
+                &model,
+                &step_plan,
+                (&init_plan, &term_plan),
+                fairness,
+                events,
             )?);
         }
         Request::Monitor(query) => {
