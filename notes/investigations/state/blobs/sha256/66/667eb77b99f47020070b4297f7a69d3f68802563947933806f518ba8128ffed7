@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1jl","command_id":"batch-17b2825a0b6d9a48adfc2e55a592af87.source-1","extract_text":true,"paths":["qualification.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"qualification.txt","verification_limits":[]}}
