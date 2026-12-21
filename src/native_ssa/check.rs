@@ -1,6 +1,13 @@
 //! Local typing rules shared by construction and whole-module verification.
 use super::*;
 
+pub(super) fn types(types: impl Iterator<Item = Type>, at: Location) -> Result<(), Error> {
+    if types.into_iter().any(|ty| ty == Type::Scalar(Scalar::Utf8)) {
+        return Err(at.error(Problem::TextScalar));
+    }
+    Ok(())
+}
+
 pub(super) struct Check<'a, F> {
     pub(super) module: &'a Module,
     pub(super) body: &'a Body,
@@ -99,6 +106,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
 
     fn element(&self, buffer: ValueId) -> Result<Type, Error> {
         match self.ty(buffer)? {
+            Type::TEXT => Err(self.error(Problem::TextScalar)),
             Type::Buffer(element) => Ok(Type::Scalar(element)),
             _ => Err(self.error(Problem::ExpectedBuffer(buffer))),
         }

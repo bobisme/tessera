@@ -37,6 +37,8 @@ pub(crate) enum Scalar {
     F32,
     F64,
     Bool,
+    /// Opaque UTF-8 byte storage; valid only as a buffer element marker.
+    Utf8,
 }
 
 impl Scalar {
@@ -46,6 +48,7 @@ impl Scalar {
             Self::F32 => "f32",
             Self::F64 => "f64",
             Self::Bool => "bool",
+            Self::Utf8 => "utf8",
         }
     }
 }
@@ -61,6 +64,7 @@ impl Type {
     pub(crate) const F32: Self = Self::Scalar(Scalar::F32);
     pub(crate) const F64: Self = Self::Scalar(Scalar::F64);
     pub(crate) const BOOL: Self = Self::Scalar(Scalar::Bool);
+    pub(crate) const TEXT: Self = Self::Buffer(Scalar::Utf8);
 
     pub(super) fn numeric(self) -> bool {
         matches!(self, Self::I64 | Self::F32 | Self::F64)
@@ -371,6 +375,7 @@ pub(crate) enum Problem {
     ExpectedComparable(ValueId),
     ExpectedBuffer(ValueId),
     NonFiniteConstant,
+    TextScalar,
     UndeclaredEffect(Effect),
     FallibleCall(FunctionId),
     ExternalTryCall(FunctionId),
@@ -429,6 +434,7 @@ impl fmt::Display for Error {
             Problem::ExpectedComparable(id) => write!(f, "{id}: expected comparable scalars"),
             Problem::ExpectedBuffer(id) => write!(f, "{id}: expected a buffer"),
             Problem::NonFiniteConstant => f.write_str("non-finite float constant"),
+            Problem::TextScalar => f.write_str("UTF-8 storage has no scalar element type"),
             Problem::UndeclaredEffect(effect) => write!(f, "undeclared effect {}", effect.name()),
             Problem::FallibleCall(id) => write!(f, "call to fallible {id} requires a failure edge"),
             Problem::ExternalTryCall(id) => {

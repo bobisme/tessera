@@ -224,6 +224,7 @@ fn scalar_type(scalar: Scalar) -> cranelift_codegen::ir::Type {
         Scalar::F32 => F32,
         Scalar::F64 => F64,
         Scalar::Bool => I8,
+        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
     }
 }
 
@@ -329,6 +330,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
             Type::Scalar(ty) => Repr::Scalar(match ty {
                 Scalar::I64 => word,
                 Scalar::Bool => self.builder.ins().ireduce(I8, word),
+                Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
                 Scalar::F32 => {
                     let low = self.builder.ins().ireduce(I32, word);
                     self.builder.ins().bitcast(F32, MemFlags::new(), low)

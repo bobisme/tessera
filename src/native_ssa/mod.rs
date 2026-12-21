@@ -10,6 +10,7 @@ mod dump;
 pub(crate) mod launcher;
 pub(crate) mod llvm;
 pub(crate) mod storage;
+pub(crate) mod text;
 mod types;
 mod verify;
 

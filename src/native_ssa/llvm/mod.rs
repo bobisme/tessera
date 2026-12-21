@@ -93,6 +93,7 @@ fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::F32 => "float",
         Scalar::F64 => "double",
         Scalar::Bool => "i1",
+        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
     }
 }
 
@@ -265,7 +266,7 @@ impl FunctionEmitter<'_, '_> {
                         Type::BOOL => {
                             writeln!(self.ir, "  {value} = trunc i64 {value}.word to i1").unwrap()
                         }
-                        Type::I64 => unreachable!(),
+                        Type::I64 | Type::Scalar(Scalar::Utf8) => unreachable!(),
                     }
                 }
             }
@@ -297,6 +298,7 @@ impl FunctionEmitter<'_, '_> {
                 }
                 Type::F64 => writeln!(self.ir, "  {name} = bitcast double {value} to i64").unwrap(),
                 Type::BOOL => writeln!(self.ir, "  {name} = zext i1 {value} to i64").unwrap(),
+                Type::Scalar(Scalar::Utf8) => unreachable!("opaque UTF-8 storage"),
             }
             self.write_word(base, word, &format!("{name}.ptr"), &name);
             word += match ty {
@@ -470,6 +472,7 @@ impl FunctionEmitter<'_, '_> {
         writeln!(self.ir, "{key}.access:").unwrap();
         let (storage, align) = match element {
             Scalar::Bool => ("i8", 1),
+            Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
             Scalar::F32 => ("float", 4),
             Scalar::I64 | Scalar::F64 => (scalar_type(element), 8),
         };

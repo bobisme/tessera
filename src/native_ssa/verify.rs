@@ -38,6 +38,15 @@ impl Module {
         let mut names = BTreeMap::new();
         for (index, function) in self.functions.iter().enumerate() {
             let id = FunctionId(index);
+            check::types(
+                function
+                    .signature
+                    .params
+                    .iter()
+                    .chain(&function.signature.results)
+                    .copied(),
+                Location::function(id),
+            )?;
             if let Some(previous) = names.insert(&function.name, id) {
                 return Err(Location::function(id).error(Problem::DuplicateFunction(previous)));
             }
@@ -98,6 +107,10 @@ struct Definition {
 }
 
 fn verify_body(module: &Module, function: FunctionId, body: &Body) -> Result<(), Error> {
+    check::types(
+        body.value_types.iter().copied(),
+        Location::function(function),
+    )?;
     let Some(entry) = body.blocks.first() else {
         return Err(Location::function(function).error(Problem::MissingEntry));
     };

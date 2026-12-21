@@ -169,7 +169,9 @@ impl<'a> RankedAdapter<'a> {
                                 Scalar::I64 => Constant::I64(len as i64),
                                 Scalar::F32 => Constant::F32((len as f32).to_bits()),
                                 Scalar::F64 => Constant::F64((len as f64).to_bits()),
-                                Scalar::Bool => unreachable!("ranked numeric signature"),
+                                Scalar::Bool | Scalar::Utf8 => {
+                                    unreachable!("ranked numeric signature")
+                                }
                             })
                         }
                         Kernel::Sum | Kernel::Binary { rank: 0, .. } => {

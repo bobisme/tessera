@@ -3,6 +3,27 @@ use crate::native_ssa::{Constant, Verified, eval};
 
 mod trial_replay;
 
+#[test]
+fn array_launcher_rejects_utf8_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("entry.tes");
+    std::fs::write(&file, "f(xs) : Matrix Int 1 n → Int ← sum(xs)\n").unwrap();
+    let linked = crate::modules::Project::load(&file)
+        .unwrap()
+        .link()
+        .unwrap();
+    let program = linked.composite_program().unwrap();
+    let mut native = program.native_array(Some(&linked)).unwrap();
+    // The typed array frontend only makes numeric kernels. Even if an
+    // unsupported element reaches metadata encoding, it must not get a tag.
+    native.element = ssa::Scalar::Utf8;
+    let Err(error) = native.launcher(&linked) else {
+        panic!("UTF-8 cannot enter the array launcher");
+    };
+    assert_eq!(error.class, FailureClass::UnsupportedTarget);
+    assert_eq!(error.operation.as_deref(), Some("launcher"));
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Value {
     Scalar(Constant),
@@ -34,7 +55,7 @@ fn evaluate(
             ssa::Scalar::I64 => Constant::I64(0),
             ssa::Scalar::F32 => Constant::F32(0),
             ssa::Scalar::F64 => Constant::F64(0),
-            ssa::Scalar::Bool => unreachable!(),
+            ssa::Scalar::Bool | ssa::Scalar::Utf8 => unreachable!(),
         };
         args.push(eval::Value::Buffer(memory.len()));
         memory.push(eval::Buffer {

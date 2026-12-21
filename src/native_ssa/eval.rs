@@ -265,6 +265,7 @@ fn zero(element: Scalar) -> Constant {
         Scalar::F32 => Constant::F32(0),
         Scalar::F64 => Constant::F64(0),
         Scalar::Bool => Constant::Bool(false),
+        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
     }
 }
 

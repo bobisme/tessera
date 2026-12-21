@@ -1,4 +1,4 @@
-use super::{BinaryOp, Block, Operation, Plan, Prepared};
+use super::{BinaryOp, Block, Operation, Plan, Prepared, text};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
@@ -10,6 +10,7 @@ pub(super) struct Lowering<'a> {
     steps: &'a [Prepared<'a>],
     params: Vec<ValueId>,
     slots: Vec<Option<ValueId>>,
+    text_presence: Vec<Option<ValueId>>,
 }
 
 impl<'a> Lowering<'a> {
@@ -21,23 +22,22 @@ impl<'a> Lowering<'a> {
             steps,
             params: params.to_vec(),
             slots,
+            text_presence: vec![None; plan.slots.len()],
         }
     }
 
     pub(super) fn region(
         &mut self,
         builder: &mut Builder<'_>,
-        mut block: BlockId,
+        block: BlockId,
         range: Range<usize>,
         result: usize,
     ) -> Result<(BlockId, ValueId), Error> {
-        for index in self.plan.block_steps(range) {
-            self.slots[index + 1] = Some(self.step(builder, &mut block, index)?);
-        }
+        let block = self.bindings(builder, block, range)?;
         Ok((block, self.value(result)))
     }
 
-    fn value(&self, slot: usize) -> ValueId {
+    pub(super) fn value(&self, slot: usize) -> ValueId {
         self.slots[slot].expect("typed region defines the source slot")
     }
 
@@ -163,7 +163,43 @@ impl<'a> Lowering<'a> {
                 *block = success;
                 Ok(builder.params(success)?[0])
             }
+            Operation::Text(op) => text::emit_op(
+                op,
+                self,
+                builder,
+                block,
+                text::Location {
+                    source,
+                    destination: index + 1,
+                    metadata,
+                },
+            ),
         }
+    }
+
+    pub(super) fn set_text_presence(&mut self, slot: usize, presence: ValueId) {
+        self.text_presence[slot] = Some(presence);
+    }
+
+    pub(super) fn text_presence(&self, slot: usize) -> ValueId {
+        self.text_presence[slot].expect("typed byte slice defines presence")
+    }
+
+    pub(super) fn bindings(
+        &mut self,
+        builder: &mut Builder<'_>,
+        mut block: BlockId,
+        range: Range<usize>,
+    ) -> Result<BlockId, Error> {
+        for index in self.plan.block_steps(range) {
+            if !matches!(
+                self.steps[index].op,
+                Operation::Text(text::Operation::Elided)
+            ) {
+                self.slots[index + 1] = Some(self.step(builder, &mut block, index)?);
+            }
+        }
+        Ok(block)
     }
 
     fn select(
@@ -256,7 +292,7 @@ fn checked(
     Ok(values[0])
 }
 
-fn guard(
+pub(super) fn guard(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     bad: ValueId,

@@ -183,7 +183,7 @@ impl LoopBuilder<'_, '_> {
             Scalar::I64 => Constant::I64(0),
             Scalar::F32 => Constant::F32(0),
             Scalar::F64 => Constant::F64(0),
-            Scalar::Bool => unreachable!("numeric array kernel"),
+            Scalar::Bool | Scalar::Utf8 => unreachable!("numeric array kernel"),
         }))
     }
 

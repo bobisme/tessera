@@ -1,5 +1,5 @@
 //! Frozen inputs from performance/native-ir/check.py (Python Random seed 734).
-//! The original text rows are inventoried but cannot enter native SSA yet.
+//! On the native object target, the text rows run against the UTF-8 runtime.
 use super::*;
 use crate::modules::Project;
 use serde_json::Value as Json;
@@ -139,14 +139,14 @@ fn filter(xs: &[i64]) {
 #[test]
 fn original_trial_rows_are_accounted_for() {
     let rows: Vec<Json> = serde_json::from_str(include_str!("trial_inputs.json")).unwrap();
-    let mut supported = 0;
-    let mut unsupported = 0;
+    let mut numeric = 0;
+    let mut text_rows = Vec::new();
     for (row, case) in rows.iter().enumerate() {
         let name = case["name"].as_str().unwrap();
         let dims = case["dims"].as_str().unwrap();
         if name == "text" {
-            assert!(case["input"].is_string());
-            unsupported += 1;
+            let input = case["input"].as_str().unwrap();
+            text_rows.push(serde_json::json!([input]));
             continue;
         }
         let input = case["input"].as_array().unwrap();
@@ -173,22 +173,19 @@ fn original_trial_rows_are_accounted_for() {
                 }
             }
         }
-        supported += 1;
+        numeric += 1;
     }
-    assert_eq!((supported, unsupported), (302, 8));
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("entry.tes");
-    std::fs::write(
-        &file,
+    assert_eq!((numeric, text_rows.len()), (302, 8));
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ))]
+    crate::composite::scalars::native_ssa::text::tests::compare_int_results(
         include_str!("../../../../../performance/native-ir/fixtures/text.tes"),
-    )
-    .unwrap();
-    let linked = Project::load(&file).unwrap().link().unwrap();
-    let refusal = linked
-        .with_native_ssa(|_, _| panic!("text must not enter SSA"))
-        .unwrap_err();
-    assert_eq!(refusal.class, FailureClass::UnsupportedTarget);
-    assert_eq!(refusal.target.as_deref(), Some("native-ssa"));
+        &text_rows,
+    );
 }
 
 /// Deterministic value reduction, retaining only candidates that reproduce

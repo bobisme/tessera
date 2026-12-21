@@ -14,6 +14,7 @@ use crate::{ExecutionFailure, SourceSpan};
 mod lower;
 #[cfg(test)]
 mod tests;
+pub(in crate::composite) mod text;
 
 #[derive(Clone, Copy)]
 enum Operation<'a> {
@@ -42,6 +43,7 @@ enum Operation<'a> {
         result: Type,
         can_fail: bool,
     },
+    Text(text::Operation<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -112,12 +114,37 @@ impl Plan {
     pub(in crate::composite) fn lower_native_ssa_with_arrays(
         &self,
         linked: Option<&Linked>,
+        array_lowering: Option<&mut ArrayLowering<'_>>,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(linked, array_lowering, false)
+    }
+
+    /// Already-admitted immutable UTF-8 arguments. The caller links only
+    /// `native_ssa::text::admitted` and releases any returned owned text.
+    #[allow(dead_code)] // The standalone scalar launcher does not admit text.
+    pub(crate) fn lower_native_text(
+        &self,
+        linked: Option<&Linked>,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(linked, None, true)
+    }
+
+    fn lower_native(
+        &self,
+        linked: Option<&Linked>,
         mut array_lowering: Option<&mut ArrayLowering<'_>>,
+        with_text: bool,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         self.check_disclosure(false)?;
         let with_arrays = array_lowering.is_some();
-        let input_type = |kind: &Kind| {
-            plain_type(kind).or_else(|| if with_arrays { dense_type(kind) } else { None })
+        let scalar_or_text = |kind: &Kind| {
+            plain_type(kind).or_else(|| {
+                if with_text && *kind == Kind::String {
+                    Some(Type::TEXT)
+                } else {
+                    None
+                }
+            })
         };
         let signature_error = |message: String| {
             let mut failure = unsupported("entry", message);
@@ -130,16 +157,18 @@ impl Plan {
                 "native SSA requires one scalar result".into(),
             ));
         };
-        let result_type = plain_type(output).ok_or_else(|| {
+        let result_type = scalar_or_text(output).ok_or_else(|| {
             signature_error(format!("native SSA does not support result type {output}"))
         })?;
         let params = self
             .inputs
             .iter()
             .map(|kind| {
-                input_type(kind).ok_or_else(|| {
-                    signature_error(format!("native SSA does not support input type {kind}"))
-                })
+                scalar_or_text(kind)
+                    .or_else(|| if with_arrays { dense_type(kind) } else { None })
+                    .ok_or_else(|| {
+                        signature_error(format!("native SSA does not support input type {kind}"))
+                    })
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -147,6 +176,7 @@ impl Plan {
         let mut contracts = Contracts::new();
         let mut effects = std::collections::BTreeSet::new();
         let mut can_fail = false;
+        let text = with_text.then(|| text::Plan::new(self));
         let entry_metadata = Metadata {
             origin: Some(module.add_origin(mapped_origin(
                 linked,
@@ -180,7 +210,14 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                let op = if let ScalarOp::ArrayCall(callee, args) = &step.op {
+                let op = if let Some(op) = text
+                    .as_ref()
+                    .map(|text| text.operation(index, step, &origin, &mut module, &mut contracts))
+                    .transpose()?
+                    .flatten()
+                {
+                    Operation::Text(op)
+                } else if let ScalarOp::ArrayCall(callee, args) = &step.op {
                     let lower = array_lowering.as_deref_mut().ok_or_else(|| {
                         refuse("retained dense array helper calls require array lowering")
                     })?;
@@ -235,7 +272,7 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    self.native_step(index, step).map_err(refuse)?
+                    self.native_step(index, step, with_text).map_err(refuse)?
                 };
                 let origin = module.add_origin(origin);
                 let mut site = |message: &str| {
@@ -264,6 +301,18 @@ impl Plan {
         let name = linked
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
+        let publication = (result_type == Type::TEXT)
+            .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
+            .transpose()?;
+        if with_text {
+            effects.extend(
+                module
+                    .functions
+                    .iter()
+                    .flat_map(|f| f.signature.effects.iter().copied()),
+            );
+            can_fail |= !module.failure_sites.is_empty();
+        }
         let entry = module
             .declare(
                 name,
@@ -279,15 +328,19 @@ impl Plan {
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
                 let mut lowering = lower::Lowering::new(self, &steps, builder.params(start)?);
-                let (block, value) = lowering.region(builder, start, 0..steps.len(), *result)?;
+                let (mut block, mut value) =
+                    lowering.region(builder, start, 0..steps.len(), *result)?;
                 let metadata = result.checked_sub(1).map_or_else(
                     || entry_metadata.clone(),
                     |index| steps[index].metadata.clone(),
                 );
+                if let Some(publication) = publication {
+                    value = publication.emit(builder, &mut block, value, &metadata)?;
+                }
                 builder.terminate(block, Terminator::Return(vec![value]), metadata)
             })
             .map_err(invalid_ssa)?;
-        if with_arrays {
+        if with_arrays || with_text {
             let params = module.functions[entry.0]
                 .signature
                 .params
@@ -304,25 +357,37 @@ impl Plan {
                 entry,
                 Contract {
                     params,
-                    results: vec![ResultMode::Scalar],
+                    results: vec![if publication.is_some() {
+                        crate::native_ssa::text::OWNED_TEXT
+                    } else {
+                        ResultMode::Scalar
+                    }],
                 },
             );
+            if let Some(publication) = publication {
+                module = crate::native_ssa::storage::cleanup::insert(
+                    module.verify().map_err(invalid_ssa)?,
+                    &contracts,
+                    &[publication.release],
+                    &Default::default(),
+                )
+                .map_err(text::storage_failure)?;
+            }
             module
                 .verify()
                 .map_err(invalid_ssa)?
                 .verify_storage(&contracts)
-                .map_err(|error| {
-                    ExecutionFailure::new(
-                        crate::FailureClass::Diagnostic,
-                        "native SSA storage",
-                        error.to_string(),
-                    )
-                })?;
+                .map_err(text::invalid_storage)?;
         }
         Ok((module, entry, contracts))
     }
 
-    fn native_step<'a>(&self, index: usize, step: &'a Step) -> Result<Operation<'a>, &'static str> {
+    fn native_step<'a>(
+        &self,
+        index: usize,
+        step: &'a Step,
+        with_text: bool,
+    ) -> Result<Operation<'a>, &'static str> {
         let source = &self.slots[step.src];
         let kind = &self.slots[index + 1];
         let result = || scalar_type(kind).ok_or("result is not a native scalar");
@@ -339,7 +404,8 @@ impl Plan {
                 Operation::Constant(Constant::F32(value.to_bits()))
             }
             ScalarOp::Ascribe(..)
-                if plain_type(kind).is_some() && scalar_type(source) == plain_type(kind) =>
+                if (plain_type(kind).is_some() && scalar_type(source) == plain_type(kind))
+                    || (with_text && *kind == Kind::String && *source == Kind::String) =>
             {
                 Operation::Alias
             }
@@ -388,7 +454,11 @@ impl Plan {
             }
             ScalarOp::Select { arms, lazy } => Operation::Select {
                 arms,
-                ty: result()?,
+                ty: if with_text && *kind == Kind::String {
+                    Type::TEXT
+                } else {
+                    result()?
+                },
                 lazy: *lazy,
             },
             ScalarOp::Logical { rhs, and } => Operation::ShortCircuit {

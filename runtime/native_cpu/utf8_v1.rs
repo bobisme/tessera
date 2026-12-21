@@ -1,0 +1,167 @@
+//! Private word ABI for synchronous UTF-8 loans and independent text output.
+//! Callers supply readable word arrays and stable, initialized byte spans in
+//! one allocation, plus disjoint writable result words. A span with zero
+//! bytes can have any address. The status word for these approved helpers is
+//! always zero; operation statuses are SSA results, not transport failures.
+
+use std::{alloc, ptr, slice, str};
+
+const VALID: u64 = 0;
+const RANGE: u64 = 1;
+const INVALID_UTF8: u64 = 2;
+const ALLOCATION: u64 = 3;
+
+unsafe fn text<'a>(address: u64, bytes: u64) -> Option<&'a str> {
+    if bytes == 0 {
+        return Some("");
+    }
+    if address == 0 || bytes > (isize::MAX as u64) - 2 || address.checked_add(bytes).is_none() {
+        return None;
+    }
+    // The private caller owns the readable backing through this invocation.
+    str::from_utf8(unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }).ok()
+}
+
+unsafe fn write<const N: usize>(out: *mut u64, words: [u64; N]) -> u32 {
+    unsafe { ptr::copy_nonoverlapping(words.as_ptr(), out, N) };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_len_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let result = unsafe { text(address, bytes) }
+        .map_or([0, INVALID_UTF8], |s| [s.chars().count() as u64, VALID]);
+    unsafe { write(out, result) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_split_count_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, bytes, delimiter, delimiter_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+    let result = unsafe { text(address, bytes).zip(text(delimiter, delimiter_bytes)) }.map_or(
+        [0, INVALID_UTF8],
+        |(s, sep)| {
+            if sep.is_empty() {
+                [0, RANGE]
+            } else {
+                [s.split(sep).count() as u64, VALID]
+            }
+        },
+    );
+    unsafe { write(out, result) }
+}
+
+fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
+    let count = end.checked_sub(start)?;
+    let mut boundaries = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+    let first = boundaries.nth(start)?;
+    let last = if count == 0 {
+        first
+    } else {
+        boundaries.nth(count - 1)?
+    };
+    text.get(first..last)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_slice_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes, start, end, byte_indices] = unsafe { args.cast::<[u64; 5]>().read() };
+    let result = if let Some(s) = unsafe { text(address, bytes) } {
+        // Negative i64 offsets become large u64s, so neither lookup accepts them.
+        let (start, end) = (start as usize, end as usize);
+        let part = if byte_indices == 0 {
+            rune_slice(s, start, end)
+        } else {
+            s.get(start..end)
+        };
+        part.map_or([0, 0, RANGE], |s| {
+            [s.as_ptr() as u64, s.len() as u64, VALID]
+        })
+    } else {
+        [0, 0, INVALID_UTF8]
+    };
+    unsafe { write(out, result) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_copy_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let result = match unsafe { text(address, bytes) } {
+        None => [0, 0, INVALID_UTF8],
+        Some("") => [0, 0, VALID],
+        Some(s) => {
+            let layout = alloc::Layout::array::<u8>(s.len()).expect("already admitted byte length");
+            #[cfg(test)]
+            let denied = accounting::deny();
+            #[cfg(not(test))]
+            let denied = false;
+            let copy = if denied {
+                ptr::null_mut()
+            } else {
+                unsafe { alloc::alloc(layout) }
+            };
+            if copy.is_null() {
+                [0, 0, ALLOCATION]
+            } else {
+                unsafe { ptr::copy_nonoverlapping(s.as_ptr(), copy, s.len()) };
+                #[cfg(test)]
+                accounting::acquire();
+                [copy as u64, bytes, VALID]
+            }
+        }
+    };
+    // All three paths initialize a handle. The empty handle is a no-op owner,
+    // including on denial; generated cleanup may always release it.
+    unsafe { write(out, result) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_release_v1(args: *const u64, _: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    #[cfg(test)]
+    accounting::release_call();
+    if bytes != 0 {
+        let layout = alloc::Layout::array::<u8>(bytes as usize).expect("runtime-owned byte length");
+        unsafe { alloc::dealloc(address as *mut u8, layout) };
+        #[cfg(test)]
+        accounting::release();
+    }
+    0
+}
+
+#[cfg(test)]
+pub mod accounting {
+    use std::cell::Cell;
+    thread_local! {
+        static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+        static RELEASE_CALLS: Cell<usize> = const { Cell::new(0) };
+        static DENY_NEXT: Cell<bool> = const { Cell::new(false) };
+    }
+    pub fn counts() -> (usize, usize) {
+        COUNTS.get()
+    }
+    pub fn release_calls() -> usize {
+        RELEASE_CALLS.get()
+    }
+    pub fn deny_next() {
+        DENY_NEXT.set(true);
+    }
+    pub(super) fn deny() -> bool {
+        DENY_NEXT.replace(false)
+    }
+    pub(super) fn acquire() {
+        let (a, r) = COUNTS.get();
+        COUNTS.set((a + 1, r));
+    }
+    pub(super) fn release() {
+        let (a, r) = COUNTS.get();
+        COUNTS.set((a, r + 1));
+    }
+    pub(super) fn release_call() {
+        RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
+    }
+}

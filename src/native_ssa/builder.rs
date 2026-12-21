@@ -6,6 +6,10 @@ impl Module {
         name: impl Into<String>,
         signature: Signature,
     ) -> Result<FunctionId, Error> {
+        check::types(
+            signature.params.iter().chain(&signature.results).copied(),
+            Location::default(),
+        )?;
         let name = name.into();
         if let Some(previous) = self.functions.iter().position(|f| f.name == name) {
             return Err(Location::default().error(Problem::DuplicateFunction(FunctionId(previous))));
@@ -86,6 +90,7 @@ impl Builder<'_> {
 
     pub(crate) fn block(&mut self, params: &[Type], metadata: Metadata) -> Result<BlockId, Error> {
         let id = BlockId(self.function, self.body.blocks.len());
+        check::types(params.iter().copied(), Location::block(id))?;
         check::origin(self.module, metadata.origin, Location::block(id))?;
         let params = self.values(params);
         self.body.blocks.push(Block {
