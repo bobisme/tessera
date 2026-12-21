@@ -52,6 +52,23 @@ struct Prepared<'a> {
 }
 
 impl Plan {
+    #[allow(dead_code)] // Used by the precompiled launcher metadata path.
+    pub(in crate::composite) fn launcher_admission(
+        &self,
+        linked: &Linked,
+    ) -> Result<(ExecutionFailure, usize), ExecutionFailure> {
+        if !self.lints().is_empty() {
+            return Err(unsupported(
+                "launcher",
+                "the launcher does not admit scalar plans with warnings",
+            ));
+        }
+        Ok((
+            linked.execution_failure(self.input_failure(String::new())),
+            self.slots.len(),
+        ))
+    }
+
     pub(in crate::composite) fn lower_native_ssa(
         &self,
         linked: Option<&Linked>,

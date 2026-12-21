@@ -7,6 +7,7 @@ mod check;
 #[cfg(feature = "native-cranelift")]
 pub(crate) mod clif;
 mod dump;
+pub(crate) mod launcher;
 pub(crate) mod llvm;
 pub(crate) mod storage;
 mod types;

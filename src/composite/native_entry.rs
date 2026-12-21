@@ -58,6 +58,28 @@ impl Linked {
         &self,
         consume: impl FnOnce(Verified<'_>, FunctionId) -> T,
     ) -> Result<T, ExecutionFailure> {
+        self.native_ssa_program()?
+            .with_native_ssa(Some(self), consume)
+    }
+
+    /// Consume the verified body together with its standalone launcher metadata.
+    /// The backend selects and links a precompiled launcher separately.
+    #[allow(dead_code)] // The machine backend selector is not wired up yet.
+    pub(crate) fn with_native_ssa_launcher<T>(
+        &self,
+        consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        program.with_native_ssa(Some(self), |module, entry| {
+            let plan = program.scalars.as_ref().expect("verified scalar entry");
+            let (admission, slots) = plan.launcher_admission(self)?;
+            let launcher =
+                native_ssa::launcher::Launcher::new(module, entry, self, admission, slots)?;
+            Ok(consume(module, entry, launcher))
+        })?
+    }
+
+    fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {
         if self.has_host_calls() {
             return Err(unsupported(
                 "entry",
@@ -65,8 +87,7 @@ impl Linked {
             ));
         }
         self.composite_program_with_failure()
-            .map_err(|failure| self.execution_failure(failure))?
-            .with_native_ssa(Some(self), consume)
+            .map_err(|failure| self.execution_failure(failure))
     }
 }
 

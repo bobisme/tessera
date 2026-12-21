@@ -1,0 +1,169 @@
+//! Metadata for the distribution-compiled native CPU launcher. No application
+//! source or generated Rust is needed to link the metadata to a verified body.
+use super::*;
+use crate::{ExecutionFailure, modules::Linked};
+use std::fmt::Write;
+
+#[path = "../../runtime/native_cpu/launcher_wire.rs"]
+mod wire;
+
+pub(crate) struct Launcher {
+    entry: FunctionId,
+    bytes: Vec<u8>,
+}
+
+impl Launcher {
+    pub(crate) fn new(
+        module: Verified<'_>,
+        entry: FunctionId,
+        linked: &Linked,
+        admission: ExecutionFailure,
+        slots: usize,
+    ) -> Result<Self, ExecutionFailure> {
+        let function = module
+            .functions
+            .get(entry.0)
+            .ok_or_else(|| unsupported("missing entry"))?;
+        let [result] = function.signature.results.as_slice() else {
+            return Err(unsupported("the launcher requires one scalar result"));
+        };
+        let mut bytes = wire::MAGIC.to_vec();
+        append_count(&mut bytes, function.signature.params.len())?;
+        append_count(&mut bytes, slots)?;
+        append_count(&mut bytes, module.failure_sites.len())?;
+        bytes.push(tag(*result)? as u8);
+        for &param in &function.signature.params {
+            bytes.push(tag(param)? as u8);
+        }
+        append_text(&mut bytes, &admission.message)?;
+        let declaration = match admission.declaration {
+            Some(span) => json(*span)?,
+            None => String::new(),
+        };
+        append_text(&mut bytes, &declaration)?;
+        // Metadata contains only static diagnostics. Reject any dynamic lane,
+        // buffers or imports instead of guessing at a runtime convention.
+        for function in &module.functions {
+            let Some(body) = &function.body else {
+                return Err(unsupported(
+                    "the scalar launcher does not admit external calls",
+                ));
+            };
+            if !function.signature.effects.is_empty()
+                || body
+                    .value_types
+                    .iter()
+                    .chain(&function.signature.results)
+                    .any(|ty| matches!(ty, Type::Buffer(_)))
+            {
+                return Err(unsupported(
+                    "the scalar launcher does not admit buffer or effectful functions",
+                ));
+            }
+            if body.blocks.iter().any(|block| {
+                matches!(
+                    block.exit.as_ref().map(|exit| &exit.term),
+                    Some(Terminator::Fail { lane: Some(_), .. }),
+                )
+            }) {
+                return Err(unsupported(
+                    "the scalar launcher does not admit dynamic failure lanes",
+                ));
+            }
+        }
+        for index in 0..module.failure_sites.len() {
+            let failure = module.static_failure(SiteId(index)).ok_or_else(|| {
+                unsupported(
+                    "the scalar launcher requires a static diagnostic at every failure site",
+                )
+            })?;
+            let failure = linked.execution_failure(failure);
+            append_text(&mut bytes, &failure.to_string())?;
+            append_text(&mut bytes, &json(failure)?)?;
+        }
+        Ok(Self { entry, bytes })
+    }
+
+    /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).
+    /// All program data is numeric byte literals; only the verified dense
+    /// entry ID can appear in assembler syntax or symbol names.
+    pub(crate) fn assembly(&self) -> String {
+        let mut out = String::new();
+        writeln!(
+            out,
+            concat!(
+                ".text\n.globl tessera_launcher_entry_v1\n",
+                ".type tessera_launcher_entry_v1,@function\n",
+                "tessera_launcher_entry_v1:\n  jmp tessera_fn_{}\n",
+                ".size tessera_launcher_entry_v1,.-tessera_launcher_entry_v1\n",
+                ".section .rodata\n.balign 8\n",
+                ".globl tessera_launcher_metadata_size_v1\n",
+                ".type tessera_launcher_metadata_size_v1,@object\n",
+                "tessera_launcher_metadata_size_v1:\n  .quad {}\n",
+                ".size tessera_launcher_metadata_size_v1,8\n",
+                ".globl tessera_launcher_metadata_v1\n",
+                ".type tessera_launcher_metadata_v1,@object\n",
+                "tessera_launcher_metadata_v1:",
+            ),
+            self.entry.0,
+            self.bytes.len()
+        )
+        .unwrap();
+        for chunk in self.bytes.chunks(24) {
+            out.push_str("  .byte ");
+            for (index, byte) in chunk.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                write!(out, "{byte}").unwrap();
+            }
+            out.push('\n');
+        }
+        out.push_str(concat!(
+            ".size tessera_launcher_metadata_v1,.-tessera_launcher_metadata_v1\n",
+            ".section .note.GNU-stack,\"\",@progbits\n",
+        ));
+        out
+    }
+}
+
+fn unsupported(message: &str) -> ExecutionFailure {
+    ExecutionFailure::unsupported_target("launcher", "native-ssa", message)
+}
+
+fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
+    match ty {
+        Type::I64 => Ok(wire::Kind::I64),
+        Type::F32 => Ok(wire::Kind::F32),
+        Type::F64 => Ok(wire::Kind::F64),
+        Type::BOOL => Ok(wire::Kind::Bool),
+        Type::Buffer(_) => Err(unsupported(
+            "the scalar launcher does not admit buffer input or output",
+        )),
+    }
+}
+
+fn append_count(bytes: &mut Vec<u8>, count: usize) -> Result<(), ExecutionFailure> {
+    let count =
+        u32::try_from(count).map_err(|_| unsupported("launcher metadata count is out of range"))?;
+    bytes.extend_from_slice(&count.to_le_bytes());
+    Ok(())
+}
+
+fn append_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), ExecutionFailure> {
+    if text.len() > wire::MAX_METADATA_BYTES.saturating_sub(bytes.len() + 4) {
+        return Err(unsupported("launcher metadata exceeds its size limit"));
+    }
+    append_count(bytes, text.len())?;
+    bytes.extend_from_slice(text.as_bytes());
+    Ok(())
+}
+
+fn json(value: impl serde::Serialize) -> Result<String, ExecutionFailure> {
+    serde_json::to_value(value)
+        .map(|value| value.to_string())
+        .map_err(|error| unsupported(&format!("cannot encode launcher diagnostic: {error}")))
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod tests;
