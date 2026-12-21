@@ -514,3 +514,39 @@ fn check_policy(fixture: &str, entry: &str, input: &str, expected: &str) {
         "{entry}({input})"
     );
 }
+
+#[test]
+fn decimal_intent_is_idempotent_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decimal-intent.db");
+    let mut host = Activities::create(&path, PROGRAM).unwrap();
+    let mut req = request("charge", RecoveryPolicy::ReconcileOnly);
+    req.payload = json!(1_f64 / 997.0);
+    let original = host.start("order", "bill", req.clone()).unwrap();
+    drop(host);
+
+    let mut host = Activities::open(&path, PROGRAM).unwrap();
+    assert_eq!(host.start("order", "bill", req).unwrap(), original);
+}
+
+#[test]
+fn decimal_receipt_is_exact_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decimal-reply.db");
+    let mut host = Activities::create(&path, PROGRAM).unwrap();
+    let op = host
+        .start(
+            "order",
+            "bill",
+            request("charge", RecoveryPolicy::ReconcileOnly),
+        )
+        .unwrap();
+    let attempt = host.begin(&op.id, 0).unwrap().unwrap();
+    let completed = host
+        .record(&attempt, 1, Outcome::Succeeded(json!(1_f64 / 997.0)))
+        .unwrap();
+    drop(host);
+
+    let mut host = Activities::open(&path, PROGRAM).unwrap();
+    assert_eq!(host.get(&op.id).unwrap(), Some(completed));
+}

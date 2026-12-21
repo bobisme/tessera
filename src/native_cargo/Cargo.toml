@@ -18,7 +18,7 @@ seeded_random = ["dep:blake3", "dep:serde", "dep:serde_json"]
 durable_frames = ["dep:blake3", "dep:serde", "dep:serde_json"]
 sqlite_journal = ["durable-sqlite"]
 durable-sqlite = ["dep:rusqlite", "dep:blake3"]
-workflow_events = ["sqlite_journal", "dep:serde", "dep:serde_json"]
+workflow_events = ["sqlite_journal", "dep:serde", "dep:serde_json", "serde_json/float_roundtrip"]
 durable-postgres = []
 
 [dependencies]

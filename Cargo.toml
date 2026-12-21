@@ -6,7 +6,7 @@ publish = false
 
 [features]
 native-ir-trial = []
-durable-sqlite = ["dep:rusqlite"]
+durable-sqlite = ["dep:rusqlite", "serde_json/float_roundtrip"]
 durable-postgres = []
 
 [lib]
