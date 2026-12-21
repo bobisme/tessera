@@ -23,14 +23,17 @@ fn tool(name: &str) -> Option<PathBuf> {
 fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
     let directory = root.join(name);
     fs::create_dir(&directory).unwrap();
-    for tool_name in ["cc", "as", "ld", "nm", "readelf"] {
+    for tool_name in ["cc", "as", "ld", "readelf"] {
         symlink(tool(tool_name).unwrap(), directory.join(tool_name)).unwrap();
     }
     if clang {
         symlink(tool("clang-23").unwrap(), directory.join("clang-23")).unwrap();
     }
     let found = Command::new("/bin/sh")
-        .args(["-c", "! command -v rustc && ! command -v cargo"])
+        .args([
+            "-c",
+            "! command -v rustc && ! command -v cargo && ! command -v nm",
+        ])
         .env("PATH", &directory)
         .status()
         .unwrap();

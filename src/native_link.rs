@@ -11,8 +11,12 @@ pub mod runtime_package;
 #[path = "native_link_tests.rs"]
 mod tests;
 
+use object::{
+    LittleEndian, elf,
+    read::elf::{FileHeader, SectionHeader, Sym},
+};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
@@ -69,54 +73,96 @@ fn run(program: &Path, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|e| format!("{} output: {e}", program.display()))
 }
 
-fn object(path: &Path) -> Result<(), String> {
+#[derive(Default)]
+struct Symbols {
+    kernel_entry: bool,
+    main: Option<bool>,
+    has_generated: bool,
+}
+
+fn symbols(path: &Path) -> Result<Symbols, String> {
     let meta = fs::symlink_metadata(path)
         .map_err(|e| format!("object {} missing or unreadable: {e}", path.display()))?;
     if !meta.file_type().is_file() {
         return Err(format!("object {} is not a regular file", path.display()));
     }
-    let mut header = [0u8; 20];
-    File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(|e| format!("object {} has no ELF header: {e}", path.display()))?;
-    if &header[..4] != b"\x7fELF"
-        || header[4..7] != [2, 1, 1]
-        || u16::from_le_bytes([header[16], header[17]]) != 1
-        || u16::from_le_bytes([header[18], header[19]]) != 62
-    {
-        return Err(format!(
+    let bytes = fs::read(path)
+        .map_err(|e| format!("object {} missing or unreadable: {e}", path.display()))?;
+    let invalid = |error: &dyn std::fmt::Display| {
+        format!("cannot inspect symbols in {}: {error}", path.display())
+    };
+    let wrong_target = || {
+        format!(
             "object {} is not an x86-64 little-endian ELF relocatable",
             path.display()
-        ));
+        )
+    };
+    let data = bytes.as_slice();
+    let header = elf::FileHeader64::<LittleEndian>::parse(data).map_err(|_| wrong_target())?;
+    let endian = header.endian().map_err(|_| wrong_target())?;
+    if header.e_type(endian) != elf::ET_REL
+        || header.e_machine(endian) != elf::EM_X86_64
+        || header.e_version(endian) != u32::from(elf::EV_CURRENT)
+    {
+        return Err(wrong_target());
     }
-    Ok(())
-}
-
-fn symbols(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let output = Command::new("nm")
-        .args(["--defined-only", "--extern-only", "--format=posix", "--"])
-        .arg(path)
-        .env("LC_ALL", "C")
-        .env_remove("LD_PRELOAD")
-        .env_remove("LD_LIBRARY_PATH")
-        .output()
-        .map_err(|e| format!("symbol inspection requires nm: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "cannot inspect symbols in {}: {}",
-            path.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    let sections = header.sections(endian, data).map_err(|e| invalid(&e))?;
+    if sections
+        .iter()
+        .filter(|s| s.sh_type(endian) == elf::SHT_SYMTAB)
+        .nth(1)
+        .is_some()
+    {
+        return Err(invalid(&"multiple ELF symbol tables"));
     }
-    let text = std::str::from_utf8(&output.stdout).map_err(|e| format!("nm: {e}"))?;
-    let mut symbols = BTreeMap::new();
-    for line in text.lines() {
-        let mut fields = line.split_whitespace();
-        let name = fields.next().ok_or("invalid nm symbol record")?;
-        let kind = fields.next().ok_or("invalid nm symbol type")?;
-        if symbols.insert(name.to_owned(), kind.to_owned()).is_some() {
+    let table = sections
+        .symbols(endian, data, elf::SHT_SYMTAB)
+        .map_err(|e| invalid(&e))?;
+    let mut names = BTreeSet::new();
+    let mut symbols = Symbols::default();
+    for (index, symbol) in table.enumerate() {
+        // Match externally defined names, including hidden, weak, absolute
+        // and common symbols. In particular, weak/common reserved names must
+        // not slip past the prohibition just because they cannot be entries.
+        if symbol.is_local() || symbol.is_undefined(endian) {
+            continue;
+        }
+        let raw_name = table.symbol_name(endian, symbol).map_err(|e| invalid(&e))?;
+        let name = std::str::from_utf8(raw_name).map_err(|e| invalid(&e))?;
+        if name.is_empty() {
+            return Err(invalid(&"empty external symbol name"));
+        }
+        if !names.insert(name) {
             return Err(format!("duplicate symbol {name:?} in {}", path.display()));
         }
+        let section = table
+            .symbol_section(endian, symbol, index)
+            .map_err(|e| invalid(&e))?;
+        if symbol.st_shndx(endian) == elf::SHN_XINDEX && section.is_none() {
+            return Err(invalid(&"invalid ELF symbol extended index"));
+        }
+        let section = section
+            .map(|index| sections.section(index))
+            .transpose()
+            .map_err(|e| invalid(&e))?;
+        if name == "main" || name == "tessera_fn_0" {
+            const CODE_FLAGS: u64 = (elf::SHF_ALLOC | elf::SHF_EXECINSTR) as u64;
+            // Visibility does not affect resolution within the final static
+            // link. Require a strong function, not an IFUNC, data in .text,
+            // or a symbol that merely has a function type tag outside code.
+            let function = symbol.st_bind() == elf::STB_GLOBAL
+                && symbol.st_type() == elf::STT_FUNC
+                && section.is_some_and(|section| {
+                    section.sh_type(endian) == elf::SHT_PROGBITS
+                        && section.sh_flags(endian) & CODE_FLAGS == CODE_FLAGS
+                });
+            if name == "main" {
+                symbols.main = Some(function);
+            } else {
+                symbols.kernel_entry = function;
+            }
+        }
+        symbols.has_generated |= generated_symbol(name);
     }
     Ok(symbols)
 }
@@ -253,35 +299,34 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         request.runtime_directory,
         request.runtime_requirement,
     )?;
-    object(request.emitter_object)?;
     let emitter_symbols = symbols(request.emitter_object)?;
-    if emitter_symbols.get("tessera_fn_0").map(String::as_str) != Some("T")
-        || emitter_symbols.contains_key("main")
-    {
-        return Err("emitter object must define tessera_fn_0 and must not define main".into());
+    if !emitter_symbols.kernel_entry || emitter_symbols.main.is_some() {
+        return Err(
+            "emitter object must define tessera_fn_0 as a strong global function in executable code and must not define main".into(),
+        );
     }
     let mut mains = 0;
     for path in request.launcher_objects {
-        object(path)?;
         let definitions = symbols(path)?;
-        if definitions.keys().any(|name| generated_symbol(name)) {
+        if definitions.has_generated {
             return Err(format!(
                 "launcher {} defines a generated function",
                 path.display()
             ));
         }
-        if let Some(kind) = definitions.get("main") {
-            if kind != "T" {
-                return Err(format!("launcher {} has non-function main", path.display()));
+        if let Some(function) = definitions.main {
+            if !function {
+                return Err(format!(
+                    "launcher {} must define main as a strong global function in executable code",
+                    path.display()
+                ));
             }
             mains += 1;
         }
     }
     for path in &runtime {
-        object(path)?;
         let definitions = symbols(path)?;
-        if definitions.contains_key("main") || definitions.keys().any(|name| generated_symbol(name))
-        {
+        if definitions.main.is_some() || definitions.has_generated {
             return Err(format!(
                 "runtime {} defines a reserved entry symbol",
                 path.display()

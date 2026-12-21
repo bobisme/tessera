@@ -86,8 +86,12 @@ int main(void) {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    manifest(&runtime);
+}
+
+fn manifest(runtime: &Path) {
     runtime_package::create(
-        &runtime,
+        runtime,
         Spec {
             identity: requirement().identity,
             components: BTreeMap::from([("core".into(), "core.o".into())]),
@@ -102,11 +106,19 @@ int main(void) {
 }
 
 fn link(root: &Path, req: &Requirement) -> Result<native_link::LinkReport, String> {
+    link_with_launchers(root, req, &[root.join("launcher.o")])
+}
+
+fn link_with_launchers(
+    root: &Path,
+    req: &Requirement,
+    launchers: &[PathBuf],
+) -> Result<native_link::LinkReport, String> {
     native_link::link(&LinkRequest {
         target: native_link::TARGET,
         cpu_policy: CpuPolicy::X86_64Baseline,
         emitter_object: &root.join("module.o"),
-        launcher_objects: &[root.join("launcher.o")],
+        launcher_objects: launchers,
         runtime_directory: &root.join("runtime"),
         runtime_requirement: req,
         destination: &root.join("app"),
@@ -204,7 +216,7 @@ fn rejects_wrong_object_architecture_and_launcher_symbols() {
     assert!(
         link(root, &requirement())
             .unwrap_err()
-            .contains("non-function main")
+            .contains("must define main as a strong global function")
     );
     compile(
         root,
@@ -216,6 +228,159 @@ fn rejects_wrong_object_architecture_and_launcher_symbols() {
             .unwrap_err()
             .contains("generated function")
     );
+    assert!(!root.join("app").exists());
+}
+
+#[test]
+fn entries_require_strong_function_definitions_in_code() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    for source in [
+        "__attribute__((weak)) int tessera_fn_0(void) { return 0; }",
+        "__attribute__((common)) int tessera_fn_0;",
+        "__attribute__((section(\".text\"))) const int tessera_fn_0 = 0;",
+        r#"__asm__(".data\n.global tessera_fn_0\n.type tessera_fn_0,@function\ntessera_fn_0: .byte 0");"#,
+        r#"__asm__(".text\n.global tessera_fn_0\n.type tessera_fn_0,@gnu_indirect_function\ntessera_fn_0: ret");"#,
+        r#"__asm__(".text\n.global tessera_fn_0\ntessera_fn_0: ret");"#,
+        r#"__asm__(".global tessera_fn_0\n.set tessera_fn_0,42");"#,
+    ] {
+        compile(root, "module", source);
+        let error = link(root, &requirement()).unwrap_err();
+        assert!(
+            error.starts_with("emitter object must define"),
+            "{source}: {error}"
+        );
+    }
+    compile(
+        root,
+        "module",
+        "__attribute__((visibility(\"hidden\"))) int tessera_fn_0(void) { return 0; }",
+    );
+    for source in [
+        "__attribute__((weak, visibility(\"hidden\"))) int main(void) { return 0; }",
+        "__attribute__((common)) int main;",
+        "__attribute__((section(\".text\"))) const int main = 0;",
+    ] {
+        compile(root, "launcher", source);
+        let error = link(root, &requirement()).unwrap_err();
+        assert!(
+            error.contains("must define main as a strong global function"),
+            "{source}: {error}"
+        );
+    }
+    assert!(!root.join("app").exists());
+    compile(
+        root,
+        "launcher",
+        "__attribute__((visibility(\"protected\"))) int main(void) { return 0; }",
+    );
+    link(root, &requirement()).unwrap();
+}
+
+#[test]
+fn rejects_weak_common_and_hidden_reserved_definitions() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    compile(
+        root,
+        "module",
+        r#"
+int tessera_fn_0(void) { return 0; }
+__attribute__((weak, visibility("hidden"))) int main(void) { return 0; }
+"#,
+    );
+    assert!(
+        link(root, &requirement())
+            .unwrap_err()
+            .contains("must not define main")
+    );
+    compile(root, "module", "int tessera_fn_0(void) { return 0; }");
+    compile(
+        root,
+        "launcher",
+        r#"
+int main(void) { return 0; }
+__attribute__((common, visibility("hidden"))) int tessera_fn_99;
+"#,
+    );
+    assert!(
+        link(root, &requirement())
+            .unwrap_err()
+            .contains("defines a generated function")
+    );
+    compile(root, "launcher", "int main(void) { return 0; }");
+    let runtime = root.join("runtime");
+    for source in [
+        "__attribute__((common)) int main;",
+        "__attribute__((weak, visibility(\"hidden\"))) int tessera_fn_88(void) { return 0; }",
+        r#"__asm__(".global tessera_fn_43\n.set tessera_fn_43,42");"#,
+    ] {
+        fs::remove_file(runtime.join("runtime-manifest.json")).unwrap();
+        compile(&runtime, "core", source);
+        manifest(&runtime);
+        let error = link(root, &requirement()).unwrap_err();
+        assert!(
+            error.contains("defines a reserved entry symbol"),
+            "{source}: {error}"
+        );
+    }
+    assert!(!root.join("app").exists());
+}
+
+#[test]
+fn rejects_duplicate_external_symbol_table_records_even_when_weak() {
+    use object::{
+        LittleEndian,
+        read::elf::{ElfFile64, FileHeader, Sym},
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let path = compile(
+        root,
+        "module",
+        r#"
+int tessera_fn_0(void) { return 0; }
+int one(void) { return 0; }
+__attribute__((weak, visibility("hidden"))) int two(void) { return 0; }
+"#,
+    );
+    let mut bytes = fs::read(&path).unwrap();
+    let file = ElfFile64::<LittleEndian>::parse(bytes.as_slice()).unwrap();
+    let endian = file.elf_header().endian().unwrap();
+    let table = file.elf_symbol_table();
+    let find = |name| {
+        table
+            .iter()
+            .find(|symbol| table.symbol_name(endian, symbol) == Ok(name))
+            .unwrap()
+    };
+    let name_offset = find(b"one").st_name(endian);
+    // Rewrite only the ELF st_name of `two`; the assembler normally emits
+    // unique names, so both records must be manufactured in one object.
+    let field = (find(b"two") as *const _ as usize) - bytes.as_ptr() as usize;
+    bytes[field..field + 4].copy_from_slice(&name_offset.to_le_bytes());
+    fs::write(path, bytes).unwrap();
+    let error = link(root, &requirement()).unwrap_err();
+    assert!(error.contains("duplicate symbol \"one\""), "{error}");
+    assert!(!root.join("app").exists());
+}
+
+#[test]
+fn rejects_two_launcher_objects_defining_main() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let second = compile(
+        root,
+        "second",
+        "__attribute__((visibility(\"hidden\"))) int main(void) { return 0; }",
+    );
+    let error =
+        link_with_launchers(root, &requirement(), &[root.join("launcher.o"), second]).unwrap_err();
+    assert!(error.contains("exactly one main, found 2"), "{error}");
     assert!(!root.join("app").exists());
 }
 
@@ -295,12 +460,13 @@ fn link_and_run_on_clean_cpu_host_without_rust_or_network() {
         .args(["--die-with-parent", "--unshare-all", "--ro-bind", "/usr", "/usr",
                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
                "--symlink", "usr/lib", "/lib64", "--dev", "/dev",
-               "--ro-bind", "/dev/null", "/usr/bin/rustup", "--bind"])
+               "--ro-bind", "/dev/null", "/usr/bin/rustup",
+               "--ro-bind", "/dev/null", "/usr/bin/nm", "--bind"])
         .arg(work.path()).arg("/work")
         .args(["--chdir", "/work", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
                "--setenv", "TESSERA_LINK_CLEAN_CHILD", "1",
                "/usr/bin/sh", "-c",
-               "test ! -x /usr/bin/rustc && test ! -x /usr/bin/cargo && /work/harness --exact link_and_run_on_clean_cpu_host_without_rust_or_network --ignored --nocapture"])
+                "test ! -x /usr/bin/rustc && test ! -x /usr/bin/cargo && test ! -x /usr/bin/nm && /work/harness --exact link_and_run_on_clean_cpu_host_without_rust_or_network --ignored --nocapture"])
         .output().expect("clean CPU test requires bubblewrap");
     assert!(output.status.success(), "clean host: {output:?}");
 }

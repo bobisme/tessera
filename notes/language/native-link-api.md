@@ -18,14 +18,18 @@ For callers that only need package validation/discovery,
 returns the selected object paths after checking the complete package.
 
 The caller must supply at least one launcher and one runtime component. The
-emitter must define text symbol `tessera_fn_0` and no `main`; launcher objects
-must define exactly one text `main` and no `tessera_fn_<decimal>` symbols.
-Runtime objects cannot define `main` or generated-function symbols. The
+emitter must define a strong global function `tessera_fn_0` and no external
+`main`; launcher objects must define exactly one strong global function
+`main` and no external `tessera_fn_<decimal>` symbols. Entry functions must
+reside in executable sections; hidden definitions are supported. Runtime
+objects cannot define external `main` or generated-function symbols. The
 linker checks each object is a little-endian x86-64 ELF relocatable, validates
 the runtime manifest and all component hashes, checks the C driver's target,
 and lets the system linker reject unresolved or conflicting symbols and
-unsupported relocations. It uses `cc`, `nm` and `readelf`, but does not invoke
-Rust, Cargo, CUDA or a network service while linking an application.
+unsupported relocations. It checks defined external ELF symbols in-process,
+including weak and common names and duplicates in each object. It uses `cc`
+and `readelf`, but does not invoke `nm`, Rust, Cargo, CUDA or a network service
+while linking an application.
 
 The returned `LinkReport` contains target, policy, selected runtime component
 names, ELF interpreter, and **direct** `DT_NEEDED` shared-library names. It
@@ -61,7 +65,7 @@ CUDA_VISIBLE_DEVICES= cargo test --locked --no-default-features -j4 --lib \
 
 The release gate needs Linux x86-64 GNU, bubblewrap and unprivileged namespaces.
 It links and runs a consumer inside a private network/filesystem namespace with
-the Rust/Cargo launcher masked. Test emitter and launcher objects are independent
+the Rust/Cargo launcher and `nm` masked. Test emitter and launcher objects are independent
 C fixtures using the emitter's `tessera_fn_0` word-array convention.
 A separately ignored test emits and links a real
 LLVM SSA object using `clang-23`.
