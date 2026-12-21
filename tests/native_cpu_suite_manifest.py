@@ -36,7 +36,7 @@ for name in selected:
             parser.error(f"{name} is excluded from the CPU gate")
         continue
     features = ["--features", ",".join(row["features"])] if row.get("features") else []
-    cmd = ["cargo", "test", "--no-default-features", *features, "--test", row["suite"],
+    cmd = ["cargo", "test", "--locked", "--no-default-features", *features, "--test", row["suite"],
            row["test"], "--", "--exact"]
     result = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=1800)
     matches = re.findall(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored", result.stdout)

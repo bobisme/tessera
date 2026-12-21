@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "rows": [
+    {"id":"reduction-overflow", "source":"tests/fixtures/backends/sum-int.tes", "input":"9223372036854775807 1 -1", "dims":"n=3", "expected":"arithmetic", "owner":"bn-2nf4"},
+    {"id":"malformed-array-input", "source":"tests/fixtures/backends/sum-int.tes", "input":"1 2", "dims":"n=3", "expected":"precondition", "owner":"bn-1xnl"},
+    {"id":"utf8", "source":"performance/native-ir/fixtures/text.tes", "input":"[\"é♥ 🐈\"]", "expected":"success", "owner":"bn-1w26"},
+    {"id":"pure-failure-order", "source":"tests/fixtures/native-coverage/first-failure.tes", "input":"9223372036854775807", "expected":"arithmetic", "operation":"add", "owner":"bn-2nf4"},
+    {"id":"pure-later-failure", "source":"tests/fixtures/native-coverage/first-failure.tes", "input":"1", "expected":"arithmetic", "operation":"quotient", "owner":"bn-2nf4"},
+    {"id":"effect-failure-order", "source":"tests/fixtures/first-failure-order.tes", "only":"bindings", "run_args":["--stdout"], "input":"9223372036854775807", "expected":"arithmetic", "operation":"add", "stdout":"committed\n", "owner":"bn-ify7"},
+    {"id":"refuse-invalid-source", "source":"tests/fixtures/backends/bad-helper.tes", "input":"", "control":{"rust":["diagnostic","extra argument 2"],"cranelift":["diagnostic","extra argument 2"],"llvm":["diagnostic","extra argument 2"]}, "owner":"bn-p9di"},
+    {"id":"refuse-file-streams", "source":"tests/fixtures/tasks/concurrent-deadline.tes", "input":"", "control":{"rust":["unsupported_target","openFile is unavailable in ordered CPU builds"],"cranelift":["unsupported_target","ordered host effects"],"llvm":["unsupported_target","ordered host effects"]}, "owner":"bn-ify7"},
+    {"id":"packaged-deployment-smoke", "source":"performance/native-ir/fixtures/branch.tes", "input":"6 2", "expected":"success", "stdout":"⟨result: 16⟩\n", "after_source_removal":true, "owner":"bn-3q71"},
+    {"id":"private-call-abi", "source":"tests/native_cpu_call_abi.rs", "probe":["native_cpu_call_abi","independently_compiled_c_consumer_and_rust_producer_agree"], "owner":"bn-3xtz"},
+    {"id":"private-ownership", "source":"tests/native_cpu_owners.rs", "probe":["native_cpu_owners","canonical_abi_admission_and_internal_strides_follow_the_reference"], "owner":"bn-368a"}
+  ],
+  "suite_rows": {
+    "array-differential": {"cases":["integer-reduction","empty-reduction","reduction-overflow","malformed-array-input"],"missing":"No packaged mapping for the rest of the differential corpus."},
+    "views": {"cases":["elementwise-first-failure","axis-first-failure"],"missing":"Transpose and failure order do not cover public view sharing and typed bounds."},
+    "gradients": {"missing":"No packaged reverse-differentiation probe."},
+    "unicode": {"cases":["utf8"],"missing":"Text launcher exercise is not Unicode case conversion in a table pipeline."},
+    "collections": {"missing":"No packaged map, closure or row probe."},
+    "effects": {"cases":["effect-failure-order"],"missing":"Packaged parity requires committed effects in all four evaluation contexts."},
+    "failure-index": {"cases":["elementwise-first-failure","axis-first-failure","nonfinite","pure-failure-order","pure-later-failure"],"missing":"No packaged mapping for transposed reduction or unary abs overflow from the Rust suite."},
+    "deployment": {"cases":["deployment","packaged-deployment-smoke"],"missing":"These representatives do not replace the distribution's isolated namespace release test."},
+    "contracts-effects": {"cases":["contracts","effect-failure-order"],"missing":"Separate contract and effect probes do not cover their interaction after deployment."},
+    "tasks": {"cases":["tasks"],"missing":"A concurrent pair does not cover backpressure and checked failure."},
+    "providers": {"missing":"No packaged provider authority and effect probe."},
+    "durability": {"missing":"No packaged SQLite recovery and replay probe."},
+    "applications": {"missing":"No packaged application workload mapping for the Rust deployment suite."},
+    "unsupported-cpu-profiles": {"missing":"Additional profile-specific negative controls are not mapped."},
+    "unsupported-channel": {"cases":["refuse-file-streams"]},
+    "unsupported-task-profile": {"missing":"The scoped file/task combination has no packaged refusal control."},
+    "gpu": {"excluded":true}
+  }
+}

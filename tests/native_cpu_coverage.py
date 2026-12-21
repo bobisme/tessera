@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Collect public CPU backend evidence without treating gaps as passing tests."""
+
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from native_first_failure_oracle import INDEX, ROOT
+
+BACKENDS = ("rust", "cranelift", "llvm")
+PACKAGED = BACKENDS[1:]
+TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
+
+
+def load(name):
+    data = json.loads((ROOT / "tests" / f"{name}.json").read_text())
+    if data["version"] != 1:
+        raise ValueError(f"unknown version in {name}")
+    return data
+
+
+def inventory():
+    mapping = load("native_cpu_coverage")
+    suites = load("native_cpu_suite_manifest")["rows"]
+    cases = {}
+    for row in load("native_acceptance_inventory")["rows"] + mapping["rows"]:
+        name = row["id"]
+        if (not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
+                or name in cases or not (ROOT / row["source"]).is_file()
+                or not re.fullmatch(r"bn-[a-z0-9]+", row["owner"])):
+            raise ValueError(f"invalid or duplicate case {name}")
+        if "control" in row and set(row["control"]) != set(BACKENDS):
+            raise ValueError(f"incomplete backend refusal control in {name}")
+        if ("probe" not in row and "control" not in row and row.get("parity") != "excluded"
+                and ("input" not in row or "expected" not in row)):
+            raise ValueError(f"no executable expectation in {name}")
+        cases[name] = row
+    for name, entry in mapping["suite_rows"].items():
+        for case in entry.get("cases", []):
+            if case not in cases or "probe" in cases[case] or cases[case].get("parity") == "excluded":
+                raise ValueError(f"{case} is not a public case for suite mapping {name}")
+        if not any(entry.get(key) for key in ("cases", "missing", "excluded")):
+            raise ValueError(f"empty suite mapping for {name}")
+    if mapping["suite_rows"].keys() - {row["id"] for row in suites}:
+        raise ValueError("unknown suite in coverage mapping")
+    return cases, suites, mapping["suite_rows"]
+
+
+def run(command, data="", timeout=120, env=None):
+    try:
+        proc = subprocess.run(command, cwd=ROOT, input=data, encoding="utf-8",
+                              capture_output=True, timeout=timeout, env=env)
+        result = {"status": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+        result = {"error": str(error)}
+    return {"command": [str(arg) for arg in command], **result}
+
+
+def diagnostic(result):
+    try:
+        value = json.loads(result.get("stderr", ""))
+    except json.JSONDecodeError:
+        return {}
+    if (isinstance(value, dict) and isinstance(value.get("class"), str)
+            and isinstance(value.get("message"), str)):
+        return value
+    return {}
+
+
+def differences(reference, actual, *, effects=False):
+    """Retain structured differences even when status or diagnostic format changes."""
+    kinds = []
+    if reference["status"] != actual["status"]:
+        kinds.append("exit-status")
+    if reference["stdout"] != actual["stdout"]:
+        kinds.append("effect-output" if effects else "stdout")
+    if reference["status"] != 0 and actual["status"] != 0:
+        left, right = diagnostic(reference), diagnostic(actual)
+        if not left or not right:
+            if reference["stderr"] != actual["stderr"] or left != right:
+                kinds.append("diagnostic-protocol")
+            return kinds
+        fields = {
+            "failure-class": {"class"},
+            "failure-operation": {"operation"},
+            "source-provenance": {"declaration", "call", "related"},
+            "diagnostic-message": {"message"},
+        }
+        for kind, keys in fields.items():
+            if {k: v for k, v in left.items() if k in keys} != {
+                k: v for k, v in right.items() if k in keys
+            }:
+                kinds.append(kind)
+        if INDEX.findall(left.get("message", "")) != INDEX.findall(right.get("message", "")):
+            kinds.append("logical-index")
+        covered = set().union(*fields.values())
+        if left.keys() - covered != right.keys() - covered or any(
+            left[key] != right.get(key) for key in left.keys() - covered
+        ):
+            kinds.append("diagnostic-metadata")
+    elif reference["stderr"] != actual["stderr"]:
+        kinds.append("stderr")
+    return kinds
+
+
+def expected_result(row, result):
+    expected = row["expected"]
+    if "error" in result:
+        return False
+    if "stdout" in row and result["stdout"] != row["stdout"]:
+        return False
+    if expected in ("success", "deployment-test"):
+        return result["status"] == 0
+    failure = diagnostic(result)
+    return (result["status"] == 1 and failure.get("class") == expected
+            and ("operation" not in row or failure.get("operation") == row["operation"]))
+
+
+def stage_runtime(distribution, stage):
+    runtime = stage / "runtime"
+    runtime.mkdir()
+    requirement = stage / "requirement.json"
+    result = run([distribution, runtime, "runtime/native_cpu/package_core_v1.c"], timeout=600)
+    if result.get("status") == 0:
+        requirement.write_text(result["stdout"])
+        return ["--runtime-dir", runtime, "--runtime-requirement", requirement], result
+    return None, result
+
+
+def build_backend(tessera, row, source, backend, destination, package):
+    if backend in PACKAGED and package is None:
+        return {"kind": "unavailable", "reason": "runtime staging failed"}
+    entry = ["--only", row["only"]] if "only" in row else []
+    result = run([tessera, "build", source, "--backend", backend,
+                  *entry, *(package if backend in PACKAGED else []),
+                  "--dependency-inventory", "--json", "-o", destination], timeout=600)
+    published = os.path.lexists(destination)
+    cell = {"build": result, "published": published}
+    if "error" in result:
+        return {"kind": "unavailable", **cell}
+    failure = diagnostic(result)
+    kind = failure.get("class")
+    message = failure.get("message", "")
+    if result["status"] != 0:
+        if published or result["stdout"]:
+            return {"kind": "invalid-refusal", **cell}
+        if f"{backend} backend unavailable:" in message:
+            return {"kind": "unavailable", **cell}
+    if "control" in row:
+        expected, fragment = row["control"][backend]
+        refused = result["status"] == 1 and kind == expected and fragment in message
+        return {"kind": "refused-control" if refused else "control-mismatch", **cell}
+    if result["status"] != 0:
+        if result["status"] == 1 and row.get("stock_build_reject") in (
+            message, result["stderr"].strip()
+        ):
+            return {"kind": "documented-build-rejection", **cell}
+        kind = "unsupported" if result["status"] == 1 and kind == "unsupported_target" else "build-failure"
+        return {"kind": kind, **cell}
+    try:
+        artifact_inventory = json.loads(result["stdout"])
+    except json.JSONDecodeError:
+        artifact_inventory = {}
+    identified = (isinstance(artifact_inventory, dict)
+                  and artifact_inventory.get("target") == "cpu"
+                  and artifact_inventory.get("artifact") == str(destination))
+    if identified and backend in PACKAGED:
+        identified = (artifact_inventory.get("backend") == backend
+                      and artifact_inventory.get("launcher") == "native-launcher-v1"
+                      and artifact_inventory.get("runtime_components") == ["cpu-core-v1"])
+    elif identified:
+        identified = (artifact_inventory.get("backend", "rust") == "rust"
+                      and "launcher" not in artifact_inventory)
+    if not destination.is_file() or not identified:
+        return {"kind": "invalid-artifact", **cell}
+    return {"kind": "built", **cell}
+
+
+def case_evidence(row, tessera, stage, package, suite_env):
+    name = row["id"]
+    if row.get("parity") == "excluded":
+        return {"kind": "excluded", "cells": {}}
+    if "probe" in row:
+        suite, test = row["probe"]
+        result = run(["cargo", "test", "--locked", "--no-default-features", "-j4",
+                      "--test", suite, test, "--", "--exact"], timeout=1800, env=suite_env)
+        passed = result.get("status") == 0 and TEST_RESULT.search(result["stdout"])
+        return {"kind": "private-probe", "passed": bool(passed), "probe": result,
+                "cells": {backend: {"kind": "not-applicable"} for backend in BACKENDS}}
+
+    cells = {}
+    source = row["source"]
+    if row.get("after_source_removal"):
+        source = stage / f"{name}.tes"
+        source.write_bytes((ROOT / row["source"]).read_bytes())
+    options = [*(["--dims", row["dims"]] if "dims" in row else []),
+               *row.get("run_args", []), "--json"]
+    oracle = None
+    if "control" not in row:
+        entry = ["--only", row["only"]] if "only" in row else []
+        oracle = run([tessera, "run", source, "-", *entry, *options], row["input"])
+        cells["interpreter"] = {
+            "kind": "oracle" if expected_result(row, oracle) else "oracle-mismatch",
+            "run": oracle,
+        }
+    destinations = {backend: stage / f"{name}-{backend}" for backend in BACKENDS}
+    for backend, destination in destinations.items():
+        cells[backend] = build_backend(tessera, row, source, backend, destination, package)
+    if row.get("after_source_removal"):
+        source.unlink()
+    for backend, destination in destinations.items():
+        cell = cells[backend]
+        if cell["kind"] != "built":
+            continue
+        result = run([destination, *options], row["input"])
+        cell["run"] = result
+        if "error" in result:
+            cell["kind"] = "run-unavailable"
+        elif cells["interpreter"]["kind"] != "oracle":
+            cell["kind"] = "oracle-mismatch"
+        else:
+            delta = differences(oracle, result, effects="--stdout" in options)
+            cell.update(kind="mismatch" if delta else "match", differences=delta)
+    rust = cells["rust"]
+    if "run" in rust and "status" in rust["run"]:
+        for backend in PACKAGED:
+            cell = cells[backend]
+            if "run" in cell and "status" in cell["run"]:
+                cell["differences_from_rust"] = differences(
+                    rust["run"], cell["run"], effects="--stdout" in options)
+                if cell["differences_from_rust"] and cell["kind"] == "match":
+                    cell["kind"] = "mismatch"
+                    cell["comparison"] = "agrees-with-interpreter-not-rust"
+
+    expected_kind = "refused-control" if "control" in row else "match"
+    kinds = {cells[backend]["kind"] for backend in BACKENDS}
+    if kinds == {expected_kind}:
+        kind = "refuse-control" if "control" in row else "match"
+    elif cells.get("interpreter", {}).get("kind") == "oracle" and kinds <= {
+            "documented-build-rejection", "unsupported"}:
+        kind = "interpreter-only"
+    else:
+        kind = "blocked"
+    return {"kind": kind, "cells": cells}
+
+
+def suite_evidence(row, mapping, cases, suite_env):
+    """A stock Rust suite pass cannot stand in for a packaged cell."""
+    if row["parity"] == "excluded":
+        return {"kind": "excluded"}
+    result = run([sys.executable, "tests/native_cpu_suite_manifest.py", "--run", row["id"]],
+                 timeout=1900, env=suite_env)
+    rust = {"kind": "rust-suite-pass" if result.get("status") == 0 else "rust-suite-failure",
+            "run": result}
+    mapped = mapping.get("cases", [])
+    packaged = {}
+    for backend in PACKAGED:
+        observed = {name: cases[name]["cells"].get(backend, {}).get("kind", "missing")
+                    for name in mapped}
+        if any(kind not in ("match", "refused-control") for kind in observed.values()):
+            kind = "blocked"
+        elif mapping.get("missing") or not observed:
+            kind = "missing"
+        else:
+            kind = "mapped"
+        packaged[backend] = {"kind": kind, "cases": observed}
+    passed = rust["kind"] == "rust-suite-pass" and all(
+        cell["kind"] == "mapped" for cell in packaged.values())
+    return {"kind": "mapped" if passed else "blocked", "rust": rust, **packaged,
+            "missing": mapping.get("missing") or ("No mapping recorded." if not mapped else None)}
+
+
+def normalized(value, stage):
+    """Keep row evidence and commands readable outside this checkout."""
+    if isinstance(value, str):
+        return value.replace(str(stage), "<stage>").replace(str(ROOT), "<repo>")
+    if isinstance(value, list):
+        return [normalized(item, stage) for item in value]
+    if isinstance(value, dict):
+        return {key: normalized(item, stage) for key, item in value.items()}
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=lambda path: Path(path).resolve())
+    parser.add_argument("--distribution", type=lambda path: Path(path).resolve())
+    parser.add_argument("--row", action="append", help="run only a named case (repeatable)")
+    parser.add_argument("--validate", action="store_true", help="check mapping without compiling")
+    args = parser.parse_args()
+    cases, suites, mapping = inventory()
+    if args.validate:
+        print(f"{len(cases)} cases and {len(suites)} suite rows validated")
+        return 0
+    unknown = set(args.row or []) - cases.keys()
+    if unknown:
+        parser.error(f"unknown rows: {', '.join(sorted(unknown))}")
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
+    tessera = args.cli or target / "tessera"
+    distribution = args.distribution or target / "examples/native-runtime-distribution"
+
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["LC_ALL"] = "C"
+    os.environ["CARGO_BUILD_JOBS"] = "4"
+    os.environ["CARGO_TERM_COLOR"] = "never"
+    for knob in ("TESSERA_NATIVE_REUSE", "TESSERA_NATIVE_REUSE_STATS",
+                 "TESSERA_TEST_ARRAY_ALLOCATIONS"):
+        os.environ.pop(knob, None)
+    # Cargo's top-level tessera executable is shared across feature sets.
+    # Keep stock test builds from replacing the supplied packaged compiler.
+    suite_env = {**os.environ, "CARGO_TARGET_DIR": str(target.parent / "native-coverage-suites")}
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temp:
+        stage = Path(temp)
+        package, staged = stage_runtime(distribution, stage)
+        observed = {name: case_evidence(cases[name], tessera, stage, package, suite_env)
+                    for name in cases if not args.row or name in args.row}
+        suite_rows = {}
+        if not args.row:
+            suite_rows = {row["id"]: {**row, **suite_evidence(
+                row, mapping.get(row["id"], {}), observed, suite_env)} for row in suites}
+        blockers = [
+            name for name, cell in observed.items()
+            if cell["kind"] not in ("match", "excluded", "refuse-control", "private-probe")
+            or cell["kind"] == "private-probe" and not cell["passed"]
+        ] + [f"suite:{name}" for name, cell in suite_rows.items() if cell["kind"] == "blocked"]
+        report = {
+            "version": 1,
+            "scope": "selected-cases" if args.row else "full-inventory",
+            "revision": run(["git", "rev-parse", "HEAD"]).get("stdout", "").strip(),
+            "toolchains": {tool: run([tool, "--version"]) for tool in ("rustc", "cc", "clang-23")},
+            "policy": "Required mismatches and missing evidence block parity. This report does not authorize rollout.",
+            "gate": "blocked" if blockers else "partial" if args.row else "pass",
+            "blockers": blockers,
+            "runtime_staging": staged,
+            "case_counts": Counter(cell["kind"] for cell in observed.values()),
+            "cases": {name: {**cases[name], **cell} for name, cell in observed.items()},
+            "suites": suite_rows,
+        }
+        print(json.dumps(normalized(report, stage), indent=2, ensure_ascii=True))
+    return bool(blockers)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

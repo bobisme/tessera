@@ -35,6 +35,48 @@ not executed by this runner; `native_deployment` contains the standalone and
 dependency-inventory tests, including an ignored namespace isolation release
 gate. The runner does not check effect ordering.
 
+## Per-row CPU backend gate
+
+`native_cpu_coverage.py` executes the acceptance rows and the supplemental
+cases in `native_cpu_coverage.json` with the interpreter, production Rust,
+and the packaged Cranelift and LLVM emitters. Build the CLI and distribution
+stager from the same checkout on x86-64 GNU/Linux with `clang-23` and the
+system C toolchain:
+
+```sh
+export CUDA_VISIBLE_DEVICES= CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo build --locked --no-default-features --features native-cranelift -j4 \
+  --bin tessera --example native-runtime-distribution
+python3 tests/native_cpu_coverage.py > native-cpu-coverage.json
+```
+
+The runner stages a fresh matching runtime, requests dependency inventory for
+every artifact, and emits JSON even when the gate is blocked (exit 1).
+`--cli` and `--distribution` override the locations under `CARGO_TARGET_DIR`
+or `target/debug`. `--validate` checks the mapping without running it.
+Repeat `--row ID` for a smaller replay; a successful subset is reported as
+`partial`. The full run also executes each required exact Rust test from the
+suite-level manifest, with its documented CPU-only features. These tests
+build under `native-coverage-suites` inside the Cargo target directory, so
+they cannot replace the CLI built with the Cranelift feature.
+
+Each case records the commands, exit status, and captured streams (with
+checkout and scratch paths replaced by `<repo>` and `<stage>`).
+Comparisons distinguish exit status, published output and committed effects,
+diagnostic protocol, class, operation, provenance, logical index, message and
+other structured fields. A packaged diagnostic can agree with the interpreter
+and still disagree with Rust; both comparisons are retained. Message-only
+drift still blocks full parity.
+
+Expected refusal controls must reject with the expected class and message
+without publishing an executable or inventory. Unsupported required
+features remain blockers even when the interpreter or Rust handles them.
+Private ABI/ownership probes and interpreter-only cases do not fill packaged
+cells. The suite mapping names missing packaged evidence explicitly; even a
+passing representative cannot replace an unmapped part of a larger suite.
+The source-removal smoke case does not replace the isolated distribution
+release test. This gate reports coverage and parity only.
+
 Other existing gates cover substantially more than this seed inventory:
 
 | Surface | Existing executable evidence | Roadmap boundary |
