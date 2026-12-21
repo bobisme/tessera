@@ -338,10 +338,12 @@ impl Linked {
 
     fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {
         if self.has_host_calls() {
-            return Err(unsupported(
-                "entry",
-                "ordered host effects are not supported by native SSA",
-            ));
+            let message = "ordered host effects are not supported by native SSA";
+            return Err(self
+                .scalar_plan()
+                .ok()
+                .and_then(|plan| plan.effect_free_refusal(message))
+                .unwrap_or_else(|| unsupported("entry", message)));
         }
         self.composite_program_with_failure()
             .map_err(|failure| self.execution_failure(failure))

@@ -18,6 +18,17 @@ BACKENDS = ("rust", "cranelift", "llvm")
 PACKAGED = BACKENDS[1:]
 TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
 SUCCESS = ("success", "deployment-test")
+STAGING = "native-array-staging allocations={} reuses=0 retained_bytes={}\n"
+
+
+def is_refusal(value):
+    """A pinned `[class, message fragment, operation, declaration line, call line]`.
+
+    The last three are optional, in that order.
+    """
+    return (isinstance(value, list) and 2 <= len(value) <= 5
+            and all(isinstance(part, str) and part for part in value[:3])
+            and all(type(line) is int and line > 0 for line in value[3:]))
 
 
 def load(name):
@@ -37,10 +48,26 @@ def inventory():
                 or name in cases or not (ROOT / row["source"]).is_file()
                 or not re.fullmatch(r"bn-[a-z0-9]+", row["owner"])):
             raise ValueError(f"invalid or duplicate case {name}")
-        if "control" in row and set(row["control"]) != set(BACKENDS):
+        if "control" in row and (set(row["control"]) != set(BACKENDS)
+                                 or not all(map(is_refusal, row["control"].values()))):
             raise ValueError(f"incomplete backend refusal control in {name}")
-        if "native_effects" in row and (row["native_effects"] is not True
-                                        or row.get("run_args") != ["--stdout"]):
+        if "native_gap" in row and (not is_refusal(row["native_gap"]) or "control" in row
+                                    or "stock_build_reject" in row):
+            raise ValueError(f"expected one pinned native refusal in {name}")
+        if "native_staging" in row and (
+            row.get("expected") not in SUCCESS or "native_gap" in row
+            or not isinstance(row["native_staging"], list) or len(row["native_staging"]) != 2
+            or any(type(n) is not int or n < 0 for n in row["native_staging"])
+        ):
+            raise ValueError(f"expected [allocations, retained bytes] in {name}")
+        if row.get("require_first_failure", True) is not True:
+            raise ValueError(f"invalid first-failure requirement in {name}")
+        if "target" in row and ("control" not in row or row["target"] != "cuda"):
+            raise ValueError(f"only a refusal control may select another target in {name}")
+        if "native_effects" in row and (
+            row["native_effects"] is not True
+            or row.get("run_args") != (None if "control" in row else ["--stdout"])
+        ):
             raise ValueError(f"expected an explicit stdout-only provider row in {name}")
         if "native_tasks" in row and (row["native_tasks"] is not True
                                       or row.get("native_effects") or row.get("run_args")):
@@ -61,6 +88,14 @@ def inventory():
         for case in entry.get("cases", []):
             if case not in cases or "probe" in cases[case] or cases[case].get("parity") == "excluded":
                 raise ValueError(f"{case} is not a public case for suite mapping {name}")
+            if "native_gap" in cases[case] and not entry.get("missing"):
+                raise ValueError(f"suite mapping {name} hides the native gap {case}")
+        for release in entry.get("release_tests", []):
+            source = ROOT / "tests" / f"{release['suite']}.rs"
+            if (not isinstance(release.get("features"), list) or not source.is_file()
+                    or not re.search(rf"\bfn\s+{re.escape(release['test'])}\s*\(",
+                                     source.read_text())):
+                raise ValueError(f"unknown release test in suite mapping {name}")
         if not any(entry.get(key) for key in ("cases", "missing", "excluded")):
             raise ValueError(f"empty suite mapping for {name}")
     if mapping["suite_rows"].keys() - {row["id"] for row in suites}:
@@ -191,6 +226,8 @@ def build_backend(tessera, row, source, backend, destination, package):
                   *entry, *(package if backend in PACKAGED else []),
                   *(["--native-effects"] if provider else []),
                   *(["--native-tasks"] if tasks else []),
+                  *(["--target", row["target"]] if "target" in row else []),
+                  *(["--require-first-failure"] if "require_first_failure" in row else []),
                   "--dependency-inventory", "--json", "-o", destination], timeout=600)
     published = os.path.lexists(destination)
     cell = {"build": result, "published": published}
@@ -204,10 +241,20 @@ def build_backend(tessera, row, source, backend, destination, package):
             return {"kind": "invalid-refusal", **cell}
         if f"{backend} backend unavailable:" in message:
             return {"kind": "unavailable", **cell}
+
+    def refused(expected, fragment, *location):
+        actual = (failure.get("operation"), *(
+            (failure.get(site) or {}).get("line") for site in ("declaration", "call")))
+        return (result["status"] == 1 and kind == expected and fragment in message
+                and tuple(location) == actual[:len(location)])
+
     if "control" in row:
-        expected, fragment = row["control"][backend]
-        refused = result["status"] == 1 and kind == expected and fragment in message
-        return {"kind": "refused-control" if refused else "control-mismatch", **cell}
+        matched = refused(*row["control"][backend])
+        return {"kind": "refused-control" if matched else "control-mismatch", **cell}
+    if "native_gap" in row and backend in PACKAGED:
+        # The pin goes stale, and blocks as a mismatch, once native builds it.
+        matched = refused(*row["native_gap"])
+        return {"kind": "refused-gap" if matched else "gap-mismatch", **cell}
     if result["status"] != 0:
         if result["status"] == 1 and row.get("stock_build_reject") in (
             message, result["stderr"].strip()
@@ -241,6 +288,14 @@ def build_backend(tessera, row, source, backend, destination, package):
     if not destination.is_file() or not identified:
         return {"kind": "invalid-artifact", **cell}
     return {"kind": "built", **cell}
+
+
+def staging_evidence(row, command, reference):
+    """Rerun with the launcher's own counters; views must not be copied."""
+    result = run(command, row["input"], env={**os.environ, "TESSERA_NATIVE_REUSE_STATS": "1"})
+    matched = (result.get("status") == 0 and result["stdout"] == reference["stdout"]
+               and result["stderr"] == STAGING.format(*row["native_staging"]))
+    return {"kind": "match" if matched else "staging-mismatch", "run": result}
 
 
 def case_evidence(row, tessera, stage, package, suite_env):
@@ -292,6 +347,10 @@ def case_evidence(row, tessera, stage, package, suite_env):
         else:
             delta = differences(oracle, result, effects="--stdout" in options)
             cell.update(kind="mismatch" if delta or expected_delta else "match", differences=delta)
+            if "native_staging" in row and backend in PACKAGED:
+                cell["staging"] = staging_evidence(row, [destination, *options], result)
+                if cell["staging"]["kind"] != "match":
+                    cell["kind"] = "mismatch"
     rust = cells["rust"]
     if "run" in rust and "status" in rust["run"]:
         for backend in PACKAGED:
@@ -307,12 +366,28 @@ def case_evidence(row, tessera, stage, package, suite_env):
     kinds = {cells[backend]["kind"] for backend in BACKENDS}
     if kinds == {expected_kind}:
         kind = "refuse-control" if "control" in row else "match"
+    elif "native_gap" in row:
+        # Always a blocker: the reference paths work and native refuses.
+        pinned = (cells["interpreter"]["kind"] == "oracle" and rust["kind"] == "match"
+                  and all(cells[backend]["kind"] == "refused-gap" for backend in PACKAGED))
+        kind = "native-gap" if pinned else "blocked"
     elif cells.get("interpreter", {}).get("kind") == "oracle" and kinds <= {
             "documented-build-rejection", "unsupported"}:
         kind = "interpreter-only"
     else:
         kind = "blocked"
     return {"kind": kind, "cells": cells}
+
+
+def release_evidence(release, suite_env):
+    """Run one packaged release test by name, including tests ignored by default."""
+    features = ["--features", ",".join(release["features"])] if release["features"] else []
+    result = run(["cargo", "test", "--locked", "--no-default-features", *features, "-j4",
+                  "--test", release["suite"], release["test"],
+                  "--", "--exact", "--include-ignored"], timeout=1800, env=suite_env)
+    passed = result.get("status") == 0 and TEST_RESULT.search(result["stdout"])
+    return {"kind": "release-test-pass" if passed else "release-test-failure",
+            **release, "run": result}
 
 
 def suite_evidence(row, mapping, cases, suite_env):
@@ -323,6 +398,8 @@ def suite_evidence(row, mapping, cases, suite_env):
                  timeout=1900, env=suite_env)
     rust = {"kind": "rust-suite-pass" if result.get("status") == 0 else "rust-suite-failure",
             "run": result}
+    releases = [release_evidence(release, suite_env)
+                for release in mapping.get("release_tests", [])]
     mapped = mapping.get("cases", [])
     packaged = {}
     for backend in PACKAGED:
@@ -336,8 +413,10 @@ def suite_evidence(row, mapping, cases, suite_env):
             kind = "mapped"
         packaged[backend] = {"kind": kind, "cases": observed}
     passed = rust["kind"] == "rust-suite-pass" and all(
-        cell["kind"] == "mapped" for cell in packaged.values())
+        cell["kind"] == "mapped" for cell in packaged.values()) and all(
+        release["kind"] == "release-test-pass" for release in releases)
     return {"kind": "mapped" if passed else "blocked", "rust": rust, **packaged,
+            **({"release_tests": releases} if releases else {}),
             "missing": mapping.get("missing") or ("No mapping recorded." if not mapped else None)}
 
 

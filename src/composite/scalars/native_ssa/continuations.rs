@@ -3,7 +3,7 @@
 #![allow(dead_code)] // The packaged launcher does not select this profile yet.
 
 use super::*;
-use crate::modules::TaskOp;
+use crate::modules::{ChannelOp, TaskOp};
 use crate::native_ssa::{BlockId, Edge, Op, Terminator, ValueId, builder::Builder};
 use std::collections::BTreeMap;
 
@@ -60,15 +60,25 @@ impl Plan {
                 "task continuations require a monomorphic entry without warnings",
             ));
         }
-        let Layout::Leaf(result) = self.result_layout else {
-            return Err(unsupported("entry", "expected one structured task result"));
-        };
         let mut compiler = Compiler {
             source: self,
             linked,
             module: Module::default(),
             contracts: Contracts::new(),
             literals: vec![],
+        };
+        // Name the file resource itself, wherever it occurs, rather than an
+        // entry shape that an effect-free program could also have.
+        if let Some(index) = self.steps.iter().position(|step| {
+            matches!(
+                step.op,
+                ScalarOp::WithFile { .. } | ScalarOp::Channel(ChannelOp::OpenFile, _)
+            )
+        }) {
+            return Err(compiler.refuse(index, "task entries cannot hold files"));
+        }
+        let Layout::Leaf(result) = self.result_layout else {
+            return Err(unsupported("entry", "expected one structured task result"));
         };
         let root = Block {
             steps: 0..self.steps.len(),

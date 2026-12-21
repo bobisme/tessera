@@ -55,6 +55,12 @@ jobs:
             --row contracts --row contract-postcondition --row contract-evaluation \
             --row helpers-first-overflow --row helpers-second-overflow \
             --row refuse-invalid-source --row refuse-file-streams \
+            --row abs-gradient --row abs-gradient-at-zero --row unary-abs-overflow \
+            --row transposed-sum-overflow --row energy-cross-block \
+            --row view-shared-and-compacted --row view-slice-reshape --row view-call-bounds \
+            --row refuse-open-file --row open-file-absent \
+            --row refuse-scoped-file-tasks --row scoped-file-absent \
+            --row refuse-print-error --row refuse-restore-tenant \
             > "$RUNNER_TEMP/native-conformance/packaged-subset.json"
       - name: Upload replay inputs and diagnostics
         if: always()

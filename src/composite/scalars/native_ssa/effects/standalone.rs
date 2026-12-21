@@ -1,6 +1,6 @@
 //! Materialize the ordered stdio contract without embedding a source evaluator.
 use super::*;
-use crate::composite::scalars::host_value;
+use crate::composite::scalars::{host_value, native_effects, origins};
 use crate::modules::{Capability, EffectGrants, IoError, StreamProvider, stdio::WriteError};
 use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire, tag,
@@ -14,6 +14,35 @@ const ERRORS: [WriteError; 3] = [
 ];
 
 impl OrderedPlan<'_> {
+    /// Locate the refusal of an effect-free build. Name an operation that no
+    /// CPU backend can build if there is one, otherwise the first effect.
+    pub(crate) fn effect_free_refusal(&self, message: &str) -> Option<ExecutionFailure> {
+        let effects = || {
+            self.scalar_plan()
+                .steps
+                .iter()
+                .filter(|step| match &step.op {
+                    ScalarOp::Origin(op @ origins::Op::Scope { .. }) => !op.native_supported(),
+                    op => matches!(
+                        op,
+                        ScalarOp::Host(..)
+                            | ScalarOp::WithFile { .. }
+                            | ScalarOp::Stream(_)
+                            | ScalarOp::Task(..)
+                            | ScalarOp::TaskGroup(_)
+                            | ScalarOp::Channel(..)
+                    ),
+                })
+        };
+        let step = effects()
+            .find(|step| !native_effects::supports(&step.op))
+            .or_else(|| effects().next())?;
+        let mut failure = unsupported(step.op.name(), message);
+        failure.declaration = step.origin.clone().map(Box::new);
+        failure.call = step.call.clone().map(Box::new);
+        Some(self.linked().execution_failure(failure))
+    }
+
     pub(crate) fn with_standalone_provider<T>(
         &self,
         consume: impl FnOnce(Verified<'_>, Launcher) -> T,

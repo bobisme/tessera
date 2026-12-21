@@ -44,7 +44,9 @@ pub(super) fn compile(
         ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
         Kernel::Sort => (vec![buffer, buffer], vec![], true, true, false),
-        Kernel::GradientSquare => (vec![buffer, ty, buffer], vec![], true, true, true),
+        Kernel::GradientSquare | Kernel::GradientAbs => {
+            (vec![buffer, ty, buffer], vec![], true, true, true)
+        }
         Kernel::Matmul => (
             vec![
                 buffer,
@@ -67,7 +69,9 @@ pub(super) fn compile(
         }
         Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
         Kernel::Exp { rank: 0 } => (vec![ty], vec![ty], false, false, true),
-        Kernel::Exp { .. } => (vec![buffer, buffer, Type::I64], vec![], true, true, true),
+        Kernel::Exp { .. } | Kernel::Abs => {
+            (vec![buffer, buffer, Type::I64], vec![], true, true, true)
+        }
         Kernel::Binary { dense, rank, .. } => {
             let mut params: Vec<_> = dense
                 .map(|is_dense| if is_dense { buffer } else { ty })
@@ -166,6 +170,10 @@ pub(super) fn compile(
                 builder.gradient_square(args[0], args[2], element)?;
                 vec![]
             }
+            Kernel::GradientAbs => {
+                builder.gradient_abs(args[0], args[2], element)?;
+                vec![]
+            }
             Kernel::Matmul => {
                 builder.matmul(&args, element)?;
                 vec![]
@@ -187,7 +195,13 @@ pub(super) fn compile(
                 vec![builder.exp(args[0], sites.arithmetic.unwrap(), lane)?]
             }
             Kernel::Exp { .. } => {
-                builder.exp_all(&args)?;
+                builder.map_all(&args, LoopBuilder::exp)?;
+                vec![]
+            }
+            Kernel::Abs => {
+                builder.map_all(&args, |b, value, site, lane| {
+                    b.abs(value, element, site, lane)
+                })?;
                 vec![]
             }
         };
@@ -268,18 +282,37 @@ impl LoopBuilder<'_, '_> {
         Ok(results[0])
     }
 
+    /// Negate with a check, then keep positive values. The integer minimum
+    /// is the only failing input, and either signed zero becomes +0.
+    fn abs(
+        &mut self,
+        value: ValueId,
+        element: Scalar,
+        site: SiteId,
+        lane: ValueId,
+    ) -> Result<ValueId, Error> {
+        let zero = self.zero(element)?;
+        let negated = self.checked(Math::Sub, zero, value, site, lane)?;
+        let positive = self.one(Op::Compare(Compare::Gt, value, zero))?;
+        self.one(Op::Select(positive, value, negated))
+    }
+
     /// Canonical dense input and private output share the logical lane, so
     /// the first failing lane is the reference's first failing element.
-    fn exp_all(&mut self, args: &[ValueId]) -> Result<(), Error> {
+    fn map_all(
+        &mut self,
+        args: &[ValueId],
+        operation: impl Fn(&mut Self, ValueId, SiteId, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<(), Error> {
         let [source, dest, count] = *args else {
-            unreachable!("exp kernel signature")
+            unreachable!("elementwise kernel signature")
         };
         self.exact_len(source, count)?;
         self.exact_len(dest, count)?;
         let arithmetic = self.sites.arithmetic.unwrap();
         self.fold(count, None, |b, lane, _| {
             let value = b.load(source, lane, lane)?;
-            let result = b.exp(value, arithmetic, lane)?;
+            let result = operation(b, value, arithmetic, lane)?;
             b.store(dest, lane, result, lane)?;
             Ok(None)
         })?;

@@ -183,11 +183,16 @@ fn ranked<T: Element>(
 #[test]
 fn square_reverse_storage_contract_checks_read_and_private_write() {
     use ssa::storage::{Contract, Contracts, Param};
-    for element in [ssa::Scalar::F32, ssa::Scalar::F64] {
+    for (kernel, element) in [
+        (Kernel::GradientSquare, ssa::Scalar::F32),
+        (Kernel::GradientSquare, ssa::Scalar::F64),
+        (Kernel::GradientAbs, ssa::Scalar::F32),
+        (Kernel::GradientAbs, ssa::Scalar::F64),
+    ] {
         let mut module = ssa::Module::default();
         let (id, _) = kernel::compile(
             &mut module,
-            Kernel::GradientSquare,
+            kernel,
             element,
             false,
             "gradient",
@@ -548,7 +553,7 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(0)]);
     // Sibling checked unary operations stay outside the native subset.
-    for op in ["sqrt", "abs"] {
+    for op in ["sqrt", "sign"] {
         let source = format!("f : Vec Real n → Vec Real n\nf(x) ← {op} x\n");
         let program = Program::parse(&source).unwrap();
         let Err(refusal) = program.native_array(None) else {
@@ -557,6 +562,75 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
         assert_eq!(refusal.class, FailureClass::UnsupportedTarget, "{refusal}");
         assert!(refusal.message.contains("outside the native array subset"));
     }
+}
+
+#[test]
+fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
+    let int = "f : Matrix Int m n → Matrix Int n m\nf(x) ← x → transpose → abs\n";
+    let (got, lanes) = ranked(int, &[-3, i64::MAX, 0, -i64::MAX], "m=2,n=2", Constant::I64);
+    let expected = [3, 0, i64::MAX, i64::MAX].map(Constant::I64);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
+    assert!(lanes.is_empty());
+    // Logical order after the transpose decides the reported lane.
+    let (got, lanes) = ranked(int, &[0, i64::MIN, 0, i64::MIN], "m=2,n=2", Constant::I64);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("abs"));
+    assert_eq!(lanes, [Some(2)]);
+
+    let encode32 = |x: f32| Constant::F32(x.to_bits());
+    let encode64 = |x: f64| Constant::F64(x.to_bits());
+    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← x → abs\n";
+    let (got, _) = ranked(single, &[-0.0, 0.0, -f32::MAX, 1.5], "", encode32);
+    let expected = [0.0, 0.0, f32::MAX, 1.5].map(encode32);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
+    let double = "f : Vec Real n → Vec Real n\nf(x) ← x → abs\n";
+    let inputs = [-0.0, 0.0, -f64::from_bits(1), f64::MAX];
+    let (got, _) = ranked(double, &inputs, "", encode64);
+    let expected = [0.0, 0.0, f64::from_bits(1), f64::MAX].map(encode64);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
+
+    for flat in ["x", "x → flatten"] {
+        let source =
+            format!("f : Matrix Real m n → Matrix Real m n\nf(x) ← grad(sum ({flat} → abs),x)\n");
+        let (got, _) = ranked(&source, &[-0.5, 2.0, 1e-300, -1e300], "m=2,n=2", encode64);
+        let expected = [-1.0, 1.0, 1.0, -1.0].map(encode64);
+        assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
+        // The forward sum fails before a zero reaches the reverse pass.
+        let inputs = [0.0, f64::MAX, f64::MAX, 0.0];
+        let (got, _) = ranked(&source, &inputs, "m=2,n=2", encode64);
+        assert_eq!(got.unwrap_err().operation.as_deref(), Some("sum"));
+        let (got, lanes) = ranked(&source, &[1.0, -0.0, 0.0, 1.0], "m=2,n=2", encode64);
+        let failure = got.unwrap_err();
+        assert!(failure.message.contains("abs derivative undefined at zero"));
+        assert_eq!(lanes, [Some(1)]);
+    }
+    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x → abs),x)\n";
+    let (got, _) = ranked(single, &[-0.5, 2.0], "", encode32);
+    let expected = [-1.0, 1.0].map(encode32);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
+    assert!(ranked(single, &[], "", encode32).0.is_ok());
+    // A weighted objective is not the admitted reverse rule.
+    let weighted = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum ((x → abs) * x),x)\n";
+    let program = Program::parse(weighted).unwrap();
+    assert!(program.native_array(None).is_err());
+}
+
+#[test]
+fn compact_copies_the_logical_elements() {
+    let source =
+        "f : Matrix Int m n → Matrix Int _ _\nf(x) ← x → transpose → sliceAxis 0 1 3 → compact\n";
+    let (got, _) = ranked(source, &[1, 2, 3, 4, 5, 6], "m=2,n=3", Constant::I64);
+    let expected = [2, 5, 3, 6].map(Constant::I64);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
+    let program = Program::parse(source).unwrap();
+    let entry = program.native_array(None).unwrap();
+    // One stage owns the copy; an alias would keep the parent alive.
+    assert!(matches!(
+        entry.steps.last(),
+        Some(StepAction::Run(Stage {
+            kernel: Kernel::SwapAxes { axes: [0, 0], .. },
+            ..
+        }))
+    ));
 }
 
 #[test]

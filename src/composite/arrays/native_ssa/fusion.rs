@@ -220,7 +220,8 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Sort => "sort",
         Kernel::Matmul => "matmul",
         Kernel::SwapAxes { .. } => "layout-change",
-        Kernel::GradientSquare { .. } => "reverse-pass",
+        Kernel::GradientSquare | Kernel::GradientAbs => "reverse-pass",
         Kernel::Exp { .. } => "unary-exp",
+        Kernel::Abs => "unary-abs",
     }
 }

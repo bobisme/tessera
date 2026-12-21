@@ -1,0 +1,10 @@
+f : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩
+window : Vec Int k → Vec Int 2
+pin : Vec Int 2 → Vec Int 2
+window(x) ← x → sliceAxis 0 1 3
+pin(y) ← y
+f(x,y) ←
+  a ← window(x)
+  b ← window(x) → compact
+  checked ← pin(y)
+  ⟨a: a ∥ b: b ∥ checked: checked⟩

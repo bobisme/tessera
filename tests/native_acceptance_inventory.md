@@ -96,13 +96,33 @@ agree with the interpreter and still disagree with Rust; both comparisons
 are retained. Message-only drift still blocks full parity.
 
 Expected refusal controls must reject with the expected class and message
-without publishing an executable or inventory. Unsupported required
+without publishing an executable or inventory. A control may also pin the
+refused operation, its declaration line and its call line, in that order, and
+may build with `--native-effects`, `--native-tasks` or `--target cuda`. The
+`open-file-absent` and `scoped-file-absent` rows run the same shapes without the
+file, so those refusals are not explained by the surrounding program.
+
+A `native_gap` row pins a native refusal of a program that the interpreter and
+Rust both run. It is reported as `native-gap` and always blocks; a suite that
+maps one must keep its `missing` text. The row becomes `gap-mismatch` once an
+emitter accepts the program, so a pin cannot outlive its gap.
+
+`native_staging` rows rerun each packaged executable with
+`TESSERA_NATIVE_REUSE_STATS=1` and compare the launcher's allocation count and
+retained bytes. In `view-shared-and-compacted` the slice shares its parent and
+only `compact` allocates; copying the slice or aliasing the compacted result
+changes the count.
+
+`release_tests` in a suite mapping are run by name, including tests ignored by
+default. The deployment suite requires the isolated distribution test, which
+needs bubblewrap, strace, unprivileged namespaces, `clang-23` and a `TMPDIR`
+outside tmpfs. A host without them blocks the suite.
+
+Unsupported required
 features remain blockers even when the interpreter or Rust handles them.
 Private ABI/ownership probes and interpreter-only cases do not fill packaged
 cells. The suite mapping names missing packaged evidence explicitly; even a
 passing representative cannot replace an unmapped part of a larger suite.
-In particular, the generic ordered-host-effects refusal does not demonstrate
-an `openFile`-specific refusal from the packaged emitters.
 The canonical view, reshape, shared square-sum gradient and scalar Unicode
 lowercase rows pin their output without claiming coverage of the corresponding
 full Rust suites. For example, the `2×3` to `3×2` reshape keeps input order

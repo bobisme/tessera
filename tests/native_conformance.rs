@@ -413,7 +413,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
 
     // Negative controls: sibling checked unary operations remain outside the
     // packaged subset and refuse before publishing an executable or dump.
-    for op in ["sqrt", "abs"] {
+    for op in ["sqrt", "sign"] {
         let source = program(op, &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"));
         for backend in ["cranelift", "llvm"] {
             let exe = root.join(format!("{op}-{backend}"));

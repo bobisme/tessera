@@ -667,7 +667,8 @@ fn arithmetic_failure(
     if failure[1] != 1 || failure[2] >= logical_limit as u64 {
         return Err(protocol());
     }
-    let lane = if matches!(stage.action, Action::Matmul)
+    // These reference diagnostics do not name a lane.
+    let lane = if matches!(stage.action, Action::Matmul | Action::GradientSquare)
         || vector && matches!(stage.action, Action::Sum)
     {
         String::new()

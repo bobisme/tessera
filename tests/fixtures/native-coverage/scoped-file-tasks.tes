@@ -1,0 +1,18 @@
+use std.fs as fs
+use std.task as task
+read(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(1, file))
+main(path) : String → Result (Int, Bytes) IOError ←
+  pair ← task.both(unit ↦ 1, unit ↦ 2, [])
+  bytes ← read(path)?
+  Ok((pair.0 + pair.1, bytes))
+
+# An admitted task shape in which only one child opens a scoped file.
+child(items) : Seq Int → (Result Bytes IOError, Seq Int) ←
+  task.both(unit ↦ read("data"), unit ↦ task.mapConcurrent(2, double, items, []), ["fs.readFile"])
+
+# The same shape without the file is admitted and runs.
+withoutFile(items) : Seq Int → (String, Seq Int) ←
+  task.both(unit ↦ "data", unit ↦ task.mapConcurrent(2, double, items, []), [])
+
+double(x) : Int → Int ← x * 2

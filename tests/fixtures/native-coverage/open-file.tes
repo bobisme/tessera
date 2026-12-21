@@ -1,0 +1,13 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+main(path) : String → Int ←
+  _ ← print("before")
+  match task.openFile(path)
+    Ok(_) → 1
+    Err(_) → 0
+
+# The same entry without the file is admitted and runs.
+withoutFile(path) : String → Int ←
+  _ ← print("before")
+  1

@@ -115,6 +115,9 @@ fn explain_array(
                 .unwrap();
             }
             action => {
+                // Several operations share one launcher layout; name the
+                // checked operation rather than the layout.
+                let operation = stage.arithmetic.first().map(|(_, site)| site.operation);
                 let kind = match action {
                     Action::Scalar => "scalar",
                     Action::Sum => "sum",
@@ -124,9 +127,11 @@ fn explain_array(
                     Action::Filter => "filter",
                     Action::Sort => "sort",
                     Action::Matmul => "matmul",
+                    Action::SwapAxes if stage.axes.is_some_and(|[a, b]| a == b) => "compact-copy",
                     Action::SwapAxes => "swap-axes",
+                    Action::GradientSquare if operation == Some("abs") => "gradient-abs",
                     Action::GradientSquare => "gradient-square",
-                    Action::Exp => "exp",
+                    Action::Exp => operation.unwrap_or("unary"),
                     Action::Input
                     | Action::Alias
                     | Action::Flatten

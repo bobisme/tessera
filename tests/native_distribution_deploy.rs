@@ -378,6 +378,11 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     )
     .unwrap();
     fs::write(
+        root.join("inputs/numerical.tes"),
+        include_str!("fixtures/native-deployment/numerical.tes"),
+    )
+    .unwrap();
+    fs::write(
         root.join("inputs/unsupported.tes"),
         "f(n) : Int → Int ← toByte(n)\n",
     )
@@ -490,6 +495,49 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                     "{backend}/{fixture}: {input}",
                 );
             }
+        }
+        // The entry and inputs of the Rust backend's clean-namespace gate.
+        let numerical = traced_build(root, backend, "numerical", false);
+        let report: Value = serde_json::from_slice(&numerical.stdout).unwrap();
+        let executable = root.join("output").join(format!("{backend}-numerical"));
+        let elf = inventory(&executable, backend, &report);
+        let mut incomplete = report.clone();
+        incomplete["system_libraries"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|library| library != "libc.so.6");
+        assert!(
+            std::panic::catch_unwind(|| inventory(&executable, backend, &incomplete)).is_err(),
+            "{backend}: an inventory without libc must be rejected"
+        );
+        for (input, class) in [
+            ("1 2 3 400", None),
+            ("1 2", Some("bounds")),
+            ("9223372036854775807 1 1", Some("arithmetic")),
+        ] {
+            let reference = run(
+                build_sandbox(root).args([
+                    "/compiler/tessera",
+                    "run",
+                    "/inputs/numerical.tes",
+                    "--json",
+                ]),
+                input.as_bytes(),
+            );
+            let actual = run(
+                execution_sandbox(&executable, &elf).arg("--json"),
+                input.as_bytes(),
+            );
+            assert_eq!(actual.status.success(), class.is_none(), "{actual:?}");
+            if let Some(class) = class {
+                let failure: Value = serde_json::from_slice(&actual.stderr).unwrap();
+                assert_eq!(failure["class"], class, "{backend}/numerical: {input}");
+            }
+            assert_eq!(
+                (actual.status.code(), actual.stdout, actual.stderr),
+                (reference.status.code(), reference.stdout, reference.stderr),
+                "{backend}/numerical: {input}",
+            );
         }
         let flat = traced_build(root, backend, "flat", false);
         let report: Value = serde_json::from_slice(&flat.stdout).unwrap();

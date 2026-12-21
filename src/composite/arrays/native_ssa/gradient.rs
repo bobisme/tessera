@@ -77,7 +77,14 @@ pub(super) fn verify_kernel(
     Ok(())
 }
 
-pub(super) fn square_sum(plan: &Plan, index: usize, loss: usize, element: ssa::Scalar) -> bool {
+/// The reverse kernel for `grad(sum (x × x), x)` or `grad(sum (abs x), x)`,
+/// optionally through one flatten of `x`.
+pub(super) fn reverse_rule(
+    plan: &Plan,
+    index: usize,
+    loss: usize,
+    element: ssa::Scalar,
+) -> Option<Kernel> {
     if !matches!(element, ssa::Scalar::F32 | ssa::Scalar::F64)
         || plan.inputs.len() != 1
         || plan.slots[0].is_empty()
@@ -85,37 +92,35 @@ pub(super) fn square_sum(plan: &Plan, index: usize, loss: usize, element: ssa::S
         || !matches!(plan.result_layout, crate::products::Layout::Leaf(slot) if slot == index + 1)
         || plan.steps.iter().any(|step| step.shared_forward.is_some())
     {
-        return false;
+        return None;
     }
     let grad = &plan.steps[index];
     if grad.src != 0 || !matches!(grad.op, Grad(id) if id == loss) {
-        return false;
+        return None;
     }
-    let square_slot = match plan.steps.as_slice() {
-        [square, sum, _]
-            if matches!(square.op, Binary("*", 0))
-                && square.src == 0
-                && matches!(sum.op, Sum)
-                && sum.src == 1
-                && loss == 2 =>
-        {
-            1
+    let rule = |step: &Step, source: usize| match step.op {
+        _ if step.src != source => None,
+        Binary("*", rhs) if rhs == source => Some(Kernel::GradientSquare),
+        Unary("abs") => Some(Kernel::GradientAbs),
+        _ => None,
+    };
+    let (kernel, forward) = match plan.steps.as_slice() {
+        [forward, sum, _] if matches!(sum.op, Sum) && sum.src == 1 && loss == 2 => {
+            (rule(forward, 0)?, 1)
         }
-        [flat, square, sum, _]
+        [flat, forward, sum, _]
             if matches!(flat.op, Flatten)
                 && flat.src == 0
-                && matches!(square.op, Binary("*", 1))
-                && square.src == 1
                 && matches!(sum.op, Sum)
                 && sum.src == 2
                 && loss == 3 =>
         {
-            2
+            (rule(forward, 1)?, 2)
         }
-        _ => return false,
+        _ => return None,
     };
-    // The sum is scalar and the multiplication has the same logical extent
+    // The sum is scalar and the forward stage has the same logical extent
     // as the target; no broadcasting or additional reverse rules are admitted.
-    plan.slots[loss].is_empty()
-        && plan.slots[square_slot].len() == plan.slots[if square_slot == 1 { 0 } else { 1 }].len()
+    (plan.slots[loss].is_empty() && plan.slots[forward].len() == plan.slots[forward - 1].len())
+        .then_some(kernel)
 }

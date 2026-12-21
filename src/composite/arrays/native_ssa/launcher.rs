@@ -209,9 +209,12 @@ impl NativeArray<'_> {
                 Kernel::Sum => Action::Sum,
                 Kernel::SumAxis { .. } => Action::SumAxis,
                 Kernel::Matmul => Action::Matmul,
-                Kernel::GradientSquare => Action::GradientSquare,
+                // The launcher runs both reverse kernels with one layout.
+                Kernel::GradientSquare | Kernel::GradientAbs => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
                 Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
+                // `Exp` names the shared elementwise unary layout.
+                Kernel::Abs => Action::Exp,
                 Kernel::Exp { rank } if rank != 0 => Action::Exp,
                 Kernel::Binary { .. }
                 | Kernel::Exp { .. }
@@ -238,9 +241,11 @@ impl NativeArray<'_> {
                 append_count(&mut bytes, site.0)?;
                 let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
                 let lane = sample.to_string();
-                let marker = if matches!(stage.kernel, Kernel::Matmul | Kernel::GradientSquare)
-                    || matches!(self.source, Source::Vector(..))
-                        && matches!(stage.kernel, Kernel::Sum)
+                let marker = if matches!(
+                    stage.kernel,
+                    Kernel::Matmul | Kernel::GradientSquare | Kernel::GradientAbs
+                ) || matches!(self.source, Source::Vector(..))
+                    && matches!(stage.kernel, Kernel::Sum)
                 {
                     ""
                 } else {

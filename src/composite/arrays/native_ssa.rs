@@ -38,6 +38,9 @@ enum Kernel {
     Sort,
     Matmul,
     GradientSquare,
+    /// Reverse of `sum (abs x)`: the sign of each element, failing at zero.
+    GradientAbs,
+    /// Swapping an axis with itself is a fresh logical-order copy (`compact`).
     SwapAxes {
         axes: [usize; 2],
         rank: usize,
@@ -51,6 +54,8 @@ enum Kernel {
     Exp {
         rank: usize,
     },
+    /// Checked magnitude of each element in logical order.
+    Abs,
 }
 
 struct Stage {
@@ -213,10 +218,10 @@ impl<'a> NativeArray<'a> {
                 continue;
             }
             if let Grad(loss) = step.op {
-                if !gradient::square_sum(plan, index, loss, element) {
+                let Some(kernel) = gradient::reverse_rule(plan, index, loss, element) else {
                     return Err(entry.refuse(index, "outside the supported native reverse slice"));
-                }
-                entry.add_stage(index, Kernel::GradientSquare, vec![step.src, loss], false)?;
+                };
+                entry.add_stage(index, kernel, vec![step.src, loss], false)?;
                 continue;
             }
             let (kernel, args) = ranked_kernel(plan, index, element)
@@ -345,7 +350,7 @@ impl<'a> NativeArray<'a> {
             origin,
         )
         .map_err(invalid_ssa)?;
-        if matches!(operation, Kernel::GradientSquare) {
+        if matches!(operation, Kernel::GradientSquare | Kernel::GradientAbs) {
             gradient::verify_kernel(&self.module, function)?;
         }
         self.steps.push(StepAction::Run(Stage {
@@ -514,16 +519,21 @@ impl<'a> NativeArray<'a> {
     ) -> ExecutionFailure {
         match self.source {
             Source::Ranked(_) => {
-                if matches!(kernel, Kernel::GradientSquare) {
+                if matches!(kernel, Kernel::GradientSquare | Kernel::GradientAbs) {
                     let Source::Ranked(plan) = self.source else {
                         unreachable!()
+                    };
+                    let reason = if matches!(kernel, Kernel::GradientAbs) {
+                        "abs derivative undefined at zero"
+                    } else {
+                        "non-finite gradient"
                     };
                     let square = index - 2;
                     return self.remap(plan.backward_failure(
                         TensorFailure::Backward {
                             slot: square + 1,
                             line: plan.steps[square].line,
-                            failure: Box::new(TensorFailure::arithmetic("non-finite gradient")),
+                            failure: Box::new(TensorFailure::arithmetic(reason)),
                         },
                         Some(&plan.steps[index]),
                     ));
@@ -570,7 +580,7 @@ impl<'a> NativeArray<'a> {
                 let len = shapes[stage.operands[0]][0];
                 (vec![len], Some(len))
             }
-            Kernel::GradientSquare => {
+            Kernel::GradientSquare | Kernel::GradientAbs => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
@@ -625,7 +635,7 @@ impl<'a> NativeArray<'a> {
                 }
                 (shape, Some(count))
             }
-            Kernel::Exp { rank } if rank != 0 => {
+            Kernel::Exp { rank: 1.. } | Kernel::Abs => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
@@ -844,6 +854,7 @@ impl Kernel {
             Self::Binary { .. } => "elementwise overflow or division by zero",
             Self::GradientSquare => "non-finite gradient",
             Self::Exp { .. } => "exp overflow or invalid argument",
+            Self::Abs => "abs overflow or invalid argument",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
         }
     }
@@ -882,6 +893,16 @@ fn ranked_kernel(
             },
             vec![step.src],
         ),
+        Compact if plan.slots[step.src].is_empty() => {
+            return Err("scalar compact needs scalar-buffer adaptation");
+        }
+        Compact => (
+            Kernel::SwapAxes {
+                axes: [0, 0],
+                rank: plan.slots[step.src].len(),
+            },
+            vec![step.src],
+        ),
         Binary(op, rhs) => {
             let math = match op {
                 "+" => ssa::Math::Add,
@@ -905,6 +926,8 @@ fn ranked_kernel(
             },
             vec![step.src],
         ),
+        // The frontend rejects a scalar operand.
+        Unary("abs") if !plan.slots[step.src].is_empty() => (Kernel::Abs, vec![step.src]),
         _ => return Err("outside the native array subset"),
     })
 }
