@@ -224,6 +224,15 @@ fn four_way_native_conformance() {
         let name = row["name"].as_str().unwrap();
         let file = root.join(format!("unsupported-{name}.tes"));
         fs::write(&file, row["source"].as_str().unwrap()).unwrap();
+        if name == "to-byte" {
+            let interpreted = invoke(
+                Path::new(TESSERA),
+                &["run", file.to_str().unwrap()],
+                &[],
+                "7",
+            );
+            success(&interpreted, "toByte interpreter control");
+        }
         for backend in ["cranelift", "llvm"] {
             let exe = root.join(format!("unsupported-{name}-{backend}"));
             let mut command = Command::new(TESSERA);

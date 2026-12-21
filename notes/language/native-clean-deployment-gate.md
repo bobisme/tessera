@@ -44,7 +44,7 @@ its own private network namespace. Negative controls omit the loader and
 Scalar, vector-output, vector-reduction and ranked-array successes, including zero-depth matrix
 products, an untaken division trap, division by zero, integer overflow and
 malformed input are compared to the interpreter, including full structured
-error JSON. Unsupported string inputs, ABI-version skew, the old scalar-only
+error JSON. The unsupported scalar `toByte` operation, ABI-version skew, the old scalar-only
 launcher requirement and corrupted launcher objects are rejected before
 publishing an executable. The system library
 comparison covers direct dependencies, not a recursive closure.

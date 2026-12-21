@@ -44,7 +44,7 @@
     }
   ],
   "unsupported": [
-    {"name": "text", "source": "f(s) : String → Int ← length s\n", "reason": "does not support input type String"},
+    {"name": "to-byte", "source": "f(n) : Int → Int ← toByte(n)\n", "reason": "outside the native scalar subset"},
     {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"}
   ]
 }

@@ -6,7 +6,9 @@ fixed LCG seed 734. Each admitted case runs in the interpreter, production Rust,
 Cranelift and LLVM. Native status, output and full structured failures must
 match the interpreter. Five stock Rust diagnostic disagreements are recorded
 as exact expected JSON, not normalized; a change or resolution fails the test.
-Text values and ordered host effects are explicit build-refusal rows.
+The unsupported scalar `toByte` operation and ordered host effects are
+distinct explicit build-refusal rows. String input support is being integrated
+and is not used as a negative control here.
 
 Run on x86-64 GNU/Linux with Rust, C toolchain, clang 23 and the Cranelift
 feature installed. Both emitters are required; a missing clang is a failure:

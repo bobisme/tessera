@@ -329,7 +329,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "f(s) : String → Int ← length s\n",
+        "f(n) : Int → Int ← toByte(n)\n",
     )
     .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
@@ -354,6 +354,16 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     let probe = run(build_sandbox(root).args(["/usr/bin/sh", "-c",
         "test ! -x /usr/bin/rustc && test ! -x /usr/bin/cargo && test ! -x /usr/bin/nm && ! command -v rustc && ! command -v cargo && ! command -v nm && ! command -v nvcc && test ! -e /usr/local/cuda && test ! -e /dev/nvidia0 && test ! -e /home/bob/src && test ! -e /runtime-package/package_core_v1.c"]), b"");
     ok(&probe);
+    let supported_interpreter = run(
+        build_sandbox(root).args([
+            "/compiler/tessera",
+            "run",
+            "/inputs/unsupported.tes",
+            "--json",
+        ]),
+        b"7",
+    );
+    ok(&supported_interpreter);
 
     for backend in ["cranelift", "llvm"] {
         let result = traced_build(root, backend, "main");
@@ -526,8 +536,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
         assert!(
-            String::from_utf8_lossy(&rejected.stderr)
-                .contains("does not support input type String")
+            String::from_utf8_lossy(&rejected.stderr).contains("outside the native scalar subset")
         );
     }
     let requirement_path = root.join("requirement.json");
