@@ -224,3 +224,111 @@ fn build_requires_an_ordered_backend_when_the_caller_needs_first_failure() {
         assert!(!dest.exists());
     }
 }
+
+#[test]
+fn stock_array_failures_keep_source_lines_across_helper_instances() {
+    let work = tempfile::tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_tessera");
+    let twice = "twice(x) : Vec F32 n → Vec F32 n ← x × 2\n\n";
+    let pair = "main(a,b) : Vec F32 n × Vec F32 n → Vec F32 n\n  ← ";
+    let thrice = "thrice(x) : Vec F32 n → Vec F32 n ← x × 3\n\n";
+    let single = "main(b) : Vec F32 n → Vec F32 n\n  ← ";
+    let three = "three(x) : Vec F32 3 → Vec F32 3 ← x × 2\n\n";
+    let n1: &[&str] = &["--dims", "n=1"];
+    let n2: &[&str] = &["--dims", "n=2"];
+    // Each case lists the plain stderr, which numbers the linked graph line.
+    let overflow = "elementwise overflow or division by zero at logical index 0";
+    for (index, (source, dims, inputs)) in [
+        (
+            format!("{twice}{single}twice b\n"),
+            n1,
+            vec![("3e38", format!("line 4: {overflow}"))],
+        ),
+        // The first failure is in the inner call, then in the outer one.
+        (
+            format!("{twice}{single}twice (twice b)\n"),
+            n1,
+            vec![
+                ("3e38", format!("line 4: {overflow}")),
+                ("1e38", format!("line 4: {overflow}")),
+            ],
+        ),
+        (
+            format!("{twice}{pair}twice a + twice b\n"),
+            n1,
+            vec![
+                ("3e38 1", format!("line 4: {overflow}")),
+                ("1 3e38", format!("line 4: {overflow}")),
+            ],
+        ),
+        (
+            format!("{twice}{thrice}{pair}twice (thrice a) + thrice (twice b)\n"),
+            n1,
+            vec![
+                ("3e38 1", format!("line 5: {overflow}")),
+                ("1 3e38", format!("line 7: {overflow}")),
+            ],
+        ),
+        // Runtime shape guards, with one and two calls.
+        (
+            format!("{three}main(a) : Vec F32 n → Vec F32 3\n  ← three a\n"),
+            n2,
+            vec![("1 2", "line 6: x axis 0 expects 3: 3 conflicts with 2".into())],
+        ),
+        (
+            format!("{three}main(a,b) : Vec F32 3 × Vec F32 n → Vec F32 3\n  ← three a + three b\n"),
+            n2,
+            vec![("1 2 3 1 2", "line 6: x axis 0 expects 3: 3 conflicts with 2".into())],
+        ),
+        // A specialized helper inside a row map, and a reverse-pass failure.
+        (
+            "f(x) : Vec Int n → Vec Int n ← x × 2\ng(x) : Vec Int n → Vec Int n ← f(f(x))\n\nmain(x) : Matrix Int m n → Matrix Int m n\n  ← x → mapRows(g)\n".into(),
+            &["--dims", "m=1,n=2"],
+            vec![(
+                "1 9223372036854775807",
+                "line 5: elementwise overflow or division by zero at logical index 1".into(),
+            )],
+        ),
+        (
+            "main(x) : Vec F64 n → Vec F64 n\n  ← grad(sum (x × 1e308 + x × 1e308), x)\n".into(),
+            n1,
+            vec![("0", "line 3: backward line 3 (%2): non-finite gradient".into())],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = work.path().join(format!("{index}.tes"));
+        let kernel = work.path().join(format!("{index}"));
+        std::fs::write(&path, &source).unwrap();
+        let built = Command::new(cli)
+            .arg("build")
+            .arg(&path)
+            .arg("-o")
+            .arg(&kernel)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{source}{built:?}");
+        for (input, plain) in inputs {
+            let reference = failure_json(with_input(
+                Command::new(cli)
+                    .arg("run")
+                    .arg(&path)
+                    .args(["-", "--json"])
+                    .args(dims),
+                input,
+            ));
+            let native = failure_json(with_input(
+                Command::new(&kernel).args(dims).arg("--json"),
+                input,
+            ));
+            assert_eq!(native, reference, "{source}{input}");
+            let text = with_input(Command::new(&kernel).args(dims), input);
+            assert_eq!(
+                String::from_utf8_lossy(&text.stderr),
+                format!("{plain}\n"),
+                "{source}{input}"
+            );
+        }
+    }
+}

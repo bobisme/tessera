@@ -1,7 +1,7 @@
 //! Out-of-line code for repeated, straight-line CPU array helpers. Graph
 //! slots and source sites stay per call, including every intermediate used
 //! by reverse mode. This table never caches a result.
-use super::{ArrayPath, ArrayPrecision, Shape, Step, calls::Guard};
+use super::{ArrayPath, ArrayPrecision, Shape, Step, calls::Guard, located};
 use crate::{
     ExecutionFailure, FailureClass,
     parser::{ArrayExpansion, CodeOrigin},
@@ -183,7 +183,13 @@ impl Plan {
         }
     }
 
-    pub fn rust(&self, out: &mut String, observed: bool, precision: ArrayPrecision) {
+    pub fn rust(
+        &self,
+        out: &mut String,
+        observed: bool,
+        precision: ArrayPrecision,
+        prefixed: bool,
+    ) {
         let templates = self
             .invocations
             .values()
@@ -199,7 +205,7 @@ impl Plan {
             };
             writeln!(
                 out,
-                "#[inline(never)]\nfn helper_{index}(args:&[&Tensor<Scalar>],sites:&[(Site,usize)]{recording})->Result<({types}),NativeFailure>{{"
+                "#[inline(never)]\nfn helper_{index}(args:&[&Tensor<Scalar>],sites:&[(Site,&str,usize)]{recording})->Result<({types}),NativeFailure>{{"
             )
             .unwrap();
             if !observed {
@@ -207,8 +213,13 @@ impl Plan {
             }
             for (i, expr) in template.expressions.iter().enumerate() {
                 let step = i + 1;
-                let work =
-                    format!("{expr}.map_err(|e|tensor_failure(e,sites[{i}].0,Some(sites[{i}].1)))");
+                let work = located(
+                    expr.clone(),
+                    &format!("sites[{i}].0"),
+                    &format!("sites[{i}].1"),
+                    &format!("sites[{i}].2"),
+                    prefixed,
+                );
                 let work = if observed {
                     let initial = template.paths[i];
                     format!(
@@ -228,7 +239,7 @@ impl Invocation {
     pub fn rust(
         &self,
         out: &mut String,
-        sites: impl Iterator<Item = (String, usize)>,
+        sites: impl Iterator<Item = (String, String, usize)>,
         recorder: Option<&str>,
     ) {
         let arguments = self
@@ -238,7 +249,7 @@ impl Invocation {
             .collect::<Vec<_>>()
             .join(",");
         let sites = sites
-            .map(|(site, line)| format!("({site},{line})"))
+            .map(|(site, prefix, line)| format!("({site},{prefix:?},{line})"))
             .collect::<Vec<_>>()
             .join(",");
         let destinations = tuple(self.body.start + 1..self.body.end + 1);

@@ -1852,7 +1852,12 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         let code = &mut artifact.rust;
         let precision = self.precision();
         if fast {
-            self.specializations.rust(code, observed, precision);
+            self.specializations.rust(
+                code,
+                observed,
+                precision,
+                grouped.is_some() || embedded.is_some(),
+            );
         }
         let dims = self
             .inputs
@@ -1913,6 +1918,9 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 writeln!(code, "let v{i}={load}?;").unwrap();
             }
         }
+        // Embedded and grouped kernels carry the location in the message;
+        // standalone ones add it to JSON and keep the graph line in plain text.
+        let prefixed = grouped.is_some() || embedded.is_some();
         let mut generated = std::collections::BTreeSet::new();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
         let mut map_depth = 0;
@@ -1935,7 +1943,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     let work = measured(
                         ArraySite::Guard(i, guard),
                         ArrayPath::Direct,
-                        check.rust(sites),
+                        check.rust(sites, prefixed),
                     );
                     writeln!(code, "{work}?;").unwrap();
                 }
@@ -1949,7 +1957,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     code,
                     self.steps[call.body.clone()]
                         .iter()
-                        .map(|step| (step_site(step), step.line)),
+                        .map(|step| (step_site(step), sites.line_prefix(step.line), step.line)),
                     recorder,
                 );
                 emitted_to = call.body.end;
@@ -1970,16 +1978,14 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             let line = s.line;
             let at_step = |expr| measured(ArraySite::Step(slot), s.op.initial_path(), expr);
             let typed = |expr| {
-                let prefix = sites.line_prefix(line);
-                if grouped.is_some() || embedded.is_some() {
-                    format!(
-                        "{expr}.map_err(|e|tensor_failure(e,{site},None).with_message_prefix({prefix:?}))"
-                    )
-                } else {
-                    format!(
-                        "{expr}.map_err(|e|tensor_failure(e,{site},None).with_json_message_affixes({prefix:?},\"\").with_display_line({line}))"
-                    )
-                }
+                let prefix = format!("{:?}", sites.line_prefix(line));
+                located(
+                    expr,
+                    &site.to_string(),
+                    &prefix,
+                    &line.to_string(),
+                    prefixed,
+                )
             };
             let expr = match &s.op {
                 Grad(loss) => {
@@ -1996,11 +2002,17 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                             .join(",");
                         let origins = self.steps[..*loss]
                             .iter()
-                            .map(|s| format!("({}, {})", step_site(s), s.line))
+                            .map(|s| {
+                                let prefix = sites.line_prefix(s.line);
+                                format!("({}, {prefix:?}, {})", step_site(s), s.line)
+                            })
                             .collect::<Vec<_>>()
                             .join(",");
+                        let prefix = sites.line_prefix(line);
+                        let failure =
+                            located("Err::<(),_>(e)".into(), "site", "prefix", "line", prefixed);
                         let reverse = format!(
-                            "reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,line)=e.backward_slot().map_or(({site},{line}),|slot|[{origins}][slot-1]);tensor_failure(e,site,Some(line))}})",
+                            "reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,prefix,line)=e.backward_slot().map_or(({site},{prefix:?},{line}),|slot|[{origins}][slot-1]);{failure}.unwrap_err()}})",
                             self.targets(*loss)
                         );
                         let value = typed(format!("adj.get({},&{x})", s.src));
@@ -2020,9 +2032,10 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                         axes.iter()
                             .map(|axis| match axis {
                                 MapExtent::Witness(axis) => axis.rust(),
-                                MapExtent::Entry(axis) => format!(
-                                    "resolve(&[{axis:?}],&env).map_err(|e|tensor_failure(e,{site},Some({line})))?[0]"
-                                ),
+                                MapExtent::Entry(axis) => {
+                                    let resolve = typed(format!("resolve(&[{axis:?}],&env)"));
+                                    format!("{resolve}?[0]")
+                                }
                             })
                             .collect::<Vec<_>>()
                             .join(",")
@@ -2050,10 +2063,17 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     } else {
                         ("&mut ()", "")
                     };
+                    let prefix = format!("{:?}", sites.line_prefix(split.line));
+                    let failure = located(
+                        "Err::<(),_>(e)".into(),
+                        &site.to_string(),
+                        &prefix,
+                        &split.line.to_string(),
+                        prefixed,
+                    );
                     writeln!(
                         code,
-                        "Ok(v{result}.clone())}}, |e|tensor_failure(e,{site},Some({})),{path}){finish}?;",
-                        split.line
+                        "Ok(v{result}.clone())}}, |e|{failure}.unwrap_err(),{path}){finish}?;"
                     )
                     .unwrap();
                     continue;
@@ -2432,4 +2452,15 @@ impl Program {
             .ok_or("--dims requires an array signature")?
             .eval(xs, dims, false, true)
     }
+}
+
+/// Report a kernel failure at its source location. Graph lines number the
+/// linked source, so `prefix` is the mapped location the interpreter prints.
+fn located(expr: String, site: &str, prefix: &str, line: &str, prefixed: bool) -> String {
+    let location = if prefixed {
+        format!("with_message_prefix({prefix})")
+    } else {
+        format!("with_json_message_affixes({prefix},\"\").with_display_line({line})")
+    };
+    format!("{expr}.map_err(|e|tensor_failure(e,{site},None).{location})")
 }

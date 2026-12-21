@@ -317,15 +317,28 @@ impl Guard {
         })
     }
 
-    pub fn rust(&self, sites: &super::super::native::Sites<'_>) -> String {
-        let site = sites.failure_site(self.origin.failure(
-            "array_call_shape",
-            String::new(),
-            &self.related,
-        ));
+    pub fn rust(&self, sites: &super::super::native::Sites<'_>, prefixed: bool) -> String {
+        let failure = self
+            .origin
+            .failure("array_call_shape", String::new(), &self.related);
         let line = self.origin.call.line;
+        let prefix = sites.line_prefix(line);
+        // The interpreter follows a shape message with its source locations.
+        let suffix = sites.0.map_or_else(String::new, |linked| {
+            let message = linked.execution_failure(failure.clone()).message;
+            message
+                .strip_prefix(&prefix)
+                .unwrap_or_default()
+                .to_owned()
+        });
+        let site = sites.failure_site(failure);
+        let location = if prefixed {
+            format!("with_message_prefix({prefix:?})")
+        } else {
+            format!("with_json_message_affixes({prefix:?},{suffix:?}).with_display_line({line})")
+        };
         format!(
-            "guard_extents({},{},{:?}).map_err(|e|tensor_failure(e,{site},Some({line})))",
+            "guard_extents({},{},{:?}).map_err(|e|tensor_failure(e,{site},None).{location})",
             self.left.rust(),
             self.right.rust(),
             self.detail
