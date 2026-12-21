@@ -57,6 +57,29 @@
       ]
     },
     {
+      "name": "vector-add-overflow",
+      "source": "main(xs) ← xs + xs\n",
+      "cases": [
+        {"args": [], "input": "1 2 3"},
+        {"args": [], "input": "1 9223372036854775807 3", "failure": true, "stock_plain_stderr": "add failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 17, "file": "$SOURCE", "line": 1, "start": 16}, "message": "$SOURCE:line 1: Add %0 %0: integer overflow at index 1 (from %0)", "operation": "add"}}}
+      ]
+    },
+    {
+      "name": "vector-subtract-lengths",
+      "source": "main(xs) ← xs - (xs → take 2)\n",
+      "cases": [
+        {"args": [], "input": "1 2"},
+        {"args": [], "input": "1 2 3", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "bounds", "counts": {"observed": 2, "permitted": 3, "unit": "elements"}, "declaration": {"end": 17, "file": "$SOURCE", "line": 1, "start": 16}, "message": "$SOURCE:line 1: Sub %0 %1: incompatible lengths 3 and 2 (from %0)", "operation": "subtract"}}}
+      ]
+    },
+    {
+      "name": "scalar-multiply-overflow",
+      "source": "main(xs) ← sum xs × sum xs\n",
+      "cases": [
+        {"args": [], "input": "3100000000", "failure": true, "stock_plain_stderr": "multiply failed\n", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "declaration": {"end": 22, "file": "$SOURCE", "line": 1, "start": 20}, "message": "$SOURCE:line 1: Mul %1 %2: integer overflow at index 0 (from %1)", "operation": "multiply"}}}
+      ]
+    },
+    {
       "name": "vector-take-zero",
       "source": "main(xs) ← xs → take 0 → length\n",
       "cases": [

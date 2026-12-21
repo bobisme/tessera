@@ -194,6 +194,53 @@ impl Program {
 
     fn binary(&self, n: &Node, op: Binary, rhs: usize, lazy: bool) -> String {
         let a = n.source;
+        let (term, _) = self.binary_term(n, op, rhs, lazy);
+        let ty = |id| self.graph.ty(id);
+        if !vector(n.ty) {
+            return format!("{term}?");
+        }
+        let real = matches!(n.ty, Ty::Reals | Ty::Real);
+        let base = if vector(ty(a)) { a } else { rhs };
+        let guard = if a != rhs && vector(ty(a)) && vector(ty(rhs)) {
+            format!("if len{a}!=len{rhs} {{return None;}}")
+        } else {
+            String::new()
+        };
+        let map = if lazy && real {
+            format!("|i:usize| {term}")
+        } else {
+            format!("(0..len{base}).map(|i|{term}).collect::<Option<Vec<_>>>()?")
+        };
+        format!("{{{guard} {map}}}")
+    }
+
+    /// The interpreter's inner message for the first failing lane of a
+    /// checked binary node, evaluated only after the fast path has failed.
+    fn binary_detail(&self, n: &Node, op: Binary, rhs: usize, lazy: bool) -> String {
+        let a = n.source;
+        let (term, y) = self.binary_term(n, op, rhs, lazy);
+        let base = if vector(self.graph.ty(a)) { a } else { rhs };
+        let index = if vector(n.ty) {
+            format!(
+                "(0..len{base}).find(|&i|(||->Option<()>{{let _=({term})?;Some(())}})().is_none()).unwrap_or(0)"
+            )
+        } else {
+            "0usize".into()
+        };
+        if !matches!(n.ty, Ty::Reals | Ty::Real) {
+            return format!("{{let i={index};format!(\"integer overflow at index {{i}}\")}}");
+        }
+        if op == Binary::Div {
+            format!(
+                "{{let i={index};if {y}==0.0{{format!(\"division by zero at index {{i}}\")}}else{{\"non-finite real result\".to_string()}}}}"
+            )
+        } else {
+            "\"non-finite real result\".to_string()".into()
+        }
+    }
+
+    fn binary_term(&self, n: &Node, op: Binary, rhs: usize, lazy: bool) -> (String, String) {
+        let a = n.source;
         let ty = |id| self.graph.ty(id);
         let real = matches!(n.ty, Ty::Reals | Ty::Real);
         let lane = |id| {
@@ -223,21 +270,7 @@ impl Program {
             };
             format!("{x}.checked_{f}({y})")
         };
-        if !vector(n.ty) {
-            return format!("{term}?");
-        }
-        let base = if vector(ty(a)) { a } else { rhs };
-        let guard = if a != rhs && vector(ty(a)) && vector(ty(rhs)) {
-            format!("if len{a}!=len{rhs} {{return None;}}")
-        } else {
-            String::new()
-        };
-        let map = if lazy && real {
-            format!("|i:usize| {term}")
-        } else {
-            format!("(0..len{base}).map(|i|{term}).collect::<Option<Vec<_>>>()?")
-        };
-        format!("{{{guard} {map}}}")
+        (term, lane(rhs))
     }
 
     fn emit_summary(&self, code: &mut String, src: usize) {
@@ -551,7 +584,12 @@ if use{src} {{for &x in v{src}.iter() {{
                         writeln!(code, "if len{a}<{k}{{return Err({site}.fail(FailureClass::Bounds,format!(\"take {k} requires length ≥ {k}, got {{}}\",len{a})).with_counts(\"elements\",len{a},{k}).with_json_message_affixes({prefix:?},{suffix:?}))}}")
                     }
                     Op::SelectRank(_) => writeln!(code, "if len{a}==0{{return Err({site}.fail(FailureClass::Bounds,\"rank selection requires nonempty input\").with_counts(\"elements\",0,1))}}"),
-                    Op::Binary(_, b) if a != b && vector(self.graph.ty(a)) && vector(self.graph.ty(b)) => writeln!(code, "if len{a}!=len{b}{{return Err({site}.fail(FailureClass::Bounds,format!(\"incompatible lengths {{}} and {{}}\",len{a},len{b})).with_counts(\"elements\",len{b},len{a}))}}"),
+                    Op::Binary(op, b) if a != b && vector(self.graph.ty(a)) && vector(self.graph.ty(b)) => {
+                        // JSON carries the interpreter's located message, as for `sum`.
+                        let prefix = format!("{}{op:?} %{a} %{b}: ", sites.line_prefix(node.line));
+                        let suffix = format!(" (from %{a})");
+                        writeln!(code, "if len{a}!=len{b}{{return Err({site}.fail(FailureClass::Bounds,format!(\"incompatible lengths {{}} and {{}}\",len{a},len{b})).with_counts(\"elements\",len{b},len{a}).with_json_message_affixes({prefix:?},{suffix:?}))}}")
+                    }
                     _ => Ok(()),
                 }.unwrap();
                 let message = match node.op {
@@ -578,6 +616,15 @@ if use{src} {{for &x in v{src}.iter() {{
                         let prefix = sites.line_prefix(node.line);
                         let suffix = format!(" (from %{a})");
                         format!(".with_json_message_affixes({prefix:?},{suffix:?})")
+                    } else if let Op::Binary(op, r) = node.op
+                        && !(lazy && matches!(node.ty, Ty::Reals))
+                    {
+                        let prefix = format!("{}{op:?} %{a} %{r}: ", sites.line_prefix(node.line));
+                        let suffix = format!(" (from %{a})");
+                        let detail = self.binary_detail(node, op, r, lazy);
+                        format!(
+                            ".with_json_message([{prefix:?},&{detail},{suffix:?}].concat())"
+                        )
                     } else {
                         String::new()
                     };
