@@ -289,6 +289,12 @@ additive identity without reading either operand. The complete matrix
 stage precedes any following reduction. Authored axis swaps materialize a
 canonical buffer; raw noncanonical views still refuse at ABI admission.
 
+For dense ranks two through eight, [axis reductions](../../notes/language/native-cpu-axis-reduction.md)
+iterate output cells in row-major order and report the failing input's
+logical index. A zero-length reduction axis contributes the additive identity.
+The [view and gradient profile](../../notes/language/native-cpu-views.md)
+describes retained roots, materialization and reuse restrictions.
+
 ## Opt-in pointwise fusion
 
 `tessera build --backend cranelift|llvm --native-fusion` adds a fused

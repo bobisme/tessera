@@ -3,10 +3,11 @@
 Cranelift and LLVM currently support **production CPU** builds only. Explicit
 `--backend cranelift` or `--backend llvm` with `--profile simulation`, `replay`
 or `durable` fails closed; it does not fall back to the Rust application
-compiler. Ordered host effects also fail in production native SSA builds. This
-is not workflow, journal, task, simulation or recovery parity. The missing host
-effect bridge and task ownership work are tracked by `bn-ify7` and `bn-3io6`;
-workflow and optional storage qualification remains `bn-3kk7`.
+compiler. For supported production entries, [ordered stdout and stderr](native-backend-guide.md#opt-in-to-ordered-stdout-and-stderr)
+require `--native-effects` at build time and explicit grants at execution.
+Those grants do not enable simulation, journals or recovery. Track provider
+coverage in `bn-ify7`, task ownership in `bn-3io6`, and workflow and optional
+storage qualification in `bn-3kk7`.
 
 On Linux x86-64 glibc with `cc`, `nm`, binutils and `clang-23`:
 
