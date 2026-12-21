@@ -399,6 +399,8 @@ impl Flow<'_> {
             | Op::Checked(..)
             | Op::I64ToF64(_)
             | Op::WrapAdd(..)
+            | Op::WrapSub(..)
+            | Op::WrapMul(..)
             | Op::Compare(..)
             | Op::Select(..) => {}
         }

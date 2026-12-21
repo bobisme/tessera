@@ -196,6 +196,8 @@ pub(crate) enum Op {
     Checked(Math, ValueId, ValueId),
     I64ToF64(ValueId),
     WrapAdd(ValueId, ValueId),
+    WrapSub(ValueId, ValueId),
+    WrapMul(ValueId, ValueId),
     Compare(Compare, ValueId, ValueId),
     Select(ValueId, ValueId, ValueId),
     Len(ValueId),

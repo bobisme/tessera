@@ -2,7 +2,7 @@
 //! broadcast order, and validation are the same source as stock CPU.
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
-use super::array_wire::{Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage};
+use super::array_wire::{Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage, buffer_count};
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
@@ -272,15 +272,21 @@ fn render<T: Cell>(out: &mut String, shape: &[usize], cells: &mut impl Iterator<
     out.push(']');
 }
 
-fn push_buffer<T>(words: &mut Vec<u64>, data: *const T, len: usize) {
+fn push_buffer<T>(
+    words: &mut Vec<u64>,
+    data: *const T,
+    len: usize,
+) -> Result<(), Failure<'static>> {
+    let count = buffer_count(len).ok_or_else(protocol)?;
     words.extend([
         if len == 0 {
             0
         } else {
             data.expose_provenance() as u64
         },
-        len as u64,
+        count,
     ]);
+    Ok(())
 }
 
 fn staging<T: Cell>(len: usize) -> Result<Vec<T>, Failure<'static>> {
@@ -317,7 +323,7 @@ fn fuse<T: Cell>(
             if input.shape != dense.shape {
                 return Ok(None);
             }
-            push_buffer(&mut args, input.cells.as_ptr(), input.cells.len());
+            push_buffer(&mut args, input.cells.as_ptr(), input.cells.len())?;
         }
     }
     let count = dense.cells.len();
@@ -325,7 +331,7 @@ fn fuse<T: Cell>(
     let mut shape = Vec::new();
     if !region.reduce {
         output = staging(count)?;
-        push_buffer(&mut args, output.as_mut_ptr(), output.len());
+        push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         shape.clone_from(&dense.shape);
     }
     let mut scalar = 0;
@@ -396,7 +402,7 @@ fn invoke<T: Cell>(
         if source.shape.is_empty() {
             args.push(source.cells.first().ok_or_else(protocol)?.encode());
         } else {
-            push_buffer(&mut args, source.cells.as_ptr(), source.cells.len());
+            push_buffer(&mut args, source.cells.as_ptr(), source.cells.len())?;
         }
     }
     let mut output = Vec::<T>::new();
@@ -495,7 +501,7 @@ fn invoke<T: Cell>(
         Action::Pointwise | Action::Filter | Action::Matmul | Action::SwapAxes
     ) {
         output = staging(logical_limit)?;
-        push_buffer(&mut args, output.as_mut_ptr(), output.len());
+        push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         args.extend(coordinates);
     }
     if matches!(stage.action, Action::LengthF32) {

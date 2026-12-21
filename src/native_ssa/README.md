@@ -16,8 +16,11 @@ transformation before handing the result to an emitter.
 
 The core types are `i64`, `f32`, `f64`, `bool`, and logical buffers of one
 scalar type. Buffers are typed handles, with an immutable length representable
-as `i64` and zero-based logical element indices. A handle carries no address,
-element layout, ownership class or calling-convention promise in this IR.
+as a nonnegative `i64` (`0..=i64::MAX`) and zero-based logical element indices.
+Both the ordered and fused launch paths check count conversion before passing
+buffer words. Admitted private helpers must preserve the same invariant. A
+handle carries no address, element layout, ownership class or calling-convention
+promise in this IR.
 There is no implicit conversion of booleans, numeric widths or buffer elements.
 Float arguments, constants and buffer elements are finite.
 
@@ -56,6 +59,33 @@ Origins can identify a Tessera graph slot, an authored operation span, and
 innermost-to-outermost inlining call sites. Guard failure sites reference
 origins independently of the branch or instruction that uses them.
 Optimization reasons are annotations, never proof that a rewrite is legal.
+
+### Opt-in guarded integer bounds
+
+`bounds::eliminate` consumes verified SSA and derives intervals from constants,
+immutable lengths and the selected edges of signed comparisons. At joins it
+unions incoming intervals; loop widening and proof budgets conservatively
+retain checks. `bounds::guard::add_entry` can also build a private entry that
+checks proposed integer or logical extent bounds and invokes the original
+checked function on guard failure. Use `bounds::eliminate_entry` to leave
+that original function unchanged. A refinement or length supplied to the
+guard builder is a proposal, not an admission proof.
+
+For signed addition, subtraction and multiplication, a successful proof
+replaces the operation with modular `wrap.add`, `wrap.sub` or `wrap.mul` and a
+false failure flag. It keeps existing edges, sites, and effect order. The
+ordered prefix rule recognizes a zero-based, unit-step loop with one update
+and verifies that the seed plus **every prefix** fits in `i64`. An extent bound
+alone does not bound loaded values. `[MAX, 1, -1]` must still fail at lane 1
+despite its representable final sum. Division, floating-point and memory
+checks are retained. Diagnostics for checked fallback are not reconstructed
+or replayed.
+
+The candidate reports proof intervals, retained arithmetic checks and
+budget-limited functions. It reverifies a rewritten module before emission.
+This path is not enabled in the CLI or launchers. Current guard construction
+allows pure or read-only entries with scalar results; it does not admit user
+type refinements, writable buffers or new storage/lifetime contracts.
 
 The linked-plan boundary currently accepts pure entries over already-admitted,
 unrefined `Int`, `Bool`, `F32`, and `Real` parameters with one scalar result.

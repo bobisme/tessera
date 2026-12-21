@@ -71,7 +71,7 @@ fn replay(source: &str, cases: &[Vec<Constant>]) {
     }).unwrap();
 }
 
-fn run(dir: &std::path::Path, object: &str) {
+pub(super) fn run(dir: &std::path::Path, object: &str) {
     let output = Command::new("cc")
         .current_dir(dir)
         .args(["-std=c11", "-Werror", "fixture.c", object, "-o", "fixture"])

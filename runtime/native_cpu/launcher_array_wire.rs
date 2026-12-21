@@ -6,6 +6,11 @@ pub const MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
 pub const FUSION: &[u8; 4] = b"FUSE";
 
+/// Encode the count as the same nonnegative value returned by SSA `len`.
+pub fn buffer_count(len: usize) -> Option<u64> {
+    i64::try_from(len).ok().map(|len| len as u64)
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub enum Action {

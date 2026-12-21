@@ -2,6 +2,7 @@
 // No production backend consumes the verified entry boundary yet.
 #![allow(dead_code)]
 
+pub(crate) mod bounds;
 pub(crate) mod builder;
 mod check;
 #[cfg(feature = "native-cranelift")]

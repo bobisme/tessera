@@ -292,6 +292,12 @@ fn evaluate(
         Op::WrapAdd(lhs, rhs) => {
             Results::One(Constant::I64(integer(get(*lhs)).wrapping_add(integer(get(*rhs)))).into())
         }
+        Op::WrapSub(lhs, rhs) => {
+            Results::One(Constant::I64(integer(get(*lhs)).wrapping_sub(integer(get(*rhs)))).into())
+        }
+        Op::WrapMul(lhs, rhs) => {
+            Results::One(Constant::I64(integer(get(*lhs)).wrapping_mul(integer(get(*rhs)))).into())
+        }
         Op::Compare(cmp, lhs, rhs) => {
             Results::One(Constant::Bool(compare(*cmp, get(*lhs), get(*rhs))).into())
         }

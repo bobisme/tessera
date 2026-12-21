@@ -206,6 +206,10 @@ executable in this profile. Word arrays are disjoint, aligned and sized
 by the verified signature. Empty argument or result lists permit null.
 Flatten in signature order: one canonical `NcScalar.bits` word per scalar,
 two words per buffer (address of logical element zero, logical count).
+Admission must reject counts above `i64::MAX` before publishing buffer
+arguments or results, including helper-returned buffers. This keeps the
+count nonnegative when decoded as the SSA `len` result; the profile's
+backing-byte and element limits may be stricter.
 Zero-length buffers permit address zero. Only pass validated, initialized
 dense buffers. Stores require private writable staging. Keep roots live
 through all uses; these words alone transfer no ownership.

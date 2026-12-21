@@ -334,14 +334,22 @@ impl FunctionEmitter<'_, '_> {
                 Name(*value)
             )
             .unwrap(),
-            Op::WrapAdd(lhs, rhs) => writeln!(
-                self.ir,
-                "  {} = add i64 {}, {}",
-                Name(results[0]),
-                Name(*lhs),
-                Name(*rhs)
-            )
-            .unwrap(),
+            Op::WrapAdd(lhs, rhs) | Op::WrapSub(lhs, rhs) | Op::WrapMul(lhs, rhs) => {
+                let mnemonic = match instruction.op {
+                    Op::WrapAdd(..) => "add",
+                    Op::WrapSub(..) => "sub",
+                    Op::WrapMul(..) => "mul",
+                    _ => unreachable!(),
+                };
+                writeln!(
+                    self.ir,
+                    "  {} = {mnemonic} i64 {}, {}",
+                    Name(results[0]),
+                    Name(*lhs),
+                    Name(*rhs)
+                )
+                .unwrap();
+            }
             Op::Compare(cmp, lhs, rhs) => {
                 let ty = self.ty(*lhs);
                 let pred = cmp.name();
