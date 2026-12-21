@@ -18,7 +18,10 @@ pub(in crate::composite::scalars) struct Search {
 enum Source {
     Literals(Markers),
     OrderedPair(Box<[Finder<'static>; 2]>),
-    Captured(usize),
+    Captured {
+        slot: usize,
+        forbidden: Option<Box<Finder<'static>>>,
+    },
 }
 
 impl Search {
@@ -28,12 +31,18 @@ impl Search {
                 " [ordered literal pair; exclude then require]"
             }
             Source::OrderedPair(_) => " [ordered literal pair; require then exclude]",
-            Source::Captured(_) if self.exclude => " [prepared query per map; exclude matches]",
+            Source::Captured {
+                forbidden: Some(_), ..
+            } if self.exclude => " [query and literal; exclude then require]",
+            Source::Captured {
+                forbidden: Some(_), ..
+            } => " [query and literal; require then exclude]",
+            Source::Captured { .. } if self.exclude => " [prepared query per map; exclude matches]",
             Source::Literals(m) if self.exclude && !m.is_single() => {
                 " [shared literal search; exclude matches]"
             }
             Source::Literals(_) if self.exclude => " [prepared literal search; exclude matches]",
-            Source::Captured(_) => " [prepared query per map]",
+            Source::Captured { .. } => " [prepared query per map]",
             Source::Literals(m) if m.is_single() => " [prepared literal search]",
             Source::Literals(_) => " [shared literal search]",
         }
@@ -53,7 +62,7 @@ impl Search {
             Source::Literals(markers) => scan(plan, map, run, |line| {
                 markers.contains(line) != self.exclude
             }),
-            Source::Captured(slot) => {
+            Source::Captured { slot, forbidden } => {
                 let Scalar::String(query) = &run.values[*slot] else {
                     unreachable!("checked search query")
                 };
@@ -62,14 +71,22 @@ impl Search {
                 // Wait for a row long enough to match before paying the
                 // preprocessing cost of a potentially very long query.
                 let mut finder = None;
-                scan(plan, map, run, |line| {
-                    let found = line.len() >= query.len()
+                let mut found = |line: &[u8]| {
+                    line.len() >= query.len()
                         && finder
                             .get_or_insert_with(|| Finder::new(query.as_bytes()))
                             .find(line)
-                            .is_some();
-                    found != self.exclude
-                })
+                            .is_some()
+                };
+                match forbidden {
+                    None => scan(plan, map, run, |line| found(line) != self.exclude),
+                    Some(no) if self.exclude => scan(plan, map, run, |line| {
+                        no.find(line).is_none() && found(line)
+                    }),
+                    Some(no) => scan(plan, map, run, |line| {
+                        found(line) && no.find(line).is_none()
+                    }),
+                }
             }
         }
     }
@@ -79,7 +96,7 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
     let mut base = body.steps.start;
     // Each literal predicate has 34 steps plus a MapItem or lazy connective.
     // A captured query omits the literal step.
-    if !matches!(body.steps.len(), 34 | 35 | 70 | 105)
+    if !matches!(body.steps.len(), 34 | 35 | 69 | 70 | 105)
         || item != base + 1
         || body.result != body.steps.end
         || !matches!(plan.steps[base].op, ScalarOp::MapItem)
@@ -88,15 +105,41 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
         return None;
     }
     if body.steps.len() == 34 {
-        // With no literal step, MapItem occupies relative slot 1. The
-        // query ascription must read a string defined before this body.
-        let query = plan.steps[base + 2].src;
-        if query > base || !matches!(plan.slots[query], Kind::String) {
+        let (slot, exclude) = captured(plan, base, item)?;
+        return Some(Search {
+            source: Source::Captured {
+                slot,
+                forbidden: None,
+            },
+            exclude,
+        });
+    }
+    if body.steps.len() == 69 {
+        // The captured comparison has 33 steps, the literal has 34.
+        // Check the lazy block boundary before interpreting either side.
+        let join = &plan.steps[base + 68];
+        let ScalarOp::Logical { rhs, and: true } = &join.op else {
+            return None;
+        };
+        if join.src != rhs.steps.start || rhs.steps.end != base + 68 || rhs.result != base + 68 {
             return None;
         }
-        let exclude = comparison(&plan.steps, base, item, query)?;
+        let (literal_base, query_base, exclude) = match join.src.checked_sub(base)? {
+            34 => (base + 34, base, false),
+            35 => (base + 1, base + 34, true),
+            _ => return None,
+        };
+        let (slot, false) = captured(plan, query_base, item)? else {
+            return None;
+        };
+        let (literal, true) = predicate(&plan.steps, literal_base, item)? else {
+            return None;
+        };
         return Some(Search {
-            source: Source::Captured(query),
+            source: Source::Captured {
+                slot,
+                forbidden: Some(Box::new(Finder::new(literal).into_owned())),
+            },
             exclude,
         });
     }
@@ -137,6 +180,16 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
         source: Source::Literals(Markers::new(&literals[..count])),
         exclude,
     })
+}
+
+// A captured predicate omits relative slot 1. Even in a right-hand
+// branch the query must precede the whole map body, including MapItem.
+fn captured(plan: &Plan, base: usize, item: usize) -> Option<(usize, bool)> {
+    let slot = plan.steps[base + 2].src;
+    if slot >= item || !matches!(plan.slots[slot], Kind::String) {
+        return None;
+    }
+    Some((slot, comparison(&plan.steps, base, item, slot)?))
 }
 
 fn predicate(steps: &[Step], base: usize, item: usize) -> Option<(&str, bool)> {

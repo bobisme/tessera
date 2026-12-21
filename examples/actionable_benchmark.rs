@@ -1,4 +1,5 @@
-//! Include one literal and exclude another. --history runs the reserved Git log.
+//! Use --runtime for a changing required query. --history uses pinned
+//! task titles for runtime queries and commit subjects for literal pairs.
 mod bench_support;
 #[path = "bench_support/filter.rs"]
 mod filter;
@@ -7,13 +8,50 @@ use std::hint::black_box;
 use tessera::modules::{EffectBindings, EffectGrants, Project};
 
 fn main() {
+    if std::env::args().any(|s| s == "--runtime") {
+        bench::<true>()
+    } else {
+        bench::<false>()
+    }
+}
+
+fn bench<const RUNTIME: bool>() {
     let history = std::env::args().any(|s| s == "--history");
-    let (required, forbidden) = if history {
+    let (required, forbidden) = if history && RUNTIME {
+        ("array", "native")
+    } else if history {
         ("Add", "test")
     } else {
         ("ERROR", "/health")
     };
-    let cases = if history {
+    let cases = if history && RUNTIME {
+        let output = std::process::Command::new("git")
+            .args(["show", "716414c2261f:.bones/events/2026-12.events"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let events = String::from_utf8(output.stdout).unwrap();
+        let titles: Vec<_> = events
+            .lines()
+            .filter_map(|line| {
+                let (_, rest) = line.split_once("\titem.create\t")?;
+                let data: serde_json::Value =
+                    serde_json::from_str(rest.split('\t').nth(1).unwrap()).unwrap();
+                Some(data["title"].as_str().unwrap().to_owned())
+            })
+            .collect();
+        assert!(!titles.is_empty());
+        eprintln!(
+            "{} titles, {} required, {} kept",
+            titles.len(),
+            titles.iter().filter(|s| s.contains(required)).count(),
+            titles
+                .iter()
+                .filter(|s| s.contains(required) && !s.contains(forbidden))
+                .count()
+        );
+        vec![("titles", titles.join("\n"))]
+    } else if history {
         let output = std::process::Command::new("git")
             .args(["log", "--format=%s", "27c381a16a79"])
             .output()
@@ -51,8 +89,17 @@ fn main() {
     let file = dir.path().join("main.tes");
     println!("entry\tcase\tpath\tcalls\tbytes\tmedian_ns");
     for reverse in [false, true] {
-        let source = include_str!("log-actionable.tes");
-        let a = r#"text.find(line, "ERROR") ≠ None()"#;
+        let (source, a) = if RUNTIME {
+            (
+                include_str!("log-query-clean.tes"),
+                "text.find(line, query) ≠ None()",
+            )
+        } else {
+            (
+                include_str!("log-actionable.tes"),
+                r#"text.find(line, "ERROR") ≠ None()"#,
+            )
+        };
         let b = r#"text.find(line, "/health") = None()"#;
         let source = if reverse {
             source.replace(&format!("{a} ∧ {b}"), &format!("{b} ∧ {a}"))
@@ -79,25 +126,55 @@ fn main() {
             };
             eprintln!(
                 "{label}: mixed search: {}",
-                plan.explain().contains("ordered literal pair")
+                plan.explain().contains(if RUNTIME {
+                    "query and literal"
+                } else {
+                    "ordered literal pair"
+                })
             );
             for (case, log) in &cases {
-                let raw = serde_json::to_string(&(log, "\n")).unwrap();
+                let raw = if RUNTIME {
+                    let q = if *case == "prefix" {
+                        "ERROERROR"
+                    } else {
+                        required
+                    };
+                    serde_json::to_string(&(log, "\n", q)).unwrap()
+                } else {
+                    serde_json::to_string(&(log, "\n")).unwrap()
+                };
                 filter::measure(&label, case, |path| {
                     let raw = black_box(raw.as_str());
                     if path == 2 {
-                        let (log, sep): (String, String) = serde_json::from_str(raw).unwrap();
+                        let (log, sep, q): (String, String, String) = if RUNTIME {
+                            serde_json::from_str(raw).unwrap()
+                        } else {
+                            let (log, sep) = serde_json::from_str(raw).unwrap();
+                            (log, sep, String::new())
+                        };
+                        let mut prepared = None;
+                        let mut matches = |bytes: &[u8]| {
+                            if RUNTIME {
+                                bytes.len() >= q.len()
+                                    && prepared
+                                        .get_or_insert_with(|| memchr::memmem::Finder::new(&q))
+                                        .find(bytes)
+                                        .is_some()
+                            } else {
+                                yes.find(bytes).is_some()
+                            }
+                        };
                         assert!(!sep.is_empty());
                         let kept = log.split(&sep).filter(|s| {
                             let bytes = s.as_bytes();
-                            #[expect(
+                            #[allow(
                                 clippy::if_same_then_else,
                                 reason = "measure both short-circuit orders"
                             )]
                             if reverse {
-                                no.find(bytes).is_none() && yes.find(bytes).is_some()
+                                no.find(bytes).is_none() && matches(bytes)
                             } else {
-                                yes.find(bytes).is_some() && no.find(bytes).is_none()
+                                matches(bytes) && no.find(bytes).is_none()
                             }
                         });
                         return if entry == "count" {

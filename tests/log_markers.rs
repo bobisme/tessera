@@ -2,6 +2,94 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn runtime_inclusion_with_fixed_exclusion() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "ERROR /health",
+        "ERROR /api",
+        "/health",
+        "ERROR /api",
+        "λ文",
+        "文λ",
+        "é",
+        "e\u{301}",
+        "",
+    ];
+    let required = "text.find(line, query) ≠ None()";
+    let forbidden = r#"text.find(line, "/health") = None()"#;
+    for (expr, order) in [
+        (format!("{required} ∧ {forbidden}"), "require then exclude"),
+        (format!("{forbidden} ∧ {required}"), "exclude then require"),
+    ] {
+        let mut source = include_str!("../examples/log-query-clean.tes")
+            .replace(&format!("{required} ∧ {forbidden}"), &expr);
+        source.push_str(&format!("\nflags(lines,queries) : Seq String × Seq String → Seq (Seq Bool) ← map(query ↦ map(line ↦ {expr}, lines), queries)\n"));
+        std::fs::write(&file, &source).unwrap();
+        let project = Project::load(&file).unwrap();
+        let long = "x".repeat(8192);
+        let queries = ["ERROR", "λ", "/health", "", "e\u{301}", "é", &long, "ERROR"];
+        for entry in ["flags", "main", "count"] {
+            let linked = project.link_entry(Some(entry), false).unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            let explain = plan.explain();
+            assert!(
+                explain.contains(&format!("query and literal; {order}")),
+                "{entry} {expr}"
+            );
+            assert_eq!(explain.contains("borrowed records"), entry != "flags");
+            assert_eq!(explain.contains("direct marker count"), entry == "count");
+            let mut strict = linked.scalar_plan().unwrap();
+            strict.require_verified_optimizations();
+            assert!(!strict.explain().contains("query and literal"));
+            let inputs = if entry == "flags" {
+                vec![serde_json::to_string(&(rows, queries)).unwrap()]
+            } else {
+                queries
+                    .iter()
+                    .map(|q| serde_json::to_string(&(rows.join("💡"), "💡", q)).unwrap())
+                    .collect()
+            };
+            for raw in inputs {
+                let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+                assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(
+                    plan.run(&raw, true, &mut bindings),
+                    plan.reference(&raw, true, &mut bindings)
+                );
+            }
+        }
+        for altered in [
+            expr.replace("line, query", "line, line"),
+            expr.replace(" ∧ ", " ∨ "),
+            expr.replace("≠", "="),
+            format!("{expr} ∧ line[99] = 'x'"),
+        ] {
+            std::fs::write(&file, source.replace(&expr, &altered)).unwrap();
+            let linked = Project::load(&file).unwrap().link().unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            assert!(!plan.explain().contains("query and literal"));
+            for raw in [
+                r#"["ERROR /health","💡","ERROR"]"#,
+                r#"["ERROR /api","💡","ERROR"]"#,
+            ] {
+                let expected = plan.reference(raw, false, &mut bindings);
+                assert_eq!(
+                    expected.is_err(),
+                    altered.contains("99") && raw.contains("api")
+                );
+                assert_eq!(plan.run(raw, false, &mut bindings), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn ordered_literal_pair_preserves_both_orders_and_empty_needles() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");

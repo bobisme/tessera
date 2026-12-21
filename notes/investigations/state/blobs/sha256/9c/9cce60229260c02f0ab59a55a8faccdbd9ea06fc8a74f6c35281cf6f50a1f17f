@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-o8j","command_id":"ingest-runtime","extract_text":true,"content":{"kind":"stdin","name":"medians.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Runtime inclusion medians"}}
