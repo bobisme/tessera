@@ -90,6 +90,7 @@ fn verified_reuse_on_real_array_launcher() {
                 axes: None,
                 reshape: None,
                 count: None,
+                layout: None,
                 arithmetic: vec![],
                 shape_error: None,
             };

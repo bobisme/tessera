@@ -100,6 +100,28 @@ fn explain_array(
                 stage.count.unwrap_or_default()
             )
             .unwrap(),
+            Action::Result => writeln!(
+                out,
+                "result source-stage={} result={}",
+                stage.index, stage.operands[0]
+            )
+            .unwrap(),
+            Action::Layout => {
+                let layout = stage.layout.as_ref().expect("decoded layout stage");
+                writeln!(
+                    out,
+                    "{} kernel={} operand-slots={:?} results={} scratch={}",
+                    stage
+                        .shape_error
+                        .as_ref()
+                        .map_or("layout", |site| site.operation),
+                    FunctionId(stage.index),
+                    stage.operands,
+                    layout.results,
+                    layout.buffers.len() - layout.results
+                )
+                .unwrap()
+            }
             Action::Flatten | Action::Reshape | Action::Slice => {
                 let kind = match stage.action {
                     Action::Flatten => "flatten-view",
@@ -130,11 +152,11 @@ fn explain_array(
                     Action::Embedding => "embedding",
                     Action::SwapAxes if stage.axes.is_some_and(|[a, b]| a == b) => "compact-copy",
                     Action::SwapAxes => "swap-axes",
-                    Action::GradientSquare if operation == Some("abs") => "gradient-abs",
-                    Action::GradientSquare => "gradient-square",
                     Action::Exp => operation.unwrap_or("unary"),
                     Action::Input
                     | Action::Alias
+                    | Action::Layout
+                    | Action::Result
                     | Action::Flatten
                     | Action::Reshape
                     | Action::Slice

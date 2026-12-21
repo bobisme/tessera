@@ -115,32 +115,25 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 .map_err(codegen)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // The reference evaluates Real `exp` with Rust's `f64::exp`, which binds
-    // the C library's `exp`. Import that symbol only when it is used so that
-    // other objects keep their existing link dependencies.
-    let uses_exp = source.functions.iter().any(|function| {
-        function.body.as_ref().is_some_and(|body| {
-            body.blocks.iter().any(|block| {
-                block
-                    .instructions
-                    .iter()
-                    .any(|instruction| matches!(instruction.op, Op::CheckedExp(_)))
+    // The reference evaluates Real `exp` and `hypot` with Rust's `f64`
+    // methods, which bind the C library's functions. Import a symbol only
+    // when it is used so that other objects keep their link dependencies.
+    let mut import = |symbol: &str, arity: usize, used: fn(&Op) -> bool| {
+        source
+            .uses(used)
+            .then(|| {
+                let mut signature = object.make_signature();
+                signature.call_conv = CallConv::SystemV;
+                signature.params.extend(vec![AbiParam::new(F64); arity]);
+                signature.returns.push(AbiParam::new(F64));
+                object
+                    .declare_function(symbol, Linkage::Import, &signature)
+                    .map_err(codegen)
             })
-        })
-    });
-    let exp = if uses_exp {
-        let mut unary = object.make_signature();
-        unary.call_conv = CallConv::SystemV;
-        unary.params.push(AbiParam::new(F64));
-        unary.returns.push(AbiParam::new(F64));
-        Some(
-            object
-                .declare_function(EXP_SYMBOL, Linkage::Import, &unary)
-                .map_err(codegen)?,
-        )
-    } else {
-        None
+            .transpose()
     };
+    let exp = import(EXP_SYMBOL, 1, |op| matches!(op, Op::CheckedExp(_)))?;
+    let hypot = import(HYPOT_SYMBOL, 2, |op| matches!(op, Op::CheckedHypot(..)))?;
     let mut context = object.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -190,7 +183,10 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                     );
                 } else if let Op::CheckedExp(value) = instruction.op {
                     let exp = exp.expect("declared C exp import");
-                    lowering.exp(&mut object, exp, value, &instruction.results);
+                    lowering.libm(&mut object, exp, &[value], &instruction.results);
+                } else if let Op::CheckedHypot(lhs, rhs) = instruction.op {
+                    let hypot = hypot.expect("declared C hypot import");
+                    lowering.libm(&mut object, hypot, &[lhs, rhs], &instruction.results);
                 } else {
                     lowering.instruction(&instruction.op, &instruction.results);
                 }
@@ -227,6 +223,8 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
 
 /// The C library function bound by the reference `f64::exp`.
 pub(crate) const EXP_SYMBOL: &str = "exp";
+/// The C library function bound by the reference `f64::hypot`.
+pub(crate) const HYPOT_SYMBOL: &str = "hypot";
 
 fn codegen(error: impl fmt::Display) -> Error {
     Error::Codegen(error.to_string())
@@ -440,16 +438,16 @@ impl<'a, 'b> Lowering<'a, 'b> {
         self.builder.inst_results(call)[0]
     }
 
-    fn exp(
+    fn libm(
         &mut self,
         object: &mut ObjectModule,
         callee: FuncId,
-        value: ValueId,
+        args: &[ValueId],
         results: &[ValueId],
     ) {
         let callee = object.declare_func_in_func(callee, self.builder.func);
-        let argument = self.value(value).scalar();
-        let call = self.builder.ins().call(callee, &[argument]);
+        let args: Vec<_> = args.iter().map(|&id| self.value(id).scalar()).collect();
+        let call = self.builder.ins().call(callee, &args);
         let raw = self.builder.inst_results(call)[0];
         let (value, failed) = nonfinite(&mut self.builder, raw);
         self.values[results[0].1] = Some(Repr::Scalar(value));
@@ -496,6 +494,22 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 let (value, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
                 flag = Some(failed);
                 value
+            }
+            Op::CheckedSqrt(value) => {
+                let raw = self.builder.ins().sqrt(scalar(value));
+                let (value, failed) = nonfinite(&mut self.builder, raw);
+                flag = Some(failed);
+                value
+            }
+            Op::SignBit(value) => {
+                let value = scalar(value);
+                let bits = if self.builder.func.dfg.value_type(value) == F32 {
+                    I32
+                } else {
+                    I64
+                };
+                let bits = self.builder.ins().bitcast(bits, MemFlags::new(), value);
+                self.builder.ins().icmp_imm(IntCC::SignedLessThan, bits, 0)
             }
             Op::CheckedF32ToI64(value) => {
                 let (value, failed) = f32_to_i64(&mut self.builder, scalar(value));
@@ -548,7 +562,9 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.builder.switch_to_block(done);
                 failed
             }
-            Op::Call(..) | Op::CheckedExp(_) => unreachable!("calls need object declarations"),
+            Op::Call(..) | Op::CheckedExp(_) | Op::CheckedHypot(..) => {
+                unreachable!("calls need object declarations")
+            }
         };
         self.values[results[0].1] = Some(Repr::Scalar(value));
         if let Some(flag) = flag {

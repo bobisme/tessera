@@ -3,8 +3,8 @@
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
 use super::array_wire::{
-    Action, Array, Boundary, Contract, Diagnostic, Extent, Fusion, Stage, ViewAxis, ViewFactor,
-    buffer_count,
+    Action, Array, Boundary, Check, Contract, Diagnostic, Extent, Fusion, Layout, Stage, ViewAxis,
+    ViewFactor, buffer_count,
 };
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
@@ -288,6 +288,47 @@ fn evaluate<T: Cell>(
             slots.push(root);
             shapes.push(vec![range.len()]);
             ranges.push(range);
+            continue;
+        }
+        if let Some(layout) = &stage.layout {
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            let bound = view_ops::bind_layout(layout, &shapes)
+                .ok_or_else(protocol)?
+                .map_err(|error| tensor_failure(site, error))?;
+            let mut args = vec![stage.index as u64];
+            for &slot in &stage.operands {
+                let cells = slots
+                    .get(slot)
+                    .and_then(|&root| roots.get(root)?.as_ref())
+                    .and_then(|root| root.cells.get(ranges.get(slot)?.clone()))
+                    .ok_or_else(protocol)?;
+                if shapes[slot].is_empty() {
+                    args.push(cells.first().ok_or_else(protocol)?.encode());
+                } else {
+                    push_buffer(&mut args, cells.as_ptr(), cells.len())?;
+                }
+            }
+            // Every operand root stays in `roots`, so the kernel's read
+            // loans outlive the call and later stages can still use them.
+            let results = run_layout(stage, layout, bound, args, &mut allocations)?;
+            slots.push(roots.len());
+            shapes.push(results[0].shape.clone());
+            ranges.push(0..results[0].cells.len());
+            roots.extend(results.into_iter().map(Some));
+            continue;
+        }
+        if matches!(stage.action, Action::Result) {
+            // Results of one stage occupy consecutive roots; the decoder
+            // checked that the stage precedes this one and has this result.
+            let first = *slots.get(stage.index + 1).ok_or_else(protocol)?;
+            let root = first + stage.operands.first().ok_or_else(protocol)?;
+            let value = roots
+                .get(root)
+                .and_then(Option::as_ref)
+                .ok_or_else(protocol)?;
+            slots.push(root);
+            shapes.push(value.shape.clone());
+            ranges.push(0..value.cells.len());
             continue;
         }
         if matches!(stage.action, Action::Reshape) {
@@ -672,7 +713,7 @@ fn arithmetic_failure(
         return Ok(describe(diagnostic, "bounds", ""));
     }
     // These reference diagnostics do not name a lane.
-    let lane = if matches!(stage.action, Action::Matmul | Action::GradientSquare)
+    let lane = if matches!(stage.action, Action::Matmul)
         || vector && matches!(stage.action, Action::Sum)
     {
         String::new()
@@ -680,6 +721,60 @@ fn arithmetic_failure(
         failure[2].to_string()
     };
     Ok(describe(diagnostic, "arithmetic", &lane))
+}
+
+/// Run a kernel whose private buffers and extents its metadata describes.
+/// Nothing is returned, and so nothing can be published, on failure.
+fn run_layout<T: Cell>(
+    stage: &Stage<'static>,
+    layout: &Layout<'_>,
+    bound: view_ops::BoundLayout,
+    mut args: Vec<u64>,
+    allocations: &mut usize,
+) -> Result<Vec<Value<'static, T>>, Failure<'static>> {
+    let mut buffers = bound
+        .buffers
+        .into_iter()
+        .map(|shape| {
+            let cells = staging::<T>(shape.iter().product())?;
+            *allocations += usize::from(!cells.is_empty());
+            Ok((cells, shape))
+        })
+        .collect::<Result<Vec<_>, Failure<'static>>>()?;
+    for (cells, _) in &mut buffers {
+        push_buffer(&mut args, cells.as_mut_ptr(), cells.len())?;
+    }
+    args.extend(bound.extents.iter().map(|&extent| extent as u64));
+    let mut unused = 0u64;
+    let mut failure = [0; 3];
+    // SAFETY: the metadata was emitted with the verified signature. Operands
+    // stay live and unmodified in the caller, and each private buffer is a
+    // separate allocation that no operand can alias.
+    match unsafe { tessera_launcher_entry_v1(args.as_ptr(), &mut unused, failure.as_mut_ptr()) } {
+        0 => {
+            buffers.truncate(layout.results);
+            Ok(buffers
+                .into_iter()
+                .map(|(cells, shape)| Value {
+                    cells: Cow::Owned(cells),
+                    shape,
+                })
+                .collect())
+        }
+        1 => {
+            let (_, diagnostic) = stage
+                .arithmetic
+                .iter()
+                .find(|(site, _)| *site as u64 == failure[0])
+                .ok_or_else(protocol)?;
+            // None of these reference diagnostics names a position.
+            if failure[1] != 0 {
+                return Err(protocol());
+            }
+            Err(describe(diagnostic, "arithmetic", ""))
+        }
+        _ => Err(protocol()),
+    }
 }
 
 fn invoke<T: Cell>(
@@ -848,16 +943,6 @@ fn invoke<T: Cell>(
             coordinates.push(count as u64);
             count
         }
-        Action::GradientSquare => {
-            let [source, loss] = operands else {
-                return Err(protocol());
-            };
-            if source.shape.is_empty() || !loss.shape.is_empty() {
-                return Err(protocol());
-            }
-            result_shape.clone_from(&source.shape);
-            source.cells.len()
-        }
         _ => 1,
     };
     if matches!(
@@ -867,7 +952,6 @@ fn invoke<T: Cell>(
             | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
-            | Action::GradientSquare
             | Action::SumAxis
             | Action::Exp
             | Action::Embedding
@@ -907,7 +991,6 @@ fn invoke<T: Cell>(
             | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
-            | Action::GradientSquare
             | Action::SumAxis
             | Action::Exp
             | Action::Embedding => {}

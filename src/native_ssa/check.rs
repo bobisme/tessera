@@ -146,7 +146,19 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.expect(*rhs, ty)?;
                 vec![ty, Type::BOOL]
             }
-            Op::CheckedExp(value) => {
+            Op::CheckedHypot(lhs, rhs) => {
+                self.expect(*lhs, Type::F64)?;
+                self.expect(*rhs, Type::F64)?;
+                vec![Type::F64, Type::BOOL]
+            }
+            Op::SignBit(value) => {
+                let ty = self.ty(*value)?;
+                if !matches!(ty, Type::F32 | Type::F64) {
+                    return Err(self.error(Problem::ExpectedNumeric(*value)));
+                }
+                vec![Type::BOOL]
+            }
+            Op::CheckedExp(value) | Op::CheckedSqrt(value) => {
                 self.expect(*value, Type::F64)?;
                 vec![Type::F64, Type::BOOL]
             }

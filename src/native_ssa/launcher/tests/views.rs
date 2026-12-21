@@ -517,12 +517,12 @@ fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
 }
 
 #[test]
-fn reverse_pass_is_refused_before_native_entry() {
+fn unsupported_reverse_rule_is_refused_before_native_entry() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x) : Vec Real n → Vec Real n ← grad(sum (x + x),x)\n",
+        "main(x,ids) : Matrix F32 v d × Vec F32 t → Matrix F32 v d ← grad(sum (embedding(x,ids)),x)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -532,7 +532,71 @@ fn reverse_pass_is_refused_before_native_entry() {
         })
         .unwrap_err();
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
-    assert!(error.message.contains("grad"), "{error}");
+    assert_eq!(error.operation.as_deref(), Some("embedding"));
+    assert!(error.message.contains("reverse rule"), "{error}");
+}
+
+#[test]
+fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(
+        &entry,
+        "main(x) : Vec Real n → Vec Real n ←\n  y ← x + 1\n  grad(sum (y * y),x)\n",
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    for fuse in [false, true] {
+        linked
+            .with_native_launcher(fuse, false, |_, launcher, _| {
+                let program = array_wire::Array::decode(&launcher.bytes).unwrap();
+                let (index, stage) = program
+                    .boundaries
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, boundary)| {
+                        let stage = boundary.stage.as_ref()?;
+                        stage.layout.as_ref().map(|_| (index, stage))
+                    })
+                    .unwrap();
+                // The product's pull reads `y`, so fusion must keep it.
+                let [primal] = stage.operands[..] else {
+                    panic!("{:?}", stage.operands)
+                };
+                assert!(primal > 0 && primal < index);
+                assert!(program.fusions.is_empty());
+                let word = |value: usize| (value as u32).to_le_bytes();
+                let mut needle = vec![array_wire::Action::Layout as u8];
+                for value in [stage.index, 1, primal] {
+                    needle.extend(word(value));
+                }
+                let at = launcher
+                    .bytes
+                    .windows(needle.len())
+                    .position(|bytes| bytes == needle)
+                    .unwrap()
+                    + needle.len()
+                    - 4;
+                let tampered = |slot: usize| {
+                    let mut bytes = launcher.bytes.clone();
+                    bytes[at..at + 4].copy_from_slice(&word(slot));
+                    array_wire::Array::decode(&bytes).is_some()
+                };
+                assert!(tampered(primal));
+                // The stage's own result and later slots do not exist yet.
+                assert!(!tampered(index + 1));
+                assert!(!tampered(usize::MAX));
+                // Fusing the squares into their sum would hide `y * y`,
+                // whose extents the reverse pass reads.
+                let mut fused = launcher.bytes.clone();
+                fused.extend_from_slice(array_wire::FUSION);
+                for value in [1, primal, primal + 2, 0] {
+                    fused.extend(word(value));
+                }
+                assert!(array_wire::Array::decode(&fused).is_none());
+            })
+            .unwrap();
+    }
 }
 
 #[test]

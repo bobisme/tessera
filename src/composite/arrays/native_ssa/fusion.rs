@@ -32,6 +32,12 @@ impl NativeArray<'_> {
                 for &slot in &stage.operands {
                     last_use[slot] = Some(index);
                 }
+            } else if let StepAction::Layout(stage) = action {
+                // A tape observes its retained values and every shape it
+                // names, so neither may stay inside a fused region.
+                for slot in stage.operands.iter().copied().chain(stage.layout.slots()) {
+                    last_use[slot] = Some(index);
+                }
             } else if let StepAction::Flatten(slot) = action {
                 last_use[*slot] = Some(index);
             } else if let StepAction::Reshape { source, axes } = action {
@@ -89,6 +95,13 @@ impl NativeArray<'_> {
                 StepAction::Reshape { .. } => Err("reshape-view"),
                 StepAction::Slice { .. } => Err("slice-view"),
                 StepAction::Take { .. } => Err("take-view"),
+                StepAction::Layout(_)
+                    if matches!(ranked.map(|p| &p.steps[index].op), Some(Grad(_))) =>
+                {
+                    Err("reverse-pass")
+                }
+                StepAction::Layout(_) => Err("whole-buffer-kernel"),
+                StepAction::Result { .. } => Err("reverse-pass"),
             }
         };
         let mut barrier = |start, before, reason| {
@@ -221,7 +234,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Matmul => "matmul",
         Kernel::Embedding => "embedding",
         Kernel::SwapAxes { .. } => "layout-change",
-        Kernel::GradientSquare | Kernel::GradientAbs => "reverse-pass",
         Kernel::Exp { .. } => "unary-exp",
         Kernel::Abs => "unary-abs",
     }

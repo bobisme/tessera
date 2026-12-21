@@ -32,7 +32,7 @@ pub enum Action {
     Matmul = 8,
     SwapAxes = 9,
     Flatten = 10,
-    GradientSquare = 11,
+    // 11 was the square-sum gradient; `Layout` runs every reverse pass.
     Reshape = 12,
     Slice = 13,
     SumAxis = 14,
@@ -44,6 +44,10 @@ pub enum Action {
     Sort = 17,
     /// Gather one weight row per integer-valued F32 token ID.
     Embedding = 18,
+    /// A kernel whose private buffers and extents `Layout` describes.
+    Layout = 19,
+    /// Another result of an earlier `Layout` stage, already computed.
+    Result = 20,
 }
 
 impl Action {
@@ -59,7 +63,6 @@ impl Action {
             8 => Self::Matmul,
             9 => Self::SwapAxes,
             10 => Self::Flatten,
-            11 => Self::GradientSquare,
             12 => Self::Reshape,
             13 => Self::Slice,
             14 => Self::SumAxis,
@@ -67,6 +70,8 @@ impl Action {
             16 => Self::Exp,
             17 => Self::Sort,
             18 => Self::Embedding,
+            19 => Self::Layout,
+            20 => Self::Result,
             _ => return None,
         })
     }
@@ -94,6 +99,7 @@ impl<'a> Diagnostic<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
     Fixed(usize),
     Axis(usize, usize),
@@ -106,6 +112,93 @@ impl Extent {
             1 => Some(Self::Axis(cursor.number()?, usize::from(cursor.byte()?))),
             _ => None,
         }
+    }
+}
+
+impl Extent {
+    fn list(cursor: &mut Cursor<'_>) -> Option<Vec<Self>> {
+        let count = cursor.number()?;
+        if count > cursor.0.len() {
+            return None;
+        }
+        (0..count).map(|_| Self::decode(cursor)).collect()
+    }
+
+    fn slot(&self) -> Option<usize> {
+        match *self {
+            Self::Fixed(_) => None,
+            Self::Axis(slot, _) => Some(slot),
+        }
+    }
+}
+
+/// An ordered shape check that runs before a `Layout` kernel allocates.
+#[derive(Clone)]
+pub enum Check<'a> {
+    /// Fail as `bounds` with this detail if any extent is zero.
+    Nonempty(Vec<Extent>, &'a str),
+    /// The element count must be representable and within the array limit.
+    Volume(Vec<Extent>),
+    /// Bound the reduced axes, unless either shape is empty.
+    Terms(Vec<Extent>, Vec<Extent>),
+}
+
+/// Everything a `Layout` kernel receives after its read-only operands. The
+/// kernel derives strides from `extents` and checks every buffer length.
+#[derive(Clone)]
+pub struct Layout<'a> {
+    pub checks: Vec<Check<'a>>,
+    /// Fresh zeroed private buffers, disjoint from each other and from every
+    /// operand. The first `results` are published; the rest are scratch.
+    pub buffers: Vec<Vec<Extent>>,
+    pub results: usize,
+    /// Trailing `i64` arguments.
+    pub extents: Vec<Extent>,
+}
+
+impl<'a> Layout<'a> {
+    /// Bound one kernel's metadata before allocating for it.
+    pub const MAX_BUFFERS: usize = 4096;
+
+    fn decode(cursor: &mut Cursor<'a>) -> Option<Self> {
+        let checks = (0..cursor.byte()?)
+            .map(|_| {
+                Some(match cursor.byte()? {
+                    1 => Check::Nonempty(Extent::list(cursor)?, cursor.text()?),
+                    2 => Check::Volume(Extent::list(cursor)?),
+                    3 => Check::Terms(Extent::list(cursor)?, Extent::list(cursor)?),
+                    _ => return None,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let count = cursor.number()?;
+        let results = cursor.number()?;
+        if !(1..=count).contains(&results) || count > Self::MAX_BUFFERS {
+            return None;
+        }
+        let buffers = (0..count)
+            .map(|_| Extent::list(cursor).filter(|shape| shape.len() <= 8))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            checks,
+            buffers,
+            results,
+            extents: Extent::list(cursor)?,
+        })
+    }
+
+    /// Every slot whose shape this layout reads.
+    pub fn slots(&self) -> impl Iterator<Item = usize> {
+        self.checks
+            .iter()
+            .flat_map(|check| match check {
+                Check::Nonempty(shape, _) | Check::Volume(shape) => [shape.as_slice(), &[]],
+                Check::Terms(shape, reduced) => [shape.as_slice(), reduced],
+            })
+            .chain([self.extents.as_slice()])
+            .chain(self.buffers.iter().map(Vec::as_slice))
+            .flatten()
+            .filter_map(Extent::slot)
     }
 }
 
@@ -125,6 +218,7 @@ pub struct Stage<'a> {
     pub reshape: Option<Vec<ViewAxis>>,
     /// Required prefix length of a `Take` view.
     pub count: Option<usize>,
+    pub layout: Option<Layout<'a>>,
     pub arithmetic: Vec<(usize, Diagnostic<'a>)>,
     pub shape_error: Option<Diagnostic<'a>>,
 }
@@ -246,18 +340,23 @@ impl<'a> Array<'a> {
             } else {
                 let action = Action::decode(cursor.byte()?)?;
                 let index = cursor.number()?;
-                let operands = cursor.byte()?;
+                let operands = if matches!(action, Action::Layout) {
+                    cursor.number()?
+                } else {
+                    usize::from(cursor.byte()?)
+                };
                 if operands
-                    > if matches!(action, Action::Slice) {
-                        3
-                    } else {
-                        2
+                    > match action {
+                        Action::Layout => cursor.0.len(),
+                        Action::Slice => 3,
+                        _ => 2,
                     }
                 {
                     return None;
                 }
                 if matches!(action, Action::Slice) && operands != 3
-                    || matches!(action, Action::Exp | Action::Sort) && operands != 1
+                    || matches!(action, Action::Exp | Action::Sort | Action::Result)
+                        && operands != 1
                     || matches!(action, Action::Embedding) && operands != 2
                     || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
                         && operands != 0
@@ -324,8 +423,17 @@ impl<'a> Array<'a> {
                 } else {
                     None
                 };
-                let count = cursor.byte()?;
-                if count > 2 {
+                let layout = if matches!(action, Action::Layout) {
+                    Some(Layout::decode(&mut cursor)?)
+                } else {
+                    None
+                };
+                let count = if layout.is_some() {
+                    cursor.number()?
+                } else {
+                    usize::from(cursor.byte()?)
+                };
+                if count > if layout.is_some() { cursor.0.len() } else { 2 } {
                     return None;
                 }
                 let arithmetic = (0..count)
@@ -343,6 +451,7 @@ impl<'a> Array<'a> {
                     axes,
                     reshape,
                     count: prefix,
+                    layout,
                     arithmetic,
                     shape_error,
                 })
@@ -400,6 +509,7 @@ impl<'a> Array<'a> {
                 previous_end = end;
             }
         }
+        tape_order(&boundaries, &fusions)?;
         let mut fields = vec![(label, result)];
         if let Some(rest) = cursor.0.strip_prefix(FIELDS) {
             cursor.0 = rest;
@@ -487,4 +597,37 @@ impl<'a> Array<'a> {
             contracts,
         })
     }
+}
+
+/// Check what a `Layout` stage may observe. Each operand, and each slot whose
+/// extents it reads, must exist before the stage and must have been
+/// materialized rather than kept inside a fused region. An extra result must
+/// name an earlier stage that computed it. A reverse pass therefore cannot
+/// read a primal that was never retained.
+fn tape_order(boundaries: &[Boundary<'_>], fusions: &[Fusion]) -> Option<()> {
+    let hidden = |slot: usize| {
+        fusions
+            .iter()
+            .any(|region| region.start < slot && slot < region.end)
+    };
+    for (index, boundary) in boundaries.iter().enumerate() {
+        let Some(stage) = &boundary.stage else { break };
+        if let Some(layout) = &stage.layout
+            && stage
+                .operands
+                .iter()
+                .copied()
+                .chain(layout.slots())
+                .any(|slot| slot > index || hidden(slot))
+        {
+            return None;
+        }
+        if matches!(stage.action, Action::Result) {
+            let source = boundaries[..index].get(stage.index)?.stage.as_ref()?;
+            if stage.operands[0] >= source.layout.as_ref()?.results {
+                return None;
+            }
+        }
+    }
+    Some(())
 }

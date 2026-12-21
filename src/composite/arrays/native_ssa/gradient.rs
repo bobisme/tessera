@@ -1,126 +1,388 @@
-//! A deliberately narrow typed reverse rule with a shared gradient target.
-//! All forward stages execute first. The caller retains the input and loss.
+//! Lower the operations whose private buffers and extents are metadata:
+//! contraction, normalization, attention, and every reverse pass.
+//!
+//! The reverse pass is the interpreter's own plan (`Step::rule`), restricted
+//! to the steps whose adjoint exists. One driver per loss runs at that loss's
+//! first `grad` step, so its failures keep their place among later stages.
+//! Every other `grad` of the loss publishes another result of that driver.
 use super::*;
+use crate::native_ssa::launcher::array_wire::{Check, Extent, Layout};
+use crate::native_ssa::storage::{Contract, Contracts, Param, ResultMode};
+use kernel::layout::{Arg, Definition, Forward, Roles, extents, retained};
+use kernel::reverse::{Pull, unique};
 
-/// Verify the exact generated leaf function, independently of unrelated
-/// forward kernels. Preserve function IDs embedded in its local value IDs.
-pub(super) fn verify_kernel(
-    module: &ssa::Module,
-    function: ssa::FunctionId,
-) -> Result<(), ExecutionFailure> {
-    use ssa::storage::{Contract, Contracts, Param, ResultMode};
-    let mut isolated = module.clone();
-    let body = isolated
-        .functions
-        .get(function.0)
-        .cloned()
-        .ok_or_else(|| unsupported("grad", "missing generated reverse kernel"))?;
-    if body.body.as_ref().is_none_or(|body| {
-        body.blocks.iter().any(|block| {
-            block
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.op, ssa::Op::Call(..)))
-                || block
-                    .exit
-                    .as_ref()
-                    .is_some_and(|exit| matches!(exit.term, ssa::Terminator::TryCall { .. }))
-        })
-    }) {
-        return Err(unsupported(
-            "grad",
-            "reverse storage check requires a leaf kernel",
-        ));
+pub(super) struct LayoutStage {
+    pub(super) function: ssa::FunctionId,
+    /// Read-only operand slots; the launcher keeps their roots alive.
+    pub(super) operands: Vec<usize>,
+    pub(super) layout: Layout<'static>,
+    /// The reference failure for each arithmetic site.
+    pub(super) failures: Vec<(ssa::SiteId, ExecutionFailure)>,
+    /// Private-ABI violations, never a program failure.
+    pub(super) bounds: Vec<ssa::SiteId>,
+}
+
+fn axes(slot: usize, ranks: &[usize]) -> Vec<Extent> {
+    (0..ranks[slot])
+        .map(|axis| Extent::Axis(slot, axis))
+        .collect()
+}
+
+/// Split ordered kernel arguments into launcher operands and extents.
+fn split(roles: &Roles) -> (Vec<usize>, Vec<Extent>) {
+    let operands = roles.iter().filter_map(|(arg, _)| match *arg {
+        Arg::Primal(slot) => Some(slot),
+        _ => None,
+    });
+    let extents = roles.iter().filter_map(|(arg, _)| match *arg {
+        Arg::Extent(slot, axis) => Some(Extent::Axis(slot, axis)),
+        _ => None,
+    });
+    (operands.collect(), extents.collect())
+}
+
+/// Steps with an adjoint, in execution order of the reverse pass.
+fn reached<'a>(plan: &'a Plan, loss: usize, targets: &[usize]) -> Vec<Pull<'a>> {
+    let rules = plan.rules(loss);
+    let mut active = vec![false; loss + 1];
+    for &slot in targets {
+        // A target admitted after the loss cannot influence it.
+        if let Some(active) = active.get_mut(slot) {
+            *active = true;
+        }
     }
-    let mut contracts = Contracts::new();
+    for (index, &(source, _, rule)) in rules.iter().enumerate() {
+        active[index + 1] |= rule
+            .sources(source)
+            .into_iter()
+            .flatten()
+            .any(|slot| active[slot]);
+    }
+    let mut live = vec![false; loss + 1];
+    live[loss] = true;
+    let mut pulls = Vec::new();
+    for (index, &(source, _, rule)) in rules.iter().enumerate().rev() {
+        let slot = index + 1;
+        if !live[slot] || !active[slot] || matches!(rule, Rule::Input) {
+            continue;
+        }
+        let targets = unique(
+            rule.sources(source)
+                .into_iter()
+                .flatten()
+                .filter(|&slot| active[slot]),
+        );
+        for &target in &targets {
+            live[target] = true;
+        }
+        pulls.push(Pull {
+            rule,
+            source,
+            slot,
+            targets,
+        });
+    }
+    pulls
+}
+
+/// Check the kernels in `contracts` against the storage modes their argument
+/// roles imply. Unrelated kernels keep their IDs but lose their bodies.
+pub(super) fn verify_kernels(
+    module: &ssa::Module,
+    contracts: &Contracts,
+) -> Result<(), ExecutionFailure> {
+    let mut isolated = module.clone();
+    let mut contracts = contracts.clone();
     for (index, other) in isolated.functions.iter_mut().enumerate() {
-        let contract = if index == function.0 {
-            Contract {
-                params: vec![Param::Read, Param::Scalar, Param::Write],
-                results: vec![],
-            }
-        } else {
-            other.body = None;
-            // This leaf cannot call these placeholders; an external
-            // declaration cannot carry the private checked-call ABI.
-            other.signature.can_fail = false;
-            let params = other
-                .signature
-                .params
-                .iter()
-                .map(|ty| match ty {
-                    ssa::Type::Scalar(_) => Param::Scalar,
-                    ssa::Type::Buffer(_) => Param::Read,
-                })
-                .collect();
-            let results = other
-                .signature
-                .results
-                .iter()
-                .map(|ty| match ty {
-                    ssa::Type::Scalar(_) => Ok(ResultMode::Scalar),
-                    ssa::Type::Buffer(_) => Err(unsupported(
-                        "grad",
-                        "reverse storage check cannot isolate owned results",
-                    )),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Contract { params, results }
-        };
-        contracts.insert(ssa::FunctionId(index), contract);
+        let id = ssa::FunctionId(index);
+        if contracts.contains_key(&id) {
+            continue;
+        }
+        other.body = None;
+        // No checked kernel calls these placeholders; an external
+        // declaration cannot carry the private checked-call ABI.
+        other.signature.can_fail = false;
+        let params = other.signature.params.iter().map(|ty| match ty {
+            ssa::Type::Scalar(_) => Param::Scalar,
+            ssa::Type::Buffer(_) => Param::Read,
+        });
+        let params = params.collect();
+        let results = other.signature.results.iter().map(|ty| match ty {
+            ssa::Type::Scalar(_) => Ok(ResultMode::Scalar),
+            ssa::Type::Buffer(_) => Err(unsupported(
+                "grad",
+                "array storage check cannot isolate owned results",
+            )),
+        });
+        let results = results.collect::<Result<_, _>>()?;
+        contracts.insert(id, Contract { params, results });
     }
     isolated
         .verify()
         .map_err(invalid_ssa)?
         .verify_storage(&contracts)
-        .map_err(|error| unsupported("grad", format!("native reverse storage check: {error}")))?;
+        .map_err(|error| unsupported("grad", format!("native array storage check: {error}")))?;
     Ok(())
 }
 
-/// The reverse kernel for `grad(sum (x × x), x)` or `grad(sum (abs x), x)`,
-/// optionally through one flatten of `x`.
-pub(super) fn reverse_rule(
-    plan: &Plan,
-    index: usize,
-    loss: usize,
-    element: ssa::Scalar,
-) -> Option<Kernel> {
-    if !matches!(element, ssa::Scalar::F32 | ssa::Scalar::F64)
-        || plan.inputs.len() != 1
-        || plan.slots[0].is_empty()
-        || index + 1 != plan.steps.len()
-        || !matches!(plan.result_layout, crate::products::Layout::Leaf(slot) if slot == index + 1)
-        || plan.steps.iter().any(|step| step.shared_forward.is_some())
-    {
-        return None;
-    }
-    let grad = &plan.steps[index];
-    if grad.src != 0 || !matches!(grad.op, Grad(id) if id == loss) {
-        return None;
-    }
-    let rule = |step: &Step, source: usize| match step.op {
-        _ if step.src != source => None,
-        Binary("*", rhs) if rhs == source => Some(Kernel::GradientSquare),
-        Unary("abs") => Some(Kernel::GradientAbs),
-        _ => None,
-    };
-    let (kernel, forward) = match plan.steps.as_slice() {
-        [forward, sum, _] if matches!(sum.op, Sum) && sum.src == 1 && loss == 2 => {
-            (rule(forward, 0)?, 1)
+impl NativeArray<'_> {
+    pub(super) fn origin(&self, index: usize) -> ssa::Origin {
+        let (_, origin, call) = self.site(index);
+        match self.linked {
+            Some(linked) => ssa::Origin::from_linked(
+                linked,
+                Some(index + 1),
+                origin,
+                call.into_iter().collect(),
+            ),
+            None => ssa::Origin {
+                graph_slot: Some(index + 1),
+                operation: origin,
+                inlined_at: call.into_iter().collect(),
+            },
         }
-        [flat, forward, sum, _]
-            if matches!(flat.op, Flatten)
-                && flat.src == 0
-                && matches!(sum.op, Sum)
-                && sum.src == 2
-                && loss == 3 =>
-        {
-            (rule(forward, 1)?, 2)
+    }
+
+    /// Lower a contraction, normalization or attention step, if it is one.
+    pub(super) fn forward_layout(
+        &mut self,
+        plan: &Plan,
+        index: usize,
+    ) -> Result<bool, ExecutionFailure> {
+        let step = &plan.steps[index];
+        let ranks: Vec<_> = plan.slots.iter().map(Vec::len).collect();
+        if matches!(step.op, Normalize(..) | Attention(..)) && self.element != ssa::Scalar::F64 {
+            return Err(self.refuse(
+                index,
+                "only Real normalization is supported; F32 uses different binary32 formulas",
+            ));
         }
-        _ => return None,
-    };
-    // The sum is scalar and the forward stage has the same logical extent
-    // as the target; no broadcasting or additional reverse rules are admitted.
-    (plan.slots[loss].is_empty() && plan.slots[forward].len() == plan.slots[forward - 1].len())
-        .then_some(kernel)
+        let mut labels = vec![];
+        let mut keys = vec![];
+        let (slots, forward, checks, buffers, reasons) = match &step.op {
+            Contract(names, out, rhs) => {
+                let slots: Vec<_> = [step.src].into_iter().chain(*rhs).collect();
+                labels.extend(names.iter().map(String::as_str));
+                // The typed plan already matched extents, so each label can
+                // stand for its own extent while ordering the loops.
+                let shapes: Vec<_> = labels.iter().map(|names| names.as_bytes()).collect();
+                (keys, _) = super::super::layout(&labels, &shapes, out)
+                    .map_err(|error| self.array_failure(index, error))?;
+                let extent = |key: &u8| {
+                    labels
+                        .iter()
+                        .zip(&slots)
+                        .find_map(|(names, &slot)| {
+                            let axis = names.bytes().position(|name| name == *key)?;
+                            Some(Extent::Axis(slot, axis))
+                        })
+                        .expect("typed contraction label")
+                };
+                let shape: Vec<_> = keys[..out.len()].iter().map(extent).collect();
+                let reduced = keys[out.len()..].iter().map(extent).collect();
+                (
+                    slots,
+                    None,
+                    vec![
+                        Check::Volume(shape.clone()),
+                        Check::Terms(shape.clone(), reduced),
+                    ],
+                    vec![shape],
+                    ["einsum product overflow", "einsum sum overflow"],
+                )
+            }
+            &Normalize(axis, layer) => (
+                vec![step.src],
+                Some(Forward::Normalize {
+                    source: step.src,
+                    axis,
+                    layer,
+                }),
+                vec![Check::Nonempty(
+                    vec![Extent::Axis(step.src, axis)],
+                    "normalization needs a nonempty axis",
+                )],
+                vec![axes(step.src, &ranks)],
+                [""; 2],
+            ),
+            &Attention(key, value) => {
+                let h = ranks[step.src] - 2;
+                let keys = Extent::Axis(key, h);
+                let mut scores = axes(step.src, &ranks);
+                scores[h + 1] = keys;
+                let mut result = scores.clone();
+                result[h + 1] = Extent::Axis(value, h + 1);
+                (
+                    vec![step.src, key, value],
+                    Some(Forward::Attention([step.src, key, value])),
+                    vec![
+                        Check::Nonempty(
+                            vec![Extent::Axis(step.src, h + 1), keys],
+                            "attention needs nonempty depth and keys",
+                        ),
+                        Check::Volume(scores),
+                    ],
+                    vec![result, vec![keys]],
+                    ["non-finite matrix product", ""],
+                )
+            }
+            _ => return Ok(false),
+        };
+        let forward = forward.unwrap_or(Forward::Contract {
+            slots: &slots,
+            labels: &labels,
+            keys: &keys,
+            kept: buffers[0].len(),
+        });
+        let distinct = unique(slots.iter().copied());
+        let mut roles: Roles = distinct.iter().map(|&s| retained(s, &ranks)).collect();
+        roles.push((Arg::Output, Param::Write));
+        roles.extend((1..buffers.len()).map(|i| (Arg::Scratch(i - 1), Param::Write)));
+        roles.extend(extents(&distinct, &ranks));
+        let operation = self.site(index).0;
+        let definition = Definition {
+            name: format!("slot{}_{operation}", index + 1),
+            operation,
+            origin: self.origin(index),
+            element: self.element,
+            ranks: &ranks,
+            roles: &roles,
+        };
+        let (function, sites) =
+            kernel::layout::compile(&mut self.module, &mut self.storage, definition, forward)
+                .map_err(invalid_ssa)?;
+        let failures = [sites.arithmetic, sites.accumulation]
+            .into_iter()
+            .flatten()
+            .zip(reasons)
+            .filter(|(_, reason)| !reason.is_empty())
+            .map(|(site, reason)| {
+                let error = TensorFailure::arithmetic(reason);
+                (site, self.array_failure(index, error))
+            })
+            .collect();
+        let (operands, extents) = split(&roles);
+        self.steps.push(StepAction::Layout(LayoutStage {
+            function,
+            operands,
+            layout: Layout {
+                checks,
+                buffers,
+                results: 1,
+                extents,
+            },
+            failures,
+            bounds: sites.bounds.into_iter().collect(),
+        }));
+        Ok(true)
+    }
+
+    /// Lower `grad(loss, target)`. The first one for a loss runs its driver.
+    pub(super) fn reverse_layout(
+        &mut self,
+        plan: &Plan,
+        index: usize,
+        loss: usize,
+    ) -> Result<(), ExecutionFailure> {
+        let targets = plan.targets(loss);
+        let source = plan.steps[index].src;
+        let first = plan
+            .steps
+            .iter()
+            .position(|step| matches!(step.op, Grad(id) if id == loss))
+            .expect("this step differentiates the loss");
+        if first != index {
+            let result = targets.iter().position(|&slot| slot == source);
+            self.steps.push(StepAction::Result {
+                stage: first,
+                result: result.expect("collected gradient target"),
+            });
+            return Ok(());
+        }
+        let ranks: Vec<_> = plan.slots.iter().map(Vec::len).collect();
+        let pulls = reached(plan, loss, &targets);
+        // Each argument of the driver becomes one private-ABI word pair.
+        if pulls.len() > MAX_PULLS {
+            return Err(self.refuse(index, "the reverse pass has too many steps"));
+        }
+        let definition = Definition {
+            name: format!("slot{}_grad", index + 1),
+            operation: "grad",
+            origin: self.origin(index),
+            element: self.element,
+            ranks: &ranks,
+            roles: &vec![],
+        };
+        let site = |slot: usize| (self.site(slot - 1).0, self.origin(slot - 1));
+        // `site` borrows `self`, so build into a copy of the module.
+        let mut module = self.module.clone();
+        let mut contracts = self.storage.clone();
+        let tape = kernel::reverse::compile(
+            &mut module,
+            &mut contracts,
+            &pulls,
+            (loss, &targets),
+            definition,
+            site,
+        )
+        .map_err(invalid_ssa)?
+        .map_err(|pull| {
+            self.refuse(
+                pulls[pull].slot - 1,
+                "its derivative has no native reverse rule",
+            )
+        })?;
+        self.module = module;
+        self.storage = contracts;
+        let mut failures = Vec::new();
+        let mut bounds = Vec::new();
+        for (pull, sites) in pulls.iter().zip(&tape.sites) {
+            bounds.extend(sites.bounds);
+            for (site, reason) in [sites.arithmetic, sites.accumulation]
+                .into_iter()
+                .zip(pull.failure_reasons())
+            {
+                if let (Some(site), Some(reason)) = (site, reason) {
+                    let error = TensorFailure::Backward {
+                        slot: pull.slot,
+                        line: plan.steps[pull.slot - 1].line,
+                        failure: Box::new(TensorFailure::arithmetic(reason)),
+                    };
+                    let failure = plan.backward_failure(error, Some(&plan.steps[index]));
+                    failures.push((site, self.remap(failure)));
+                }
+            }
+        }
+        let adjoints = tape.roles.iter().filter_map(|(arg, _)| match *arg {
+            Arg::Adjoint(slot) => Some(axes(slot, &ranks)),
+            _ => None,
+        });
+        let scratch = tape.scratch.iter().map(|shape| {
+            shape
+                .iter()
+                .map(|&(slot, axis)| Extent::Axis(slot, axis))
+                .collect()
+        });
+        let buffers: Vec<_> = adjoints.chain(scratch).collect();
+        if buffers.len() > Layout::MAX_BUFFERS {
+            return Err(self.refuse(index, "the reverse pass needs too many private buffers"));
+        }
+        let (operands, extents) = split(&tape.roles);
+        self.steps.push(StepAction::Layout(LayoutStage {
+            function: tape.driver,
+            operands,
+            layout: Layout {
+                checks: vec![],
+                buffers,
+                results: targets.len(),
+                extents,
+            },
+            failures,
+            bounds,
+        }));
+        Ok(())
+    }
 }
+
+/// Bounds generated code; a differentiated program is far smaller.
+const MAX_PULLS: usize = 1024;

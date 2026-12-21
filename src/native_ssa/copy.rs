@@ -15,9 +15,15 @@ pub(super) fn remap(
         instruction.results.iter_mut().for_each(&value);
         match &mut instruction.op {
             Op::Const(_) | Op::EmptyText | Op::EmptySpan => {}
-            Op::I64ToF64(a) | Op::CheckedExp(a) | Op::CheckedF32ToI64(a) | Op::Len(a) => value(a),
+            Op::I64ToF64(a)
+            | Op::CheckedExp(a)
+            | Op::CheckedSqrt(a)
+            | Op::SignBit(a)
+            | Op::CheckedF32ToI64(a)
+            | Op::Len(a) => value(a),
             Op::Checked(_, a, b)
             | Op::Compare(_, a, b)
+            | Op::CheckedHypot(a, b)
             | Op::Load(a, b)
             | Op::WrapAdd(a, b)
             | Op::WrapSub(a, b)

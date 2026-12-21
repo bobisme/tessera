@@ -1,6 +1,7 @@
 use super::*;
 use crate::native_ssa::{Constant, Verified, eval};
 
+mod reverse;
 mod trial_replay;
 
 #[test]
@@ -69,13 +70,21 @@ fn evaluate(
             }
         }
     }
+    let zero = match call.element {
+        ssa::Scalar::I64 => Constant::I64(0),
+        ssa::Scalar::F32 => Constant::F32(0),
+        ssa::Scalar::F64 => Constant::F64(0),
+        ssa::Scalar::Bool | ssa::Scalar::Utf8 => unreachable!(),
+    };
+    let private = memory.len();
+    for shape in &call.buffers {
+        args.push(eval::Value::Buffer(memory.len()));
+        memory.push(eval::Buffer {
+            element: call.element,
+            cells: vec![zero; shape.iter().product()],
+        });
+    }
     if let Some(n) = call.capacity {
-        let zero = match call.element {
-            ssa::Scalar::I64 => Constant::I64(0),
-            ssa::Scalar::F32 => Constant::F32(0),
-            ssa::Scalar::F64 => Constant::F64(0),
-            ssa::Scalar::Bool | ssa::Scalar::Utf8 => unreachable!(),
-        };
         args.push(eval::Value::Buffer(memory.len()));
         memory.push(eval::Buffer {
             element: call.element,
@@ -94,6 +103,16 @@ fn evaluate(
             KernelReply::Failed { site, lane }
         }
         Err(error) => panic!("unexpected private ABI oracle error: {error:?}"),
+        Ok(_) if !call.buffers.is_empty() => KernelReply::Buffers(
+            memory
+                .drain(private..)
+                .zip(&call.buffers)
+                .map(|(buffer, shape)| match shape.as_slice() {
+                    [] => Value::Scalar(buffer.cells[0]),
+                    _ => Value::Dense(buffer.cells),
+                })
+                .collect(),
+        ),
         Ok(result) => {
             if call.capacity.is_some() {
                 let mut data = memory.pop().unwrap().cells;
@@ -181,54 +200,6 @@ fn ranked<T: Element>(
 }
 
 #[test]
-fn square_reverse_storage_contract_checks_read_and_private_write() {
-    use ssa::storage::{Contract, Contracts, Param};
-    for (kernel, element) in [
-        (Kernel::GradientSquare, ssa::Scalar::F32),
-        (Kernel::GradientSquare, ssa::Scalar::F64),
-        (Kernel::GradientAbs, ssa::Scalar::F32),
-        (Kernel::GradientAbs, ssa::Scalar::F64),
-    ] {
-        let mut module = ssa::Module::default();
-        let (id, _) = kernel::compile(
-            &mut module,
-            kernel,
-            element,
-            false,
-            "gradient",
-            "grad",
-            ssa::Origin::default(),
-        )
-        .unwrap();
-        let mut contracts = Contracts::new();
-        contracts.insert(
-            id,
-            Contract {
-                params: vec![Param::Read, Param::Scalar, Param::Write],
-                results: vec![],
-            },
-        );
-        module.verify().unwrap().verify_storage(&contracts).unwrap();
-        contracts.get_mut(&id).unwrap().params[2] = Param::Read;
-        assert!(module.verify().unwrap().verify_storage(&contracts).is_err());
-        let mut bad = module.clone();
-        let body = bad.functions[id.0].body.as_mut().unwrap();
-        let source = body.blocks[0].params[0];
-        let mut changed = false;
-        for block in &mut body.blocks {
-            for instruction in &mut block.instructions {
-                if let ssa::Op::Store(buffer, ..) = &mut instruction.op {
-                    *buffer = source;
-                    changed = true;
-                }
-            }
-        }
-        assert!(changed);
-        assert!(gradient::verify_kernel(&bad, id).is_err());
-    }
-}
-
-#[test]
 fn square_sum_reverse_accumulates_shared_target_in_order() {
     use Constant::{F32, F64};
     let real = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x * x),x)\n";
@@ -278,8 +249,12 @@ fn square_sum_reverse_accumulates_shared_target_in_order() {
         )
     );
     let flat = "f : Matrix Real m n → Matrix Real m n\nf(x) ← grad(sum ((x → flatten) * (x → flatten)),x)\n";
-    // Two syntactically distinct views are not admitted by this first rule.
-    assert!(Program::parse(flat).unwrap().native_array(None).is_err());
+    // Two distinct views of one input accumulate through separate adjoints.
+    let inputs = [1.0, -2.0, 3.0, -4.0];
+    assert_eq!(
+        ranked(flat, &inputs, "m=2,n=2", encode64).0,
+        ranked(shared_view, &inputs, "m=2,n=2", encode64).0
+    );
 }
 
 #[test]
@@ -633,17 +608,17 @@ fn abs_and_its_reverse_match_the_oracle_at_zero_and_the_integer_minimum() {
         let (got, lanes) = ranked(&source, &[1.0, -0.0, 0.0, 1.0], "m=2,n=2", encode64);
         let failure = got.unwrap_err();
         assert!(failure.message.contains("abs derivative undefined at zero"));
-        assert_eq!(lanes, [Some(1)]);
+        // The reference names the step, not a position.
+        assert_eq!(lanes, [None]);
     }
     let single = "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x → abs),x)\n";
     let (got, _) = ranked(single, &[-0.5, 2.0], "", encode32);
     let expected = [-1.0, 1.0].map(encode32);
     assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
     assert!(ranked(single, &[], "", encode32).0.is_ok());
-    // A weighted objective is not the admitted reverse rule.
     let weighted = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum ((x → abs) * x),x)\n";
-    let program = Program::parse(weighted).unwrap();
-    assert!(program.native_array(None).is_err());
+    assert!(ranked(weighted, &[-0.5, 2.0], "", encode64).0.is_ok());
+    assert!(ranked(weighted, &[-0.5, 0.0], "", encode64).0.is_err());
 }
 
 #[test]

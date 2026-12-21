@@ -5,7 +5,10 @@ use super::*;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa as ssa;
-use crate::native_ssa::launcher::array_wire::{MAX_FIELDS, ViewAxis, ViewFactor};
+use crate::native_ssa::launcher::array_wire::{
+    Check, Extent, Layout, MAX_FIELDS, ViewAxis, ViewFactor,
+};
+use crate::native_ssa::storage::Contracts;
 
 mod bind;
 mod fusion;
@@ -39,9 +42,6 @@ enum Kernel {
     Matmul,
     /// Copy the weight row named by each integer-valued F32 token ID.
     Embedding,
-    GradientSquare,
-    /// Reverse of `sum (abs x)`: the sign of each element, failing at zero.
-    GradientAbs,
     /// Swapping an axis with itself is a fresh logical-order copy (`compact`).
     SwapAxes {
         axes: [usize; 2],
@@ -87,6 +87,14 @@ enum StepAction {
         count: usize,
     },
     Run(Stage),
+    /// A kernel with metadata-described buffers: contraction, normalization,
+    /// attention or a whole reverse pass.
+    Layout(gradient::LayoutStage),
+    /// Another gradient computed by the `Layout` stage of an earlier step.
+    Result {
+        stage: usize,
+        result: usize,
+    },
 }
 
 pub(crate) struct NativeArray<'a> {
@@ -103,6 +111,8 @@ pub(crate) struct NativeArray<'a> {
     /// boundary: preconditions after input admission, before any stage,
     /// and promises on published slots before anything is published.
     contracts: Vec<crate::contract::ClauseTemplate>,
+    /// Storage modes of every `Layout` kernel, from its argument roles.
+    storage: Contracts,
 }
 
 /// Stock output fields when every printed field is a whole slot. Nested
@@ -142,6 +152,9 @@ pub(crate) struct Invocation {
     pub(crate) shape: Vec<usize>,
     pub(crate) capacity: Option<usize>,
     pub(crate) scalars: Vec<ssa::Constant>,
+    /// Shapes of a `Layout` stage's private zeroed buffers, passed between
+    /// the operands and `scalars`. Reply with every buffer, in this order.
+    pub(crate) buffers: Vec<Vec<usize>>,
 }
 
 pub(crate) enum KernelReply<T> {
@@ -149,6 +162,7 @@ pub(crate) enum KernelReply<T> {
         value: T,
         written: Option<usize>,
     },
+    Buffers(Vec<T>),
     Failed {
         site: ssa::SiteId,
         lane: Option<i64>,
@@ -220,10 +234,10 @@ impl<'a> NativeArray<'a> {
                 continue;
             }
             if let Grad(loss) = step.op {
-                let Some(kernel) = gradient::reverse_rule(plan, index, loss, element) else {
-                    return Err(entry.refuse(index, "outside the supported native reverse slice"));
-                };
-                entry.add_stage(index, kernel, vec![step.src, loss], false)?;
+                entry.reverse_layout(plan, index, loss)?;
+                continue;
+            }
+            if entry.forward_layout(plan, index)? {
                 continue;
             }
             let (kernel, args) = ranked_kernel(plan, index, element)
@@ -232,6 +246,11 @@ impl<'a> NativeArray<'a> {
             // zero: the reference starts at +0 and performs one addition.
             let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
             entry.add_stage(index, kernel, args, scalar_sum)?;
+        }
+        if !entry.storage.is_empty() {
+            // Refuse before any artifact exists if a tape read or an adjoint
+            // write could leave its buffer or reach a borrowed primal.
+            gradient::verify_kernels(&entry.module, &entry.storage)?;
         }
         Ok(entry)
     }
@@ -318,6 +337,7 @@ impl<'a> NativeArray<'a> {
             result: fields[0].1,
             fields,
             contracts: Vec::new(),
+            storage: Contracts::new(),
         }
     }
 
@@ -328,20 +348,8 @@ impl<'a> NativeArray<'a> {
         operands: Vec<usize>,
         scalar_sum: bool,
     ) -> Result<(), ExecutionFailure> {
-        let (name, origin, call) = self.site(index);
-        let origin = match self.linked {
-            Some(linked) => ssa::Origin::from_linked(
-                linked,
-                Some(index + 1),
-                origin,
-                call.into_iter().collect(),
-            ),
-            None => ssa::Origin {
-                graph_slot: Some(index + 1),
-                operation: origin,
-                inlined_at: call.into_iter().collect(),
-            },
-        };
+        let (name, ..) = self.site(index);
+        let origin = self.origin(index);
         let (function, sites) = kernel::compile(
             &mut self.module,
             operation,
@@ -352,9 +360,6 @@ impl<'a> NativeArray<'a> {
             origin,
         )
         .map_err(invalid_ssa)?;
-        if matches!(operation, Kernel::GradientSquare | Kernel::GradientAbs) {
-            gradient::verify_kernel(&self.module, function)?;
-        }
         self.steps.push(StepAction::Run(Stage {
             function,
             kernel: operation,
@@ -526,25 +531,6 @@ impl<'a> NativeArray<'a> {
     ) -> ExecutionFailure {
         match self.source {
             Source::Ranked(_) => {
-                if matches!(kernel, Kernel::GradientSquare | Kernel::GradientAbs) {
-                    let Source::Ranked(plan) = self.source else {
-                        unreachable!()
-                    };
-                    let reason = if matches!(kernel, Kernel::GradientAbs) {
-                        "abs derivative undefined at zero"
-                    } else {
-                        "non-finite gradient"
-                    };
-                    let square = index - 2;
-                    return self.remap(plan.backward_failure(
-                        TensorFailure::Backward {
-                            slot: square + 1,
-                            line: plan.steps[square].line,
-                            failure: Box::new(TensorFailure::arithmetic(reason)),
-                        },
-                        Some(&plan.steps[index]),
-                    ));
-                }
                 if matches!(kernel, Kernel::Matmul) {
                     // The private reply includes the cell lane. The Rust
                     // diagnostic has no index for matrix arithmetic.
@@ -586,12 +572,6 @@ impl<'a> NativeArray<'a> {
             Kernel::Sort => {
                 let len = shapes[stage.operands[0]][0];
                 (vec![len], Some(len))
-            }
-            Kernel::GradientSquare | Kernel::GradientAbs => {
-                let shape = shapes[stage.operands[0]].clone();
-                let count =
-                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
-                (shape, Some(count))
             }
             Kernel::SumAxis { axis } => {
                 let input = &shapes[stage.operands[0]];
@@ -716,6 +696,7 @@ impl<'a> NativeArray<'a> {
             shape,
             capacity,
             scalars,
+            buffers: vec![],
         })
     }
 }
@@ -801,6 +782,62 @@ impl BoundArray<'_, '_> {
                     values.push(Some(value));
                     (values.len() - 1, vec![*count])
                 }
+                StepAction::Layout(stage) => {
+                    let bound = view_ops::bind_layout(&stage.layout, &shapes)
+                        .ok_or_else(protocol_error)?
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    let call = Invocation {
+                        function: stage.function,
+                        element: entry.element,
+                        shape: vec![],
+                        capacity: None,
+                        scalars: bound
+                            .extents
+                            .iter()
+                            .map(|&n| ssa::Constant::I64(n as i64))
+                            .collect(),
+                        buffers: bound.buffers,
+                    };
+                    let args = stage
+                        .operands
+                        .iter()
+                        .map(|&i| values[roots[i]].as_ref().expect("retained operand"))
+                        .collect::<Vec<_>>();
+                    match invoke(module, &call, &args)? {
+                        KernelReply::Buffers(buffers) if buffers.len() == call.buffers.len() => {
+                            let first = values.len();
+                            let results = buffers.into_iter().take(stage.layout.results);
+                            values.extend(results.map(Some));
+                            (first, call.buffers[0].clone())
+                        }
+                        KernelReply::Failed { site, lane: None } => {
+                            if let Some((_, failure)) =
+                                stage.failures.iter().find(|(id, _)| *id == site)
+                            {
+                                return Err(failure.clone());
+                            }
+                            if stage.bounds.contains(&site) {
+                                return Err(module
+                                    .static_failure(site)
+                                    .ok_or_else(protocol_error)?);
+                            }
+                            return Err(protocol_error());
+                        }
+                        _ => return Err(protocol_error()),
+                    }
+                }
+                StepAction::Result { stage, result } => {
+                    let StepAction::Layout(source) = &entry.steps[*stage] else {
+                        return Err(protocol_error());
+                    };
+                    let shape = source.layout.buffers[*result].iter().map(|extent| {
+                        let Extent::Axis(slot, axis) = *extent else {
+                            unreachable!("gradient shapes name slots")
+                        };
+                        shapes[slot][axis]
+                    });
+                    (roots[stage + 1] + result, shape.collect())
+                }
                 StepAction::Run(stage) => {
                     let call = entry.prepare(index, stage, &shapes)?;
                     let args = stage
@@ -820,6 +857,7 @@ impl BoundArray<'_, '_> {
                             values.push(Some(value));
                             (values.len() - 1, shape)
                         }
+                        KernelReply::Buffers(_) => return Err(protocol_error()),
                         KernelReply::Failed { site, lane } if Some(site) == stage.sites.token => {
                             let tokens = volume_checked(&shapes[stage.operands[1]])
                                 .expect("bound token IDs");
@@ -881,7 +919,6 @@ impl Kernel {
             Self::Sum => "sum overflow",
             Self::SumAxis { .. } => "axis sum overflow",
             Self::Binary { .. } => "elementwise overflow or division by zero",
-            Self::GradientSquare => "non-finite gradient",
             Self::Exp { .. } => "exp overflow or invalid argument",
             Self::Abs => "abs overflow or invalid argument",
             _ => unreachable!("kernel has no indexed arithmetic failure"),

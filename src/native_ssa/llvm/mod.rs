@@ -15,6 +15,7 @@ const DATA_LAYOUT: &str =
 const FUNCTION_PREFIX: &str = "tessera_fn_";
 const BUFFER: &str = "{ i64, i64 }";
 const EXP_SYMBOL: &str = "exp";
+const HYPOT_SYMBOL: &str = "hypot";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InvalidExternalSymbol(String);
@@ -42,21 +43,19 @@ pub(crate) fn emit(
         .unwrap();
     }
     ir.push_str("declare void @llvm.trap()\n");
-    // Bind the C library's `exp`, as the reference `f64::exp` does. The
-    // call site is `nobuiltin` so LLVM cannot fold, vectorize or replace it
-    // with its own approximation of the libcall.
-    let uses_exp = module.functions.iter().any(|function| {
-        function.body.as_ref().is_some_and(|body| {
-            body.blocks.iter().any(|block| {
-                block
-                    .instructions
-                    .iter()
-                    .any(|instruction| matches!(instruction.op, Op::CheckedExp(_)))
-            })
-        })
-    });
+    // Bind the C library's `exp` and `hypot`, as the reference `f64` methods
+    // do. The call sites are `nobuiltin` so LLVM cannot fold, vectorize or
+    // replace them with its own approximation of the libcall.
+    let uses_exp = module.uses(|op| matches!(op, Op::CheckedExp(_)));
     if uses_exp {
         writeln!(ir, "declare double @{EXP_SYMBOL}(double)").unwrap();
+    }
+    let uses_hypot = module.uses(|op| matches!(op, Op::CheckedHypot(..)));
+    if uses_hypot {
+        writeln!(ir, "declare double @{HYPOT_SYMBOL}(double, double)").unwrap();
+    }
+    if module.uses(|op| matches!(op, Op::CheckedSqrt(_))) {
+        ir.push_str("declare double @llvm.sqrt.f64(double)\n");
     }
 
     let symbols = module
@@ -101,7 +100,7 @@ pub(crate) fn emit(
             writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
         }
     }
-    if uses_exp {
+    if uses_exp || uses_hypot {
         ir.push_str("\nattributes #0 = { nobuiltin }\n");
     }
     Ok(ir)
@@ -368,21 +367,28 @@ impl FunctionEmitter<'_, '_> {
             )
             .unwrap(),
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
-            Op::CheckedExp(argument) => {
-                let [value, failed] = results.as_slice() else {
-                    unreachable!("verified checked exponential")
-                };
-                let (value, failed) = (Name(*value), Name(*failed));
+            Op::CheckedExp(x) => {
+                self.real_call(&format!("@{EXP_SYMBOL}(double {}) #0", Name(*x)), results)
+            }
+            Op::CheckedSqrt(x) => {
+                self.real_call(&format!("@llvm.sqrt.f64(double {})", Name(*x)), results)
+            }
+            Op::CheckedHypot(x, y) => self.real_call(
+                &format!(
+                    "@{HYPOT_SYMBOL}(double {}, double {}) #0",
+                    Name(*x),
+                    Name(*y)
+                ),
+                results,
+            ),
+            Op::SignBit(x) => {
+                let (value, ty) = (Name(results[0]), self.ty(*x));
+                let bits = if ty == Type::F32 { "i32" } else { "i64" };
                 writeln!(
                     self.ir,
-                    "  {value}.raw = call double @{EXP_SYMBOL}(double {}) #0",
-                    Name(*argument)
-                )
-                .unwrap();
-                self.nonfinite(&value, &failed, Type::F64);
-                writeln!(
-                    self.ir,
-                    "  {value} = select i1 {failed}, double zeroinitializer, double {value}.raw"
+                    "  {value}.bits = bitcast {} {} to {bits}\n  {value} = icmp slt {bits} {value}.bits, 0",
+                    llvm_type(ty),
+                    Name(*x)
                 )
                 .unwrap();
             }
@@ -474,6 +480,21 @@ impl FunctionEmitter<'_, '_> {
             }
             Op::Call(callee, args) => self.call(*callee, args, results, key),
         }
+    }
+
+    /// Call a binary64 function and flag a non-finite result.
+    fn real_call(&mut self, call: &str, results: &[ValueId]) {
+        let [value, failed] = results else {
+            unreachable!("verified checked binary64 call")
+        };
+        let (value, failed) = (Name(*value), Name(*failed));
+        writeln!(self.ir, "  {value}.raw = call double {call}").unwrap();
+        self.nonfinite(&value, &failed, Type::F64);
+        writeln!(
+            self.ir,
+            "  {value} = select i1 {failed}, double zeroinitializer, double {value}.raw"
+        )
+        .unwrap();
     }
 
     fn checked(&mut self, op: Math, lhs: ValueId, rhs: ValueId, results: &[ValueId]) {

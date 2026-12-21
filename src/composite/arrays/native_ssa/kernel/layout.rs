@@ -1,0 +1,486 @@
+//! Kernels whose private buffers and extents the launcher reads from metadata:
+//! contraction, normalization and attention here, reverse passes in `reverse`.
+//!
+//! A kernel's storage contract comes from the role of each argument, never
+//! from its body, so the storage verifier can reject a body that writes to a
+//! loan or misses a bounds check.
+use super::nest::{Axis, Cells};
+use super::*;
+use crate::native_ssa::storage::{Contract, Contracts, Param};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Arg {
+    /// A retained slot value: a read loan, or a scalar at rank zero.
+    Primal(usize),
+    /// The private adjoint buffer of a slot. It is never a scalar.
+    Adjoint(usize),
+    /// The private result of a forward operation.
+    Output,
+    Scratch(usize),
+    Extent(usize, usize),
+}
+
+/// Ordered arguments with their storage modes.
+pub(in super::super) type Roles = Vec<(Arg, Param)>;
+
+/// How a retained slot value crosses the private ABI.
+pub(in super::super) fn retained(slot: usize, ranks: &[usize]) -> (Arg, Param) {
+    let mode = if ranks[slot] == 0 {
+        Param::Scalar
+    } else {
+        Param::Read
+    };
+    (Arg::Primal(slot), mode)
+}
+
+/// Every extent of the given slots, in order.
+pub(in super::super) fn extents(slots: &[usize], ranks: &[usize]) -> Roles {
+    slots
+        .iter()
+        .flat_map(|&slot| (0..ranks[slot]).map(move |axis| Arg::Extent(slot, axis)))
+        .map(|arg| (arg, Param::Scalar))
+        .collect()
+}
+
+pub(super) struct Frame<'a> {
+    /// Ranks of every slot.
+    ranks: &'a [usize],
+    pub(super) element: Scalar,
+    args: Vec<(Arg, ValueId)>,
+}
+
+impl Frame<'_> {
+    pub(super) fn value(&self, arg: Arg) -> ValueId {
+        self.args
+            .iter()
+            .find(|(role, _)| *role == arg)
+            .unwrap_or_else(|| panic!("undeclared kernel argument {arg:?}"))
+            .1
+    }
+
+    pub(super) fn primal(&self, slot: usize) -> Cells {
+        let value = self.value(Arg::Primal(slot));
+        if self.ranks[slot] == 0 {
+            Cells::Scalar(value)
+        } else {
+            Cells::Buffer(value)
+        }
+    }
+
+    pub(super) fn extents(&self, slot: usize) -> Vec<ValueId> {
+        (0..self.ranks[slot])
+            .map(|axis| self.value(Arg::Extent(slot, axis)))
+            .collect()
+    }
+
+    /// Every buffer this kernel holds with the shape of `slot`.
+    pub(super) fn buffers(&self, slot: usize) -> Vec<ValueId> {
+        self.args
+            .iter()
+            .filter(|(role, _)| match role {
+                Arg::Primal(id) => *id == slot && self.ranks[slot] != 0,
+                Arg::Adjoint(id) => *id == slot,
+                _ => false,
+            })
+            .map(|&(_, value)| value)
+            .collect()
+    }
+}
+
+pub(in super::super) struct Definition<'a> {
+    pub(in super::super) name: String,
+    pub(in super::super) operation: &'a str,
+    pub(in super::super) origin: Origin,
+    pub(in super::super) element: Scalar,
+    pub(in super::super) ranks: &'a [usize],
+    pub(in super::super) roles: &'a Roles,
+}
+
+/// Define a function and record the storage contract its roles imply.
+pub(super) fn define(
+    module: &mut Module,
+    contracts: &mut Contracts,
+    definition: Definition<'_>,
+    body: impl FnOnce(&mut LoopBuilder<'_, '_>, &Frame<'_>) -> Result<(), Error>,
+) -> Result<(FunctionId, Sites), Error> {
+    let Definition {
+        name,
+        operation,
+        origin,
+        element,
+        ranks,
+        roles,
+    } = definition;
+    let origin = module.add_origin(origin);
+    let mut site = |class, message: Option<&str>| {
+        module.add_failure_site(FailureSite {
+            class,
+            operation: operation.into(),
+            message: message.map(Into::into),
+            origin: Some(origin),
+        })
+    };
+    let sites = Sites {
+        arithmetic: Some(site(FailureClass::Arithmetic, None)?),
+        accumulation: Some(site(FailureClass::Arithmetic, None)?),
+        bounds: Some(site(
+            FailureClass::Diagnostic,
+            Some("invalid native array kernel extent or bounds"),
+        )?),
+        token: None,
+    };
+    let params = roles
+        .iter()
+        .map(|(arg, mode)| match (arg, mode) {
+            (Arg::Extent(..), _) => Type::I64,
+            (_, Param::Scalar) => Type::Scalar(element),
+            _ => Type::Buffer(element),
+        })
+        .collect();
+    let function = module.declare(
+        name,
+        Signature {
+            params,
+            results: vec![],
+            effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+            can_fail: true,
+        },
+    )?;
+    contracts.insert(
+        function,
+        Contract {
+            params: roles.iter().map(|&(_, mode)| mode).collect(),
+            results: vec![],
+        },
+    );
+    let metadata = Metadata {
+        origin: Some(origin),
+        reason: None,
+    };
+    module.define(function, metadata.clone(), |b| {
+        let current = b.entry();
+        let args = roles
+            .iter()
+            .map(|&(arg, _)| arg)
+            .zip(b.params(current)?.iter().copied())
+            .collect();
+        let mut builder = LoopBuilder {
+            b,
+            current,
+            metadata,
+            sites,
+        };
+        let frame = Frame {
+            ranks,
+            element,
+            args,
+        };
+        body(&mut builder, &frame)?;
+        builder.end(Terminator::Return(vec![]))
+    })?;
+    Ok((function, sites))
+}
+
+/// A forward operation over dense operands, writing `Arg::Output`.
+#[derive(Clone, Copy)]
+pub(in super::super) enum Forward<'a> {
+    Contract {
+        slots: &'a [usize],
+        labels: &'a [&'a str],
+        /// Output labels, then reduced labels in first-occurrence order.
+        keys: &'a [u8],
+        kept: usize,
+    },
+    Normalize {
+        source: usize,
+        axis: usize,
+        layer: bool,
+    },
+    /// Uses one scratch row with a cell per key.
+    Attention([usize; 3]),
+}
+
+pub(in super::super) fn compile(
+    module: &mut Module,
+    contracts: &mut Contracts,
+    definition: Definition<'_>,
+    forward: Forward<'_>,
+) -> Result<(FunctionId, Sites), Error> {
+    define(module, contracts, definition, |b, frame| match forward {
+        Forward::Contract {
+            slots,
+            labels,
+            keys,
+            kept,
+        } => b.contract(frame, slots, labels, (keys, kept)),
+        Forward::Normalize {
+            source,
+            axis,
+            layer,
+        } => b.normalize(frame, source, axis, layer),
+        Forward::Attention(slots) => b.attention(frame, slots),
+    })
+}
+
+/// One loop per extent, stepping one offset per stride list.
+pub(super) fn axes(extents: &[ValueId], steps: &[Vec<Option<ValueId>>]) -> Vec<Axis> {
+    extents
+        .iter()
+        .enumerate()
+        .map(|(axis, &extent)| Axis {
+            extent,
+            steps: steps.iter().map(|steps| steps[axis]).collect(),
+        })
+        .collect()
+}
+
+/// Loops over every axis but `axis`, stepping one offset.
+pub(super) fn lanes(extents: &[ValueId], strides: &[ValueId], axis: usize) -> Vec<Axis> {
+    let mut all = axes(extents, &[strides.iter().copied().map(Some).collect()]);
+    all.remove(axis);
+    all
+}
+
+/// The loops and tracked operands of a contraction. Offset zero belongs to
+/// the result (or its adjoint); operand `i` uses offset `i + 1`.
+pub(super) struct Contraction {
+    pub(super) kept: Vec<Axis>,
+    pub(super) reduced: Vec<Axis>,
+}
+
+impl LoopBuilder<'_, '_> {
+    /// One loop per label. A repeated label adds its strides, which walks a
+    /// diagonal. `result` has the shape of the kept labels.
+    pub(super) fn contraction(
+        &mut self,
+        frame: &Frame<'_>,
+        slots: &[usize],
+        labels: &[&str],
+        (keys, kept): (&[u8], usize),
+        result: ValueId,
+    ) -> Result<Contraction, Error> {
+        let mut operands = Vec::with_capacity(slots.len());
+        for (&slot, &names) in slots.iter().zip(labels) {
+            let extents = frame.extents(slot);
+            let strides = self.strides(&extents, frame.buffers(slot))?;
+            operands.push((names.as_bytes(), extents, strides));
+        }
+        let mut loops = Vec::with_capacity(keys.len());
+        for &key in keys {
+            let mut extent = None;
+            let mut steps = vec![None];
+            for (names, extents, strides) in &operands {
+                let mut step = None;
+                for (axis, _) in names.iter().enumerate().filter(|(_, name)| **name == key) {
+                    match extent {
+                        Some(first) => self.same_extent(first, extents[axis])?,
+                        None => extent = Some(extents[axis]),
+                    }
+                    step = Some(match step {
+                        Some(sum) => self.one(Op::WrapAdd(sum, strides[axis]))?,
+                        None => strides[axis],
+                    });
+                }
+                steps.push(step);
+            }
+            loops.push(Axis {
+                extent: extent.expect("typed contraction label"),
+                steps,
+            });
+        }
+        let shape: Vec<_> = loops[..kept].iter().map(|axis| axis.extent).collect();
+        for (axis, stride) in loops.iter_mut().zip(self.strides(&shape, [result])?) {
+            axis.steps[0] = Some(stride);
+        }
+        let reduced = loops.split_off(kept);
+        Ok(Contraction {
+            kept: loops,
+            reduced,
+        })
+    }
+
+    fn contract(
+        &mut self,
+        frame: &Frame<'_>,
+        slots: &[usize],
+        labels: &[&str],
+        keys: (&[u8], usize),
+    ) -> Result<(), Error> {
+        let output = frame.value(Arg::Output);
+        let Contraction { kept, reduced } = self.contraction(frame, slots, labels, keys, output)?;
+        let operands: Vec<_> = slots.iter().map(|&slot| frame.primal(slot)).collect();
+        let product = self.sites.arithmetic.unwrap();
+        let sum = self.sites.accumulation.unwrap();
+        let term = |b: &mut Self, at: &[ValueId]| {
+            let left = b.read(operands[0], at[1])?;
+            match operands.get(1) {
+                Some(&right) => {
+                    let right = b.read(right, at[2])?;
+                    b.calc(Math::Mul, left, right, product)
+                }
+                None => Ok(left),
+            }
+        };
+        let origin = self.int(0)?;
+        let identity = self.zero(frame.element)?;
+        let ty = Type::Scalar(frame.element);
+        self.each(&kept, &vec![origin; slots.len() + 1], |b, at| {
+            // Without reduced axes the reference stores the term itself, so
+            // a negative zero survives.
+            let value = if reduced.is_empty() {
+                term(b, at)?
+            } else {
+                b.nest(&reduced, at, Some((ty, identity)), &mut |b, at, state| {
+                    let value = term(b, at)?;
+                    b.calc(Math::Add, state.unwrap(), value, sum).map(Some)
+                })?
+                .unwrap()
+            };
+            b.put(output, at[0], value)
+        })
+    }
+
+    fn normalize(
+        &mut self,
+        frame: &Frame<'_>,
+        source: usize,
+        axis: usize,
+        layer: bool,
+    ) -> Result<(), Error> {
+        let output = frame.value(Arg::Output);
+        let input = frame.primal(source);
+        let extents = frame.extents(source);
+        let strides = self.strides(&extents, frame.buffers(source).into_iter().chain([output]))?;
+        let (count, step) = (extents[axis], strides[axis]);
+        let origin = self.int(0)?;
+        self.each(&lanes(&extents, &strides, axis), &[origin], |b, at| {
+            let base = at[0];
+            let read = |b: &mut Self, i| {
+                let at = b.offset(base, i, step)?;
+                b.read(input, at)
+            };
+            if layer {
+                b.layer_lane(count, (output, base, step), read).map(drop)
+            } else {
+                b.softmax_lane(count, (output, base, step), read)
+            }
+        })
+    }
+
+    /// Scaled scores of one query against every key, normalized in `row`.
+    pub(super) fn attention_row(
+        &mut self,
+        shape: &AttentionShape,
+        (query, from): (Cells, ValueId),
+        (key, base): (Cells, ValueId),
+        row: ValueId,
+    ) -> Result<(), Error> {
+        let site = self.sites.arithmetic.unwrap();
+        let zero = self.number(Scalar::F64, 0.)?;
+        let origin = self.int(0)?;
+        let unit = self.int(1)?;
+        self.fold(shape.keys, None, |b, j, _| {
+            let start = b.offset(base, j, shape.depth)?;
+            let dot = b.total(shape.depth, Type::F64, zero, |b, t, sum| {
+                let at = b.one(Op::WrapAdd(from, t))?;
+                let x = b.read(query, at)?;
+                let at = b.one(Op::WrapAdd(start, t))?;
+                let y = b.read(key, at)?;
+                let term = b.calc(Math::Mul, x, y, site)?;
+                b.calc(Math::Add, sum, term, site)
+            })?;
+            let score = b.calc(Math::Div, dot, shape.scale, site)?;
+            b.put(row, j, score).map(|()| None)
+        })?;
+        self.softmax_lane(shape.keys, (row, origin, unit), |b, j| b.get(row, j))
+    }
+
+    /// Check that query, key and value agree, and that `rows` (the result or
+    /// its adjoint) has one cell per batch, query and value column.
+    pub(super) fn attention_shape(
+        &mut self,
+        frame: &Frame<'_>,
+        slots: [usize; 3],
+        rows: ValueId,
+    ) -> Result<AttentionShape, Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let [q, k, v] = slots.map(|slot| frame.extents(slot));
+        let h = q.len() - 2;
+        self.same_extent(q[h + 1], k[h + 1])?;
+        self.same_extent(k[h], v[h])?;
+        for axis in 0..h {
+            self.same_extent(q[axis], k[axis])?;
+            self.same_extent(q[axis], v[axis])?;
+        }
+        let mut result = q.clone();
+        result[h + 1] = v[h + 1];
+        let steps = [
+            self.strides(&q, frame.buffers(slots[0]))?,
+            self.strides(&k, frame.buffers(slots[1]))?,
+            self.strides(&v, frame.buffers(slots[2]))?,
+            self.strides(&result, [rows])?,
+        ];
+        // The offsets are the query's row, the batch's first key and first
+        // value, and the result row. Only the first and last step per query.
+        let queries = (0..=h)
+            .map(|axis| Axis {
+                extent: q[axis],
+                steps: std::array::from_fn::<_, 4, _>(|i| {
+                    (axis < h || i == 0 || i == 3).then(|| steps[i][axis])
+                })
+                .to_vec(),
+            })
+            .collect();
+        let depth = self.one(Op::I64ToF64(q[h + 1]))?;
+        Ok(AttentionShape {
+            queries,
+            depth: q[h + 1],
+            keys: k[h],
+            width: v[h + 1],
+            scale: self.flagged(Op::CheckedSqrt(depth), bounds)?,
+        })
+    }
+
+    fn attention(&mut self, frame: &Frame<'_>, slots: [usize; 3]) -> Result<(), Error> {
+        let output = frame.value(Arg::Output);
+        let row = frame.value(Arg::Scratch(0));
+        let shape = self.attention_shape(frame, slots, output)?;
+        self.exact_len(row, shape.keys)?;
+        let [query, key, value] = slots.map(|slot| frame.primal(slot));
+        let site = self.sites.arithmetic.unwrap();
+        let zero = self.number(Scalar::F64, 0.)?;
+        let origin = self.int(0)?;
+        self.each(&shape.queries, &[origin; 4], |b, at| {
+            let [q, k, v, o] = *at else { unreachable!() };
+            b.attention_row(&shape, (query, q), (key, k), row)?;
+            b.fold(shape.width, None, |b, h, _| {
+                let at = b.one(Op::WrapAdd(o, h))?;
+                b.put(output, at, zero).map(|()| None)
+            })?;
+            b.fold(shape.keys, None, |b, j, _| {
+                let p = b.get(row, j)?;
+                let from = b.offset(v, j, shape.width)?;
+                b.fold(shape.width, None, |b, h, _| {
+                    let at = b.one(Op::WrapAdd(from, h))?;
+                    let y = b.read(value, at)?;
+                    let term = b.calc(Math::Mul, p, y, site)?;
+                    let at = b.one(Op::WrapAdd(o, h))?;
+                    let old = b.get(output, at)?;
+                    let new = b.calc(Math::Add, old, term, site)?;
+                    b.put(output, at, new).map(|()| None)
+                })
+            })
+            .map(drop)
+        })
+    }
+}
+
+pub(super) struct AttentionShape {
+    /// Loops over batches, then queries.
+    pub(super) queries: Vec<Axis>,
+    pub(super) depth: ValueId,
+    pub(super) keys: ValueId,
+    pub(super) width: ValueId,
+    /// The square root of the depth.
+    pub(super) scale: ValueId,
+}

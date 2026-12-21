@@ -42,7 +42,7 @@ binary checked operations. Both emitters call the C library `exp`, the
 function bound by the reference `f64::exp`; the LLVM call site is
 `nobuiltin` so the optimizer cannot fold or replace it. A non-finite result
 sets `failed` with a zero payload. Only an emitted object that uses it
-imports `exp`, and only then does the packaged link add `-lm`. The
+imports `exp`, and only then (or for `hypot`) does the packaged link add `-lm`. The
 dependency inventory reports the resulting `libm.so.6`.
 `checked.f32_to_i64` converts an `f32` exactly and produces `(value, failed)`;
 a fractional, non-finite or out-of-range input sets `failed` with a zero
@@ -351,6 +351,14 @@ Real `exp` over a dense operand writes a private output in row-major
 logical order and reports the first non-finite lane; the rank-zero form
 uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier.
+
+`einsum`, Real `softmax`, `layerNorm` and `attention`, and reverse passes use
+one kernel form: read-only operands, private zeroed buffers, then `i64`
+extents. The kernel derives its strides from the extents and checks every
+buffer length against them. `checked.sqrt` is the correctly rounded binary64
+square root, `checked.hypot` calls the C library function that `f64::hypot`
+binds, and `sign.bit` separates the two signed zeros; `layerNorm` needs all
+three. Fusion treats each of these stages as a region barrier.
 
 Integer vectors also admit `sort`, an allocation-free heap sort that copies
 its operand into the private staging buffer. Fusion treats it as a region

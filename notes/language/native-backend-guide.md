@@ -105,6 +105,7 @@ clean deployment gate for that evidence.
 
 A packaged executable that uses Real `exp` dynamically imports glibc's
 `exp` from `libm`, the same function the interpreter's `f64::exp` calls.
+`softmax`, `attention` and `exp` use it; `layerNorm` imports `hypot` the same way.
 Its results are bit-identical to the interpreter on the same host; no
 host-independent `exp` is bundled in the runtime package. Only these
 executables list `libm.so.6` in the dependency inventory.

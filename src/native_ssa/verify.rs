@@ -15,6 +15,16 @@ impl Deref for Verified<'_> {
 }
 
 impl Verified<'_> {
+    /// Whether any function body contains a matching operation.
+    pub(crate) fn uses(&self, matches: fn(&Op) -> bool) -> bool {
+        self.functions
+            .iter()
+            .filter_map(|function| function.body.as_ref())
+            .flat_map(|body| &body.blocks)
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches(&instruction.op))
+    }
+
     /// Materialize a failure site whose entire message is known statically.
     /// Dynamic data is left to the caller for sites without a static message.
     pub(crate) fn static_failure(&self, id: SiteId) -> Option<crate::ExecutionFailure> {

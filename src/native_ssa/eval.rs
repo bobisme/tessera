@@ -293,17 +293,16 @@ fn evaluate(
         // Opaque UTF-8 cannot be loaded or measured by a core instruction.
         Op::EmptyText | Op::EmptySpan => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
-        Op::CheckedExp(value) => {
-            let Value::Scalar(Constant::F64(bits)) = get(*value) else {
-                unreachable!("verified binary64 exponential")
-            };
-            let result = f64::from_bits(bits).exp();
-            if result.is_finite() {
-                Results::Checked(Constant::F64(result.to_bits()).into(), false)
-            } else {
-                Results::Checked(Constant::F64(0).into(), true)
-            }
-        }
+        Op::CheckedExp(value) => checked_real(real(get(*value)).exp()),
+        Op::CheckedSqrt(value) => checked_real(real(get(*value)).sqrt()),
+        Op::CheckedHypot(lhs, rhs) => checked_real(real(get(*lhs)).hypot(real(get(*rhs)))),
+        Op::SignBit(value) => Results::One(
+            Constant::Bool(match get(*value) {
+                Value::Scalar(Constant::F32(bits)) => f32::from_bits(bits).is_sign_negative(),
+                value => real(value).is_sign_negative(),
+            })
+            .into(),
+        ),
         Op::CheckedF32ToI64(value) => {
             let Value::Scalar(Constant::F32(bits)) = get(*value) else {
                 unreachable!("verified binary32 conversion")
@@ -359,6 +358,21 @@ fn evaluate(
         }
         Op::Call(..) => unreachable!("calls are evaluated with a new frame"),
     })
+}
+
+fn real(value: Value) -> f64 {
+    let Value::Scalar(Constant::F64(bits)) = value else {
+        unreachable!("verified binary64 operand")
+    };
+    f64::from_bits(bits)
+}
+
+fn checked_real(result: f64) -> Results {
+    if result.is_finite() {
+        Results::Checked(Constant::F64(result.to_bits()).into(), false)
+    } else {
+        Results::Checked(Constant::F64(0).into(), true)
+    }
 }
 
 fn checked(op: Math, lhs: Value, rhs: Value) -> Results {

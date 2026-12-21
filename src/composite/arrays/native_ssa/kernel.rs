@@ -3,7 +3,9 @@ use crate::FailureClass;
 use crate::native_ssa::builder::Builder;
 
 pub(super) mod fusion;
-mod gradient;
+pub(super) mod layout;
+mod nest;
+pub(super) mod reverse;
 
 #[derive(Clone, Copy)]
 pub(super) struct Sites {
@@ -46,9 +48,6 @@ pub(super) fn compile(
         ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
         Kernel::Sort => (vec![buffer, buffer], vec![], true, true, false),
-        Kernel::GradientSquare | Kernel::GradientAbs => {
-            (vec![buffer, ty, buffer], vec![], true, true, true)
-        }
         Kernel::Embedding => (
             vec![buffer, buffer, buffer, Type::I64, Type::I64, Type::I64],
             vec![],
@@ -184,14 +183,6 @@ pub(super) fn compile(
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
             Kernel::Sort => {
                 builder.heap_sort(args[0], args[1])?;
-                vec![]
-            }
-            Kernel::GradientSquare => {
-                builder.gradient_square(args[0], args[2], element)?;
-                vec![]
-            }
-            Kernel::GradientAbs => {
-                builder.gradient_abs(args[0], args[2], element)?;
                 vec![]
             }
             Kernel::Embedding => {

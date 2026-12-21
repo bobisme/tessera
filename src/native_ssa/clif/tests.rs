@@ -92,6 +92,13 @@ fn checked_exp_calls_the_c_library_and_flags_nonfinite_results() {
 }
 
 #[test]
+fn square_root_hypot_and_sign_bit_match_the_reference_bits() {
+    let (module, ids, main) = crate::native_ssa::tests::real_ops_fixture();
+    let object = emit(module.verify().unwrap(), &[]).unwrap();
+    run_object_with(&object, &ids, &main, &["-lm"]);
+}
+
+#[test]
 fn checked_math_matches_reference_at_each_width() {
     use Constant::{F32, F64, I64};
     let mut module = Module::default();

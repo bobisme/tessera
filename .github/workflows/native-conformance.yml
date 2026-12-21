@@ -64,6 +64,8 @@ jobs:
             --row helpers-first-overflow --row helpers-second-overflow \
             --row refuse-invalid-source --row refuse-file-streams \
             --row abs-gradient --row embedding-lookup --row embedding-before-overflow --row embedding-negative-id --row embedding-id-too-large --row abs-gradient-at-zero --row unary-abs-overflow \
+            --row fit-gradient --row fit-gradient-backward-overflow --row attention-step-seeded \
+            --row attention-step-no-keys --row softmax-gradient-seeded \
             --row transposed-sum-overflow --row energy-cross-block \
             --row view-shared-and-compacted --row view-slice-reshape --row view-call-bounds \
             --row refuse-open-file --row open-file-absent \

@@ -163,6 +163,109 @@ pub(super) fn exp_fixture() -> (Module, FunctionId, String) {
     (module, id, main)
 }
 
+/// `checked.sqrt`, `checked.hypot` and `sign.bit` at both widths, with a C
+/// `main` that checks each emitted result against the reference `f64` and
+/// `f32` methods. The object imports only `hypot`; link it with `-lm`.
+pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
+    use std::fmt::Write;
+    let mut module = Module::default();
+    let mut define =
+        |name: &str, params: Vec<Type>, results: Vec<Type>, op: fn(&[ValueId]) -> Op| {
+            let signature = Signature {
+                params,
+                results,
+                ..Signature::default()
+            };
+            let id = module.declare(name, signature).unwrap();
+            module
+                .define(id, plain(), |b| {
+                    let entry = b.entry();
+                    let op = op(b.params(entry)?);
+                    let results = b.emit(entry, op, plain())?;
+                    end(b, entry, Terminator::Return(results))
+                })
+                .unwrap();
+            id
+        };
+    let checked = vec![Type::F64, Type::BOOL];
+    let sqrt = define("sqrt", vec![Type::F64], checked.clone(), |p| {
+        Op::CheckedSqrt(p[0])
+    });
+    let hypot = define("hypot", vec![Type::F64; 2], checked, |p| {
+        Op::CheckedHypot(p[0], p[1])
+    });
+    let sign64 = define("sign64", vec![Type::F64], vec![Type::BOOL], |p| {
+        Op::SignBit(p[0])
+    });
+    let sign32 = define("sign32", vec![Type::F32], vec![Type::BOOL], |p| {
+        Op::SignBit(p[0])
+    });
+    let verified = module.verify().unwrap();
+    let mut main = String::from("int main(void) { uint64_t in[2], out[2], failure[3];\n");
+    let mut case = |id: FunctionId, args: &[Constant], expected: &[u64]| {
+        let word = |value: Constant| match value {
+            Constant::F64(bits) => bits,
+            Constant::F32(bits) => bits.into(),
+            Constant::Bool(value) => value.into(),
+            _ => unreachable!("floating fixture"),
+        };
+        let values: Vec<_> = args.iter().copied().map(eval::Value::from).collect();
+        let run = eval::execute(verified, id, &values, &mut [], eval::Limits::default());
+        let results = run.outcome.unwrap().into_iter().map(|value| match value {
+            eval::Value::Scalar(value) => word(value),
+            _ => unreachable!("scalar fixture"),
+        });
+        assert_eq!(results.collect::<Vec<_>>(), expected, "{args:?}");
+        for (i, &arg) in args.iter().enumerate() {
+            write!(main, "in[{i}] = UINT64_C({}); ", word(arg)).unwrap();
+        }
+        write!(main, "assert(tessera_fn_{}(in, out, failure) == 0);", id.0).unwrap();
+        for (i, bits) in expected.iter().enumerate() {
+            write!(main, " assert(out[{i}] == UINT64_C({bits}));").unwrap();
+        }
+        main.push('\n');
+    };
+    let expect = |value: f64| {
+        if value.is_finite() {
+            [value.to_bits(), 0]
+        } else {
+            [0, 1]
+        }
+    };
+    let values = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        2.0,
+        3.0,
+        0.1,
+        1e-5f64.sqrt(),
+        5e-324,
+        -5e-324,
+        2.2250738585072014e-308,
+        1e154,
+        1.3e154,
+        1.7e308,
+        f64::MAX,
+        f64::MIN,
+    ];
+    for x in values {
+        let constant = Constant::F64(x.to_bits());
+        case(sqrt, &[constant], &expect(x.sqrt()));
+        case(sign64, &[constant], &[x.is_sign_negative().into()]);
+        let single = x.clamp(f32::MIN.into(), f32::MAX.into()) as f32;
+        let expected = [single.is_sign_negative().into()];
+        case(sign32, &[Constant::F32(single.to_bits())], &expected);
+        for y in values {
+            let args = [constant, Constant::F64(y.to_bits())];
+            case(hypot, &args, &expect(x.hypot(y)));
+        }
+    }
+    main.push_str("return 0; }\n");
+    (module, vec![sqrt, hypot, sign64, sign32], main)
+}
+
 #[test]
 fn checked_exp_is_binary64_only() {
     for ty in [Type::F32, Type::I64] {

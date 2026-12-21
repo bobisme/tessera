@@ -231,7 +231,7 @@ cc -c metadata.s -o metadata.o
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 
-Append `-lm` when `kernel.o` imports `exp`.
+Append `-lm` when `kernel.o` imports `exp` or `hypot`.
 Use one generated module and exactly one metadata object per executable.
 The unchanged scalar `TSLAUN01` table and tail-jump shim still work with
 this launcher. `TSLAUNT1` adds a UTF-8 tag and an optional diagnostic for
@@ -293,8 +293,11 @@ Limits of the pure launcher:
   before code generation. Arrays require unrefined homogeneous numeric
   inputs and rank at most eight. Real `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
-  `f64::exp` binds, so its executable links `libm`; F32 `exp`, `sqrt`,
-  `abs` and `sign` refuse. F32 `embedding` gathers weight rows for a vector
+  `f64::exp` binds, so its executable links `libm`; F32 `exp`,
+  `sqrt` and `sign` refuse. `einsum` is admitted for every element type;
+  `softmax`, `layerNorm` and `attention` for Real only. `grad` is admitted
+  through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
+  F32 `embedding` gathers weight rows for a vector
   of F32 token IDs. The result extent is bounded first; then every ID is
   checked in order, including for zero-width rows, and a fractional,
   negative or too-large ID fails as `bounds`. Gradients through `embedding`
@@ -317,6 +320,14 @@ Limits of the pure launcher:
   before code generation. Empty scalar input succeeds
   for zero-argument entries, and NUL is preserved and rejected in a numeric
   word.
+- Array stage action 19 runs a kernel whose private buffers and trailing
+  extents are listed in the metadata as shape witnesses. The launcher checks
+  the listed shape conditions in order, then passes the retained operands,
+  one fresh zeroed allocation per buffer, and the extents. The first buffers
+  are results; the rest are scratch and are dropped. Action 20 publishes
+  another result of an earlier action-19 stage. The decoder rejects a stage
+  that names a later slot, or one hidden inside a fused region. Action 11 is
+  retired.
 - Scalar `--max-work` and `--require-termination` are still unsupported;
   this launcher does not implement the stock scalar source-step meter.
 - Private metadata is capped at 4 MiB. Ordinary fallible staging allocation

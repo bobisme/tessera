@@ -190,10 +190,33 @@ impl NativeArray<'_> {
                     template(&mut bytes, &failure, array_wire::DETAIL)?;
                     continue;
                 }
+                if let StepAction::Layout(stage) = next {
+                    bytes.push(Action::Layout as u8);
+                    append_count(&mut bytes, stage.function.0)?;
+                    slots(&mut bytes, &stage.operands)?;
+                    layout(&mut bytes, &stage.layout)?;
+                    append_count(&mut bytes, stage.failures.len())?;
+                    for (site, failure) in &stage.failures {
+                        append_count(&mut bytes, site.0)?;
+                        template(&mut bytes, failure, "")?;
+                    }
+                    bytes.push(1);
+                    let failure =
+                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
+                    template(&mut bytes, &failure, array_wire::DETAIL)?;
+                    continue;
+                }
+                if let StepAction::Result { stage, result } = next {
+                    operation(&mut bytes, Action::Result, *stage, &[*result])?;
+                    bytes.extend([0, 0]);
+                    continue;
+                }
                 let (action, input) = match next {
                     StepAction::Input(input) => (Action::Input, *input),
                     StepAction::Flatten(slot) => (Action::Flatten, *slot),
                     StepAction::Run(_)
+                    | StepAction::Layout(_)
+                    | StepAction::Result { .. }
                     | StepAction::Reshape { .. }
                     | StepAction::Slice { .. }
                     | StepAction::Take { .. } => unreachable!(),
@@ -210,8 +233,6 @@ impl NativeArray<'_> {
                 Kernel::SumAxis { .. } => Action::SumAxis,
                 Kernel::Matmul => Action::Matmul,
                 Kernel::Embedding => Action::Embedding,
-                // The launcher runs both reverse kernels with one layout.
-                Kernel::GradientSquare | Kernel::GradientAbs => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
                 Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
                 // `Exp` names the shared elementwise unary layout.
@@ -251,14 +272,9 @@ impl NativeArray<'_> {
                     self.arithmetic_failure(index, stage.kernel, sample, i == 1)
                 };
                 let lane = sample.to_string();
-                let marker = if matches!(
-                    stage.kernel,
-                    Kernel::Embedding
-                        | Kernel::Matmul
-                        | Kernel::GradientSquare
-                        | Kernel::GradientAbs
-                ) || matches!(self.source, Source::Vector(..))
-                    && matches!(stage.kernel, Kernel::Sum)
+                let marker = if matches!(stage.kernel, Kernel::Embedding | Kernel::Matmul)
+                    || matches!(self.source, Source::Vector(..))
+                        && matches!(stage.kernel, Kernel::Sum)
                 {
                     ""
                 } else {
@@ -354,6 +370,51 @@ fn operation(
         append_count(bytes, slot)?;
     }
     Ok(())
+}
+
+fn slots(bytes: &mut Vec<u8>, slots: &[usize]) -> Result<(), ExecutionFailure> {
+    append_count(bytes, slots.len())?;
+    slots.iter().try_for_each(|&slot| append_count(bytes, slot))
+}
+
+fn shape(bytes: &mut Vec<u8>, shape: &[Extent]) -> Result<(), ExecutionFailure> {
+    append_count(bytes, shape.len())?;
+    shape.iter().try_for_each(|&axis| {
+        let axis = match axis {
+            Extent::Fixed(value) => calls::Extent::Fixed(value),
+            Extent::Axis(slot, axis) => calls::Extent::Axis(slot, axis),
+        };
+        extent(bytes, axis)
+    })
+}
+
+/// The inverse of the launcher's `Layout::decode`.
+fn layout(bytes: &mut Vec<u8>, layout: &Layout<'_>) -> Result<(), ExecutionFailure> {
+    bytes.push(layout.checks.len() as u8);
+    for check in &layout.checks {
+        match check {
+            Check::Nonempty(axes, detail) => {
+                bytes.push(1);
+                shape(bytes, axes)?;
+                append_text(bytes, detail)?;
+            }
+            Check::Volume(axes) => {
+                bytes.push(2);
+                shape(bytes, axes)?;
+            }
+            Check::Terms(axes, reduced) => {
+                bytes.push(3);
+                shape(bytes, axes)?;
+                shape(bytes, reduced)?;
+            }
+        }
+    }
+    append_count(bytes, layout.buffers.len())?;
+    append_count(bytes, layout.results)?;
+    for buffer in &layout.buffers {
+        shape(bytes, buffer)?;
+    }
+    shape(bytes, &layout.extents)
 }
 
 fn extent(bytes: &mut Vec<u8>, extent: calls::Extent) -> Result<(), ExecutionFailure> {

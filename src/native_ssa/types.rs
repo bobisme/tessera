@@ -201,6 +201,15 @@ pub(crate) enum Op {
     /// `(value, failed)`; a non-finite result sets `failed` with a zero
     /// payload, as for `Checked`.
     CheckedExp(ValueId),
+    /// Correctly rounded IEEE binary64 square root, as the reference
+    /// `f64::sqrt`. A negative nonzero operand sets `failed`.
+    CheckedSqrt(ValueId),
+    /// Binary64 `hypot` through the C library, the function bound by the
+    /// reference `f64::hypot`, with the same result convention.
+    CheckedHypot(ValueId, ValueId),
+    /// Whether a float's sign bit is set. Unlike a comparison with zero, this
+    /// separates the two signed zeros.
+    SignBit(ValueId),
     I64ToF64(ValueId),
     /// Exact conversion of a binary32 value to `i64`. Results are
     /// `(value, failed)`; a fractional, non-finite or unrepresentable input

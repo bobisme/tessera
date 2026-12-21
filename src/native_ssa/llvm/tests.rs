@@ -526,6 +526,30 @@ fn checked_exp_calls_the_c_library_at_o0_and_o3() {
 }
 
 #[test]
+fn square_root_hypot_and_sign_bit_match_the_reference_at_o0_and_o3() {
+    let (module, ids, main) = crate::native_ssa::tests::real_ops_fixture();
+    let verified = module.verify().unwrap();
+    let ir = emit(verified, &[]).unwrap();
+    assert!(ir.contains("declare double @hypot(double, double)"), "{ir}");
+    assert!(ir.contains("declare double @llvm.sqrt.f64(double)"), "{ir}");
+    let mut source = String::from("#include <assert.h>\n#include <stdint.h>\n");
+    for id in ids {
+        source.push_str(&format!(
+            "extern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n",
+            id.0
+        ));
+    }
+    source.push_str(&main);
+    with_clang_libraries(
+        tempfile::tempdir().unwrap().path(),
+        verified,
+        &[],
+        &source,
+        &["-lm"],
+    );
+}
+
+#[test]
 fn executes_verified_ssa_at_o0_and_o3() {
     let mut module = nested_loops();
     let int = arithmetic(&mut module, Type::I64);

@@ -30,20 +30,49 @@ Flatten, reshape, slice and take all refuse
 the opt-in reuse planner for the whole plan, even after a view's last use.
 Fusion treats each view as a barrier and accounts for source and shape witnesses.
 
-The first native reverse slice accepts a single F32 or Real input, a scalar
-loss `sum(x * x)`, and one gradient result with respect to that input. A
-single shared flatten view between the input and square is also supported.
-The generated reverse kernel accumulates both multiplication edges in order
-into the same target, including the reference's signed-zero behavior. The
-complete forward graph runs before the reverse kernel; its input and scalar
-loss remain live and the launcher refuses reuse for the entire plan. Each
-generated reverse kernel is checked in an isolated SSA module against a
-read-loan/private-write storage contract before admission. That check does
-not certify the whole launcher's lifetime or allocation policy.
+## Reverse passes
+
+`grad` lowers the interpreter's own reverse plan. The first `grad` of a loss
+runs one generated driver. The driver seeds the loss with 1 and calls one
+kernel per step that has an adjoint, in descending slot order. Every other
+`grad` of that loss publishes another result of the same driver. A program
+can differentiate several losses and several inputs, and use the gradients in
+later stages.
+
+These operations have a native reverse rule, for F32 and Real unless noted:
+
+- `+`, `-`, `*` and `/`, with broadcasting
+- `sum`, `sumAxis`, `abs`, `einsum`, and matrix product
+- `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
+- `exp`, `softmax`, `layerNorm` and `attention`, for Real
+
+Values, signed zeros, the first failure and its source span match the
+interpreter. Each adjoint starts at +0 and takes one checked addition per
+contribution, in the interpreter's order. Tied operands share one adjoint
+buffer. No contribution is fused or reassociated.
+
+The tape is the set of forward values that the rules read. A rule that only
+moves or adds adjoints retains no value, and a product retains only the
+operand it needs. The launcher keeps every forward buffer until the result is
+printed, so the tape needs no copies. Three checks protect it:
+
+- Each kernel's storage contract comes from what its arguments are: a
+  retained value or incoming adjoint is a read loan; an outgoing adjoint or
+  scratch buffer is an exclusive private write. The storage verifier checks
+  the driver and every kernel it calls against these contracts before the
+  build is admitted. It rejects a store into a loan, an access without a
+  bounds check, and a call that passes one buffer as both.
+- Fusion counts every retained value, and every shape the reverse pass
+  reads, as a use at the `grad` step. The launcher decoder independently
+  rejects a pass that reads a later slot or one hidden by a fused region.
+- The reuse planner refuses the whole program.
+
+A build is refused, before anything is written, if the reverse pass reaches
+an `embedding`. Programs that use `sqrt`, `sign`, `causalSoftmax`,
+`crossEntropy`, or F32 `exp`, `softmax`, `layerNorm` or `attention` are refused
+with or without `grad`, because the forward operation has no native lowering.
 
 Noncanonical raw input strides, directly retained noncontiguous views,
-scalar/buffer reshape, shape expressions without prior direct witnesses, other
-reverse rules, multiple gradient results and general retained tapes remain
-unsupported. These reject before native entry; the production Rust backend
-remains the reference. `bn-388n` tracks broader view layouts; `bn-2qto` tracks
-reverse passes and tape-aware ownership.
+scalar/buffer reshape, and shape expressions without prior direct witnesses
+remain unsupported. These reject before native entry; the production Rust
+backend remains the reference. `bn-388n` tracks broader view layouts.

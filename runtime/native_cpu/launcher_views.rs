@@ -106,3 +106,61 @@ pub(super) fn slice_layout(
         selected: end - start,
     })
 }
+
+/// A `Layout` with every extent resolved against the bound slot shapes.
+pub(super) struct BoundLayout {
+    pub buffers: Vec<Vec<usize>>,
+    pub extents: Vec<usize>,
+}
+
+/// Run the ordered shape checks, then size the private buffers. The outer
+/// `None` is malformed metadata; an inner error is the operation's failure.
+pub(super) fn bind_layout(
+    layout: &Layout<'_>,
+    shapes: &[Vec<usize>],
+) -> Option<TensorResult<BoundLayout>> {
+    let resolve = |extents: &[Extent]| {
+        extents
+            .iter()
+            .map(|extent| match *extent {
+                Extent::Fixed(value) => Some(value),
+                Extent::Axis(slot, axis) => shapes.get(slot)?.get(axis).copied(),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    for check in &layout.checks {
+        let result = match check {
+            Check::Nonempty(shape, detail) if resolve(shape)?.contains(&0) => {
+                Err(TensorFailure::bounds(*detail))
+            }
+            Check::Nonempty(..) => Ok(0),
+            Check::Volume(shape) => volume_checked(&resolve(shape)?),
+            Check::Terms(shape, reduced) => {
+                let reduced = resolve(reduced)?;
+                if reduced.contains(&0) || resolve(shape)?.contains(&0) {
+                    Ok(0)
+                } else {
+                    volume_checked(&reduced)
+                }
+            }
+        };
+        if let Err(error) = result {
+            return Some(Err(error));
+        }
+    }
+    let buffers = layout
+        .buffers
+        .iter()
+        .map(|shape| resolve(shape))
+        .collect::<Option<Vec<_>>>()?;
+    if let Err(error) = buffers
+        .iter()
+        .try_for_each(|shape| volume_checked(shape).map(drop))
+    {
+        return Some(Err(error));
+    }
+    Some(Ok(BoundLayout {
+        buffers,
+        extents: resolve(&layout.extents)?,
+    }))
+}
