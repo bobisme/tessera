@@ -3,9 +3,12 @@
 use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::BrandRole};
 use crate::{ExecutionLimits, modules::EffectBindings};
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) mod fields;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
+    pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
+    pub deferred_splits: BTreeSet<usize>,
     pub filters: BTreeMap<usize, usize>, // ordered map step -> select step
     pub elided_masks: BTreeSet<usize>,
     pub selected: BTreeSet<usize>,
@@ -32,6 +35,9 @@ impl DataPlan {
             uses[*slot] += 1;
         }
         for (i, step) in plan.steps.iter().enumerate() {
+            if matches!(step.op, ScalarOp::Text(super::TextOp::Length, _)) {
+                data.plan_fields(plan, i, &uses);
+            }
             if let ScalarOp::Origin(Op::Select(mask)) = step.op
                 && let Some((map, derive)) = plan.filter_steps(i, mask, &uses)
             {

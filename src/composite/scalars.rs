@@ -2443,6 +2443,12 @@ impl Plan {
                     }
                     ScalarOp::Text(op, args) => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if optimize
+                            && self.data.enabled
+                            && self.data.field_counts.contains_key(&(i - 1))
+                        {
+                            text.push_str(" [fused split/trim/filter count; borrowed fields]");
+                        }
                         for arg in args.iter().flatten() {
                             write!(text, ", %{arg}").unwrap();
                         }
@@ -2835,6 +2841,23 @@ impl Plan {
                 self.slots[i + 1].clone(),
                 |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
+            ScalarOp::Text(TextOp::SplitLiteral, _)
+                if self.data_optimizations(run) && self.data.deferred_splits.contains(&i) =>
+            {
+                // Pass an empty sequence through the original Result, map
+                // and filter. Only the fused length consumes their output.
+                Ok(Scalar::Seq([].into()))
+            }
+            ScalarOp::Text(TextOp::Length, _)
+                if self.data_optimizations(run) && self.data.field_counts.contains_key(&i) =>
+            {
+                let (text, sep) = self.data.field_counts[&i];
+                let (Scalar::String(s), Scalar::String(delim)) = (&values[text], &values[sep])
+                else {
+                    unreachable!("typed split")
+                };
+                Ok(data_plan::fields::count(s, delim))
+            }
             ScalarOp::Text(op, args) => op.apply(
                 &values[step.src],
                 args.iter().flatten().map(|&i| values[i].clone()),

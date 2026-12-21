@@ -1,0 +1,7 @@
+use std.text as text
+use std.text (Error)
+
+main(record, separator) : String × String → Result Int Error ←
+  fields ← text.split(record, separator)?
+  keep ← map(field ↦ text.trim(field) ≠ "", fields)
+  Ok(length(filter(keep, fields)))

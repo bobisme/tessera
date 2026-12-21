@@ -1,0 +1,16 @@
+case	bytes	path	calls	requested	median_ns	MiB_s
+tiny	6	plain	29	5515	1749	3.3
+tiny	6	fused	20	3403	1025	5.6
+tiny	6	rust	3	43	71	80.6
+empty-fields	8192	plain	16420	6245621	2172962	3.6
+empty-fields	8192	fused	20	19773	24468	319.3
+empty-fields	8192	rust	3	8229	19637	397.8
+long-field	65536	plain	25	266813	10784	5795.6
+long-field	65536	fused	20	134461	9347	6686.6
+long-field	65536	rust	3	65573	7767	8046.9
+unicode	30720	plain	10285	4217694	1275538	23.0
+unicode	30720	fused	20	64838	53315	549.5
+unicode	30720	rust	3	30760	24167	1212.3
+logs	32596	plain	12348	6247439	1580213	19.7
+logs	32596	fused	33	134119	91533	339.6
+logs	32596	rust	16	98161	53643	579.5
