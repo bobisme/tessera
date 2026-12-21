@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Native backend trial: Rust/LLVM, Cranelift and direct x86-64](backends/report.md)**
+
 **[Finite-domain search: lookup tables, histograms and moments](domain/README.md)**
 
 **[Rolling-state discovery and blind exam](state/README.md)**

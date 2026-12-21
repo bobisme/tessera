@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-3ii","command_id":"tx-1t79pi9m","extract_text":true,"paths":["medians.txt","results.tsv","README.md"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"Attached files","verification_limits":[]}}
