@@ -340,6 +340,46 @@ theorem related_reverse {α : Type} {edge : α → α → Prop} {i j : α}
     simpa only [left] using RelatedPivot.dual r s right left back (s i)
   | trans _ _ l r => exact .trans r l
 
+-- Two residual orders on the same number of local positions can use
+-- different comparisons. A checked map transports a whole interview.
+theorem residual_transfer {α : Type} (a b : α → α → Prop)
+    (s r : α → α) (right : ∀ i, s (r i) = i) (flip : Bool)
+    (edges : ∀ i j, a i j → if flip then b (s j) (s i) else b (s i) (s j))
+    {d : Nat} (tree : Identifies (OrderedBits a) d) : Identifies (OrderedBits b) d := by
+  cases flip with
+  | false =>
+    apply simulate_bit tree (fun x i => x (s i))
+    · intro x y _ _ h
+      funext j
+      simpa only [right] using congrFun h (r j)
+    · exact fun _ hx i j e => hx _ _ (edges i j e)
+    · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
+  | true =>
+    apply simulate_bit tree (fun x i => !(x (s i)))
+    · intro x y _ _ h
+      funext j
+      simpa [right] using congrFun h (r j)
+    · intro x hx i j e h
+      have := hx _ _ (edges i j e)
+      cases hj : x (s j) with
+      | false => simp [hj]
+      | true => simp [this hj] at h
+    · exact fun i => ⟨s i,Bool.not,fun _ _ => rfl⟩
+
+theorem residual_equivalent {α : Type} (a b : α → α → Prop)
+    (s r : α → α) (left : ∀ i, r (s i) = i) (right : ∀ i, s (r i) = i)
+    (flip : Bool)
+    (edges : ∀ i j, a i j ↔ if flip then b (s j) (s i) else b (s i) (s j))
+    (d : Nat) : Identifies (OrderedBits a) d ↔ Identifies (OrderedBits b) d := by
+  refine ⟨residual_transfer a b s r right flip (fun i j => (edges i j).mp), ?_⟩
+  apply residual_transfer b a r s left flip
+  intro i j e
+  cases flip
+  · exact (edges _ _).mpr (by simpa [right] using e)
+  · exact (edges _ _).mpr (by simpa [right] using e)
+
+#print axioms residual_equivalent
+
 theorem dual_branch {α : Type} {edge : α → α → Prop}
     (s r : α → α) (right : ∀ i, s (r i) = i)
     (reverses : ∀ i j, edge i j ↔ edge (s j) (s i)) (a : α) (v : Bool) (d : Nat)

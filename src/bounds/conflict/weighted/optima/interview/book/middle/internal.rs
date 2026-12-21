@@ -2,8 +2,58 @@
 use super::{Graph, MiddleInterview, Optima, QuestionBook};
 use std::collections::{BTreeMap, BTreeSet};
 mod branches;
+mod reuse;
+use reuse::{Index, Transport};
 
 type Remaining = Vec<usize>;
+
+#[test]
+fn reject_corrupt_residual_transports() {
+    use crate::bounds::{BoundsPlan, Difference, Slot::*};
+    let rule = |from, to| Difference {
+        from,
+        to,
+        min: 0,
+        max: 1,
+    };
+    let mut rules: Vec<_> = (0..11).map(|i| rule(Input(0), Output(i))).collect();
+    for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 4), (3, 5)] {
+        rules.push(rule(Output(a), Output(b)));
+        rules.push(rule(Output(b + 5), Output(if a == 0 { 0 } else { a + 5 })));
+    }
+    let p = BoundsPlan::compile(1, 11, &rules).unwrap();
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let plan = QuestionBook::default()
+        .internal(&set, 0, 100)
+        .unwrap()
+        .unwrap();
+    plan.verify(&set, 0).unwrap();
+    assert_eq!(plan.next(&[]).unwrap().unwrap().0, 0);
+    let key: Vec<_> = (6..=10).collect();
+    let State::Reuse(t) = &plan.states[&key] else {
+        panic!()
+    };
+    assert!(t.reversed && matches!(plan.states[&t.source], State::Ask { .. }));
+    for mutation in 0..5 {
+        let mut bad = plan.clone();
+        let Some(State::Reuse(t)) = bad.states.get_mut(&key) else {
+            panic!()
+        };
+        match mutation {
+            0 => t.image[0] = t.image[1],
+            1 => t.image.swap(0, 1),
+            2 => t.reversed = false,
+            3 => t.depth += 1,
+            _ => t.source.clone_from(&key),
+        }
+        assert!(bad.verify(&set, 0).is_err());
+    }
+}
 
 #[cfg(test)]
 #[test]
@@ -86,12 +136,14 @@ fn check_unselected_pivots_too() {
 #[derive(Debug, Clone)]
 enum State {
     Finish(MiddleInterview),
+    Reuse(Transport),
     Ask { pivot: usize, depth: usize },
 }
 impl State {
     fn depth(&self) -> usize {
         match self {
             Self::Finish(p) => p.depth(),
+            Self::Reuse(t) => t.depth,
             Self::Ask { depth, .. } => *depth,
         }
     }
@@ -196,7 +248,8 @@ impl Graph {
 
 impl QuestionBook {
     /// Exact search on binary output blocks of arbitrary height. The budget
-    /// counts residual orders including the root and matching leaves. Each
+    /// counts solved orders including the root and matching leaves. Checked
+    /// references to equivalent orders cost no additional solve. Each
     /// state tries one pivot per group connected by checked graph symmetries.
     /// Unsupported blocks and exhausted budgets return None, never estimates.
     pub fn internal(
@@ -212,11 +265,21 @@ impl QuestionBook {
             return Ok(None);
         }
         let mut states = BTreeMap::new();
+        let mut index = Index::default();
         // Explicit postorder, one child at a time. A frame resumes at
         // the next (pivot,answer); keys shrink strictly along the stack.
         let mut stack = vec![(graph.all(), 0, None)];
         'visit: while let Some((key, mut cursor, saved)) = stack.pop() {
             let g = graph.restrict(&key);
+            if cursor == 0 {
+                if let Some(t) = index.lookup(&graph, &g, &key, &states)? {
+                    states.insert(key, State::Reuse(t));
+                    continue;
+                }
+                if index.len() > budget {
+                    return Ok(None);
+                }
+            }
             let state = if g.short() {
                 let plan = g.compile();
                 plan.check()?;
@@ -229,9 +292,6 @@ impl QuestionBook {
                     cursor += 1;
                     let child = g.residual(&key, pivot, high);
                     if !states.contains_key(&child) {
-                        if stack.len() + states.len() + 1 >= budget {
-                            return Ok(None);
-                        }
                         stack.push((key, cursor, Some(reps)));
                         stack.push((child, 0, None));
                         continue 'visit;
@@ -251,7 +311,15 @@ impl InternalInterview {
         self.states[&self.graph.all()].depth()
     }
     pub fn states(&self) -> usize {
-        self.states.len()
+        self.states.len() - self.reused()
+    }
+
+    /// Distinct labeled residuals redirected to an already solved order.
+    pub fn reused(&self) -> usize {
+        self.states
+            .values()
+            .filter(|s| matches!(s, State::Reuse(_)))
+            .count()
     }
 
     /// Internal output indices grouped by equivalent worst-case cost.
@@ -288,6 +356,7 @@ impl InternalInterview {
             }
             let g = self.graph.restrict(key);
             match state {
+                State::Reuse(t) => t.check(&self.graph, &g, &self.states)?,
                 State::Finish(p) if g.short() && g == p.graph => p.check()?,
                 State::Ask { depth, pivot } if !g.short() => {
                     let reps = g.representatives();
@@ -304,18 +373,35 @@ impl InternalInterview {
 
     pub fn next(&self, mut answers: &[i64]) -> Result<Option<(usize, [i64; 2])>, String> {
         let mut key = self.graph.all();
+        // Map reference vertex IDs to the caller's original coordinates.
+        let mut actual = self.graph.all();
+        let mut reversed = false;
         loop {
             match &self.states[&key] {
-                State::Finish(p) => return p.next(answers),
+                State::Reuse(t) => {
+                    // Snapshot before overwriting: source and target may overlap.
+                    let mapped: Vec<_> = t.image.iter().map(|&i| actual[key[i]]).collect();
+                    for (&v, u) in t.source.iter().zip(mapped) {
+                        actual[v] = u;
+                    }
+                    reversed ^= t.reversed;
+                    key.clone_from(&t.source);
+                }
+                State::Finish(p) => {
+                    return p.replay(answers, reversed, |i| self.graph.outputs[actual[key[i]]]);
+                }
                 State::Ask { pivot, .. } => {
-                    let (i, low) = self.graph.outputs[key[*pivot]];
+                    let (i, low) = self.graph.outputs[actual[key[*pivot]]];
                     let Some((&v, rest)) = answers.split_first() else {
                         return Ok(Some((i, [low, low + 1])));
                     };
                     if v != low && v != low + 1 {
                         return Err("answer outside binary window".into());
                     }
-                    key = self.graph.restrict(&key).residual(&key, *pivot, v != low);
+                    key = self
+                        .graph
+                        .restrict(&key)
+                        .residual(&key, *pivot, (v != low) ^ reversed);
                     answers = rest;
                 }
             }

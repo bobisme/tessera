@@ -3133,3 +3133,7 @@
 1797813090373741	tessera-dni	itc:AQ		item.move	bn-2kr	{"state":"doing"}	blake3:fVtkoQyBfy2KWhG3IxJBniiBBQi8ZDL7Ls8qeYUecH4
 1797813090381396	tessera-dni	itc:AQ		item.assign	bn-2kr	{"action":"assign","agent":"tessera-dni"}	blake3:3m9mzERV4D3uVfOjhEXTZFSpBTpZCOg2FIeh_H_CcMk
 1797813423778386	tessera-dni	itc:AQ		item.move	bn-2kr	{"reason":"Checked order reversal and Lean complement transfer. One pivot group and three states on 4098 readings. Asymmetric control, 82 targeted release tests, four unit tests, Clippy, formatting and release example passed.","state":"done"}	blake3:RR-Q7TPOGB7aDjnyhtANvaBU8N2tARhKgApn4nY88JM
+1797813463961606	tessera-dni	itc:AQ		item.create	bn-cc6	{"kind":"task","title":"Reuse checked isomorphic residual interviews with coordinate and answer transport"}	blake3:MbmCgvni7hP8pTmXp0QMn9FsdJ2NMjb8-oS9NYWR1B0
+1797813473708399	tessera-dni	itc:AQ		item.move	bn-cc6	{"state":"doing"}	blake3:XJKuQLLAHfA9Jgaj2qL-lEhZQCsgDJogt-eN2IGq67k
+1797813473723144	tessera-dni	itc:AQ		item.assign	bn-cc6	{"action":"assign","agent":"tessera-dni"}	blake3:psfuCZ1_esSNDq0pftQxr4C6dxcKgIlApXePyJZIug0
+1797813844979857	tessera-dni	itc:AQ		item.move	bn-cc6	{"reason":"Checked residual reuse with direct and reversed replay. Lean equivalence, 83 targeted release tests, five internal unit tests, Clippy and formatting passed. 63-reading chain: 62 solves and 929 reuses.","state":"done"}	blake3:v0zDdkYNYo7xhe2b8fYXhamf9qgZSWfeqSB48KR3Szg

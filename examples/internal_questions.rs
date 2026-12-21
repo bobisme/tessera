@@ -103,7 +103,7 @@ fn main() -> Result<(), String> {
             .optima(&p, &[0], &[])?
             .ok_or("no schedule")?;
         let plan = book
-            .internal(&set, 0, 3 * k + 1)?
+            .internal(&set, 0, 3 * k)?
             .ok_or("exceeded branch bound")?;
         plan.verify(&set, 0)?;
         // Following only low answers from the private branches, the
@@ -147,6 +147,36 @@ fn main() -> Result<(), String> {
             "{n} readings, pivot groups: {}, {} states, {} questions.",
             plan.pivot_groups().len(),
             plan.states(),
+            plan.depth()
+        );
+    }
+    println!("Reusing chain intervals:");
+    for n in [15, 31, 63] {
+        let rule = |from, to| Difference {
+            from,
+            to,
+            min: 0,
+            max: 1,
+        };
+        let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+        rules.extend((1..n).map(|i| rule(Output(i - 1), Output(i))));
+        let p = BoundsPlan::compile(1, n, &rules)?;
+        let set = p
+            .weighted_repair(&[0], &[])?
+            .optima(&p, &[0], &[])?
+            .ok_or("no schedule")?;
+        let plan = book
+            .internal(&set, 0, n - 1)?
+            .ok_or("interval budget exceeded")?;
+        plan.verify(&set, 0)?;
+        assert_eq!(
+            plan.depth(),
+            book.by_width(&set, 0)?.ok_or("expected chain")?.depth()
+        );
+        println!(
+            "{n} readings: {} solved, {} reused, {} questions.",
+            plan.states(),
+            plan.reused(),
             plan.depth()
         );
     }

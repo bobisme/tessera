@@ -596,6 +596,78 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn transport_replays_overlapping_and_dual_orders() {
+    let book = QuestionBook::default();
+    for n in [11, 31] {
+        let low = |i: usize| i as i64 * 13 - 100;
+        let mut rules: Vec<_> = (0..n)
+            .map(|i| Difference {
+                from: Input(0),
+                to: Output(i),
+                min: low(i),
+                max: low(i) + 1,
+            })
+            .collect();
+        // In the first graph, the initial question leaves mirror-image
+        // forks. The second graph has many overlapping chain intervals.
+        let edges: Vec<_> = if n == 11 {
+            [(0, 1), (1, 2), (2, 3), (3, 4), (3, 5)]
+                .into_iter()
+                .flat_map(|(a, b)| [(a, b), (b + 5, if a == 0 { 0 } else { a + 5 })])
+                .collect()
+        } else {
+            (1..n).map(|i| (i - 1, i)).collect()
+        };
+        for &(i, j) in &edges {
+            let min = low(j) - low(i);
+            rules.push(Difference {
+                from: Output(i),
+                to: Output(j),
+                min,
+                max: min + 1,
+            });
+        }
+        let p = BoundsPlan::compile(1, n, &rules).unwrap();
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let budget = if n == 11 { 100 } else { n - 1 };
+        let plan = book.internal(&set, 0, budget).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        assert!(plan.reused() > 0);
+        assert!(book.internal(&set, 0, plan.states() - 1).unwrap().is_none());
+        let rows: Vec<_> = if n == 11 {
+            (0..1usize << n)
+                .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+                .collect()
+        } else {
+            assert_eq!((plan.states(), plan.depth()), (30, 5));
+            (0..=n).map(|cut| (1usize << n) - (1usize << cut)).collect()
+        };
+        let mut transcripts = std::collections::BTreeSet::new();
+        let mut worst = 0;
+        for row in rows {
+            let mut answers = vec![];
+            let mut asked = std::collections::BTreeSet::new();
+            while let Some((i, v)) = plan.next(&answers).unwrap() {
+                assert!(asked.insert(i));
+                assert_eq!(v, [low(i), low(i) + 1]);
+                let mut invalid = answers.clone();
+                invalid.push(low(i) - 1);
+                assert!(plan.next(&invalid).is_err());
+                answers.push(v[(row >> i) & 1]);
+            }
+            worst = worst.max(answers.len());
+            assert!(transcripts.insert(answers));
+        }
+        assert_eq!(worst, plan.depth());
+    }
+}
+
+#[test]
 fn reversal_exchanges_answer_costs_but_keeps_coordinate_windows() {
     let book = QuestionBook::default();
     // 2,3,4 -> 1 -> 0 -> remaining outputs. The upper pivot has
@@ -762,7 +834,7 @@ fn repeated_branches_are_not_twins() {
             .optima(&p, &[-6], &[])
             .unwrap()
             .unwrap();
-        let bound = 3 * k + 1;
+        let bound = 3 * k;
         let plan = book.internal(&set, 0, bound).unwrap().unwrap();
         plan.verify(&set, 0).unwrap();
         assert_eq!(
@@ -770,6 +842,7 @@ fn repeated_branches_are_not_twins() {
             vec![(k..2 * k).collect::<Vec<_>>(), vec![2 * k]]
         );
         assert_eq!((plan.states(), plan.depth()), (bound, 2 * k));
+        assert_eq!(plan.reused(), 1);
         assert!(book.internal(&set, 0, bound - 1).unwrap().is_none());
         if k <= 3 {
             let rows: Vec<_> = (0..1usize << n)

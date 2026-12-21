@@ -267,6 +267,15 @@ impl MiddleInterview {
 
     /// Ask internal components, then remaining minima and maxima.
     pub fn next(&self, answers: &[i64]) -> Result<Option<(usize, [i64; 2])>, String> {
+        self.replay(answers, false, |i| self.graph.outputs[i])
+    }
+
+    fn replay(
+        &self,
+        answers: &[i64],
+        reversed: bool,
+        coordinate: impl Fn(usize) -> (usize, i64),
+    ) -> Result<Option<(usize, [i64; 2])>, String> {
         let g = &self.graph;
         let n = g.outputs.len();
         let mut skip = vec![false; n];
@@ -279,14 +288,18 @@ impl MiddleInterview {
             if skip[i] {
                 continue;
             }
-            let (output, low) = g.outputs[i];
+            let (output, low) = coordinate(i);
             let Some(&v) = given.next() else {
                 return Ok(Some((output, [low, low + 1])));
             };
             if v != low && v != low + 1 {
                 return Err("answer outside binary window".into());
             }
-            let fixed = if v == low { &g.before[i] } else { &g.after[i] };
+            let fixed = if (v == low) ^ reversed {
+                &g.before[i]
+            } else {
+                &g.after[i]
+            };
             for &j in fixed {
                 skip[j] = true;
             }

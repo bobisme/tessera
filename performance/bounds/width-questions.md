@@ -187,7 +187,8 @@ extraction, matching, witness checking and replay remain Rust code.
 height. It tries one representative per group of interchangeable internal
 readings (those with both a predecessor and a successor), memoizes the two remaining orders for each
 choice and switches to `middle_first` at height three or below. The budget
-counts distinct remaining orders, including the root and matching leaves.
+counts solved orders, including the root and matching leaves. A checked
+reference to a previously solved order does not consume another solve.
 An unsupported block or insufficient budget returns `None`. On success,
 `plan.verify(&set, block)` checks that the representatives cover every
 internal reading and checks both answers to each representative, including
@@ -220,9 +221,9 @@ internal readings, three links between them, and no shared anchors.
 
 | Readings | Distinct states | Optimal questions |
 |---:|---:|---:|
-| 8 | 16 | 5 |
-| 68 | 14 | 35 |
-| 4,100 | 14 | 2,051 |
+| 8 | 10 | 5 |
+| 68 | 11 | 35 |
+| 4,100 | 11 | 2,051 |
 
 Lean proves the postponement theorem for binary orders
 (`ordered_internal_first`) via a more general default-answer simulation
@@ -265,9 +266,9 @@ grows two internal groups in a sparse four-layer order:
 
 | Readings | Internal readings | Groups | States | Optimal questions |
 |---:|---:|---:|---:|---:|
-| 9 | 6 | 4 | 20 | 6 |
-| 69 | 66 | 4 | 20 | 66 |
-| 4,101 | 4,098 | 4 | 20 | 4,098 |
+| 9 | 6 | 4 | 18 | 6 |
+| 69 | 66 | 4 | 19 | 66 |
+| 4,101 | 4,098 | 4 | 19 | 4,098 |
 
 For a separate control, consider complete widths `[1,k,1,1]`, `k ≥ 2`.
 Trying all `k+1` internal pivots generates `2(k+1)` distinct labeled
@@ -290,7 +291,7 @@ at the same time preserves every edge. The planner can therefore try one
 `y` and the shared `z` as first questions.
 
 Run `cargo run --release --example internal_questions`. The branch example
-has 64 paths, 130 readings, **193 states and 128 questions**. With only
+has 64 paths, 130 readings, **192 solves and 128 questions**. With only
 the earlier twin rule, asking `y` readings and receiving low answers
 can leave any nonempty subset of paths, giving at least `2^k − 1` states
 in an exhaustive search. This is a counting argument; the example only
@@ -306,6 +307,8 @@ after the last low `y`). This gives `3k + 2` states before order reversal.
 On the final four-reading chain the two internal pivots exchange under
 reversal. The example tries only `y`, avoiding the final high `z` leaf.
 The low `z` leaf is already shared, so the count becomes `3k + 1`.
+The last high `y` leaves just one `x`, equivalent to the leaf containing
+only `w`. Sharing that solution leaves `3k` solves.
 Unlike exact twins,
 members of a branch group can still be internal after a question.
 
@@ -346,7 +349,7 @@ fixes both its successors and `t`, leaving only `2k − 2` unknowns.
 A low answer fixes `s`, leaving `2k` unknowns. The remaining path
 `a₁ → b₁ → t` guarantees one saving by asking `b₁` first.
 
-The last part of `cargo run --release --example internal_questions`
+The ring section of `cargo run --release --example internal_questions`
 checks this family through 4,098 readings. The
 [tests](../../tests/bounds_interview.rs) also join rings of lengths six
 and eight at their common minimum and maximum. Their local degree profiles
@@ -402,3 +405,48 @@ costs differ. Lean checks the complement transformation (`dual_branch`)
 and transfer of a common budget along mixed sequences of ordinary and
 reversing permutations (`related_branch`, `orbit_first`). Rust discovers
 the permutations and checks the graph.
+
+### Reusing a solved order after different questions
+
+The two answers to a question can leave different sets of outputs with
+the same comparison structure. For example, if the remaining readings
+form a chain, the length determines the problem regardless of where the
+interval starts. A symmetry of the original graph is unnecessary.
+
+The final section of `cargo run --release --example internal_questions`
+uses the general planner on chains and checks its depth against `by_width`.
+
+| Readings | Solved orders | Other intervals reusing a solution | Worst-case questions |
+|---:|---:|---:|---:|
+| 15 | 14 | 41 | 4 |
+| 31 | 30 | 209 | 5 |
+| 63 | 62 | 929 | 6 |
+
+`plan.states()` counts solves charged to the budget. `plan.reused()`
+counts additional distinct labeled orders with stored references. A
+repeat visit to an identical set of readings counts in neither column
+a second time. These counts describe planning work. The index and
+coordinate maps also take time and memory, and the budget is not a
+memory limit. For a known chain, the direct ordered planner remains
+available.
+
+The [index](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/reuse.rs)
+orders vertices by longest distances from sources and to sinks, then by
+incoming and outgoing degree. It encodes every adjacency list in that
+order and takes the lexicographically smaller encoding of the graph and
+its transpose. Ties can depend on vertex numbering, so equivalent orders
+can miss the cache. Each hit supplies a candidate bijection and a flag
+indicating whether the comparisons reverse.
+
+The checker validates the source depth, bijection and all mapped
+comparisons directly. References must point to solved states. A question
+strictly shrinks the remaining set, so a reference cannot introduce a
+cycle. Replay composes the coordinate maps before asking the next
+question. Each reversal toggles the interpretation of the next answers;
+the displayed low and high values always come from the original output.
+
+Lean proves `residual_equivalent`: for every depth, one order admits an
+identifying tree exactly when the other does, given the checked relation
+between their edges. Index construction, validation of individual maps
+and replay are implemented in Rust. The tests cover overlapping intervals,
+mirror-image forks with different value windows, and corrupted references.
