@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1ya","command_id":"batch-6db6e939d2232fbb7849599028394b33.source-2","extract_text":true,"paths":["prefix.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"prefix.txt","verification_limits":[]}}

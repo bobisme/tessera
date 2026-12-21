@@ -1,0 +1,487 @@
+resident case mode median_ns p95_ns MAD_pct ratio_to_first paired
+resident original-sum stock 114617.062 210620.531 0.75 1.000 -
+resident original-sum clif 48901.827 57750.678 0.16 0.427 faster
+resident original-sum llvm 48952.997 59569.324 0.37 0.427 faster
+resident original-squares stock 356946.271 386196.573 1.35 1.000 -
+resident original-squares clif 102758.475 103941.041 0.23 0.288 faster
+resident original-squares llvm 27023.438 35508.014 1.40 0.076 faster
+resident original-energy stock 420358.562 546997.969 2.76 1.000 -
+resident original-energy clif 98953.225 100204.425 0.62 0.235 faster
+resident original-energy llvm 44349.720 47246.667 2.42 0.106 faster
+resident original-filter stock 2503.734 2799.333 0.90 1.000 -
+resident original-filter clif 51448.308 51617.740 0.33 20.549 slower
+resident original-filter llvm 16005.279 16143.464 0.86 6.393 slower
+resident original-fused stock 954872.062 974871.938 0.29 1.000 -
+resident original-fused clif 197555.850 199020.119 0.35 0.207 faster
+resident original-fused llvm 51522.234 51804.551 0.15 0.054 faster
+resident original-dot stock 416451.594 418080.604 0.20 1.000 -
+resident original-dot clif 98403.669 99242.684 0.04 0.236 faster
+resident original-dot llvm 44725.058 46590.448 0.09 0.107 faster
+resident original-matmul stock 8369.749 10798.649 0.47 1.000 -
+resident original-matmul clif 415909.823 419709.615 0.23 49.692 slower
+resident original-matmul llvm 127960.738 166754.323 0.66 15.288 slower
+resident original-branch stock 38.877 39.960 0.85 1.000 -
+resident original-branch clif 1.843 1.864 0.60 0.047 faster
+resident original-branch llvm 1.108 1.149 0.36 0.029 faster
+resident original-text stock 3804.497 3822.679 0.16 1.000 -
+resident original-text clif 30469.883 30585.420 0.04 8.009 slower
+resident original-text llvm 30455.040 30526.359 0.04 8.005 slower
+resident held-sum stock 7221.677 7312.668 0.38 1.000 -
+resident held-sum clif 3047.004 3050.161 0.08 0.422 faster
+resident held-sum llvm 3041.142 3064.523 0.04 0.421 faster
+resident held-squares stock 22127.577 22786.789 0.57 1.000 -
+resident held-squares clif 6363.289 6499.491 0.13 0.288 faster
+resident held-squares llvm 1648.807 1724.510 0.45 0.075 faster
+resident held-energy stock 25630.416 26224.148 0.37 1.000 -
+resident held-energy clif 6096.733 6190.067 0.12 0.238 faster
+resident held-energy llvm 2784.998 2872.063 0.54 0.109 faster
+resident held-filter stock 155.812 167.381 0.89 1.000 -
+resident held-filter clif 3090.046 3118.949 0.32 19.832 slower
+resident held-filter llvm 993.562 1104.093 1.21 6.377 slower
+resident held-fused stock 53886.839 54899.946 0.94 1.000 -
+resident held-fused clif 12273.122 12467.901 0.08 0.228 faster
+resident held-fused llvm 3238.826 3285.727 0.29 0.060 faster
+resident held-dot stock 25959.207 26243.951 0.36 1.000 -
+resident held-dot clif 6122.337 6134.481 0.09 0.236 faster
+resident held-dot llvm 2813.683 2921.986 0.11 0.108 faster
+resident held-matmul stock 1071.147 1092.480 0.89 1.000 -
+resident held-matmul clif 7826.226 7853.567 0.18 7.306 slower
+resident held-matmul llvm 2414.620 2513.412 0.38 2.254 slower
+resident held-branch stock 27.437 37.481 1.90 1.000 -
+resident held-branch clif 1.792 1.799 0.11 0.065 faster
+resident held-branch llvm 1.363 1.454 1.47 0.050 faster
+resident held-text stock 26.272 26.464 0.73 1.000 -
+resident held-text clif 3.271 3.448 0.34 0.125 faster
+resident held-text llvm 3.268 3.283 0.21 0.124 faster
+mechanisms case mode median_ns p95_ns MAD_pct ratio_to_first paired
+mechanisms shape-0 dynamic 1.751 2.414 8.28 1.000 -
+mechanisms shape-0 fixed 1.359 1.889 6.03 0.776 faster
+mechanisms shape-8 dynamic 2.877 3.038 1.70 1.000 -
+mechanisms shape-8 fixed 1.887 1.961 0.90 0.656 faster
+mechanisms shape-4093 dynamic 793.517 829.701 1.41 1.000 -
+mechanisms shape-4093 fixed 772.266 778.052 0.31 0.973 tie
+mechanisms shape-65536 dynamic 12546.612 13293.547 0.32 1.000 -
+mechanisms shape-65536 fixed 12404.386 12819.522 0.25 0.989 tie
+mechanisms fanout-0 arc 54.126 61.103 0.69 1.000 -
+mechanisms fanout-0 region 3.923 6.813 3.65 0.072 faster
+mechanisms fanout-0 reuse 4.333 7.695 4.15 0.080 faster
+mechanisms escape-0 arc 60.945 62.341 0.23 1.000 -
+mechanisms escape-0 region 13.064 13.316 0.71 0.214 faster
+mechanisms escape-0 reuse 12.647 13.160 0.44 0.208 faster
+mechanisms failure-0 arc 39.143 44.739 0.64 1.000 -
+mechanisms failure-0 region 3.854 4.530 4.96 0.098 faster
+mechanisms failure-0 reuse 3.641 4.489 4.45 0.093 faster
+mechanisms collection-0 inline 1.631 1.713 0.98 1.000 -
+mechanisms collection-0 element 1.625 1.709 0.37 0.996 tie
+mechanisms collection-0 batch 1.623 1.709 0.18 0.995 tie
+mechanisms collection-0 whole 2.700 2.774 0.19 1.655 slower
+mechanisms unicode-0 inline 1.412 1.877 4.82 1.000 -
+mechanisms unicode-0 element 1.519 1.735 7.04 1.076 split
+mechanisms unicode-0 batch 1.545 1.876 9.45 1.094 split
+mechanisms unicode-0 whole 2.492 2.989 8.43 1.765 slower
+mechanisms safe-0 ordered 4.524 4.652 0.53 1.000 -
+mechanisms safe-0 replay 4.520 4.719 0.29 0.999 tie
+mechanisms safe-0 wide 4.508 4.622 0.27 0.996 tie
+mechanisms safe-0 guard 4.552 4.623 0.29 1.006 tie
+mechanisms fanout-8 arc 68.794 70.209 0.15 1.000 -
+mechanisms fanout-8 region 14.154 14.591 0.35 0.206 faster
+mechanisms fanout-8 reuse 17.551 18.030 1.01 0.255 faster
+mechanisms escape-8 arc 76.049 88.245 0.63 1.000 -
+mechanisms escape-8 region 26.508 36.757 3.19 0.349 faster
+mechanisms escape-8 reuse 32.857 38.662 15.44 0.432 noisy
+mechanisms failure-8 arc 46.811 55.676 0.63 1.000 -
+mechanisms failure-8 region 11.101 19.027 0.64 0.237 faster
+mechanisms failure-8 reuse 14.572 24.951 5.68 0.311 faster
+mechanisms collection-80 inline 5.305 6.731 0.15 1.000 -
+mechanisms collection-80 element 95.641 115.247 1.11 18.028 slower
+mechanisms collection-80 batch 6.152 6.955 1.48 1.160 slower
+mechanisms collection-80 whole 5.966 6.165 1.14 1.125 slower
+mechanisms unicode-80 inline 4.929 6.520 0.95 1.000 -
+mechanisms unicode-80 element 69.745 77.744 1.12 14.150 slower
+mechanisms unicode-80 batch 5.815 7.109 1.55 1.180 slower
+mechanisms unicode-80 whole 5.628 6.751 1.76 1.142 slower
+mechanisms safe-8 ordered 6.690 8.014 0.84 1.000 -
+mechanisms safe-8 replay 5.317 5.386 0.39 0.795 faster
+mechanisms safe-8 wide 6.699 7.431 0.75 1.001 tie
+mechanisms safe-8 guard 6.492 8.060 2.39 0.970 tie
+mechanisms early-8 ordered 5.231 5.321 0.86 1.000 -
+mechanisms early-8 replay 5.336 5.393 0.75 1.020 tie
+mechanisms early-8 wide 5.481 5.648 1.79 1.048 tie
+mechanisms early-8 guard 9.279 9.532 1.95 1.774 slower
+mechanisms late-8 ordered 5.771 7.039 0.71 1.000 -
+mechanisms late-8 replay 6.908 7.536 0.32 1.197 slower
+mechanisms late-8 wide 9.560 12.638 0.53 1.657 slower
+mechanisms late-8 guard 8.874 9.488 0.80 1.538 slower
+mechanisms priority-8 ordered 5.790 5.980 0.40 1.000 -
+mechanisms priority-8 replay 6.142 6.480 0.41 1.061 slower
+mechanisms priority-8 wide 6.528 6.759 0.34 1.127 slower
+mechanisms priority-8 guard 8.868 9.126 0.34 1.532 slower
+mechanisms accumulate-8 ordered 6.702 7.046 0.16 1.000 -
+mechanisms accumulate-8 replay 6.927 7.137 0.07 1.034 tie
+mechanisms accumulate-8 wide 7.471 7.701 0.28 1.115 slower
+mechanisms accumulate-8 guard 9.998 10.481 0.32 1.492 slower
+mechanisms fanout-4093 arc 1415.389 1418.776 0.18 1.000 -
+mechanisms fanout-4093 region 1558.454 1593.214 0.20 1.101 slower
+mechanisms fanout-4093 reuse 1271.824 1279.273 0.17 0.899 faster
+mechanisms escape-4093 arc 1413.776 1531.994 0.24 1.000 -
+mechanisms escape-4093 region 1782.565 2109.145 0.41 1.261 slower
+mechanisms escape-4093 reuse 1293.875 1301.125 0.30 0.915 faster
+mechanisms failure-4093 arc 752.413 763.125 0.18 1.000 -
+mechanisms failure-4093 region 974.801 976.842 0.16 1.296 slower
+mechanisms failure-4093 reuse 851.725 868.393 0.20 1.132 slower
+mechanisms collection-40930 inline 1246.106 1259.259 0.20 1.000 -
+mechanisms collection-40930 element 43579.677 78880.938 1.35 34.973 slower
+mechanisms collection-40930 batch 1171.954 1359.299 0.57 0.940 faster
+mechanisms collection-40930 whole 1250.843 1261.872 0.23 1.004 tie
+mechanisms unicode-40930 inline 874.051 1271.520 0.61 1.000 -
+mechanisms unicode-40930 element 31398.211 51746.229 0.94 35.923 slower
+mechanisms unicode-40930 batch 1104.533 1680.593 1.76 1.264 slower
+mechanisms unicode-40930 whole 869.886 1264.682 0.29 0.995 tie
+mechanisms safe-4093 ordered 1678.140 1785.153 0.36 1.000 -
+mechanisms safe-4093 replay 1080.612 1085.994 0.29 0.644 faster
+mechanisms safe-4093 wide 1919.306 1959.479 0.21 1.144 slower
+mechanisms safe-4093 guard 199.323 200.190 0.16 0.119 faster
+mechanisms early-4093 ordered 4.566 4.570 0.09 1.000 -
+mechanisms early-4093 replay 4.562 4.571 0.07 0.999 tie
+mechanisms early-4093 wide 4.754 4.781 0.15 1.041 tie
+mechanisms early-4093 guard 102.409 102.897 0.19 22.429 slower
+mechanisms late-4093 ordered 1664.048 1669.535 0.16 1.000 -
+mechanisms late-4093 replay 2732.552 2767.687 0.18 1.642 slower
+mechanisms late-4093 wide 3565.516 3578.004 0.07 2.143 slower
+mechanisms late-4093 guard 1778.206 1789.373 0.30 1.069 slower
+mechanisms priority-4093 ordered 1665.044 1667.878 0.14 1.000 -
+mechanisms priority-4093 replay 1672.673 1736.922 0.27 1.005 tie
+mechanisms priority-4093 wide 1668.521 1677.910 0.35 1.002 tie
+mechanisms priority-4093 guard 1783.782 1795.547 0.15 1.071 slower
+mechanisms accumulate-4093 ordered 1675.431 2509.948 0.38 1.000 -
+mechanisms accumulate-4093 replay 1711.370 2495.081 2.55 1.021 tie
+mechanisms accumulate-4093 wide 1673.712 2511.889 0.60 0.999 tie
+mechanisms accumulate-4093 guard 1789.570 2630.602 0.51 1.068 slower
+mechanisms fanout-65536 arc 37708.875 38146.492 0.21 1.000 -
+mechanisms fanout-65536 region 38293.352 38573.688 0.35 1.015 tie
+mechanisms fanout-65536 reuse 26734.506 27461.406 0.24 0.709 faster
+mechanisms escape-65536 arc 37926.383 38084.672 0.23 1.000 -
+mechanisms escape-65536 region 46617.677 47327.188 0.54 1.229 slower
+mechanisms escape-65536 reuse 27569.944 27771.562 0.07 0.727 faster
+mechanisms failure-65536 arc 17996.384 18446.839 0.34 1.000 -
+mechanisms failure-65536 region 23546.333 24060.911 0.52 1.308 slower
+mechanisms failure-65536 reuse 18466.196 18939.723 0.33 1.026 tie
+mechanisms collection-655360 inline 19726.888 19820.062 0.25 1.000 -
+mechanisms collection-655360 element 699149.469 711077.375 0.66 35.441 slower
+mechanisms collection-655360 batch 18821.598 19334.152 0.57 0.954 tie
+mechanisms collection-655360 whole 19721.612 19876.263 0.36 1.000 tie
+mechanisms unicode-655360 inline 13908.128 14074.146 0.47 1.000 -
+mechanisms unicode-655360 element 500967.781 510401.625 0.27 36.020 slower
+mechanisms unicode-655360 batch 17530.613 17675.281 0.51 1.260 slower
+mechanisms unicode-655360 whole 13789.950 14076.889 0.30 0.992 tie
+mechanisms safe-65536 ordered 37423.438 40300.898 7.38 1.000 -
+mechanisms safe-65536 replay 24671.828 25567.369 3.63 0.659 faster
+mechanisms safe-65536 wide 43330.458 45912.667 5.94 1.158 slower
+mechanisms safe-65536 guard 5535.780 7633.092 17.20 0.148 noisy
+mechanisms early-65536 ordered 4.773 4.861 0.31 1.000 -
+mechanisms early-65536 replay 4.776 5.062 0.48 1.001 tie
+mechanisms early-65536 wide 4.945 5.651 0.32 1.036 tie
+mechanisms early-65536 guard 2038.846 2308.846 0.83 427.162 slower
+mechanisms late-65536 ordered 26923.725 28050.925 0.69 1.000 -
+mechanisms late-65536 replay 44256.323 45175.729 0.81 1.644 slower
+mechanisms late-65536 wide 57436.552 58641.385 0.80 2.133 slower
+mechanisms late-65536 guard 29409.525 30622.594 0.67 1.092 slower
+mechanisms priority-65536 ordered 26605.806 27811.306 0.26 1.000 -
+mechanisms priority-65536 replay 26563.619 26867.450 0.13 0.998 tie
+mechanisms priority-65536 wide 26496.519 26713.344 0.19 0.996 tie
+mechanisms priority-65536 guard 29122.844 30452.406 0.22 1.095 slower
+mechanisms accumulate-65536 ordered 26589.531 26833.094 0.06 1.000 -
+mechanisms accumulate-65536 replay 26603.737 27989.575 0.26 1.001 tie
+mechanisms accumulate-65536 wide 26550.725 27886.925 0.09 0.999 tie
+mechanisms accumulate-65536 guard 29134.425 29341.669 0.06 1.096 slower
+builds case mode median_ns p95_ns MAD_pct ratio_to_first paired
+builds edit clif 12163485.000 12500331.000 1.78 1.000 -
+builds edit mold 8869003.000 10571893.000 1.18 0.729 faster
+builds edit batch 11225785.000 12583196.000 2.49 0.923 faster
+builds edit batch-mold 7924262.000 8953009.000 2.49 0.651 faster
+builds sum clif 12232639.000 13184621.000 2.74 1.000 -
+builds sum llvm 59921169.000 63407770.000 1.35 4.898 slower
+builds squares clif 10644101.000 13029927.000 2.28 1.000 -
+builds squares llvm 52460323.000 61167392.000 0.64 4.929 slower
+builds energy clif 10438372.000 10840997.000 1.35 1.000 -
+builds energy llvm 53247276.000 54111987.000 0.50 5.101 slower
+builds filter clif 10164871.000 10437871.000 1.25 1.000 -
+builds filter llvm 52577810.000 55456137.000 0.84 5.173 slower
+builds fused clif 10695869.000 11388400.000 1.64 1.000 -
+builds fused llvm 53402650.000 54426268.000 1.21 4.993 slower
+builds dot clif 10791142.000 11097783.000 1.84 1.000 -
+builds dot llvm 54581562.000 59168618.000 0.95 5.058 slower
+builds matmul clif 10388136.000 10761378.000 0.90 1.000 -
+builds matmul llvm 54908704.000 56479695.000 0.68 5.286 slower
+builds branch clif 10420625.000 10999145.000 1.92 1.000 -
+builds branch llvm 50862862.000 53419736.000 1.11 4.881 slower
+builds text clif 10782139.000 11546608.000 0.99 1.000 -
+builds text llvm 50809452.000 51380680.000 0.63 4.712 slower
+builds scale-chain-16 clif 10907317.000 11369462.000 2.73 1.000 -
+builds scale-chain-16 llvm 52658792.000 56084852.000 2.11 4.828 slower
+builds scale-chain-128 clif 13880597.000 14324975.000 0.87 1.000 -
+builds scale-chain-128 llvm 65950693.000 71285893.000 0.20 4.751 slower
+builds scale-chain-1024 clif 74013054.000 76174102.000 0.55 1.000 -
+builds scale-chain-1024 llvm 246512662.000 252678961.000 1.02 3.331 slower
+builds scale-fan-16 clif 10605514.000 11789713.000 1.53 1.000 -
+builds scale-fan-16 llvm 51764567.000 53193495.000 0.45 4.881 slower
+builds scale-fan-128 clif 13847498.000 14080147.000 1.19 1.000 -
+builds scale-fan-128 llvm 65210140.000 66205436.000 0.59 4.709 slower
+builds scale-fan-1024 clif 74090460.000 75813490.000 1.18 1.000 -
+builds scale-fan-1024 llvm 248933291.000 260000508.000 1.21 3.360 slower
+builds scale-branch-16 clif 10878845.000 11177924.000 0.48 1.000 -
+builds scale-branch-16 llvm 53442820.000 54927553.000 0.83 4.913 slower
+builds scale-branch-128 clif 16201255.000 17060397.000 1.54 1.000 -
+builds scale-branch-128 llvm 79005599.000 80181025.000 0.71 4.877 slower
+builds scale-branch-1024 clif 96732207.000 108567660.000 2.63 1.000 -
+builds scale-branch-1024 llvm 338870583.000 379296645.000 0.98 3.503 slower
+builds scale-helper-16 clif 10744973.000 11217252.000 2.24 1.000 -
+builds scale-helper-16 llvm 51221902.000 52712453.000 0.92 4.767 slower
+builds scale-helper-128 clif 14504454.000 15172409.000 0.81 1.000 -
+builds scale-helper-128 llvm 65720748.000 66864327.000 0.97 4.531 slower
+builds scale-helper-1024 clif 75670014.000 77559074.000 1.22 1.000 -
+builds scale-helper-1024 llvm 243960536.000 247716643.000 0.39 3.224 slower
+shapes case mode median_ns p95_ns MAD_pct ratio_to_first paired
+shapes sum-0 dynamic 1.298 1.455 0.31 1.000 -
+shapes sum-0 fixed 1.271 1.328 0.47 0.979 tie
+shapes sum-1 dynamic 1.293 1.298 0.08 1.000 -
+shapes sum-1 fixed 1.278 1.315 0.08 0.988 tie
+shapes sum-7 dynamic 2.832 3.159 0.21 1.000 -
+shapes sum-7 fixed 1.786 1.941 0.84 0.631 faster
+shapes sum-8 dynamic 3.213 3.285 0.25 1.000 -
+shapes sum-8 fixed 1.969 2.086 0.20 0.613 faster
+shapes sum-9 dynamic 3.610 3.663 0.30 1.000 -
+shapes sum-9 fixed 2.180 2.208 0.05 0.604 faster
+shapes sum-15 dynamic 6.420 7.439 0.17 1.000 -
+shapes sum-15 fixed 3.868 4.276 0.23 0.602 faster
+shapes sum-16 dynamic 6.600 6.689 0.47 1.000 -
+shapes sum-16 fixed 4.191 4.341 0.52 0.635 faster
+shapes sum-17 dynamic 7.172 7.303 0.31 1.000 -
+shapes sum-17 fixed 4.440 4.493 0.36 0.619 faster
+shapes sum-31 dynamic 14.918 16.701 0.40 1.000 -
+shapes sum-31 fixed 9.464 10.243 0.36 0.634 faster
+shapes sum-32 dynamic 15.075 16.814 0.43 1.000 -
+shapes sum-32 fixed 9.886 10.240 0.38 0.656 faster
+shapes sum-33 dynamic 15.974 17.057 0.19 1.000 -
+shapes sum-33 fixed 10.179 10.849 0.17 0.637 faster
+shapes sum-127 dynamic 85.561 88.887 0.11 1.000 -
+shapes sum-127 fixed 85.002 86.205 0.17 0.993 tie
+shapes sum-128 dynamic 85.670 90.743 0.11 1.000 -
+shapes sum-128 fixed 85.858 88.270 0.19 1.002 tie
+shapes sum-129 dynamic 88.230 90.023 0.54 1.000 -
+shapes sum-129 fixed 87.361 95.918 0.45 0.990 tie
+shapes sum-4093 dynamic 3052.096 3081.062 0.47 1.000 -
+shapes sum-4093 fixed 3048.351 3108.615 0.26 0.999 tie
+shapes sum-65536 dynamic 48800.880 49279.802 0.11 1.000 -
+shapes sum-65536 fixed 48852.314 49083.116 0.21 1.001 tie
+shapes squares-0 dynamic 1.341 1.346 0.15 1.000 -
+shapes squares-0 fixed 1.063 1.078 0.28 0.793 faster
+shapes squares-1 dynamic 1.597 1.652 0.25 1.000 -
+shapes squares-1 fixed 1.090 1.095 0.18 0.683 faster
+shapes squares-7 dynamic 4.391 4.720 2.60 1.000 -
+shapes squares-7 fixed 3.805 3.983 1.08 0.867 faster
+shapes squares-8 dynamic 4.671 4.876 2.10 1.000 -
+shapes squares-8 fixed 4.126 4.247 0.51 0.883 faster
+shapes squares-9 dynamic 5.038 5.263 1.35 1.000 -
+shapes squares-9 fixed 4.777 4.892 0.40 0.948 faster
+shapes squares-15 dynamic 7.617 7.826 0.60 1.000 -
+shapes squares-15 fixed 9.056 9.281 0.08 1.189 slower
+shapes squares-16 dynamic 7.824 8.200 1.73 1.000 -
+shapes squares-16 fixed 9.887 10.285 0.19 1.264 slower
+shapes squares-17 dynamic 8.171 8.378 1.21 1.000 -
+shapes squares-17 fixed 10.624 11.023 0.11 1.300 slower
+shapes squares-31 dynamic 14.367 16.331 1.05 1.000 -
+shapes squares-31 fixed 13.276 13.907 1.35 0.924 faster
+shapes squares-32 dynamic 14.223 14.613 1.38 1.000 -
+shapes squares-32 fixed 13.010 13.627 0.39 0.915 faster
+shapes squares-33 dynamic 14.751 16.878 1.69 1.000 -
+shapes squares-33 fixed 13.698 14.538 1.08 0.929 faster
+shapes squares-127 dynamic 58.534 60.423 0.54 1.000 -
+shapes squares-127 fixed 56.503 58.071 0.39 0.965 tie
+shapes squares-128 dynamic 58.210 58.551 0.27 1.000 -
+shapes squares-128 fixed 56.849 60.892 0.18 0.977 tie
+shapes squares-129 dynamic 58.529 59.232 0.16 1.000 -
+shapes squares-129 fixed 57.345 57.750 0.15 0.980 tie
+shapes squares-4093 dynamic 1670.660 1678.124 0.10 1.000 -
+shapes squares-4093 fixed 1650.371 1676.321 0.13 0.988 tie
+shapes squares-65536 dynamic 26826.490 28033.614 0.63 1.000 -
+shapes squares-65536 fixed 26639.822 27654.625 0.57 0.993 tie
+shapes dot-0 dynamic 1.381 1.461 2.24 1.000 -
+shapes dot-0 fixed 1.081 1.135 0.46 0.783 faster
+shapes dot-1 dynamic 1.954 2.224 1.33 1.000 -
+shapes dot-1 fixed 1.413 1.576 0.71 0.723 faster
+shapes dot-7 dynamic 7.152 7.300 0.20 1.000 -
+shapes dot-7 fixed 7.110 7.356 0.60 0.994 tie
+shapes dot-8 dynamic 7.089 7.339 0.32 1.000 -
+shapes dot-8 fixed 7.517 7.621 0.25 1.060 slower
+shapes dot-9 dynamic 7.980 8.173 0.24 1.000 -
+shapes dot-9 fixed 8.942 9.253 0.15 1.121 slower
+shapes dot-15 dynamic 12.818 13.475 0.89 1.000 -
+shapes dot-15 fixed 17.291 17.677 0.82 1.349 slower
+shapes dot-16 dynamic 12.726 13.420 0.22 1.000 -
+shapes dot-16 fixed 11.646 11.726 0.13 0.915 faster
+shapes dot-17 dynamic 13.813 14.148 0.61 1.000 -
+shapes dot-17 fixed 12.367 16.556 0.40 0.895 faster
+shapes dot-31 dynamic 23.956 24.024 0.06 1.000 -
+shapes dot-31 fixed 21.590 21.778 0.13 0.901 faster
+shapes dot-32 dynamic 23.819 24.163 0.08 1.000 -
+shapes dot-32 fixed 22.448 22.588 0.08 0.942 faster
+shapes dot-33 dynamic 24.993 25.082 0.18 1.000 -
+shapes dot-33 fixed 23.834 24.411 0.09 0.954 tie
+shapes dot-127 dynamic 95.712 99.069 0.27 1.000 -
+shapes dot-127 fixed 91.665 94.805 0.20 0.958 tie
+shapes dot-128 dynamic 99.642 110.540 1.18 1.000 -
+shapes dot-128 fixed 95.924 103.665 0.97 0.963 tie
+shapes dot-129 dynamic 98.837 103.417 0.49 1.000 -
+shapes dot-129 fixed 99.457 103.123 0.51 1.006 tie
+shapes dot-4093 dynamic 2896.047 2921.024 0.09 1.000 -
+shapes dot-4093 fixed 2836.684 3128.009 0.26 0.980 tie
+shapes dot-65536 dynamic 46288.978 52144.884 0.22 1.000 -
+shapes dot-65536 fixed 45059.628 48477.769 0.35 0.973 tie
+shapes fused-0 dynamic 1.349 1.398 0.44 1.000 -
+shapes fused-0 fixed 1.073 1.128 0.47 0.795 faster
+shapes fused-1 dynamic 1.956 2.025 1.02 1.000 -
+shapes fused-1 fixed 1.105 1.138 1.63 0.565 faster
+shapes fused-7 dynamic 6.999 7.544 0.83 1.000 -
+shapes fused-7 fixed 8.818 9.590 1.59 1.260 slower
+shapes fused-8 dynamic 7.644 7.827 1.02 1.000 -
+shapes fused-8 fixed 9.819 10.127 0.58 1.285 slower
+shapes fused-9 dynamic 8.516 12.857 0.33 1.000 -
+shapes fused-9 fixed 8.246 8.972 0.18 0.968 tie
+shapes fused-15 dynamic 13.319 13.394 0.25 1.000 -
+shapes fused-15 fixed 13.169 13.246 0.12 0.989 tie
+shapes fused-16 dynamic 13.682 13.747 0.15 1.000 -
+shapes fused-16 fixed 13.314 14.057 0.71 0.973 tie
+shapes fused-17 dynamic 14.931 15.607 0.35 1.000 -
+shapes fused-17 fixed 13.847 14.409 0.40 0.927 faster
+shapes fused-31 dynamic 26.040 26.126 0.07 1.000 -
+shapes fused-31 fixed 24.652 24.944 0.24 0.947 faster
+shapes fused-32 dynamic 26.531 26.733 0.15 1.000 -
+shapes fused-32 fixed 26.218 26.777 0.45 0.988 tie
+shapes fused-33 dynamic 27.789 29.362 0.74 1.000 -
+shapes fused-33 fixed 28.129 32.776 0.99 1.012 tie
+shapes fused-127 dynamic 109.237 123.539 0.97 1.000 -
+shapes fused-127 fixed 106.646 144.169 1.17 0.976 tie
+shapes fused-128 dynamic 110.039 111.878 0.65 1.000 -
+shapes fused-128 fixed 107.890 128.526 0.76 0.980 tie
+shapes fused-129 dynamic 109.927 125.236 0.35 1.000 -
+shapes fused-129 fixed 109.136 112.422 0.40 0.993 tie
+shapes fused-4093 dynamic 3278.761 3326.163 0.11 1.000 -
+shapes fused-4093 fixed 3213.480 3394.011 0.12 0.980 tie
+shapes fused-65536 dynamic 52617.851 53046.760 0.07 1.000 -
+shapes fused-65536 fixed 51664.016 61179.863 0.15 0.982 tie
+reuse case extra_build_ns fixed_bytes min_calls_if_faster
+reuse sum-0 143029177 16976 -
+reuse sum-1 144473748 17088 -
+reuse sum-7 145177286 21184 138792817
+reuse sum-8 133073371 17088 106972164
+reuse sum-9 124681364 17088 87189766
+reuse sum-15 134945936 17088 52878502
+reuse sum-16 128473025 17088 53330438
+reuse sum-17 127025038 17088 46495256
+reuse sum-31 131849801 17088 24174882
+reuse sum-32 136866533 17088 26376284
+reuse sum-33 133536938 17088 23043476
+reuse sum-127 130660943 17088 -
+reuse sum-128 126442843 17088 -
+reuse sum-129 127489095 17088 -
+reuse sum-4093 136177577 17088 -
+reuse sum-65536 125795851 17088 -
+reuse squares-0 122117421 16976 439271299
+reuse squares-1 125516090 17088 247566253
+reuse squares-7 130639212 21184 222933809
+reuse squares-8 126368642 17088 231869068
+reuse squares-9 127796148 17088 489640414
+reuse squares-15 128794718 17088 -
+reuse squares-16 130766893 17088 -
+reuse squares-17 127474684 17088 -
+reuse squares-31 128361207 17088 117654636
+reuse squares-32 134181546 17088 110619577
+reuse squares-33 126195752 17088 119844019
+reuse squares-127 126491947 17088 -
+reuse squares-128 137976832 17088 -
+reuse squares-129 127621956 17088 -
+reuse squares-4093 127476917 17088 -
+reuse squares-65536 129002362 17088 -
+reuse dot-0 122209529 16976 407365097
+reuse dot-1 129896255 17088 240103984
+reuse dot-7 143088016 17088 -
+reuse dot-8 139996980 17088 -
+reuse dot-9 137451302 17088 -
+reuse dot-15 136868446 21184 -
+reuse dot-16 130425331 17088 120764196
+reuse dot-17 131539224 17088 90967652
+reuse dot-31 126919060 17088 53642883
+reuse dot-32 129547190 17088 94491022
+reuse dot-33 130153732 17088 -
+reuse dot-127 125808951 17088 -
+reuse dot-128 141298416 17088 -
+reuse dot-129 131768821 17088 -
+reuse dot-4093 130997901 17088 -
+reuse dot-65536 130185650 17088 -
+reuse fused-0 127185090 16976 460815544
+reuse fused-1 130512942 17088 153364210
+reuse fused-7 133270177 21184 -
+reuse fused-8 127705282 17088 -
+reuse fused-9 127900254 17088 -
+reuse fused-15 126193048 17088 -
+reuse fused-16 128302771 17088 -
+reuse fused-17 130775047 17088 120641188
+reuse fused-31 128229199 17088 92384150
+reuse fused-32 131598435 17088 -
+reuse fused-33 127879063 17088 -
+reuse fused-127 131354929 17088 -
+reuse fused-128 136307884 17088 -
+reuse fused-129 131675871 17088 -
+reuse fused-4093 134381658 17088 -
+reuse fused-65536 130896970 17088 -
+calls case mode median_ns p95_ns MAD_pct ratio_to_first paired
+calls startup-0 inline 265629.000 296957.000 2.67 1.000 -
+calls startup-0 element 274172.000 324308.000 4.06 1.032 tie
+calls startup-0 batch 262895.000 281463.000 1.17 0.990 tie
+calls startup-0 whole 269365.000 311498.000 3.92 1.014 tie
+calls utf8-65536 inline 3048.254 3079.081 0.65 1.000 -
+calls utf8-65536 element 351695.000 354191.875 0.37 115.376 slower
+calls utf8-65536 batch 3487.417 3511.801 0.29 1.144 slower
+calls utf8-65536 whole 3058.287 3080.250 0.33 1.003 tie
+calls map-65536 inline 2758.691 2847.930 0.23 1.000 -
+calls map-65536 element 318515.438 322086.062 0.29 115.459 slower
+calls map-65536 batch 3006.720 3030.310 0.27 1.090 slower
+calls map-65536 whole 2764.928 2784.442 0.32 1.002 tie
+calls alloc-65536 inline 2987.944 3081.757 0.93 1.000 -
+calls alloc-65536 element 1011297.750 1018081.750 0.25 338.459 slower
+calls alloc-65536 batch 9446.955 9558.337 0.37 3.162 slower
+calls alloc-65536 whole 3005.034 3031.816 0.41 1.006 tie
+calls early-65536 inline 13.521 14.577 1.15 1.000 -
+calls early-65536 element 7.432 8.191 0.61 0.550 faster
+calls early-65536 batch 6.633 6.693 0.56 0.491 faster
+calls early-65536 whole 13.774 13.981 0.52 1.019 tie
+calls late-65536 inline 889.751 954.429 2.53 1.000 -
+calls late-65536 element 1007504.625 1015096.000 0.30 1132.344 slower
+calls late-65536 batch 9332.493 9507.246 0.48 10.489 slower
+calls late-65536 whole 892.567 941.956 5.30 1.003 tie
+alias case mode median_ns p95_ns MAD_pct ratio_to_first paired
+alias startup-0 inline 283997.000 390948.000 4.31 1.000 -
+alias startup-0 element 279571.000 369386.000 4.13 0.984 tie
+alias startup-0 batch 279310.000 362986.000 3.64 0.983 tie
+alias startup-0 whole 283436.000 324348.000 6.07 0.998 tie
+alias utf8-65536 inline 3037.971 3061.871 0.21 1.000 -
+alias utf8-65536 element 72910.306 79855.984 0.43 24.000 slower
+alias utf8-65536 batch 28413.562 29122.875 0.36 9.353 slower
+alias utf8-65536 whole 26506.568 27428.408 0.36 8.725 slower
+alias map-65536 inline 2774.414 2805.603 0.16 1.000 -
+alias map-65536 element 73236.069 106706.896 1.26 26.397 slower
+alias map-65536 batch 22375.692 22825.701 1.12 8.065 slower
+alias map-65536 whole 20238.411 20679.476 0.90 7.295 slower
+alias alloc-65536 inline 3012.877 3065.497 1.40 1.000 -
+alias alloc-65536 element 913908.875 921645.500 0.60 303.334 slower
+alias alloc-65536 batch 9229.961 9515.689 0.87 3.064 slower
+alias alloc-65536 whole 2998.575 3028.871 0.48 0.995 tie
+alias early-65536 inline 13.453 13.975 0.74 1.000 -
+alias early-65536 element 7.505 7.911 0.37 0.558 faster
+alias early-65536 batch 6.537 6.655 0.63 0.486 faster
+alias early-65536 whole 13.876 14.315 1.43 1.031 tie
+alias late-65536 inline 873.651 911.823 1.40 1.000 -
+alias late-65536 element 911014.625 914677.500 0.09 1042.767 slower
+alias late-65536 batch 9189.194 9305.774 0.64 10.518 slower
+alias late-65536 whole 855.517 954.031 7.85 0.979 tie

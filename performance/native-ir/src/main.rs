@@ -56,9 +56,8 @@ fn object(ir: &Ir, code: Option<&[u8]>) -> Vec<u8> {
     obj.add_section(vec![], b".note.GNU-stack".to_vec(), SectionKind::Other);
     obj.write().unwrap()
 }
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
     let start = std::time::Instant::now();
-    let mut args = env::args().skip(1);
     let usage = "native-ir clif|llvm|both|ir SOURCE DEST [n=64,k=8,...]";
     let backend = args.next().ok_or(usage)?;
     let path = args.next().ok_or(usage)?;
@@ -95,6 +94,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let timed = env::var_os("TRIAL_TIMES").is_some();
     if timed {
         eprintln!("frontend_and_lower {}", start.elapsed().as_nanos());
+        eprintln!("ssa_values {}", ir.count);
+        eprintln!("ssa_blocks {}", ir.blocks.len());
     }
     if backend == "ir" || backend == "both" {
         fs::write(format!("{out}.ssa"), format!("{ir:#?}"))?;
@@ -126,6 +127,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{dest} exists").into());
         }
         let mut link = Command::new("gcc");
+        if env::var_os("TRIAL_MOLD").is_some() {
+            link.arg("-fuse-ld=mold");
+        }
         let obj = tmp.path().join("module.o");
         let emit = std::time::Instant::now();
         if mode == "clif" {
@@ -173,7 +177,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 fn main() -> std::process::ExitCode {
-    match run() {
+    if env::args().nth(1).as_deref() == Some("--batch") {
+        // Local benchmark only: re-read and recompile every request. No cache.
+        for request in std::io::stdin().lines() {
+            let request = request.unwrap();
+            match run(request.split('\t').map(str::to_owned)) {
+                Ok(()) => println!("ok"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    println!("error")
+                }
+            }
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
+    match run(env::args().skip(1)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Copy the generated standalone source before invoking the real compiler."""
+import os
+import shutil
+import sys
+
+for arg in sys.argv[1:]:
+    if arg.endswith("/report.rs"):
+        shutil.copyfile(arg, os.environ["CAPTURE_RS"])
+os.execv(os.environ["REAL_RUSTC"], [os.environ["REAL_RUSTC"], *sys.argv[1:]])

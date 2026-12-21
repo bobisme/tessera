@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1ya","command_id":"batch-98cd5a94e11e409eec45d4a020f4c7ec.source-2","extract_text":true,"paths":["storage.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"storage.txt","verification_limits":[]}}
