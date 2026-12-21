@@ -1,0 +1,477 @@
+use super::*;
+use crate::FailureClass;
+use crate::native_ssa::tests::{end, one, plain};
+
+const BUFFER: Type = Type::Buffer(Scalar::I64);
+
+#[derive(Default)]
+struct Fixture {
+    module: Module,
+    contracts: Contracts,
+}
+
+impl Fixture {
+    fn declare(
+        &mut self,
+        name: &str,
+        params: Vec<Type>,
+        results: Vec<Type>,
+        modes: Vec<Param>,
+        result_modes: Vec<ResultMode>,
+        can_fail: bool,
+    ) -> FunctionId {
+        let id = self
+            .module
+            .declare(
+                name,
+                Signature {
+                    params,
+                    results,
+                    effects: [Effect::Host, Effect::ReadMemory, Effect::WriteMemory].into(),
+                    can_fail,
+                },
+            )
+            .unwrap();
+        self.contracts.insert(
+            id,
+            Contract {
+                params: modes,
+                results: result_modes,
+            },
+        );
+        id
+    }
+
+    fn alloc(&mut self, owner: Owner) -> FunctionId {
+        self.declare(
+            "allocate",
+            vec![Type::I64],
+            vec![BUFFER],
+            vec![Param::Scalar],
+            vec![ResultMode::Allocate {
+                owner,
+                length: Some(2),
+            }],
+            false,
+        )
+    }
+
+    fn release(&mut self, owner: Owner) -> FunctionId {
+        self.declare(
+            "release",
+            vec![BUFFER],
+            vec![],
+            vec![Param::Release(owner)],
+            vec![],
+            false,
+        )
+    }
+
+    fn view(&mut self) -> FunctionId {
+        self.declare(
+            "subview",
+            vec![BUFFER],
+            vec![BUFFER],
+            vec![Param::Read],
+            vec![ResultMode::View(0)],
+            false,
+        )
+    }
+
+    fn verify(&self) -> Result<StorageVerified<'_>, StorageError> {
+        self.module
+            .verify()
+            .unwrap()
+            .verify_storage(&self.contracts)
+    }
+
+    fn body(&mut self, function: FunctionId) -> &mut Body {
+        self.module.functions[function.0].body.as_mut().unwrap()
+    }
+}
+
+#[test]
+fn branch_specific_cleanup_and_owned_join() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let release = f.release(Owner::Unique);
+    let id = f.declare(
+        "choose",
+        vec![Type::BOOL],
+        vec![BUFFER],
+        vec![Param::Scalar],
+        vec![ResultMode::Allocate {
+            owner: Owner::Unique,
+            length: None,
+        }],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let cond = b.params(entry)?[0];
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let first = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let replace = b.block(&[], plain())?;
+            let keep = b.block(&[], plain())?;
+            let join = b.block(&[BUFFER], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(cond, Edge::new(replace, []), Edge::new(keep, [])),
+            )?;
+            b.emit(replace, Op::Call(release, vec![first]), plain())?;
+            let second = one(b, replace, Op::Call(alloc, vec![len]))?;
+            end(b, replace, Terminator::Jump(Edge::new(join, [second])))?;
+            end(b, keep, Terminator::Jump(Edge::new(join, [first])))?;
+            end(b, join, Terminator::Return(b.params(join)?.to_vec()))
+        })
+        .unwrap();
+    let checked = f.verify().unwrap();
+    assert_eq!(checked.ssa().functions.len(), 3);
+    assert!(checked.contracts().contains_key(&id));
+
+    f.body(id).blocks[1].instructions.remove(0);
+    let err = f.verify().unwrap_err();
+    assert_eq!(err.kind, StorageProblem::JoinOwners(BlockId(id, 3)));
+    assert_eq!(err.location.block, Some(BlockId(id, 2)));
+}
+
+#[test]
+fn failure_exit_must_release_and_views_die_with_the_root() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Shared);
+    let view = f.view();
+    let release = f.release(Owner::Shared);
+    let id = f.declare(
+        "cleanup",
+        vec![Type::BOOL],
+        vec![],
+        vec![Param::Scalar],
+        vec![],
+        true,
+    );
+    let site = f
+        .module
+        .add_failure_site(FailureSite {
+            class: FailureClass::Arithmetic,
+            operation: "cleanup".into(),
+            message: None,
+            origin: None,
+        })
+        .unwrap();
+    let (mut owner_id, mut view_id) = (None, None);
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let cond = b.params(entry)?[0];
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let owner = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let slice = one(b, entry, Op::Call(view, vec![owner]))?;
+            owner_id = Some(owner);
+            view_id = Some(slice);
+            let ok = b.block(&[], plain())?;
+            let fail = b.block(&[], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(cond, Edge::new(ok, []), Edge::new(fail, [])),
+            )?;
+            one(b, ok, Op::Len(slice))?;
+            b.emit(ok, Op::Call(release, vec![owner]), plain())?;
+            end(b, ok, Terminator::Return(vec![]))?;
+            b.emit(fail, Op::Call(release, vec![owner]), plain())?;
+            end(b, fail, Terminator::Fail { site, lane: None })
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let cleanup = f.body(id).blocks[2].instructions.remove(0);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::LeakedOwner(owner_id.unwrap())
+    );
+    f.body(id).blocks[2].instructions.push(cleanup);
+
+    f.body(id).blocks[1].instructions.swap(0, 1);
+    let err = f.verify().unwrap_err();
+    assert_eq!(err.kind, StorageProblem::DeadBuffer(view_id.unwrap()));
+    assert_eq!(err.location, Location::instruction(BlockId(id, 1), 1));
+}
+
+#[test]
+fn loop_carried_owners_swap_and_scratch_cannot_cross_feedback() {
+    for owner in [Owner::Unique, Owner::Scratch] {
+        let mut f = Fixture::default();
+        let alloc = f.alloc(owner);
+        let release = f.release(owner);
+        let id = f.declare(
+            "loop",
+            vec![Type::BOOL],
+            vec![],
+            vec![Param::Scalar],
+            vec![],
+            false,
+        );
+        f.module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let cond = b.params(entry)?[0];
+                let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+                let first = one(b, entry, Op::Call(alloc, vec![len]))?;
+                let second = one(b, entry, Op::Call(alloc, vec![len]))?;
+                let header = b.block(&[BUFFER, BUFFER], plain())?;
+                let done = b.block(&[], plain())?;
+                end(
+                    b,
+                    entry,
+                    Terminator::Jump(Edge::new(header, [first, second])),
+                )?;
+                let [left, right] = *b.params(header)? else {
+                    unreachable!()
+                };
+                end(
+                    b,
+                    header,
+                    Terminator::Branch(cond, Edge::new(header, [right, left]), Edge::new(done, [])),
+                )?;
+                b.emit(done, Op::Call(release, vec![left]), plain())?;
+                b.emit(done, Op::Call(release, vec![right]), plain())?;
+                end(b, done, Terminator::Return(vec![]))
+            })
+            .unwrap();
+        let left = f.body(id).blocks[1].params[0];
+        let right = f.body(id).blocks[1].params[1];
+        if owner == Owner::Scratch {
+            assert_eq!(
+                f.verify().unwrap_err().kind,
+                StorageProblem::ScratchBackedge(left)
+            );
+        } else {
+            f.verify().unwrap();
+            let Terminator::Branch(_, edge, _) =
+                &mut f.body(id).blocks[1].exit.as_mut().unwrap().term
+            else {
+                unreachable!()
+            };
+            edge.args[1] = right;
+            assert_eq!(
+                f.verify().unwrap_err().kind,
+                StorageProblem::DuplicateTransfer(right)
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_returned_borrows_and_scratch_and_duplicate_transfers() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let view = f.view();
+    let id = f.declare(
+        "return_owned",
+        vec![BUFFER],
+        vec![BUFFER, BUFFER],
+        vec![Param::Read],
+        vec![
+            ResultMode::Allocate {
+                owner: Owner::Unique,
+                length: None
+            };
+            2
+        ],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let own = one(b, entry, Op::Call(alloc, vec![len]))?;
+            one(b, entry, Op::Call(view, vec![input]))?;
+            let other = one(b, entry, Op::Call(alloc, vec![len]))?;
+            end(b, entry, Terminator::Return(vec![own, other]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let block = &mut f.body(id).blocks[0];
+    let view_id = block.instructions[2].results[0];
+    let Terminator::Return(results) = &mut block.exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    let own = results[0];
+    let other = results[1];
+    results[1] = own;
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::DuplicateTransfer(own)
+    );
+
+    let Terminator::Return(results) = &mut f.body(id).blocks[0].exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    results[1] = view_id;
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::EscapingView(view_id)
+    );
+
+    let Terminator::Return(results) = &mut f.body(id).blocks[0].exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    results[1] = other;
+    f.contracts.get_mut(&alloc).unwrap().results[0] = ResultMode::Allocate {
+        owner: Owner::Scratch,
+        length: Some(2),
+    };
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::EscapingView(own)
+    );
+}
+
+#[test]
+fn constant_bounds_and_read_write_alias_rules() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let release = f.release(Owner::Unique);
+    let helper = f.declare(
+        "pair",
+        vec![BUFFER, BUFFER],
+        vec![],
+        vec![Param::Read, Param::Read],
+        vec![],
+        false,
+    );
+    let id = f.declare("stage", vec![], vec![], vec![], vec![], false);
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let last = one(b, entry, Op::Const(Constant::I64(1)))?;
+            let buffer = one(b, entry, Op::Call(alloc, vec![len]))?;
+            b.emit(entry, Op::Store(buffer, last, len), plain())?;
+            b.emit(entry, Op::Call(helper, vec![buffer, buffer]), plain())?;
+            b.emit(entry, Op::Call(release, vec![buffer]), plain())?;
+            end(b, entry, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let block = &mut f.body(id).blocks[0];
+    let buffer = block.instructions[2].results[0];
+    let index = block.instructions[1].results[0];
+    block.instructions[1].op = Op::Const(Constant::I64(2));
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::UnprovenBounds { buffer, index }
+    );
+    f.body(id).blocks[0].instructions[1].op = Op::Const(Constant::I64(1));
+    f.contracts.get_mut(&helper).unwrap().params[0] = Param::Write;
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::Aliasing(buffer)
+    );
+    f.contracts.remove(&helper);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::MissingContract(helper)
+    );
+}
+
+#[test]
+fn distinct_read_views_may_share_a_root_but_cannot_alias_staging() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let release = f.release(Owner::Unique);
+    let subview = f.view();
+    let kernel = f.declare(
+        "kernel",
+        vec![BUFFER; 3],
+        vec![],
+        vec![Param::Write, Param::Read, Param::Read],
+        vec![],
+        false,
+    );
+    let id = f.declare("stage", vec![], vec![], vec![], vec![], false);
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let input = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let output = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let first = one(b, entry, Op::Call(subview, vec![input]))?;
+            let second = one(b, entry, Op::Call(subview, vec![first]))?;
+            b.emit(
+                entry,
+                Op::Call(kernel, vec![output, first, second]),
+                plain(),
+            )?;
+            b.emit(entry, Op::Call(release, vec![input]), plain())?;
+            b.emit(entry, Op::Call(release, vec![output]), plain())?;
+            end(b, entry, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+
+    let instructions = &mut f.body(id).blocks[0].instructions;
+    let output = instructions[2].results[0];
+    instructions[3].op = Op::Call(subview, vec![output]);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::Aliasing(output)
+    );
+}
+
+#[test]
+fn matching_guard_edges_must_prove_both_bounds_at_join() {
+    let mut f = Fixture::default();
+    let id = f.declare(
+        "guard",
+        vec![BUFFER, Type::I64],
+        vec![],
+        vec![Param::Read, Param::Scalar],
+        vec![],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [buffer, index] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let zero = one(b, entry, Op::Const(Constant::I64(0)))?;
+            let below_zero = one(b, entry, Op::Compare(Compare::Lt, index, zero))?;
+            let upper = b.block(&[], plain())?;
+            let load = b.block(&[], plain())?;
+            let done = b.block(&[], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(below_zero, Edge::new(done, []), Edge::new(upper, [])),
+            )?;
+            let len = one(b, upper, Op::Len(buffer))?;
+            let in_range = one(b, upper, Op::Compare(Compare::Lt, index, len))?;
+            end(
+                b,
+                upper,
+                Terminator::Branch(in_range, Edge::new(load, []), Edge::new(done, [])),
+            )?;
+            b.emit(load, Op::Load(buffer, index), plain())?;
+            end(b, load, Terminator::Jump(Edge::new(done, [])))?;
+            end(b, done, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+
+    let entry = &mut f.body(id).blocks[0];
+    let [buffer, index] = entry.params[..] else {
+        unreachable!()
+    };
+    let Terminator::Branch(_, negative, _) = &mut entry.exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    negative.target = BlockId(id, 2);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::UnprovenBounds { buffer, index }
+    );
+}

@@ -26,7 +26,10 @@ impl fmt::Display for InvalidExternalSymbol {
 
 impl std::error::Error for InvalidExternalSymbol {}
 
-pub(crate) fn emit(module: Verified<'_>) -> Result<String, InvalidExternalSymbol> {
+pub(crate) fn emit(
+    module: Verified<'_>,
+    admitted: &[(&str, &Signature)],
+) -> Result<String, InvalidExternalSymbol> {
     let mut ir = String::new();
     writeln!(ir, "target datalayout = \"{DATA_LAYOUT}\"").unwrap();
     writeln!(ir, "target triple = \"{TARGET}\"\n").unwrap();
@@ -48,12 +51,13 @@ pub(crate) fn emit(module: Verified<'_>) -> Result<String, InvalidExternalSymbol
                 return Ok(format!("{FUNCTION_PREFIX}{id}"));
             }
             let name = &function.name;
-            let mut bytes = name.bytes();
+            let mut bytes = name.strip_suffix("_v1").unwrap_or_default().bytes();
             if bytes
                 .next()
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
                 && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
                 && !name.starts_with(FUNCTION_PREFIX)
+                && admitted.contains(&(name.as_str(), &function.signature))
             {
                 Ok(name.clone())
             } else {
@@ -301,6 +305,13 @@ impl FunctionEmitter<'_, '_> {
                 writeln!(self.ir, "  {} = {rhs}", Name(results[0])).unwrap();
             }
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
+            Op::I64ToF64(value) => writeln!(
+                self.ir,
+                "  {} = sitofp i64 {} to double",
+                Name(results[0]),
+                Name(*value)
+            )
+            .unwrap(),
             Op::WrapAdd(lhs, rhs) => writeln!(
                 self.ir,
                 "  {} = add i64 {}, {}",

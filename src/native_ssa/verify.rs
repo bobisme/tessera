@@ -151,7 +151,7 @@ fn verify_body(module: &Module, function: FunctionId, body: &Body) -> Result<(),
     Ok(())
 }
 
-fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec<usize>, Error> {
+pub(super) fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec<usize>, Error> {
     let mut visited = vec![false; body.blocks.len()];
     let mut order = Vec::with_capacity(visited.len());
     let mut stack = vec![(0, false)];

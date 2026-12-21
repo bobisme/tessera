@@ -26,8 +26,19 @@ fn with_clang(dir: &Path, module: &Module, source: &str) {
     let fixture = dir.join("fixture.c");
     let executable = dir.join("fixture");
     let verified = module.verify().unwrap();
-    assert_eq!(emit(verified).unwrap(), emit(verified).unwrap());
-    fs::write(&ir, emit(verified).unwrap()).unwrap();
+    let admitted: Vec<_> = module
+        .functions
+        .iter()
+        .filter(|f| f.name == "fixture_helper_v1")
+        .map(|f| (f.name.as_str(), &f.signature))
+        .collect();
+    if !admitted.is_empty() {
+        assert!(emit(verified, &[]).is_err());
+        assert!(emit(verified, &[("fixture_helper_v1", &Signature::default())]).is_err());
+    }
+    let text = emit(verified, &admitted).unwrap();
+    assert_eq!(text, emit(verified, &admitted).unwrap());
+    fs::write(&ir, text).unwrap();
     fs::write(&fixture, source).unwrap();
     for level in [Optimization::O0, Optimization::O3] {
         clang.compile_object(&ir, &object, level).unwrap();
@@ -110,6 +121,7 @@ fn explicit_division(module: &mut Module) -> FunctionId {
         .add_failure_site(FailureSite {
             class: crate::FailureClass::Arithmetic,
             operation: "divide".into(),
+            message: None,
             origin: None,
         })
         .unwrap();
@@ -150,6 +162,7 @@ fn memory_and_edges(module: &mut Module) -> FunctionId {
         .add_failure_site(FailureSite {
             class: crate::FailureClass::Bounds,
             operation: "index".into(),
+            message: None,
             origin: None,
         })
         .unwrap();
@@ -302,6 +315,15 @@ fn arithmetic_cases(source: &mut String, module: Verified<'_>, id: FunctionId, c
             .unwrap();
         }
     }
+}
+
+#[test]
+fn converts_signed_integers() {
+    let (module, _, main) = crate::native_ssa::tests::conversion_fixture();
+    let source = format!(
+        "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_0(const uint64_t *, uint64_t *, uint64_t *);\n{main}"
+    );
+    with_clang(tempfile::tempdir().unwrap().path(), &module, &source);
 }
 
 #[test]
@@ -525,6 +547,6 @@ fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
     module
         .declare("tessera_fn_0", Signature::default())
         .unwrap();
-    let error = emit(module.verify().unwrap()).unwrap_err();
+    let error = emit(module.verify().unwrap(), &[]).unwrap_err();
     assert_eq!(error, InvalidExternalSymbol("tessera_fn_0".into()));
 }

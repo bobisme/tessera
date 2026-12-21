@@ -1,5 +1,42 @@
 use super::{builder::Builder, *};
 
+pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
+    use std::fmt::Write;
+    let mut module = Module::default();
+    let id = module
+        .declare(
+            "convert",
+            Signature {
+                params: vec![Type::I64],
+                results: vec![Type::F64],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let output = one(b, entry, Op::I64ToF64(input))?;
+            end(b, entry, Terminator::Return(vec![output]))
+        })
+        .unwrap();
+    let mut main = String::from("int main(void) { uint64_t in, out, failure[3];\n");
+    for value in [
+        i64::MIN,
+        -9_007_199_254_740_993,
+        -1,
+        0,
+        9_007_199_254_740_993,
+        i64::MAX,
+    ] {
+        writeln!(main, "in = UINT64_C({}); assert(tessera_fn_{}(&in, &out, failure) == 0); assert(out == UINT64_C({}));",
+            value as u64, id.0, (value as f64).to_bits()).unwrap();
+    }
+    main.push_str("return 0; }\n");
+    (module, id, main)
+}
+
 pub(super) fn plain() -> Metadata {
     Metadata::default()
 }

@@ -6,6 +6,7 @@ pub(crate) mod builder;
 mod check;
 mod dump;
 pub(crate) mod llvm;
+pub(crate) mod storage;
 mod types;
 mod verify;
 

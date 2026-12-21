@@ -1,0 +1,460 @@
+use super::*;
+use std::collections::{BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Handle {
+    root: ValueId,
+    writable: bool,
+    length: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Bound {
+    Nonnegative(ValueId),
+    BelowLength { buffer: ValueId, index: ValueId },
+}
+
+impl Bound {
+    fn mentions(self, value: ValueId) -> bool {
+        match self {
+            Self::Nonnegative(index) => value == index,
+            Self::BelowLength { buffer, index } => value == buffer || value == index,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct State {
+    owners: BTreeMap<ValueId, Owner>,
+    handles: BTreeMap<ValueId, Handle>,
+    bounds: BTreeSet<Bound>,
+}
+
+impl State {
+    fn handle(&self, value: ValueId, at: Location) -> Result<Handle, StorageError> {
+        self.handles
+            .get(&value)
+            .copied()
+            .ok_or_else(|| error(at, StorageProblem::DeadBuffer(value)))
+    }
+
+    fn write(&self, value: ValueId, at: Location) -> Result<Handle, StorageError> {
+        let handle = self.handle(value, at)?;
+        if !handle.writable {
+            return Err(error(at, StorageProblem::NotWritable(value)));
+        }
+        if self
+            .handles
+            .iter()
+            .any(|(&other, h)| other != value && h.root == handle.root)
+        {
+            return Err(error(at, StorageProblem::Aliasing(value)));
+        }
+        Ok(handle)
+    }
+
+    fn owner(&self, value: ValueId, at: Location) -> Result<Owner, StorageError> {
+        self.handle(value, at)?;
+        self.owners
+            .get(&value)
+            .copied()
+            .ok_or_else(|| error(at, StorageProblem::NotOwner(value)))
+    }
+
+    fn consume(&mut self, root: ValueId) {
+        self.owners.remove(&root);
+        self.handles.retain(|_, handle| handle.root != root);
+    }
+
+    fn redefine(&mut self, value: ValueId, at: Location) -> Result<(), StorageError> {
+        if self.owners.contains_key(&value) {
+            return Err(error(at, StorageProblem::LeakedOwner(value)));
+        }
+        self.handles.remove(&value);
+        self.bounds.retain(|fact| !fact.mentions(value));
+        Ok(())
+    }
+
+    fn clean_exit(&self, at: Location) -> Result<(), StorageError> {
+        if let Some((&owner, _)) = self.owners.first_key_value() {
+            return Err(error(at, StorageProblem::LeakedOwner(owner)));
+        }
+        Ok(())
+    }
+
+    fn join(
+        &mut self,
+        incoming: &Self,
+        target: BlockId,
+        at: Location,
+    ) -> Result<bool, StorageError> {
+        if self.owners != incoming.owners {
+            return Err(error(at, StorageProblem::JoinOwners(target)));
+        }
+        // A handle or proof can only be used if it has the same meaning
+        // on every incoming path. Owners instead have to agree exactly.
+        let mut changed = false;
+        self.handles.retain(|id, old| {
+            if let Some(new) = incoming.handles.get(id)
+                && old.root == new.root
+                && old.writable == new.writable
+            {
+                if old.length.is_some() && old.length != new.length {
+                    old.length = None;
+                    changed = true;
+                }
+                true
+            } else {
+                changed = true;
+                false
+            }
+        });
+        let before = self.bounds.len();
+        self.bounds.retain(|bound| incoming.bounds.contains(bound));
+        Ok(changed || self.bounds.len() != before)
+    }
+}
+
+struct Flow<'a> {
+    body: &'a Body,
+    contracts: &'a [Option<&'a Contract>],
+    definitions: Vec<Option<&'a Op>>,
+}
+
+pub(super) fn check(
+    function: FunctionId,
+    body: &Body,
+    contracts: &[Option<&Contract>],
+) -> Result<(), StorageError> {
+    let mut definitions = vec![None; body.value_types.len()];
+    for block in &body.blocks {
+        for instruction in &block.instructions {
+            for result in &instruction.results {
+                definitions[result.1] = Some(&instruction.op);
+            }
+        }
+    }
+    let flow = Flow {
+        body,
+        contracts,
+        definitions,
+    };
+    let contract = contracts[function.0];
+    let mut entry = State::default();
+    if let Some(contract) = contract {
+        for (&id, &param) in body.blocks[0].params.iter().zip(&contract.params) {
+            if param != Param::Scalar {
+                entry.handles.insert(
+                    id,
+                    Handle {
+                        root: id,
+                        writable: param == Param::Write,
+                        length: None,
+                    },
+                );
+            }
+        }
+    }
+    let order = super::super::verify::reverse_postorder(body, function).expect("verified CFG");
+    let mut rank = vec![0; order.len()];
+    for (position, block) in order.into_iter().enumerate() {
+        rank[block] = position;
+    }
+    let mut states = vec![None; body.blocks.len()];
+    states[0] = Some(entry);
+    let mut work = VecDeque::from([0]);
+    let mut queued = vec![false; body.blocks.len()];
+    while let Some(index) = work.pop_front() {
+        queued[index] = false;
+        let block = &body.blocks[index];
+        let id = BlockId(function, index);
+        let mut state = states[index]
+            .as_ref()
+            .expect("queued block has a state")
+            .clone();
+        for (i, instruction) in block.instructions.iter().enumerate() {
+            flow.instruction(&mut state, instruction, Location::instruction(id, i))?;
+        }
+        let at = Location::block(id);
+        let terminator = &block.exit.as_ref().expect("verified terminator").term;
+        match terminator {
+            Terminator::Return(values) => flow.return_values(state, values, contract, at)?,
+            Terminator::Fail { .. } => state.clean_exit(at)?,
+            Terminator::Jump(_) | Terminator::Branch(..) => {
+                for (arm, edge) in terminator.edges().enumerate() {
+                    let mut incoming = state.clone();
+                    if let Terminator::Branch(cond, ..) = *terminator {
+                        flow.guard(&mut incoming, cond, arm == 0);
+                    }
+                    let target = edge.target.1;
+                    flow.edge(&mut incoming, edge, rank[target] <= rank[index], at)?;
+                    let changed = if let Some(current) = &mut states[target] {
+                        current.join(&incoming, edge.target, at)?
+                    } else {
+                        states[target] = Some(incoming);
+                        true
+                    };
+                    if changed && !queued[target] {
+                        queued[target] = true;
+                        work.push_back(target);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Flow<'_> {
+    fn constant(&self, value: ValueId) -> Option<i64> {
+        match self.definitions[value.1] {
+            Some(Op::Const(Constant::I64(value))) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn check_bounds(
+        &self,
+        state: &State,
+        buffer: ValueId,
+        index: ValueId,
+        handle: Handle,
+        at: Location,
+    ) -> Result<(), StorageError> {
+        let constant = self.constant(index);
+        let lower =
+            constant.is_some_and(|i| i >= 0) || state.bounds.contains(&Bound::Nonnegative(index));
+        let upper = constant
+            .zip(handle.length)
+            .is_some_and(|(i, length)| i < length)
+            || state.bounds.contains(&Bound::BelowLength { buffer, index });
+        if lower && upper {
+            return Ok(());
+        }
+        Err(error(at, StorageProblem::UnprovenBounds { buffer, index }))
+    }
+
+    fn guard(&self, state: &mut State, cond: ValueId, taken: bool) {
+        let Some(&Op::Compare(compare, a, b)) = self.definitions[cond.1] else {
+            return;
+        };
+        if self.body.value_types[a.1] != Type::I64 {
+            return;
+        }
+        // Normalize the condition on the taken edge to `left < right` or
+        // `left <= right`. The latter cannot prove an exclusive upper bound.
+        let (left, right, strict) = match (compare, taken) {
+            (Compare::Lt, true) | (Compare::Ge, false) => (a, b, true),
+            (Compare::Gt, true) | (Compare::Le, false) => (b, a, true),
+            (Compare::Le, true) | (Compare::Gt, false) => (a, b, false),
+            (Compare::Ge, true) | (Compare::Lt, false) => (b, a, false),
+            (Compare::Eq | Compare::Ne, _) => return,
+        };
+        if self
+            .constant(left)
+            .is_some_and(|i| i >= if strict { -1 } else { 0 })
+        {
+            state.bounds.insert(Bound::Nonnegative(right));
+        }
+        if strict && let Some(&Op::Len(buffer)) = self.definitions[right.1] {
+            state.bounds.insert(Bound::BelowLength {
+                buffer,
+                index: left,
+            });
+        }
+    }
+
+    fn instruction(
+        &self,
+        state: &mut State,
+        instruction: &Instruction,
+        at: Location,
+    ) -> Result<(), StorageError> {
+        for &value in &instruction.results {
+            state.redefine(value, at)?;
+        }
+        match instruction.op {
+            Op::Len(buffer) => {
+                state.handle(buffer, at)?;
+            }
+            Op::Load(buffer, index) | Op::Store(buffer, index, _) => {
+                let handle = if matches!(instruction.op, Op::Store(..)) {
+                    state.write(buffer, at)?
+                } else {
+                    state.handle(buffer, at)?
+                };
+                self.check_bounds(state, buffer, index, handle, at)?;
+            }
+            Op::Select(_, left, right) if is_buffer(&self.body.value_types[left.1]) => {
+                let mut handle = state.handle(left, at)?;
+                let other = state.handle(right, at)?;
+                if handle.root != other.root {
+                    return Err(error(
+                        at,
+                        StorageProblem::AmbiguousView(instruction.results[0]),
+                    ));
+                }
+                handle.writable = false;
+                if handle.length != other.length {
+                    handle.length = None;
+                }
+                state.handles.insert(instruction.results[0], handle);
+            }
+            Op::Call(callee, ref args) => {
+                self.call(state, callee, args, &instruction.results, at)?
+            }
+            Op::Const(_)
+            | Op::Checked(..)
+            | Op::I64ToF64(_)
+            | Op::WrapAdd(..)
+            | Op::Compare(..)
+            | Op::Select(..) => {}
+        }
+        Ok(())
+    }
+
+    fn call(
+        &self,
+        state: &mut State,
+        callee: FunctionId,
+        args: &[ValueId],
+        results: &[ValueId],
+        at: Location,
+    ) -> Result<(), StorageError> {
+        let Some(contract) = self.contracts[callee.0] else {
+            return Ok(()); // Unannotated callees are defined scalar-only functions.
+        };
+        let mut accesses = BTreeMap::new();
+        let mut releases = BTreeSet::new();
+        for (&arg, &mode) in args.iter().zip(&contract.params) {
+            let handle = match mode {
+                Param::Scalar => continue,
+                Param::Read => state.handle(arg, at)?,
+                Param::Write => state.write(arg, at)?,
+                Param::Release(class) => {
+                    if !releases.insert(arg) {
+                        return Err(error(at, StorageProblem::DuplicateTransfer(arg)));
+                    }
+                    if state.owner(arg, at)? != class {
+                        return Err(error(at, StorageProblem::WrongOwner(arg)));
+                    }
+                    state.handle(arg, at)?
+                }
+            };
+            let exclusive = mode != Param::Read;
+            if let Some(previous) = accesses.insert(handle.root, exclusive)
+                && (previous || exclusive)
+            {
+                return Err(error(at, StorageProblem::Aliasing(arg)));
+            }
+        }
+        for arg in releases {
+            state.consume(arg);
+        }
+        for (&result, &mode) in results.iter().zip(&contract.results) {
+            let handle = match mode {
+                ResultMode::Scalar => continue,
+                ResultMode::View(arg) => Handle {
+                    root: state.handle(args[arg], at)?.root,
+                    writable: false,
+                    length: None,
+                },
+                ResultMode::Allocate { owner, length } => {
+                    state.owners.insert(result, owner);
+                    Handle {
+                        root: result,
+                        writable: owner != Owner::Shared,
+                        length: length.map(i64::from),
+                    }
+                }
+            };
+            state.handles.insert(result, handle);
+        }
+        Ok(())
+    }
+
+    fn return_values(
+        &self,
+        mut state: State,
+        values: &[ValueId],
+        contract: Option<&Contract>,
+        at: Location,
+    ) -> Result<(), StorageError> {
+        if let Some(contract) = contract {
+            let mut transfers = BTreeSet::new();
+            for (&value, &mode) in values.iter().zip(&contract.results) {
+                if let ResultMode::Allocate { owner, .. } = mode {
+                    let handle = state.handle(value, at)?;
+                    let actual = state.owners.get(&handle.root).copied();
+                    if handle.root != value || matches!(actual, None | Some(Owner::Scratch)) {
+                        return Err(error(at, StorageProblem::EscapingView(value)));
+                    }
+                    if actual != Some(owner) {
+                        return Err(error(at, StorageProblem::WrongOwner(value)));
+                    }
+                    if !transfers.insert(value) {
+                        return Err(error(at, StorageProblem::DuplicateTransfer(value)));
+                    }
+                }
+            }
+            for value in transfers {
+                state.consume(value);
+            }
+        }
+        state.clean_exit(at)
+    }
+
+    fn edge(
+        &self,
+        state: &mut State,
+        edge: &Edge,
+        feedback: bool,
+        at: Location,
+    ) -> Result<(), StorageError> {
+        let params = &self.body.blocks[edge.target.1].params;
+        let mut moved = BTreeSet::new();
+        let mut bindings = Vec::new();
+        // Read every argument before rebinding any parameter (including swaps).
+        for (&arg, &param) in edge.args.iter().zip(params) {
+            if !is_buffer(&self.body.value_types[arg.1]) {
+                continue;
+            }
+            let mut handle = state.handle(arg, at)?;
+            let owner = state.owners.get(&arg).copied();
+            if owner.is_some() {
+                if !moved.insert(arg) {
+                    return Err(error(at, StorageProblem::DuplicateTransfer(arg)));
+                }
+                handle.root = param;
+            } else {
+                handle.writable = false;
+            }
+            bindings.push((param, handle, owner));
+        }
+        if feedback {
+            for (&root, &owner) in &state.owners {
+                if owner == Owner::Scratch {
+                    return Err(error(at, StorageProblem::ScratchBackedge(root)));
+                }
+                if !moved.contains(&root) {
+                    return Err(error(at, StorageProblem::OwnerNotCarried(root)));
+                }
+            }
+        }
+        for &root in &moved {
+            state.consume(root);
+        }
+        for &param in params {
+            state.redefine(param, at)?;
+        }
+        for (param, handle, owner) in bindings {
+            if let Some(owner) = owner {
+                state.owners.insert(param, owner);
+            } else if moved.contains(&handle.root) {
+                return Err(error(at, StorageProblem::Aliasing(param)));
+            }
+            state.handles.insert(param, handle);
+        }
+        Ok(())
+    }
+}
