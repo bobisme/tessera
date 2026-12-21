@@ -13,7 +13,326 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[path = "../../../runtime/native_cpu/launcher_reuse.rs"]
+mod reuse;
+
+#[test]
+fn verified_reuse_on_real_array_launcher() {
+    if !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n";
+    let entry = dir.path().join("main.tes");
+    fs::write(&entry, source).unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    linked
+        .with_native_array_launcher(|_, launcher| {
+            let mut program = array_wire::Array::decode(&launcher.bytes).unwrap();
+            let plan = reuse::plan(&program).unwrap();
+            assert!(plan.candidates.iter().any(Option::is_some));
+            assert!(reuse::verify(&program, &plan).is_ok());
+            let (boundary, candidate) = plan
+                .candidates
+                .iter()
+                .enumerate()
+                .find_map(|(i, slot)| slot.map(|slot| (i, slot)))
+                .unwrap();
+            let mut bad = reuse::Plan {
+                candidates: plan.candidates.clone(),
+            };
+            // An operand used by the current kernel is not dead strictly before it.
+            bad.candidates[boundary] = Some(
+                program.boundaries[boundary]
+                    .stage
+                    .as_ref()
+                    .unwrap()
+                    .operands[0],
+            );
+            assert_eq!(
+                reuse::verify(&program, &bad),
+                Err(reuse::Refusal::InvalidReuse)
+            );
+            let old_result = program.result;
+            program.result = candidate;
+            assert_eq!(
+                reuse::verify(&program, &plan),
+                Err(reuse::Refusal::InvalidReuse)
+            );
+            program.result = old_result;
+            program.boundaries[boundary].guards.push(array_wire::Guard {
+                left: array_wire::Extent::Axis(candidate, 0),
+                right: array_wire::Extent::Fixed(3),
+                detail: "",
+                diagnostic: array_wire::Diagnostic {
+                    operation: "",
+                    before: "",
+                    after: "",
+                    declaration: "",
+                    call: "",
+                    related: "",
+                },
+            });
+            assert_eq!(
+                reuse::verify(&program, &plan),
+                Err(reuse::Refusal::InvalidReuse)
+            );
+            program.boundaries[boundary].guards.pop();
+            let original_len = program.boundaries.len();
+            let admission = || array_wire::Stage {
+                action: array_wire::Action::Input,
+                index: 0,
+                operands: vec![],
+                axes: None,
+                arithmetic: vec![],
+                shape_error: None,
+            };
+            program.boundaries[original_len - 1].stage = Some(admission());
+            program
+                .boundaries
+                .resize_with(512, || array_wire::Boundary {
+                    guards: vec![],
+                    stage: Some(admission()),
+                });
+            program.boundaries[511].stage = None;
+            assert!(reuse::plan(&program).is_ok());
+            program.boundaries[511].stage = Some(admission());
+            program.boundaries.push(array_wire::Boundary {
+                guards: vec![],
+                stage: None,
+            });
+            assert!(matches!(
+                reuse::plan(&program),
+                Err(reuse::Refusal::ScheduleTooLarge)
+            ));
+            assert_eq!(
+                reuse::verify(&program, &plan),
+                Err(reuse::Refusal::ScheduleTooLarge)
+            );
+            program.boundaries.truncate(original_len);
+            program.boundaries[original_len - 1].stage = None;
+            program.boundaries[0].stage.as_mut().unwrap().action = array_wire::Action::Alias;
+            assert!(matches!(
+                reuse::plan(&program),
+                Err(reuse::Refusal::Unsupported)
+            ));
+            assert_eq!(
+                reuse::verify(&program, &plan),
+                Err(reuse::Refusal::Unsupported)
+            );
+        })
+        .unwrap();
+
+    let launcher = distribution_launcher(dir.path());
+    let clang = Clang::discover().ok();
+    let executables = application(dir.path(), &launcher, &linked, clang.as_ref(), false);
+    assert!(!executables.is_empty());
+    for executable in executables {
+        let baseline = invoke(
+            Command::new(&executable).env("TESSERA_NATIVE_REUSE_STATS", "1"),
+            b"1 2 3",
+        );
+        let reused = invoke(
+            Command::new(&executable)
+                .env("TESSERA_NATIVE_REUSE", "1")
+                .env("TESSERA_NATIVE_REUSE_STATS", "1"),
+            b"1 2 3",
+        );
+        assert!(baseline.status.success(), "{baseline:?}");
+        assert_eq!(baseline.stdout, reused.stdout);
+        assert_eq!(
+            String::from_utf8_lossy(&baseline.stderr),
+            "native-array-staging allocations=3 reuses=0 retained_bytes=72\n"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&reused.stderr),
+            "native-array-staging allocations=2 reuses=1 retained_bytes=48\n"
+        );
+        for input in [&b"9223372036854775807"[..], &b"2305843009213693952"[..]] {
+            for json in [false, true] {
+                let mut a = Command::new(&executable);
+                let mut b = Command::new(&executable);
+                b.env("TESSERA_NATIVE_REUSE", "1");
+                if json {
+                    a.arg("--json");
+                    b.arg("--json");
+                }
+                let a = invoke(&mut a, input);
+                let b = invoke(&mut b, input);
+                assert_eq!(a.status.code(), b.status.code());
+                assert_eq!(a.stdout, b.stdout);
+                assert_eq!(a.stderr, b.stderr);
+            }
+        }
+    }
+}
+
+#[test]
+fn reuse_falls_back_for_incompatible_or_unsupported_array_plans() {
+    if !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = distribution_launcher(dir.path());
+    for (index, (source, input, flags, stats)) in [
+        (
+            "main(x,y) : Vec Int n × Matrix Int m n → Matrix Int m n ← ((x + x) + x) + y\n",
+            b"1 2 3 10 20 30 40 50 60".as_slice(),
+            vec!["--dims", "m=2,n=3"],
+            "allocations=3 reuses=0",
+        ),
+        (
+            "main(x) : Matrix Int m n → Matrix Int n m ← (((x + x) + x) + x) → transpose\n",
+            b"1 2 3 4 5 6".as_slice(),
+            vec!["--dims", "m=2,n=3"],
+            "allocations=4 reuses=0",
+        ),
+        (
+            "scale(x,k) : Vec Int n × Int → Vec Int n ← x * k\nmain(x,k) : Vec Int n × Int → Vec Int n ← scale(x,k) + scale(x,k)\n",
+            b"1 2 3 2".as_slice(),
+            vec![],
+            "allocations=2 reuses=0",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = dir.path().join(format!("case-{index}"));
+        fs::create_dir(&root).unwrap();
+        let entry = root.join("main.tes");
+        fs::write(&entry, source).unwrap();
+        let linked = Project::load(&entry).unwrap().link().unwrap();
+        if index >= 1 {
+            linked
+                .with_native_array_launcher(|_, launcher| {
+                    let program = array_wire::Array::decode(&launcher.bytes).unwrap();
+                    if index == 2 {
+                        assert!(program.boundaries.iter().any(|boundary| {
+                            matches!(boundary.stage.as_ref().map(|s| s.action), Some(array_wire::Action::Alias))
+                        }));
+                    }
+                    assert!(matches!(
+                        reuse::plan(&program),
+                        Err(reuse::Refusal::Unsupported)
+                    ));
+                })
+                .unwrap();
+        }
+        let clang = Clang::discover().ok();
+        for executable in application(&root, &launcher, &linked, clang.as_ref(), false) {
+            let a = invoke(Command::new(&executable).args(&flags), input);
+            let b = invoke(
+                Command::new(&executable)
+                    .args(&flags)
+                    .env("TESSERA_NATIVE_REUSE", "1")
+                    .env("TESSERA_NATIVE_REUSE_STATS", "1"),
+                input,
+            );
+            assert!(a.status.success(), "{a:?}");
+            assert_eq!(a.status.code(), b.status.code());
+            assert_eq!(a.stdout, b.stdout);
+            assert!(String::from_utf8_lossy(&b.stderr).contains(stats), "{b:?}");
+            if index >= 1 {
+                assert!(
+                    String::from_utf8_lossy(&b.stderr)
+                        .contains("native-array-reuse refused=Unsupported"),
+                    "{b:?}"
+                );
+            }
+        }
+    }
+}
+
 mod fusion;
+
+#[test]
+fn fusion_metadata_refuses_reuse_without_disabling_fusion() {
+    let clang = Clang::discover().ok();
+    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(
+        &entry,
+        "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    linked
+        .with_native_launcher(true, |_, launcher| {
+            let program = array_wire::Array::decode(&launcher.bytes).unwrap();
+            assert!(!program.fusions.is_empty());
+            assert!(matches!(
+                reuse::plan(&program),
+                Err(reuse::Refusal::FusionMetadata)
+            ));
+            let empty = reuse::Plan {
+                candidates: vec![None; program.boundaries.len()],
+            };
+            assert_eq!(
+                reuse::verify(&program, &empty),
+                Err(reuse::Refusal::FusionMetadata)
+            );
+        })
+        .unwrap();
+    let launcher = distribution_launcher(dir.path());
+    let executables = application(dir.path(), &launcher, &linked, clang.as_ref(), true);
+    assert!(!executables.is_empty());
+    for executable in executables {
+        let mut baseline = Command::new(&executable);
+        baseline.env("TESSERA_TEST_ARRAY_ALLOCATIONS", "1");
+        let mut combined = Command::new(&executable);
+        combined
+            .env("TESSERA_NATIVE_REUSE", "1")
+            .env("TESSERA_NATIVE_REUSE_STATS", "1")
+            .env("TESSERA_TEST_ARRAY_ALLOCATIONS", "1");
+        let a = invoke(&mut baseline, b"1 2 3");
+        let b = invoke(&mut combined, b"1 2 3");
+        assert!(a.status.success(), "{a:?}");
+        assert_eq!(a.status.code(), b.status.code());
+        assert_eq!(a.stdout, b.stdout);
+        let stderr = String::from_utf8_lossy(&b.stderr);
+        assert!(
+            stderr.contains("native-array-reuse refused=FusionMetadata"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("native-array-staging allocations=1 reuses=0"),
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| line.starts_with("array staging: "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&a.stderr)
+                .lines()
+                .filter(|line| line.starts_with("array staging: "))
+                .count(),
+            1
+        );
+        for input in [&b"9223372036854775807"[..], &b"2305843009213693952"[..]] {
+            for json in [false, true] {
+                let mut a = Command::new(&executable);
+                let mut b = Command::new(&executable);
+                b.env("TESSERA_NATIVE_REUSE", "1");
+                if json {
+                    a.arg("--json");
+                    b.arg("--json");
+                }
+                let a = invoke(&mut a, input);
+                let b = invoke(&mut b, input);
+                assert_eq!(a.status.code(), b.status.code());
+                assert_eq!(a.stdout, b.stdout);
+                assert_eq!(a.stderr, b.stderr);
+            }
+        }
+    }
+}
 
 fn checked(command: &mut Command) {
     let output = command

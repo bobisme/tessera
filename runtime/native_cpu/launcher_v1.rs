@@ -7,6 +7,8 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
+#[path = "launcher_reuse.rs"]
+mod reuse;
 #[path = "utf8_v1.rs"]
 mod utf8;
 #[path = "launcher_wire.rs"]

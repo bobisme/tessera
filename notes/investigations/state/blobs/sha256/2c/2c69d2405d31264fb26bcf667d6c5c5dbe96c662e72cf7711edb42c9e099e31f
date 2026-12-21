@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1u7","command_id":"batch-f32cdecafba11e8ee89a93474e550b89.source-3","extract_text":true,"paths":["grid-text.jsonl","grid-text-repeat.jsonl","release_grid.py"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"Attached files","verification_limits":[]}}

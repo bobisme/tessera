@@ -183,18 +183,34 @@ fn evaluate<T: Cell>(
             shape: value.shape.clone(),
         })
     };
-    let mut roots = vec![admit(0)?];
+    let (reuse, refusal) =
+        if std::env::var_os("TESSERA_NATIVE_REUSE").as_deref() == Some("1".as_ref()) {
+            match super::reuse::plan(program) {
+                Ok(plan) => (Some(plan), None),
+                Err(reason) => (None, Some(reason)),
+            }
+        } else {
+            (None, None)
+        };
+    let mut allocations = 0usize;
+    let mut reuses = 0usize;
+    let mut roots = vec![Some(admit(0)?)];
     let mut slots = vec![0usize];
     let mut fusions = program.fusions.iter().peekable();
     let mut skip_until = 0;
-    for (index, boundary) in program.boundaries.iter().enumerate() {
-        if index < skip_until {
+    for (boundary_index, boundary) in program.boundaries.iter().enumerate() {
+        if boundary_index < skip_until {
             continue;
         }
         for guard in &boundary.guards {
             let axis = |extent: &Extent| match *extent {
                 Extent::Fixed(value) => Some(value),
-                Extent::Axis(slot, axis) => roots.get(*slots.get(slot)?)?.shape.get(axis).copied(),
+                Extent::Axis(slot, axis) => roots
+                    .get(*slots.get(slot)?)?
+                    .as_ref()?
+                    .shape
+                    .get(axis)
+                    .copied(),
             };
             let left = axis(&guard.left).ok_or_else(protocol)?;
             let right = axis(&guard.right).ok_or_else(protocol)?;
@@ -204,20 +220,29 @@ fn evaluate<T: Cell>(
             }
         }
         let Some(stage) = &boundary.stage else { break };
-        if fusions.peek().is_some_and(|region| region.start == index) {
+        if fusions
+            .peek()
+            .is_some_and(|region| region.start == boundary_index)
+        {
             let region = fusions.next().unwrap();
             let operands = region
                 .operands
                 .iter()
-                .map(|&slot| roots.get(*slots.get(slot)?))
+                .map(|&slot| roots.get(*slots.get(slot)?)?.as_ref())
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(protocol)?;
-            if let Some(value) = fuse(program.vector, region, &program.boundaries, &operands)? {
+            if let Some(value) = fuse(
+                program.vector,
+                region,
+                &program.boundaries,
+                &operands,
+                &mut allocations,
+            )? {
                 // Preserve original slot numbering; no observer of these
                 // intermediate slots exists outside the fused region.
                 slots.resize(region.end, usize::MAX);
                 slots.push(roots.len());
-                roots.push(value);
+                roots.push(Some(value));
                 skip_until = region.end;
                 continue;
             }
@@ -229,19 +254,37 @@ fn evaluate<T: Cell>(
         let value = if matches!(stage.action, Action::Input) {
             admit(stage.index)?
         } else {
+            let scratch = reuse
+                .as_ref()
+                .and_then(|plan| plan.candidates[boundary_index])
+                .and_then(|slot| slots.get(slot).copied())
+                .and_then(|root| roots.get_mut(root))
+                .and_then(Option::take)
+                .and_then(|value| match value.cells {
+                    Cow::Owned(cells) => Some(cells),
+                    Cow::Borrowed(_) => None,
+                });
             let args = stage
                 .operands
                 .iter()
-                .map(|&slot| roots.get(*slots.get(slot)?))
+                .map(|&slot| roots.get(*slots.get(slot)?)?.as_ref())
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(protocol)?;
-            invoke(program.vector, stage, &args)?
+            invoke(
+                program.vector,
+                stage,
+                &args,
+                scratch,
+                &mut allocations,
+                &mut reuses,
+            )?
         };
         slots.push(roots.len());
-        roots.push(value);
+        roots.push(Some(value));
     }
     let result = roots
         .get(*slots.get(program.result).ok_or_else(protocol)?)
+        .and_then(Option::as_ref)
         .ok_or_else(protocol)?;
     let mut rendered = format!("⟨{}: ", program.label);
     if result.cells.is_empty() {
@@ -254,6 +297,22 @@ fn evaluate<T: Cell>(
         );
     }
     rendered.push_str("⟩\n");
+    if std::env::var_os("TESSERA_NATIVE_REUSE_STATS").as_deref() == Some("1".as_ref()) {
+        if let Some(reason) = refusal {
+            eprintln!("native-array-reuse refused={reason:?}");
+        }
+        let retained = roots
+            .iter()
+            .flatten()
+            .map(|v| match &v.cells {
+                Cow::Owned(cells) => cells.capacity() * size_of::<T>(),
+                Cow::Borrowed(_) => 0,
+            })
+            .sum::<usize>();
+        eprintln!(
+            "native-array-staging allocations={allocations} reuses={reuses} retained_bytes={retained}"
+        );
+    }
     Ok(rendered)
 }
 
@@ -307,6 +366,7 @@ fn fuse<T: Cell>(
     region: &Fusion,
     boundaries: &[Boundary<'static>],
     operands: &[&Value<'_, T>],
+    allocations: &mut usize,
 ) -> Result<Option<Value<'static, T>>, Failure<'static>> {
     let dense = operands
         .iter()
@@ -331,6 +391,7 @@ fn fuse<T: Cell>(
     let mut shape = Vec::new();
     if !region.reduce {
         output = staging(count)?;
+        *allocations += usize::from(count != 0);
         push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         shape.clone_from(&dense.shape);
     }
@@ -394,6 +455,9 @@ fn invoke<T: Cell>(
     vector: bool,
     stage: &Stage<'static>,
     operands: &[&Value<'_, T>],
+    scratch: Option<Vec<T>>,
+    allocations: &mut usize,
+    reuses: &mut usize,
 ) -> Result<Value<'static, T>, Failure<'static>> {
     // Private launcher shim consumes its function selector and forwards the
     // remaining words to the unmodified tessera_fn_N ABI.
@@ -500,7 +564,14 @@ fn invoke<T: Cell>(
         stage.action,
         Action::Pointwise | Action::Filter | Action::Matmul | Action::SwapAxes
     ) {
-        output = staging(logical_limit)?;
+        if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
+            output = cells;
+            *reuses += 1;
+        } else {
+            output = staging(logical_limit)?;
+            *allocations += usize::from(logical_limit != 0);
+        }
+        output.resize(logical_limit, T::default());
         push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         args.extend(coordinates);
     }
