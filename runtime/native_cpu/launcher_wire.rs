@@ -3,6 +3,7 @@
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN01";
 pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
+pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
 
 #[repr(u8)]
@@ -46,6 +47,7 @@ pub struct Metadata<'a> {
     pub message_prefix: &'a str,
     pub declaration: &'a str,
     pub memory_refusal: Option<(&'a str, &'a str)>,
+    pub snapshot_map: Option<&'a str>,
     site_count: usize,
     sites: &'a [u8],
 }
@@ -55,10 +57,12 @@ impl<'a> Metadata<'a> {
         if bytes.len() > MAX_METADATA_BYTES {
             return None;
         }
-        let (text, payload) = if let Some(payload) = bytes.strip_prefix(TEXT_MAGIC) {
-            (true, payload)
+        let (text, snapshots, payload) = if let Some(payload) = bytes.strip_prefix(TEXT_MAGIC) {
+            (true, false, payload)
+        } else if let Some(payload) = bytes.strip_prefix(SNAPSHOT_MAGIC) {
+            (false, true, payload)
         } else {
-            (false, bytes.strip_prefix(MAGIC)?)
+            (false, false, bytes.strip_prefix(MAGIC)?)
         };
         let mut cursor = Cursor(payload);
         let param_count = cursor.number()?;
@@ -86,6 +90,11 @@ impl<'a> Metadata<'a> {
         } else {
             None
         };
+        let snapshot_map = if snapshots {
+            Some(cursor.text()?)
+        } else {
+            None
+        };
         let sites = cursor.0;
         for _ in 0..site_count {
             cursor.text()?;
@@ -104,6 +113,7 @@ impl<'a> Metadata<'a> {
             message_prefix,
             declaration,
             memory_refusal,
+            snapshot_map,
             site_count,
             sites,
         })

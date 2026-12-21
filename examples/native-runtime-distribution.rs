@@ -101,6 +101,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         source.with_file_name("Cargo.lock"),
         source.with_file_name("utf8_v1.rs"),
         source.with_file_name("launcher_wire.rs"),
+        source.with_file_name("launcher_snapshot.rs"),
         source.with_file_name("launcher_array_wire.rs"),
         source.with_file_name("launcher_arrays.rs"),
         source.with_file_name("launcher_reuse.rs"),
@@ -145,6 +146,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             "array".into(),
             "scalar".into(),
             "text".into(),
+            "snapshot".into(),
         ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(

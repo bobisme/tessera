@@ -85,10 +85,57 @@ buffers; fusion stages none. See the
 [fusion contract](../../src/native_ssa/README.md#opt-in-pointwise-fusion) for
 admission and replay behavior.
 
+### Inspect and verify a scalar artifact
+
+`--native-snapshots` adds inspection calls to an explicitly selected native
+build for entries with primitive scalar slots (`Int`, `Bool`, `F32`, or
+`Real`). It requires a runtime that advertises `snapshot` and cannot be
+combined with `--native-fusion`. Other plans, including plans with `Secret`
+data, cannot be instrumented by this mode.
+
+After staging the runtime as above, run these commands to compare an ordinary
+build, an instrumented build with capture disabled, and the same instrumented
+build with capture enabled. Each build and capture needs a fresh output path.
+Use `backend=llvm` with a CLI built without the `native-cranelift` feature.
+
+```sh
+CLI="$PWD/target/debug/tessera"
+backend=cranelift
+printf '41\n' > "$stage/inspect-input.txt"
+for mode in ordinary instrumented; do
+  set --
+  if [ "$mode" = instrumented ]; then set -- --native-snapshots; fi
+  "$CLI" build "$stage/main.tes" --backend "$backend" \
+    --runtime-dir "$stage/runtime" --runtime-requirement "$stage/requirement.json" \
+    --dump-ssa "$stage/$mode.ssa" -o "$stage/$mode" "$@"
+done
+"$stage/ordinary" "$stage/inspect-input.txt" > "$stage/ordinary.out"
+"$stage/instrumented" "$stage/inspect-input.txt" > "$stage/capture-off.out"
+"$stage/instrumented" "$stage/inspect-input.txt" --snapshot "$stage/capture.json" \
+  > "$stage/capture-on.out"
+cmp "$stage/ordinary.out" "$stage/capture-off.out"
+cmp "$stage/capture-off.out" "$stage/capture-on.out"
+"$CLI" inspect "$stage/main.tes" "$stage/inspect-input.txt"
+```
+
+The version 1 JSON capture lists completed values in execution order with
+their graph slot, type, display value, and raw ABI word in hex. Join the slot
+to `locations` and follow the matching `origin` in the verified SSA dump to
+find instructions and authored spans, including inlined calls. On a checked
+failure the capture keeps the completed prefix and the failing SSA site and
+structured diagnostic. Guards and their reasons are present in the SSA
+dump. Input parsing and admission refusals occur before capture starts.
+Capture is written to a new private file; successful capture preserves the
+program's stdout, stderr and exit status. Ordinary artifacts refuse `--snapshot`.
+Edit the source, rebuild with a fresh dump and output path, and compare the
+new capture to `tessera inspect` on the same inputs. Source-level `plan`,
+`inspect` and `certify` still use the Tessera CLI; the snapshot does not
+implement proofs or the source-step work and termination checks.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved
-`nc_utf8_*_v1` helpers referenced by generated kernels:
+text and snapshot helpers referenced by generated kernels:
 
 ```sh
 cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml \
@@ -96,6 +143,7 @@ cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml
   -- -Crelocation-model=pic -Ctarget-cpu=x86-64
 cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1 \
+  -Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```
@@ -187,8 +235,8 @@ Limits of this implementation:
   refusal reports infrastructure failure; process-wide allocator abort is
   outside the checked contract. Native executable input uses stock Rust
   ingress allocation behavior, without a separate byte quota.
-- The executable is not the Tessera CLI: provider grants, inspection,
-  tracing and the CLI's terminal decoration are outside the profile.
+- Provider grants, interactive tracing and the CLI's terminal decoration are
+  outside the executable profile.
 
 ## Verification
 

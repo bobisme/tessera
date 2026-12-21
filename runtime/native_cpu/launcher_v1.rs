@@ -9,6 +9,8 @@ mod array_wire;
 mod arrays;
 #[path = "launcher_reuse.rs"]
 mod reuse;
+#[path = "launcher_snapshot.rs"]
+mod snapshot;
 #[path = "utf8_v1.rs"]
 mod utf8;
 #[path = "launcher_wire.rs"]
@@ -157,6 +159,7 @@ struct Options<'a> {
     work: Option<usize>,
     termination: bool,
     dims: Option<&'a str>,
+    snapshot: Option<&'a str>,
 }
 
 impl Options<'_> {
@@ -185,6 +188,16 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
                 .ok_or_else(|| Failure::diagnostic("expected --dims m=2,n=3"))?;
             if options.dims.replace(dims).is_some() {
                 return Err(Failure::diagnostic("duplicate flag --dims"));
+            }
+            continue;
+        }
+        if arg == "--snapshot" {
+            let path = args
+                .next()
+                .filter(|path| !path.is_empty() && !path.starts_with("--"))
+                .ok_or_else(|| Failure::diagnostic("expected --snapshot FILE"))?;
+            if options.snapshot.replace(path).is_some() {
+                return Err(Failure::diagnostic("duplicate flag --snapshot"));
             }
             continue;
         }
@@ -286,12 +299,24 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     let bytes = metadata()?;
     let invalid = || Failure::internal("invalid native launcher metadata");
     if bytes.starts_with(array_wire::MAGIC) {
+        if options.snapshot.is_some() {
+            return Err(snapshot_unavailable().into());
+        }
         return arrays::run(
             array_wire::Array::decode(bytes).ok_or_else(invalid)?,
             options,
         );
     }
     let metadata = Metadata::decode(bytes).ok_or_else(invalid)?;
+    let snapshot = options
+        .snapshot
+        .map(|path| {
+            metadata
+                .snapshot_map
+                .map(|map| (path, map))
+                .ok_or_else(snapshot_unavailable)
+        })
+        .transpose()?;
     if options.dims.is_some() {
         return Err(if options.limited() {
             Failure::unsupported(
@@ -419,10 +444,28 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     };
     let mut result = [0; 2];
     let mut failure = [0; 3];
+    let capture = snapshot
+        .map(|(path, map)| snapshot::Capture::start(path, map, metadata.slots))
+        .transpose()?;
     // SAFETY: The linked body signature is verified before metadata emission.
     // The live JSON values back all text loans; results and failures are disjoint.
-    match unsafe { tessera_launcher_entry_v1(input, result.as_mut_ptr(), failure.as_mut_ptr()) } {
+    let status =
+        unsafe { tessera_launcher_entry_v1(input, result.as_mut_ptr(), failure.as_mut_ptr()) };
+    let snapshot_result = capture
+        .map(|capture| {
+            let diagnostic = if status == 1 && failure[1..] == [0, 0] {
+                metadata
+                    .site(failure[0] as usize)
+                    .map(|(_, json)| (failure[0], json))
+            } else {
+                None
+            };
+            capture.finish(status, diagnostic)
+        })
+        .transpose();
+    match status {
         0 => {
+            snapshot_result?;
             let value = if matches!(metadata.result, Kind::String) {
                 // A verified text entry returns an independent owner. Decode
                 // and release it before publishing any bytes to stdout.
@@ -441,6 +484,14 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         }
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
     }
+}
+
+fn snapshot_unavailable() -> Failure<'static> {
+    Failure::unsupported(
+        "snapshot",
+        "native-ssa",
+        "the executable was built without --native-snapshots",
+    )
 }
 
 /// The words came from the storage-verified entry's owned text result.

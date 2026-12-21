@@ -11,6 +11,7 @@ mod wire;
 
 enum ScalarProfile {
     Primitive,
+    Snapshot,
     Text {
         memory_refusal: Option<ExecutionFailure>,
     },
@@ -20,6 +21,7 @@ pub(crate) struct Launcher {
     entry: FunctionId,
     array_functions: Option<usize>,
     text: bool,
+    snapshots: bool,
     bytes: Vec<u8>,
 }
 
@@ -75,6 +77,23 @@ impl Launcher {
         )
     }
 
+    pub(crate) fn snapshots(
+        module: Verified<'_>,
+        entry: FunctionId,
+        linked: &Linked,
+        admission: ExecutionFailure,
+        slots: usize,
+    ) -> Result<Self, ExecutionFailure> {
+        Self::scalar(
+            module,
+            entry,
+            linked,
+            admission,
+            slots,
+            ScalarProfile::Snapshot,
+        )
+    }
+
     fn scalar(
         module: Verified<'_>,
         entry: FunctionId,
@@ -84,6 +103,7 @@ impl Launcher {
         profile: ScalarProfile,
     ) -> Result<Self, ExecutionFailure> {
         let text = matches!(profile, ScalarProfile::Text { .. });
+        let snapshots = matches!(profile, ScalarProfile::Snapshot);
         let function = module
             .functions
             .get(entry.0)
@@ -91,7 +111,12 @@ impl Launcher {
         let [result] = function.signature.results.as_slice() else {
             return Err(unsupported("the launcher requires one scalar result"));
         };
-        let mut bytes = if text { wire::TEXT_MAGIC } else { wire::MAGIC }.to_vec();
+        let mut bytes = match profile {
+            ScalarProfile::Primitive => wire::MAGIC,
+            ScalarProfile::Text { .. } => wire::TEXT_MAGIC,
+            ScalarProfile::Snapshot => wire::SNAPSHOT_MAGIC,
+        }
+        .to_vec();
         append_count(&mut bytes, function.signature.params.len())?;
         append_count(&mut bytes, slots)?;
         append_count(&mut bytes, module.failure_sites.len())?;
@@ -121,10 +146,28 @@ impl Launcher {
                 append_text(&mut bytes, "")?;
             }
         }
-        let admitted = if text {
-            text::admitted(module)
-        } else {
-            Vec::new()
+        if snapshots {
+            let locations: Vec<_> = module
+                .origins
+                .iter()
+                .enumerate()
+                .filter_map(|(i, origin)| {
+                    origin.graph_slot.map(|slot| {
+                        serde_json::json!({
+                            "slot": slot,
+                            "origin": i,
+                            "declaration": origin.operation,
+                            "inlined_at": origin.inlined_at,
+                        })
+                    })
+                })
+                .collect();
+            append_text(&mut bytes, &json(locations)?)?;
+        }
+        let admitted = match (text, snapshots) {
+            (true, _) => text::admitted(module),
+            (_, true) => snapshot::admitted(module),
+            _ => Vec::new(),
         };
         for function in &module.functions {
             let Some(body) = &function.body else {
@@ -135,7 +178,13 @@ impl Launcher {
                     "the launcher does not admit this external call",
                 ));
             };
-            if (!text && !function.signature.effects.is_empty())
+            if (!text && !snapshots && !function.signature.effects.is_empty())
+                || (snapshots
+                    && function
+                        .signature
+                        .effects
+                        .iter()
+                        .any(|&effect| effect != Effect::Host))
                 || body
                     .value_types
                     .iter()
@@ -172,6 +221,7 @@ impl Launcher {
             bytes,
             array_functions: None,
             text,
+            snapshots,
         })
     }
 
@@ -184,11 +234,16 @@ impl Launcher {
             array_functions: Some(functions),
             bytes,
             text: false,
+            snapshots: false,
         })
     }
 
     pub(crate) fn uses_text(&self) -> bool {
         self.text
+    }
+
+    pub(crate) fn uses_snapshots(&self) -> bool {
+        self.snapshots
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).

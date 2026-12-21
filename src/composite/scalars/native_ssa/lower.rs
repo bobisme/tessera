@@ -3,6 +3,7 @@ use super::aggregate_calls::Call;
 use super::aggregate_publish;
 use super::{BinaryOp, Block, Operation, Plan, Prepared, text};
 use crate::native_ssa::builder::Builder;
+use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
 };
@@ -84,6 +85,7 @@ pub(super) struct Lowering<'a> {
     calls: &'a BTreeMap<usize, Call>,
     outlined: Option<usize>,
     text_presence: Vec<Option<ValueId>>,
+    snapshots: Option<&'a Collectors>,
 }
 
 impl<'a> Lowering<'a> {
@@ -114,6 +116,7 @@ impl<'a> Lowering<'a> {
             calls,
             outlined: None,
             text_presence: vec![None; plan.slots.len()],
+            snapshots: None,
         }
     }
 
@@ -143,7 +146,49 @@ impl<'a> Lowering<'a> {
             slots,
             boundary: None,
             text_presence: vec![None; plan.slots.len()],
+            snapshots: None,
         }
+    }
+
+    pub(super) fn enable_snapshots(
+        &mut self,
+        builder: &mut Builder<'_>,
+        entry: BlockId,
+        collectors: &'a Collectors,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        self.snapshots = Some(collectors);
+        if let Some(first) = self.slots[0].as_deref() {
+            self.snapshot(builder, entry, 0, first[0], metadata)?;
+        }
+        Ok(())
+    }
+
+    fn snapshot(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        slot: usize,
+        value: ValueId,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        let Shape::Leaf(ty) = self.shape(slot) else {
+            unreachable!("primitive snapshot slot")
+        };
+        let mut location = metadata.clone();
+        location.reason = Some("snapshot after successful evaluation".into());
+        let index = one(
+            builder,
+            block,
+            Op::Const(Constant::I64(slot as i64)),
+            &location,
+        )?;
+        builder.emit(
+            block,
+            Op::Call(self.snapshots.unwrap().get(*ty), vec![index, value]),
+            location,
+        )?;
+        Ok(())
     }
 
     pub(super) fn function(
@@ -277,6 +322,15 @@ impl<'a> Lowering<'a> {
                 )?],
                 _ => vec![self.step(builder, &mut block, index)?],
             };
+            if self.snapshots.is_some() {
+                self.snapshot(
+                    builder,
+                    block,
+                    index + 1,
+                    values[0],
+                    &self.steps[index].metadata,
+                )?;
+            }
             self.slots[index + 1] = Some(values);
         }
         Ok(block)

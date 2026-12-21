@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1hb","command_id":"batch-a12a3bd74d5a6bc0f364c461c1538bf6.source-1","extract_text":true,"paths":["snapshots-summary.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"snapshots-summary.txt","verification_limits":[]}}

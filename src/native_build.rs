@@ -97,11 +97,20 @@ pub fn build_fused(
     build_entry(linked, options, Mode::Fused)
 }
 
+/// Preserve completed typed scalar slots for optional artifact inspection.
+pub fn build_snapshots(
+    linked: &Linked,
+    options: &Options<'_>,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    build_entry(linked, options, Mode::Snapshot)
+}
+
 #[derive(PartialEq, Eq)]
 enum Mode {
     Scalar,
     Ordered,
     Fused,
+    Snapshot,
 }
 
 fn build_entry(
@@ -123,6 +132,9 @@ fn build_entry(
             load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
         if launcher.uses_text() && !requirement.identity.features.contains("text") {
             return Err(backend.unavailable("the packaged runtime does not advertise text"));
+        }
+        if launcher.uses_snapshots() && !requirement.identity.features.contains("snapshot") {
+            return Err(backend.unavailable("the packaged runtime does not advertise snapshots"));
         }
         requirement.components = BTreeSet::from([LAUNCHER_COMPONENT.into()]);
         let mut launcher_objects =
@@ -161,7 +173,9 @@ fn build_entry(
             )
         };
         let kernel = scratch.join("kernel.o");
-        let admitted = if launcher.uses_text() {
+        let admitted = if launcher.uses_snapshots() {
+            crate::native_ssa::snapshot::admitted(module)
+        } else if launcher.uses_text() {
             crate::native_ssa::text::admitted(module)
         } else {
             Vec::new()
@@ -228,10 +242,12 @@ fn build_entry(
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };
-    if mode == Mode::Scalar {
-        linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))?
-    } else {
-        linked.with_native_launcher(mode == Mode::Fused, emit)?
+    match mode {
+        Mode::Scalar => {
+            linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))?
+        }
+        Mode::Snapshot => linked.with_snapshot_launcher(emit)?,
+        Mode::Ordered | Mode::Fused => linked.with_native_launcher(mode == Mode::Fused, emit)?,
     }
 }
 

@@ -30,6 +30,7 @@ fn main() {
         "runtime/native_cpu/launcher_wire.rs",
         "runtime/native_cpu/launcher_array_wire.rs",
         "runtime/native_cpu/launcher_v1.rs",
+        "runtime/native_cpu/launcher_snapshot.rs",
         "runtime/native_cpu/launcher_arrays.rs",
         "runtime/native_cpu/launcher_reuse.rs",
         "runtime/native_cpu/utf8_v1.rs",

@@ -120,7 +120,7 @@ impl Plan {
         linked: Option<&Linked>,
         array_lowering: Option<&mut ArrayLowering<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, array_lowering, false, false, None)
+        self.lower_native(linked, array_lowering, false, false, None, false)
     }
 
     pub(in crate::composite) fn lower_native_aggregates(
@@ -128,7 +128,7 @@ impl Plan {
         linked: &Linked,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, false, true, owned_cases)
+        self.lower_native(Some(linked), None, false, true, owned_cases, false)
     }
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
@@ -137,7 +137,15 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, None, true, false, None)
+        self.lower_native(linked, None, true, false, None, false)
+    }
+
+    pub(in crate::composite) fn lower_native_snapshots(
+        &self,
+        linked: &Linked,
+    ) -> Result<(Module, FunctionId), ExecutionFailure> {
+        let (module, entry, _) = self.lower_native(Some(linked), None, false, false, None, true)?;
+        Ok((module, entry))
     }
 
     pub(in crate::composite) fn has_native_text_signature(&self) -> bool {
@@ -154,10 +162,11 @@ impl Plan {
         with_text: bool,
         aggregates: bool,
         owned_cases: Option<&[(usize, usize)]>,
+        snapshots: bool,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         use aggregate::Shape;
 
-        self.check_disclosure(false)?;
+        self.check_disclosure(snapshots)?;
         let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
             plain_type(kind).or_else(|| {
@@ -173,6 +182,17 @@ impl Plan {
             failure.declaration = self.signature.clone().map(Box::new);
             remap(linked, failure)
         };
+        if snapshots
+            && self
+                .slots
+                .iter()
+                .skip(1)
+                .any(|kind| scalar_type(kind).is_none())
+        {
+            return Err(signature_error(
+                "native snapshots require primitive scalar slots (Int, Bool, F32 or Real)".into(),
+            ));
+        }
         let empty = super::LinkedTypes::default();
         let types = linked
             .and_then(|linked| linked.linked_types.as_ref())
@@ -264,8 +284,8 @@ impl Plan {
         let name = linked
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
-        // The packaged linker requires tessera_fn_0 before external text helpers.
-        let reserved_entry = (with_text || !self.closures.is_empty())
+        // The packaged linker requires tessera_fn_0 before external helpers.
+        let reserved_entry = (with_text || snapshots || !self.closures.is_empty())
             .then(|| module.declare(name, Signature::default()))
             .transpose()
             .map_err(invalid_ssa)?;
@@ -417,7 +437,8 @@ impl Plan {
                 .any(|step| matches!(step.op, Operation::Text(_)));
         aggregate_calls::check_environments(self, &steps, &input_shapes)
             .map_err(|failure| remap(linked, failure))?;
-        let calls = if !uses_text && !with_arrays {
+        // Keep instrumented bodies expanded so every requested slot is visible.
+        let calls = if !uses_text && !with_arrays && !snapshots {
             aggregate_calls::outline(
                 self,
                 &steps,
@@ -461,6 +482,22 @@ impl Plan {
                     .map_err(invalid_ssa)?,
             )
         };
+        let collectors = snapshots
+            .then(|| {
+                crate::native_ssa::snapshot::Collectors::declare(
+                    &mut module,
+                    params
+                        .first()
+                        .copied()
+                        .into_iter()
+                        .chain(self.slots.iter().skip(1).filter_map(scalar_type)),
+                )
+            })
+            .transpose()
+            .map_err(invalid_ssa)?;
+        if collectors.is_some() {
+            effects.insert(crate::native_ssa::Effect::Host);
+        }
         if with_text || uses_text {
             effects.extend(
                 module
@@ -498,6 +535,9 @@ impl Plan {
                     &calls,
                     builder.params(start)?,
                 );
+                if let Some(collectors) = &collectors {
+                    lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;
+                }
                 let start = if let Some(site) = tag_failure {
                     lower::check_input_tags(builder, start, owned_tags, site, &entry_metadata)?
                 } else {

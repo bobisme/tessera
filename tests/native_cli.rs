@@ -3,6 +3,8 @@
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "native_cli/snapshots.rs"]
+mod snapshots;
 
 use std::{
     fs,
@@ -287,6 +289,16 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             assert_eq!(previous, text);
         }
         previous_dump = Some(text);
+
+        snapshots::verify(
+            root,
+            &source,
+            &destination,
+            &stock,
+            backend,
+            path,
+            |input, output| build(backend, input, output, path),
+        );
 
         for input in ["6 3", "-7 0", "1 0", "9223372036854775807 1", "one two"] {
             let expected = call(Command::new(&stock).arg("--json"), path, input);

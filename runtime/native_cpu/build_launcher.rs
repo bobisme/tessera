@@ -12,6 +12,7 @@ pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-
 pub(crate) const ROOTS: &[&str] = &[
     "-Wl,--gc-sections,-u,main",
     "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1",
+    "-Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1",
 ];
 
 pub(crate) fn cargo() -> std::ffi::OsString {

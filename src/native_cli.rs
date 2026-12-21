@@ -9,6 +9,7 @@ pub(super) struct Options {
     pub(super) backend: Option<Backend>,
     pub(super) timings: bool,
     fuse: bool,
+    snapshots: bool,
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
@@ -32,6 +33,18 @@ impl Options {
         let dump_ssa = super::build_option(args, "--dump-ssa")?;
         let timings = args.extract_if(.., |arg| arg == "--build-timings").count();
         let fuse = args.extract_if(.., |arg| arg == "--native-fusion").count();
+        let snapshots = args
+            .extract_if(.., |arg| arg == "--native-snapshots")
+            .count();
+        if snapshots > 1 {
+            return Err("duplicate --native-snapshots".into());
+        }
+        if snapshots != 0 && backend.is_none() {
+            return Err("--native-snapshots requires --backend cranelift or llvm".into());
+        }
+        if snapshots != 0 && fuse != 0 {
+            return Err("--native-snapshots and --native-fusion cannot be combined".into());
+        }
         if fuse > 1 {
             return Err("duplicate --native-fusion".into());
         }
@@ -53,6 +66,7 @@ impl Options {
             dump_ssa,
             timings: timings == 1,
             fuse: fuse == 1,
+            snapshots: snapshots == 1,
         })
     }
 
@@ -86,7 +100,9 @@ impl Options {
             };
             path.canonicalize().ok()
         });
-        let build = if self.fuse {
+        let build = if self.snapshots {
+            native_build::build_snapshots
+        } else if self.fuse {
             native_build::build_fused
         } else {
             native_build::build

@@ -242,6 +242,25 @@ impl Linked {
         }
     }
 
+    pub(crate) fn with_snapshot_launcher<T>(
+        &self,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        let plan = program.scalars.as_ref().ok_or_else(|| {
+            unsupported(
+                "snapshots",
+                "native snapshots require a typed primitive scalar entry",
+            )
+        })?;
+        let (module, entry) = plan.lower_native_snapshots(self)?;
+        let verified = module.verify().map_err(invalid_ssa)?;
+        let (admission, slots) = plan.launcher_admission(self)?;
+        let launcher =
+            native_ssa::launcher::Launcher::snapshots(verified, entry, self, admission, slots)?;
+        Ok(consume(verified, launcher))
+    }
+
     fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {
         if self.has_host_calls() {
             return Err(unsupported(
