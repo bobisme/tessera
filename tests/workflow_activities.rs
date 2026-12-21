@@ -514,3 +514,54 @@ fn check_policy(fixture: &str, entry: &str, input: &str, expected: &str) {
         "{entry}({input})"
     );
 }
+
+#[test]
+fn unreadable_activity_states_never_replace_recoverable_heads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("depth.db");
+    let nested =
+        |depth| (0..depth).fold(json!(1), |value, _| serde_json::Value::Array(vec![value]));
+    let mut host = Activities::create(&path, PROGRAM).unwrap();
+    let mut req = request("charge", RecoveryPolicy::ReconcileOnly);
+    req.payload = nested(125);
+    let control = host.start("order", "control", req.clone()).unwrap();
+    req.payload = nested(126);
+    assert!(matches!(
+        host.start("order", "deep", req),
+        Err(Error::Codec(_))
+    ));
+
+    let op = host
+        .start(
+            "order",
+            "bill",
+            request("charge", RecoveryPolicy::ReconcileOnly),
+        )
+        .unwrap();
+    let attempt = host.begin(&op.id, 0).unwrap().unwrap();
+    let pending = host.get(&op.id).unwrap().unwrap();
+    // A receipt also appears inside the attempt history, deeper than a request.
+    assert!(matches!(
+        host.record(&attempt, 1, Outcome::Succeeded(nested(124))),
+        Err(Error::Codec(_))
+    ));
+    assert!(matches!(
+        host.reconcile(
+            &op.id,
+            pending.revision,
+            2,
+            Resolution::Applied(nested(127))
+        ),
+        Err(Error::Codec(_))
+    ));
+    drop(host);
+
+    let mut host = Activities::open(&path, PROGRAM).unwrap();
+    assert_eq!(host.get(&control.id).unwrap(), Some(control));
+    assert_eq!(host.get(&op.id).unwrap(), Some(pending));
+    // The rejected reply did not consume the attempt's event ID.
+    let completed = host
+        .record(&attempt, 3, Outcome::Succeeded(json!(42)))
+        .unwrap();
+    assert_eq!(completed.status, Status::Succeeded(json!(42)));
+}
