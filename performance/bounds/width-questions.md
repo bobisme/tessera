@@ -413,7 +413,7 @@ the same comparison structure. For example, if the remaining readings
 form a chain, the length determines the problem regardless of where the
 interval starts. A symmetry of the original graph is unnecessary.
 
-The final section of `cargo run --release --example internal_questions`
+The chain interval section of `cargo run --release --example internal_questions`
 uses the general planner on chains and checks its depth against `by_width`.
 
 | Readings | Solved orders | Other intervals reusing a solution | Worst-case questions |
@@ -450,3 +450,61 @@ identifying tree exactly when the other does, given the checked relation
 between their edges. Index construction, validation of individual maps
 and replay are implemented in Rust. The tests cover overlapping intervals,
 mirror-image forks with different value windows, and corrupted references.
+
+### Splitting independent residual orders
+
+`book.factored(&set, block, budget)` returns the same kind of exact plan
+as `book.internal`. When a question disconnects the remaining graph,
+`factored` can solve each component separately and add the depths.
+It still uses the matching shortcut directly at height three or below.
+`plan.products()` counts the solved states certified by adding independent
+depths. Each such state and each newly solved component use a budget slot.
+Equivalent components share solutions through the same checked index.
+
+Run `cargo run --release --example internal_questions`. The last example
+joins four-reading chains `aᵢ ≤ bᵢ ≤ cᵢ ≤ dᵢ` through one additional
+reading `s`. Each row adds either `s ≤ bᵢ` for every chain or `s ≤ dᵢ`
+for every chain. The output counts solves, without measuring elapsed time.
+
+| Chains | Link | Joint solves | Factored solves | Worst-case questions (both) |
+|---:|---|---:|---:|---:|
+| 2 | `s ≤ bᵢ` | 11 | 15 | 6 |
+| 4 | `s ≤ bᵢ` | 29 | 45 | 12 |
+| 8 | `s ≤ bᵢ` | 89 | 153 | 24 |
+| 2 | `s ≤ dᵢ` | 17 | 16 | 7 |
+| 4 | `s ≤ dᵢ` | 134 | 71 | 13 |
+| 8 | `s ≤ dᵢ` | 6,699 | 401 | 25 |
+
+The default `internal` planner retains joint search. Splitting can add
+solves when the original search already reuses many combined states.
+With `s ≤ dᵢ`, a high answer inside a chain fixes its upper end and
+separates the remaining prefix from the other chains. The factored
+planner can reuse the prefix without searching combinations of prefixes.
+
+**Why the depths differ.** For `k ≥ 1` chains, setting `s` low leaves
+`k` independent chains with five possible cuts each. Each needs three
+questions in the worst case, for a total of `3k`. With `s ≤ bᵢ`, ask
+each `bᵢ` first. A low answer fixes `s` and `aᵢ`; a high answer fixes
+`cᵢ` and `dᵢ`. Each chain costs at most three questions. If all `bᵢ`
+are high, each costs only two, leaving room to ask `s`.
+
+With `s ≤ dᵢ`, the exact depth is `3k + 1`. Asking `s` and then solving
+the chains gives the upper bound. For the lower bound, always answer
+`s` low. On the first question in each chain retain at least three of
+its five cuts. At most one retained cut has `dᵢ` low. On the second
+question retain at least two cuts, one of which therefore has `dᵢ`
+high. The interview still needs a third question in that chain. Commit
+to a retained cut with `dᵢ` high and answer consistently thereafter.
+These choices can be made independently even if questions are interleaved.
+Since all `dᵢ` finish high, changing only `s` remains legal, so it must
+also have been asked.
+
+**Certificate boundary.** Lean's `independent_exact` combines two
+strategies and their lower bounds assuming each step affects only one
+factor. The argument can be repeated for more factors. The
+[Rust checker](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/factors.rs)
+checks that parts are nonempty, disjoint and exhaustive, that no comparison
+crosses parts, and that the recorded sum is correct. Replay consumes
+only the answers needed by each part and keeps its coordinate map and
+reversal flag local. The chain-family argument above is separate from
+the Lean proof.

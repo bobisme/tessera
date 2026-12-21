@@ -596,6 +596,77 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn independent_residuals_consume_only_their_own_answers() {
+    let book = QuestionBook::default();
+    for (k, slot) in [(2, 1), (3, 1), (2, 3), (3, 3)] {
+        let n = 4 * k + 1;
+        let low = |i: usize| 17 * i as i64 - 90;
+        let mut rules: Vec<_> = (0..n)
+            .map(|i| Difference {
+                from: Input(0),
+                to: Output(i),
+                min: low(i),
+                max: low(i) + 1,
+            })
+            .collect();
+        let mut edges = vec![];
+        // Interleave the four-reading chains in the output numbering.
+        for i in 1..=k {
+            edges.extend([
+                (0, i + slot * k),
+                (i, i + k),
+                (i + k, i + 2 * k),
+                (i + 2 * k, i + 3 * k),
+            ]);
+        }
+        for &(i, j) in &edges {
+            let min = low(j) - low(i);
+            rules.push(Difference {
+                from: Output(i),
+                to: Output(j),
+                min,
+                max: min + 1,
+            });
+        }
+        let p = BoundsPlan::compile(1, n, &rules).unwrap();
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let plan = book.factored(&set, 0, 1000).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        assert!(plan.products() > 0 && plan.reused() > 0);
+        assert!(book.factored(&set, 0, plan.states() - 1).unwrap().is_none());
+        let rows: Vec<_> = (0..1usize << n)
+            .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+            .collect();
+        if k == 2 {
+            assert_eq!(plan.depth(), depth(&rows, n, &mut BTreeMap::new()));
+        }
+        let mut traces = std::collections::BTreeSet::new();
+        let mut lengths = std::collections::BTreeSet::new();
+        for row in rows {
+            let mut answers = vec![];
+            let mut asked = std::collections::BTreeSet::new();
+            while let Some((i, v)) = plan.next(&answers).unwrap() {
+                assert!(asked.insert(i));
+                assert_eq!(v, [low(i), low(i) + 1]);
+                answers.push(v[(row >> i) & 1]);
+            }
+            lengths.insert(answers.len());
+            assert!(traces.insert(answers.clone()));
+            answers.push(0);
+            assert!(plan.next(&answers).is_err());
+        }
+        assert!(lengths.len() > 1);
+        assert_eq!(lengths.last(), Some(&plan.depth()));
+        assert_eq!(plan.depth(), 3 * k + usize::from(slot == 3));
+    }
+}
+
+#[test]
 fn transport_replays_overlapping_and_dual_orders() {
     let book = QuestionBook::default();
     for n in [11, 31] {

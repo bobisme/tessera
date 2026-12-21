@@ -136,6 +136,32 @@ theorem independent_lower {S T : Type} {p : S → S → S → Prop}
     | left h => have := l.2 _ _ _ h; dsimp; omega
     | right h => have := r.2 _ _ _ h; dsimp; omega
 
+-- Finish the first component, then run the second interview regardless
+-- of which leaf the first reached. Unused fuel at a leaf is harmless.
+theorem independent_upper {S T : Type} {p : S → S → S → Prop}
+    {q : T → T → T → Prop} {f : S → Prop} {g : T → Prop}
+    {s : S} {t : T} {d e : Nat} (l : Solves f p s d) (r : Solves g q t e) :
+    Solves (fun z => f z.1 ∧ g z.2) (EitherStep p q) (s,t) (d+e) := by
+  induction l with
+  | leaf h =>
+    induction r with
+    | leaf k => exact .leaf ⟨h,k⟩
+    | ask move _ _ a b => exact .ask (.right move) a b
+  | ask move _ _ a b =>
+    rw [Nat.succ_add]
+    exact .ask (.left move) a b
+
+theorem independent_exact {S T : Type} {p : S → S → S → Prop}
+    {q : T → T → T → Prop} {f : S → Prop} {g : T → Prop}
+    {u : S → Nat} {v : T → Nat} (a : Adversary f p u) (b : Adversary g q v)
+    {s : S} {t : T} (l : Solves f p s (u s)) (r : Solves g q t (v t)) :
+    Solves (fun z => f z.1 ∧ g z.2) (EitherStep p q) (s,t) (u s + v t) ∧
+    ∀ d, Solves (fun z => f z.1 ∧ g z.2) (EitherStep p q) (s,t) d →
+      u s + v t ≤ d :=
+  ⟨independent_upper l r, fun _ tree => worst_case (independent_lower a b) tree⟩
+
+#print axioms independent_exact
+
 -- Depth-bounded identification on a domain of binary schedules.
 def restrictBit {α : Type} (p : (α → Bool) → Prop) (i : α) (b : Bool) :=
   fun x => p x ∧ x i = b

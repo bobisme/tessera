@@ -180,5 +180,44 @@ fn main() -> Result<(), String> {
             plan.depth()
         );
     }
+    println!("Separating independent chains:");
+    for (k, slot) in [(2, 1), (4, 1), (8, 1), (2, 3), (4, 3), (8, 3)] {
+        let n = 4 * k + 1;
+        let rule = |from, to| Difference {
+            from,
+            to,
+            min: 0,
+            max: 1,
+        };
+        let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+        for i in (1..n).step_by(4) {
+            for (a, b) in [(0, i + slot), (i, i + 1), (i + 1, i + 2), (i + 2, i + 3)] {
+                rules.push(rule(Output(a), Output(b)));
+            }
+        }
+        let p = BoundsPlan::compile(1, n, &rules)?;
+        let set = p
+            .weighted_repair(&[0], &[])?
+            .optima(&p, &[0], &[])?
+            .ok_or("no schedule")?;
+        let plan = book
+            .factored(&set, 0, 10000)?
+            .ok_or("component budget exceeded")?;
+        plan.verify(&set, 0)?;
+        let joint = book
+            .internal(&set, 0, 10000)?
+            .ok_or("joint budget exceeded")?;
+        joint.verify(&set, 0)?;
+        assert_eq!(plan.depth(), joint.depth());
+        println!(
+            "{k} chains, link to reading {}: {} joint solves, {} factored including {} products, {} reuses, {} questions.",
+            slot + 1,
+            joint.states(),
+            plan.states(),
+            plan.products(),
+            plan.reused(),
+            plan.depth()
+        );
+    }
     Ok(())
 }

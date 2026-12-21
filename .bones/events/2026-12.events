@@ -3177,3 +3177,7 @@
 1797814043398742	tessera-i5b	itc:AQ		item.move	bn-1sx4	{"state":"doing"}	blake3:pplHpfrCww6FCCF7Lg_EQmvqfXHB86CK5ffE6F-QTJE
 1797814043416913	tessera-i5b	itc:AQ		item.assign	bn-1sx4	{"action":"assign","agent":"tessera-i5b"}	blake3:ny8UGuOmOI1TnqDKnCnfJTy9IJOEElI0TYzhIBaUyks
 1797814093737236	tessera-i5b	itc:AQ		item.move	bn-1sx4	{"reason":"Syntax corpus comparison now treats underscore discards as non-binding. Full library suite with durable-sqlite passed.","state":"done"}	blake3:d-v-Il9xdMGdUEEvBmdmpFxsbG-25zeAS8MoAPpQnxo
+1797814062387942	1	itc:AQ		item.create	bn-203	{"kind":"task","title":"Factor disconnected residual interviews into reusable independent suborders with checked additive depth"}	blake3:nl-GGl4RcvJoK67aaVAJQ04qCPf8Zvyajf2zlRlqQIM
+1797814072756402	1	itc:AQ		item.move	bn-203	{"state":"doing"}	blake3:gYGavQV-15oo65eU30Q_jOrTIqCaDf5CO78V6QP6wSE
+1797814072768023	1	itc:AQ		item.assign	bn-203	{"action":"assign","agent":"1"}	blake3:oYwjORaVsKD5FwkpPMcyl-Ur9kor7m0NyK7xaIaQG4Q
+1797814524680129	1	itc:AQ		item.move	bn-203	{"reason":"Added opt-in factored residual search with verified partitions, additive depth and local replay. Documented 6699 to 401 solves and 89 to 153 regression. 84 release tests, six unit tests, Lean, Clippy, formatting and example passed.","state":"done"}	blake3:DAUPlJZVzo8hHowp2AAShDcNY2nr4fDMJaXQ_CfzMgA
