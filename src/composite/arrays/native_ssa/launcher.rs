@@ -194,6 +194,7 @@ impl NativeArray<'_> {
                 Kernel::Positive => Action::Filter,
                 Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
                 Kernel::Sum => Action::Sum,
+                Kernel::SumAxis { .. } => Action::SumAxis,
                 Kernel::Matmul => Action::Matmul,
                 Kernel::GradientSquare => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
@@ -203,6 +204,9 @@ impl NativeArray<'_> {
             operation(&mut bytes, action, stage.function.0, &stage.operands)?;
             if let Kernel::SwapAxes { axes, .. } = stage.kernel {
                 bytes.extend(axes.map(|axis| axis as u8));
+            }
+            if let Kernel::SumAxis { axis } = stage.kernel {
+                bytes.push(axis as u8);
             }
             let sites = [stage.sites.arithmetic, stage.sites.accumulation];
             bytes.push(sites.iter().flatten().count() as u8);
@@ -229,7 +233,7 @@ impl NativeArray<'_> {
             }
             if matches!(
                 action,
-                Action::Pointwise | Action::Matmul | Action::SwapAxes
+                Action::Pointwise | Action::Matmul | Action::SwapAxes | Action::SumAxis
             ) {
                 bytes.push(1);
                 let failure = match self.source {

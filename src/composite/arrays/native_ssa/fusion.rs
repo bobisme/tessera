@@ -205,6 +205,7 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Binary { rank: 0, .. } | Kernel::Literal(_) => "scalar-stage",
         Kernel::Binary { .. } => "rank-change",
         Kernel::Sum => "reduction-cannot-start-region",
+        Kernel::SumAxis { .. } => "axis-reduction",
         Kernel::Length => "length",
         Kernel::Positive => "filter",
         Kernel::Matmul => "matmul",

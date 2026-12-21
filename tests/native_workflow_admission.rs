@@ -89,6 +89,7 @@ fn native_emitters_refuse_workflow_profiles_and_unbridged_effects() {
     let schedule = source("tests/fixtures/native-simulation/schedule.tes");
     let failure = source("tests/fixtures/native-simulation/failure.tes");
     let timers = source("tests/fixtures/durable/timers.tes");
+    let axis = source("tests/fixtures/backends/axis-failure-index.tes");
 
     for backend in ["cranelift", "llvm"] {
         let positive = root.join(format!("{backend}-pure"));
@@ -121,9 +122,22 @@ fn native_emitters_refuse_workflow_profiles_and_unbridged_effects() {
             String::from_utf8(output.stdout).unwrap().trim(),
             "⟨result: 8⟩"
         );
+        let axis_exe = root.join(format!("{backend}-axis"));
+        let output = build(
+            &axis,
+            &axis_exe,
+            backend,
+            &runtime,
+            &requirement,
+            &path,
+            &[],
+        );
+        assert!(output.status.success(), "{backend}: {output:?}");
 
         for (index, (input, flags)) in [
             (&pure, &["--profile", "simulation"][..]),
+            (&axis, &["--profile", "simulation"][..]),
+            (&axis, &["--profile", "replay"][..]),
             (&schedule, &["--profile", "simulation"][..]),
             (&failure, &["--profile", "replay"][..]),
             (&pure, &["--profile", "replay"][..]),

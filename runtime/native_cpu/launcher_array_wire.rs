@@ -27,6 +27,7 @@ pub enum Action {
     GradientSquare = 11,
     Reshape = 12,
     Slice = 13,
+    SumAxis = 14,
 }
 
 impl Action {
@@ -45,6 +46,7 @@ impl Action {
             11 => Self::GradientSquare,
             12 => Self::Reshape,
             13 => Self::Slice,
+            14 => Self::SumAxis,
             _ => return None,
         })
     }
@@ -223,7 +225,9 @@ impl<'a> Array<'a> {
                 let operands = (0..operands)
                     .map(|_| cursor.number())
                     .collect::<Option<Vec<_>>>()?;
-                let axes = if matches!(action, Action::SwapAxes) {
+                let axes = if matches!(action, Action::SumAxis) {
+                    Some([usize::from(cursor.byte()?), 0])
+                } else if matches!(action, Action::SwapAxes) {
                     Some([usize::from(cursor.byte()?), usize::from(cursor.byte()?)])
                 } else {
                     None

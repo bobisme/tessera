@@ -35,6 +35,13 @@ pub(super) fn compile(
         Kernel::Length => (vec![buffer], vec![ty], false, false, false),
         Kernel::Sum if scalar_sum => (vec![ty], vec![ty], false, false, true),
         Kernel::Sum => (vec![buffer], vec![ty], true, false, true),
+        Kernel::SumAxis { .. } => (
+            vec![buffer, buffer, Type::I64, Type::I64, Type::I64],
+            vec![],
+            true,
+            true,
+            true,
+        ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
         Kernel::GradientSquare => (vec![buffer, ty, buffer], vec![], true, true, true),
         Kernel::Matmul => (
@@ -143,6 +150,10 @@ pub(super) fn compile(
                 }]
             }
             Kernel::Sum => vec![builder.sum(args[0], element, scalar_sum)?],
+            Kernel::SumAxis { .. } => {
+                builder.sum_axis(&args, element)?;
+                vec![]
+            }
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
             Kernel::GradientSquare => {
                 builder.gradient_square(args[0], args[2], element)?;
@@ -317,6 +328,44 @@ impl LoopBuilder<'_, '_> {
             b.checked(Math::Add, acc.unwrap(), x, site, i).map(Some)
         })?;
         Ok(result.unwrap())
+    }
+
+    fn sum_axis(&mut self, args: &[ValueId], element: Scalar) -> Result<(), Error> {
+        let [source, dest, count, depth, inner] = *args else {
+            unreachable!("axis reduction signature")
+        };
+        let bounds = self.sites.bounds.unwrap();
+        let arithmetic = self.sites.arithmetic.unwrap();
+        let zero = self.int(0)?;
+        for extent in [count, depth, inner] {
+            let negative = self.one(Op::Compare(Compare::Lt, extent, zero))?;
+            self.guard(negative, bounds, None)?;
+        }
+        let input_len = self.checked(Math::Mul, count, depth, bounds, zero)?;
+        self.exact_len(source, input_len)?;
+        self.exact_len(dest, count)?;
+        let identity = self.zero(element)?;
+        self.fold(count, None, |b, output, _| {
+            let group = b.checked(Math::Div, output, inner, bounds, output)?;
+            let consumed = b.checked(Math::Mul, group, inner, bounds, output)?;
+            let column = b.checked(Math::Sub, output, consumed, bounds, output)?;
+            let block = b.checked(Math::Mul, group, depth, bounds, output)?;
+            let total = b.fold(
+                depth,
+                Some((Type::Scalar(element), identity)),
+                |b, j, acc| {
+                    let row = b.checked(Math::Add, block, j, bounds, output)?;
+                    let offset = b.checked(Math::Mul, row, inner, bounds, output)?;
+                    let lane = b.checked(Math::Add, offset, column, bounds, output)?;
+                    let value = b.load(source, lane, lane)?;
+                    b.checked(Math::Add, acc.unwrap(), value, arithmetic, lane)
+                        .map(Some)
+                },
+            )?;
+            b.store(dest, output, total.unwrap(), output)?;
+            Ok(None)
+        })?;
+        Ok(())
     }
 
     fn matmul(&mut self, args: &[ValueId], element: Scalar) -> Result<(), Error> {

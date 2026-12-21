@@ -111,6 +111,7 @@ fn explain_array(
                 let kind = match action {
                     Action::Scalar => "scalar",
                     Action::Sum => "sum",
+                    Action::SumAxis => "sum-axis",
                     Action::LengthF32 => "length-f32",
                     Action::Pointwise => "pointwise",
                     Action::Filter => "filter",

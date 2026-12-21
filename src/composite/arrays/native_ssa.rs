@@ -31,6 +31,9 @@ enum Kernel {
     Literal(ssa::Constant),
     Length,
     Sum,
+    SumAxis {
+        axis: usize,
+    },
     Positive,
     Matmul,
     GradientSquare,
@@ -498,6 +501,17 @@ impl<'a> NativeArray<'a> {
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
                 (shape, Some(count))
             }
+            Kernel::SumAxis { axis } => {
+                let input = &shapes[stage.operands[0]];
+                let mut shape = input.clone();
+                let depth = shape.remove(axis);
+                let inner = volume_checked(&input[axis + 1..])
+                    .map_err(|error| self.array_failure(index, error))?;
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                scalars.extend([count, depth, inner].map(|n| ssa::Constant::I64(n as i64)));
+                (shape, Some(count))
+            }
             Kernel::Matmul => {
                 let left = &shapes[stage.operands[0]];
                 let right = &shapes[stage.operands[1]];
@@ -681,8 +695,10 @@ impl BoundArray<'_, '_> {
                                 || Some(site) == stage.sites.accumulation =>
                         {
                             let logical_len = match stage.kernel {
-                                Kernel::Sum => volume_checked(&shapes[stage.operands[0]])
-                                    .expect("bound sum shape"),
+                                Kernel::Sum | Kernel::SumAxis { .. } => {
+                                    volume_checked(&shapes[stage.operands[0]])
+                                        .expect("bound sum shape")
+                                }
                                 _ => call.capacity.unwrap_or(1),
                             };
                             let lane = lane
@@ -725,6 +741,7 @@ impl Kernel {
     fn indexed_failure_reason(self) -> &'static str {
         match self {
             Self::Sum => "sum overflow",
+            Self::SumAxis { .. } => "axis sum overflow",
             Self::Binary { .. } => "elementwise overflow or division by zero",
             Self::GradientSquare => "non-finite gradient",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
@@ -753,6 +770,9 @@ fn ranked_kernel(
             (Kernel::Literal(value), vec![])
         }
         Sum => (Kernel::Sum, vec![step.src]),
+        Reduce(axis) if plan.slots[step.src].len() >= 2 && axis < plan.slots[step.src].len() => {
+            (Kernel::SumAxis { axis }, vec![step.src])
+        }
         Length => (Kernel::Length, vec![step.src]),
         Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
         Swap(a, b) => (

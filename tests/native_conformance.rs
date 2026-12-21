@@ -121,6 +121,92 @@ fn build(source: &Path, output_path: &Path, backend: &str, runtime: &Path, requi
 
 const SEED: u64 = 734;
 
+#[test]
+fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let runtime = root.join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
+    let requirement = root.join("requirement.json");
+    fs::write(
+        &requirement,
+        distribution::build(&runtime, &core, "cc").unwrap(),
+    )
+    .unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/backends/axis-failure-index.tes");
+    let executables: Vec<_> = ["rust", "cranelift", "llvm"]
+        .iter()
+        .map(|backend| {
+            let exe = root.join(backend);
+            build(&source, &exe, backend, &runtime, &requirement);
+            exe
+        })
+        .collect();
+    for (input, expected_index) in [
+        ("9223372036854775807 9223372036854775807 0 1 1 0", Some(4)),
+        ("9223372036854775807 0 0 0 0 0", None),
+        ("1 2 3 4 5 6", None),
+    ] {
+        let case = json!({"args": [], "input": input});
+        let reference = invoke(
+            Path::new(TESSERA),
+            &["run", source.to_str().unwrap()],
+            &case,
+            true,
+        );
+        if let Some(index) = expected_index {
+            let diagnostic: Value = serde_json::from_slice(&reference.stderr).unwrap();
+            assert!(
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("logical index {index}"))
+            );
+            assert_eq!(diagnostic["operation"], "sumAxis");
+        } else {
+            success(&reference, "interpreter");
+        }
+        for exe in &executables {
+            let actual = invoke(exe, &[], &case, true);
+            assert!(
+                compare(&reference, &actual, &exe.display().to_string()).is_none(),
+                "{actual:?}"
+            );
+        }
+    }
+    let transposed = root.join("axis-transposed.tes");
+    fs::write(
+        &transposed,
+        "main(x) : Matrix Int 2 2 → Vec Int 2 ← x → transpose → sumAxis 1\n",
+    )
+    .unwrap();
+    let case = json!({"args": [], "input": "9223372036854775807 0 1 0"});
+    let reference = invoke(
+        Path::new(TESSERA),
+        &["run", transposed.to_str().unwrap()],
+        &case,
+        true,
+    );
+    let diagnostic: Value = serde_json::from_slice(&reference.stderr).unwrap();
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("logical index 1")
+    );
+    for backend in ["rust", "cranelift", "llvm"] {
+        let exe = root.join(format!("transposed-{backend}"));
+        build(&transposed, &exe, backend, &runtime, &requirement);
+        let actual = invoke(&exe, &[], &case, true);
+        assert!(
+            compare(&reference, &actual, backend).is_none(),
+            "{actual:?}"
+        );
+    }
+}
+
 fn seeded_cases(name: &str) -> Vec<Value> {
     let mut state = SEED;
     let mut numbers = |width| {

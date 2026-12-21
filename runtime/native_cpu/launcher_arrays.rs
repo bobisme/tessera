@@ -582,6 +582,7 @@ fn invoke<T: Cell>(
     let mut output = Vec::<T>::new();
     let mut coordinates = Vec::new();
     let mut result_shape = Vec::new();
+    let mut failure_limit = None;
     let logical_limit = match stage.action {
         Action::Pointwise => {
             let [left, right] = operands else {
@@ -662,6 +663,25 @@ fn invoke<T: Cell>(
             }
             count
         }
+        Action::SumAxis => {
+            let [input] = operands else {
+                return Err(protocol());
+            };
+            let [axis, _] = stage.axes.ok_or_else(protocol)?;
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            if input.shape.len() < 2 || axis >= input.shape.len() {
+                return Err(protocol());
+            }
+            result_shape.clone_from(&input.shape);
+            let depth = result_shape.remove(axis);
+            let inner = volume_checked(&input.shape[axis + 1..])
+                .map_err(|error| tensor_failure(site, error))?;
+            let count =
+                volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
+            coordinates.extend([count, depth, inner].map(|n| n as u64));
+            failure_limit = Some(input.cells.len());
+            count
+        }
         Action::Filter | Action::Sum | Action::LengthF32 => {
             let [source] = operands else {
                 return Err(protocol());
@@ -687,6 +707,7 @@ fn invoke<T: Cell>(
             | Action::Matmul
             | Action::SwapAxes
             | Action::GradientSquare
+            | Action::SumAxis
     ) {
         if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
             output = cells;
@@ -719,10 +740,21 @@ fn invoke<T: Cell>(
                 output.truncate(written);
                 result_shape = vec![written];
             }
-            Action::Pointwise | Action::Matmul | Action::SwapAxes | Action::GradientSquare => {}
+            Action::Pointwise
+            | Action::Matmul
+            | Action::SwapAxes
+            | Action::GradientSquare
+            | Action::SumAxis => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
-        1 => return Err(arithmetic_failure(vector, stage, failure, logical_limit)?),
+        1 => {
+            return Err(arithmetic_failure(
+                vector,
+                stage,
+                failure,
+                failure_limit.unwrap_or(logical_limit),
+            )?);
+        }
         _ => return Err(protocol()),
     }
     Ok(Value {
