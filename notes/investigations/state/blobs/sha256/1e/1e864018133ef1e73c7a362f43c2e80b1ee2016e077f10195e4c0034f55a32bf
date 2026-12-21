@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-1q5","command_id":"batch-442d9d8eac1a0a2d653a420b841e5518.source-2","extract_text":true,"paths":["pipeline-repeat-summary.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"pipeline-repeat-summary.txt","verification_limits":[]}}

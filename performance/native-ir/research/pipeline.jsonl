@@ -1,0 +1,816 @@
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 28092824, "rss": 20068, "size": 705568, "stages": {"link_publish": 22473630, "lower_verify": 163666, "metadata_assemble": 2220611, "object_emit": 1066614, "runtime_validate": 657279, "source": 276887, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 27797190, "rss": 20052, "size": 709696, "stages": {"link_publish": 21360656, "lower_verify": 226881, "metadata_assemble": 2162985, "object_emit": 1563472, "runtime_validate": 785382, "source": 403577, "toolchain_probe": 340}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 85958439, "rss": 86292, "size": 705560, "stages": {"link_publish": 20566151, "lower_verify": 187302, "metadata_assemble": 1987710, "object_emit": 35242770, "runtime_validate": 659552, "source": 369456, "toolchain_probe": 25633014}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 95297320, "rss": 86276, "size": 709696, "stages": {"link_publish": 21893948, "lower_verify": 226691, "metadata_assemble": 2175943, "object_emit": 41861428, "runtime_validate": 647875, "source": 383748, "toolchain_probe": 26626207}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 28707989, "rss": 20672, "size": 709696, "stages": {"link_publish": 22837758, "lower_verify": 221313, "metadata_assemble": 1989163, "object_emit": 1295388, "runtime_validate": 647344, "source": 374043, "toolchain_probe": 90}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 94085597, "rss": 85804, "size": 705560, "stages": {"link_publish": 24768904, "lower_verify": 183226, "metadata_assemble": 2112538, "object_emit": 35634120, "runtime_validate": 654425, "source": 477959, "toolchain_probe": 28874309}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 102952085, "rss": 86280, "size": 709696, "stages": {"link_publish": 33089572, "lower_verify": 203627, "metadata_assemble": 2082614, "object_emit": 39304421, "runtime_validate": 714345, "source": 367472, "toolchain_probe": 25929979}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 27771731, "rss": 20464, "size": 705568, "stages": {"link_publish": 22179818, "lower_verify": 186691, "metadata_assemble": 2042422, "object_emit": 1048618, "runtime_validate": 654675, "source": 378540, "toolchain_probe": 140}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 98602142, "rss": 85792, "size": 705560, "stages": {"link_publish": 31668874, "lower_verify": 200622, "metadata_assemble": 2069053, "object_emit": 35443713, "runtime_validate": 768546, "source": 383847, "toolchain_probe": 26846879}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 102055537, "rss": 86316, "size": 709696, "stages": {"link_publish": 32311361, "lower_verify": 214212, "metadata_assemble": 2021621, "object_emit": 39869050, "runtime_validate": 653393, "source": 371248, "toolchain_probe": 25299592}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 29128443, "rss": 20184, "size": 705568, "stages": {"link_publish": 23030929, "lower_verify": 201132, "metadata_assemble": 2163896, "object_emit": 1178173, "runtime_validate": 827926, "source": 415875, "toolchain_probe": 60}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 30274285, "rss": 20336, "size": 709696, "stages": {"link_publish": 23899916, "lower_verify": 228534, "metadata_assemble": 2145938, "object_emit": 1464334, "runtime_validate": 738831, "source": 417217, "toolchain_probe": 60}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 109509270, "rss": 86316, "size": 709696, "stages": {"link_publish": 33195341, "lower_verify": 224718, "metadata_assemble": 2334421, "object_emit": 44423603, "runtime_validate": 745842, "source": 413452, "toolchain_probe": 26701882}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 31551728, "rss": 20280, "size": 705568, "stages": {"link_publish": 25400324, "lower_verify": 242766, "metadata_assemble": 2162333, "object_emit": 1202008, "runtime_validate": 763378, "source": 408205, "toolchain_probe": 151}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 31051586, "rss": 20524, "size": 709696, "stages": {"link_publish": 24422923, "lower_verify": 229686, "metadata_assemble": 2237576, "object_emit": 1479806, "runtime_validate": 846162, "source": 426101, "toolchain_probe": 70}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 95462688, "rss": 85788, "size": 705560, "stages": {"link_publish": 24502753, "lower_verify": 221594, "metadata_assemble": 2217427, "object_emit": 37733859, "runtime_validate": 738010, "source": 434524, "toolchain_probe": 28032774}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 26001108, "rss": 19712, "size": 705568, "stages": {"link_publish": 20439030, "lower_verify": 187301, "metadata_assemble": 1900369, "object_emit": 1054206, "runtime_validate": 648506, "source": 384127, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 27184558, "rss": 19900, "size": 709696, "stages": {"link_publish": 21484272, "lower_verify": 217997, "metadata_assemble": 1957095, "object_emit": 1274918, "runtime_validate": 636457, "source": 363788, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 98203962, "rss": 85832, "size": 705560, "stages": {"link_publish": 34111588, "lower_verify": 193932, "metadata_assemble": 2058046, "object_emit": 34855779, "runtime_validate": 652292, "source": 395055, "toolchain_probe": 24615302}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 94677528, "rss": 86248, "size": 709696, "stages": {"link_publish": 25349817, "lower_verify": 209234, "metadata_assemble": 2061322, "object_emit": 39375438, "runtime_validate": 649437, "source": 373022, "toolchain_probe": 25388826}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 27381264, "rss": 20372, "size": 709696, "stages": {"link_publish": 21654648, "lower_verify": 206331, "metadata_assemble": 1911345, "object_emit": 1281448, "runtime_validate": 647865, "source": 366821, "toolchain_probe": 150}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 86329588, "rss": 85816, "size": 705560, "stages": {"link_publish": 21688319, "lower_verify": 183806, "metadata_assemble": 2186579, "object_emit": 35008458, "runtime_validate": 733794, "source": 379882, "toolchain_probe": 24914764}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 100266586, "rss": 86292, "size": 709696, "stages": {"link_publish": 31512559, "lower_verify": 213421, "metadata_assemble": 2021230, "object_emit": 38941105, "runtime_validate": 659883, "source": 379321, "toolchain_probe": 25292711}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 27487273, "rss": 19676, "size": 705568, "stages": {"link_publish": 21996441, "lower_verify": 184217, "metadata_assemble": 1939237, "object_emit": 1098303, "runtime_validate": 658861, "source": 377989, "toolchain_probe": 191}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 94247971, "rss": 85812, "size": 705560, "stages": {"link_publish": 30235308, "lower_verify": 189465, "metadata_assemble": 2066259, "object_emit": 34090076, "runtime_validate": 641225, "source": 380532, "toolchain_probe": 25308656}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 106412753, "rss": 86144, "size": 709696, "stages": {"link_publish": 33421451, "lower_verify": 223997, "metadata_assemble": 2186369, "object_emit": 41448968, "runtime_validate": 762327, "source": 399491, "toolchain_probe": 26632106}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 28839347, "rss": 19384, "size": 705568, "stages": {"link_publish": 22976558, "lower_verify": 189505, "metadata_assemble": 2258097, "object_emit": 1065564, "runtime_validate": 679222, "source": 372931, "toolchain_probe": 40}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 29258047, "rss": 19444, "size": 709696, "stages": {"link_publish": 23239272, "lower_verify": 211538, "metadata_assemble": 2045087, "object_emit": 1304712, "runtime_validate": 669627, "source": 391359, "toolchain_probe": 140}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 102032442, "rss": 86244, "size": 709696, "stages": {"link_publish": 31066207, "lower_verify": 206881, "metadata_assemble": 2171587, "object_emit": 40335432, "runtime_validate": 668946, "source": 398940, "toolchain_probe": 25929009}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 28585395, "rss": 20136, "size": 705568, "stages": {"link_publish": 22737277, "lower_verify": 194983, "metadata_assemble": 2122043, "object_emit": 1070110, "runtime_validate": 648746, "source": 405059, "toolchain_probe": 130}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 27763369, "rss": 19424, "size": 709696, "stages": {"link_publish": 21713387, "lower_verify": 212470, "metadata_assemble": 2040260, "object_emit": 1334878, "runtime_validate": 738070, "source": 386020, "toolchain_probe": 150}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 89809193, "rss": 85828, "size": 705560, "stages": {"link_publish": 24447058, "lower_verify": 194883, "metadata_assemble": 2161271, "object_emit": 35513899, "runtime_validate": 662596, "source": 385550, "toolchain_probe": 25173631}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 30007735, "rss": 20224, "size": 705568, "stages": {"link_publish": 24408060, "lower_verify": 185229, "metadata_assemble": 2008843, "object_emit": 1071182, "runtime_validate": 659762, "source": 394784, "toolchain_probe": 150}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 28944496, "rss": 20244, "size": 709696, "stages": {"link_publish": 22813181, "lower_verify": 226892, "metadata_assemble": 2030214, "object_emit": 1461008, "runtime_validate": 732011, "source": 391559, "toolchain_probe": 141}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 88936451, "rss": 85800, "size": 705560, "stages": {"link_publish": 22345147, "lower_verify": 187262, "metadata_assemble": 2028101, "object_emit": 34808478, "runtime_validate": 662888, "source": 379682, "toolchain_probe": 27070716}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 105541612, "rss": 86236, "size": 709696, "stages": {"link_publish": 30599265, "lower_verify": 216065, "metadata_assemble": 2049744, "object_emit": 42525587, "runtime_validate": 762537, "source": 404348, "toolchain_probe": 27617128}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 30813187, "rss": 20700, "size": 709696, "stages": {"link_publish": 24353008, "lower_verify": 214262, "metadata_assemble": 2183966, "object_emit": 1656081, "runtime_validate": 668797, "source": 385420, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 89884977, "rss": 86292, "size": 705560, "stages": {"link_publish": 22814813, "lower_verify": 185368, "metadata_assemble": 2125196, "object_emit": 35807701, "runtime_validate": 664569, "source": 378900, "toolchain_probe": 26564774}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 102538434, "rss": 86272, "size": 709696, "stages": {"link_publish": 31349524, "lower_verify": 200402, "metadata_assemble": 2093570, "object_emit": 39637192, "runtime_validate": 682206, "source": 387794, "toolchain_probe": 26745327}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 28086835, "rss": 20168, "size": 705568, "stages": {"link_publish": 22229363, "lower_verify": 182124, "metadata_assemble": 2000329, "object_emit": 1197001, "runtime_validate": 656257, "source": 373723, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 95273664, "rss": 85784, "size": 705560, "stages": {"link_publish": 30858575, "lower_verify": 186872, "metadata_assemble": 2128913, "object_emit": 34240163, "runtime_validate": 651189, "source": 370567, "toolchain_probe": 25502666}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 105770256, "rss": 86208, "size": 709696, "stages": {"link_publish": 33570695, "lower_verify": 207673, "metadata_assemble": 2456626, "object_emit": 40134310, "runtime_validate": 652982, "source": 381765, "toolchain_probe": 25692113}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 29920744, "rss": 20184, "size": 705568, "stages": {"link_publish": 21486716, "lower_verify": 193621, "metadata_assemble": 2012868, "object_emit": 1081558, "runtime_validate": 744821, "source": 384158, "toolchain_probe": 180}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 29441543, "rss": 20028, "size": 709696, "stages": {"link_publish": 23594726, "lower_verify": 207433, "metadata_assemble": 2035533, "object_emit": 1288999, "runtime_validate": 657369, "source": 374904, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 104773527, "rss": 86288, "size": 709696, "stages": {"link_publish": 31441291, "lower_verify": 208684, "metadata_assemble": 2170055, "object_emit": 41529419, "runtime_validate": 653984, "source": 374413, "toolchain_probe": 26954632}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 28256099, "rss": 20436, "size": 705568, "stages": {"link_publish": 22712650, "lower_verify": 201694, "metadata_assemble": 1939989, "object_emit": 1051702, "runtime_validate": 685641, "source": 386211, "toolchain_probe": 50}}
+{"chain": "scale", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 27664830, "rss": 20168, "size": 709696, "stages": {"link_publish": 21873107, "lower_verify": 209916, "metadata_assemble": 1996193, "object_emit": 1286475, "runtime_validate": 646192, "source": 395945, "toolchain_probe": 140}}
+{"chain": "scale", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 93610472, "rss": 85764, "size": 705560, "stages": {"link_publish": 29716767, "lower_verify": 185790, "metadata_assemble": 2010565, "object_emit": 34221134, "runtime_validate": 645832, "source": 368975, "toolchain_probe": 25149265}}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 562.6711552888222, "count": 53320, "rss": 2104}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 611.1414575525502, "count": 49096, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 248.38765896145185, "count": 120784, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 527.4383614627286, "count": 56880, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 548.2888706140351, "count": 54720, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 245.5192156605997, "count": 122192, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 608.120784011675, "count": 49336, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 261.040434010859, "count": 114928, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 519.7610013860013, "count": 57720, "rss": 2144}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 562.341542959964, "count": 53352, "rss": 2108}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 245.9264951800118, "count": 121992, "rss": 2124}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 567.064371031146, "count": 52912, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 253.45494559340364, "count": 118368, "rss": 2208}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 591.6370287111532, "count": 50712, "rss": 2116}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 557.3459652251449, "count": 53832, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 248.23951644932814, "count": 120856, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 568.0127991517722, "count": 52816, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 582.7675796425797, "count": 51480, "rss": 2152}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 527.5632824588549, "count": 56872, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 568.8468451387836, "count": 52744, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 241.08155213422472, "count": 124448, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 556.011990363232, "count": 53960, "rss": 2216}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 580.0092213114754, "count": 51728, "rss": 2116}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 250.315595381124, "count": 119856, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 538.5437428202183, "count": 55712, "rss": 2084}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 243.6604671561302, "count": 123128, "rss": 2128}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 561.9774464258954, "count": 53384, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 587.3221221613156, "count": 51080, "rss": 2140}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 257.5281125532207, "count": 116496, "rss": 2108}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 539.0627605289636, "count": 55656, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 236.70347314271288, "count": 126744, "rss": 2144}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 603.4625905068383, "count": 49720, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 581.9480136561142, "count": 51552, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 250.4168002136752, "count": 119808, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 582.0340679807543, "count": 51544, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 571.6849657012195, "count": 52480, "rss": 2140}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 557.2946017238817, "count": 53832, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 576.1965931786757, "count": 52072, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 240.61752486365094, "count": 124680, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 540.4605670845943, "count": 55512, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 544.7518702789076, "count": 55072, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 246.76156478252287, "count": 121576, "rss": 2164}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 581.55000775314, "count": 51592, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 262.47310680291156, "count": 114304, "rss": 2140}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 523.6634145490086, "count": 57296, "rss": 2116}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 552.0424333873104, "count": 54344, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 241.882780250258, "count": 124032, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 574.6451693227092, "count": 52208, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 253.5765180201501, "count": 118312, "rss": 2180}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 528.1359491620899, "count": 56808, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 547.7137067328757, "count": 54776, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 244.24078416047936, "count": 122832, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 562.6822393098274, "count": 53320, "rss": 2104}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 574.6677903769537, "count": 52208, "rss": 2160}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 537.3702715288723, "count": 55832, "rss": 2196}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 554.4962294839568, "count": 54104, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 240.27746988723732, "count": 124864, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 574.110609308022, "count": 52256, "rss": 2116}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 592.558728278041, "count": 50640, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 247.39777675155034, "count": 121264, "rss": 2132}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 554.5504768593819, "count": 54104, "rss": 2144}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 247.59287930806815, "count": 121168, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 551.4120166152037, "count": 54408, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 590.0658629641284, "count": 50848, "rss": 2116}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 242.35415858860023, "count": 123792, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 522.4740004179437, "count": 57424, "rss": 2112}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 239.26724302941363, "count": 125384, "rss": 2212}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 556.9784085845833, "count": 53864, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 581.9546283364369, "count": 51552, "rss": 2144}
+{"chain": "scale", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 249.13552115857306, "count": 120424, "rss": 2148}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 522.58751393534, "count": 57408, "rss": 2212}
+{"chain": "scale", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 545.9109898107715, "count": 54960, "rss": 2148}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 1213256.21875, "count": 32, "rss": 4096}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 1216862.28125, "count": 32, "rss": 4112}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 143677.2685185185, "count": 216, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 188485.19375, "count": 160, "rss": 4096}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 189147.5625, "count": 160, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 20767.334254143647, "count": 1448, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 1219463.65625, "count": 32, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 142362.92592592593, "count": 216, "rss": 2620}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 187371.05357142858, "count": 168, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 187915.51875, "count": 160, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 21004.001396648044, "count": 1432, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 1220995.65625, "count": 32, "rss": 4124}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 142519.40740740742, "count": 216, "rss": 2628}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 188699.575, "count": 160, "rss": 4116}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 190513.55625, "count": 160, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 20967.011173184357, "count": 1432, "rss": 2656}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 1223605.53125, "count": 32, "rss": 4144}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 1224786.375, "count": 32, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 190090.23125, "count": 160, "rss": 4112}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 197583.76315789475, "count": 152, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 22093.383771929824, "count": 1368, "rss": 2620}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 1234518.84375, "count": 32, "rss": 4092}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 1230967.84375, "count": 32, "rss": 4064}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 146225.1826923077, "count": 208, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 192371.2875, "count": 160, "rss": 4124}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 21877.971656976744, "count": 1376, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 1236832.9375, "count": 32, "rss": 4124}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 1221650.09375, "count": 32, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 144122.7037037037, "count": 216, "rss": 2644}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 195078.3625, "count": 160, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 21452.46, "count": 1400, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 1228277.875, "count": 32, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 1220896.4375, "count": 32, "rss": 4124}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 143152.3101851852, "count": 216, "rss": 2708}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 189370.4, "count": 160, "rss": 4108}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 188842.04375, "count": 160, "rss": 4120}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 1234081.59375, "count": 32, "rss": 4124}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 1216205.03125, "count": 32, "rss": 4184}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 142366.96296296295, "count": 216, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 191924.925, "count": 160, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 190074.95625, "count": 160, "rss": 4064}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 27720.48161764706, "count": 1088, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 1225053.34375, "count": 32, "rss": 4112}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 142515.05092592593, "count": 216, "rss": 2628}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 192824.96875, "count": 160, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 191568.01875, "count": 160, "rss": 4116}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 24640.566993464054, "count": 1224, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 1220497.125, "count": 32, "rss": 4116}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 143033.24074074073, "count": 216, "rss": 2632}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 196042.05625, "count": 160, "rss": 4240}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 187926.35, "count": 160, "rss": 4196}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 20838.245138888888, "count": 1440, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 1232837.21875, "count": 32, "rss": 4188}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 1233544.875, "count": 32, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 188160.8875, "count": 160, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 199873.59210526315, "count": 152, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 24233.45, "count": 1240, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 1224595.15625, "count": 32, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 1217269.125, "count": 32, "rss": 4096}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 142769.79166666666, "count": 216, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 187634.85, "count": 160, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 21681.918352601155, "count": 1384, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 1221703.625, "count": 32, "rss": 4060}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 1224458.375, "count": 32, "rss": 4196}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 143129.6851851852, "count": 216, "rss": 2660}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 190341.3, "count": 160, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 27576.514705882353, "count": 1088, "rss": 2708}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 1214593.53125, "count": 32, "rss": 4128}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 1215369.09375, "count": 32, "rss": 4052}
+{"chain": "scale", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 142976.49074074073, "count": 216, "rss": 2716}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 189285.20625, "count": 160, "rss": 4132}
+{"chain": "scale", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 194316.9625, "count": 160, "rss": 4120}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 75990.7225, "count": 400, "rss": 2116}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 75800.4875, "count": 400, "rss": 2140}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 9114.297633495145, "count": 3296, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 12046.29607371795, "count": 2496, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 12194.271103896104, "count": 2464, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 1598.1083830421815, "count": 18776, "rss": 2144}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 76765.51530612246, "count": 392, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 9228.592137592137, "count": 3256, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 12514.919583333334, "count": 2400, "rss": 2136}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 12274.602124183006, "count": 2448, "rss": 2084}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 1942.4283402382187, "count": 15448, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 76543.29336734694, "count": 392, "rss": 2152}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 9194.208946078432, "count": 3264, "rss": 2144}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 12228.547638436483, "count": 2456, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 12297.509426229508, "count": 2440, "rss": 2112}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 1624.6215352966651, "count": 18472, "rss": 2212}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 76833.01530612246, "count": 392, "rss": 2116}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 75971.945, "count": 400, "rss": 2116}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 11993.762779552715, "count": 2504, "rss": 2152}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 12237.657573289902, "count": 2456, "rss": 2080}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 1619.521427029361, "count": 18528, "rss": 2140}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 76958.1530612245, "count": 392, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 76819.16836734694, "count": 392, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 9375.847880299252, "count": 3208, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 12763.273305084746, "count": 2360, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 1681.716143497758, "count": 17840, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 76789.22448979592, "count": 392, "rss": 2116}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 76146.0325, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 9343.185634328358, "count": 3216, "rss": 2144}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 12400.607260726072, "count": 2424, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 1746.1203445065178, "count": 17184, "rss": 2112}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 76186.7675, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 76366.0375, "count": 400, "rss": 2084}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 9140.29896593674, "count": 3288, "rss": 2216}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 11980.460191082802, "count": 2512, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 12162.229773462783, "count": 2472, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 75773.4225, "count": 400, "rss": 2120}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 77071.17857142857, "count": 392, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 9190.63630806846, "count": 3272, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 12006.79752396166, "count": 2504, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 12018.480431309905, "count": 2504, "rss": 2108}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 1689.51875, "count": 17760, "rss": 2196}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 76922.12755102041, "count": 392, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 9174.790036674816, "count": 3272, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 11936.020634920635, "count": 2520, "rss": 2144}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 12014.520766773163, "count": 2504, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 1568.0823578595318, "count": 19136, "rss": 2108}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 75596.4825, "count": 400, "rss": 2112}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 9103.513652912621, "count": 3296, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 11972.271098726114, "count": 2512, "rss": 2152}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 12029.824919871795, "count": 2496, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 1557.0285388127854, "count": 19272, "rss": 2084}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 75403.065, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 75801.5875, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 11933.33015873016, "count": 2520, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 12006.169728434505, "count": 2504, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 1570.9836159966499, "count": 19104, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 75512.28, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 75723.6475, "count": 400, "rss": 2144}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 9113.091019417476, "count": 3296, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 12011.02515974441, "count": 2504, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 1562.71609375, "count": 19200, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 76465.6625, "count": 400, "rss": 2116}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 76224.9775, "count": 400, "rss": 2140}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 9117.080703883496, "count": 3296, "rss": 2108}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 12171.474514563106, "count": 2472, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 1589.1333686440678, "count": 18880, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 76401.4925, "count": 400, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 76518.0425, "count": 400, "rss": 2132}
+{"chain": "scale", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 9288.401608910892, "count": 3232, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 12230.708876221499, "count": 2456, "rss": 2148}
+{"chain": "scale", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 12179.402597402597, "count": 2464, "rss": 2148}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 5034.450737265415, "count": 5968, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 4485.128882915174, "count": 6696, "rss": 3656}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 203.83182954668985, "count": 147184, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 3617.368370298939, "count": 8296, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 3749.263236763237, "count": 8008, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 204.60046238201755, "count": 146632, "rss": 2652}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 4586.957365525673, "count": 6544, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 195.41926133402814, "count": 153520, "rss": 2628}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 3563.2238841405506, "count": 8424, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 3648.8094023323615, "count": 8232, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 182.98724626720016, "count": 163952, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 4460.433709869203, "count": 6728, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 196.18600575464296, "count": 152920, "rss": 2656}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 6237.078488372093, "count": 4816, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 3712.297354104847, "count": 8088, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 253.6987975240157, "count": 118256, "rss": 2596}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 4432.9886229314425, "count": 6768, "rss": 3652}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 4974.672413793103, "count": 6032, "rss": 3652}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 3625.8280193236715, "count": 8280, "rss": 3620}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 3632.7316069699905, "count": 8264, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 187.7438423028786, "count": 159800, "rss": 2620}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 4453.344306049822, "count": 6744, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 4491.645209580838, "count": 6680, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 196.06102629790348, "count": 153016, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 4011.5417112299465, "count": 7480, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 197.72523199409468, "count": 151728, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 4730.380989911728, "count": 6344, "rss": 3736}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 4439.849704142011, "count": 6760, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 189.4517933821672, "count": 158360, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 3682.274288518155, "count": 8152, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 186.9825426306342, "count": 160448, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 4465.0715773809525, "count": 6720, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 4546.928484848485, "count": 6600, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 190.2335713198742, "count": 157712, "rss": 2644}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 3579.797590648855, "count": 8384, "rss": 3620}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 3618.655255544841, "count": 8296, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 4397.3263481828835, "count": 6824, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 4648.534541511772, "count": 6456, "rss": 3620}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 189.41511137488635, "count": 158384, "rss": 2596}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 3578.0581506196377, "count": 8392, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 3616.473842815815, "count": 8296, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 183.5197097973965, "count": 163472, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 4434.677009456264, "count": 6768, "rss": 3732}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 196.03584683742812, "count": 153040, "rss": 2612}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 3552.8296638257575, "count": 8448, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 3657.168737816764, "count": 8208, "rss": 3652}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 185.55494804552202, "count": 161680, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 6338.414695945946, "count": 4736, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 186.49725855380942, "count": 160864, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 3558.451138519924, "count": 8432, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 3631.280977734753, "count": 8264, "rss": 3676}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 193.28435212864653, "count": 155216, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 4377.418465577596, "count": 6856, "rss": 3672}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 4537.037333736396, "count": 6616, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 3566.204016159696, "count": 8416, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 3670.678816046967, "count": 8176, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 190.48008939455505, "count": 157504, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 4428.1893447461625, "count": 6776, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 4464.3502976190475, "count": 6720, "rss": 3656}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 199.40005715956823, "count": 150456, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 3700.7389053254437, "count": 8112, "rss": 3672}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 185.85953684888736, "count": 161416, "rss": 2656}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 4419.052561837456, "count": 6792, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 4427.8938902007085, "count": 6776, "rss": 3684}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 192.2835204840281, "count": 156024, "rss": 2660}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 3567.7819629277565, "count": 8416, "rss": 3680}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 186.84279557570625, "count": 160568, "rss": 2648}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 4374.929778554779, "count": 6864, "rss": 3648}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 4445.148696682464, "count": 6752, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 187.95788016238973, "count": 159616, "rss": 2640}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 3539.9400943396226, "count": 8480, "rss": 3668}
+{"chain": "scale", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 3625.465217391304, "count": 8280, "rss": 3644}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 577643.5, "count": 56, "rss": 3652}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 582678.7678571428, "count": 56, "rss": 3732}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 185174.54166666666, "count": 168, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 100611.43092105263, "count": 304, "rss": 3732}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 84828.3111111111, "count": 360, "rss": 3688}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 34870.65509259259, "count": 864, "rss": 2724}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 571225.625, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 181869.0892857143, "count": 168, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 83665.00833333333, "count": 360, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 85705.30113636363, "count": 352, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 36271.925480769234, "count": 832, "rss": 2648}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 576419.6964285715, "count": 56, "rss": 3676}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 188169.525, "count": 160, "rss": 2620}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 91650.96341463414, "count": 328, "rss": 3680}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 86439.53409090909, "count": 352, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 35521.82547169811, "count": 848, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 576439.7142857143, "count": 56, "rss": 3652}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 578219.3571428572, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 107015.86111111111, "count": 288, "rss": 3648}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 87543.36337209302, "count": 344, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 35041.90856481482, "count": 864, "rss": 2632}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 575655.125, "count": 56, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 579147.375, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 190999.90625, "count": 160, "rss": 2664}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 107616.26071428572, "count": 280, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 35735.965476190475, "count": 840, "rss": 2656}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 577651.7142857143, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 568513.3392857143, "count": 56, "rss": 3676}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 183940.29761904763, "count": 168, "rss": 2628}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 85662.82386363637, "count": 352, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 35325.04789719626, "count": 856, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 578160.875, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 575395.8214285715, "count": 56, "rss": 3616}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 182806.09523809524, "count": 168, "rss": 2656}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 86330.75852272728, "count": 352, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 93766.61585365854, "count": 328, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 577514.5535714285, "count": 56, "rss": 3692}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 577361.1071428572, "count": 56, "rss": 3652}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 191141.3125, "count": 160, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 86690.67897727272, "count": 352, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 86152.70738636363, "count": 352, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 35632.356132075474, "count": 848, "rss": 2656}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 576597.8214285715, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 182821.4107142857, "count": 168, "rss": 2656}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 93052.9512195122, "count": 328, "rss": 3676}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 87347.57267441861, "count": 344, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 35058.852803738315, "count": 856, "rss": 2724}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 578054.3035714285, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 182762.39285714287, "count": 168, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 85263.38636363637, "count": 352, "rss": 3700}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 85760.75568181818, "count": 352, "rss": 3652}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 34934.47800925926, "count": 864, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 577043.3214285715, "count": 56, "rss": 3676}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 576758.75, "count": 56, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 85133.3, "count": 360, "rss": 3644}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 86164.08806818182, "count": 352, "rss": 3688}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 35062.38785046729, "count": 856, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 578259.0714285715, "count": 56, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 575526.3928571428, "count": 56, "rss": 3644}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 187191.32142857142, "count": 168, "rss": 2628}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 85432.78977272728, "count": 352, "rss": 3652}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 36829.501225490196, "count": 816, "rss": 2644}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 578700.25, "count": 56, "rss": 3668}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 577668.8928571428, "count": 56, "rss": 3692}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 183424.40476190476, "count": 168, "rss": 2596}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 86508.61363636363, "count": 352, "rss": 3684}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 37174.528465346535, "count": 808, "rss": 2656}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 588000.6785714285, "count": 56, "rss": 3744}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 586146.6428571428, "count": 56, "rss": 3676}
+{"chain": "scale", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 194014.2625, "count": 160, "rss": 2660}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 85323.42045454546, "count": 352, "rss": 3680}
+{"chain": "scale", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 87063.28409090909, "count": 352, "rss": 3644}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 31753060, "rss": 19744, "size": 713792, "stages": {"link_publish": 25102475, "lower_verify": 150636, "metadata_assemble": 2400321, "object_emit": 1648000, "runtime_validate": 673113, "source": 424559, "toolchain_probe": 170}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 29960954, "rss": 20080, "size": 713832, "stages": {"link_publish": 22876677, "lower_verify": 170917, "metadata_assemble": 2195543, "object_emit": 2029082, "runtime_validate": 665682, "source": 476026, "toolchain_probe": 80}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 94878880, "rss": 85740, "size": 709696, "stages": {"link_publish": 23455287, "lower_verify": 136085, "metadata_assemble": 2414862, "object_emit": 41092301, "runtime_validate": 659953, "source": 438309, "toolchain_probe": 25386813}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 97566233, "rss": 86248, "size": 709728, "stages": {"link_publish": 20666732, "lower_verify": 163275, "metadata_assemble": 2144606, "object_emit": 46615710, "runtime_validate": 658871, "source": 453572, "toolchain_probe": 25438422}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 29256845, "rss": 19888, "size": 713832, "stages": {"link_publish": 22285747, "lower_verify": 163996, "metadata_assemble": 1988792, "object_emit": 1866548, "runtime_validate": 656739, "source": 434474, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 102911104, "rss": 85764, "size": 709696, "stages": {"link_publish": 32039562, "lower_verify": 135414, "metadata_assemble": 2200892, "object_emit": 39260996, "runtime_validate": 670248, "source": 537518, "toolchain_probe": 26684485}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 111678203, "rss": 86304, "size": 709728, "stages": {"link_publish": 32882330, "lower_verify": 187722, "metadata_assemble": 2033109, "object_emit": 45385550, "runtime_validate": 768266, "source": 460263, "toolchain_probe": 28592766}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 27650639, "rss": 20048, "size": 713792, "stages": {"link_publish": 21353385, "lower_verify": 135514, "metadata_assemble": 2046018, "object_emit": 1564594, "runtime_validate": 656257, "source": 437008, "toolchain_probe": 140}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 87428501, "rss": 85752, "size": 709696, "stages": {"link_publish": 21228597, "lower_verify": 147662, "metadata_assemble": 1889623, "object_emit": 38065307, "runtime_validate": 712512, "source": 441043, "toolchain_probe": 23718353}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 103723096, "rss": 86840, "size": 709728, "stages": {"link_publish": 23101285, "lower_verify": 164708, "metadata_assemble": 2049103, "object_emit": 50294775, "runtime_validate": 659372, "source": 455295, "toolchain_probe": 25811331}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 28577823, "rss": 20108, "size": 713792, "stages": {"link_publish": 22673871, "lower_verify": 132169, "metadata_assemble": 1896573, "object_emit": 1536712, "runtime_validate": 724560, "source": 452852, "toolchain_probe": 150}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 29887113, "rss": 19900, "size": 713832, "stages": {"link_publish": 22136733, "lower_verify": 163977, "metadata_assemble": 2114662, "object_emit": 1825376, "runtime_validate": 673093, "source": 440713, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 110435223, "rss": 86788, "size": 709728, "stages": {"link_publish": 32946396, "lower_verify": 164787, "metadata_assemble": 2136485, "object_emit": 46417963, "runtime_validate": 741105, "source": 436627, "toolchain_probe": 26232665}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 27890779, "rss": 20140, "size": 713792, "stages": {"link_publish": 21785455, "lower_verify": 135404, "metadata_assemble": 2033069, "object_emit": 1560838, "runtime_validate": 655436, "source": 439651, "toolchain_probe": 140}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 32795680, "rss": 19940, "size": 713832, "stages": {"link_publish": 26280818, "lower_verify": 164287, "metadata_assemble": 2044135, "object_emit": 1840980, "runtime_validate": 650309, "source": 429967, "toolchain_probe": 90}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 92319029, "rss": 85796, "size": 709696, "stages": {"link_publish": 22324096, "lower_verify": 135034, "metadata_assemble": 2085567, "object_emit": 39259633, "runtime_validate": 667514, "source": 437138, "toolchain_probe": 26161880}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 28243811, "rss": 20000, "size": 713792, "stages": {"link_publish": 22197275, "lower_verify": 132108, "metadata_assemble": 1952308, "object_emit": 1547618, "runtime_validate": 739032, "source": 443787, "toolchain_probe": 60}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 27977991, "rss": 19840, "size": 713832, "stages": {"link_publish": 21329128, "lower_verify": 164227, "metadata_assemble": 2137667, "object_emit": 1868181, "runtime_validate": 676818, "source": 463747, "toolchain_probe": 70}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 98160857, "rss": 85732, "size": 709696, "stages": {"link_publish": 30439184, "lower_verify": 135263, "metadata_assemble": 2033659, "object_emit": 38126439, "runtime_validate": 730449, "source": 429487, "toolchain_probe": 25002785}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 98290312, "rss": 86308, "size": 709728, "stages": {"link_publish": 21905325, "lower_verify": 162164, "metadata_assemble": 2057615, "object_emit": 46091012, "runtime_validate": 663458, "source": 429266, "toolchain_probe": 25757480}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 27577619, "rss": 20120, "size": 713832, "stages": {"link_publish": 21155698, "lower_verify": 166360, "metadata_assemble": 1956203, "object_emit": 1843463, "runtime_validate": 732482, "source": 421434, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 95131440, "rss": 85716, "size": 709696, "stages": {"link_publish": 26474970, "lower_verify": 133361, "metadata_assemble": 2031556, "object_emit": 38318417, "runtime_validate": 660784, "source": 432450, "toolchain_probe": 25801087}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 101485289, "rss": 86240, "size": 709728, "stages": {"link_publish": 29786562, "lower_verify": 168333, "metadata_assemble": 1987440, "object_emit": 43725913, "runtime_validate": 734245, "source": 437068, "toolchain_probe": 23249988}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 27281873, "rss": 20188, "size": 713792, "stages": {"link_publish": 21240775, "lower_verify": 133130, "metadata_assemble": 1890935, "object_emit": 1521538, "runtime_validate": 654033, "source": 432922, "toolchain_probe": 60}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 89564455, "rss": 85752, "size": 709696, "stages": {"link_publish": 21072362, "lower_verify": 133340, "metadata_assemble": 2058037, "object_emit": 38077025, "runtime_validate": 658350, "source": 435595, "toolchain_probe": 25408295}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 99166901, "rss": 86244, "size": 709728, "stages": {"link_publish": 22078586, "lower_verify": 160922, "metadata_assemble": 2044636, "object_emit": 46420617, "runtime_validate": 743438, "source": 446532, "toolchain_probe": 26043721}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 28826928, "rss": 18936, "size": 713792, "stages": {"link_publish": 22691408, "lower_verify": 134473, "metadata_assemble": 1969423, "object_emit": 1584273, "runtime_validate": 656117, "source": 435455, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 29080039, "rss": 20096, "size": 713832, "stages": {"link_publish": 22293059, "lower_verify": 166090, "metadata_assemble": 2160982, "object_emit": 1932647, "runtime_validate": 740594, "source": 439921, "toolchain_probe": 280}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 98653438, "rss": 86288, "size": 709728, "stages": {"link_publish": 21756542, "lower_verify": 170356, "metadata_assemble": 2053970, "object_emit": 45844461, "runtime_validate": 663878, "source": 433572, "toolchain_probe": 26476022}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 28067756, "rss": 19884, "size": 713792, "stages": {"link_publish": 22022572, "lower_verify": 130336, "metadata_assemble": 1959077, "object_emit": 1553938, "runtime_validate": 724259, "source": 438259, "toolchain_probe": 141}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 29023855, "rss": 19732, "size": 713832, "stages": {"link_publish": 22474432, "lower_verify": 169686, "metadata_assemble": 2090425, "object_emit": 1886949, "runtime_validate": 648185, "source": 439101, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 106275926, "rss": 86256, "size": 709696, "stages": {"link_publish": 34410458, "lower_verify": 135844, "metadata_assemble": 2244848, "object_emit": 40342363, "runtime_validate": 747174, "source": 430518, "toolchain_probe": 26657164}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 28569721, "rss": 19756, "size": 713792, "stages": {"link_publish": 22422213, "lower_verify": 132690, "metadata_assemble": 2075742, "object_emit": 1543622, "runtime_validate": 655075, "source": 444108, "toolchain_probe": 61}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 30030559, "rss": 19884, "size": 713832, "stages": {"link_publish": 23240835, "lower_verify": 169485, "metadata_assemble": 2133611, "object_emit": 1904655, "runtime_validate": 728125, "source": 481755, "toolchain_probe": 151}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 94015111, "rss": 85784, "size": 709696, "stages": {"link_publish": 21873427, "lower_verify": 157617, "metadata_assemble": 1979358, "object_emit": 39699566, "runtime_validate": 673273, "source": 581035, "toolchain_probe": 27669567}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 106608106, "rss": 86240, "size": 709728, "stages": {"link_publish": 31216563, "lower_verify": 163346, "metadata_assemble": 2032318, "object_emit": 45272450, "runtime_validate": 669127, "source": 427213, "toolchain_probe": 25584881}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 27875587, "rss": 19752, "size": 713832, "stages": {"link_publish": 21228177, "lower_verify": 170947, "metadata_assemble": 2025907, "object_emit": 1861992, "runtime_validate": 718321, "source": 429346, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 95802298, "rss": 85680, "size": 709696, "stages": {"link_publish": 24703926, "lower_verify": 131678, "metadata_assemble": 2229374, "object_emit": 40423455, "runtime_validate": 655387, "source": 443878, "toolchain_probe": 26007797}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 110330064, "rss": 86248, "size": 709728, "stages": {"link_publish": 32618442, "lower_verify": 173671, "metadata_assemble": 2105197, "object_emit": 46753398, "runtime_validate": 736668, "source": 431970, "toolchain_probe": 26191144}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 27364578, "rss": 19756, "size": 713792, "stages": {"link_publish": 20979012, "lower_verify": 143025, "metadata_assemble": 1943543, "object_emit": 1609211, "runtime_validate": 649858, "source": 436186, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 98217553, "rss": 85760, "size": 709696, "stages": {"link_publish": 30142407, "lower_verify": 150066, "metadata_assemble": 1993189, "object_emit": 39350350, "runtime_validate": 647855, "source": 415215, "toolchain_probe": 24197954}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 110766112, "rss": 86256, "size": 709728, "stages": {"link_publish": 32142546, "lower_verify": 165539, "metadata_assemble": 2543756, "object_emit": 47366601, "runtime_validate": 663989, "source": 454945, "toolchain_probe": 26143130}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 27801726, "rss": 20064, "size": 713792, "stages": {"link_publish": 21802100, "lower_verify": 130056, "metadata_assemble": 1986669, "object_emit": 1540428, "runtime_validate": 672512, "source": 433352, "toolchain_probe": 130}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 30893137, "rss": 19732, "size": 713832, "stages": {"link_publish": 24227369, "lower_verify": 164348, "metadata_assemble": 2067861, "object_emit": 1870625, "runtime_validate": 742547, "source": 453582, "toolchain_probe": 140}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 100854378, "rss": 86168, "size": 709728, "stages": {"link_publish": 23075846, "lower_verify": 168614, "metadata_assemble": 2091878, "object_emit": 47065217, "runtime_validate": 670949, "source": 474844, "toolchain_probe": 25870951}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 28449410, "rss": 19872, "size": 713792, "stages": {"link_publish": 22221110, "lower_verify": 228153, "metadata_assemble": 1985898, "object_emit": 1593377, "runtime_validate": 655456, "source": 440553, "toolchain_probe": 261}}
+{"chain": "adds", "case": "build", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 29555845, "rss": 19976, "size": 713832, "stages": {"link_publish": 22924329, "lower_verify": 175404, "metadata_assemble": 2076003, "object_emit": 1897955, "runtime_validate": 667985, "source": 453222, "toolchain_probe": 50}}
+{"chain": "adds", "case": "build", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 100417703, "rss": 85796, "size": 709696, "stages": {"link_publish": 31042702, "lower_verify": 133901, "metadata_assemble": 2065396, "object_emit": 39167945, "runtime_validate": 668927, "source": 447073, "toolchain_probe": 25496819}}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 717.5411325808303, "count": 41816, "rss": 2136}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 724.3681910372803, "count": 41416, "rss": 2104}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 248.72822842740598, "count": 120616, "rss": 2088}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 700.3430672268908, "count": 42840, "rss": 2108}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 716.4343361986629, "count": 41880, "rss": 2112}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 239.44160228578727, "count": 125296, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 719.1351150527325, "count": 41720, "rss": 2200}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 261.0445322288737, "count": 114928, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 714.379261904762, "count": 42000, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 714.9368566526878, "count": 41968, "rss": 2132}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 240.23393657911595, "count": 124880, "rss": 2084}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 739.100931217974, "count": 40592, "rss": 2132}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 260.25898743840656, "count": 115272, "rss": 2092}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 870.1344837587006, "count": 34480, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 717.4062978194338, "count": 41824, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 249.98188574856687, "count": 120016, "rss": 2132}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 729.3100573595178, "count": 41144, "rss": 2136}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 706.873845646438, "count": 42448, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 699.1103420954512, "count": 42912, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 713.0168488593156, "count": 42080, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 248.10340721137942, "count": 120920, "rss": 2116}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 735.3305147058824, "count": 40800, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 729.054383748056, "count": 41152, "rss": 2200}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 253.90466316858496, "count": 118160, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 712.15168059248, "count": 42128, "rss": 2128}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 241.47782517707662, "count": 124240, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 720.7401037663336, "count": 41632, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 704.2017930904995, "count": 42608, "rss": 2108}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 243.7745059802392, "count": 123072, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 712.3485042735043, "count": 42120, "rss": 2220}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 252.2468806753212, "count": 118936, "rss": 2156}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 739.0078325123153, "count": 40600, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 712.7755843785633, "count": 42096, "rss": 2156}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 254.61424740308235, "count": 117832, "rss": 2156}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 703.6925656660413, "count": 42640, "rss": 2116}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 724.2411404016995, "count": 41424, "rss": 2204}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 721.8399008852964, "count": 41568, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 705.3958999435772, "count": 42536, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 252.53977272727272, "count": 118800, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 705.7924821226948, "count": 42512, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 805.3833208073868, "count": 37256, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 244.02504392243623, "count": 122944, "rss": 2084}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 707.4012400980762, "count": 42416, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 241.74478663056792, "count": 124104, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 714.6765672637196, "count": 41984, "rss": 2124}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 717.4709680505069, "count": 41816, "rss": 2212}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 246.76493715864973, "count": 121576, "rss": 2120}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 718.0551885889336, "count": 41784, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 250.3111734080897, "count": 119856, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 704.4115326821939, "count": 42592, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 713.1393325727324, "count": 42072, "rss": 2112}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 242.83538658291783, "count": 123544, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 741.7391712816456, "count": 40448, "rss": 2092}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 741.9549950544016, "count": 40440, "rss": 2108}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 718.6482084690554, "count": 41752, "rss": 2136}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 713.9622120692937, "count": 42024, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 238.8663694267516, "count": 125600, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 726.3270236250968, "count": 41312, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 714.4550152409983, "count": 41992, "rss": 2088}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 249.8025246469491, "count": 120096, "rss": 2136}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 711.1552189988623, "count": 42192, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 243.7963528799896, "count": 123056, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 734.1265413975337, "count": 40872, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 726.0225754936121, "count": 41328, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 253.90364759647935, "count": 118160, "rss": 2148}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 713.8997953550352, "count": 42024, "rss": 2104}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 238.03257695969535, "count": 126040, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 720.7523063617144, "count": 41624, "rss": 2144}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 713.8349114960031, "count": 42032, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 255.60332606324974, "count": 117376, "rss": 2152}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 698.3707169459963, "count": 42960, "rss": 2108}
+{"chain": "adds", "case": "3", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 805.8478727975935, "count": 37232, "rss": 2128}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 1555013.2083333333, "count": 24, "rss": 4584}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 1545760.0833333333, "count": 24, "rss": 4116}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 169823.04347826086, "count": 184, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 341616.4375, "count": 96, "rss": 4644}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 294413.6923076923, "count": 104, "rss": 4060}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 25057.280833333334, "count": 1200, "rss": 2668}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 1542840.6666666667, "count": 24, "rss": 4128}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 166944.73913043478, "count": 184, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 302544.0096153846, "count": 104, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 296936.33653846156, "count": 104, "rss": 4124}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 28935.358653846153, "count": 1040, "rss": 2656}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 1681853.1666666667, "count": 24, "rss": 4624}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 173591.38636363635, "count": 176, "rss": 2636}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 305645.01923076925, "count": 104, "rss": 4632}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 294319.5096153846, "count": 104, "rss": 4132}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 25472.739864864863, "count": 1184, "rss": 2644}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 1543309.2916666667, "count": 24, "rss": 4604}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 1523406.0416666667, "count": 24, "rss": 4128}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 299321.6538461539, "count": 104, "rss": 4636}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 293799.3076923077, "count": 104, "rss": 4120}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 25134.8725, "count": 1200, "rss": 2644}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 1531423.9583333333, "count": 24, "rss": 4648}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 1518342.5833333333, "count": 24, "rss": 4112}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 163089.59239130435, "count": 184, "rss": 2668}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 320818.8020833333, "count": 96, "rss": 4128}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 25077.260833333334, "count": 1200, "rss": 2628}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 1537727.5833333333, "count": 24, "rss": 4576}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 1515778.2916666667, "count": 24, "rss": 4068}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 161903.625, "count": 192, "rss": 2632}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 302823.46153846156, "count": 104, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 25356.94847972973, "count": 1184, "rss": 2660}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 1528831.2916666667, "count": 24, "rss": 4688}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 1518964.375, "count": 24, "rss": 4124}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 162672.234375, "count": 192, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 297095.8173076923, "count": 104, "rss": 4636}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 292473.2788461539, "count": 104, "rss": 4124}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 1521599.1666666667, "count": 24, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 1508640.9166666667, "count": 24, "rss": 4136}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 161846.71875, "count": 192, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 305836.45192307694, "count": 104, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 290367.23076923075, "count": 104, "rss": 4100}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 25204.46979865772, "count": 1192, "rss": 2668}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 1514901.5416666667, "count": 24, "rss": 4132}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 161509.38541666666, "count": 192, "rss": 2640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 297832.21153846156, "count": 104, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 288945.95192307694, "count": 104, "rss": 4096}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 25105.1275, "count": 1200, "rss": 2660}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 1541578.7916666667, "count": 24, "rss": 4584}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 161311.53645833334, "count": 192, "rss": 2600}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 297697.76923076925, "count": 104, "rss": 4644}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 290179.4423076923, "count": 104, "rss": 4096}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 25044.728333333333, "count": 1200, "rss": 2660}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 1528719.4583333333, "count": 24, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 1507278.0833333333, "count": 24, "rss": 4112}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 313499.5288461539, "count": 104, "rss": 4636}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 306240.6153846154, "count": 104, "rss": 4132}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 26685.306737588653, "count": 1128, "rss": 2628}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 1539134.2916666667, "count": 24, "rss": 4648}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 1510988.1666666667, "count": 24, "rss": 4088}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 163003.56770833334, "count": 192, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 301960.7211538461, "count": 104, "rss": 4188}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 25658.142006802722, "count": 1176, "rss": 2648}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 1543267.5833333333, "count": 24, "rss": 4644}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 1578299.4583333333, "count": 24, "rss": 4108}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 160814.85416666666, "count": 192, "rss": 2668}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 310515.32692307694, "count": 104, "rss": 4640}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 25938.125862068966, "count": 1160, "rss": 2628}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 1522600.6666666667, "count": 24, "rss": 4648}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 1509930.3333333333, "count": 24, "rss": 4128}
+{"chain": "adds", "case": "65536", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 162380.125, "count": 192, "rss": 2664}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 298000.53846153844, "count": 104, "rss": 4576}
+{"chain": "adds", "case": "65536", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 289937.82692307694, "count": 104, "rss": 4128}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 94848.5375, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 95333.546875, "count": 320, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 10354.130853994491, "count": 2904, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 18622.15532178218, "count": 1616, "rss": 2196}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 18656.644801980197, "count": 1616, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 1837.922464478197, "count": 16328, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 94737.275, "count": 320, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 10345.826446280991, "count": 2904, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 18688.532338308458, "count": 1608, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 19242.01217948718, "count": 1560, "rss": 2084}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 1898.159286437247, "count": 15808, "rss": 2108}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 96427.05769230769, "count": 312, "rss": 2132}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 10419.133333333333, "count": 2880, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 19062.952651515152, "count": 1584, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 18792.203125, "count": 1600, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 1857.6845591877168, "count": 16152, "rss": 2108}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 97221.97115384616, "count": 312, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 96084.175, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 19271.832692307693, "count": 1560, "rss": 2212}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 18891.26633165829, "count": 1592, "rss": 2084}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 1857.1727722772278, "count": 16160, "rss": 2084}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 96086.7125, "count": 320, "rss": 2092}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 94984.43125, "count": 320, "rss": 2088}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 10415.343836565096, "count": 2888, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 19646.53992146597, "count": 1528, "rss": 2196}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 1919.7574206755373, "count": 15632, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 95259.215625, "count": 320, "rss": 2208}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 94276.115625, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 10385.022790055249, "count": 2896, "rss": 2136}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 18707.35447761194, "count": 1608, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 1923.4116025641026, "count": 15600, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 98159.47115384616, "count": 312, "rss": 2092}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 94977.73125, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 10423.949652777777, "count": 2880, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 19315.97628205128, "count": 1560, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 18581.00495049505, "count": 1616, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 95802.725, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 94827.6625, "count": 320, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 10655.332861189801, "count": 2824, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 23797.058544303796, "count": 1264, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 18926.570351758794, "count": 1592, "rss": 2084}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 1851.9676543209875, "count": 16200, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 95640.415625, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 10598.232344632768, "count": 2832, "rss": 2156}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 18913.070351758794, "count": 1592, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 18515.158251231525, "count": 1624, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 1894.0710858585858, "count": 15840, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 95489.534375, "count": 320, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 10513.607843137255, "count": 2856, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 18727.160447761195, "count": 1608, "rss": 2108}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 18551.84421182266, "count": 1624, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 1820.7288834951457, "count": 16480, "rss": 2104}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 96739.09615384616, "count": 312, "rss": 2108}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 94802.65625, "count": 320, "rss": 2108}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 18686.016169154227, "count": 1608, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 18694.430970149253, "count": 1608, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 1837.2069662095985, "count": 16336, "rss": 2116}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 94599.94375, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 93731.8993902439, "count": 328, "rss": 2088}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 10360.203856749311, "count": 2904, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 18508.078201970442, "count": 1624, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 1835.6935878609888, "count": 16344, "rss": 2144}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 95412.5125, "count": 320, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 95186.54375, "count": 320, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 10375.792817679558, "count": 2896, "rss": 2152}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 18689.30472636816, "count": 1608, "rss": 2148}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 1823.5687287311619, "count": 16456, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 96527.81730769231, "count": 312, "rss": 2092}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 94302.965625, "count": 320, "rss": 2156}
+{"chain": "adds", "case": "fresh", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 10311.443681318682, "count": 2912, "rss": 2120}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 18662.9776119403, "count": 1608, "rss": 2112}
+{"chain": "adds", "case": "fresh", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 18584.685643564357, "count": 1616, "rss": 2148}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 3467.7459565619224, "count": 8656, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 3501.594887955182, "count": 8568, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 151.7083265908815, "count": 197752, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 3482.6476323119778, "count": 8616, "rss": 3652}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 3600.9850047984646, "count": 8336, "rss": 3640}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 149.65039506764037, "count": 200472, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 3979.743902439024, "count": 7544, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 145.88565899011903, "count": 205648, "rss": 2700}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 3534.183498116761, "count": 8496, "rss": 3676}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 3520.8949343339586, "count": 8528, "rss": 3648}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 141.52792768992717, "count": 211976, "rss": 2640}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 3522.130985915493, "count": 8520, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 147.77384048547898, "count": 203016, "rss": 2624}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 3529.6315851364066, "count": 8504, "rss": 3644}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 3583.1437440305635, "count": 8376, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 150.67140102053116, "count": 199112, "rss": 2640}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 3620.780164092664, "count": 8288, "rss": 3672}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 3562.0065289648624, "count": 8424, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 3518.371364915572, "count": 8528, "rss": 3676}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 3543.7236779981113, "count": 8472, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 153.69643223082915, "count": 195192, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 3504.8920560747665, "count": 8560, "rss": 3624}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 3530.402986829727, "count": 8504, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 152.22678607672012, "count": 197080, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 3539.872641509434, "count": 8480, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 140.17533080402197, "count": 214024, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 3472.408302497687, "count": 8648, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 3623.6291062801934, "count": 8280, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 144.258318587475, "count": 207968, "rss": 2664}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 3474.071412037037, "count": 8640, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 139.0972412833828, "count": 215680, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 3456.1698895027625, "count": 8688, "rss": 3672}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 3550.173013245033, "count": 8456, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 153.2657195111983, "count": 195744, "rss": 2656}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 3485.2641728624535, "count": 8608, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 3522.6224178403754, "count": 8520, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 3536.628298774741, "count": 8488, "rss": 3696}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 3565.16397338403, "count": 8416, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 147.69965537613234, "count": 203120, "rss": 2664}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 3813.9568089430895, "count": 7872, "rss": 3720}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 3543.8819641170917, "count": 8472, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 143.25038676038045, "count": 209432, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 3576.219018112488, "count": 8392, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 146.59093307794544, "count": 204656, "rss": 2644}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 3476.0692771084337, "count": 8632, "rss": 3664}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 3558.4820920303605, "count": 8432, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 146.28522877984085, "count": 205088, "rss": 2668}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 3457.1412442396313, "count": 8680, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 148.38451113836902, "count": 202184, "rss": 2648}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 3493.4947625698323, "count": 8592, "rss": 3676}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 3525.5425281954886, "count": 8512, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 150.71796378908448, "count": 199056, "rss": 2616}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 3659.5201219512196, "count": 8200, "rss": 3632}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 3863.2037847579813, "count": 7768, "rss": 3660}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 3544.951559546314, "count": 8464, "rss": 3648}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 3631.3477734753146, "count": 8264, "rss": 3620}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 144.45470916795068, "count": 207680, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 3499.178754664179, "count": 8576, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 3569.7627259752617, "count": 8408, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 151.98683330631434, "count": 197392, "rss": 2664}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 3562.130104463438, "count": 8424, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 141.39536988160773, "count": 212176, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 3809.6781725888327, "count": 7880, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 3633.3873426911905, "count": 8264, "rss": 3688}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 152.7207951537365, "count": 196440, "rss": 2656}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 3563.7089268755935, "count": 8424, "rss": 3680}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 147.16423848206577, "count": 203856, "rss": 2660}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 3542.1005665722378, "count": 8472, "rss": 3672}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 3559.4369070208727, "count": 8432, "rss": 3656}
+{"chain": "adds", "case": "early", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 157.74425819206664, "count": 190184, "rss": 2656}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 3665.1207275390625, "count": 8192, "rss": 3684}
+{"chain": "adds", "case": "early", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 5149.003257887517, "count": 5832, "rss": 3680}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 0, "ns": 497295.328125, "count": 64, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 0, "ns": 488882.84375, "count": 64, "rss": 3696}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 0, "ns": 193764.3875, "count": 160, "rss": 2664}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 0, "ns": 97496.09935897436, "count": 312, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 0, "ns": 94873.734375, "count": 320, "rss": 3748}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 0, "ns": 39222.10546875, "count": 768, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 1, "ns": 495891.203125, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 1, "ns": 190147.50625, "count": 160, "rss": 2632}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 1, "ns": 100841.94078947368, "count": 304, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 1, "ns": 92596.83536585367, "count": 328, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 1, "ns": 39591.28552631579, "count": 760, "rss": 2652}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 1, "ns": 486489.078125, "count": 64, "rss": 3624}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 2, "ns": 190545.2875, "count": 160, "rss": 2600}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 2, "ns": 93924.740625, "count": 320, "rss": 3664}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 2, "ns": 93361.91768292683, "count": 328, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 2, "ns": 39551.05394736842, "count": 760, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 2, "ns": 491908.953125, "count": 64, "rss": 3752}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 2, "ns": 494872.3125, "count": 64, "rss": 3656}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 3, "ns": 94418.203125, "count": 320, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 3, "ns": 93391.41463414633, "count": 328, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 3, "ns": 39439.11328125, "count": 768, "rss": 2592}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 3, "ns": 492552.734375, "count": 64, "rss": 3680}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 3, "ns": 497283.125, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 3, "ns": 222694.26388888888, "count": 144, "rss": 2648}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 4, "ns": 92525.96646341463, "count": 328, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 4, "ns": 40221.41356382979, "count": 752, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 4, "ns": 481788.578125, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 4, "ns": 491758.40625, "count": 64, "rss": 3656}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 4, "ns": 192834.04375, "count": 160, "rss": 2664}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 4, "ns": 93798.271875, "count": 320, "rss": 3640}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 5, "ns": 39321.408854166664, "count": 768, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 5, "ns": 488597.25, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 5, "ns": 488295.21875, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 5, "ns": 216996.95138888888, "count": 144, "rss": 2664}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 5, "ns": 93382.83536585367, "count": 328, "rss": 3648}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 5, "ns": 94065.825, "count": 320, "rss": 3732}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 6, "ns": 490906.828125, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 6, "ns": 491834.78125, "count": 64, "rss": 3672}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 6, "ns": 192286.28125, "count": 160, "rss": 2664}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 6, "ns": 93646.74085365854, "count": 328, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 6, "ns": 93587.10670731707, "count": 328, "rss": 3672}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 6, "ns": 39184.341145833336, "count": 768, "rss": 2704}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 7, "ns": 489245.5625, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 7, "ns": 189685.99375, "count": 160, "rss": 2628}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 7, "ns": 91463.43452380953, "count": 336, "rss": 3732}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 7, "ns": 92335.1006097561, "count": 328, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 7, "ns": 39703.481578947365, "count": 760, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 7, "ns": 492153.375, "count": 64, "rss": 3672}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 8, "ns": 191992.9, "count": 160, "rss": 2624}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 8, "ns": 93951.53125, "count": 320, "rss": 3680}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 8, "ns": 92229.1768292683, "count": 328, "rss": 3684}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 8, "ns": 38645.511479591834, "count": 784, "rss": 2628}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 8, "ns": 487998.6875, "count": 64, "rss": 3628}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 8, "ns": 486091.765625, "count": 64, "rss": 3752}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 9, "ns": 93356.48780487805, "count": 328, "rss": 3652}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 9, "ns": 92822.50914634146, "count": 328, "rss": 3680}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 9, "ns": 38492.1568877551, "count": 784, "rss": 2628}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 9, "ns": 483324.625, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 9, "ns": 485525.90625, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 9, "ns": 187186.43452380953, "count": 168, "rss": 2600}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 10, "ns": 91573.83231707317, "count": 328, "rss": 3736}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 10, "ns": 38926.20489690721, "count": 776, "rss": 2660}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 10, "ns": 486756.03125, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 10, "ns": 486892.796875, "count": 64, "rss": 3656}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 10, "ns": 187978.36875, "count": 160, "rss": 2624}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 10, "ns": 92686.60365853658, "count": 328, "rss": 3648}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "fusion", "sample": 11, "ns": 39130.302083333336, "count": 768, "rss": 2620}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "ordered", "sample": 11, "ns": 492268.546875, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "reuse", "sample": 11, "ns": 509311.84375, "count": 64, "rss": 3688}
+{"chain": "adds", "case": "late", "backend": "cranelift", "policy": "fusion", "sample": 11, "ns": 220959.98611111112, "count": 144, "rss": 2656}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "ordered", "sample": 11, "ns": 93043.94512195123, "count": 328, "rss": 3676}
+{"chain": "adds", "case": "late", "backend": "llvm", "policy": "reuse", "sample": 11, "ns": 93511.625, "count": 328, "rss": 3644}
