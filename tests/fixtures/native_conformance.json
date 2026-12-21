@@ -1,19 +1,21 @@
 {
-  "version": 1,
+  "version": 2,
   "programs": [
     {
       "name": "scalar",
+      "generate": true,
       "source": "f(x, y) : Int × Int → Int ← if x < 0 then x else quotient(x + 1, y)\n",
       "cases": [
         {"args": [], "input": "6 2"},
         {"args": [], "input": "-7 0"},
-        {"args": [], "input": "1 0", "failure": true},
-        {"args": [], "input": "9223372036854775807 0", "failure": true},
+        {"args": [], "input": "1 0", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 1, "start": 54, "end": 62}}}},
+        {"args": [], "input": "9223372036854775807 0", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "integer overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 65, "end": 66}}}},
         {"args": [], "input": "not-a-number 1", "failure": true}
       ]
     },
     {
       "name": "vector",
+      "generate": true,
       "source": "f(xs) ← xs → positive → sum\n",
       "cases": [
         {"args": [], "input": ""},
@@ -24,27 +26,82 @@
     },
     {
       "name": "array",
+      "generate": true,
       "source": "f(x, y) : Vec Int n × Int → Int ← sum ((x + y) × (x - 2))\n",
       "cases": [
         {"args": ["--dims", "n=3"], "input": "1 2 3 4"},
         {"args": ["--dims", "n=0"], "input": "4"},
-        {"args": ["--dims", "n=2"], "input": "9223372036854775807 1 1", "failure": true, "stock_diagnostic": {"class": "arithmetic", "operation": "add", "message": "line 3: elementwise overflow or division by zero at logical index 0", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}},
+        {"args": ["--dims", "n=2"], "input": "9223372036854775807 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 0", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}}, "stock_diagnostic": {"class": "arithmetic", "operation": "add", "message": "line 3: elementwise overflow or division by zero at logical index 0", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}},
+        {"args": ["--dims", "n=2"], "input": "4000000000 9223372036854775807 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "add", "message": "$SOURCE:line 1: elementwise overflow or division by zero at logical index 1", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}}, "stock_diagnostic": {"class": "arithmetic", "operation": "add", "message": "line 3: elementwise overflow or division by zero at logical index 1", "declaration": {"file": "$SOURCE", "line": 1, "start": 47, "end": 48}}},
         {"args": ["--dims", "n=2"], "input": "1 2", "failure": true}
       ]
     },
     {
       "name": "matrix",
+      "generate": true,
       "source": "f(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
       "cases": [
         {"args": ["--dims", "m=2,k=2,n=2"], "input": "1 2 3 4 5 6 7 8"},
         {"args": ["--dims", "m=2,k=0,n=2"], "input": ""},
         {"args": ["--dims", "m=1,k=1,n=1"], "input": "9223372036854775807 2", "failure": true, "stock_diagnostic": {"class": "arithmetic", "operation": "matmul", "message": "line 3: matmul product overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 66, "end": 71}}},
-        {"args": ["--dims", "m=1,k=2,n=1"], "input": "9223372036854775807 1 1 1", "failure": true, "stock_diagnostic": {"class": "arithmetic", "operation": "matmul", "message": "line 3: matmul sum overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 66, "end": 71}}}
+        {"args": ["--dims", "m=1,k=2,n=1"], "input": "9223372036854775807 1 1 1", "failure": true, "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "arithmetic", "operation": "matmul", "message": "$SOURCE:line 1: matmul sum overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 66, "end": 71}}}, "stock_diagnostic": {"class": "arithmetic", "operation": "matmul", "message": "line 3: matmul sum overflow", "declaration": {"file": "$SOURCE", "line": 1, "start": 66, "end": 71}}}
+      ]
+    },
+    {
+      "name": "text",
+      "cases": [
+        {"args": [], "input": "[\"a\\u0000b\"]"},
+        {"args": [], "input": "[\"\\ud800\"]", "failure": true, "stock_diagnostic": {"class": "precondition", "operation": "input", "message": "expected a JSON argument array", "declaration": {"file": "$SOURCE", "line": 1, "start": 12, "end": 28}}},
+        {"args": [], "input": "[]", "failure": true},
+        {"args": [], "input": "[false]", "failure": true},
+        {"args": [], "input_bytes": [91, 34, 255, 34, 93], "failure": true, "stock_diagnostic": {"class": "host_operation", "operation": "input", "message": "stream did not contain valid UTF-8"}},
+        {"args": [], "input_bytes": [91, 34, 97, 0, 98, 34, 93], "failure": true, "stock_diagnostic": {"class": "precondition", "operation": "input", "message": "expected a JSON argument array", "declaration": {"file": "$SOURCE", "line": 1, "start": 12, "end": 28}}}
+      ]
+    },
+    {
+      "name": "text-owned",
+      "source": "main(s) : String → String ← slice(1, 4, s)\n",
+      "cases": [
+        {"args": [], "input": "[\"a😀éz\"]"},
+        {"args": [], "input": "[\"a\\u0000bc\"]"},
+        {"args": [], "input": "[\"short\"]"},
+        {"args": [], "input": "[\"é\"]", "failure": true}
+      ]
+    },
+    {
+      "name": "text-byte-boundaries",
+      "source": "use std.text (sliceBytes)\nmain(text, start, end) : String × Int × Int → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
+      "cases": [
+        {"args": [], "input": "[\"a😀\\u0000\",1,6]"},
+        {"args": [], "input": "[\"a😀\",2,5]"},
+        {"args": [], "input": "[\"a\",-1,0]"},
+        {"args": [], "input": "[\"\",0,0]"}
+      ]
+    },
+    {
+      "name": "text-split-count",
+      "source": "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+      "cases": [
+        {"args": [], "input": "[\"\\u0000a\\u0000\\u0000\",\"\\u0000\"]"},
+        {"args": [], "input": "[\"\",\",\"]"},
+        {"args": [], "input": "[\"abc\",\"\"]"},
+        {"args": [], "input": "[\"😀😀é\",\"😀\"]"}
       ]
     }
   ],
   "unsupported": [
     {"name": "to-byte", "source": "f(n) : Int → Int ← toByte(n)\n", "reason": "outside the native scalar subset"},
-    {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"}
+    {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"},
+    {
+      "name": "ordered-effects",
+      "source": "use std.table as table\nuse std.io (printOrFail)\n\nmain(rows) : Seq Int → Seq Int ←\n  table.withRows(rows, scoped ↦ table.values(table.project(emit, scoped)))\n\nemit(row) : Int → Int ←\n  _ ← printOrFail(f\"{row}\")\n  quotient(4, row)\n",
+      "reason": "ordered host effects are not supported by native SSA",
+      "reference_cases": [
+        {"args": ["--stdout"], "input": "[[2,0,4]]", "trace": {"exit": 1, "stdout": "2\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": ["--stdout"], "input": "[[0,2,4]]", "trace": {"exit": 1, "stdout": "0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": ["--stdout"], "input": "[[2,4,0]]", "trace": {"exit": 1, "stdout": "2\n4\n0\n", "diagnostic": {"class": "arithmetic", "operation": "quotient", "message": "division by zero", "declaration": {"file": "$SOURCE", "line": 9, "start": 2, "end": 10}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}},
+        {"args": [], "input": "[[2,0,4]]", "trace": {"exit": 1, "stdout": "", "diagnostic": {"class": "missing_provider", "operation": "io.stdout", "target": "provider", "message": "no provider bound for io.stdout", "declaration": {"file": "$SOURCE", "line": 8, "start": 8, "end": 19}, "call": {"file": "$SOURCE", "line": 5, "start": 47, "end": 60}}}}
+      ]
+    }
   ]
 }

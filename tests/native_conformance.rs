@@ -9,6 +9,7 @@
 #[allow(dead_code)]
 mod distribution;
 
+use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
@@ -19,7 +20,7 @@ use std::{
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const FIXTURES: &str = include_str!("fixtures/native_conformance.json");
 
-fn output(mut command: Command, input: &str) -> Output {
+fn output(mut command: Command, input: &[u8]) -> Output {
     let mut child = command
         .env("CUDA_VISIBLE_DEVICES", "")
         .stdin(Stdio::piped())
@@ -27,7 +28,7 @@ fn output(mut command: Command, input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
         assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     }
     child.wait_with_output().unwrap()
@@ -50,9 +51,26 @@ fn version(tool: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn invoke(program: &Path, prefix: &[&str], args: &[String], input: &str) -> Output {
+fn invoke(program: &Path, prefix: &[&str], case: &Value) -> Output {
     let mut command = Command::new(program);
+    let args = case["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap());
     command.args(prefix).args(args).arg("--json");
+    let bytes;
+    let input = if let Some(text) = case["input"].as_str() {
+        text.as_bytes()
+    } else {
+        bytes = case["input_bytes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|byte| u8::try_from(byte.as_u64().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        &bytes
+    };
     output(command, input)
 }
 
@@ -93,20 +111,152 @@ fn build(source: &Path, output_path: &Path, backend: &str, runtime: &Path, requi
             .arg(requirement);
     }
     success(
-        &output(command, ""),
+        &output(command, b""),
         &format!("build {backend}: {}", source.display()),
+    );
+}
+
+const SEED: u64 = 734;
+
+fn seeded_cases(name: &str) -> Vec<Value> {
+    let mut state = SEED;
+    let mut numbers = |width| {
+        (0..width)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (((state >> 32) % 41) as i64 - 20).to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut cases = Vec::new();
+    let mut add = |width, dims: Option<String>, must_succeed| {
+        let args = dims
+            .into_iter()
+            .flat_map(|dims| ["--dims".to_string(), dims])
+            .collect::<Vec<_>>();
+        cases.push(json!({
+            "args": args, "input": numbers(width), "generated_seed": SEED,
+            "failure": if must_succeed { Some(false) } else { None },
+        }));
+    };
+    // Preserve the original seed stream for all four programs before varying shapes.
+    for _ in 0..12 {
+        match name {
+            "scalar" => add(2, None, false),
+            "vector" => add(7, None, true),
+            "array" => add(4, Some("n=3".into()), true),
+            "matrix" => add(8, Some("m=2,k=2,n=2".into()), true),
+            _ => panic!("unknown generator {name}"),
+        }
+    }
+    match name {
+        "array" => {
+            for n in [0, 1, 2, 4, 7, 8, 9, 17, 32, 33, 64, 65] {
+                add(n + 1, Some(format!("n={n}")), true);
+            }
+        }
+        "matrix" => {
+            for (m, k, n) in [
+                (0, 2, 3),
+                (2, 3, 0),
+                (2, 0, 3),
+                (1, 1, 5),
+                (1, 5, 1),
+                (3, 1, 4),
+                (2, 3, 4),
+                (4, 3, 2),
+                (3, 3, 5),
+                (5, 4, 3),
+                (7, 8, 9),
+                (9, 7, 8),
+            ] {
+                add(m * k + k * n, Some(format!("m={m},k={k},n={n}")), true);
+            }
+        }
+        _ => {}
+    }
+    cases
+}
+
+fn fixtures() -> Value {
+    if let Some(path) = std::env::var_os("TESSERA_CONFORMANCE_REPLAY") {
+        let fixtures: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(fixtures["version"], 2);
+        return fixtures;
+    }
+    let mut fixtures: Value = serde_json::from_str(FIXTURES).unwrap();
+    let programs = fixtures["programs"].as_array_mut().unwrap();
+    for fixture in &mut *programs {
+        if fixture.as_object_mut().unwrap().remove("generate") == Some(json!(true)) {
+            let generated = seeded_cases(fixture["name"].as_str().unwrap());
+            fixture["cases"].as_array_mut().unwrap().extend(generated);
+        }
+    }
+    let trial: Vec<Value> = serde_json::from_str(include_str!(
+        "../src/composite/arrays/native_ssa/tests/trial_inputs.json"
+    ))
+    .unwrap();
+    let mut cases: Vec<_> = trial
+        .iter()
+        .filter(|row| row["name"] == "text")
+        .map(|row| json!({"args": [], "input": json!([row["input"]]).to_string()}))
+        .collect();
+    assert_eq!(cases.len(), 8);
+    let text = programs
+        .iter_mut()
+        .find(|fixture| fixture["name"] == "text")
+        .unwrap();
+    text["source"] = json!(include_str!("../performance/native-ir/fixtures/text.tes"));
+    cases.append(text["cases"].as_array_mut().unwrap());
+    text["cases"] = json!(cases);
+    fixtures
+}
+
+fn recorded_diagnostic(expected: &Value, source: &Path) -> Value {
+    // Replace the authored source placeholder in both spans and messages.
+    let encoded = serde_json::to_string(source.to_str().unwrap()).unwrap();
+    let text = expected
+        .to_string()
+        .replace("$SOURCE", &encoded[1..encoded.len() - 1]);
+    serde_json::from_str(&text).unwrap()
+}
+
+fn assert_trace(output: &Output, trace: &Value, source: &Path, label: &str) {
+    assert_eq!(
+        output.status.code().map(i64::from),
+        trace["exit"].as_i64(),
+        "{label}"
+    );
+    assert_eq!(
+        output.stdout,
+        trace["stdout"].as_str().unwrap().as_bytes(),
+        "{label}"
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+        recorded_diagnostic(&trace["diagnostic"], source),
+        "{label}"
     );
 }
 
 #[test]
 fn four_way_native_conformance() {
     let mut discrepancies = Vec::new();
-    let fixtures: serde_json::Value = serde_json::from_str(FIXTURES).unwrap();
-    let tools = serde_json::json!({
+    let fixtures = fixtures();
+    if let Some(path) = std::env::var_os("TESSERA_CONFORMANCE_FIXTURE_RECORD") {
+        fs::write(path, serde_json::to_vec_pretty(&fixtures).unwrap()).unwrap();
+    }
+    let tools = json!({
         "schema": 1,
         "rustc": version("rustc", &["-vV"]),
         "cargo": version("cargo", &["--version"]),
         "cc": version("cc", &["--version"]),
+        "as": version("as", &["--version"]),
+        "ld": version("ld", &["--version"]),
+        "readelf": version("readelf", &["--version"]),
         "clang_23": version("clang-23", &["--version"]),
         "target": version("clang-23", &["-dumpmachine"]),
         "cranelift": "0.122.0 (Cargo.lock)",
@@ -139,42 +289,15 @@ fn four_way_native_conformance() {
                 exe
             })
             .collect();
-        let mut cases = fixture["cases"].as_array().unwrap().clone();
-        // Stable LCG, seed and shape are part of the CI fixture contract.
-        let mut state = 734u64;
-        for _ in 0..12 {
-            let (width, args) = match name {
-                "scalar" => (2, vec![]),
-                "vector" => (7, vec![]),
-                "array" => (4, vec!["--dims", "n=3"]),
-                "matrix" => (8, vec!["--dims", "m=2,k=2,n=2"]),
-                _ => panic!("unknown generated fixture {name}"),
-            };
-            let input = (0..width)
-                .map(|_| {
-                    state = state
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    ((state >> 32) % 41) as i64 - 20
-                })
-                .map(|n| n.to_string())
-                .collect::<Vec<_>>()
-                .join(" ");
-            cases.push(serde_json::json!({"args": args, "input": input}));
-        }
-        for (index, case) in cases.iter().enumerate() {
-            let args = case["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|s| s.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>();
-            let input = case["input"].as_str().unwrap();
-            let expected = invoke(
-                Path::new(TESSERA),
-                &["run", source.to_str().unwrap()],
-                &args,
-                input,
+        for (index, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
+            let label = format!("{name} row {index} {case}");
+            let expected = invoke(Path::new(TESSERA), &["run", source.to_str().unwrap()], case);
+            if !case["trace"].is_null() {
+                assert_trace(&expected, &case["trace"], &source, &label);
+            }
+            assert!(
+                matches!(expected.status.code(), Some(0 | 1)),
+                "{label}: {expected:?}"
             );
             if let Some(failure) = case["failure"].as_bool() {
                 assert_eq!(
@@ -182,14 +305,14 @@ fn four_way_native_conformance() {
                     failure,
                     "{name} row {index}: interpreter outcome"
                 );
-            } else if index < fixture["cases"].as_array().unwrap().len() {
+            } else if case["generated_seed"].is_null() {
                 success(&expected, &format!("{name} row {index}: interpreter"));
             }
             for (backend, exe) in ["stock-rust", "cranelift", "llvm"]
                 .into_iter()
                 .zip(&executables)
             {
-                let actual = invoke(exe, &[], &args, input);
+                let actual = invoke(exe, &[], case);
                 if backend == "stock-rust" && !case["stock_diagnostic"].is_null() {
                     assert_eq!(
                         expected.status.code(),
@@ -197,8 +320,7 @@ fn four_way_native_conformance() {
                         "{name} row {index}"
                     );
                     assert_eq!(expected.stdout, actual.stdout, "{name} row {index}");
-                    let mut recorded = case["stock_diagnostic"].clone();
-                    recorded["declaration"]["file"] = source.to_str().unwrap().into();
+                    let recorded = recorded_diagnostic(&case["stock_diagnostic"], &source);
                     let got: serde_json::Value = serde_json::from_slice(&actual.stderr).unwrap();
                     assert_eq!(
                         got, recorded,
@@ -210,11 +332,8 @@ fn four_way_native_conformance() {
                     );
                     continue;
                 }
-                if let Some(mismatch) = compare(
-                    &expected,
-                    &actual,
-                    &format!("{name} row {index} {backend} input={input:?}"),
-                ) {
+                if let Some(mismatch) = compare(&expected, &actual, &format!("{backend}: {label}"))
+                {
                     discrepancies.push(mismatch);
                 }
             }
@@ -228,10 +347,20 @@ fn four_way_native_conformance() {
             let interpreted = invoke(
                 Path::new(TESSERA),
                 &["run", file.to_str().unwrap()],
-                &[],
-                "7",
+                &json!({"args": [], "input": "7"}),
             );
             success(&interpreted, "toByte interpreter control");
+        }
+        if let Some(cases) = row["reference_cases"].as_array() {
+            let stock = root.join(format!("{name}-stock"));
+            build(&file, &stock, "rust", &runtime, &requirement);
+            for case in cases {
+                let interpreted =
+                    invoke(Path::new(TESSERA), &["run", file.to_str().unwrap()], case);
+                let actual = invoke(&stock, &[], case);
+                assert_trace(&interpreted, &case["trace"], &file, name);
+                assert_trace(&actual, &case["trace"], &file, name);
+            }
         }
         for backend in ["cranelift", "llvm"] {
             let exe = root.join(format!("unsupported-{name}-{backend}"));
@@ -245,16 +374,22 @@ fn four_way_native_conformance() {
                 .arg(&runtime)
                 .arg("--runtime-requirement")
                 .arg(&requirement)
-                .arg("--json");
-            let rejected = output(command, "");
+                .args(["--json", "--dependency-inventory"]);
+            let rejected = output(command, b"");
+            assert_eq!(rejected.status.code(), Some(1), "{name} {backend}");
             assert!(
-                !rejected.status.success() && !exe.exists(),
+                rejected.stdout.is_empty() && !exe.exists(),
                 "{name} {backend}"
             );
             let diagnostic: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
+            assert_eq!(
+                diagnostic["class"], "unsupported_target",
+                "{name} {backend}: {diagnostic}"
+            );
             assert!(
-                diagnostic
-                    .to_string()
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
                     .contains(row["reason"].as_str().unwrap()),
                 "{name} {backend}: {diagnostic}"
             );

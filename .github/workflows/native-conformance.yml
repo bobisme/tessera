@@ -1,0 +1,44 @@
+name: Native executable conformance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  four-way:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust and LLVM toolchains
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          curl -fsSLo "$RUNNER_TEMP/llvm-apt-key.asc" https://apt.llvm.org/llvm-snapshot.gpg.key
+          sudo install -m 0644 "$RUNNER_TEMP/llvm-apt-key.asc" /usr/share/keyrings/llvm-apt-key.asc
+          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/llvm-apt-key.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' |
+            sudo tee /etc/apt/sources.list.d/tessera-llvm.list
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-23 build-essential binutils
+      - name: Run the four-way gate
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-conformance"
+          export TESSERA_CONFORMANCE_TOOL_RECORD="$RUNNER_TEMP/native-conformance/tools.json"
+          export TESSERA_CONFORMANCE_FIXTURE_RECORD="$RUNNER_TEMP/native-conformance/fixtures.json"
+          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
+            -j4 --test native_conformance -- --nocapture 2>&1 |
+            tee "$RUNNER_TEMP/native-conformance/test.log"
+      - name: Upload replay inputs and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-conformance
+          path: ${{ runner.temp }}/native-conformance/

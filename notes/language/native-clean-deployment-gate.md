@@ -2,9 +2,11 @@
 
 `tests/native_distribution_deploy.rs` exercises the actual scalar
 `tessera build --backend cranelift` and `--backend llvm` paths against a
-prebuilt v1 runtime package and `native-launcher-v1`. This is a **preparatory
-release gate**, not full conformance: `bn-3q71` remains open pending
-`bn-1pf5`. The fixtures cover scalar/helper, UTF-8, filtered vector outputs and
+prebuilt v1 runtime package and `native-launcher-v1`. This gate checks
+clean-host deployment. The separate
+[four-way conformance gate](../../tests/fixtures/native_conformance.md)
+(`bn-1pf5`) compares admitted program behavior against the interpreter and
+Rust. The deployment fixtures cover scalar/helper, UTF-8, filtered vector outputs and
 reduction, and ranked transpose/matrix multiplication, not effects or
 arbitrary programs.
 
