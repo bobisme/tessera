@@ -216,6 +216,15 @@ fn term(f: &mut fmt::Formatter<'_>, term: &Terminator) -> fmt::Result {
             f.write_str(", ")?;
             edge(f, no)
         }
+        Terminator::TryCall {
+            callee,
+            args,
+            success,
+        } => {
+            write!(f, "try.call {callee}(")?;
+            list(f, args)?;
+            write!(f, ") then {success} else propagate")
+        }
         Terminator::Return(results) => {
             f.write_str("return (")?;
             list(f, results)?;

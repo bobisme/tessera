@@ -199,6 +199,142 @@ fn failure_exit_must_release_and_views_die_with_the_root() {
 }
 
 #[test]
+fn checked_call_failure_cannot_drop_a_caller_owned_buffer() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let release = f.release(Owner::Unique);
+    let leaf = f.declare("leaf", vec![], vec![], vec![], vec![], true);
+    let caller = f.declare("caller", vec![], vec![], vec![], vec![], true);
+    let site = f
+        .module
+        .add_failure_site(FailureSite {
+            class: FailureClass::Arithmetic,
+            operation: "leaf".into(),
+            message: None,
+            origin: None,
+        })
+        .unwrap();
+    f.module
+        .define(leaf, plain(), |b| {
+            end(b, b.entry(), Terminator::Fail { site, lane: None })
+        })
+        .unwrap();
+    let mut allocated = None;
+    f.module
+        .define(caller, plain(), |b| {
+            let entry = b.entry();
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let owner = one(b, entry, Op::Call(alloc, vec![len]))?;
+            allocated = Some(owner);
+            let success = b.block(&[], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::TryCall {
+                    callee: leaf,
+                    args: vec![],
+                    success,
+                },
+            )?;
+            b.emit(success, Op::Call(release, vec![owner]), plain())?;
+            end(b, success, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::LeakedOwner(allocated.unwrap())
+    );
+    let cleanup = f.body(caller).blocks[1].instructions.pop().unwrap();
+    f.body(caller).blocks[0].instructions.push(cleanup);
+    f.verify().unwrap();
+}
+
+#[test]
+fn cleanup_releases_checked_call_results_in_reverse_acquisition_order() {
+    let mut f = Fixture::default();
+    let alloc = f.alloc(Owner::Unique);
+    let release = f.release(Owner::Unique);
+    let owned = ResultMode::Allocate {
+        owner: Owner::Unique,
+        length: None,
+    };
+    let leaf = f.declare(
+        "leaf",
+        vec![],
+        vec![BUFFER; 3],
+        vec![],
+        vec![owned; 3],
+        true,
+    );
+    let caller = f.declare("caller", vec![], vec![BUFFER], vec![], vec![owned], true);
+    f.module
+        .define(leaf, plain(), |b| {
+            let entry = b.entry();
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let first = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let second = one(b, entry, Op::Call(alloc, vec![len]))?;
+            let third = one(b, entry, Op::Call(alloc, vec![len]))?;
+            end(b, entry, Terminator::Return(vec![third, second, first]))
+        })
+        .unwrap();
+    let mut scopes = cleanup::ScopeEnds::new();
+    f.module
+        .define(caller, plain(), |b| {
+            let entry = b.entry();
+            let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+            let temporary = one(b, entry, Op::Call(alloc, vec![len]))?;
+            scopes.insert(entry, vec![temporary]);
+            let success = b.block(&[BUFFER; 3], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::TryCall {
+                    callee: leaf,
+                    args: vec![],
+                    success,
+                },
+            )?;
+            end(b, success, Terminator::Return(vec![b.params(success)?[1]]))
+        })
+        .unwrap();
+    let lowered = cleanup::insert(
+        f.module.verify().unwrap(),
+        &f.contracts,
+        &[release],
+        &scopes,
+    )
+    .unwrap();
+    let body = lowered.functions[caller.0].body.as_ref().unwrap();
+    let [entry, success] = body.blocks.as_slice() else {
+        panic!("expected checked success block")
+    };
+    let [first, _, third] = success.params.as_slice() else {
+        panic!("expected three checked results")
+    };
+    assert_eq!(
+        entry.instructions.last().unwrap().op,
+        Op::Call(release, entry.instructions[1].results.clone())
+    );
+    assert_eq!(
+        success
+            .instructions
+            .iter()
+            .map(|i| i.op.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            Op::Call(release, vec![*third]),
+            Op::Call(release, vec![*first])
+        ]
+    );
+    assert!(
+        lowered.functions[leaf.0].body.as_ref().unwrap().blocks[0]
+            .instructions
+            .iter()
+            .all(|i| !matches!(i.op, Op::Call(id, _) if id == release))
+    );
+}
+
+#[test]
 fn loop_carried_owners_swap_and_scratch_cannot_cross_feedback() {
     for owner in [Owner::Unique, Owner::Scratch] {
         let mut f = Fixture::default();

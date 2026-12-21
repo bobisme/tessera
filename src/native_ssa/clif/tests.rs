@@ -6,7 +6,7 @@ use crate::native_ssa::{
 };
 use std::{fmt::Write, fs, process::Command};
 
-fn run_object(object: &[u8], functions: &[FunctionId], c_main: &str) {
+pub(in crate::native_ssa) fn run_object(object: &[u8], functions: &[FunctionId], c_main: &str) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = String::from("#include <assert.h>\n#include <stdint.h>\n#include <stddef.h>\n");
     for &FunctionId(id) in functions {

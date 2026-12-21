@@ -44,9 +44,13 @@ and only on the selected path. Do not speculate or reorder them based on
 instruction results being unused. Signatures declare allowed memory reads,
 writes, host effects, and whether a body can end in `fail`. The verifier
 checks each operation against that declaration, including the effects of a
-callee. Direct calls take and return ordered lists of SSA values. Calls to
-fallible signatures are reserved for a future explicit failure-transfer
-mechanism; signatures and effect summaries do not grant host permissions.
+callee. Direct calls take and return ordered lists of SSA values. A `try.call`
+terminator calls a defined function and binds its ordered results to the success
+block parameters. On failure it returns the callee's site and optional lane
+unchanged, without entering the success block. Storage verification requires
+the caller to have no live owned buffers at this implicit failure exit.
+Recursive call graphs are rejected; signatures and effect summaries do not
+grant host permissions.
 
 Origins can identify a Tessera graph slot, an authored operation span, and
 innermost-to-outermost inlining call sites. Guard failure sites reference
@@ -59,6 +63,12 @@ It lowers checked arithmetic, scalar comparisons, and lazy regions in source
 order. Unsupported typed steps refuse before the consumer runs, even if they
 appear inside a dead region. Launcher admission and metering are outside this
 kernel boundary.
+
+The scalar frontend expands ordinary scalar helpers. Retained ranked helper
+calls can use a typed adapter for fixed-shape, read-only dense arguments. The
+adapter must define the specialized callee in the same module with a storage
+contract and call-site-specific failure origins. The current scalar entry
+supplies no ranked adapter.
 
 ## Ordered array reference path
 

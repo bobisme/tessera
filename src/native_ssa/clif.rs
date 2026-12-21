@@ -124,12 +124,18 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
         let mut lowering = Lowering::new(body, builder);
         let (mut args_bytes, mut results_bytes) = (0, 0);
         for block in &body.blocks {
+            let mut reserve = |callee: FunctionId| {
+                let (_, args, results) = declarations[callee.0];
+                args_bytes = args_bytes.max(args);
+                results_bytes = results_bytes.max(results);
+            };
             for instruction in &block.instructions {
-                if let Op::Call(callee, _) = &instruction.op {
-                    let (_, args, results) = declarations[callee.0];
-                    args_bytes = args_bytes.max(args);
-                    results_bytes = results_bytes.max(results);
+                if let Op::Call(callee, _) = instruction.op {
+                    reserve(callee);
                 }
+            }
+            if let Terminator::TryCall { callee, .. } = block.exit.as_ref().unwrap().term {
+                reserve(callee);
             }
         }
         let call_args = lowering.scratch(args_bytes);
@@ -161,8 +167,24 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 }
             }
             let term = &block.exit.as_ref().expect("verified terminator").term;
-            pending.extend(term.edges().rev().map(|edge| edge.target.1));
-            lowering.terminate(term);
+            pending.extend(term.successors().rev().map(|target| target.1));
+            if let Terminator::TryCall {
+                callee,
+                args,
+                success,
+            } = term
+            {
+                let status = lowering.invoke(
+                    &mut object,
+                    symbols[callee.0],
+                    args,
+                    call_args,
+                    call_results,
+                );
+                lowering.try_call(status, call_results, *success);
+            } else {
+                lowering.terminate(term);
+            }
         }
         lowering.builder.seal_all_blocks();
         lowering.builder.finalize();
@@ -288,31 +310,31 @@ impl<'a, 'b> Lowering<'a, 'b> {
     fn read_words(&mut self, address: Value, ids: &[ValueId]) {
         let mut offset = 0;
         for &id in ids {
-            let mut next_word = || {
-                let word = self
-                    .builder
-                    .ins()
-                    .load(I64, MemFlags::new(), address, offset);
-                offset += 8;
-                word
-            };
-            let word = next_word();
-            let repr = match self.body.value_types[id.1] {
-                Type::Scalar(ty) => {
-                    let value = match ty {
-                        Scalar::I64 => word,
-                        Scalar::Bool => self.builder.ins().ireduce(I8, word),
-                        Scalar::F32 => {
-                            let low = self.builder.ins().ireduce(I32, word);
-                            self.builder.ins().bitcast(F32, MemFlags::new(), low)
-                        }
-                        Scalar::F64 => self.builder.ins().bitcast(F64, MemFlags::new(), word),
-                    };
-                    Repr::Scalar(value)
+            self.values[id.1] = Some(self.read_value(address, &mut offset, id));
+        }
+    }
+
+    fn read_value(&mut self, address: Value, offset: &mut i32, id: ValueId) -> Repr {
+        let mut next_word = || {
+            let word = self
+                .builder
+                .ins()
+                .load(I64, MemFlags::new(), address, *offset);
+            *offset += 8;
+            word
+        };
+        let word = next_word();
+        match self.body.value_types[id.1] {
+            Type::Buffer(_) => Repr::Buffer(word, next_word()),
+            Type::Scalar(ty) => Repr::Scalar(match ty {
+                Scalar::I64 => word,
+                Scalar::Bool => self.builder.ins().ireduce(I8, word),
+                Scalar::F32 => {
+                    let low = self.builder.ins().ireduce(I32, word);
+                    self.builder.ins().bitcast(F32, MemFlags::new(), low)
                 }
-                Type::Buffer(_) => Repr::Buffer(word, next_word()),
-            };
-            self.values[id.1] = Some(repr);
+                Scalar::F64 => self.builder.ins().bitcast(F64, MemFlags::new(), word),
+            }),
         }
     }
 
@@ -359,19 +381,49 @@ impl<'a, 'b> Lowering<'a, 'b> {
         arg_slot: Value,
         result_slot: Value,
     ) {
+        let status = self.invoke(object, callee, args, arg_slot, result_slot);
+        // An admitted infallible helper must not return a nonzero status.
+        self.builder
+            .ins()
+            .trapnz(status, TrapCode::user(1).unwrap());
+        self.read_words(result_slot, results);
+    }
+
+    fn invoke(
+        &mut self,
+        object: &mut ObjectModule,
+        callee: FuncId,
+        args: &[ValueId],
+        arg_slot: Value,
+        result_slot: Value,
+    ) -> Value {
         self.write_words(arg_slot, args);
         let callee = object.declare_func_in_func(callee, self.builder.func);
         let call = self
             .builder
             .ins()
             .call(callee, &[arg_slot, result_slot, self.failure]);
-        let status = self.builder.inst_results(call)[0];
-        // The verifier prohibits fallible calls. A nonzero reply violates the
-        // admitted signature; do not read possibly uninitialized result words.
-        self.builder
-            .ins()
-            .trapnz(status, TrapCode::user(1).unwrap());
-        self.read_words(result_slot, results);
+        self.builder.inst_results(call)[0]
+    }
+
+    fn try_call(&mut self, status: Value, result_slot: Value, success: super::BlockId) {
+        let unpack = self.builder.create_block();
+        let failure = self.builder.create_block();
+        self.builder.ins().brif(status, failure, &[], unpack, &[]);
+        self.builder.switch_to_block(failure);
+        self.builder.ins().return_(&[status]);
+
+        // Only success has initialized staging. Pass the decoded values
+        // along the edge, leaving the destination's SSA block params intact.
+        self.builder.switch_to_block(unpack);
+        let mut offset = 0;
+        let args: Vec<BlockArg> = self.body.blocks[success.1]
+            .params
+            .iter()
+            .flat_map(|&id| self.read_value(result_slot, &mut offset, id).parts())
+            .map(Into::into)
+            .collect();
+        self.builder.ins().jump(self.blocks[success.1], &args);
     }
 
     fn instruction(&mut self, op: &Op, results: &[ValueId]) {
@@ -482,6 +534,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
 
     fn terminate(&mut self, term: &Terminator) {
         match term {
+            Terminator::TryCall { .. } => unreachable!("checked calls need object declarations"),
             Terminator::Jump(edge) => {
                 let args = self.edge_args(edge);
                 self.builder.ins().jump(self.blocks[edge.target.1], &args);
@@ -602,4 +655,4 @@ fn compare(builder: &mut FunctionBuilder<'_>, cmp: Compare, lhs: Value, rhs: Val
     target_env = "gnu",
     target_pointer_width = "64"
 ))]
-mod tests;
+pub(super) mod tests;

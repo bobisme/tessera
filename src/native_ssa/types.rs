@@ -235,8 +235,18 @@ impl Edge {
 pub(crate) enum Terminator {
     Jump(Edge),
     Branch(ValueId, Edge, Edge),
+    /// Bind the callee's results as the success parameters, or return its
+    /// failure unchanged. The failure path publishes no results.
+    TryCall {
+        callee: FunctionId,
+        args: Vec<ValueId>,
+        success: BlockId,
+    },
     Return(Vec<ValueId>),
-    Fail { site: SiteId, lane: Option<ValueId> },
+    Fail {
+        site: SiteId,
+        lane: Option<ValueId>,
+    },
 }
 
 impl Terminator {
@@ -244,9 +254,16 @@ impl Terminator {
         let edges = match self {
             Self::Jump(edge) => [Some(edge), None],
             Self::Branch(_, yes, no) => [Some(yes), Some(no)],
-            Self::Return(_) | Self::Fail { .. } => [None, None],
+            Self::TryCall { .. } | Self::Return(_) | Self::Fail { .. } => [None, None],
         };
         edges.into_iter().flatten()
+    }
+
+    pub(super) fn successors(&self) -> impl DoubleEndedIterator<Item = BlockId> {
+        self.edges().map(|edge| edge.target).chain(match self {
+            Self::TryCall { success, .. } => Some(*success),
+            _ => None,
+        })
     }
 }
 
@@ -356,6 +373,8 @@ pub(crate) enum Problem {
     NonFiniteConstant,
     UndeclaredEffect(Effect),
     FallibleCall(FunctionId),
+    ExternalTryCall(FunctionId),
+    RecursiveCall,
     UndeclaredFailure,
 }
 
@@ -412,6 +431,10 @@ impl fmt::Display for Error {
             Problem::NonFiniteConstant => f.write_str("non-finite float constant"),
             Problem::UndeclaredEffect(effect) => write!(f, "undeclared effect {}", effect.name()),
             Problem::FallibleCall(id) => write!(f, "call to fallible {id} requires a failure edge"),
+            Problem::ExternalTryCall(id) => {
+                write!(f, "checked call to external {id} is unsupported")
+            }
+            Problem::RecursiveCall => f.write_str("recursive native call cycle is unsupported"),
             Problem::UndeclaredFailure => f.write_str("failure not declared by signature"),
         }
     }

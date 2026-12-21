@@ -78,6 +78,7 @@ fn fixture() -> (Module, Contracts, [FunctionId; 2], ScopeEnds) {
         false,
     );
     let step = declare("step_v1", &worker_args, &invalid, false);
+    let body = declare("kernel_body", &[], &[(Type::I64, ResultMode::Scalar)], true);
     let [outer_site, inner_site, step_site] =
         ["outer reserve", "scratch reserve", "step"].map(|operation| {
             module
@@ -99,6 +100,21 @@ fn fixture() -> (Module, Contracts, [FunctionId; 2], ScopeEnds) {
     let mut ends = ScopeEnds::new();
     module
         .define(root, plain(), |b| {
+            let success = b.block(&[Type::I64], plain())?;
+            end(
+                b,
+                b.entry(),
+                Terminator::TryCall {
+                    callee: body,
+                    args: vec![],
+                    success,
+                },
+            )?;
+            end(b, success, Terminator::Return(b.params(success)?.to_vec()))
+        })
+        .unwrap();
+    module
+        .define(body, plain(), |b| {
             let entry = b.entry();
             let zero = one(b, entry, Op::Const(Constant::I64(0)))?;
             let one_value = one(b, entry, Op::Const(Constant::I64(1)))?;

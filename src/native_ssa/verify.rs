@@ -24,6 +24,7 @@ impl Verified<'_> {
         if let Some(origin) = site.origin.and_then(|origin| self.origins.get(origin.0)) {
             failure.declaration = origin.operation.clone().map(Box::new);
             failure.call = origin.inlined_at.first().cloned().map(Box::new);
+            failure.related = origin.inlined_at.iter().skip(1).cloned().collect();
         }
         Some(failure)
     }
@@ -44,8 +45,50 @@ impl Module {
                 verify_body(self, id, body)?;
             }
         }
+        verify_calls(self)?;
         Ok(Verified(self))
     }
+}
+
+fn verify_calls(module: &Module) -> Result<(), Error> {
+    let mut callers = vec![Vec::new(); module.functions.len()];
+    let mut remaining = vec![0; module.functions.len()];
+    for (index, function) in module.functions.iter().enumerate() {
+        let Some(body) = &function.body else { continue };
+        for (block_index, block) in body.blocks.iter().enumerate() {
+            let mut add_call = |callee: FunctionId| {
+                callers[callee.0].push(index);
+                remaining[index] += 1;
+            };
+            for instruction in &block.instructions {
+                if let Op::Call(callee, _) = instruction.op {
+                    add_call(callee);
+                }
+            }
+            if let Terminator::TryCall { callee, .. } = block.exit.as_ref().unwrap().term {
+                if module.functions[callee.0].body.is_none() {
+                    return Err(Location::block(BlockId(FunctionId(index), block_index))
+                        .error(Problem::ExternalTryCall(callee)));
+                }
+                add_call(callee);
+            }
+        }
+    }
+    let mut ready: Vec<_> = (0..remaining.len())
+        .filter(|&i| remaining[i] == 0)
+        .collect();
+    while let Some(callee) = ready.pop() {
+        for &caller in &callers[callee] {
+            remaining[caller] -= 1;
+            if remaining[caller] == 0 {
+                ready.push(caller);
+            }
+        }
+    }
+    if let Some(index) = remaining.iter().position(|&count| count != 0) {
+        return Err(Location::function(FunctionId(index)).error(Problem::RecursiveCall));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -84,7 +127,10 @@ fn verify_body(module: &Module, function: FunctionId, body: &Body) -> Result<(),
         check::origin(module, exit.metadata.origin, location)?;
         for edge in exit.term.edges() {
             unchecked_use(location).edge_shape(edge)?;
-            predecessors[edge.target.1].push(index);
+        }
+        for target in exit.term.successors() {
+            unchecked_use(location).target(target)?;
+            predecessors[target.1].push(index);
         }
 
         let mut define = |values: &[ValueId], location: Location| -> Result<(), Error> {
@@ -165,7 +211,7 @@ pub(super) fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec
                 .exit
                 .as_ref()
                 .expect("terminators were checked");
-            stack.extend(exit.term.edges().rev().map(|edge| (edge.target.1, false)));
+            stack.extend(exit.term.successors().rev().map(|id| (id.1, false)));
         }
     }
     if let Some(index) = visited.iter().position(|&visited| !visited) {

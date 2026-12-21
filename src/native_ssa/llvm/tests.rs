@@ -19,7 +19,7 @@ fn clang() -> Option<Clang> {
     }
 }
 
-fn with_clang(dir: &Path, module: &Module, source: &str) {
+pub(crate) fn with_clang(dir: &Path, module: &Module, source: &str) {
     let Some(clang) = clang() else { return };
     let ir = dir.join("kernels.ll");
     let object = dir.join("kernels.o");
@@ -73,6 +73,145 @@ fn bits(value: Value) -> u64 {
         Value::Scalar(Constant::Bool(n)) => u64::from(n),
         Value::Buffer(_) => unreachable!(),
     }
+}
+
+#[test]
+fn checked_internal_calls_transport_lane_and_results_in_both_emitters() {
+    let mut module = Module::default();
+    let site = module
+        .add_failure_site(FailureSite {
+            class: crate::FailureClass::Arithmetic,
+            operation: "fixture".into(),
+            message: Some("synthetic checked call failure".into()),
+            origin: None,
+        })
+        .unwrap();
+    let signature = Signature {
+        params: vec![Type::BOOL, Type::I64, Type::I64],
+        results: vec![Type::I64, Type::I64],
+        can_fail: true,
+        ..Signature::default()
+    };
+    let leaf = module.declare("leaf", signature.clone()).unwrap();
+    let inner = module.declare("inner", signature.clone()).unwrap();
+    let outer = module.declare("outer", signature).unwrap();
+    module
+        .define(leaf, plain(), |b| {
+            let entry = b.entry();
+            let [fail, lane, other] = b.params(entry)?.try_into().unwrap();
+            let bad = b.block(&[], plain())?;
+            let good = b.block(&[], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(fail, Edge::new(bad, []), Edge::new(good, [])),
+            )?;
+            end(
+                b,
+                bad,
+                Terminator::Fail {
+                    site,
+                    lane: Some(lane),
+                },
+            )?;
+            end(b, good, Terminator::Return(vec![other, lane]))
+        })
+        .unwrap();
+    for (id, callee) in [(inner, leaf), (outer, inner)] {
+        module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let [flag, lane, other] = b.params(entry)?.try_into().unwrap();
+                let args = vec![flag, lane, other];
+                let call = b.block(&[], plain())?;
+                let success = b.block(&[Type::I64, Type::I64], plain())?;
+                let zero = one(b, entry, Op::Const(Constant::I64(0)))?;
+                let skip = one(b, entry, Op::Compare(Compare::Eq, lane, zero))?;
+                end(
+                    b,
+                    entry,
+                    Terminator::Branch(
+                        skip,
+                        Edge::new(success, [lane, other]),
+                        Edge::new(call, []),
+                    ),
+                )?;
+                end(
+                    b,
+                    call,
+                    Terminator::TryCall {
+                        callee,
+                        args,
+                        success,
+                    },
+                )?;
+                end(b, success, Terminator::Return(b.params(success)?.to_vec()))
+            })
+            .unwrap();
+    }
+    let verified = module.verify().unwrap();
+    let run = |fail| {
+        execute(
+            verified,
+            outer,
+            &[
+                Constant::Bool(fail).into(),
+                Constant::I64(37).into(),
+                Constant::I64(91).into(),
+            ],
+            &mut [],
+            Limits::default(),
+        )
+        .outcome
+    };
+    assert_eq!(
+        run(true),
+        Err(crate::native_ssa::eval::EvalError::Failed {
+            site,
+            lane: Some(37)
+        })
+    );
+    assert_eq!(
+        run(false),
+        Ok(vec![Constant::I64(91).into(), Constant::I64(37).into()])
+    );
+    let main = format!(
+        "int main(void) {{\n\
+           uint64_t args[] = {{1,37,91}}, out[] = {{888,999}}, failure[] = {{55,55,55}};\n\
+           assert(tessera_fn_{}(args, out, failure) == 1);\n\
+           assert(failure[0] == {} && failure[1] == 1 && failure[2] == 37);\n\
+           assert(out[0] == 888 && out[1] == 999);\n\
+           args[0] = 0; failure[0] = 55;\n\
+           assert(tessera_fn_{}(args, out, failure) == 0);\n\
+           assert(failure[0] == 55 && failure[1] == 1 && failure[2] == 37);\n\
+           assert(out[0] == 91 && out[1] == 37);\n\
+           args[0] = 1; args[1] = 0;\n\
+           assert(tessera_fn_{}(args, out, failure) == 0);\n\
+           assert(failure[0] == 55 && failure[1] == 1 && failure[2] == 37);\n\
+           assert(out[0] == 0 && out[1] == 91);\n\
+         }}\n",
+        outer.0, site.0, outer.0, outer.0
+    );
+    let fixture = format!(
+        "#include <assert.h>\n#include <stdint.h>\n\
+         extern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n\
+         {main}",
+        outer.0
+    );
+    #[cfg(feature = "native-cranelift")]
+    {
+        let object = crate::native_ssa::clif::emit(verified, &[]).unwrap();
+        crate::native_ssa::clif::tests::run_object(&object, &[outer], &main);
+    }
+    with_clang(tempfile::tempdir().unwrap().path(), &module, &fixture);
+
+    let mut recursive = module;
+    let entry = &mut recursive.functions[inner.0].body.as_mut().unwrap().blocks[1];
+    let Terminator::TryCall { callee, .. } = &mut entry.exit.as_mut().unwrap().term else {
+        unreachable!();
+    };
+    *callee = outer;
+    assert_eq!(recursive.verify().unwrap_err().kind, Problem::RecursiveCall);
 }
 
 fn arithmetic(module: &mut Module, ty: Type) -> FunctionId {
@@ -508,7 +647,7 @@ fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
     assert!(error.to_string().contains("aarch64-unknown-linux-gnu"));
     let broken = fake_clang(dir, "broken", "echo 'driver error' >&2; exit 7");
     let error = Clang::probe(broken).unwrap_err();
-    assert!(matches!(error, ToolError::Command { .. }));
+    assert!(matches!(error, ToolError::Command { .. }), "{error:?}");
     assert!(error.to_string().contains("driver error"));
 
     let Some(clang) = clang() else { return };

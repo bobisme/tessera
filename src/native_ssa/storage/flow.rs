@@ -206,8 +206,38 @@ pub(super) fn walk(
                 state.consume(root);
             }
         }
+        let mut enqueue = |target: BlockId, incoming: State| -> Result<(), StorageError> {
+            let changed = if let Some(current) = &mut states[target.1] {
+                current.join(&incoming, target, at)?
+            } else {
+                states[target.1] = Some(incoming);
+                true
+            };
+            if changed && !queued[target.1] {
+                queued[target.1] = true;
+                work.push_back(target.1);
+            }
+            Ok(())
+        };
         match terminator {
             Terminator::Return(_) | Terminator::Fail { .. } => state.clean_exit(at)?,
+            Terminator::TryCall {
+                callee,
+                args,
+                success,
+            } => {
+                // Failure returns directly: no caller-owned allocation can be
+                // live, and any new owner returned by the callee is success-only.
+                state.clean_exit(at)?;
+                flow.call(
+                    &mut state,
+                    *callee,
+                    args,
+                    &body.blocks[success.1].params,
+                    at,
+                )?;
+                enqueue(*success, state)?;
+            }
             Terminator::Jump(_) | Terminator::Branch(..) => {
                 for (arm, edge) in terminator.edges().enumerate() {
                     let mut incoming = state.clone();
@@ -216,16 +246,7 @@ pub(super) fn walk(
                     }
                     let target = edge.target.1;
                     flow.edge(&mut incoming, edge, rank[target] <= rank[index], at)?;
-                    let changed = if let Some(current) = &mut states[target] {
-                        current.join(&incoming, edge.target, at)?
-                    } else {
-                        states[target] = Some(incoming);
-                        true
-                    };
-                    if changed && !queued[target] {
-                        queued[target] = true;
-                        work.push_back(target);
-                    }
+                    enqueue(edge.target, incoming)?;
                 }
             }
         }
@@ -298,6 +319,9 @@ impl Flow<'_> {
         instruction: &Instruction,
         at: Location,
     ) -> Result<(), StorageError> {
+        if let Op::Call(callee, args) = &instruction.op {
+            return self.call(state, *callee, args, &instruction.results, at);
+        }
         for &value in &instruction.results {
             state.redefine(value, at)?;
         }
@@ -328,9 +352,7 @@ impl Flow<'_> {
                 }
                 state.handles.insert(instruction.results[0], handle);
             }
-            Op::Call(callee, ref args) => {
-                self.call(state, callee, args, &instruction.results, at)?
-            }
+            Op::Call(..) => unreachable!(),
             Op::Const(_)
             | Op::Checked(..)
             | Op::I64ToF64(_)
@@ -349,12 +371,13 @@ impl Flow<'_> {
         results: &[ValueId],
         at: Location,
     ) -> Result<(), StorageError> {
-        let Some(contract) = self.contracts[callee.0] else {
-            return Ok(()); // Unannotated callees are defined scalar-only functions.
-        };
         let mut accesses = BTreeMap::new();
         let mut releases = BTreeSet::new();
-        for (&arg, &mode) in args.iter().zip(&contract.params) {
+        let contract = self.contracts[callee.0];
+        for (&arg, &mode) in args
+            .iter()
+            .zip(contract.into_iter().flat_map(|c| &c.params))
+        {
             let handle = match mode {
                 Param::Scalar => continue,
                 Param::Read => state.handle(arg, at)?,
@@ -376,29 +399,46 @@ impl Flow<'_> {
                 return Err(error(at, StorageProblem::Aliasing(arg)));
             }
         }
-        for arg in releases {
-            state.consume(arg);
-        }
-        for (&result, &mode) in results.iter().zip(&contract.results) {
-            let handle = match mode {
+        // Snapshot views before redefining any successor parameters.
+        let mut bindings = Vec::new();
+        for (&result, &mode) in results
+            .iter()
+            .zip(contract.into_iter().flat_map(|c| &c.results))
+        {
+            let (handle, owner) = match mode {
                 ResultMode::Scalar => continue,
-                ResultMode::View(arg) => Handle {
-                    root: state.handle(args[arg], at)?.root,
-                    writable: false,
-                    length: None,
-                },
-                ResultMode::Allocate { owner, length } => {
-                    state.owners.insert(result, owner);
-                    if let Some(order) = &mut state.order {
-                        order.push(result);
-                    }
+                ResultMode::View(arg) => (
+                    Handle {
+                        root: state.handle(args[arg], at)?.root,
+                        writable: false,
+                        length: None,
+                    },
+                    None,
+                ),
+                ResultMode::Allocate { owner, length } => (
                     Handle {
                         root: result,
                         writable: owner != Owner::Shared,
                         length: length.map(i64::from),
-                    }
-                }
+                    },
+                    Some(owner),
+                ),
             };
+            bindings.push((result, handle, owner));
+        }
+        for &result in results {
+            state.redefine(result, at)?;
+        }
+        for arg in releases {
+            state.consume(arg);
+        }
+        for (result, handle, owner) in bindings {
+            if let Some(owner) = owner {
+                state.owners.insert(result, owner);
+                if let Some(order) = &mut state.order {
+                    order.push(result);
+                }
+            }
             state.handles.insert(result, handle);
         }
         Ok(())

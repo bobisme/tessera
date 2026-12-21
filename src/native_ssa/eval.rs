@@ -44,6 +44,7 @@ pub(crate) enum EvalError {
     InvalidBuffer(usize),
     MemoryLimit,
     StepLimit,
+    CallDepthLimit,
     UnsupportedCall(FunctionId),
     Failed { site: SiteId, lane: Option<i64> },
 }
@@ -63,27 +64,34 @@ pub(crate) fn execute(
     memory: &mut [Buffer],
     limits: Limits,
 ) -> Execution {
-    let mut blocks = Vec::new();
-    let outcome = run(module, function, args, memory, limits, &mut blocks);
-    Execution { blocks, outcome }
+    let mut runner = Runner {
+        module,
+        memory,
+        steps_left: limits.steps,
+        blocks: Vec::new(),
+    };
+    let outcome = admit(module, function, args, runner.memory, limits.memory_cells)
+        .and_then(|()| runner.run(function, args, 0));
+    Execution {
+        blocks: runner.blocks,
+        outcome,
+    }
 }
 
-fn run(
+fn admit(
     module: Verified<'_>,
     id: FunctionId,
     args: &[Value],
-    memory: &mut [Buffer],
-    limits: Limits,
-    visited: &mut Vec<BlockId>,
-) -> Result<Vec<Value>, EvalError> {
+    memory: &[Buffer],
+    mut memory_left: usize,
+) -> Result<(), EvalError> {
     let function = module
         .functions
         .get(id.0)
         .ok_or(EvalError::MissingFunction(id))?;
-    let body = function
-        .body
-        .as_ref()
-        .ok_or(EvalError::ExternalFunction(id))?;
+    if function.body.is_none() {
+        return Err(EvalError::ExternalFunction(id));
+    }
     let params = &function.signature.params;
     if args.len() != params.len() {
         return Err(EvalError::ArgumentArity {
@@ -92,7 +100,6 @@ fn run(
         });
     }
 
-    let mut memory_left = limits.memory_cells;
     for (index, buffer) in memory.iter().enumerate() {
         memory_left = memory_left
             .checked_sub(buffer.cells.len())
@@ -117,56 +124,100 @@ fn run(
         }
     }
 
-    let mut values = vec![None; body.value_types.len()];
-    let mut current = BlockId(id, 0);
-    let mut incoming = args.to_vec();
-    let mut steps_left = limits.steps;
-    loop {
-        // A terminator is always one step, even in an otherwise empty block.
-        tick(&mut steps_left)?;
-        let block = &body.blocks[current.1];
-        visited.push(current);
-        for (parameter, value) in block.params.iter().zip(incoming.drain(..)) {
-            values[parameter.1] = Some(value);
+    Ok(())
+}
+
+struct Runner<'a, 'm> {
+    module: Verified<'a>,
+    memory: &'m mut [Buffer],
+    steps_left: usize,
+    blocks: Vec<BlockId>,
+}
+
+impl Runner<'_, '_> {
+    fn run(
+        &mut self,
+        id: FunctionId,
+        args: &[Value],
+        depth: usize,
+    ) -> Result<Vec<Value>, EvalError> {
+        // Bound evaluator stack use even for a deep acyclic module.
+        if depth == 128 {
+            return Err(EvalError::CallDepthLimit);
         }
-        for instruction in &block.instructions {
-            tick(&mut steps_left)?;
-            let result = evaluate(&instruction.op, &values, memory)?;
-            match result {
-                Results::One(value) => {
-                    values[instruction.results[0].1] = Some(value);
+        let module = self.module;
+        let body = module.functions[id.0]
+            .body
+            .as_ref()
+            .ok_or(EvalError::UnsupportedCall(id))?;
+        let mut values = vec![None; body.value_types.len()];
+        let mut current = BlockId(id, 0);
+        let mut incoming = args.to_vec();
+        loop {
+            // A terminator is always one step, even in an otherwise empty block.
+            tick(&mut self.steps_left)?;
+            let block = &body.blocks[current.1];
+            self.blocks.push(current);
+            for (parameter, value) in block.params.iter().zip(incoming.drain(..)) {
+                values[parameter.1] = Some(value);
+            }
+            for instruction in &block.instructions {
+                tick(&mut self.steps_left)?;
+                if let Op::Call(callee, args) = &instruction.op {
+                    let args: Vec<_> = args.iter().map(|&value| value_at(&values, value)).collect();
+                    let results = self.run(*callee, &args, depth + 1)?;
+                    for (&id, result) in instruction.results.iter().zip(results) {
+                        values[id.1] = Some(result);
+                    }
+                    continue;
                 }
-                Results::Checked(value, failed) => {
-                    values[instruction.results[0].1] = Some(value);
-                    values[instruction.results[1].1] = Some(Constant::Bool(failed).into());
+                let result = evaluate(&instruction.op, &values, self.memory)?;
+                match result {
+                    Results::One(value) => {
+                        values[instruction.results[0].1] = Some(value);
+                    }
+                    Results::Checked(value, failed) => {
+                        values[instruction.results[0].1] = Some(value);
+                        values[instruction.results[1].1] = Some(Constant::Bool(failed).into());
+                    }
                 }
             }
+            let edge = match &block.exit.as_ref().expect("verified block").term {
+                Terminator::Jump(edge) => edge,
+                Terminator::Branch(cond, yes, no) => {
+                    if boolean(value_at(&values, *cond)) {
+                        yes
+                    } else {
+                        no
+                    }
+                }
+                Terminator::TryCall {
+                    callee,
+                    args,
+                    success,
+                } => {
+                    let args: Vec<_> = args.iter().map(|&value| value_at(&values, value)).collect();
+                    incoming = self.run(*callee, &args, depth + 1)?;
+                    current = *success;
+                    continue;
+                }
+                Terminator::Return(results) => {
+                    return Ok(results
+                        .iter()
+                        .map(|&value| value_at(&values, value))
+                        .collect());
+                }
+                Terminator::Fail { site, lane } => {
+                    return Err(EvalError::Failed {
+                        site: *site,
+                        lane: lane.map(|value| integer(value_at(&values, value))),
+                    });
+                }
+            };
+            // Snapshot every argument before replacing any destination parameter.
+            incoming.extend(edge.args.iter().map(|&value| value_at(&values, value)));
+            current = edge.target;
         }
-        let edge = match &block.exit.as_ref().expect("verified block").term {
-            Terminator::Jump(edge) => edge,
-            Terminator::Branch(cond, yes, no) => {
-                if boolean(value_at(&values, *cond)) {
-                    yes
-                } else {
-                    no
-                }
-            }
-            Terminator::Return(results) => {
-                return Ok(results
-                    .iter()
-                    .map(|&value| value_at(&values, value))
-                    .collect());
-            }
-            Terminator::Fail { site, lane } => {
-                return Err(EvalError::Failed {
-                    site: *site,
-                    lane: lane.map(|value| integer(value_at(&values, value))),
-                });
-            }
-        };
-        // Snapshot every argument before replacing any destination parameter.
-        incoming.extend(edge.args.iter().map(|&value| value_at(&values, value)));
-        current = edge.target;
     }
 }
 
@@ -270,7 +321,7 @@ fn evaluate(
             }
             Results::One(Constant::Bool(failed).into())
         }
-        Op::Call(callee, _) => return Err(EvalError::UnsupportedCall(*callee)),
+        Op::Call(..) => unreachable!("calls are evaluated with a new frame"),
     })
 }
 

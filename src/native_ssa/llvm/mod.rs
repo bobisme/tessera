@@ -7,7 +7,7 @@ use std::fmt::{self, Write};
 pub(crate) mod toolchain;
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-mod tests;
+pub(crate) mod tests;
 
 const TARGET: &str = "x86_64-pc-linux-gnu";
 const DATA_LAYOUT: &str =
@@ -140,8 +140,12 @@ impl FunctionEmitter<'_, '_> {
     fn emit(&mut self) {
         let mut incoming = vec![Vec::new(); self.body.blocks.len()];
         for (block, body) in self.body.blocks.iter().enumerate() {
-            for (index, edge) in body.exit.as_ref().unwrap().term.edges().enumerate() {
-                incoming[edge.target.1].push((edge_name(block, index), edge));
+            let term = &body.exit.as_ref().unwrap().term;
+            for (index, edge) in term.edges().enumerate() {
+                incoming[edge.target.1].push((edge_name(block, index), Some(edge)));
+            }
+            if let Terminator::TryCall { success, .. } = term {
+                incoming[success.1].push((edge_name(block, 0), None));
             }
         }
 
@@ -149,7 +153,7 @@ impl FunctionEmitter<'_, '_> {
             writeln!(self.ir, "bb{index}:").unwrap();
             if index == 0 {
                 self.call_slots();
-                self.unpack("%args", &block.params);
+                self.unpack("%args", &block.params, "");
             } else {
                 for (position, &param) in block.params.iter().enumerate() {
                     write!(
@@ -163,7 +167,11 @@ impl FunctionEmitter<'_, '_> {
                         if i != 0 {
                             self.ir.push_str(", ");
                         }
-                        write!(self.ir, "[ {}, %{label} ]", Name(edge.args[position])).unwrap();
+                        if let Some(edge) = edge {
+                            write!(self.ir, "[ {}, %{label} ]", Name(edge.args[position])).unwrap();
+                        } else {
+                            write!(self.ir, "[ {}.{label}, %{label} ]", Name(param)).unwrap();
+                        }
                     }
                     self.ir.push('\n');
                 }
@@ -182,21 +190,27 @@ impl FunctionEmitter<'_, '_> {
                 let Op::Call(callee, _) = &instruction.op else {
                     continue;
                 };
-                let signature = &self.module.functions[callee.0].signature;
-                let key = format!("b{block}i{index}");
-                for (kind, count) in [
-                    ("args", word_count(&signature.params)),
-                    ("results", word_count(&signature.results)),
-                    ("failure", 3),
-                ] {
-                    if count != 0 {
-                        writeln!(
-                            self.ir,
-                            "  %{key}.{kind} = alloca i64, i64 {count}, align 8"
-                        )
-                        .unwrap();
-                    }
-                }
+                self.allocate_call(*callee, &format!("b{block}i{index}"), 3);
+            }
+            if let Terminator::TryCall { callee, .. } = body.exit.as_ref().unwrap().term {
+                self.allocate_call(callee, &format!("try{block}"), 0);
+            }
+        }
+    }
+
+    fn allocate_call(&mut self, callee: FunctionId, key: &str, failure_words: usize) {
+        let signature = &self.module.functions[callee.0].signature;
+        for (kind, count) in [
+            ("args", word_count(&signature.params)),
+            ("results", word_count(&signature.results)),
+            ("failure", failure_words),
+        ] {
+            if count != 0 {
+                writeln!(
+                    self.ir,
+                    "  %{key}.{kind} = alloca i64, i64 {count}, align 8"
+                )
+                .unwrap();
             }
         }
     }
@@ -219,12 +233,12 @@ impl FunctionEmitter<'_, '_> {
         writeln!(self.ir, "  store i64 {word}, ptr {name}, align 8").unwrap();
     }
 
-    fn unpack(&mut self, base: &str, values: &[ValueId]) {
+    fn unpack(&mut self, base: &str, values: &[ValueId], suffix: &str) {
         let mut word = 0;
         for &id in values {
-            let value = Name(id);
+            let value = format!("{}{suffix}", Name(id));
             match self.ty(id) {
-                Type::I64 => self.read_word(base, word, &value.to_string()),
+                Type::I64 => self.read_word(base, word, &value),
                 ty => {
                     self.read_word(base, word, &format!("{value}.word"));
                     match ty {
@@ -523,7 +537,33 @@ impl FunctionEmitter<'_, '_> {
             "{key}.badstatus:\n  call void @llvm.trap()\n  unreachable\n{key}.success:"
         )
         .unwrap();
-        self.unpack(&results_ptr, results);
+        self.unpack(&results_ptr, results, "");
+    }
+
+    fn try_call(&mut self, block: usize, callee: FunctionId, args: &[ValueId], next: BlockId) {
+        let key = format!("try{block}");
+        let edge = edge_name(block, 0);
+        let results = &self.body.blocks[next.1].params;
+        let args_ptr = slot(&key, "args", args);
+        let results_ptr = slot(&key, "results", results);
+        self.pack(&args_ptr, &key, args);
+        let symbol = &self.symbols[callee.0];
+        // Internal callees share the global site table and the failure record.
+        // On failure no caller reads staging or publishes a result.
+        writeln!(
+            self.ir,
+            "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %failure)"
+        )
+        .unwrap();
+        writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();
+        writeln!(
+            self.ir,
+            "  br i1 %{key}.ok, label %{edge}, label %{key}.failed"
+        )
+        .unwrap();
+        writeln!(self.ir, "{key}.failed:\n  ret i32 %{key}.status\n{edge}:").unwrap();
+        self.unpack(&results_ptr, results, &format!(".{edge}"));
+        writeln!(self.ir, "  br label %{next}").unwrap();
     }
 
     fn terminator(&mut self, block: usize, term: &Terminator) {
@@ -539,6 +579,13 @@ impl FunctionEmitter<'_, '_> {
                 edge_name(block, 1)
             )
             .unwrap(),
+            Terminator::TryCall {
+                callee,
+                args,
+                success,
+            } => {
+                self.try_call(block, *callee, args, *success);
+            }
             Terminator::Return(values) => {
                 self.pack("%results", &format!("return{block}"), values);
                 self.ir.push_str("  ret i32 0\n");

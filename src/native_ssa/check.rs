@@ -174,29 +174,48 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.expect(*value, ty)?;
                 vec![Type::BOOL]
             }
-            Op::Call(callee, args) => {
-                let callee_signature = &self
-                    .module
-                    .functions
-                    .get(callee.0)
-                    .ok_or_else(|| self.error(Problem::MissingFunction(*callee)))?
-                    .signature;
-                if callee_signature.can_fail {
-                    return Err(self.error(Problem::FallibleCall(*callee)));
+            Op::Call(id, args) => {
+                let callee = self.callee(*id)?;
+                if callee.signature.can_fail {
+                    return Err(self.error(Problem::FallibleCall(*id)));
                 }
-                for &effect in &callee_signature.effects {
-                    self.effect(effect)?;
-                }
-                self.arguments("call arguments", args, &callee_signature.params)?;
-                callee_signature.results.clone()
+                self.call_arguments(&callee.signature, args)?;
+                callee.signature.results.clone()
             }
         })
+    }
+
+    fn callee(&self, id: FunctionId) -> Result<&Function, Error> {
+        self.module
+            .functions
+            .get(id.0)
+            .ok_or_else(|| self.error(Problem::MissingFunction(id)))
+    }
+
+    fn call_arguments(&self, signature: &Signature, args: &[ValueId]) -> Result<(), Error> {
+        for &effect in &signature.effects {
+            self.effect(effect)?;
+        }
+        self.arguments("call arguments", args, &signature.params)
     }
 
     pub(super) fn terminator(&self, term: &Terminator) -> Result<(), Error> {
         match term {
             Terminator::Jump(_) => {}
             Terminator::Branch(cond, _, _) => self.expect(*cond, Type::BOOL)?,
+            Terminator::TryCall {
+                callee,
+                args,
+                success,
+            } => {
+                let target = self.callee(*callee)?;
+                if !self.signature().can_fail {
+                    return Err(self.error(Problem::UndeclaredFailure));
+                }
+                self.call_arguments(&target.signature, args)?;
+                let params = &self.target(*success)?.params;
+                self.definitions("call success parameters", params, &target.signature.results)?;
+            }
             Terminator::Return(values) => {
                 self.arguments("return", values, &self.signature().results)?;
             }
@@ -223,16 +242,21 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
     }
 
     pub(super) fn edge_shape(&self, edge: &Edge) -> Result<(), Error> {
+        let target = self.target(edge.target)?;
+        self.arity("edge arguments", edge.args.len(), target.params.len())
+    }
+
+    pub(super) fn target(&self, id: BlockId) -> Result<&Block, Error> {
         let target = self
             .body
             .blocks
-            .get(edge.target.1)
-            .filter(|_| edge.target.0 == self.function())
-            .ok_or_else(|| self.error(Problem::MissingBlock(edge.target)))?;
-        if edge.target.1 == 0 {
+            .get(id.1)
+            .filter(|_| id.0 == self.function())
+            .ok_or_else(|| self.error(Problem::MissingBlock(id)))?;
+        if id.1 == 0 {
             return Err(self.error(Problem::EntryPredecessor));
         }
-        self.arity("edge arguments", edge.args.len(), target.params.len())
+        Ok(target)
     }
 }
 

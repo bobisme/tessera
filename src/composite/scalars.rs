@@ -43,7 +43,7 @@ pub(crate) mod machine;
 mod native_control;
 mod native_durable;
 mod native_effects;
-mod native_ssa;
+pub(in crate::composite) mod native_ssa;
 mod native_tasks;
 mod native_values;
 mod network;

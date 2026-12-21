@@ -1,15 +1,19 @@
 //! Lower from typed scalar slots, never from Tessera source text.
 use super::{Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary};
+use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
     Terminator, Type,
+    storage::{Contract, Contracts, Param, ResultMode},
 };
 use crate::products::Layout;
 use crate::{ExecutionFailure, SourceSpan};
 
 mod lower;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy)]
 enum Operation<'a> {
@@ -32,6 +36,12 @@ enum Operation<'a> {
         parts: &'a [Block],
         continue_on: bool,
     },
+    Call {
+        callee: FunctionId,
+        args: &'a [usize],
+        result: Type,
+        can_fail: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +60,27 @@ struct Prepared<'a> {
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
 }
+
+/// A specialization request for an existing ranked helper. The adapter must
+/// bind the ranked plan with these shapes, declare and define a private SSA
+/// function, and register its storage contract. Inputs are admitted fixed-shape
+/// buffers, in argument order, with one ABI value per argument. Any result uses
+/// one ABI value as well. Callee failure sites must use the callee's authored
+/// declaration and this invocation's mapped call context.
+#[allow(dead_code)] // The ranked adapter is pending.
+pub(in crate::composite) struct RetainedArrayCall<'a> {
+    pub(in crate::composite) callee: &'a ArrayCall,
+    pub(in crate::composite) args: &'a [&'a Kind],
+    pub(in crate::composite) result: &'a Kind,
+    pub(in crate::composite) origin: &'a Origin,
+}
+
+pub(in crate::composite) type ArrayLowering<'a> = dyn FnMut(
+        RetainedArrayCall<'_>,
+        &mut Module,
+        &mut Contracts,
+    ) -> Result<FunctionId, ExecutionFailure>
+    + 'a;
 
 impl Plan {
     #[allow(dead_code)] // Used by the precompiled launcher metadata path.
@@ -73,7 +104,20 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId), ExecutionFailure> {
+        let (module, entry, _) = self.lower_native_ssa_with_arrays(linked, None)?;
+        Ok((module, entry))
+    }
+
+    pub(in crate::composite) fn lower_native_ssa_with_arrays(
+        &self,
+        linked: Option<&Linked>,
+        mut array_lowering: Option<&mut ArrayLowering<'_>>,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         self.check_disclosure(false)?;
+        let with_arrays = array_lowering.is_some();
+        let input_type = |kind: &Kind| {
+            plain_type(kind).or_else(|| if with_arrays { dense_type(kind) } else { None })
+        };
         let signature_error = |message: String| {
             let mut failure = unsupported("entry", message);
             failure.declaration = self.signature.clone().map(Box::new);
@@ -92,35 +136,16 @@ impl Plan {
             .inputs
             .iter()
             .map(|kind| {
-                plain_type(kind).ok_or_else(|| {
+                input_type(kind).ok_or_else(|| {
                     signature_error(format!("native SSA does not support input type {kind}"))
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        // Classify the entire typed plan, including every lazy region, before
-        // starting code generation. Folding must not hide unsupported work.
-        let steps = self
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(index, step)| {
-                self.native_step(index, step).map_err(|why| {
-                    let mut failure = unsupported(
-                        step.op.name(),
-                        format!(
-                            "native SSA does not support scalar operation '{}': {why}",
-                            step.op.name(),
-                        ),
-                    );
-                    failure.declaration = step.origin.clone().map(Box::new);
-                    failure.call = step.call.clone().map(Box::new);
-                    remap(linked, failure)
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
         let mut module = Module::default();
+        let mut contracts = Contracts::new();
+        let mut effects = std::collections::BTreeSet::new();
+        let mut can_fail = false;
         let entry_metadata = Metadata {
             origin: Some(module.add_origin(mapped_origin(
                 linked,
@@ -130,18 +155,86 @@ impl Plan {
             ))),
             reason: None,
         };
+        // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
             .steps
             .iter()
-            .zip(steps)
             .enumerate()
-            .map(|(index, (step, op))| {
-                let origin = module.add_origin(mapped_origin(
+            .map(|(index, step)| {
+                let origin = mapped_origin(
                     linked,
                     Some(index + 1),
                     step.origin.clone(),
                     step.call.iter().cloned().collect(),
-                ));
+                );
+                let refuse = |why: &str| {
+                    let mut failure = unsupported(
+                        step.op.name(),
+                        format!(
+                            "native SSA does not support scalar operation '{}': {why}",
+                            step.op.name()
+                        ),
+                    );
+                    failure.declaration = step.origin.clone().map(Box::new);
+                    failure.call = step.call.clone().map(Box::new);
+                    remap(linked, failure)
+                };
+                let op = if let ScalarOp::ArrayCall(callee, args) = &step.op {
+                    let lower = array_lowering.as_deref_mut().ok_or_else(|| {
+                        refuse("retained dense array helper calls require array lowering")
+                    })?;
+                    let args_kinds: Vec<_> = args.iter().map(|&id| &self.slots[id]).collect();
+                    let params = args_kinds
+                        .iter()
+                        .map(|kind| dense_type(kind))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| {
+                            refuse("retained helper inputs need fixed-shape dense values")
+                        })?;
+                    let result = &self.slots[index + 1];
+                    let ty = plain_type(result)
+                        .or_else(|| dense_type(result))
+                        .ok_or_else(|| {
+                            refuse("retained helper needs one scalar or fixed-shape dense result")
+                        })?;
+                    let id = lower(
+                        RetainedArrayCall {
+                            callee,
+                            args: &args_kinds,
+                            result,
+                            origin: &origin,
+                        },
+                        &mut module,
+                        &mut contracts,
+                    )?;
+                    let function = module
+                        .functions
+                        .get(id.0)
+                        .filter(|function| {
+                            function.body.is_some()
+                                && function.signature.params == params
+                                && function.signature.results == [ty]
+                        })
+                        .ok_or_else(|| {
+                            refuse("ranked helper adapter returned an incompatible SSA function")
+                        })?;
+                    if !contracts.get(&id).is_some_and(|contract| {
+                        contract.params.iter().all(|mode| *mode == Param::Read)
+                    }) {
+                        return Err(refuse("ranked helper arguments must be read-only loans"));
+                    }
+                    effects.extend(&function.signature.effects);
+                    can_fail |= function.signature.can_fail;
+                    Operation::Call {
+                        callee: id,
+                        args,
+                        result: ty,
+                        can_fail: function.signature.can_fail,
+                    }
+                } else {
+                    self.native_step(index, step).map_err(refuse)?
+                };
+                let origin = module.add_origin(origin);
                 let mut site = |message: &str| {
                     module
                         .add_failure_site(FailureSite {
@@ -153,6 +246,7 @@ impl Plan {
                         .map_err(invalid_ssa)
                 };
                 let (failure, divide_by_zero) = op.failures();
+                can_fail |= failure.is_some() || divide_by_zero.is_some();
                 Ok(Prepared {
                     op,
                     metadata: Metadata {
@@ -173,8 +267,8 @@ impl Plan {
                 Signature {
                     params,
                     results: vec![result_type],
-                    can_fail: !module.failure_sites.is_empty(),
-                    ..Signature::default()
+                    effects,
+                    can_fail,
                 },
             )
             .map_err(invalid_ssa)?;
@@ -190,7 +284,39 @@ impl Plan {
                 builder.terminate(block, Terminator::Return(vec![value]), metadata)
             })
             .map_err(invalid_ssa)?;
-        Ok((module, entry))
+        if with_arrays {
+            let params = module.functions[entry.0]
+                .signature
+                .params
+                .iter()
+                .map(|ty| {
+                    if matches!(ty, Type::Buffer(_)) {
+                        Param::Read
+                    } else {
+                        Param::Scalar
+                    }
+                })
+                .collect();
+            contracts.insert(
+                entry,
+                Contract {
+                    params,
+                    results: vec![ResultMode::Scalar],
+                },
+            );
+            module
+                .verify()
+                .map_err(invalid_ssa)?
+                .verify_storage(&contracts)
+                .map_err(|error| {
+                    ExecutionFailure::new(
+                        crate::FailureClass::Diagnostic,
+                        "native SSA storage",
+                        error.to_string(),
+                    )
+                })?;
+        }
+        Ok((module, entry, contracts))
     }
 
     fn native_step<'a>(&self, index: usize, step: &'a Step) -> Result<Operation<'a>, &'static str> {
@@ -335,6 +461,19 @@ fn scalar_type(kind: &Kind) -> Option<Type> {
         Kind::Real => Some(Type::F64),
         Kind::F32 => Some(Type::F32),
         _ => None,
+    }
+}
+
+fn dense_type(kind: &Kind) -> Option<Type> {
+    let Kind::Dense(cell, shape) = kind else {
+        return None;
+    };
+    if shape.iter().any(Option::is_none) {
+        return None;
+    }
+    match plain_type(cell)? {
+        Type::Scalar(element) => Some(Type::Buffer(element)),
+        Type::Buffer(_) => None,
     }
 }
 

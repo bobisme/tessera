@@ -140,6 +140,29 @@ impl<'a> Lowering<'a> {
                 continue_on,
                 metadata,
             ),
+            Operation::Call {
+                callee,
+                args,
+                result,
+                can_fail,
+            } => {
+                let args = args.iter().map(|&slot| self.value(slot)).collect();
+                if !can_fail {
+                    return emit(builder, *block, Op::Call(callee, args));
+                }
+                let success = builder.block(&[result], metadata.clone())?;
+                builder.terminate(
+                    *block,
+                    Terminator::TryCall {
+                        callee,
+                        args,
+                        success,
+                    },
+                    metadata.clone(),
+                )?;
+                *block = success;
+                Ok(builder.params(success)?[0])
+            }
         }
     }
 
