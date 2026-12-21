@@ -125,10 +125,68 @@ impl NativeArray<'_> {
                 continue;
             }
             let StepAction::Run(stage) = next else {
-                let StepAction::Input(input) = next else {
-                    unreachable!()
+                if let StepAction::Slice {
+                    source,
+                    axis,
+                    start,
+                    end,
+                } = next
+                {
+                    operation(&mut bytes, Action::Slice, *source, &[*axis, *start, *end])?;
+                    bytes.extend([0, 1]);
+                    let failure =
+                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
+                    template(&mut bytes, &failure, array_wire::DETAIL)?;
+                    continue;
+                }
+                if let StepAction::Reshape { source, axes } = next {
+                    operation(&mut bytes, Action::Reshape, *source, &[])?;
+                    bytes.push(axes.len() as u8);
+                    for axis in axes {
+                        match axis {
+                            ViewAxis::Infer => bytes.push(0),
+                            ViewAxis::Fixed(value) => {
+                                bytes.push(1);
+                                bytes.extend_from_slice(&(*value as u64).to_le_bytes());
+                            }
+                            ViewAxis::Slot(slot, axis) => {
+                                bytes.push(2);
+                                append_count(&mut bytes, *slot)?;
+                                bytes.push(*axis as u8);
+                            }
+                            ViewAxis::Product(factors) => {
+                                bytes.push(3);
+                                bytes.push(factors.len() as u8);
+                                for factor in factors {
+                                    match factor {
+                                        ViewFactor::Fixed(value) => {
+                                            bytes.push(1);
+                                            bytes.extend_from_slice(&(*value as u64).to_le_bytes());
+                                        }
+                                        ViewFactor::Slot(slot, axis) => {
+                                            bytes.push(2);
+                                            append_count(&mut bytes, *slot)?;
+                                            bytes.push(*axis as u8);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    bytes.extend([0, 1]);
+                    let failure =
+                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
+                    template(&mut bytes, &failure, array_wire::DETAIL)?;
+                    continue;
+                }
+                let (action, input) = match next {
+                    StepAction::Input(input) => (Action::Input, *input),
+                    StepAction::Flatten(slot) => (Action::Flatten, *slot),
+                    StepAction::Run(_) | StepAction::Reshape { .. } | StepAction::Slice { .. } => {
+                        unreachable!()
+                    }
                 };
-                operation(&mut bytes, Action::Input, *input, &[])?;
+                operation(&mut bytes, action, input, &[])?;
                 bytes.extend([0, 0]);
                 continue;
             };
@@ -137,6 +195,7 @@ impl NativeArray<'_> {
                 Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
                 Kernel::Sum => Action::Sum,
                 Kernel::Matmul => Action::Matmul,
+                Kernel::GradientSquare => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
                 Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
                 Kernel::Binary { .. } | Kernel::Literal(_) | Kernel::Length => Action::Scalar,
@@ -158,7 +217,7 @@ impl NativeArray<'_> {
                 append_count(&mut bytes, site.0)?;
                 let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
                 let lane = sample.to_string();
-                let marker = if matches!(stage.kernel, Kernel::Matmul)
+                let marker = if matches!(stage.kernel, Kernel::Matmul | Kernel::GradientSquare)
                     || matches!(self.source, Source::Vector(..))
                         && matches!(stage.kernel, Kernel::Sum)
                 {

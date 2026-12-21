@@ -2,13 +2,17 @@
 //! broadcast order, and validation are the same source as stock CPU.
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
-use super::array_wire::{Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage, buffer_count};
+use super::array_wire::{
+    Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage, ViewAxis, ViewFactor, buffer_count,
+};
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
 
 #[path = "../../src/array_view.rs"]
 mod array_view;
+#[path = "launcher_views.rs"]
+mod view_ops;
 use array_view::LIMIT;
 include!("../../src/observe/array_paths.rs");
 include!("../../src/composite/arrays/runtime.rs");
@@ -196,6 +200,8 @@ fn evaluate<T: Cell>(
     let mut reuses = 0usize;
     let mut roots = vec![Some(admit(0)?)];
     let mut slots = vec![0usize];
+    let mut shapes = vec![roots[0].as_ref().expect("admitted root").shape.clone()];
+    let mut ranges = vec![0..roots[0].as_ref().expect("admitted root").cells.len()];
     let mut fusions = program.fusions.iter().peekable();
     let mut skip_until = 0;
     for (boundary_index, boundary) in program.boundaries.iter().enumerate() {
@@ -205,12 +211,7 @@ fn evaluate<T: Cell>(
         for guard in &boundary.guards {
             let axis = |extent: &Extent| match *extent {
                 Extent::Fixed(value) => Some(value),
-                Extent::Axis(slot, axis) => roots
-                    .get(*slots.get(slot)?)?
-                    .as_ref()?
-                    .shape
-                    .get(axis)
-                    .copied(),
+                Extent::Axis(slot, axis) => shapes.get(slot)?.get(axis).copied(),
             };
             let left = axis(&guard.left).ok_or_else(protocol)?;
             let right = axis(&guard.right).ok_or_else(protocol)?;
@@ -225,12 +226,24 @@ fn evaluate<T: Cell>(
             .is_some_and(|region| region.start == boundary_index)
         {
             let region = fusions.next().unwrap();
-            let operands = region
+            let views = region
                 .operands
                 .iter()
-                .map(|&slot| roots.get(*slots.get(slot)?)?.as_ref())
+                .map(|&slot| {
+                    Some(Value {
+                        cells: Cow::Borrowed(
+                            roots
+                                .get(*slots.get(slot)?)?
+                                .as_ref()?
+                                .cells
+                                .get(ranges.get(slot)?.clone())?,
+                        ),
+                        shape: shapes.get(slot)?.clone(),
+                    })
+                })
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(protocol)?;
+            let operands = views.iter().collect::<Vec<_>>();
             if let Some(value) = fuse(
                 program.vector,
                 region,
@@ -241,7 +254,11 @@ fn evaluate<T: Cell>(
                 // Preserve original slot numbering; no observer of these
                 // intermediate slots exists outside the fused region.
                 slots.resize(region.end, usize::MAX);
+                shapes.resize(region.end, Vec::new());
+                ranges.resize(region.end, 0..0);
                 slots.push(roots.len());
+                shapes.push(value.shape.clone());
+                ranges.push(0..value.cells.len());
                 roots.push(Some(value));
                 skip_until = region.end;
                 continue;
@@ -249,6 +266,81 @@ fn evaluate<T: Cell>(
         }
         if matches!(stage.action, Action::Alias) {
             slots.push(*slots.get(stage.index).ok_or_else(protocol)?);
+            shapes.push(shapes.get(stage.index).ok_or_else(protocol)?.clone());
+            ranges.push(ranges.get(stage.index).ok_or_else(protocol)?.clone());
+            continue;
+        }
+        if matches!(stage.action, Action::Flatten) {
+            let root = *slots.get(stage.index).ok_or_else(protocol)?;
+            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+            slots.push(root);
+            shapes.push(vec![range.len()]);
+            ranges.push(range);
+            continue;
+        }
+        if matches!(stage.action, Action::Reshape) {
+            let root = *slots.get(stage.index).ok_or_else(protocol)?;
+            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+            let axes = stage.reshape.as_ref().ok_or_else(protocol)?;
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            let axes = view_ops::resolve_axes(axes, &shapes)
+                .ok_or_else(protocol)?
+                .map_err(|error| tensor_failure(site, error))?;
+            let shape = view_ops::reshape_dimensions(range.len(), &axes)
+                .map_err(|error| tensor_failure(site, error))?;
+            slots.push(root);
+            shapes.push(shape);
+            ranges.push(range);
+            continue;
+        }
+        if matches!(stage.action, Action::Slice) {
+            let [axis, start, end] = stage.operands.as_slice() else {
+                return Err(protocol());
+            };
+            let root = *slots.get(stage.index).ok_or_else(protocol)?;
+            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+            let source = roots
+                .get(root)
+                .and_then(Option::as_ref)
+                .ok_or_else(protocol)?;
+            let cells = source.cells.get(range.clone()).ok_or_else(protocol)?;
+            let shape = shapes.get(stage.index).ok_or_else(protocol)?;
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            let layout = view_ops::slice_layout(shape, *axis, *start, *end)
+                .map_err(|error| tensor_failure(site, error))?;
+            if cells.len() != volume_checked(shape).map_err(|error| tensor_failure(site, error))? {
+                return Err(protocol());
+            }
+            if layout.contiguous() {
+                let first = range
+                    .start
+                    .checked_add(layout.first())
+                    .ok_or_else(protocol)?;
+                let last = first.checked_add(layout.len()).ok_or_else(protocol)?;
+                if last > range.end {
+                    return Err(protocol());
+                }
+                slots.push(root);
+                shapes.push(layout.shape);
+                ranges.push(first..last);
+            } else {
+                let mut output = staging::<T>(layout.len())?;
+                allocations += usize::from(!output.is_empty());
+                let width = layout.selected * layout.inner;
+                for outer in 0..layout.leading {
+                    let from = (outer * layout.axis_extent + layout.start) * layout.inner;
+                    let to = outer * width;
+                    output[to..to + width]
+                        .copy_from_slice(cells.get(from..from + width).ok_or_else(protocol)?);
+                }
+                slots.push(roots.len());
+                ranges.push(0..output.len());
+                shapes.push(layout.shape.clone());
+                roots.push(Some(Value {
+                    cells: Cow::Owned(output),
+                    shape: layout.shape,
+                }));
+            }
             continue;
         }
         let value = if matches!(stage.action, Action::Input) {
@@ -264,12 +356,24 @@ fn evaluate<T: Cell>(
                     Cow::Owned(cells) => Some(cells),
                     Cow::Borrowed(_) => None,
                 });
-            let args = stage
+            let views = stage
                 .operands
                 .iter()
-                .map(|&slot| roots.get(*slots.get(slot)?)?.as_ref())
+                .map(|&slot| {
+                    Some(Value {
+                        cells: Cow::Borrowed(
+                            roots
+                                .get(*slots.get(slot)?)?
+                                .as_ref()?
+                                .cells
+                                .get(ranges.get(slot)?.clone())?,
+                        ),
+                        shape: shapes.get(slot)?.clone(),
+                    })
+                })
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(protocol)?;
+            let args = views.iter().collect::<Vec<_>>();
             invoke(
                 program.vector,
                 stage,
@@ -280,6 +384,8 @@ fn evaluate<T: Cell>(
             )?
         };
         slots.push(roots.len());
+        shapes.push(value.shape.clone());
+        ranges.push(0..value.cells.len());
         roots.push(Some(value));
     }
     let result = roots
@@ -287,13 +393,17 @@ fn evaluate<T: Cell>(
         .and_then(Option::as_ref)
         .ok_or_else(protocol)?;
     let mut rendered = format!("⟨{}: ", program.label);
-    if result.cells.is_empty() {
+    let result_cells = result
+        .cells
+        .get(ranges.get(program.result).ok_or_else(protocol)?.clone())
+        .ok_or_else(protocol)?;
+    if result_cells.is_empty() {
         rendered.push_str("[]");
     } else {
         render(
             &mut rendered,
-            &result.shape,
-            &mut result.cells.iter().copied(),
+            shapes.get(program.result).ok_or_else(protocol)?,
+            &mut result_cells.iter().copied(),
         );
     }
     rendered.push_str("⟩\n");
@@ -558,11 +668,25 @@ fn invoke<T: Cell>(
             };
             source.cells.len()
         }
+        Action::GradientSquare => {
+            let [source, loss] = operands else {
+                return Err(protocol());
+            };
+            if source.shape.is_empty() || !loss.shape.is_empty() {
+                return Err(protocol());
+            }
+            result_shape.clone_from(&source.shape);
+            source.cells.len()
+        }
         _ => 1,
     };
     if matches!(
         stage.action,
-        Action::Pointwise | Action::Filter | Action::Matmul | Action::SwapAxes
+        Action::Pointwise
+            | Action::Filter
+            | Action::Matmul
+            | Action::SwapAxes
+            | Action::GradientSquare
     ) {
         if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
             output = cells;
@@ -595,7 +719,7 @@ fn invoke<T: Cell>(
                 output.truncate(written);
                 result_shape = vec![written];
             }
-            Action::Pointwise | Action::Matmul | Action::SwapAxes => {}
+            Action::Pointwise | Action::Matmul | Action::SwapAxes | Action::GradientSquare => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
         1 => return Err(arithmetic_failure(vector, stage, failure, logical_limit)?),

@@ -93,6 +93,20 @@ fn explain_array(
         match stage.action {
             Action::Input => writeln!(out, "admit input={}", stage.index).unwrap(),
             Action::Alias => writeln!(out, "alias source-slot={}", stage.index).unwrap(),
+            Action::Flatten | Action::Reshape | Action::Slice => {
+                let kind = match stage.action {
+                    Action::Flatten => "flatten-view",
+                    Action::Reshape => "reshape-view",
+                    Action::Slice => "slice-view",
+                    _ => unreachable!(),
+                };
+                writeln!(
+                    out,
+                    "{kind} source-slot={} parameters={:?}",
+                    stage.index, stage.operands
+                )
+                .unwrap();
+            }
             action => {
                 let kind = match action {
                     Action::Scalar => "scalar",
@@ -102,7 +116,12 @@ fn explain_array(
                     Action::Filter => "filter",
                     Action::Matmul => "matmul",
                     Action::SwapAxes => "swap-axes",
-                    Action::Input | Action::Alias => unreachable!(),
+                    Action::GradientSquare => "gradient-square",
+                    Action::Input
+                    | Action::Alias
+                    | Action::Flatten
+                    | Action::Reshape
+                    | Action::Slice => unreachable!(),
                 };
                 writeln!(
                     out,

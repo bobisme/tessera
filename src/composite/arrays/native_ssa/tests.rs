@@ -30,6 +30,25 @@ enum Value {
     Dense(Vec<Constant>),
 }
 
+fn slice_value(
+    value: &Value,
+    shape: &[usize],
+    axis: usize,
+    start: usize,
+    end: usize,
+) -> Result<Value, ExecutionFailure> {
+    let Value::Dense(values) = value else {
+        unreachable!("slice requires dense input")
+    };
+    let layout = view_ops::slice_layout(shape, axis, start, end).unwrap();
+    let mut out = Vec::with_capacity(layout.len());
+    for outer in 0..layout.leading {
+        let offset = (outer * layout.axis_extent + start) * layout.inner;
+        out.extend_from_slice(&values[offset..offset + layout.selected * layout.inner]);
+    }
+    Ok(Value::Dense(out))
+}
+
 fn evaluate(
     module: Verified<'_>,
     call: &Invocation,
@@ -118,6 +137,7 @@ fn run(
                 Value::Dense(cells.to_vec())
             })
         },
+        slice_value,
         |module, call, inputs| evaluate(module, call, inputs, failures),
     )
 }
@@ -158,6 +178,267 @@ fn ranked<T: Element>(
         });
     assert_eq!(got, expected, "{source}\nargs: {dims}");
     (got, sites.into_iter().map(|(_, lane)| lane).collect())
+}
+
+#[test]
+fn square_reverse_storage_contract_checks_read_and_private_write() {
+    use ssa::storage::{Contract, Contracts, Param};
+    for element in [ssa::Scalar::F32, ssa::Scalar::F64] {
+        let mut module = ssa::Module::default();
+        let (id, _) = kernel::compile(
+            &mut module,
+            Kernel::GradientSquare,
+            element,
+            false,
+            "gradient",
+            "grad",
+            ssa::Origin::default(),
+        )
+        .unwrap();
+        let mut contracts = Contracts::new();
+        contracts.insert(
+            id,
+            Contract {
+                params: vec![Param::Read, Param::Scalar, Param::Write],
+                results: vec![],
+            },
+        );
+        module.verify().unwrap().verify_storage(&contracts).unwrap();
+        contracts.get_mut(&id).unwrap().params[2] = Param::Read;
+        assert!(module.verify().unwrap().verify_storage(&contracts).is_err());
+        let mut bad = module.clone();
+        let body = bad.functions[id.0].body.as_mut().unwrap();
+        let source = body.blocks[0].params[0];
+        let mut changed = false;
+        for block in &mut body.blocks {
+            for instruction in &mut block.instructions {
+                if let ssa::Op::Store(buffer, ..) = &mut instruction.op {
+                    *buffer = source;
+                    changed = true;
+                }
+            }
+        }
+        assert!(changed);
+        assert!(gradient::verify_kernel(&bad, id).is_err());
+    }
+}
+
+#[test]
+fn square_sum_reverse_accumulates_shared_target_in_order() {
+    use Constant::{F32, F64};
+    let real = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x * x),x)\n";
+    let encode64 = |x: f64| F64(x.to_bits());
+    let (result, _) = ranked(real, &[-0.0, 1.5, -2.0], "", encode64);
+    assert_eq!(
+        result.unwrap(),
+        (
+            Value::Dense(vec![encode64(0.0), encode64(3.0), encode64(-4.0)]),
+            vec![3]
+        )
+    );
+    assert_eq!(
+        ranked(real, &[], "", encode64).0.unwrap(),
+        (Value::Dense(vec![]), vec![0])
+    );
+    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x * x),x)\n";
+    let encode32 = |x: f32| F32(x.to_bits());
+    let (result, _) = ranked(single, &[-0.0, 1.5, -2.0], "", encode32);
+    assert_eq!(
+        result.unwrap(),
+        (
+            Value::Dense(vec![encode32(0.0), encode32(3.0), encode32(-4.0)]),
+            vec![3]
+        )
+    );
+    assert!(ranked(single, &[f32::MAX], "", encode32).0.is_err());
+    let edge32 = [f32::from_bits(1), -f32::from_bits(1), 1.5e19];
+    assert!(ranked(single, &edge32, "", encode32).0.is_ok());
+    assert!(ranked(single, &[1.5e19, 1.5e19], "", encode32).0.is_err());
+    let edge64 = [f64::from_bits(1), -f64::from_bits(1), 1.2e154];
+    assert!(ranked(real, &edge64, "", encode64).0.is_ok());
+    assert!(ranked(real, &[1.2e154, 1.2e154], "", encode64).0.is_err());
+    let shared_view =
+        "f : Matrix Real m n → Matrix Real m n\nf(x) ←\n  y ← x → flatten\n  grad(sum (y * y),x)\n";
+    let (result, _) = ranked(shared_view, &[1.0, -2.0, 3.0, -4.0], "m=2,n=2", encode64);
+    assert_eq!(
+        result.unwrap(),
+        (
+            Value::Dense(vec![
+                encode64(2.0),
+                encode64(-4.0),
+                encode64(6.0),
+                encode64(-8.0)
+            ]),
+            vec![2, 2]
+        )
+    );
+    let flat = "f : Matrix Real m n → Matrix Real m n\nf(x) ← grad(sum ((x → flatten) * (x → flatten)),x)\n";
+    // Two syntactically distinct views are not admitted by this first rule.
+    assert!(Program::parse(flat).unwrap().native_array(None).is_err());
+}
+
+#[test]
+fn fixed_and_inferred_reshape_views_match_reference() {
+    use Constant::I64 as I;
+    let source = "f : Vec Int n → Matrix Int 2 _\nf(x) ← x → reshape [2,_]\n";
+    assert_eq!(
+        ranked(source, &[1, 2, 3, 4, 5, 6], "", I).0.unwrap(),
+        (
+            Value::Dense(vec![I(1), I(2), I(3), I(4), I(5), I(6)]),
+            vec![2, 3]
+        )
+    );
+    assert_eq!(
+        ranked(source, &[], "", I).0.unwrap(),
+        (Value::Dense(vec![]), vec![2, 0])
+    );
+    assert!(ranked(source, &[1, 2, 3], "", I).0.is_err());
+    let zero = "f : Vec Int n → Matrix Int 0 _\nf(x) ← x → reshape [0,_]\n";
+    assert!(Program::parse(zero).is_err());
+    let fixed = "f : Vec Int n → Matrix Int 2 3\nf(x) ← x → reshape [2,3]\n";
+    assert!(ranked(fixed, &[1, 2, 3], "", I).0.is_err());
+    let empty_fixed = "f : Vec Int n → Matrix Int 0 3\nf(x) ← x → reshape [0,3]\n";
+    assert_eq!(
+        ranked(empty_fixed, &[], "", I).0.unwrap(),
+        (Value::Dense(vec![]), vec![0, 3])
+    );
+    let symbolic = "f : Matrix Int m n → Matrix Int n m\nf(x) ← x → reshape [n,m]\n";
+    assert_eq!(
+        ranked(symbolic, &[1, 2, 3, 4, 5, 6], "m=2,n=3", I)
+            .0
+            .unwrap(),
+        (
+            Value::Dense(vec![I(1), I(2), I(3), I(4), I(5), I(6)]),
+            vec![3, 2]
+        )
+    );
+    let inferred = "f : Matrix Int m n → Matrix Int n _\nf(x) ← x → reshape [n,_]\n";
+    assert!(ranked(inferred, &[], "m=2,n=0", I).0.is_err());
+    let product = "f : Matrix Int m n → Matrix Int _ 1\nf(x) ← x → reshape [m*n,1]\n";
+    assert_eq!(
+        ranked(product, &[1, 2, 3, 4, 5, 6], "m=2,n=3", I)
+            .0
+            .unwrap(),
+        (
+            Value::Dense(vec![I(1), I(2), I(3), I(4), I(5), I(6)]),
+            vec![6, 1]
+        )
+    );
+    assert_eq!(
+        ranked(product, &[], "m=0,n=3", I).0.unwrap(),
+        (Value::Dense(vec![]), vec![0, 1])
+    );
+}
+
+#[test]
+fn sliced_views_match_reference_across_axes_and_empty_shapes() {
+    use Constant::I64 as I;
+    let rows = "f : Matrix Int m n → Matrix Int 2 n\nf(x) ← x → sliceAxis 0 1 3\n";
+    assert_eq!(
+        ranked(rows, &[1, 2, 3, 4, 5, 6, 7, 8], "m=4,n=2", I)
+            .0
+            .unwrap(),
+        (Value::Dense(vec![I(3), I(4), I(5), I(6)]), vec![2, 2])
+    );
+    assert!(ranked(rows, &[1, 2], "m=1,n=2", I).0.is_err());
+    let columns = "f : Matrix Int m n → Matrix Int m 2\nf(x) ← x → sliceAxis 1 1 3\n";
+    assert_eq!(
+        ranked(columns, &[1, 2, 3, 4, 5, 6, 7, 8], "m=2,n=4", I)
+            .0
+            .unwrap(),
+        (Value::Dense(vec![I(2), I(3), I(6), I(7)]), vec![2, 2])
+    );
+    assert_eq!(
+        ranked(columns, &[], "m=0,n=4", I).0.unwrap(),
+        (Value::Dense(vec![]), vec![0, 2])
+    );
+    let nested =
+        "f : Matrix Int m n → Vec Int _\nf(x) ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → flatten\n";
+    assert_eq!(
+        ranked(nested, &(1..=16).collect::<Vec<_>>(), "m=4,n=4", I)
+            .0
+            .unwrap(),
+        (Value::Dense(vec![I(6), I(7), I(10), I(11)]), vec![4])
+    );
+    let single = "f : Matrix F32 m n → Matrix F32 m 2\nf(x) ← x → sliceAxis 1 1 3\n";
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    assert_eq!(
+        ranked(
+            single,
+            &[1.0f32, -0.0, 3.5, 4.0, 5.0, 6.0],
+            "m=2,n=3",
+            encode
+        )
+        .0
+        .unwrap(),
+        (
+            Value::Dense(vec![encode(-0.0), encode(3.5), encode(5.0), encode(6.0)]),
+            vec![2, 2]
+        )
+    );
+    let real = "f : Matrix Real m n → Vec Real _\nf(x) ← x → sliceAxis 1 1 3 → flatten\n";
+    let encode = |x: f64| Constant::F64(x.to_bits());
+    assert_eq!(
+        ranked(real, &[1.0f64, -0.0, 3.5, 4.0, 5.0, 6.0], "m=2,n=3", encode)
+            .0
+            .unwrap(),
+        (
+            Value::Dense(vec![encode(-0.0), encode(3.5), encode(5.0), encode(6.0)]),
+            vec![4]
+        )
+    );
+}
+
+#[test]
+fn flatten_views_retain_roots_and_match_ranked_reference() {
+    use Constant::{F32, F64, I64};
+    let view_only = "f : Matrix Int m n → Vec Int _\nf(x) ← x → flatten\n";
+    let (view, _) = ranked(view_only, &[1, 2, 3, 4], "m=2,n=2", I64);
+    assert_eq!(
+        view.unwrap(),
+        (Value::Dense(vec![I64(1), I64(2), I64(3), I64(4)]), vec![4])
+    );
+    let swapped = "f : Matrix Int m n → Vec Int _\nf(x) ← x → transpose → flatten\n";
+    let (view, _) = ranked(swapped, &[1, 2, 3, 4, 5, 6], "m=2,n=3", I64);
+    assert_eq!(
+        view.unwrap(),
+        (
+            Value::Dense(vec![I64(1), I64(4), I64(2), I64(5), I64(3), I64(6)]),
+            vec![6]
+        )
+    );
+    let source = "f : Matrix Int m n → Vec Int _\nf(x) ← (x → flatten) + (x → flatten)\n";
+    let (result, _) = ranked(source, &[1, 2, 3, 4, 5, 6], "m=2,n=3", I64);
+    assert_eq!(
+        result.unwrap(),
+        (
+            Value::Dense(vec![I64(2), I64(4), I64(6), I64(8), I64(10), I64(12)]),
+            vec![6]
+        )
+    );
+    let (empty, _) = ranked(source, &[], "m=2,n=0", I64);
+    assert_eq!(empty.unwrap(), (Value::Dense(vec![]), vec![0]));
+    let overflow = ranked(source, &[i64::MAX], "m=1,n=1", I64).0;
+    assert!(overflow.is_err());
+    let intermediate =
+        "f : Matrix Int m n → Vec Int _\nf(x) ← ((x + x) → flatten) + (x → flatten)\n";
+    let (got, _) = ranked(intermediate, &[1, 2, 3, 4], "m=2,n=2", I64);
+    assert_eq!(
+        got.unwrap(),
+        (Value::Dense(vec![I64(3), I64(6), I64(9), I64(12)]), vec![4])
+    );
+    let f32_source = "f : Matrix F32 m n → F32\nf(x) ← sum (x → flatten)\n";
+    let (f32_result, _) = ranked(f32_source, &[1.5f32, 2.5], "m=1,n=2", |x| F32(x.to_bits()));
+    assert_eq!(
+        f32_result.unwrap(),
+        (Value::Scalar(F32(4f32.to_bits())), vec![])
+    );
+    let real_source = "f : Matrix Real m n → Real\nf(x) ← sum (x → flatten)\n";
+    let (real_result, _) = ranked(real_source, &[1.5f64, 2.5], "m=1,n=2", |x| F64(x.to_bits()));
+    assert_eq!(
+        real_result.unwrap(),
+        (Value::Scalar(F64(4f64.to_bits())), vec![])
+    );
 }
 
 #[test]
@@ -380,6 +661,7 @@ fn shaped_invocation_uses_the_logical_slice_of_each_backing() {
                     .collect(),
             ))
         },
+        slice_value,
         |module, call, inputs| evaluate(module, call, inputs, &mut vec![]),
     );
     assert_eq!(got, Ok((Value::Scalar(I(23)), vec![])));

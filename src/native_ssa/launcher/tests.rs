@@ -81,6 +81,7 @@ fn verified_reuse_on_real_array_launcher() {
                 index: 0,
                 operands: vec![],
                 axes: None,
+                reshape: None,
                 arithmetic: vec![],
                 shape_error: None,
             };
@@ -241,6 +242,7 @@ fn reuse_falls_back_for_incompatible_or_unsupported_array_plans() {
 }
 
 mod fusion;
+mod views;
 
 #[test]
 fn fusion_metadata_refuses_reuse_without_disabling_fusion() {

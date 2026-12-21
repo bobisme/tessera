@@ -5,14 +5,19 @@ use super::*;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa as ssa;
+use crate::native_ssa::launcher::array_wire::{ViewAxis, ViewFactor};
 
 mod bind;
 mod fusion;
+mod gradient;
 mod kernel;
 mod launcher;
+mod reshape;
 pub(crate) mod retained;
 #[cfg(test)]
 mod tests;
+#[path = "../../../runtime/native_cpu/launcher_views.rs"]
+mod view_ops;
 
 pub(crate) use bind::{DenseInput, InputLayout};
 
@@ -28,6 +33,7 @@ enum Kernel {
     Sum,
     Positive,
     Matmul,
+    GradientSquare,
     SwapAxes {
         axes: [usize; 2],
         rank: usize,
@@ -48,6 +54,17 @@ struct Stage {
 
 enum StepAction {
     Input(usize),
+    Flatten(usize),
+    Reshape {
+        source: usize,
+        axes: Vec<ViewAxis>,
+    },
+    Slice {
+        source: usize,
+        axis: usize,
+        start: usize,
+        end: usize,
+    },
     Run(Stage),
 }
 
@@ -119,6 +136,45 @@ impl<'a> NativeArray<'a> {
         for (index, step) in plan.steps.iter().enumerate() {
             if let Argument(input) = step.op {
                 entry.steps.push(StepAction::Input(input));
+                continue;
+            }
+            if matches!(step.op, Flatten) {
+                if plan.slots[step.src].is_empty() {
+                    return Err(
+                        entry.refuse(index, "scalar flatten needs scalar-buffer adaptation")
+                    );
+                }
+                entry.steps.push(StepAction::Flatten(step.src));
+                continue;
+            }
+            if let Reshape(axes) = &step.op {
+                if plan.slots[step.src].is_empty() || plan.slots[index + 1].is_empty() {
+                    return Err(
+                        entry.refuse(index, "scalar reshape needs scalar-buffer adaptation")
+                    );
+                }
+                let axes = axes.iter().map(|axis| reshape::bind_axis(plan, step, index, axis))
+                    .collect::<Option<Vec<_>>>().ok_or_else(|| entry.refuse(index, "reshape axes require fixed dimensions, one inferred axis, or direct prior shape witnesses"))?;
+                entry.steps.push(StepAction::Reshape {
+                    source: step.src,
+                    axes,
+                });
+                continue;
+            }
+            if let Slice(axis, start, end) = step.op {
+                entry.steps.push(StepAction::Slice {
+                    source: step.src,
+                    axis,
+                    start,
+                    end,
+                });
+                continue;
+            }
+            if let Grad(loss) = step.op {
+                if !gradient::square_sum(plan, index, loss, element) {
+                    return Err(entry.refuse(index, "outside the supported native reverse slice"));
+                }
+                entry.add_stage(index, Kernel::GradientSquare, vec![step.src, loss], false)?;
                 continue;
             }
             let (kernel, args) = ranked_kernel(plan, index, element)
@@ -228,6 +284,9 @@ impl<'a> NativeArray<'a> {
             origin,
         )
         .map_err(invalid_ssa)?;
+        if matches!(operation, Kernel::GradientSquare) {
+            gradient::verify_kernel(&self.module, function)?;
+        }
         self.steps.push(StepAction::Run(Stage {
             function,
             kernel: operation,
@@ -381,6 +440,20 @@ impl<'a> NativeArray<'a> {
     ) -> ExecutionFailure {
         match self.source {
             Source::Ranked(_) => {
+                if matches!(kernel, Kernel::GradientSquare) {
+                    let Source::Ranked(plan) = self.source else {
+                        unreachable!()
+                    };
+                    let square = index - 2;
+                    return self.remap(plan.backward_failure(
+                        TensorFailure::Backward {
+                            slot: square + 1,
+                            line: plan.steps[square].line,
+                            failure: Box::new(TensorFailure::arithmetic("non-finite gradient")),
+                        },
+                        Some(&plan.steps[index]),
+                    ));
+                }
                 if matches!(kernel, Kernel::Matmul) {
                     // The private reply includes the cell lane. The Rust
                     // diagnostic has no index for matrix arithmetic.
@@ -419,6 +492,12 @@ impl<'a> NativeArray<'a> {
         let mut scalars = vec![];
         let (shape, capacity) = match stage.kernel {
             Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
+            Kernel::GradientSquare => {
+                let shape = shapes[stage.operands[0]].clone();
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                (shape, Some(count))
+            }
             Kernel::Matmul => {
                 let left = &shapes[stage.operands[0]];
                 let right = &shapes[stage.operands[1]];
@@ -521,6 +600,7 @@ impl BoundArray<'_, '_> {
     pub(crate) fn run<T>(
         &self,
         mut input: impl FnMut(usize, &InputLayout, ssa::Scalar) -> Result<T, ExecutionFailure>,
+        mut slice: impl FnMut(&T, &[usize], usize, usize, usize) -> Result<T, ExecutionFailure>,
         mut invoke: impl FnMut(
             ssa::Verified<'_>,
             &Invocation,
@@ -531,6 +611,7 @@ impl BoundArray<'_, '_> {
         let module = entry.verified()?;
         let mut admit = |i| input(i, &self.binding.inputs[i], entry.element);
         let mut values = vec![Some(admit(0)?)];
+        let mut roots = vec![0usize];
         let mut shapes = vec![self.binding.inputs[0].shape.clone()];
         for (index, next) in entry.steps.iter().map(Some).chain([None]).enumerate() {
             if let Source::Ranked(plan) = entry.source {
@@ -538,14 +619,50 @@ impl BoundArray<'_, '_> {
                     .map_err(|failure| entry.remap(failure))?;
             }
             let Some(next) = next else { break };
-            let (value, shape) = match next {
-                StepAction::Input(i) => (admit(*i)?, self.binding.inputs[*i].shape.clone()),
+            let (root, shape) = match next {
+                StepAction::Input(i) => {
+                    values.push(Some(admit(*i)?));
+                    (values.len() - 1, self.binding.inputs[*i].shape.clone())
+                }
+                StepAction::Flatten(src) => {
+                    let len = volume_checked(&shapes[*src])
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    (roots[*src], vec![len])
+                }
+                StepAction::Reshape { source, axes } => {
+                    let len = volume_checked(&shapes[*source])
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    let axes = view_ops::resolve_axes(axes, &shapes)
+                        .ok_or_else(protocol_error)?
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    let shape = view_ops::reshape_dimensions(len, &axes)
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    (roots[*source], shape)
+                }
+                StepAction::Slice {
+                    source,
+                    axis,
+                    start,
+                    end,
+                } => {
+                    let layout = view_ops::slice_layout(&shapes[*source], *axis, *start, *end)
+                        .map_err(|error| entry.array_failure(index, error))?;
+                    let value = slice(
+                        values[roots[*source]].as_ref().expect("typed operand"),
+                        &shapes[*source],
+                        *axis,
+                        *start,
+                        *end,
+                    )?;
+                    values.push(Some(value));
+                    (values.len() - 1, layout.shape)
+                }
                 StepAction::Run(stage) => {
                     let call = entry.prepare(index, stage, &shapes)?;
                     let args = stage
                         .operands
                         .iter()
-                        .map(|&i| values[i].as_ref().expect("typed operand"))
+                        .map(|&i| values[roots[i]].as_ref().expect("typed operand"))
                         .collect::<Vec<_>>();
                     match invoke(module, &call, &args)? {
                         KernelReply::Success { value, written } => {
@@ -556,7 +673,8 @@ impl BoundArray<'_, '_> {
                                 }
                                 (_, None) => call.shape,
                             };
-                            (value, shape)
+                            values.push(Some(value));
+                            (values.len() - 1, shape)
                         }
                         KernelReply::Failed { site, lane }
                             if Some(site) == stage.sites.arithmetic
@@ -585,11 +703,11 @@ impl BoundArray<'_, '_> {
                     }
                 }
             };
-            values.push(Some(value));
+            roots.push(root);
             shapes.push(shape);
         }
         Ok((
-            values[entry.result].take().expect("typed output"),
+            values[roots[entry.result]].take().expect("typed output"),
             std::mem::take(&mut shapes[entry.result]),
         ))
     }
@@ -608,6 +726,7 @@ impl Kernel {
         match self {
             Self::Sum => "sum overflow",
             Self::Binary { .. } => "elementwise overflow or division by zero",
+            Self::GradientSquare => "non-finite gradient",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
         }
     }

@@ -105,6 +105,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         source.with_file_name("launcher_snapshot.rs"),
         source.with_file_name("launcher_array_wire.rs"),
         source.with_file_name("launcher_arrays.rs"),
+        source.with_file_name("launcher_views.rs"),
         source.with_file_name("launcher_reuse.rs"),
         runtime_dir.join("../../src/array_view.rs"),
         runtime_dir.join("../../src/observe/array_paths.rs"),

@@ -3,6 +3,7 @@ use crate::FailureClass;
 use crate::native_ssa::builder::Builder;
 
 pub(super) mod fusion;
+mod gradient;
 
 #[derive(Clone, Copy)]
 pub(super) struct Sites {
@@ -35,6 +36,7 @@ pub(super) fn compile(
         Kernel::Sum if scalar_sum => (vec![ty], vec![ty], false, false, true),
         Kernel::Sum => (vec![buffer], vec![ty], true, false, true),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
+        Kernel::GradientSquare => (vec![buffer, ty, buffer], vec![], true, true, true),
         Kernel::Matmul => (
             vec![
                 buffer,
@@ -142,6 +144,10 @@ pub(super) fn compile(
             }
             Kernel::Sum => vec![builder.sum(args[0], element, scalar_sum)?],
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
+            Kernel::GradientSquare => {
+                builder.gradient_square(args[0], args[2], element)?;
+                vec![]
+            }
             Kernel::Matmul => {
                 builder.matmul(&args, element)?;
                 vec![]

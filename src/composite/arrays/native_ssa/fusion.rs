@@ -32,6 +32,25 @@ impl NativeArray<'_> {
                 for &slot in &stage.operands {
                     last_use[slot] = Some(index);
                 }
+            } else if let StepAction::Flatten(slot) = action {
+                last_use[*slot] = Some(index);
+            } else if let StepAction::Reshape { source, axes } = action {
+                last_use[*source] = Some(index);
+                for axis in axes {
+                    match axis {
+                        ViewAxis::Slot(slot, _) => last_use[*slot] = Some(index),
+                        ViewAxis::Product(factors) => {
+                            for factor in factors {
+                                if let ViewFactor::Slot(slot, _) = factor {
+                                    last_use[*slot] = Some(index);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            } else if let StepAction::Slice { source, .. } = action {
+                last_use[*source] = Some(index);
             }
         }
         last_use[self.result] = Some(self.steps.len());
@@ -58,6 +77,9 @@ impl NativeArray<'_> {
             match &self.steps[index] {
                 StepAction::Run(stage) => Ok(stage),
                 StepAction::Input(_) => Err("input-admission"),
+                StepAction::Flatten(_) => Err("flatten-view"),
+                StepAction::Reshape { .. } => Err("reshape-view"),
+                StepAction::Slice { .. } => Err("slice-view"),
             }
         };
         let mut barrier = |start, before, reason| {
@@ -187,5 +209,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Positive => "filter",
         Kernel::Matmul => "matmul",
         Kernel::SwapAxes { .. } => "layout-change",
+        Kernel::GradientSquare { .. } => "reverse-pass",
     }
 }

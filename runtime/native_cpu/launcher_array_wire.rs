@@ -23,6 +23,10 @@ pub enum Action {
     Alias = 7,
     Matmul = 8,
     SwapAxes = 9,
+    Flatten = 10,
+    GradientSquare = 11,
+    Reshape = 12,
+    Slice = 13,
 }
 
 impl Action {
@@ -37,6 +41,10 @@ impl Action {
             7 => Self::Alias,
             8 => Self::Matmul,
             9 => Self::SwapAxes,
+            10 => Self::Flatten,
+            11 => Self::GradientSquare,
+            12 => Self::Reshape,
+            13 => Self::Slice,
             _ => return None,
         })
     }
@@ -92,8 +100,23 @@ pub struct Stage<'a> {
     pub index: usize,
     pub operands: Vec<usize>,
     pub axes: Option<[usize; 2]>,
+    pub reshape: Option<Vec<ViewAxis>>,
     pub arithmetic: Vec<(usize, Diagnostic<'a>)>,
     pub shape_error: Option<Diagnostic<'a>>,
+}
+
+#[derive(Clone)]
+pub enum ViewAxis {
+    Infer,
+    Fixed(usize),
+    Slot(usize, usize),
+    Product(Vec<ViewFactor>),
+}
+
+#[derive(Clone, Copy)]
+pub enum ViewFactor {
+    Fixed(usize),
+    Slot(usize, usize),
 }
 
 pub struct Boundary<'a> {
@@ -183,7 +206,18 @@ impl<'a> Array<'a> {
                 let action = Action::decode(cursor.byte()?)?;
                 let index = cursor.number()?;
                 let operands = cursor.byte()?;
-                if operands > 2 {
+                if operands
+                    > if matches!(action, Action::Slice) {
+                        3
+                    } else {
+                        2
+                    }
+                {
+                    return None;
+                }
+                if matches!(action, Action::Slice) && operands != 3
+                    || matches!(action, Action::Reshape | Action::Flatten) && operands != 0
+                {
                     return None;
                 }
                 let operands = (0..operands)
@@ -191,6 +225,51 @@ impl<'a> Array<'a> {
                     .collect::<Option<Vec<_>>>()?;
                 let axes = if matches!(action, Action::SwapAxes) {
                     Some([usize::from(cursor.byte()?), usize::from(cursor.byte()?)])
+                } else {
+                    None
+                };
+                let reshape = if matches!(action, Action::Reshape) {
+                    let rank = cursor.byte()?;
+                    if rank > 8 {
+                        return None;
+                    }
+                    let axes = (0..rank)
+                        .map(|_| match cursor.byte()? {
+                            0 => Some(ViewAxis::Infer),
+                            1 => Some(ViewAxis::Fixed(cursor.wide()?)),
+                            2 => Some(ViewAxis::Slot(
+                                cursor.number()?,
+                                usize::from(cursor.byte()?),
+                            )),
+                            3 => {
+                                let count = cursor.byte()?;
+                                if count < 2 || count > 64 {
+                                    return None;
+                                }
+                                let factors = (0..count)
+                                    .map(|_| match cursor.byte()? {
+                                        1 => Some(ViewFactor::Fixed(cursor.wide()?)),
+                                        2 => Some(ViewFactor::Slot(
+                                            cursor.number()?,
+                                            usize::from(cursor.byte()?),
+                                        )),
+                                        _ => None,
+                                    })
+                                    .collect::<Option<Vec<_>>>()?;
+                                Some(ViewAxis::Product(factors))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    if axes
+                        .iter()
+                        .filter(|axis| matches!(axis, ViewAxis::Infer))
+                        .count()
+                        > 1
+                    {
+                        return None;
+                    }
+                    Some(axes)
                 } else {
                     None
                 };
@@ -211,6 +290,7 @@ impl<'a> Array<'a> {
                     index,
                     operands,
                     axes,
+                    reshape,
                     arithmetic,
                     shape_error,
                 })
