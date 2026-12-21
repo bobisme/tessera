@@ -1,0 +1,21 @@
+use helpers (withInput, batch, reduce)
+use std.fs (tryReadText)
+
+count(ok, path) ← if isOk(tryReadText(path)) then ok + 1 else ok
+
+pub pure(items)
+  : Seq Int → Int
+  effects
+  ← withInput(reduce, (total, next) ↦ total + next, withInput(batch, n ↦ n + 1, items))
+
+pub main(paths)
+  : Seq String → Seq (Result String IOError)
+  effects
+    fs.read
+  ← withInput(batch, tryReadText, paths)
+
+pub countReads(paths)
+  : Seq String → Int
+  effects
+    fs.read
+  ← withInput(reduce, count, paths)

@@ -1,0 +1,7 @@
+use streams (producer)
+use helpers (drain)
+
+pub main(paths)
+  : Seq String → Result (Seq String) IOError
+  effects
+  ← drain(producer(paths))

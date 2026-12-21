@@ -17,6 +17,8 @@ mod failure;
 pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
 pub mod indexed;
 mod inference;
+#[cfg(feature = "durable-sqlite")]
+pub mod journal;
 pub mod memory;
 pub use inference::spec::{
     Claim, ClaimStatus, Discovery, EvidenceScope, ImplementationClaims, Kept, Learned, Library,

@@ -1657,9 +1657,26 @@ body contributes effects only where it is invoked. For example, given a
 `loadIf(enabled, path)` that can read a file, `loadIf(false)` creates a
 callback without reading; `map(loadIf(false), paths)` has possible
 effect `fs.read`, even though it never reads on that run. An empty
-`effects` bound rejects the invocation. Generic helpers that invoke a
-callback report callback variables until a caller supplies a known
-function.
+`effects` bound rejects the invocation.
+
+Generic helpers infer effect parameters from how they use their arguments:
+
+```tessera
+pub batch(callback, items) ← map(callback, items)
+pub total(step, items) ← fold(step, 0, items)
+```
+
+`tessera effects` shows `invoke callback/1` and `invoke step/2`,
+respectively. With JSON, `effect_parameters.invoke` maps parameter names to
+invocation arities, and `effect_parameters.pull` lists parameters whose
+streams may be pulled. These names identify the parameter from which the
+callable or stream originates, including when it comes from the result of
+invoking that parameter. The existing `callback_variables` list gives the
+names together. When a caller supplies known functions and streams,
+including through an imported helper, their uses contribute the instantiated
+effects and checked failures. An unresolved use cannot satisfy a declared
+effect bound. A bound describes possible operations; the provider still
+checks the effective grants before each operation dispatches.
 
 In the scalar interpreter, `map(callback, items)` (or
 `items → map(callback)`) accepts a sequence or vector and returns a `Seq`
@@ -1667,14 +1684,19 @@ in input order. It invokes the callback once per element and stops at the
 first checked failure. `tessera plan PATH --explain` shows the ordered
 callback region and its possible host operations. An empty input still
 evaluates the callback expression, but invokes no callback. Mapping runs
-on the interpreter, with no automatic parallel lifting.
+on the interpreter, with no automatic parallel lifting. `fold(step, seed,
+items)` invokes its two-argument callback from left to right with the current
+state and item. A checked failure prevents later invocations; returning a
+`Result` as data does not itself short-circuit `map` or `fold`.
 
 For [single-use streams](TYPES.md#single-use-streams), `effects` reports
-known producer effects separately as `Latent stream effects`. A function
-that constructs a producer can be pure even when its callback reads files.
-The `takeUpTo` consumer includes the callback's possible effects in its
-inferred set, even when a particular run requests zero items. `cancelStream`
-releases the continuation without invoking it.
+known producer effects and checked failures separately as latent. For a
+returned stream, `latent_stream_parameters` reports symbolic callback and
+upstream uses when the result is pulled. A producer can have an empty
+`effects` bound even when pulling it reads files; the bound covers
+construction. The `takeUpTo` consumer includes the producer's possible
+effects in its inferred set, even when a particular run requests zero
+items. `cancelStream` releases the continuation without invoking it.
 
 ```tessera
 use std.fs (readText)
@@ -2297,6 +2319,63 @@ charges for an unkeyed resend.
 This is a CPU interpreter simulation with in-memory commit boundaries and a
 single synchronous fake provider. Real persistence, provider fencing, retry
 scheduling, and crash recovery for deployed binaries are outside the model.
+
+### Store workflow transitions in SQLite
+
+Enable the `durable-sqlite` Cargo feature to use the Rust
+[`tessera::journal` API](src/journal.rs). It builds bundled SQLite with a C
+compiler and does not require CUDA. The feature is off by default.
+
+1. Provision a new path with `Journal::create(path, identity)`. Use
+   `Journal::open(path, identity)` on startup thereafter. Both return with
+   the SQLite writer lock held until the handle is dropped. `open` checks
+   the journal format, schema integrity, and exact program and state codec
+   identities and exercises a rollback-journal commit. Missing or unwritable
+   storage, incompatible identities, corrupt files, and an existing writer
+   are startup errors.
+2. Use `consumed_revision(workflow_id, event_id, bytes)` to check for a
+   committed input before evaluating the transition. Use `state(workflow_id)`
+   to get the current state and revision. Submit the computed state,
+   expected revision (`0` for a new workflow), stable
+   input ID and bytes, and ordered commands in one `commit(Transition)`.
+   Commands have stable operation IDs unique within the workflow. State,
+   input and command encodings belong to the caller.
+3. Acknowledge an input only when the lookup confirms it was already
+   consumed or `commit` returns `Applied` or `AlreadyApplied`. A retry
+   with the same workflow, event ID and encoded input returns the original
+   committed revision without applying the transition again. Different input
+   bytes for the same ID are an error. A new event calculated against an old
+   revision must be recomputed against the latest head.
+4. On restart, `recover()` returns heads and all committed intents in
+   workflow, revision and command order. Dispatch only committed intents.
+   The caller needs provider attempt and result records to decide which
+   intents can safely dispatch or retry. The journal does not track those
+   records or resume native frames.
+
+Use a local filesystem that honors SQLite locks and syncs. Keep the
+database and SQLite rollback journal together in a private writable
+directory; do not move, replace, or access the files through hard links
+while in use. Startup requires exclusive locking, `DELETE` rollback mode,
+`synchronous=EXTRA`, and foreign-key enforcement. SQLite may retain and
+invalidate the rollback journal while the lock is held. A SQLite error
+during operation requires dropping and reopening the handle before
+acknowledging or dispatching further work. A failed provision may leave a
+file for inspection; neither open nor commit falls back to volatile state.
+SQLite checks the storage structure and references. The caller must check
+that recovered state and command bytes are valid for the pinned codecs.
+
+Run the [Rust fixtures](src/journal/tests.rs) from the checkout:
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests
+```
+
+The Linux fixtures kill a process after uncommitted pages have been written
+and after commit, and reopen the same database in each case. They also
+exercise duplicate writers, corruption, incompatible versions, and real
+SQLite `SQLITE_FULL` through a database page limit.
 
 ### Run untrusted scalar code
 

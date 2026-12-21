@@ -3121,3 +3121,11 @@
 1797812877595774	tessera-i5b	itc:AQ		item.assign	bn-2ajx	{"action":"assign","agent":"tessera-i5b"}	blake3:g_J6B1mfgS4sFYY09ipNHceR8Oz16MbyLwD5Mm3UQhA
 1797812877808496	tessera-i5b	itc:AQ		item.move	bn-2wfx	{"state":"doing"}	blake3:sovpYcYlBV31uAKMI-MJnZRqXZNtLOgzbiGK-5goQaY
 1797812877813512	tessera-i5b	itc:AQ		item.assign	bn-2wfx	{"action":"assign","agent":"tessera-i5b"}	blake3:QUjK7AaI-_X8zZ4f3RvrVhPz1RbUV2KB8o3Zz-ZDv74
+1797813144779744	tessera-i5b	itc:AQ		item.move	bn-3j2t	{"reason":"Reviewed deferred invoke/pull specialization and fail-closed bounds. 25 integrated stream and ordered effect tests passed.","state":"done"}	blake3:ryDxkAkOsZh5Di0GfQtCuHMjJmw3IwWIQD2pNMP3qzM
+1797813151786252	tessera-i5b	itc:AQ		item.move	bn-1i52	{"state":"doing"}	blake3:k5Q8HTYDeI4Up9leTTHsB_eDZqYNcP0rKWU96DJL7xs
+1797813151793349	tessera-i5b	itc:AQ		item.assign	bn-1i52	{"action":"assign","agent":"tessera-i5b"}	blake3:XwTfq5Iq89kgsdLpd7WMtWEe8kUkggicXaLBhXJB8d8
+1797813151816018	tessera-i5b	itc:AQ		item.move	bn-1jg8	{"state":"doing"}	blake3:PFz2b8ihVQdi5u9Xyx7GZ_8ixQB-_-TVEeWgD1DqcUA
+1797813151827880	tessera-i5b	itc:AQ		item.assign	bn-1jg8	{"action":"assign","agent":"tessera-i5b"}	blake3:j0WR34rvvsOu4B4osv8QSG2kBxGaRLVpVjvkpKh-Baw
+1797813151849038	tessera-i5b	itc:AQ		item.move	bn-19db	{"state":"doing"}	blake3:L3acY35bybpniC50tgZQdXHf8awWsIwG_PNu6sgZn7E
+1797813151859531	tessera-i5b	itc:AQ		item.assign	bn-19db	{"action":"assign","agent":"tessera-i5b"}	blake3:FhjDtkHRNbpt_zwFlqWzrNgUM5AfcdQv9T3IKMsNRE4
+1797813178542522	tessera-i5b	itc:AQ		item.move	bn-2vfg	{"reason":"Reviewed write transaction, lock and durability checks, startup validation and fail-closed storage errors. Integrated journal suite passed 11 tests including child process kills and disk full.","state":"done"}	blake3:izczsa_1bW360ikJDJYu78Bc3TIgVEY1w0QuWeCbLMo

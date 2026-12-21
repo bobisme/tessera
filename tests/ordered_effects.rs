@@ -74,6 +74,120 @@ const APP: &str = include_str!("fixtures/ordered-effects/app.tes");
 const MAP: &str = include_str!("fixtures/ordered-effects/map.tes");
 
 #[test]
+fn higher_order_helpers_instantiate_ordered_map_and_fold_without_grant_escalation() {
+    let entry = "tests/fixtures/effect-parameters/app.tes";
+    let project = Project::load(entry).unwrap();
+    let linked = project.link_entry(Some("pure"), false).unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let empty = EffectGrants::default();
+    let mut no_provider = StreamProvider::<Vec<u8>>::new(None);
+    let mut bindings = EffectBindings::new(&mut no_provider, &empty, &empty, &empty);
+    for run in [OrderedPlan::run, OrderedPlan::reference] {
+        assert_eq!(
+            run(&plan, "[[2,3]]", false, &mut bindings).unwrap().0,
+            "⟨result: 7⟩"
+        );
+    }
+
+    let allowed = EffectGrants::default().read("b").read("a").read("abort");
+    let limited = EffectGrants::default().read("b").read("abort");
+    for (name, granted, denied) in [
+        (
+            "main",
+            "⟨result: [Ok(\"version 1\"), Ok(\"version 2\")]⟩",
+            "⟨result: [Ok(\"version 1\"), Err(Denied)]⟩",
+        ),
+        ("countReads", "⟨result: 2⟩", "⟨result: 1⟩"),
+    ] {
+        let linked = project.link_entry(Some(name), false).unwrap();
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        for run in [OrderedPlan::run, OrderedPlan::reference] {
+            for (operator, package, delegated, expected, reads) in [
+                (&allowed, &allowed, &allowed, granted, &["b", "a"][..]),
+                (&limited, &allowed, &allowed, denied, &["b"][..]),
+                (&allowed, &limited, &allowed, denied, &["b"][..]),
+                (&allowed, &allowed, &limited, denied, &["b"][..]),
+            ] {
+                let mut world = World::default();
+                let mut bindings = EffectBindings::new(&mut world, operator, package, delegated);
+                assert_eq!(
+                    run(&plan, r#"[["b","a"]]"#, false, &mut bindings)
+                        .unwrap()
+                        .0,
+                    expected
+                );
+                assert_eq!(
+                    world.events,
+                    reads
+                        .iter()
+                        .map(|path| Event::Read((*path).into()))
+                        .collect::<Vec<_>>()
+                );
+            }
+
+            let mut world = World::default();
+            let mut bindings = EffectBindings::new(&mut world, &allowed, &allowed, &allowed);
+            let failure = run(&plan, r#"[["b","abort","a"]]"#, false, &mut bindings).unwrap_err();
+            assert_eq!(failure.class, FailureClass::HostAbort);
+            assert_eq!(
+                world.events,
+                [Event::Read("b".into()), Event::Read("abort".into())]
+            );
+        }
+    }
+
+    for (fixture, operation) in [("bound", "map at"), ("fold-bound", "fold at")] {
+        let path = format!("tests/fixtures/effect-parameters/{fixture}.tes");
+        let error = Project::load(&path).unwrap_err();
+        for part in [
+            "effects bound",
+            "fs.read",
+            "withInput at",
+            operation,
+            "tryReadText at",
+        ] {
+            assert!(error.contains(part), "missing {part}: {error}");
+        }
+    }
+}
+
+#[test]
+fn exports_distinguish_immediate_and_latent_effect_parameters() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args([
+            "exports",
+            "tests/fixtures/effect-parameters/helpers.tes",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let exports: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let effects = |name: &str| &exports.iter().find(|row| row["name"] == name).unwrap()["effects"];
+    assert_eq!(
+        effects("batch")["effect_parameters"]["invoke"],
+        serde_json::json!({"callback": [1]})
+    );
+    assert_eq!(
+        effects("reduce")["effect_parameters"]["invoke"],
+        serde_json::json!({"step": [2]})
+    );
+    assert_eq!(
+        effects("drain")["effect_parameters"]["pull"],
+        serde_json::json!(["stream"])
+    );
+    assert!(effects("defer")["effect_parameters"].is_null());
+    assert_eq!(
+        effects("defer")["latent_stream_parameters"]["invoke"],
+        serde_json::json!({"callback": [1]})
+    );
+}
+
+#[test]
 fn specialized_map_keeps_capture_and_invocation_effects_in_order() {
     use Event::{Print, Read};
     let (_dir, entry) = fixture(MAP);

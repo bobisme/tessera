@@ -175,6 +175,61 @@ fn producer_effects_are_latent_until_a_consumer_pulls() {
 }
 
 #[test]
+fn a_stream_returned_by_a_supplied_factory_preserves_latent_effects_across_modules() {
+    use tessera::modules::{OrderedPlan, Target};
+
+    let fixture = "tests/fixtures/effect-parameters/streams.tes";
+    let project = Project::load(fixture).unwrap();
+    let module = std::fs::canonicalize(fixture).unwrap();
+    let effects = |name: &str| {
+        project
+            .effects(&Target {
+                module: module.clone(),
+                definition: Some(name.into()),
+            })
+            .unwrap()
+    };
+    assert!(effects("producer").inferred.is_empty());
+    assert_eq!(
+        effects("producer").latent_stream_effects,
+        ["fs.read"].into()
+    );
+    assert_eq!(effects("main").inferred, ["fs.read"].into());
+    assert!(effects("abandon").inferred.is_empty());
+    assert!(effects("quotients").checked_failures.is_empty());
+    assert!(
+        effects("quotients")
+            .latent_stream_checked_failures
+            .contains("arithmetic")
+    );
+
+    let linked = project.link_entry(Some("main"), false).unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let abandon = project.link_entry(Some("abandon"), false).unwrap();
+    let cancel = abandon.scalar_plan().unwrap();
+    let grants = grants();
+    for run in [OrderedPlan::run, OrderedPlan::reference] {
+        let mut reader = Reader::default();
+        let mut bindings = EffectBindings::new(&mut reader, &grants, &grants, &grants);
+        run(&cancel, r#"[["b","a","missing"]]"#, false, &mut bindings).unwrap();
+        assert!(reader.reads.is_empty());
+        let mut bindings = EffectBindings::new(&mut reader, &grants, &grants, &grants);
+        assert_eq!(
+            run(&plan, r#"[["b","a","missing"]]"#, false, &mut bindings)
+                .unwrap()
+                .0,
+            "⟨result: Ok([\"second\", \"first\"])⟩"
+        );
+        assert_eq!(reader.reads, ["b", "a"]);
+    }
+
+    let error = Project::load("tests/fixtures/effect-parameters/stream-bound.tes").unwrap_err();
+    for part in ["effects bound", "fs.read", "takeUpTo at", "tryReadText at"] {
+        assert!(error.contains(part), "missing {part}: {error}");
+    }
+}
+
+#[test]
 fn stream_moves_captures_and_checked_bounds() {
     use tessera::composite::Program;
     let plan = Program::parse(

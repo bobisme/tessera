@@ -24,6 +24,12 @@ pub struct EffectSummary {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub latent_stream_effects: BTreeSet<&'static str>,
     pub callback_variables: BTreeSet<String>,
+    #[serde(skip_serializing_if = "EffectParameters::is_empty")]
+    pub effect_parameters: EffectParameters,
+    #[serde(skip_serializing_if = "EffectParameters::is_empty")]
+    pub latent_stream_parameters: EffectParameters,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub latent_stream_checked_failures: BTreeSet<&'static str>,
     pub unresolved_callback: bool,
     #[serde(skip)]
     behavior: Behavior,
@@ -31,6 +37,37 @@ pub struct EffectSummary {
     arity: Option<usize>,
     #[serde(skip)]
     result: Value,
+}
+
+/// Uses of a definition's parameters that a concrete call must instantiate.
+#[derive(Debug, Default, Serialize)]
+pub struct EffectParameters {
+    pub invoke: BTreeMap<String, BTreeSet<usize>>,
+    pub pull: BTreeSet<String>,
+    pub unresolved: bool,
+}
+
+impl EffectParameters {
+    fn is_empty(&self) -> bool {
+        self.invoke.is_empty() && self.pull.is_empty() && !self.unresolved
+    }
+}
+
+impl fmt::Display for EffectParameters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (name, arities) in &self.invoke {
+            for arity in arities {
+                write!(f, "\n  invoke {name}/{arity}")?;
+            }
+        }
+        for name in &self.pull {
+            write!(f, "\n  pull {name}")?;
+        }
+        if self.unresolved {
+            write!(f, "\n  unresolved")?;
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Display for EffectSummary {
@@ -66,11 +103,28 @@ impl fmt::Display for EffectSummary {
         if self.unresolved_callback {
             write!(f, "\nUnresolved callback effects")?;
         }
+        if !self.effect_parameters.is_empty() {
+            write!(f, "\nEffect parameters:{}", self.effect_parameters)?;
+        }
         if !self.latent_stream_effects.is_empty() {
             write!(
                 f,
                 "\nLatent stream effects: {}",
                 set(self.latent_stream_effects.iter().copied())
+            )?;
+        }
+        if !self.latent_stream_checked_failures.is_empty() {
+            write!(
+                f,
+                "\nLatent stream checked failures: {}",
+                set(self.latent_stream_checked_failures.iter().copied())
+            )?;
+        }
+        if !self.latent_stream_parameters.is_empty() {
+            write!(
+                f,
+                "\nLatent stream effect parameters:{}",
+                self.latent_stream_parameters
             )?;
         }
         Ok(())
@@ -105,14 +159,85 @@ impl Drop for Cause {
     }
 }
 
+impl Cause {
+    fn followed_by(&self, tail: Arc<Self>) -> Arc<Self> {
+        let mut sites = vec![&self.site];
+        let mut next = self.next.as_deref();
+        while let Some(cause) = next {
+            sites.push(&cause.site);
+            next = cause.next.as_deref();
+        }
+        sites.into_iter().rev().fold(tail, |next, site| {
+            Arc::new(Self {
+                site: site.clone(),
+                next: Some(next),
+            })
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 struct Behavior {
     effects: BTreeMap<&'static str, Arc<Cause>>,
     failures: BTreeSet<&'static str>,
-    // Preserve arity when accounting for invoking a supplied callback.
-    callbacks: BTreeMap<(usize, usize), Arc<Cause>>,
-    streams: BTreeMap<usize, Arc<Cause>>,
+    deferred: Vec<Deferred>,
     unknown: Option<Arc<Cause>>,
+}
+
+#[derive(Clone, Debug)]
+enum Deferred {
+    Invoke {
+        callee: Value,
+        args: Vec<Value>,
+        cause: Arc<Cause>,
+    },
+    Pull {
+        producer: Value,
+        cause: Arc<Cause>,
+    },
+}
+
+impl Deferred {
+    fn cause(&self) -> &Arc<Cause> {
+        match self {
+            Self::Invoke { cause, .. } | Self::Pull { cause, .. } => cause,
+        }
+    }
+}
+
+fn effect_parameters(
+    operations: &[Deferred],
+    unknown: bool,
+    definition: &Definition,
+) -> EffectParameters {
+    let mut parameters = EffectParameters {
+        unresolved: unknown,
+        ..EffectParameters::default()
+    };
+    for operation in operations {
+        let (value, arity) = match operation {
+            Deferred::Invoke { callee, args, .. } => (callee, Some(args.len())),
+            Deferred::Pull { producer, .. } => (producer, None),
+        };
+        let index = match value {
+            Value::Parameter(index)
+            | Value::Returned {
+                parameter: index, ..
+            } => *index,
+            _ => unreachable!("only symbolic values can defer an effect"),
+        };
+        let name = &definition.parameters.as_ref().unwrap()[index].text;
+        if let Some(arity) = arity {
+            parameters
+                .invoke
+                .entry(name.clone())
+                .or_default()
+                .insert(arity);
+        } else {
+            parameters.pull.insert(name.clone());
+        }
+    }
+    parameters
 }
 
 #[derive(Clone, Debug, Default)]
@@ -122,6 +247,12 @@ enum Value {
     Definition(Target, Vec<Value>),
     Primitive(String, Vec<Value>),
     Parameter(usize),
+    // Index into the owning summary's deferred operations. Specialization
+    // supplies the result of that operation (which may itself be symbolic).
+    Returned {
+        operation: usize,
+        parameter: usize,
+    },
     Lambda(
         Arc<EffectSource>,
         NodeId,
@@ -147,21 +278,22 @@ impl Value {
     fn may_be_stream(&self) -> bool {
         matches!(
             self,
-            Self::Stream(_) | Self::FileStream | Self::Alternatives(_) | Self::Parameter(_)
-        )
+            Self::Stream(_) | Self::FileStream | Self::Parameter(_) | Self::Returned { .. }
+        ) || matches!(self, Self::Alternatives(values) if values.iter().all(Self::may_be_stream))
     }
 }
 
 impl Value {
-    fn specialize(self, args: &[Value]) -> Self {
+    fn specialize(self, args: &[Value], results: &[Value]) -> Self {
         let substitute = |values: Vec<Self>| {
             values
                 .into_iter()
-                .map(|value| value.specialize(args))
+                .map(|value| value.specialize(args, results))
                 .collect()
         };
         match self {
             Self::Parameter(index) => args.get(index).cloned().unwrap_or_default(),
+            Self::Returned { operation, .. } => results[operation].clone(),
             Self::Definition(target, captured) => Self::Definition(target, substitute(captured)),
             Self::Primitive(name, captured) => Self::Primitive(name, substitute(captured)),
             Self::Lambda(source, node, locals, captured) => Self::Lambda(
@@ -169,7 +301,7 @@ impl Value {
                 node,
                 locals
                     .into_iter()
-                    .map(|(name, value)| (name, value.specialize(args)))
+                    .map(|(name, value)| (name, value.specialize(args, results)))
                     .collect(),
                 substitute(captured),
             ),
@@ -179,11 +311,11 @@ impl Value {
                 producer
                     .upstream
                     .clone()
-                    .map(|value| value.specialize(args)),
+                    .map(|value| value.specialize(args, results)),
                 producer
                     .callback
                     .clone()
-                    .map(|value| value.specialize(args)),
+                    .map(|value| value.specialize(args, results)),
             ),
             Self::Alternatives(values) => Self::Alternatives(substitute(values)),
         }
@@ -214,6 +346,7 @@ struct Analysis<'a> {
     syntax: Arc<EffectSource>,
     behavior: Behavior,
     active_lambdas: BTreeSet<(PathBuf, NodeId)>,
+    specialization_depth: usize,
 }
 
 impl Analysis<'_> {
@@ -244,50 +377,98 @@ impl Analysis<'_> {
         }
     }
 
-    fn primitive(&mut self, name: &str, at: &Fragment) {
+    fn primitive(&mut self, name: &str, at: &Fragment, through: Option<Arc<Cause>>) {
         for entry in catalogue::find(name) {
             self.behavior.failures.extend(entry.failures);
             for &effect in entry.effects {
                 if !self.behavior.effects.contains_key(effect) {
-                    let cause = self.cause(at, None);
+                    let cause = self.cause(at, through.clone());
                     self.behavior.effects.insert(effect, cause);
                 }
             }
         }
     }
 
-    fn include(&mut self, target: &Target, args: &[Value], at: &Fragment) {
-        // Copy the witnesses, not the call graph, before mutating this summary.
-        let behavior = &self.summary(target).behavior;
-        let effects = behavior.effects.clone();
-        let failures = behavior.failures.clone();
-        let callbacks = behavior.callbacks.clone();
-        let streams = behavior.streams.clone();
-        let unknown = behavior.unknown.clone();
+    fn include(
+        &mut self,
+        target: &Target,
+        args: &[Value],
+        at: &Fragment,
+        through: Option<Arc<Cause>>,
+    ) -> Value {
+        // Instantiation can invoke a concrete callback that calls back into
+        // this same summary. Bound the analysis and fail closed in a bound.
+        if self.specialization_depth >= 64 {
+            let cause = self.cause(at, through);
+            self.behavior.unknown.get_or_insert(cause);
+            return Value::Data;
+        }
+        let summary = self.summary(target);
+        let effects = summary.behavior.effects.clone();
+        let failures = summary.behavior.failures.clone();
+        let deferred = summary.behavior.deferred.clone();
+        let unknown = summary.behavior.unknown.clone();
+        let result = summary.result.clone();
+        let witness = |cause: Arc<Cause>| match &through {
+            Some(prefix) => Some(prefix.followed_by(cause)),
+            None => Some(cause),
+        };
         for (effect, cause) in effects {
             if !self.behavior.effects.contains_key(effect) {
-                let cause = self.cause(at, Some(cause));
+                let cause = self.cause(at, witness(cause));
                 self.behavior.effects.insert(effect, cause);
             }
         }
         self.behavior.failures.extend(failures);
-        for ((index, arity), cause) in callbacks {
-            self.apply(
-                args.get(index).cloned().unwrap_or(Value::Data),
-                vec![Value::Data; arity],
-                at,
-                Some(cause),
-            );
+        self.specialization_depth += 1;
+        let mut results = Vec::with_capacity(deferred.len());
+        for operation in deferred {
+            results.push(match operation {
+                Deferred::Invoke {
+                    callee,
+                    args: input,
+                    cause,
+                } => self.apply(
+                    callee.specialize(args, &results),
+                    input
+                        .into_iter()
+                        .map(|value| value.specialize(args, &results))
+                        .collect(),
+                    at,
+                    witness(cause),
+                ),
+                Deferred::Pull { producer, cause } => {
+                    self.pull(producer.specialize(args, &results), at, witness(cause));
+                    Value::Data
+                }
+            });
         }
-        for (index, cause) in streams {
-            self.pull(
-                args.get(index).cloned().unwrap_or_default(),
-                at,
-                Some(cause),
-            );
-        }
+        self.specialization_depth -= 1;
         if self.behavior.unknown.is_none() {
-            self.behavior.unknown = unknown.map(|cause| self.cause(at, Some(cause)));
+            self.behavior.unknown = unknown.map(|cause| self.cause(at, witness(cause)));
+        }
+        result.specialize(args, &results)
+    }
+
+    fn defer(&mut self, operation: Deferred) -> Option<usize> {
+        let index = self.behavior.deferred.len();
+        // A chain of helpers can double its deferred calls at each level.
+        if index >= 256 {
+            self.behavior
+                .unknown
+                .get_or_insert_with(|| operation.cause().clone());
+            return None;
+        }
+        self.behavior.deferred.push(operation);
+        Some(index)
+    }
+
+    fn join(mut values: Vec<Value>) -> Value {
+        match values.len() {
+            0 => Value::Data,
+            1 => values.pop().unwrap(),
+            _ if values.iter().all(|value| matches!(value, Value::Data)) => Value::Data,
+            _ => Value::Alternatives(values),
         }
     }
 
@@ -310,9 +491,9 @@ impl Analysis<'_> {
                     self.pull(value, at, through.clone());
                 }
             }
-            Value::Parameter(index) => {
+            Value::Parameter(_) | Value::Returned { .. } => {
                 let cause = self.cause(at, through);
-                self.behavior.streams.entry(index).or_insert(cause);
+                self.defer(Deferred::Pull { producer, cause });
             }
             _ => {
                 let cause = self.cause(at, through);
@@ -338,8 +519,7 @@ impl Analysis<'_> {
                 {
                     Value::Definition(target, captured)
                 } else {
-                    self.include(&target, &captured, at);
-                    self.summary(&target).result.clone().specialize(&captured)
+                    self.include(&target, &captured, at, through)
                 }
             }
             Value::Primitive(name, mut captured) => {
@@ -349,7 +529,7 @@ impl Analysis<'_> {
                 {
                     return Value::Primitive(name, captured);
                 }
-                self.primitive(&name, at);
+                self.primitive(&name, at, through.clone());
                 match (name.as_str(), captured.as_slice()) {
                     ("streamFrom", [_]) => return Value::stream(None, None),
                     ("unfoldStream", [callback, _]) => {
@@ -359,7 +539,7 @@ impl Analysis<'_> {
                         return Value::stream(Some(upstream.clone()), Some(callback.clone()));
                     }
                     ("takeUpTo" | "unicodeWordFrequencies", [_, producer]) => {
-                        self.pull(producer.clone(), at, None)
+                        self.pull(producer.clone(), at, through.clone())
                     }
                     _ => {}
                 }
@@ -373,18 +553,22 @@ impl Analysis<'_> {
                         captured.remove(0),
                         vec![Value::Data; callback_arity],
                         at,
-                        None,
+                        through,
                     );
                 }
                 Value::Data
             }
-            Value::Parameter(index) => {
+            Value::Parameter(parameter) | Value::Returned { parameter, .. } => {
                 let cause = self.cause(at, through);
-                self.behavior
-                    .callbacks
-                    .entry((index, args.len()))
-                    .or_insert(cause);
-                Value::Data
+                self.defer(Deferred::Invoke {
+                    callee: value,
+                    args,
+                    cause,
+                })
+                .map_or(Value::Data, |operation| Value::Returned {
+                    operation,
+                    parameter,
+                })
             }
             Value::Lambda(source, id, mut locals, mut captured) => {
                 let previous = std::mem::replace(&mut self.syntax, source.clone());
@@ -412,7 +596,14 @@ impl Analysis<'_> {
                 self.syntax = previous;
                 result
             }
-            Value::Data | Value::Stream(_) | Value::FileStream | Value::Alternatives(_) => {
+            Value::Alternatives(values) => {
+                let results = values
+                    .into_iter()
+                    .map(|value| self.apply(value, args.clone(), at, through.clone()))
+                    .collect();
+                Self::join(results)
+            }
+            Value::Data | Value::Stream(_) | Value::FileStream => {
                 if self.behavior.unknown.is_none() {
                     self.behavior.unknown = Some(self.cause(at, through));
                 }
@@ -446,8 +637,7 @@ impl Analysis<'_> {
                     && site.end == at.end
                 {
                     if self.summary(target).arity.is_none() {
-                        self.include(target, &[], &at);
-                        self.summary(target).result.clone()
+                        self.include(target, &[], &at, None)
                     } else {
                         Value::Definition(target.clone(), vec![])
                     }
@@ -493,16 +683,7 @@ impl Analysis<'_> {
                 self.expression(children[1], locals, None);
                 let yes = self.expression(children[3], locals, piped.clone());
                 let no = self.expression(children[5], locals, piped);
-                if yes.may_be_stream() && no.may_be_stream() {
-                    return Value::Alternatives(vec![yes, no]);
-                }
-                if !matches!((yes, no), (Value::Data, Value::Data)) {
-                    // A conditional callable is outside scalar execution.
-                    // Keep the conservative dependencies previously inferred
-                    // for this syntax until callable joins are modeled.
-                    self.conservative(node.span.clone(), locals);
-                }
-                Value::Data
+                Self::join(vec![yes, no])
             }
             For => {
                 self.expression(children[3], locals, None);
@@ -544,11 +725,7 @@ impl Analysis<'_> {
                         piped.clone(),
                     ));
                 }
-                if !values.is_empty() && values.iter().all(Value::may_be_stream) {
-                    Value::Alternatives(values)
-                } else {
-                    Value::Data
-                }
+                Self::join(values)
             }
             Lambda => {
                 let value = Value::Lambda(syntax, id, locals.clone(), vec![]);
@@ -605,11 +782,11 @@ impl Analysis<'_> {
             }
             _ => {
                 if node.kind == Negate {
-                    self.primitive("negate", &at);
+                    self.primitive("negate", &at, None);
                 }
                 for &child in children {
                     if syntax.nodes[child].kind == Token {
-                        self.primitive(syntax.text(child), &self.fragment(child));
+                        self.primitive(syntax.text(child), &self.fragment(child), None);
                     } else {
                         self.expression(child, locals, None);
                     }
@@ -624,7 +801,7 @@ impl Analysis<'_> {
     fn conservative(&mut self, span: std::ops::Range<usize>, locals: &BTreeMap<String, Value>) {
         let syntax = self.syntax.clone();
         for (_, (target, site)) in syntax.sites.range(span.clone()) {
-            self.include(target, &[], site);
+            self.include(target, &[], site, None);
         }
         let text = &syntax.text[span.clone()];
         let tokens = source::scan(text).tokens;
@@ -646,7 +823,9 @@ impl Analysis<'_> {
                 let next = tokens.get(i + 1).map(|t| &text[t.span.clone()]);
                 if previous != Some(".") && (previous == Some("→") || next == Some("(")) {
                     match local {
-                        Value::Definition(target, captured) => self.include(target, captured, &at),
+                        Value::Definition(target, captured) => {
+                            self.include(target, captured, &at, None);
+                        }
                         Value::Lambda(..) => {
                             let cause = self.cause(&at, None);
                             self.behavior.unknown.get_or_insert(cause);
@@ -657,7 +836,7 @@ impl Analysis<'_> {
                     }
                 }
             } else {
-                self.primitive(word, &at);
+                self.primitive(word, &at, None);
             }
         }
     }
@@ -733,9 +912,10 @@ impl Project {
                 syntax: syntax.clone(),
                 behavior: Behavior::default(),
                 active_lambdas: BTreeSet::new(),
+                specialization_depth: 0,
             };
             if let Some(op) = stdlib::host_op(&file.module.file, name) {
-                analysis.primitive(op.catalogue_name(), &definition.name);
+                analysis.primitive(op.catalogue_name(), &definition.name, None);
                 for effect in op.effects() {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.effects.insert(effect, cause);
@@ -745,11 +925,19 @@ impl Project {
                     super::HostOp::Task(super::TaskOp::Scope | super::TaskOp::Spawn)
                 ) {
                     let cause = analysis.cause(&definition.name, None);
-                    analysis.behavior.callbacks.insert((0, 1), cause);
+                    analysis.defer(Deferred::Invoke {
+                        callee: Value::Parameter(0),
+                        args: vec![Value::Data],
+                        cause,
+                    });
                 }
                 if matches!(op, super::HostOp::WithFile) {
                     let cause = analysis.cause(&definition.name, None);
-                    analysis.behavior.callbacks.insert((2, 1), cause);
+                    analysis.defer(Deferred::Invoke {
+                        callee: Value::Parameter(2),
+                        args: vec![Value::Data],
+                        cause,
+                    });
                 }
             }
             let mut locals = definition
@@ -777,12 +965,23 @@ impl Project {
                 Value::Data
             };
             let behavior = std::mem::take(&mut analysis.behavior);
-            let latent_stream_effects = if result.may_be_stream() {
+            let latent_start = if result.may_be_stream() {
+                // A returned producer may refer to the result of an immediate
+                // symbolic invocation. Preserve its slots during inspection.
+                analysis.behavior.deferred = behavior.deferred.clone();
                 analysis.pull(result.clone(), &definition.name, None);
-                analysis.behavior.effects.keys().copied().collect()
+                behavior.deferred.len()
             } else {
-                BTreeSet::new()
+                0
             };
+            let latent = analysis.behavior;
+            let latent_stream_parameters = effect_parameters(
+                &latent.deferred[latent_start..],
+                latent.unknown.is_some(),
+                definition,
+            );
+            let effect_parameters =
+                effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
             let declared = definition.effects.as_ref().map(|names| {
                 names
                     .iter()
@@ -803,8 +1002,7 @@ impl Project {
                 if let Some(cause) = behavior
                     .unknown
                     .as_ref()
-                    .or_else(|| behavior.callbacks.values().next())
-                    .or_else(|| behavior.streams.values().next())
+                    .or_else(|| behavior.deferred.first().map(Deferred::cause))
                 {
                     return Err(format!(
                         "{at}: cannot verify effects bound for '{name}' with unresolved callback effects: {cause}"
@@ -817,20 +1015,16 @@ impl Project {
                     inferred: behavior.effects.keys().copied().collect(),
                     declared,
                     checked_failures: behavior.failures.clone(),
-                    latent_stream_effects,
-                    callback_variables: behavior
-                        .callbacks
+                    latent_stream_effects: latent.effects.keys().copied().collect(),
+                    latent_stream_checked_failures: latent.failures,
+                    callback_variables: effect_parameters
+                        .invoke
                         .keys()
-                        .map(|&(index, _)| index)
-                        .chain(behavior.streams.keys().copied())
-                        .filter_map(|index| {
-                            definition
-                                .parameters
-                                .as_ref()?
-                                .get(index)
-                                .map(|p| p.text.clone())
-                        })
+                        .chain(&effect_parameters.pull)
+                        .cloned()
                         .collect(),
+                    effect_parameters,
+                    latent_stream_parameters,
                     unresolved_callback: behavior.unknown.is_some(),
                     behavior,
                     result,
@@ -896,7 +1090,7 @@ impl Project {
                     .behavior
                     .unknown
                     .as_ref()
-                    .or_else(|| summary.behavior.callbacks.values().next())
+                    .or_else(|| summary.behavior.deferred.first().map(Deferred::cause))
                 {
                     return Err(format!(
                         "{at}: contract predicate must be pure: '{}' has unresolved callback effects: {cause}",

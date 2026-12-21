@@ -19,7 +19,7 @@ mod native;
 pub mod reference;
 mod test_link;
 pub use edit::{fill_candidate, write_candidate};
-pub use effects::EffectSummary;
+pub use effects::{EffectParameters, EffectSummary};
 pub use interface::{InterfaceItem, InterfaceSource};
 pub use native::*;
 mod package;

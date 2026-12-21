@@ -143,6 +143,21 @@ concrete call sites; this path does not generate proofs for scalar graphs.
 The table above describes feature scope; the measured baseline predates these
 scalar signatures.
 
+## Higher-order effects
+
+| Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
+|---|---|---|---|
+| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Effectful callbacks are unsupported; existing pure array lowering is separate | Effectful callbacks are unsupported |
+| `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | Higher-order provider-backed streams are unsupported | Higher-order provider-backed streams are unsupported |
+| Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
+
+The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
+under `ordered_effects` and `streams`. They compare interpreter modes and
+cover rejected effect bounds, denied grants without provider dispatch, and
+latent effects of a producer returned by a supplied factory. This source
+inference does not extend the scalar interpreter's type or callable
+representation restrictions.
+
 ## Seeded execution comparisons
 
 With the same build environment:
@@ -214,3 +229,18 @@ requires the interpreter; `cuda-tree` lowering rejects the map used by the
 fake provider. The successful check is static (`--no-lean`). The probe's run
 cell records interpreter acceptance; `cargo test --test billing_recovery`
 asserts the individual scenario outcomes.
+
+## Embedded SQLite journal
+
+| Entry point | Support |
+|---|---|
+| Rust CPU host, `--features durable-sqlite` | Single writer, local bundled SQLite; atomic state, event and ordered intent commit; recovery reads. Tested on Linux. |
+| Default CPU build | SQLite feature disabled; no SQLite build or linkage. |
+| Tessera interpreter, standalone CPU build, and CUDA targets | No language or target integration for the journal. |
+
+Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests`
+with the [guide's build environment](../../GUIDE.md#store-workflow-transitions-in-sqlite).
+The Rust fixtures cover restart after a process kill, duplicate inputs,
+writer exclusion, corruption, incompatible versions, and SQLite disk-full
+behavior at a page limit. Provider attempt/result recovery and native
+frame resumption are separate from these storage tests.

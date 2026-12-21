@@ -1,0 +1,6 @@
+pub withInput(run, callback, items) ← run(callback, items)
+pub batch(callback, items) ← map(callback, items)
+pub reduce(step, items) ← fold(step, 0, items)
+pub defer(callback, items) ← mapStream(callback, streamFrom(items))
+pub drain(stream) ← takeUpTo(2, stream)
+pub through(make, callback, items) ← make(callback, items)
