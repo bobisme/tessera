@@ -6,6 +6,12 @@ Use a clean x86-64 GNU/Linux checkout with cached dependencies and `clang-23`.
 At `40355eb6` the inventory exits 1 with the incomplete coverage recorded
 in `coverage-40355eb6.json`. Keep this result separate from the timing runs.
 
+At `4f7fdcd9` (`coverage-4f7fdcd9.json`) all 56 gated cases match on Rust,
+Cranelift and LLVM, and every mapped Rust suite passes. The gate still exits 1:
+15 of the 16 required suites lack packaged evidence, listed under `missing` in
+`tests/native_cpu_coverage.json`. This says nothing about the timing budgets
+in `bn-1fhd`. Home directory paths are replaced with `<home>`.
+
 ```sh
 export CUDA_VISIBLE_DEVICES= CARGO_NET_OFFLINE=true
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
