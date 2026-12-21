@@ -1,0 +1,15 @@
+Linux 7.3.8-arch1-1 #1 SMP PREEMPT_DYNAMIC Sun, 06 Dec 2026 12:15:27 +0000 x86_64 GNU/Linux
+Model name:                              AMD Ryzen Threadripper 9970X 32-Cores
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Python 3.14.10
+CPU pin: 24
+single process per sample, warm filesystem, RLIMIT_AS=33554432, samples=5
+frozen: 1500 rows, 64500 input bytes
+  native: median 0.0114 s, max RSS 3864 KiB; samples [(s, KiB)]: [(0.0114, 3860), (0.0113, 3864), (0.0113, 3864), (0.012, 3844), (0.0132, 3860)]
+  Python: median 0.0447 s, max RSS 20428 KiB; samples [(s, KiB)]: [(0.0465, 20428), (0.0437, 20024), (0.046, 20000), (0.0445, 20000), (0.0447, 20004)]
+held-out seed 52711: 12000 rows, 664035 input bytes
+  native: median 0.0816 s, max RSS 3864 KiB; samples [(s, KiB)]: [(0.0809, 3844), (0.0808, 3860), (0.0825, 3840), (0.082, 3864), (0.0816, 3816)]
+  Python: median 0.0721 s, max RSS 20004 KiB; samples [(s, KiB)]: [(0.0783, 19956), (0.0721, 19968), (0.0735, 20004), (0.0709, 19940), (0.0715, 19900)]
+held-out wide seed 52712: 12000 rows, 43017151 input bytes
+  native: median 0.1307 s, max RSS 3864 KiB; samples [(s, KiB)]: [(0.1296, 3856), (0.1307, 3864), (0.1395, 3844), (0.1294, 3864), (0.1401, 3860)]
+  Python: median 0.1184 s, max RSS 20020 KiB; samples [(s, KiB)]: [(0.1298, 19956), (0.1295, 20016), (0.118, 20020), (0.1184, 19980), (0.1176, 20016)]

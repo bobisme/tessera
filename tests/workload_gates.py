@@ -36,13 +36,7 @@ FIXTURES = {
                          "examples/packages/http-service/src/worker.tes"],
         "input": "[[123,125]]",
     },
-    "register": {
-        "source": "examples/replicated-register.tes",
-        "input": json.dumps([{"version": 1, "value": "first"},
-                             {"version": 2, "value": "second"},
-                             [{"replica": index, "incoming": {"version": 2, "value": "second"}}
-                              for index in range(3)], True]),
-    },
+    "register": BASE["replicated_register"],
     "training": {
         "source": "examples/shakespeare.tes",
         "dependencies": ["examples/batched-symbolic.tes",
@@ -115,12 +109,16 @@ def main():
     os.environ.setdefault("CARGO_BUILD_JOBS", "2")
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     binary = target / "debug/tessera"
+    ordered_cpu = (sys.platform == "linux" and platform.machine() == "x86_64"
+                   and sys.maxsize > 2**32 and platform.libc_ver()[0] == "glibc")
     cargo = ["cargo", "test", "--locked", "--offline", "--no-fail-fast", "--quiet"]
     checks = {"build": execute(["cargo", "build", "--locked", "--offline", "--bin", "tessera"])}
     if checks["build"]["status"] != "passed":
         print(json.dumps(checks, indent=2))
         return 1
     for name, suites in SUITES.items():
+        if name == "http" and ordered_cpu:
+            suites += " native_tasks"
         checks[name] = execute(cargo + [arg for suite in suites.split() for arg in ("--test", suite)],
                                tests=True)
     checks["resume"] = execute(cargo + ["--example", "shakespeare_train", "--", "--include-ignored"],
@@ -152,10 +150,9 @@ def main():
              "--manifest", str(manifest)], cwd=ROOT))
     report.update(checks=checks, gpu_execution=gpu)
     failures = [name for name, check in checks.items() if check["status"] != "passed"]
-    required_cpu = {"statistics"}
-    if (sys.platform == "linux" and platform.machine() == "x86_64"
-            and platform.libc_ver()[0] == "glibc"):
-        required_cpu.update(("word_count", "streaming", "store"))
+    required_cpu = {"statistics", "register"}
+    if ordered_cpu:
+        required_cpu.update(("word_count", "streaming", "store", "training"))
     for name, fixture in report["fixtures"].items():
         for tool, cell in fixture["tools"].items():
             if "expected_rejection" in cell:

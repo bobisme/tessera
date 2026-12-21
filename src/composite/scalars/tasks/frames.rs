@@ -624,14 +624,14 @@ impl Plan {
         );
     }
 
-    pub(super) fn task_captures(&self, body: &Block) -> BTreeSet<usize> {
+    pub(in crate::composite::scalars) fn task_captures(&self, body: &Block) -> BTreeSet<usize> {
         let mut live = BTreeSet::new();
         self.live_suffix(body.steps.start, body, &mut live);
         live
     }
 }
 
-pub(super) fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
+pub(in crate::composite::scalars) fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
     let reads_source = !matches!(
         &step.op,
         ScalarOp::Argument(_)

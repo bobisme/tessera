@@ -1,0 +1,5 @@
+C{"device":"α","amount":2,"accepted":true}
+L[1,[["device","b"],["cents",3]]]
+C{"device":"α","amount":99,"accepted":false}
+C{"device":"missing","amount":100,"accepted":true}
+L[1,[["device","α"],["cents",4]]]

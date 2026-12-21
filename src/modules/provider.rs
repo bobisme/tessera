@@ -521,6 +521,18 @@ impl EffectGrants {
     pub(crate) fn native_ceiling(&self) -> (&BTreeSet<OsString>, &BTreeSet<OsString>, bool, bool) {
         (&self.reads, &self.writes, self.args, self.stdout)
     }
+    pub(crate) fn native_clock_ceiling(&self) -> (bool, bool, bool) {
+        (self.monotonic_clock, self.wall_clock, self.timer)
+    }
+    pub(crate) fn native_network_ceiling(
+        &self,
+    ) -> (
+        &BTreeSet<ConnectTarget>,
+        &BTreeSet<SocketAddr>,
+        &BTreeSet<ResolveTarget>,
+    ) {
+        (&self.net_connect, &self.net_listen, &self.net_resolve)
+    }
     pub fn read(mut self, path: impl Into<String>) -> Self {
         self.reads.insert(path.into().into());
         self

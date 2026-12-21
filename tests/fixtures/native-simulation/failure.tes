@@ -1,0 +1,7 @@
+use std.fs (readText, replaceFileAtomic)
+
+main(key) : String → Result String IOError ←
+  saved ← replaceFileAtomic(key, encodeUtf8("virtual replacement"))
+  after ← readText(key)
+  _ ← saved?
+  Ok(after)

@@ -4,12 +4,12 @@ use super::json::JsonOp;
 use super::random::RandomOp;
 use super::runtime::{Kind, Scalar};
 use super::schema::SchemaOp;
+use super::sha256::sha256_hex;
 use super::tables::{self, TableOp};
 use super::value_ops;
 use icu_casemap::CaseMapper;
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointSetData, props::WhiteSpace};
-use sha2::{Digest, Sha256};
 use std::{borrow::Cow, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -288,7 +288,7 @@ impl TextOp {
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
             }
-            (Self::Sha256Hex, Bytes(b)) => String(format!("{:x}", Sha256::digest(b)).into()),
+            (Self::Sha256Hex, Bytes(b)) => String(sha256_hex(b).into()),
             (Self::ToRunes, String(s)) => Seq(s.chars().map(Rune).collect()),
             (Self::FromRunes, Seq(rs)) => value_ops::from_runes(rs),
             (Self::RuneIds, String(text)) => {

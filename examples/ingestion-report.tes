@@ -1,0 +1,153 @@
+use std.collections as collections
+use std.fs as fs
+use std.schema
+use std.segmented as segmented
+use std.seq (append, mapIndexed)
+use std.table as table
+use std.text (split)
+
+pub type Legacy ← ⟨device: String ∥ cents: Int⟩
+  codec 1
+
+pub type Event ← ⟨device: String ∥ amount: Int ∥ accepted: Bool⟩
+  codec 2
+
+pub type Device ← ⟨device: String ∥ site: String⟩
+  codec 1
+
+type Summary ← ⟨matched: Int ∥ totals: Map String Int⟩
+type State ← ⟨rows: Int ∥ migrated: Int ∥ pending: Seq Event ∥ summary: Summary ∥ error: Option String⟩
+type Report ← ⟨rows: Int ∥ migrated: Int ∥ matched: Int ∥ sites: Seq (String, Int)⟩
+type InputError ← InvalidInput(String)
+type ReadError ← Read(IOError)
+type Error ← ErrorSet (InputError, ReadError)
+
+validName(text) : String → Bool ← length(text) > 0 ∧ length(text) ≤ 32
+
+registryRow(line) : String → Result (String, String) String ←
+  device ← schema.ingest(Device(), line)?
+  valid ← schema.validate(row ↦ validName(row.device) ∧ validName(row.site), device)?
+  Ok((valid.device, valid.site))
+
+registry(text) : String → Result (Seq (String, String)) String ←
+  lines ← mapErr(ignored ↦ "registry split failed", split(text, "\n"))?
+  count ← length(lines)
+  rows ← if lines[count-1] = "" then slice(0, count - 1, lines) else lines
+  if length(rows) > 64 then Err("registry exceeds 64 rows") else tryFold(addDevice, emptyRegistry(), rows)
+
+emptyRegistry() : () → Seq (String, String) ← []
+
+addDevice(devices, line) : Seq (String, String) × String → Result (Seq (String, String)) String ←
+  number ← length(devices) + 1
+  row ← mapErr(error ↦ f"registry row {number}: {error}", registryRow(line))?
+  Ok(append(devices, [row]))
+
+upgrade(old) : Legacy → Result Event String ←
+  Ok(⟨device: old.device ∥ amount: old.cents ∥ accepted: true⟩)
+
+readLegacy(wire) : String → Result Event String ←
+  migrated ← schema.migrate(Legacy(), Event(), upgrade, wire)?
+  schema.parse(Event(), migrated)
+
+decodeEvent(bytes) : Bytes → Result (Bool, Event) String ←
+  decoded ← decodeUtf8(bytes)
+  text ← mapErr(ignored ↦ invalidUtf8(decoded), decoded)?
+  # Frames are nonempty; the marker is exactly one ASCII scalar.
+  tag ← slice(0, 1, text)
+  body ← slice(1, length(text), text)
+  event ← (if tag = "C" then schema.ingest(Event(), body) else if tag = "L" then readLegacy(body) else Err("unknown event format"))?
+  valid ← schema.validate(row ↦ validName(row.device) ∧ row.amount ≥ 0 ∧ row.amount ≤ 1000000, event)?
+  Ok((tag = "L", valid))
+
+invalidUtf8(error) : Result String Utf8Error → String ←
+  offset ← utf8ErrorOffset(error)
+  f"invalid UTF-8 at byte {offset}"
+
+joinBatch(events, devices, summary) : Seq Event × Seq (String, String) × Summary → Summary ←
+  table.withRows(events, rows ↦ table.withRows(devices, lookup ↦ keepAccepted(rows, lookup, summary)))
+
+keepAccepted(events, devices, summary) ←
+  table.filterRows(event ↦ event.accepted, events, kept ↦ attachSites(kept, devices, summary))
+
+attachSites(events, devices, summary) ←
+  keyed ← table.project(row ↦ (row.device, row.amount), events)
+  table.innerJoin(keyed, devices, matched ↦ summarize(matched, summary))
+
+summarize(rows, summary) ←
+  readings ← table.values(table.project(row ↦ (row.2, row.1), rows))
+  groups ← collections.mapEntries(collections.multimapFromEntries(readings))
+  amounts ← segmented.fromNested(map(group ↦ group.1, groups))
+  totals ← segmented.reduce((total, amount) ↦ total + amount, 0, amounts)
+  batch ← mapIndexed((index, group) ↦ (group.0, totals[index]), groups)
+  merged ← fold(mergeTotal, summary.totals, batch)
+  ⟨matched: summary.matched + length(readings) ∥ totals: merged⟩
+
+mergeTotal(all, entry) : Map String Int × (String, Int) → Map String Int ←
+  site ← entry.0
+  prior ← collections.mapLookup(site, all) → getOr(0)
+  collections.mapInsert(site, prior + entry.1, all)
+
+malformed(state, detail) : State × String → State ←
+  number ← state.rows + 1
+  ⟨state ∥ error: Some(f"event row {number}: {detail}")⟩
+
+pushEvent(state, devices, decoded) : State × Seq (String, String) × (Bool, Event) → State ←
+  pending ← append(state.pending, [decoded.1])
+  updated ← ⟨state ∥ rows: state.rows + 1 ∥ migrated: state.migrated + (if decoded.0 then 1 else 0) ∥ pending: pending⟩
+  if length(pending) = 64 then flush(updated, devices) else updated
+
+flush(state, devices) : State × Seq (String, String) → State ←
+  ⟨state ∥ pending: emptyEvents() ∥ summary: joinBatch(state.pending, devices, state.summary)⟩
+
+emptyEvents() : () → Seq Event ← []
+
+readEvent(file, state, devices, size) ←
+  bytes ← fs.readUpTo(size, file)?
+  if length(bytes) ≠ size then Ok(Stop(Ok(malformed(state, "truncated frame")))) else Ok(checkedEvent(state, devices, bytes))
+
+checkedEvent(state, devices, bytes) ←
+  match decodeEvent(bytes)
+    Err(detail) → Stop(Ok(malformed(state, detail)))
+    Ok(event) → Continue(Ok(pushEvent(state, devices, event)))
+
+step(file, state, devices) ←
+  header ← fs.readUpTo(2, file)?
+  if length(header) = 0 then Ok(Stop(Ok(flush(state, devices)))) else nextFrame(file, state, devices, header)
+
+nextFrame(file, state, devices, header) ←
+  if length(header) ≠ 2 then Ok(Stop(Ok(malformed(state, "truncated frame header")))) else frameWithSize(file, state, devices, toInt(header[0]) × 256 + toInt(header[1]))
+
+frameWithSize(file, state, devices, size) ←
+  if size < 1 ∨ size > 4096 then Ok(Stop(Ok(malformed(state, "frame length outside 1..4096")))) else if state.rows = 1000000 then Ok(Stop(Ok(malformed(state, "event limit exceeded")))) else readEvent(file, state, devices, size)
+
+advance(file, devices, state) ←
+  match state
+    Err(error) → Stop(Err(error))
+    Ok(current) →
+      match step(file, current, devices)
+        Err(error) → Stop(Err(error))
+        Ok(next) → next
+
+initial() : () → Result State IOError ←
+  Ok(⟨rows: 0 ∥ migrated: 0 ∥ pending: emptyEvents() ∥ summary: ⟨matched: 0 ∥ totals: collections.mapFromEntries(emptyRegistryTotals())⟩ ∥ error: None()⟩)
+
+emptyRegistryTotals() : () → Seq (String, Int) ← []
+
+scanFile(file, devices) ←
+  match loopFuel(state ↦ advance(file, devices, state), 1000001, initial())
+    Ok(outcome) → outcome
+    Err(outcome) →
+      match outcome
+        Ok(state) → Ok(malformed(state, "event limit exceeded"))
+        Err(error) → Err(error)
+
+report(state) : State → Result Report InputError ←
+  match state.error
+    Some(error) → Err(InvalidInput(error))
+    None() → Ok(⟨rows: state.rows ∥ migrated: state.migrated ∥ matched: state.summary.matched ∥ sites: collections.mapEntries(state.summary.totals)⟩)
+
+main() : () → Result Report Error ←
+  text ← mapErr(Read, fs.tryReadText("registry.jsonl", 8192))?
+  devices ← mapErr(InvalidInput, registry(text))?
+  state ← mapErr(Read, fs.withFile("events.frames", ReadOnly, file ↦ scanFile(file, devices)))?
+  Ok(report(state)?)

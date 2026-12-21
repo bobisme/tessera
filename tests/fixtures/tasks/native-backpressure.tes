@@ -1,0 +1,23 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+produce(sender, unit) ←
+  _ ← print("send A")
+  _ ← discard(task.send(sender, "A"))
+  _ ← print("send B")
+  result ← task.send(sender, "B")
+  _ ← print("sender resumed")
+  result
+
+run(unit) ←
+  fifo ← task.channel(1, "")
+  producer ← task.spawn(produce(fifo.sender), ["io.stdout"])
+  _ ← task.yield()
+  _ ← print("close intake")
+  _ ← task.closeSend(fifo.sender)
+  first ← task.receive(fifo.receiver)
+  end ← task.receive(fifo.receiver)
+  done ← task.join(producer)
+  ⟨first: first ∥ end: end ∥ done: done⟩
+
+main() : () → ⟨first: Option String ∥ end: Option String ∥ done: Option (Result Unit String)⟩ ← task.scope(run)

@@ -1,0 +1,6 @@
+use std.time (sleep, nanoseconds, monotonicNow, since, asNanoseconds)
+
+main() : () → Int ←
+  start ← monotonicNow()
+  wait ← sleep(nanoseconds(5))
+  asNanoseconds(since(monotonicNow(), start))

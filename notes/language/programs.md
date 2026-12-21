@@ -183,6 +183,11 @@ directly, pass `[initial, latest, deliveries, deliveryOpportunity]` as JSON
 to `tessera run examples/replicated-register.tes INPUT`. Each register has
 `version` and `value`; each delivery has `replica` (0 for A, 1 for B, 2 for C)
 and `incoming` (a register).
+For standalone replay, `tessera build examples/replicated-register.tes -o
+target/register` compiles the delivery fold and scalar postcondition together.
+Pass the same JSON to the binary on stdin. The native deployment gate
+compares successful convergence, unmet delivery assumptions, and checked
+failures with the interpreter. The Rust driver still supplies the simulation.
 
 The convergence check is at the drained tick-8 boundary and assumes the
 healed link can deliver a retry within that bound. With that opportunity,
@@ -277,8 +282,9 @@ distinct from a passing test.
 The JSON report identifies the binary, source dependencies, input, tool
 and policy. The unbound interpreter probes for effectful entries must fail
 on the stated line for the expected missing provider. Their provider-backed
-regressions run separately. The statistics CPU build is required. On x86-64
-Linux with glibc, both word counters and the store must also build.
+regressions run separately. The statistics and register CPU builds are
+required. On x86-64 Linux with glibc, both word counters and the store must
+also build.
 Other native builds may explicitly report `unsupported`. A changed rejection,
 internal error, missing proof, failed editor check or failed suite exits
 nonzero. Inspect `failed_gates` and `checks` for the corresponding command

@@ -1,0 +1,8 @@
+use std.fs (withFile, readUpTo)
+use std.time (sleep, nanoseconds)
+
+reader(file) ←
+  wait ← sleep(nanoseconds(5))
+  readUpTo(2, file)
+
+main(path) : String → Result Bytes IOError ← withFile(path, ReadOnly, reader)

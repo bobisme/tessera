@@ -1,0 +1,15 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+checked(n) : Int → Result Int String
+  spec
+    ensures n > 0
+  ← Ok(n)
+
+work(n) ←
+  value ← checked(n)
+  _ ← print("past contract")
+  value
+
+main() : () → Seq (Result Int String) ←
+  task.mapConcurrent(1, work, [0, 1], ["io.stdout"])

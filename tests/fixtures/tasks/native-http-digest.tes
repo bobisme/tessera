@@ -1,0 +1,14 @@
+use std.http as http
+use std.net as net
+use std.random as random
+use std.random (Key)
+
+main(endpoint, root) : String × Key → Result Int IOError ←
+  listener ← net.listen(endpoint)?
+  connection ← net.accept(listener)?
+  closed ← net.close(listener)?
+  request ← http.receive(connection, 1024)?
+  status ← 200 + random.uniformInt(random.derive(root, "reply"), 0, 4)
+  body ← encodeUtf8(sha256Hex(request.body))
+  sent ← http.respond(request.reply, status, body)?
+  Ok(status)

@@ -80,12 +80,43 @@ pub struct OrderedPlan<'a> {
 }
 
 impl OrderedPlan<'_> {
+    /// Require durable eligibility and derive the versioned continuation
+    /// codecs from the already checked scalar plan. No providers are invoked.
+    pub fn durable_plan(
+        &self,
+        workflow: &str,
+        version: u32,
+    ) -> Result<crate::durable::Plan, Box<crate::durable::Ineligible>> {
+        self.scalar.check_durable(workflow, version, |span| {
+            self.linked
+                .observation_span(span)
+                .or_else(|| self.linked.observation_fragment(span.line).cloned())
+                .unwrap_or_else(|| span.clone())
+        })
+    }
+
     /// Keep the checked source schedule and disable interpreter data rewrites.
     pub fn disable_data_optimizations(&mut self) {
         self.scalar.disable_data_optimizations();
     }
 
     pub fn cpu_artifact(&self) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
+        self.native_artifact(None)
+    }
+
+    /// Generate the same checked entry with an isolated native launcher.
+    /// Compile the returned Rust with `--cfg tessera_simulation`.
+    pub fn simulation_artifact(
+        &self,
+        replay_only: bool,
+    ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
+        self.native_artifact(Some(replay_only))
+    }
+
+    fn native_artifact(
+        &self,
+        replay_only: Option<bool>,
+    ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.check_disclosure(false)?;
         let hosts = &self.linked.hosts;
         let row_only = !hosts.is_empty()
@@ -94,7 +125,8 @@ impl OrderedPlan<'_> {
                 .all(|op| matches!(op, HostOp::Origin(intrinsic) if intrinsic.native_supported()));
         self.scalar.linked_scalar_rust(
             self.linked,
-            (!row_only).then_some(self.linked.package_grants.as_slice()),
+            (!row_only || replay_only.is_some()).then_some(self.linked.package_grants.as_slice()),
+            replay_only,
         )
     }
 

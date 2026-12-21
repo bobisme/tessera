@@ -13,6 +13,7 @@ pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
 mod contract;
 pub mod crypto;
+pub mod durable;
 mod failure;
 pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
 mod execution_limits;

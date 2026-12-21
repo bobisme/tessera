@@ -1,0 +1,1 @@
+{"actor":"agent:ingestion","case_id":"case-7w8","command_id":"batch-7d6173797b0551cce029e846eea4eaa6.source-1","extract_text":true,"paths":["measurements.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"measurements.txt","verification_limits":[]}}

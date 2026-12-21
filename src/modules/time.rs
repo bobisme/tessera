@@ -153,14 +153,14 @@ fn nanos(value: time::Duration) -> i128 {
 }
 
 #[derive(Default)]
-pub(super) struct SystemClock {
+pub(crate) struct SystemClock {
     domain: ClockDomain,
     origin: Option<time::Instant>,
     last: Option<time::Instant>,
 }
 
 impl SystemClock {
-    pub(super) fn monotonic_now(&mut self) -> Result<Instant, ExecutionFailure> {
+    pub(crate) fn monotonic_now(&mut self) -> Result<Instant, ExecutionFailure> {
         let now = time::Instant::now();
         if self.last.is_some_and(|last| now < last) {
             return Err(ExecutionFailure::new(
@@ -175,7 +175,7 @@ impl SystemClock {
         Ok(self.domain.instant(elapsed))
     }
 
-    pub(super) fn wall_now() -> Result<Timestamp, ExecutionFailure> {
+    pub(crate) fn wall_now() -> Result<Timestamp, ExecutionFailure> {
         let value = match time::SystemTime::now().duration_since(time::UNIX_EPOCH) {
             Ok(after) => nanos(after),
             Err(before) => -nanos(before.duration()),
@@ -183,7 +183,7 @@ impl SystemClock {
         Ok(Timestamp(i64::try_from(value).map_err(|_| overflow())?))
     }
 
-    pub(super) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ExecutionFailure> {
+    pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ExecutionFailure> {
         let target = self.domain.ticks(deadline)?;
         loop {
             let now = self.monotonic_now()?.nanos;
@@ -198,6 +198,7 @@ impl SystemClock {
 
 /// Deterministic clock used with [`super::VirtualProvider`]. Sleeping advances
 /// the world synchronously, with no scheduler or host clock.
+#[derive(Clone)]
 pub struct VirtualClock {
     domain: ClockDomain,
     ticks: i64,

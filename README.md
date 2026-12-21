@@ -52,7 +52,7 @@ Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for t
 
 ## Current language features
 
-Support varies by program and target. See the [capability matrix](notes/language/capability-matrix.md) and [seven workload gates](notes/language/programs.md#what-to-build-and-measure). Native CPU builds cover selected computations. Applications with ordered effects still use the CPU interpreter. [Standalone application compilation and durable workflows](notes/language/next.md) are planned.
+Support varies by program and target. See the [capability matrix](notes/language/capability-matrix.md) and [seven workload gates](notes/language/programs.md#what-to-build-and-measure). Native CPU builds cover selected computations and [ordered applications](GUIDE.md#deploy-the-ordered-cpu-examples), including the [loopback HTTP worker](GUIDE.md#deploy-the-http-worker). [Durable workflows](notes/language/next.md#durable-execution) are planned.
 
 ### Packages and application code
 

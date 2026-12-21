@@ -1,8 +1,8 @@
 //! Emit lexical Rust blocks for ordered callbacks and Result propagation.
 use super::super::native::Sites;
 use super::{
-    Block, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum, native_effects, origins,
-    streams,
+    Block, FailureClass, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum,
+    native_effects, origins, streams,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -39,6 +39,30 @@ impl Plan {
                 writeln!(code, "'result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
                 write!(code, "v{}.clone()\n}}", body.result).unwrap();
+            }
+            ScalarOp::Contract { predicate, result } => {
+                let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+                let (class, message) = if result.is_some() {
+                    (FailureClass::Postcondition, "postcondition was false")
+                } else {
+                    (FailureClass::Precondition, "precondition was false")
+                };
+                // Catch checked failures from the predicate alone. Its own
+                // Result boundaries still handle modeled errors internally.
+                code.push_str("{\nlet holds = (|| -> Result<bool, NativeFailure> {\n");
+                self.rust_steps(predicate.steps.clone(), code, functions, sites, None);
+                writeln!(
+                    code,
+                    "Ok(v{}.boolean())\n}})().map_err(|e| e.in_predicate({site}))?;",
+                    predicate.result
+                ).unwrap();
+                write!(code, "if !holds {{ return Err({site}.fail(FailureClass::{class:?}, {message:?})); }}\nScalar::Unit\n}}").unwrap();
+            }
+            ScalarOp::WithFile { scope, body } => {
+                let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+                writeln!(code, "ordered::with_file(host, &v{src}, {site}, |host, file_{scope}| {{\nlet result = 'result{i}: {{").unwrap();
+                self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
+                write!(code, "v{}.clone()\n}};\nOk(result)\n}})?", body.result).unwrap();
             }
             ScalarOp::MapErr { input, mapper } => {
                 writeln!(code, "if let Scalar::Result(Err(error)) = &v{src} {{ let v{input} = error.as_ref().clone();").unwrap();
@@ -126,8 +150,13 @@ impl Plan {
         let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
         let scan = matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan);
         let segmented = repeat.kind.segmented();
-        let while_loop = repeat.kind == Repetition::FoldWhile;
-        code.push_str("{\n");
+        let fuel = repeat.kind == Repetition::LoopFuel;
+        let while_loop = repeat.kind.takes_transition();
+        if fuel {
+            writeln!(code, "'fuel{i}: {{").unwrap();
+        } else {
+            code.push_str("{\n");
+        }
         if let Some(offsets) = repeat.offsets {
             writeln!(code, "let items = value_ops::linear_items(&v{src});\nlet offsets = value_ops::linear_items(&v{offsets});\nif !value_ops::valid_segment_offsets(offsets, items.len()) {{ return Err({site}.fail(FailureClass::Precondition, \"expected valid segment offsets\")); }}").unwrap();
             let capacity = if scan {
@@ -136,8 +165,13 @@ impl Plan {
                 "offsets.len() - 1"
             };
             writeln!(code, "let mut prefixes = Vec::with_capacity({capacity});\nlet mut start = 0;\nfor end in offsets[1..].iter().map(|value| value_ops::segment_offset(value).unwrap()) {{").unwrap();
-        } else if repeat.kind == Repetition::Iterate {
-            writeln!(code, "let Scalar::Int(count) = v{src} else {{ unreachable!() }};\nlet count = u64::try_from(count).map_err(|_| {site}.fail(FailureClass::Precondition, \"iterate count must be nonnegative\"))?;").unwrap();
+        } else if repeat.kind.takes_count() {
+            let count = if fuel {
+                "loopFuel budget"
+            } else {
+                "iterate count"
+            };
+            writeln!(code, "let Scalar::Int(count) = v{src} else {{ unreachable!() }};\nlet count = u64::try_from(count).map_err(|_| {site}.fail(FailureClass::Precondition, \"{count} must be nonnegative\"))?;").unwrap();
         } else {
             writeln!(code, "let Scalar::Int(count) = v{src}.length() else {{ unreachable!() }}; let count = count as u64;").unwrap();
         }
@@ -183,7 +217,9 @@ impl Plan {
         if scan {
             code.push_str("prefixes.push(state.clone());\n");
         }
-        if while_loop {
+        if fuel {
+            writeln!(code, "if *stop {{ break 'fuel{i} Scalar::ok(state); }}").unwrap();
+        } else if while_loop {
             code.push_str("if *stop { break; }\n");
         }
         code.push_str("}\n");
@@ -198,6 +234,7 @@ impl Plan {
                 "Scalar::Seq(prefixes.into())"
             }
             Repetition::For => "Scalar::Unit",
+            Repetition::LoopFuel => "Scalar::Result(Err(state.into()))",
             _ => "state",
         };
         write!(code, "{output}\n}}").unwrap();
@@ -220,12 +257,15 @@ impl Plan {
         // Large expanded packages otherwise produce a single Rust function
         // with thousands of owned temporaries and unwind paths. Keep large
         // self-contained matches in separate optimization units.
-        let outline = self.steps.len() > 4096
+        let outline = !self.native_tasks()
+            && self.steps.len() > 4096
             && i - start >= 64
             && !self.steps[start..i].iter().any(|step| {
                 matches!(
                     step.op,
-                    ScalarOp::Sum(Sum::Propagate) | ScalarOp::Argument(_)
+                    ScalarOp::Sum(Sum::Propagate)
+                        | ScalarOp::Argument(_)
+                        | ScalarOp::ReadUpTo { .. }
                 )
             });
         let mut function = String::new();

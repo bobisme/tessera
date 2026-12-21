@@ -84,6 +84,15 @@ macro_rules! scoped_entry {
     }
 }
 
+macro_rules! native_scoped_entry {
+    ($($args:tt)*) => {
+        Primitive {
+            targets: CPU_AND_INTERPRETER,
+            ..scoped_entry!($($args)*)
+        }
+    }
+}
+
 // Separate entries for overloads with different arities or execution targets.
 // The bracketed index expression of einsum is static syntax, not an operand.
 #[rustfmt::skip]
@@ -268,22 +277,22 @@ pub static PRIMITIVES: &[Primitive] = &[
     scoped_entry!("joinUntil", ["ticket","deadline"], "(Task T, Instant) → ⟨value: Option T ∥ timedOut: Bool ∥ tied: Bool⟩", &["precondition","missing_provider","host_operation","host_abort"], "When completion and deadline are ready together, join the child. On timeout cancel and join it.", &["task.schedule","time.monotonic","time.timer"], "cooperative scalar scheduler"),
     scoped_entry!("receiveUntil", ["receiver","deadline"], "(Receiver T, Instant) → ⟨value: Option T ∥ timedOut: Bool ∥ tied: Bool⟩", &["precondition","missing_provider","host_operation","host_abort"], "When a receive and deadline are ready together, commit the receive.", &["task.schedule","time.monotonic","time.timer"], "cooperative scalar scheduler"),
     scoped_entry!("drainUntil", ["receiver","deadline"], "(Receiver T, Instant) → ⟨value: Seq T ∥ timedOut: Bool ∥ tied: Bool⟩", &["precondition","missing_provider","host_operation","host_abort"], "Stop intake, drain queued ordinary values in order until the deadline, then close reception.", &["task.schedule","time.monotonic","time.timer"], "cooperative scalar scheduler"),
-    scoped_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
-    scoped_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),
-    scoped_entry!("seconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1s = 1,000ms.", &[], "pure"),
-    scoped_entry!("asNanoseconds", ["value"], "Duration → Int", &[], "Return the exact signed count.", &[], "pure"),
-    scoped_entry!("addDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration addition.", &[], "pure"),
-    scoped_entry!("subtractDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration subtraction.", &[], "pure"),
-    scoped_entry!("after", ["start","delay"], "Instant × Duration → Instant", &["arithmetic"], "Offset in the same monotonic domain.", &[], "pure"),
-    scoped_entry!("since", ["later","earlier"], "Instant × Instant → Duration", &["precondition","arithmetic"], "Signed difference; reject different clock domains.", &[], "pure"),
-    scoped_entry!("reached", ["now","deadline"], "Instant × Instant → Bool", &["precondition"], "True at or after the deadline in the same clock domain.", &[], "pure"),
-    scoped_entry!("fromUnixNanoseconds", ["value"], "Int → Timestamp", &[], "Construct a timestamp relative to the Unix epoch.", &[], "pure"),
-    scoped_entry!("unixNanoseconds", ["value"], "Timestamp → Int", &[], "Return the signed count relative to the Unix epoch.", &[], "pure"),
-    scoped_entry!("formatTimestamp", ["value","zone","rules"], "Timestamp × String × String → String", &["precondition"], "Format with an explicit zone and the pinned fixed-offset-v1 rules.", &[], "pure"),
-    scoped_entry!("monotonicNow", [], "() → Instant", &["missing_provider","host_operation","host_abort","arithmetic"], "Read a monotonic clock in its own domain.", &["time.monotonic"], "virtual clock"),
-    scoped_entry!("wallNow", [], "() → Timestamp", &["missing_provider","host_operation","arithmetic"], "Read signed Unix nanoseconds from the bound wall clock.", &["time.wall"], "virtual clock"),
-    scoped_entry!("sleep", ["delay"], "Duration → Unit", &["missing_provider","host_operation","precondition","arithmetic"], "Require a nonnegative duration and the timer grant.", &["time.timer"], "virtual clock"),
-    scoped_entry!("sleepUntil", ["deadline"], "Instant → Unit", &["missing_provider","host_operation","precondition","host_abort","arithmetic"], "Wait until a deadline in the provider's monotonic domain.", &["time.timer"], "virtual clock"),
+    native_scoped_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
+    native_scoped_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),
+    native_scoped_entry!("seconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1s = 1,000ms.", &[], "pure"),
+    native_scoped_entry!("asNanoseconds", ["value"], "Duration → Int", &[], "Return the exact signed count.", &[], "pure"),
+    native_scoped_entry!("addDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration addition.", &[], "pure"),
+    native_scoped_entry!("subtractDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration subtraction.", &[], "pure"),
+    native_scoped_entry!("after", ["start","delay"], "Instant × Duration → Instant", &["arithmetic"], "Offset in the same monotonic domain.", &[], "pure"),
+    native_scoped_entry!("since", ["later","earlier"], "Instant × Instant → Duration", &["precondition","arithmetic"], "Signed difference; reject different clock domains.", &[], "pure"),
+    native_scoped_entry!("reached", ["now","deadline"], "Instant × Instant → Bool", &["precondition"], "True at or after the deadline in the same clock domain.", &[], "pure"),
+    native_scoped_entry!("fromUnixNanoseconds", ["value"], "Int → Timestamp", &[], "Construct a timestamp relative to the Unix epoch.", &[], "pure"),
+    native_scoped_entry!("unixNanoseconds", ["value"], "Timestamp → Int", &[], "Return the signed count relative to the Unix epoch.", &[], "pure"),
+    native_scoped_entry!("formatTimestamp", ["value","zone","rules"], "Timestamp × String × String → String", &["precondition"], "Format with an explicit zone and the pinned fixed-offset-v1 rules.", &[], "pure"),
+    native_scoped_entry!("monotonicNow", [], "() → Instant", &["missing_provider","host_operation","host_abort","arithmetic"], "Read a monotonic clock in its own domain.", &["time.monotonic"], "virtual clock"),
+    native_scoped_entry!("wallNow", [], "() → Timestamp", &["missing_provider","host_operation","arithmetic"], "Read signed Unix nanoseconds from the bound wall clock.", &["time.wall"], "virtual clock"),
+    native_scoped_entry!("sleep", ["delay"], "Duration → Unit", &["missing_provider","host_operation","precondition","arithmetic"], "Require a nonnegative duration and the timer grant.", &["time.timer"], "virtual clock"),
+    native_scoped_entry!("sleepUntil", ["deadline"], "Instant → Unit", &["missing_provider","host_operation","precondition","host_abort","arithmetic"], "Wait until a deadline in the provider's monotonic domain.", &["time.timer"], "virtual clock"),
     scoped_entry!("fromText", ["text"], "String → Path", &[], "Encode text in the platform's native path representation.", &[], "pure"),
     scoped_entry!("fromNative", ["value"], "NativeString → Path", &[], "Retain the original native name.", &[], "pure"),
     scoped_entry!("join", ["base","child"], "Path × Path → Result Path IOError", &[], "Reject a rooted child or platform prefix.", &[], "pure"),

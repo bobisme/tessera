@@ -1966,7 +1966,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             let line = s.line;
             let at_step = |expr| measured(ArraySite::Step(slot), s.op.initial_path(), expr);
             let typed = |expr| {
-                if grouped.is_some() {
+                if grouped.is_some() || embedded.is_some() {
                     let prefix = sites.line_prefix(line);
                     format!(
                         "{expr}.map_err(|e|tensor_failure(e,{site},None).with_message_prefix({prefix:?}))"

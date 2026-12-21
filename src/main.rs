@@ -6,6 +6,7 @@ mod context_cli;
 mod coverage_cli;
 mod machine_cli;
 mod migration_cli;
+mod native_cargo;
 mod native_inventory;
 mod native_tests;
 mod plan_test_cli;
@@ -1011,8 +1012,9 @@ fn build_native(
         .position(|arg| arg == "--require-first-failure")
         .map(|i| args.remove(i))
         .is_some();
-    let grouped_training = training_option(&mut args, "--grouped-training")?;
-    let numerical_policy = training_option(&mut args, "--numerical-policy")?;
+    let grouped_training = build_option(&mut args, "--grouped-training")?;
+    let numerical_policy = build_option(&mut args, "--numerical-policy")?;
+    let build_profile = build_option(&mut args, "--profile")?;
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
             return Err("missing target".into());
@@ -1023,13 +1025,13 @@ fn build_native(
         "cpu".to_string()
     };
     let args = args.as_slice();
-    let (args, profile) = match args {
+    let (args, train_input) = match args {
         [args @ .., flag, input] if flag == "--train" => (args, Some(input)),
         _ => (args, None),
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--profile production|simulation|replay] [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };
@@ -1040,8 +1042,22 @@ fn build_native(
     if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
         return Err(unsupported(format!("unknown build target: {target}")));
     }
+    let simulation = match build_profile.as_deref() {
+        None | Some("production") => None,
+        Some("simulation") => Some(false),
+        Some("replay") => Some(true),
+        Some(profile) => return Err(unsupported(format!("unknown build profile: {profile}"))),
+    };
+    if simulation.is_some()
+        && (target != "cpu" || train_input.is_some() || grouped_training.is_some())
+    {
+        return Err(unsupported(
+            "simulation and replay profiles require CPU and cannot be combined with training"
+                .into(),
+        ));
+    }
     if grouped_training.is_some() {
-        if target != "cpu" || profile.is_some() {
+        if target != "cpu" || train_input.is_some() {
             return Err(unsupported(
                 "--grouped-training requires CPU and cannot be combined with --train".into(),
             ));
@@ -1067,7 +1083,13 @@ fn build_native(
         )));
     }
     let linked = program_source(source, only, requested, json_failure)?;
-    let ordered = linked.ordered_plan()?;
+    let ordered = if simulation.is_some() {
+        Some(linked.scalar_plan().map_err(|message| {
+            ExecutionFailure::unsupported_target("build", "cpu-simulation", message)
+        })?)
+    } else {
+        linked.ordered_plan()?
+    };
     let graph = if ordered.is_none() {
         Some(
             linked
@@ -1086,12 +1108,15 @@ fn build_native(
                 format!("{operation} requires a CPU target"),
             ));
         }
-        if profile.is_some() || grouped_training.is_some() {
+        if train_input.is_some() || grouped_training.is_some() {
             return Err(unsupported(
                 "training does not support ordered CPU builds".into(),
             ));
         }
-        let artifact = plan.cpu_artifact()?;
+        let artifact = match simulation {
+            Some(replay_only) => plan.simulation_artifact(replay_only)?,
+            None => plan.cpu_artifact()?,
+        };
         (artifact.rust, artifact.runtime_components)
     } else if let Some(config) = grouped_training {
         let config = fs::read_to_string(&config).map_err(|e| format!("{config}: {e}"))?;
@@ -1102,7 +1127,7 @@ fn build_native(
         (artifact.rust, artifact.runtime_components)
     } else if target != "cpu" {
         let graph = graph.expect("pure graph");
-        if profile.is_some() {
+        if train_input.is_some() {
             return Err(unsupported("--train supports only CPU builds".into()));
         }
         (
@@ -1114,7 +1139,7 @@ fn build_native(
     } else {
         use tessera::composite::{NativePlan, Program};
         let graph = graph.expect("pure graph");
-        let plan = if let Some(file) = profile {
+        let plan = if let Some(file) = train_input {
             if graph.scalar_inputs() {
                 return Err("training does not support scalar signatures".into());
             }
@@ -1146,28 +1171,44 @@ fn build_native(
         .unwrap_or(std::path::Path::new("."));
     let work = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
     let file = work.path().join("report.rs");
-    let bin = work.path().join("report");
     fs::write(&file, code).map_err(|e| e.to_string())?;
-    let result = std::process::Command::new("rustc")
-        .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
-        .arg(&file)
-        .arg("-o")
-        .arg(&bin)
-        .output()
-        .map_err(|e| format!("rustc: {e}"))?;
+    let (bin, result, compiler) =
+        if let Some((bin, result)) = native_cargo::compile(work.path(), &components)? {
+            (bin, result, "cargo")
+        } else {
+            let bin = work.path().join("report");
+            let mut rustc = std::process::Command::new("rustc");
+            if simulation.is_some() {
+                rustc.args(["--cfg", "tessera_simulation"]);
+            }
+            let result = rustc
+                .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
+                .arg(&file)
+                .arg("-o")
+                .arg(&bin)
+                .output()
+                .map_err(|e| format!("rustc: {e}"))?;
+            (bin, result, "rustc")
+        };
     if !result.status.success() {
         let message = String::from_utf8_lossy(&result.stderr).into_owned();
         if result.status.code().is_none() {
             return Err(ExecutionFailure::new(
                 FailureClass::HostAbort,
-                "rustc",
-                format!("rustc terminated ({})\n{message}", result.status),
+                compiler,
+                format!("{compiler} terminated ({})\n{message}", result.status),
             ));
         }
         return Err(message.into());
     }
     let output = if inventory {
-        native_inventory::report(&bin, dest, &components, numerical_policy.as_deref())?
+        native_inventory::report(
+            &bin,
+            dest,
+            &components,
+            numerical_policy.as_deref(),
+            build_profile.as_deref(),
+        )?
     } else {
         format!("Built {}", dest.display())
     };
@@ -1176,7 +1217,7 @@ fn build_native(
     Ok(output)
 }
 
-fn training_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+fn build_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
     let Some(i) = args.iter().position(|arg| arg == flag) else {
         return Ok(None);
     };
@@ -1381,6 +1422,20 @@ fn execute(
             .map_err(|err| format!("after snapshot: {err}"))?;
         let review = semantic_diff::compare(&old, &new)?;
         return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
+    if args.first().is_some_and(|s| s == "durable") {
+        let [_, path, workflow, version] = args.as_slice() else {
+            return Err("usage: tessera durable PATH WORKFLOW SCHEMA_VERSION".into());
+        };
+        let version = version
+            .parse()
+            .map_err(|_| "expected a positive 32-bit schema version")?;
+        let linked = tessera::modules::Project::load(path)?.link()?;
+        let plan = linked
+            .scalar_plan()?
+            .durable_plan(workflow, version)
+            .map_err(|error| error.to_string())?;
+        return Ok(serde_json::to_string_pretty(plan.schema()).map_err(|error| error.to_string())?);
     }
     if args.first().is_some_and(|s| s == "obligations") {
         const USAGE: &str = "usage: tessera obligations PATH [--only NAME]";
@@ -1658,7 +1713,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--profile production|simulation|replay] [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",

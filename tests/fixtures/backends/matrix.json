@@ -61,6 +61,28 @@
     "input": "1",
     "reject": {"interpreter": {"line": 3, "reason": "requires input length ≥ 3 failed"}}
   },
+  "replicated_register": {
+    "source": "examples/replicated-register.tes",
+    "input": "[{\"version\":1,\"value\":\"first\"},{\"version\":2,\"value\":\"second\"},[{\"replica\":0,\"incoming\":{\"version\":2,\"value\":\"second\"}},{\"replica\":1,\"incoming\":{\"version\":2,\"value\":\"second\"}},{\"replica\":2,\"incoming\":{\"version\":2,\"value\":\"second\"}}],true]"
+  },
+  "scalar_contract_false_precondition": {
+    "source": "tests/fixtures/native-deployment/contracts.tes",
+    "dependencies": ["tests/fixtures/native-deployment/contractChecks.tes"],
+    "input": "-1",
+    "reject": {"interpreter": {"line": 4, "reason": "^precondition was false$"}}
+  },
+  "scalar_contract_false_postcondition": {
+    "source": "tests/fixtures/native-deployment/contracts.tes",
+    "dependencies": ["tests/fixtures/native-deployment/contractChecks.tes"],
+    "input": "0",
+    "reject": {"interpreter": {"line": 4, "reason": "^postcondition was false$"}}
+  },
+  "scalar_contract_predicate_failure": {
+    "source": "tests/fixtures/native-deployment/contracts.tes",
+    "dependencies": ["tests/fixtures/native-deployment/contractChecks.tes"],
+    "input": "4",
+    "reject": {"interpreter": {"line": 10, "reason": "^division by zero$"}}
+  },
   "symbolic_matrix": {
     "source": "examples/gpu-product.tes",
     "input": "2 3",

@@ -1,0 +1,7 @@
+use std.net (connect, close)
+use std.time (sleep, nanoseconds)
+
+main(endpoint) : String → Result Unit IOError ←
+  socket ← connect(endpoint)?
+  wait ← sleep(nanoseconds(5))
+  close(socket)

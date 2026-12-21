@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-fn modeled(result: Result<Scalar, IoError>, site: Site) -> Scalar {
+pub(super) fn modeled(result: Result<Scalar, IoError>, site: Site) -> Scalar {
     match result {
         Ok(value) => Scalar::ok(value),
         Err(error) => Scalar::Result(Err(Scalar::IoError(IoFailure {
@@ -41,14 +41,14 @@ fn path_of(value: &Scalar) -> &OsStr {
     }
 }
 
-fn int(value: &Scalar) -> i64 {
+pub(super) fn int(value: &Scalar) -> i64 {
     let Scalar::Int(value) = *value else {
         unreachable!("checked Int")
     };
     value
 }
 
-fn text(value: &Scalar) -> &str {
+pub(super) fn text(value: &Scalar) -> &str {
     let Scalar::String(value) = value else {
         unreachable!("checked String")
     };
@@ -75,6 +75,74 @@ fn host_failure(site: Site, error: IoError) -> NativeFailure {
         FailureClass::HostOperation,
         format!("{}: {error}", site.operation),
     )
+}
+
+fn located_io(site: Site, error: IoError) -> Scalar {
+    Scalar::Result(Err(Scalar::IoError(IoFailure {
+        error,
+        diagnostic: Some(host_failure(site, error).into()),
+        report_at_entry: true,
+    })
+    .into()))
+}
+
+pub(super) fn with_file(
+    host: &mut Bindings<'_>,
+    path: &Scalar,
+    site: Site,
+    body: impl FnOnce(&mut Bindings<'_>, &mut dyn ScopedFile) -> Result<Scalar, NativeFailure>,
+) -> Result<Scalar, NativeFailure> {
+    let mut file = match host.open_read(path_of(path)) {
+        Ok(file) => file,
+        Err(error) => {
+            return Ok(located_io(
+                Site { operation: "withFile.acquire", ..site },
+                error,
+            ));
+        }
+    };
+    let mut outcome = body(host, file.as_mut());
+    for (operation, cleanup) in [
+        ("withFile.join", file.join_pending()),
+        ("withFile.release", file.release()),
+    ] {
+        let Err(error) = cleanup else { continue };
+        let error = error.into();
+        let cleanup_site = Site { operation, ..site };
+        match &mut outcome {
+            Err(primary) => primary.push_cleanup(host_failure(cleanup_site, error)),
+            Ok(Scalar::Result(Err(primary))) => {
+                let Scalar::IoError(io) = Arc::make_mut(primary) else {
+                    unreachable!("checked withFile callback error");
+                };
+                let diagnostic = io.diagnostic.get_or_insert_with(|| {
+                    let callback = Site { operation: "withFile.callback", ..site };
+                    host_failure(callback, io.error).into()
+                });
+                Arc::make_mut(diagnostic).push_cleanup(host_failure(cleanup_site, error));
+                io.report_at_entry = true;
+            }
+            Ok(value) => *value = located_io(cleanup_site, error),
+        }
+    }
+    outcome
+}
+
+pub(super) fn read_up_to(
+    file: &mut dyn ScopedFile,
+    count: &Scalar,
+    site: Site,
+) -> Result<Scalar, NativeFailure> {
+    let count = u64::try_from(int(count)).map_err(|_| {
+        site.fail(
+            FailureClass::Precondition,
+            "readUpTo expects a nonnegative byte count",
+        )
+    })?;
+    Ok(match file.read_up_to(count) {
+        Ok(bytes) => Scalar::ok(Scalar::Bytes(bytes.into())),
+        Err(error) => located_io(site, error.into()),
+    })
 }
 
 pub(super) fn print_or_fail(

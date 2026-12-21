@@ -10,7 +10,7 @@ use crate::modules::{HostOp, TaskOp};
 use crate::parse;
 use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod matching;
 mod origins;
@@ -186,6 +186,8 @@ struct Parser<'a> {
     scalar_propagates: bool,
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
+    durable_names: BTreeMap<usize, String>,
+    durable_products: HashSet<usize>,
     ordered_scalar: bool,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked_types: Option<&'a LinkedTypes>,
@@ -221,6 +223,7 @@ pub(crate) struct ScalarLowering {
     pub graph: Graph,
     pub ops: Vec<ScalarOp>,
     pub bindings: Vec<ScalarBinding>,
+    pub durable_names: BTreeMap<usize, String>,
     pub calls: Vec<polymorphism::Call>,
 }
 
@@ -311,6 +314,7 @@ pub(crate) fn lower_scalars<'a>(
         graph: parser.graph,
         ops: parser.scalar_ops,
         bindings: parser.scalar_bindings,
+        durable_names: parser.durable_names,
         calls: parser.scalar_calls,
     })
 }
@@ -497,6 +501,8 @@ fn tokens(
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
+        durable_names: BTreeMap::new(),
+        durable_products: HashSet::new(),
         ordered_scalar,
         hosts: None,
         linked_types: None,
@@ -3371,6 +3377,9 @@ impl<'a> Parser<'a> {
                 }
                 self.names.insert(name, value);
                 self.record_scalar_binding(name, value, line);
+                if self.track_scalar_effects && self.active.len() == 1 {
+                    self.record_durable_binding(name, value);
+                }
                 if let Operand::Slot(slot) = value {
                     self.graph.names.push((name.into(), line, slot));
                 }
@@ -3436,6 +3445,38 @@ impl<'a> Parser<'a> {
                 line,
                 name: name.into(),
             });
+        }
+    }
+
+    fn record_durable_binding(&mut self, name: &str, value: Operand) {
+        // Products may be flattened into several slots or share storage
+        // with another binding. Use the first authored path to each slot,
+        // visiting shared product nodes once rather than expanding a DAG.
+        let mut pending = vec![(name.to_owned(), value)];
+        while let Some((path, value)) = pending.pop() {
+            match value {
+                Operand::Slot(slot) => {
+                    self.durable_names.entry(slot).or_insert(path);
+                }
+                Operand::Product(id) if self.durable_products.insert(id) => {
+                    match &self.products[id] {
+                        Product::Tuple(items) => pending.extend(
+                            items
+                                .iter()
+                                .enumerate()
+                                .rev()
+                                .map(|(index, &item)| (format!("{path}.{index}"), item)),
+                        ),
+                        Product::Record(fields) => pending.extend(
+                            fields
+                                .iter()
+                                .rev()
+                                .map(|(field, item)| (format!("{path}.{field}"), *item)),
+                        ),
+                    }
+                }
+                _ => {}
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 //! Select and call the value primitives used by a generated scalar entry.
 use super::super::native::CpuArtifact;
-use super::{FailureClass, Kind, TextOp, tables::TableOp};
+use super::{FailureClass, Kind, RandomOp, TextOp, tables::TableOp};
 use std::fmt::Write;
 
 pub(super) fn supports_text(op: TextOp) -> bool {
@@ -9,10 +9,46 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         Encode | Decode | DecodeLossy | ToRunes | FromRunes | RuneIds | Words | Length | Index
         | Slice | Stack | Filter | EqualEach | Sort | SortBy | Distinct | IsOk | GetOr
         | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
-        | SplitLiteral | ConcatSeq | BadSegmentOffset => true,
+        | SplitLiteral | ConcatSeq | BadSegmentOffset | Sha256Hex => true,
+        Random(RandomOp::Derive | RandomOp::Int) => true,
         Table(op) => op != TableOp::SerializeSorted,
         _ => false,
     }
+}
+
+pub(super) fn include_sha256(artifact: &mut CpuArtifact) {
+    artifact.include(
+        "sha256",
+        &["\nmod sha256 {\n", include_str!("sha256.rs"), "\n}\n"],
+    );
+}
+
+pub(super) fn include_random(artifact: &mut CpuArtifact, enabled: bool, json_input: bool) {
+    artifact.rust.push_str("\nmod random {\n");
+    if enabled {
+        artifact.include(
+            "seeded_random",
+            &[
+                include_str!("../../random.rs"),
+                "\nuse crate::scalar as runtime;\nmod operations {\n",
+                include_str!("random.rs"),
+                "\n}\npub(crate) use operations::{KeyValue, RandomOp};\n",
+            ],
+        );
+    } else {
+        artifact.rust.push_str(
+            "pub type KeyValue = std::convert::Infallible;\n\
+             pub type RandomError = std::convert::Infallible;\n",
+        );
+    }
+    if json_input {
+        artifact.rust.push_str(if enabled {
+            include_str!("json/native_key.rs")
+        } else {
+            "pub(crate) fn decode_key(_: &crate::json::native_input::Value) -> Option<KeyValue> { None }\n"
+        });
+    }
+    artifact.rust.push_str("}\n");
 }
 
 pub(super) fn include_json(
@@ -217,6 +253,13 @@ pub(super) fn emit_text(
         DecodeLossy => format!(
             "{{ let Scalar::Bytes(b) = &v{src} else {{ unreachable!() }}; Scalar::String(String::from_utf8_lossy(b).as_ref().into()) }}"
         ),
+        Sha256Hex => format!(
+            "{{ let Scalar::Bytes(b) = &v{src} else {{ unreachable!() }}; Scalar::String(super::sha256::sha256_hex(b).into()) }}"
+        ),
+        Random(op) => checked(format!(
+            "super::random::RandomOp::{op:?}.apply(&v{src}, [{}].into_iter())",
+            extras()
+        )),
         ToRunes => format!(
             "{{ let Scalar::String(s) = &v{src} else {{ unreachable!() }}; Scalar::Seq(s.chars().map(Scalar::Rune).collect()) }}"
         ),

@@ -2,6 +2,15 @@ use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use tessera::modules::{EffectBindings, EffectGrants, Project, VirtualProvider};
 
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64",
+    target_pointer_width = "64"
+))]
+#[path = "support/native_shakespeare.rs"]
+mod native;
+
 fn run(entry: &str, input: Value) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["run", "examples/shakespeare.tes", "-", "--only", entry])

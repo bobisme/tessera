@@ -53,26 +53,7 @@ impl ConnectTarget {
 /// transport must authenticate the TLS peer as `target.host` before
 /// returning, or reject the operation. All operations honor their timeout.
 pub trait NetworkTransport {
-    /// Advertise the transport method family, independently of endpoint grants.
-    fn provider_contract(
-        &self,
-        signature: super::ProviderSignature,
-    ) -> Option<super::ProviderContract> {
-        use super::{Capability, ProviderContract, ProviderRecovery, ProviderSignature};
-        matches!(
-            signature,
-            ProviderSignature::V1(
-                Capability::NetResolve
-                    | Capability::NetConnect
-                    | Capability::NetListen
-                    | Capability::NetStream
-            )
-        )
-        .then_some(ProviderContract::new(
-            signature,
-            ProviderRecovery::NonRecoverable,
-        ))
-    }
+    network_provider_contract!();
 
     fn resolve(
         &mut self,

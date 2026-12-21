@@ -290,7 +290,9 @@ The [billing recovery simulation](../../GUIDE.md#simulate-billing-recovery)
 exercises the transition protocol with separate in-memory workflow and
 provider state. The optional [SQLite journal](../../GUIDE.md#store-workflow-transitions-in-sqlite)
 provides writer exclusion, startup validation, and atomic transition commits
-to Rust hosts. Native deployment and provider attempt recovery remain open.
+to Rust hosts. The [durable eligibility check](../../GUIDE.md#check-durable-continuations)
+derives versioned, typed state codecs for named relative timer suspensions.
+Native deployment and provider attempt recovery remain open.
 
 ```tessera
 fulfill(order) ←

@@ -1,6 +1,7 @@
 // Provider boundary shared by standalone ordered entries. Providers dispatch
 // effects; the binding applies grants independently of the provider.
 use super::{FailureClass, NativeFailure, Site};
+use crate::time_values::{Duration, Instant, SystemClock, Timestamp, sleep_duration};
 use std::{
     collections::BTreeSet,
     ffi::{OsStr, OsString},
@@ -27,7 +28,7 @@ impl From<ProviderError> for IoError {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Capability {
     ReadText,
     ReadFile,
@@ -36,9 +37,42 @@ pub(crate) enum Capability {
     ReplaceFileAtomic,
     Arguments,
     Stdout,
+    MonotonicClock,
+    WallClock,
+    Timer,
+    NetResolve,
+    NetConnect,
+    NetListen,
+    NetStream,
 }
 
 impl Capability {
+    pub(crate) fn named(name: &str) -> bool {
+        matches!(
+            name,
+            "fs.read"
+                | "fs.readFile"
+                | "fs.write"
+                | "fs.rename"
+                | "fs.replace_atomic"
+                | "cli.args"
+                | "io.stdout"
+                | "time.monotonic"
+                | "time.wall"
+                | "time.timer"
+                | "net.resolve"
+                | "net.connect"
+                | "net.listen"
+                | "net.stream"
+                | "io.stdin"
+                | "io.stderr"
+                | "env.get"
+                | "random.system"
+                | "crypto.entropy"
+                | "tenant.restore"
+        )
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::ReadText => "fs.read",
@@ -48,6 +82,13 @@ impl Capability {
             Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Arguments => "cli.args",
             Self::Stdout => "io.stdout",
+            Self::MonotonicClock => "time.monotonic",
+            Self::WallClock => "time.wall",
+            Self::Timer => "time.timer",
+            Self::NetResolve => "net.resolve",
+            Self::NetConnect => "net.connect",
+            Self::NetListen => "net.listen",
+            Self::NetStream => "net.stream",
         }
     }
 }
@@ -93,6 +134,18 @@ pub(crate) trait Provider {
     fn read_bounded(&mut self, key: &OsStr, request: ReadRequest) -> Result<ReadOutput, IoError>;
     fn open_read(&mut self, key: &OsStr) -> Result<Box<dyn ScopedFile>, IoError>;
     fn replace(&mut self, key: &OsStr, bytes: &[u8]) -> Result<(), IoError>;
+    fn monotonic_now(&mut self) -> Result<Instant, NativeFailure>;
+    fn wall_now(&mut self) -> Result<Timestamp, NativeFailure>;
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), NativeFailure>;
+    fn sleep(&mut self, duration: Duration) -> Result<(), NativeFailure>;
+    #[cfg(tessera_simulation)]
+    fn set_task_path(&mut self, path: &[u64]);
+    #[cfg(tessera_simulation)]
+    fn choose_task(&mut self, paths: &[&[u64]]) -> Result<usize, NativeFailure>;
+    #[cfg(tessera_simulation)]
+    fn check_simulation(&self) -> Result<(), NativeFailure>;
+    #[cfg(feature = "network")]
+    fn network(&mut self) -> Option<&mut dyn network::NetworkTransport>;
 }
 
 pub(crate) struct PackageCeiling {
@@ -100,6 +153,10 @@ pub(crate) struct PackageCeiling {
     pub writes: &'static [&'static [u8]],
     pub args: bool,
     pub stdout: bool,
+    pub clock: (bool, bool, bool),
+    pub net_listen: &'static [&'static str],
+    pub net_connect: &'static [(&'static str, &'static str, &'static str)],
+    pub net_resolve: &'static [(&'static str, u16)],
 }
 
 impl PackageCeiling {
@@ -111,7 +168,10 @@ impl PackageCeiling {
             Capability::ReplaceFileAtomic => self.writes.contains(&key.as_encoded_bytes()),
             Capability::Arguments => self.args,
             Capability::Stdout => self.stdout,
-            _ => unreachable!("unsupported native grants"),
+            Capability::MonotonicClock => self.clock.0,
+            Capability::WallClock => self.clock.1,
+            Capability::Timer => self.clock.2,
+            _ => false,
         }
     }
 }
@@ -122,12 +182,18 @@ pub(crate) struct Grants {
     writes: BTreeSet<OsString>,
     args: bool,
     stdout: bool,
+    clock: (bool, bool, bool),
+    #[cfg(feature = "network")]
+    network: NativeNetworkGrants,
 }
 
 pub(crate) struct Bindings<'a> {
     pub provider: &'a mut dyn Provider,
     pub grants: &'a Grants,
     pub packages: &'static [PackageCeiling],
+    pub task_rights: Option<BTreeSet<String>>,
+    #[cfg(feature = "network")]
+    sockets: network::SocketScope,
 }
 
 impl Bindings<'_> {
@@ -153,9 +219,13 @@ impl Bindings<'_> {
             Capability::ReplaceFileAtomic => self.grants.writes.contains(key),
             Capability::Arguments => self.grants.args,
             Capability::Stdout => self.grants.stdout,
-            _ => unreachable!("unsupported native grants"),
+            Capability::MonotonicClock => self.grants.clock.0,
+            Capability::WallClock => self.grants.clock.1,
+            Capability::Timer => self.grants.clock.2,
+            _ => false,
         };
         if granted
+            && self.task_allows(capability)
             && self
                 .packages
                 .iter()
@@ -165,6 +235,25 @@ impl Bindings<'_> {
         } else {
             Err(IoError::Denied)
         }
+    }
+
+    fn task_allows(&self, capability: Capability) -> bool {
+        self.task_rights
+            .as_ref()
+            .is_none_or(|rights| rights.contains(capability.name()))
+    }
+
+    pub(crate) fn allow_clock(
+        &self,
+        capability: Capability,
+        site: Site,
+    ) -> Result<(), NativeFailure> {
+        self.allow(capability, OsStr::new("")).map_err(|error| {
+            site.fail(
+                FailureClass::HostOperation,
+                format!("{}: {error}", site.operation),
+            )
+        })
     }
 
     pub(crate) fn args(&mut self) -> Result<Vec<OsString>, IoError> {
@@ -206,6 +295,7 @@ impl Bindings<'_> {
     }
 }
 
+#[cfg(not(tessera_simulation))]
 #[derive(Default)]
 struct Launch {
     root: Option<PathBuf>,
@@ -214,6 +304,7 @@ struct Launch {
     json: bool,
 }
 
+#[cfg(not(tessera_simulation))]
 impl Launch {
     fn parse() -> Result<Self, NativeFailure> {
         use std::os::unix::ffi::OsStrExt;
@@ -226,6 +317,13 @@ impl Launch {
                 b"--json" => launch.json = true,
                 b"--args" => launch.grants.args = true,
                 b"--stdout" => launch.grants.stdout = true,
+                b"--clock-monotonic" => launch.grants.clock.0 = true,
+                b"--clock-wall" => launch.grants.clock.1 = true,
+                b"--timer" => launch.grants.clock.2 = true,
+                #[cfg(feature = "network")]
+                flag if flag.starts_with(b"--net-") || flag == b"--network" => {
+                    launch.grants.network.parse(flag).map_err(usage)?;
+                }
                 flag if flag.starts_with(b"--fs-root=")
                     && flag.len() > 10
                     && launch.root.is_none() =>
@@ -246,7 +344,7 @@ impl Launch {
                 }
                 _ => {
                     return Err(usage(
-                        "expected --fs-root=DIR, --read=KEY, --write=KEY, --stdout, --args, --json, or -- ARG...",
+                        "invalid deployment flag (expected a provider binding, grant, --json, or -- ARG...)",
                     ));
                 }
             }
@@ -259,13 +357,19 @@ impl Launch {
     }
 }
 
+#[cfg(not(tessera_simulation))]
 struct LocalProvider {
     fs: Option<directory_provider::DirectoryProvider>,
     reserve_staging: bool,
     show_stdout: bool,
     args: Option<Vec<OsString>>,
+    clock: SystemClock,
+    clock_grants: (bool, bool, bool),
+    #[cfg(feature = "network")]
+    network: Option<network::LoopbackTransport>,
 }
 
+#[cfg(not(tessera_simulation))]
 impl LocalProvider {
     fn directory(&mut self) -> Result<&mut directory_provider::DirectoryProvider, IoError> {
         self.fs.as_mut().ok_or(IoError::Unavailable)
@@ -280,6 +384,7 @@ impl LocalProvider {
     }
 }
 
+#[cfg(not(tessera_simulation))]
 impl Provider for LocalProvider {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
@@ -288,8 +393,38 @@ impl Provider for LocalProvider {
             }
             Capability::Arguments => self.args.is_some(),
             Capability::Stdout => self.show_stdout,
+            Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
+                self.clock_grants.0 || self.clock_grants.1 || self.clock_grants.2
+            }
+            #[cfg(feature = "network")]
+            Capability::NetResolve
+            | Capability::NetConnect
+            | Capability::NetListen
+            | Capability::NetStream => self.network.is_some(),
             _ => false,
         }
+    }
+
+    fn monotonic_now(&mut self) -> Result<Instant, NativeFailure> {
+        self.clock.monotonic_now()
+    }
+
+    fn wall_now(&mut self) -> Result<Timestamp, NativeFailure> {
+        SystemClock::wall_now()
+    }
+
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), NativeFailure> {
+        self.clock.sleep_until(deadline)
+    }
+
+    fn sleep(&mut self, duration: Duration) -> Result<(), NativeFailure> {
+        std::thread::sleep(sleep_duration(duration)?);
+        Ok(())
+    }
+
+    #[cfg(feature = "network")]
+    fn network(&mut self) -> Option<&mut dyn network::NetworkTransport> {
+        self.network.as_mut().map(|transport| transport as _)
     }
 
     fn args(&mut self) -> Result<Vec<OsString>, IoError> {
@@ -334,6 +469,7 @@ impl Provider for LocalProvider {
     }
 }
 
+#[cfg(not(tessera_simulation))]
 pub(crate) fn main(
     packages: &'static [PackageCeiling],
     reserve_staging: bool,
@@ -360,11 +496,18 @@ pub(crate) fn main(
             reserve_staging,
             show_stdout: launch.grants.stdout,
             args: launch.grants.args.then_some(launch.arguments),
+            clock: SystemClock::default(),
+            clock_grants: launch.grants.clock,
+            #[cfg(feature = "network")]
+            network: launch.grants.network.provider(),
         };
         let mut bindings = Bindings {
             provider: &mut provider,
             grants: &launch.grants,
             packages,
+            task_rights: None,
+            #[cfg(feature = "network")]
+            sockets: network::SocketScope::default(),
         };
         preflight(&bindings)?;
         let output = run(&mut bindings)?;

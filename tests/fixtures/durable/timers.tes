@@ -1,0 +1,8 @@
+use std.time (sleep, nanoseconds)
+
+main(request) : Int → Int ←
+  retained ← ⟨order: request + 1 ∥ active: true⟩
+  waitForStock ← sleep(nanoseconds(5))
+  total ← retained.order + (if retained.active then 2 else 0)
+  waitForShipment ← sleep(nanoseconds(10))
+  total + request

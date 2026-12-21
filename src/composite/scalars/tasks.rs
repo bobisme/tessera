@@ -12,7 +12,7 @@ mod frames;
 mod groups;
 use channels::Channels;
 use frames::Frame;
-pub(super) use frames::Lowering;
+pub(super) use frames::{Lowering, step_reads};
 
 impl Kind {
     pub(super) fn contains_task(&self) -> bool {

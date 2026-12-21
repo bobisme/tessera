@@ -96,11 +96,15 @@ retained aliases directly. No CUDA dependency is required.
 | CPU numerical vector/report | Checked stdin/stdout protocol; vector helpers selected by the lowered operations and checked fallbacks | Linux ELF: selected components, loader path and direct system libraries; no external service or persistent storage |
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
 | CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
-| CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets, Unicode lowercase, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
+| CPU Shakespeare corpus and batches | Bounded directory read, statically linked SHA-256 and seeded Philox integer draws, scalar text and batch assembly | x86-64 GNU/Linux ELF with an explicitly read-granted corpus directory |
+| CPU pure scalar application | Native branches, guarded matches, ordered loops, lexical callbacks and scalar `Result` contracts; conditional JSON input, ordered maps/sets, Unicode lowercase, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
 | CPU whole-file word count | Bounded directory text read, pinned Unicode lowercase, word splitting, sorted JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
 | CPU streaming word count | File-backed byte stream, bounded word counter with the same Unicode lowercase mapping and JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
+| CPU heterogeneous report | Bounded file cursor, typed validation and migration, batched table join and segmented reduction | x86-64 GNU/Linux ELF with exact read grants for the registry and event stream |
 | CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
+| CPU loopback HTTP | Shared HTTP framing and explicit loopback bindings; can combine with SHA-256 and seeded sampling | x86-64 GNU/Linux ELF with the selected network binding and exact grants |
 | CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
+| CPU `--profile simulation` / `--profile replay` | Generated scalar entry and structured task scheduler, virtual time, exact-key in-memory files, arguments and stdout; seeded runnable choice and optional pre-replacement `DiskFull`; strict, build-bound causal replay | x86-64 GNU/Linux ELF, no source or live application providers; an explicit transcript file is required for replay. Networking, GPU, training, restart and durable storage are unsupported. |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
 
@@ -116,8 +120,16 @@ declaration/call spans in an imported arithmetic helper. The ignored
 `clean_cpu_namespace` gate also isolates the numerical executable with
 bubblewrap on a host that enables unprivileged namespaces.
 The `native_ingestion_clean_cpu_namespace` gate compares ingestion
-results and checked failures in the same isolation. Both gates use the
+results and checked failures in the same isolation.
+`native_contracts_clean_cpu_namespace` compares the replicated register and
+scalar contract fixtures after removing their sources. These gates use the
 test host's loader and libraries.
+The `heterogeneous_report_clean_cpu_namespace` gate mounts the report binary,
+declared loader/libraries and read-only data only. The normal and isolated
+gates compare successful and malformed inputs with the interpreter and run
+a larger-than-memory event stream under a 32 MiB address-space cap. See
+the [runnable report](../../GUIDE.md#deploy-a-streaming-ingestion-report)
+and [measured scope](../investigations/bn-1gvi/report.md).
 `cargo test --locked --offline --test native_ordered` checks the executable
 whole-file and streaming counters and the store after removing their build
 sources. It compares reference results and failure spans, checks exact-key and package grants,
@@ -128,15 +140,31 @@ declared loader/libraries, and their data directory.
 See the [command guide](../../GUIDE.md#inventory-a-standalone-cpu-binary)
 for inventory scope and deployment requirements.
 
+Run `cargo test --locked --offline --test native_simulation_profiles` for
+standalone seed and transcript parity, causal divergence, checked failure
+replay, grant denial, and production control exclusion. Add `-- --include-ignored`
+on a bubblewrap host to run exploration and replay with only the executable,
+ELF loader and libraries, and an explicit transcript directory in a private
+network. See [standalone simulation and replay](../../GUIDE.md#run-standalone-simulation-and-replay).
+
 | Application fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|
 | `json_roundtrip` | A | A | A | A | A | U | A |
 | `application_checked_bounds` | A | R | A | A | A | U | A |
+| `replicated_register` | A | A | A | A | A | U | A |
+| `scalar_contract_false_precondition` | A | R | A | A | A | U | A |
+| `scalar_contract_false_postcondition` | A | R | A | A | A | U | A |
+| `scalar_contract_predicate_failure` | A | R | A | A | A | U | A |
 
 The bounds fixture builds successfully and fails at its checked index during
 execution. Run the native deployment test to compare the actual binary's
 outcome and spans with `run`; the matrix's CPU build column only checks
 artifact creation.
+Scalar `Result` contracts run in pure and supported ordered CPU executables.
+The deployment fixtures compare the first failure and source/call spans,
+including the related clause for a predicate evaluation error, and verify
+that later effects are skipped. Legacy vector contracts in the baseline
+below and predicates using interpreter-only operations remain unsupported.
 
 ## Measured baseline
 
@@ -324,7 +352,7 @@ CUDA lowering also rejects the numerical key operation used by this fixture.
 | Probe | CPU scalar interpreter and obligations | Native CPU | CUDA lowering |
 |---|---|---|---|
 | [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | Unsupported | Unsupported |
-| `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | Unsupported | Unsupported |
+| `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | `loopFuel` lowers for otherwise supported scalar state and callbacks | Unsupported |
 | [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | Unsupported | Unsupported |
 
 Run `cargo test --locked --offline -j2 --test loop_progress` and
@@ -447,7 +475,14 @@ exposes versioned public record codecs to typed applications.
 | `versioned_schema` | A | A | A | A | A | U | A |
 | `schema_layout_error` | R | R | R | R | R | R | R |
 
-The ingestion fixture checks a frozen `ordered-json/1` document, adds a
+The [heterogeneous report](../../examples/ingestion-report.tes) combines
+schema, table and segmented operations in one file-backed entry. The CPU
+interpreter and native CPU support the entry; CUDA does not lower it.
+Malformed frames and schema violations fail at execution before a report
+is emitted. The deployment gate checks file grants, result parity and the
+address-space cap.
+
+The versioned schema fixture checks a frozen `ordered-json/1` document, adds a
 field via an explicit migration, and rejects a reordering at the same
 version, a missing required field, and a failed application predicate.
 [`std_schema.rs`](../../tests/std_schema.rs) compares interpreter and
@@ -579,9 +614,9 @@ scalar signatures.
 |---|---|---|---|
 | Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Supported callbacks compile in input order, including supported host effects | Effectful callbacks are unsupported |
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | `streamFile` supports `takeUpTo`, cancellation, and bounded word frequencies; `mapStream` and general producers are unsupported | Higher-order provider-backed streams are unsupported |
-| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | File streams move once and release opened cursors after EOF, an early stop, or failure. General scoped loans and task-owned resources are unsupported | Affine execution unsupported |
+| [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | `withFile` and `readUpTo` support read-only lexical cursor loans in ordered entries that do not use the structured runtime. File streams move once and release after EOF, early stop or failure. Task-owned sockets close on completion or cancellation. File channels are unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
-| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact-key grants intersect linked package ceilings. Atomic replacement supports the store protocol; native replay and provider recovery are unsupported. | Provider-backed entries unsupported |
+| Typed provider bindings and recovery | All lowered provider signatures checked before execution. Live bindings have no recovery promise; simulation supports model replay; isolated scalar transcript replay checks requests and outcomes. Rust hosts can require recovery and preflight grant intersection. | Selected provider capabilities checked before execution; exact file and endpoint grants intersect linked package and delegated task ceilings. Loopback TCP and HTTP/1.x, system clocks and timers are available. Native replay and provider recovery are unsupported. | Provider-backed entries unsupported |
 | Definition `noSuspend` constraint | Checked before execution, including callbacks, stream pulls, and provider calls; CLI and LSP report source witnesses | Same source checks before backend eligibility | Same source checks before backend eligibility |
 
 The [effect-parameter fixtures](../../tests/fixtures/effect-parameters) run
@@ -648,6 +683,7 @@ axis. This CPU path does not require CUDA.
 |---|---|---|---|
 | Nested groups and tied gradients for ranked floating entries | Grouped host API | Build-time group declaration, native forward and reverse calls; explicit `cpu-grouped-v1` | This launcher is unsupported |
 | Default AdamW and checkpoint resume | Grouped host API | JSON stdio, versioned exact-bit state; the caller persists checkpoints | This checkpoint protocol is unsupported |
+| Shakespeare corpus preparation and deterministic batches | Edition-pinned file read, rune IDs and `windows/1` sampling | [Ordered corpus launcher](../../GUIDE.md#build-the-shakespeare-corpus-and-batch-launcher) on x86-64 GNU/Linux | Unsupported |
 | Full Shakespeare driver (corpus loading, sampling, validation and generation) | Rust CPU example driver | Not supplied by grouped training launcher | Separate GPU driver |
 
 Run `cargo test --locked --offline --test native_training` for the
@@ -658,6 +694,12 @@ x86-64 glibc Linux with bubblewrap and namespaces, add
 `isolated_training_and_heterogeneous_apps -- --ignored` to run in a restricted
 filesystem with only the inventoried libraries. See the
 [build and protocol guide](../../GUIDE.md#compile-heterogeneous-array-products-and-grouped-cpu-training).
+
+`tests/workload_gates.py` requires the Shakespeare `cpu_build` probe on
+x86-64 GNU/Linux. `cargo test --locked --offline --test shakespeare` checks the
+standalone inventory and denied grants, wrong corpus edition and bounded
+read failures. Its ignored isolation test uses an explicitly provisioned
+pinned file for deterministic output parity.
 
 ## Provider contracts
 
@@ -677,9 +719,9 @@ provider-backed code.
 
 | Feature | CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Simulated timers and yields resume after the operation; blocked channels retry at readiness. | Unsupported | Unsupported |
-| Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Unsupported | Unsupported |
-| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live provider calls remain synchronous. Scalar execution contracts reject task groups before launch. | Unsupported | Unsupported |
+| In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Simulated timers and yields resume after the operation; blocked channels retry at readiness. | Generated Rust futures suspend through supported lexical control flow and callbacks. Bounded channels and child timers can park. Socket calls block cooperatively within the shorter of their provider and task budgets. | Unsupported |
+| Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Scope and deadline cancellation drop suspended futures and clean up sockets and channels. Frame inspection is unsupported. | Unsupported |
+| Deferred pairs and bounded concurrent maps | `std.task.both`, `mapConcurrent` and deadline variants run separately scoped callbacks with delegated rights. Results follow argument or input order. Nested waits, cancellation and timers are replayable in `World`; live provider calls remain synchronous. Scalar execution contracts reject task groups before launch. | The same operations compile to separately scoped Rust futures with bounded active children and ordered results. Native replay and scalar execution contracts are unsupported. | Unsupported |
 | Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported | Unsupported |
 
 See [resumable task calls](../../GUIDE.md#inspect-resumable-task-calls) for
@@ -689,7 +731,7 @@ for [structured task groups](../../GUIDE.md#run-a-task-pair-or-bounded-concurren
 
 | Task group probe | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `structured_task_groups` | A | A | A | A | U | U | A |
+| `structured_task_groups` | A | A | A | A | A | U | A |
 | `structured_task_capture` | R | R | R | R | R | R | R |
 
 ## Checked refinements
@@ -881,6 +923,20 @@ lowering; its CPU build rejected ordered repetition. `cuda-tree` lowering
 rejected the map used by the fake provider. The successful check is static
 (`--no-lean`). The probe's run cell records interpreter acceptance;
 `cargo test --test billing_recovery` asserts the individual scenario outcomes.
+
+## Durable continuation eligibility
+
+| Surface | Support |
+|---|---|
+| CPU scalar frontend, `tessera durable PATH WORKFLOW VERSION` | Checks named relative timers in the entry's direct statement sequence. Reports acquisition, suspension and next use for ineligible values and effects where applicable. |
+| Rust `OrderedPlan::durable_plan` | Same check, a versioned manifest, typed state encode/decode, and the current compilation's separate slot linkage for a recovery driver. No SQLite or CUDA dependency. |
+| Interpreter, standalone CPU and CUDA execution | No automatic durable timer dispatch, journal integration or continuation recovery. |
+
+Run `cargo test --locked --offline -j2 --test durable_continuations`.
+The fixtures cover live-slot schemas across code movement, incompatible and
+malformed state, and refusal of sockets, file loans, process-local identities,
+secrets and unclassified effects. See the
+[guide](../../GUIDE.md#check-durable-continuations) for the supported subset.
 
 ## Information flow
 

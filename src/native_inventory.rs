@@ -6,6 +6,7 @@ pub(crate) fn report(
     destination: &Path,
     components: &BTreeSet<&str>,
     numerical_policy: Option<&str>,
+    profile: Option<&str>,
 ) -> Result<String, String> {
     let output = Command::new("readelf")
         .env("LC_ALL", "C")
@@ -40,13 +41,16 @@ pub(crate) fn report(
     let read = components.contains("directory_bounded_read")
         || components.contains("directory_file_stream");
     let write = components.contains("directory_atomic_replacement");
-    let storage = if read || write {
+    let mut storage = if read || write {
         let mut access = Vec::new();
+        let mut grants = Vec::new();
         if read {
             access.push("read");
+            grants.push("--read=KEY");
         }
         if write {
             access.push("atomic_replace");
+            grants.push("--write=KEY");
         }
         let filesystems: &[_] = if write {
             &["ext-family", "XFS", "Btrfs"]
@@ -57,13 +61,24 @@ pub(crate) fn report(
             "provider": "directory",
             "binding": "--fs-root=DIR",
             "access": access,
-            "grants": "exact keys: --read=KEY and --write=KEY",
+            "grants": format!("exact keys: {}", grants.join(" and ")),
             "kernel": "openat2 with regular-only opens",
             "atomic_replacement_filesystems": filesystems,
         })]
     } else {
         Vec::new()
     };
+    if components.contains("sqlite_journal") {
+        storage.push(serde_json::json!({
+            "provider": "sqlite",
+            "binding": "--journal=PATH",
+            "access": ["read", "write"],
+            "writer": "exclusive",
+            "journal_mode": "delete",
+            "synchronous": "extra",
+            "requires": "private writable local directory with SQLite locking and durable sync",
+        }));
+    }
     let mut report = serde_json::json!({
         "version": 1,
         "artifact": destination,
@@ -80,6 +95,18 @@ pub(crate) fn report(
     if let Some(policy) = numerical_policy {
         report["numerical_policy"] = policy.into();
         report["checkpoint_transport"] = "json_stdio".into();
+    }
+    if let Some(profile) = profile {
+        report["profile"] = profile.into();
+    }
+    if components.contains("loopback_network") {
+        report["network"] = serde_json::json!({
+            "provider": "loopback",
+            "binding": "--network",
+            "transports": ["tcp", "http/1.x"],
+            "resolution": "numeric addresses and explicit static loopback host mappings",
+            "grants": ["--net-listen=ADDR", "--net-connect=SCHEME,HOST,ADDR", "--net-resolve=HOST,PORT"],
+        });
     }
     serde_json::to_string_pretty(&report).map_err(|error| format!("dependency inventory: {error}"))
 }

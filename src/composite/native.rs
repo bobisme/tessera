@@ -58,13 +58,13 @@ impl Sites<'_> {
             .operation
             .as_deref()
             .expect("native failure operation");
-        let related = if failure.related.is_empty() {
-            String::new()
-        } else {
-            serde_json::to_string(&failure.related).expect("related source span serialization")
-        };
+        let related = failure
+            .related
+            .iter()
+            .map(|span| serde_json::to_string(span).expect("related source span serialization"))
+            .collect::<Vec<_>>();
         format!(
-            "Site{{operation:{operation:?},declaration:{:?},call:{:?},related:{related:?}}}",
+            "Site{{operation:{operation:?},declaration:{:?},call:{:?},related:&{related:?}}}",
             encode(failure.declaration),
             encode(failure.call),
         )
@@ -80,6 +80,23 @@ pub struct CpuArtifact {
 }
 
 impl CpuArtifact {
+    /// Link the same single-writer storage implementation used by Rust hosts.
+    /// The generated driver must supply the workflow and codec identities.
+    pub fn include_sqlite_journal(&mut self) {
+        if !self.runtime_components.contains("sqlite_journal") {
+            self.include(
+                "sqlite_journal",
+                &[
+                    "\nmod observe {\n",
+                    include_str!("../observe/policy.rs"),
+                    "\n}\nmod journal {\n",
+                    include_str!("../journal.rs"),
+                    "\n}\n",
+                ],
+            );
+        }
+    }
+
     pub(super) fn include(&mut self, name: &'static str, sources: &[&str]) {
         self.runtime_components.insert(name);
         for source in sources {

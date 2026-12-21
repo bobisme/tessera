@@ -8,26 +8,29 @@ use crate::modules::{Capability, EffectGrants, Linked, ProcessOp};
 use std::{collections::BTreeSet, fmt::Write};
 
 pub(super) fn supports(op: &ScalarOp) -> bool {
-    matches!(
-        op,
-        ScalarOp::Host(
-            HostOp::Process(ProcessOp::Args | ProcessOp::PathFromNative | ProcessOp::PathFromText)
-                | HostOp::Print
-                | HostOp::PrintOrFail
-                | HostOp::TryPrint
-                | HostOp::ReadText
-                | HostOp::TryReadText
-                | HostOp::ReadBytes
-                | HostOp::TryReadBytes
-                | HostOp::ReplaceFileAtomic,
-            _
-        ) | ScalarOp::Stream(
-            StreamOp::File { .. }
-                | StreamOp::Take(_)
-                | StreamOp::Cancel
-                | StreamOp::WordFrequencies(_)
+    super::native_tasks::supports(op)
+        || matches!(
+            op,
+            ScalarOp::Host(
+                HostOp::Process(
+                    ProcessOp::Args | ProcessOp::PathFromNative | ProcessOp::PathFromText
+                ) | HostOp::Print
+                    | HostOp::PrintOrFail
+                    | HostOp::TryPrint
+                    | HostOp::ReadText
+                    | HostOp::TryReadText
+                    | HostOp::ReadBytes
+                    | HostOp::TryReadBytes
+                    | HostOp::ReplaceFileAtomic,
+                _
+            ) | ScalarOp::Stream(
+                StreamOp::File { .. }
+                    | StreamOp::Take(_)
+                    | StreamOp::Cancel
+                    | StreamOp::WordFrequencies(_)
+            ) | ScalarOp::WithFile { .. }
+                | ScalarOp::ReadUpTo { .. }
         )
-    )
 }
 
 pub(super) fn word_report(step: &Step, input: &Kind) -> bool {
@@ -42,9 +45,15 @@ impl Plan {
         &self,
         linked: &Linked,
         packages: Option<&[EffectGrants]>,
+        replay_only: Option<bool>,
     ) -> Result<CpuArtifact, ExecutionFailure> {
+        let target = if replay_only.is_some() {
+            "cpu-simulation"
+        } else {
+            "cpu"
+        };
         let unsupported = |operation: &str, message| {
-            ExecutionFailure::unsupported_target(operation, "cpu", message)
+            ExecutionFailure::unsupported_target(operation, target, message)
         };
         let sites = Sites(Some(linked));
         let Some(packages) = packages else {
@@ -63,35 +72,42 @@ impl Plan {
                 "ordered CPU builds require x86-64 GNU/Linux".into(),
             ));
         }
+        let structured = self.native_tasks();
         for step in &self.steps {
             let unsupported_scope = matches!(
                 &step.op,
                 ScalarOp::Origin(op @ origins::Op::Scope { .. }) if !op.native_supported()
             );
-            if unsupported_scope
-                || (matches!(
-                    step.op,
-                    ScalarOp::Host(..)
-                        | ScalarOp::Stream(_)
-                        | ScalarOp::WithFile { .. }
-                        | ScalarOp::ReadUpTo { .. }
-                        | ScalarOp::Task(..)
-                        | ScalarOp::TaskGroup(_)
-                        | ScalarOp::Channel(..)
-                        | ScalarOp::Contract { .. }
-                ) && !supports(&step.op))
+            let unsupported_host = matches!(
+                step.op,
+                ScalarOp::Host(..)
+                    | ScalarOp::Stream(_)
+                    | ScalarOp::Task(..)
+                    | ScalarOp::TaskGroup(_)
+                    | ScalarOp::Channel(..)
+            ) && !supports(&step.op);
+            let operation = step.op.name();
+            let message = if structured && matches!(step.op, ScalarOp::WithFile { .. }) {
+                // A lexical file borrow cannot cross the structured runtime's
+                // binding boundary. Reject the whole entry before emitting Rust.
+                format!(
+                    "{operation} is unavailable in standalone CPU entries using the structured runtime"
+                )
+            } else if replay_only.is_some()
+                && matches!(step.op, ScalarOp::Host(HostOp::Network(_), _))
             {
-                let operation = step.op.name();
-                let mut failure = unsupported(
-                    operation,
-                    format!("{operation} is unavailable in ordered CPU builds"),
-                );
-                failure.declaration = step.origin.clone().map(Box::new);
-                failure.call = step.call.clone().map(Box::new);
-                return Err(linked.execution_failure(failure));
-            }
+                format!("{operation} is unavailable in {target} builds")
+            } else if unsupported_scope || unsupported_host {
+                format!("{operation} is unavailable in ordered CPU builds")
+            } else {
+                continue;
+            };
+            let mut failure = unsupported(operation, message);
+            failure.declaration = step.origin.clone().map(Box::new);
+            failure.call = step.call.clone().map(Box::new);
+            return Err(linked.execution_failure(failure));
         }
-        self.rust_with_bindings(&sites, Some(packages))
+        self.rust_with_bindings(&sites, Some(packages), replay_only)
             .map_err(|message| unsupported(self.first_intrinsic(), message))
     }
 }
@@ -139,26 +155,51 @@ pub(super) fn emit_step(code: &mut String, step: &Step, site: &str) {
         ScalarOp::Stream(StreamOp::WordFrequencies(limits)) => {
             format!("ordered::words(host, &v{src}, &v{limits}, {site})?")
         }
+        ScalarOp::ReadUpTo { scope } => {
+            format!("ordered::read_up_to(file_{scope}, &v{src}, {site})?")
+        }
         _ => unreachable!("validated ordered native primitive"),
     };
     code.push_str(&expr);
 }
 
-pub(super) fn include_host(artifact: &mut CpuArtifact) {
+pub(super) fn include_host(artifact: &mut CpuArtifact, plan: &Plan, simulation: bool) {
     artifact.include("ordered_bindings", &[
         "\ntype IoDiagnostic = NativeFailure;\nmod modules {\n",
         include_str!("native_host_runtime.rs"),
         "\npub(crate) use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};\nmod bounded_read {\n",
         include_str!("../../modules/bounded_read.rs"),
-        "\n}\npub(crate) use file_write::write_all;\nmod file_write {\n",
-        include_str!("../../modules/file_write.rs"),
-        "\n}\nmod directory_provider {\n",
-        include_str!("../../modules/directory_provider.rs"),
-        "\n}\nmod directory_atomic {\n",
-        include_str!("../../modules/directory_provider/atomic.rs"),
-        "\n}\n}\nmod streams { pub(crate) use super::scalar::ordered::Stream; }\n",
+        "\n}\n",
     ]);
-    emit_libc(&mut artifact.rust);
+    if simulation {
+        artifact.include(
+            "virtual_effects",
+            &[
+                "\npub(crate) mod standalone_simulation {\n",
+                include_str!("native_simulation_runtime.rs"),
+                "\n}\n",
+            ],
+        );
+    } else {
+        artifact.rust.push_str(concat!(
+            "\npub(crate) use file_write::write_all;\nmod file_write {\n",
+            include_str!("../../modules/file_write.rs"),
+            "\n}\nmod directory_provider {\n",
+            include_str!("../../modules/directory_provider.rs"),
+            "\n}\nmod directory_atomic {\n",
+            include_str!("../../modules/directory_provider/atomic.rs"),
+            "\n}\n",
+        ));
+    }
+    if plan.native_network() {
+        super::native_tasks::include_network(artifact);
+    }
+    artifact
+        .rust
+        .push_str("\n}\nmod streams { pub(crate) use super::scalar::ordered::Stream; }\n");
+    if !simulation {
+        emit_libc(&mut artifact.rust);
+    }
 }
 
 // The emitted crate depends only on std and the Linux C ABI. Take constants
@@ -285,6 +326,7 @@ pub(super) fn driver(
     plan: &Plan,
     sites: &Sites<'_>,
     packages: &[EffectGrants],
+    replay_only: Option<bool>,
 ) {
     let mut seen = BTreeSet::new();
     artifact.rust.push_str(
@@ -300,14 +342,23 @@ pub(super) fn driver(
                 "host.require(crate::modules::Capability::{capability:?}, {site})?;"
             )
             .unwrap();
-            artifact.runtime_components.insert(match capability {
-                Capability::ReadText => "directory_bounded_read",
-                Capability::ReadFile => "directory_file_stream",
-                Capability::ReplaceFileAtomic => "directory_atomic_replacement",
-                Capability::Arguments => "process_arguments",
-                Capability::Stdout => "process_stdout",
-                _ => unreachable!("validated ordered native capability"),
-            });
+            if replay_only.is_none() {
+                artifact.runtime_components.insert(match capability {
+                    Capability::ReadText => "directory_bounded_read",
+                    Capability::ReadFile => "directory_file_stream",
+                    Capability::ReplaceFileAtomic => "directory_atomic_replacement",
+                    Capability::Arguments => "process_arguments",
+                    Capability::Stdout => "process_stdout",
+                    Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
+                        "system_clock"
+                    }
+                    Capability::NetResolve
+                    | Capability::NetConnect
+                    | Capability::NetListen
+                    | Capability::NetStream => "loopback_network",
+                    _ => unreachable!("validated ordered native capability"),
+                });
+            }
         }
     }
     let reserve_staging = seen.contains(&Capability::ReplaceFileAtomic);
@@ -315,6 +366,25 @@ pub(super) fn driver(
     code.push_str("Ok(())\n}\n}\nconst PACKAGES: &[modules::PackageCeiling] = &[\n");
     for package in packages {
         let (reads, writes, args, stdout) = package.native_ceiling();
+        let clock = package.native_clock_ceiling();
+        let (connect, listen, resolve) = package.native_network_ceiling();
+        let connect = connect
+            .iter()
+            .map(|target| {
+                use crate::modules::NetworkScheme;
+                let scheme = match target.scheme {
+                    NetworkScheme::Tcp => "tcp",
+                    NetworkScheme::Http => "http",
+                    NetworkScheme::Https => "https",
+                };
+                (scheme, target.host.as_str(), target.endpoint.to_string())
+            })
+            .collect::<Vec<_>>();
+        let listen = listen.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let resolve = resolve
+            .iter()
+            .map(|target| (target.host.as_str(), target.port))
+            .collect::<Vec<_>>();
         let keys = |grants: &BTreeSet<std::ffi::OsString>| {
             grants
                 .iter()
@@ -322,8 +392,26 @@ pub(super) fn driver(
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        writeln!(code, "modules::PackageCeiling {{ reads: &[{}], writes: &[{}], args: {args}, stdout: {stdout} }},",
+        writeln!(code, "modules::PackageCeiling {{ reads: &[{}], writes: &[{}], args: {args}, stdout: {stdout}, clock: {clock:?}, net_connect: &{connect:?}, net_listen: &{listen:?}, net_resolve: &{resolve:?} }},",
             keys(reads), keys(writes)).unwrap();
+    }
+    if let Some(replay_only) = replay_only {
+        code.push_str("];\n");
+        // Hash generated code (including source sites, grants and virtual
+        // runtime), before the mode-specific launcher makes the profiles differ.
+        let identity = blake3::hash(code.as_bytes()).to_hex();
+        writeln!(
+            code,
+            "fn main() -> std::process::ExitCode {{
+            modules::standalone_simulation::main({identity:?}, {replay_only}, PACKAGES,
+                scalar::preflight, scalar::run)
+        }}"
+        )
+        .unwrap();
+        artifact
+            .runtime_components
+            .insert("standalone_simulation_replay");
+        return;
     }
     let input = if plan.inputs.is_empty() {
         "\"\""

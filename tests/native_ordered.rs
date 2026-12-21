@@ -51,13 +51,13 @@ fn cli() -> Command {
 }
 
 #[test]
-fn ordered_native_build_rejects_task_groups_without_an_artifact() {
+fn ordered_native_build_rejects_file_channels_without_an_artifact() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("groups");
     let result = cli()
         .args([
             "build",
-            "tests/fixtures/tasks/concurrent-pair.tes",
+            "tests/fixtures/tasks/concurrent-deadline.tes",
             "--json",
             "-o",
         ])
@@ -67,8 +67,8 @@ fn ordered_native_build_rejects_task_groups_without_an_artifact() {
     let diagnostic = failure(&result);
     assert_eq!(diagnostic["class"], "unsupported_target");
     assert_eq!(diagnostic["target"], "cpu");
-    assert_eq!(diagnostic["operation"], "mapConcurrent");
-    assert_eq!(diagnostic["call"]["line"], 6);
+    assert_eq!(diagnostic["operation"], "openFile");
+    assert!(diagnostic["declaration"]["line"].is_number());
     assert!(!binary.exists());
 }
 

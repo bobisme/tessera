@@ -536,7 +536,7 @@ fn cli_can_grant_each_clock_independently_and_manifest_denial_wins() {
 }
 
 #[test]
-fn cli_reports_time_signatures_effects_and_interpreter_target() {
+fn cli_reports_time_signatures_effects_and_native_target() {
     let (_dir, entry) = fixture(DEADLINE);
     let plan: serde_json::Value =
         serde_json::from_str(&successful(cli(&entry, "plan", &["--primitives"]))).unwrap();
@@ -569,7 +569,10 @@ fn cli_reports_time_signatures_effects_and_interpreter_target() {
             .unwrap();
         assert_eq!(primitive["signature"], signature);
         assert_eq!(primitive["effects"], serde_json::json!(effects));
-        assert_eq!(primitive["targets"], serde_json::json!(["interpreter"]));
+        assert_eq!(
+            primitive["targets"],
+            serde_json::json!(["cpu", "interpreter"])
+        );
         assert_eq!(primitive["simulation"], simulation);
     }
     let effects: serde_json::Value =
@@ -591,7 +594,7 @@ fn cli_reports_time_signatures_effects_and_interpreter_target() {
             .iter()
             .any(|failure| failure == "precondition")
     );
-    let build = failed(cli(
+    let build = cli(
         &entry,
         "build",
         &[
@@ -599,8 +602,28 @@ fn cli_reports_time_signatures_effects_and_interpreter_target() {
             entry.with_extension("bin").to_str().unwrap(),
             "--json",
         ],
-    ));
-    assert_eq!(build["class"], "unsupported_target");
-    assert_eq!(build["operation"], "monotonicNow");
-    assert!(build["message"].as_str().unwrap().contains("monotonicNow"));
+    );
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        successful(build);
+        let app = entry.with_extension("bin");
+        let denial = failed(Command::new(&app).arg("--json").output().unwrap());
+        assert_eq!(denial["class"], "missing_provider");
+        let mut child = Command::new(app)
+            .args(["--clock-monotonic", "--clock-wall", "--timer"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"false").unwrap();
+        let output = successful(child.wait_with_output().unwrap());
+        assert!(output.contains("due: true"), "{output}");
+        assert!(output.contains("1970-01-01"), "{output}");
+    } else {
+        assert_eq!(failed(build)["class"], "unsupported_target");
+    }
 }

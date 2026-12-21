@@ -1,0 +1,522 @@
+#![cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    os::fd::AsRawFd,
+    path::Path,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+use tessera::modules::{
+    EffectBindings, EffectGrants, Linked, LoopbackTransport, Project, StreamProvider, Timestamp,
+    VirtualClock, VirtualProvider,
+};
+use tessera::random::{Distribution, Key, Label};
+
+#[path = "support/clean_cpu.rs"]
+mod clean_cpu;
+
+fn build(source: &Path, binary: &Path) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(source)
+        .arg("-o")
+        .arg(binary)
+        .args(["--dependency-inventory", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn deployed(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    command
+        .current_dir(binary.parent().unwrap())
+        .env_clear()
+        .env("PATH", "");
+    command
+}
+
+fn reference(source: &Linked) -> (Result<String, tessera::ExecutionFailure>, String) {
+    let grants = EffectGrants::default().stdout().monotonic_clock().timer();
+    let mut provider =
+        VirtualProvider::default().with_clock(VirtualClock::new(Timestamp::from_unix_nanos(0)));
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let result = source
+        .scalar_plan()
+        .unwrap()
+        .reference("", false, &mut bindings)
+        .map(|(output, _)| output);
+    (result, provider.stdout().to_owned())
+}
+
+fn assert_native_eq(output: Output, expected: String) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn scoped_file_and_structured_tasks_fail_before_codegen() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("scoped.tes");
+    let binary = root.path().join("app");
+    fs::write(
+        &source,
+        concat!(
+            "use std.fs as fs\n",
+            "use std.task as task\n",
+            "read(path) : String → Result Bytes IOError ←\n",
+            "  fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(1, file))\n",
+            "main(path) : String → Result (Int, Bytes) IOError ←\n",
+            "  pair ← task.both(unit ↦ 1, unit ↦ 2, [])\n",
+            "  bytes ← read(path)?\n",
+            "  Ok((pair.0 + pair.1, bytes))\n",
+        ),
+    )
+    .unwrap();
+    let linked = Project::load(&source).unwrap().link().unwrap();
+    let Err(failure) = linked.scalar_plan().unwrap().cpu_artifact() else {
+        panic!("a scoped file loan must not reach structured Rust code generation");
+    };
+    let actual = serde_json::to_value(failure).unwrap();
+    assert_eq!(actual["class"], "unsupported_target");
+    assert_eq!(actual["target"], "cpu");
+    assert_eq!(actual["operation"], "withFile");
+    assert_eq!(actual["declaration"]["line"], 4);
+    assert_eq!(actual["call"]["line"], 7);
+    assert!(
+        actual["message"]
+            .as_str()
+            .unwrap()
+            .contains("structured runtime")
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .args(["--dependency-inventory", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(!binary.exists());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+        actual
+    );
+}
+
+#[test]
+fn native_nested_groups_reuse_slots_and_preserve_input_order() {
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("groups");
+    let source = Path::new("tests/fixtures/tasks/concurrent-pair.tes");
+    build(source, &binary);
+    let linked = Project::load(source).unwrap().link().unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    for count in [0, 3, 300] {
+        let input = json!([(0..count).collect::<Vec<_>>()]).to_string();
+        let expected = plan.reference(&input, false, &mut bindings).unwrap().0;
+        let mut child = deployed(&binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        assert_native_eq(child.wait_with_output().unwrap(), format!("{expected}\n"));
+    }
+}
+
+#[test]
+fn isolated_tasks_preserve_backpressure_effect_order_and_checked_failure() {
+    let deploy = tempfile::tempdir().unwrap();
+    for (fixture, expected) in [
+        (
+            "native-backpressure",
+            Some(concat!(
+                "send A\nsend B\nclose intake\nsender resumed\n",
+                "⟨result: ⟨first: Some(\"A\") ∥ end: None ∥ done: Some(Err(\"B\"))⟩⟩\n",
+            )),
+        ),
+        ("native-invalid-capacity", None),
+        ("native-contract", None),
+    ] {
+        let source = tempfile::tempdir().unwrap();
+        let path = source.path().join("main.tes");
+        fs::copy(format!("tests/fixtures/tasks/{fixture}.tes"), &path).unwrap();
+        let linked = Project::load(&path).unwrap().link().unwrap();
+        let binary = deploy.path().join(fixture);
+        let inventory = build(&path, &binary);
+        assert!(
+            inventory["runtime_components"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("structured_tasks"))
+        );
+        drop(source);
+        let (result, effects) = reference(&linked);
+        let output = deployed(&binary)
+            .args(["--stdout", "--json"])
+            .output()
+            .unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(format!("{effects}{}\n", result.unwrap()), expected);
+            assert_native_eq(output, expected.into());
+        } else {
+            let failure = result.unwrap_err();
+            assert!(effects.is_empty());
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let actual: Value = serde_json::from_slice(&output.stderr).unwrap();
+            let expected = serde_json::to_value(failure).unwrap();
+            for key in ["class", "operation", "message", "declaration", "call"] {
+                assert_eq!(actual[key], expected[key], "{key}");
+            }
+        }
+    }
+}
+
+// A separate trusted test launcher replaces only the local clock. The generated
+// application, bindings, futures and scheduler are the production ones.
+#[test]
+fn compiled_deadline_ties_and_cancellation_match_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = Project::load(Path::new("tests/fixtures/tasks/native-deadline.tes"))
+        .unwrap()
+        .link()
+        .unwrap();
+    let artifact = linked.scalar_plan().unwrap().cpu_artifact().unwrap();
+    let source = dir.path().join("test.rs");
+    let binary = dir.path().join("test");
+    let modified = artifact.rust.replace("mod modules {\n", r#"mod modules {
+#[derive(Default)]
+struct ExactClock {
+    domain: crate::time_values::ClockDomain,
+    now: i64,
+}
+impl ExactClock {
+    fn monotonic_now(&mut self) -> Result<crate::time_values::Instant, crate::NativeFailure> {
+        Ok(self.domain.instant(self.now))
+    }
+    fn sleep_until(&mut self, deadline: &crate::time_values::Instant) -> Result<(), crate::NativeFailure> {
+        self.now = self.now.max(self.domain.ticks(deadline)?);
+        Ok(())
+    }
+}
+"#).replace("clock: SystemClock", "clock: ExactClock");
+    fs::write(&source, modified).unwrap();
+    let compiled = Command::new("rustc")
+        .args(["--edition", "2024", "-O"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    fs::remove_file(source).unwrap();
+    let (result, effects) = reference(&linked);
+    let expected = concat!(
+        "handoff\n",
+        "⟨result: ⟨hit: ⟨value: Some(17) ∥ timedOut: false ∥ tied: true⟩ ∥ timedOut: true ∥ tied: false ∥ group: None⟩⟩\n"
+    );
+    assert_eq!(format!("{effects}{}\n", result.unwrap()), expected);
+    assert_native_eq(
+        deployed(&binary)
+            .args(["--stdout", "--timer", "--clock-monotonic"])
+            .output()
+            .unwrap(),
+        expected.into(),
+    );
+}
+
+fn endpoint() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn request(endpoint: SocketAddr, data: &str) -> Vec<u8> {
+    let stop = Instant::now() + Duration::from_secs(3);
+    let mut stream = loop {
+        match TcpStream::connect(endpoint) {
+            Ok(stream) => break stream,
+            Err(error) => {
+                assert!(Instant::now() < stop, "could not connect: {error}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream.write_all(data.as_bytes()).unwrap();
+    stream.shutdown(Shutdown::Write).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    response
+}
+
+fn blocked_stdout(command: &mut Command) -> (io::PipeReader, u64) {
+    let (reader, mut writer) = io::pipe().unwrap();
+    // A full pipe keeps the launcher alive at its result write. A client
+    // seeing EOF before the pipe drains therefore tests task cleanup.
+    let capacity = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETPIPE_SZ) };
+    assert!(capacity > 0);
+    writer.write_all(&vec![0; capacity as usize]).unwrap();
+    command.stdout(writer);
+    (reader, capacity as u64)
+}
+
+#[test]
+fn deployed_http_worker_matches_reference() {
+    http_worker(false);
+}
+
+#[test]
+#[ignore = "release gate: requires bubblewrap and unprivileged namespaces"]
+fn deployed_http_worker_in_clean_cpu_namespace() {
+    http_worker(true);
+    http_digest(true);
+}
+
+#[test]
+fn deployed_http_digest_links_network_hash_and_seeded_random() {
+    http_digest(false);
+}
+
+fn http_digest(isolated: bool) {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("main.tes");
+    fs::write(&path, include_str!("fixtures/tasks/native-http-digest.tes")).unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("digest");
+    let inventory = build(&path, &binary);
+    drop(source);
+    for component in ["loopback_network", "sha256", "seeded_random"] {
+        assert!(
+            inventory["runtime_components"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component)),
+            "{inventory}"
+        );
+    }
+    assert_eq!(inventory["network"]["binding"], "--network");
+    assert_eq!(inventory["storage"], json!([]));
+    assert_eq!(inventory["external_services"], json!([]));
+    assert_eq!(fs::read_dir(deploy.path()).unwrap().count(), 1);
+
+    let listen = endpoint();
+    let key = Key::new(u64::MAX).derive(Label::Int(-7));
+    let expected = 200
+        + key
+            .derive(Label::Text("reply".into()))
+            .prepare(Distribution::UniformI64 { lower: 0, upper: 4 })
+            .unwrap()
+            .at(0)
+            .unwrap();
+    let mut command = if isolated {
+        clean_cpu::command_with_loopback(&binary, &inventory, None, true)
+    } else {
+        deployed(&binary)
+    };
+    let mut child = command
+        .arg("--network")
+        .arg(format!("--net-listen={listen}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(
+        child.stdin.take().unwrap(),
+        &json!([listen.to_string(), key]),
+    )
+    .unwrap();
+    let reply = request(
+        listen,
+        "POST /digest HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\nabc",
+    );
+    assert_native_eq(
+        child.wait_with_output().unwrap(),
+        format!("⟨result: Ok({expected})⟩\n"),
+    );
+    assert!(reply.starts_with(format!("HTTP/1.1 {expected} ").as_bytes()));
+    assert!(
+        reply
+            .ends_with(b"\r\n\r\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+}
+
+fn http_worker(isolated: bool) {
+    let sources = tempfile::tempdir().unwrap();
+    let src = sources.path().join("worker.tes");
+    for file in ["worker.tes", "service.tes"] {
+        fs::copy(
+            Path::new("examples/packages/http-service/src").join(file),
+            sources.path().join(file),
+        )
+        .unwrap();
+    }
+    let linked = Project::load(&src).unwrap().link().unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let binary = deploy.path().join("worker");
+    let inventory = build(&src, &binary);
+    assert!(
+        inventory["runtime_components"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("loopback_network"))
+    );
+    for component in ["sha256", "seeded_random"] {
+        assert!(
+            !inventory["runtime_components"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component))
+        );
+    }
+    drop(sources);
+    let command = || {
+        if isolated {
+            clean_cpu::command_with_loopback(&binary, &inventory, None, true)
+        } else {
+            deployed(&binary)
+        }
+    };
+    let flags = ["--clock-monotonic", "--timer", "--json"];
+    let missing = command().args(flags).output().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing.stderr).unwrap()["class"],
+        "missing_provider"
+    );
+
+    for (data, delay, expected) in [
+        (
+            "POST /work HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n[]",
+            0,
+            "Ok(Some(200))",
+        ),
+        (
+            "POST /work HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\n[",
+            0,
+            "Err(Protocol)",
+        ),
+        (
+            "POST /work HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n[]",
+            800_000_000,
+            "Ok(None)",
+        ),
+    ] {
+        let listen = endpoint();
+        let raw = format!("[\"{listen}\",500000000,{delay}]");
+        let mut command = command();
+        command
+            .args(flags)
+            .arg("--network")
+            .arg(format!("--net-listen={listen}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let held_stdout = (delay > 0).then(|| blocked_stdout(&mut command));
+        let mut child = command.spawn().unwrap();
+        drop(command);
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(raw.as_bytes())
+            .unwrap();
+        let wire = request(listen, data);
+        let buffered = held_stdout.map(|(mut reader, bytes)| {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "worker exited before the client saw EOF"
+            );
+            drop(
+                TcpListener::bind(listen)
+                    .expect("worker releases listener before writing its result"),
+            );
+            assert_eq!(
+                io::copy(&mut reader.by_ref().take(bytes), &mut io::sink()).unwrap(),
+                bytes
+            );
+            let mut result = Vec::new();
+            reader.read_to_end(&mut result).unwrap();
+            result
+        });
+        let mut native = child.wait_with_output().unwrap();
+        if let Some(buffered) = buffered {
+            native.stdout = buffered;
+        }
+        drop(TcpListener::bind(listen).expect("native task releases listener before returning"));
+
+        let listen = endpoint();
+        let input = format!("[\"{listen}\",500000000,{delay}]");
+        let expected_wire = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| request(listen, data));
+            let grants = EffectGrants::default()
+                .net_listen(listen)
+                .timer()
+                .monotonic_clock();
+            let mut provider = StreamProvider::<Vec<u8>>::new(None).with_system_clock();
+            let mut transport = LoopbackTransport::default();
+            let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants)
+                .with_network(&mut transport);
+            let plan = linked.scalar_plan().unwrap();
+            let shown = plan.reference(&input, false, &mut bindings).unwrap().0;
+            assert_eq!(shown, format!("⟨result: {expected}⟩"));
+            let expected_wire = peer.join().unwrap();
+            drop(
+                TcpListener::bind(listen)
+                    .expect("reference task releases listener before returning"),
+            );
+            expected_wire
+        });
+        assert_eq!(wire, expected_wire);
+        if expected.starts_with("Err") {
+            assert!(!native.status.success());
+            let failure: Value = serde_json::from_slice(&native.stderr).unwrap();
+            assert_eq!(failure["class"], "host_operation");
+            assert!(failure["message"].as_str().unwrap().contains("Protocol"));
+            assert!(wire.is_empty());
+        } else {
+            assert_native_eq(native, format!("⟨result: {expected}⟩\n"));
+            if delay == 0 {
+                assert!(wire.starts_with(b"HTTP/1.1 200"));
+                assert!(wire.ends_with(b"\r\n\r\narray"));
+            } else {
+                assert!(wire.is_empty());
+            }
+        }
+    }
+}

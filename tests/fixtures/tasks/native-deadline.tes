@@ -1,0 +1,33 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+produce(sender, unit) ←
+  _ ← clock.sleep(clock.nanoseconds(5))
+  _ ← print("handoff")
+  discard(task.send(sender, 17))
+
+lose(unit) ←
+  _ ← clock.sleep(clock.nanoseconds(5))
+  _ ← task.yield()
+  print("loser continued")
+
+slow(unit) ←
+  _ ← clock.sleep(clock.nanoseconds(12))
+  print("nested child continued")
+
+nested(unit) ←
+  _ ← task.both(slow, unit ↦ (), ["io.stdout","time.timer"])
+  print("group continued")
+
+run(unit) ←
+  fifo ← task.channel(1, 0)
+  start ← clock.monotonicNow()
+  _ ← task.spawn(produce(fifo.sender), ["time.timer","io.stdout"])
+  hit ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(5)))
+  child ← task.spawn(lose, ["time.timer","io.stdout"])
+  missed ← task.joinUntil(child, clock.after(start, clock.nanoseconds(10)))
+  group ← task.bothUntil(nested, unit ↦ (), ["io.stdout","time.timer"], clock.after(start, clock.nanoseconds(15)))
+  ⟨hit: hit ∥ timedOut: missed.timedOut ∥ tied: missed.tied ∥ group: group⟩
+
+main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ timedOut: Bool ∥ tied: Bool ∥ group: Option (Unit, Unit)⟩ ← task.scope(run)

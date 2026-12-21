@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Can the standalone ingestion report stream mixed revisions under 32 MiB?</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="index.html">Report</a> · <a href="case/index.html">Records</a> · <a href="case-report.md">Generated report</a> · <a href="export-manifest.json">Manifest</a></nav>
+<h1>Can the standalone ingestion report stream mixed revisions under 32 MiB?</h1>
+<p class="basis">Case <a href="case/index.html#case-7w8"><code>case-7w8</code></a> at snapshot 11, for the <code>internal</code> audience; the export is complete (export-manifest.json lists every file with its digest). Records: <a href="case/index.html">case/index.html</a>. The generated report: <a href="case-report.md">case-report.md</a>.</p>
+<p class="copy">A read-only copy of one case at one verified snapshot, for one audience. It shows only what that audience may see, cannot resume the investigation, and nothing edited here is recorded.</p>
+<section id="report-banner" class="banner">
+<p>Report checked at snapshot 10 (pass). Not reviewed.</p>
+<p>Final report for internal, check passed. Record <a href="case/index.html#rpt-269"><code>rpt-269</code></a> revision 1, digest <code>sha256:4ac4dc817b0d7ee768b025a9f2db55d07b8bf00cf535914b8897f0ae1842a333</code>.</p>
+</section>
+<article id="report">
+<h1>Can the standalone ingestion report stream mixed revisions under 32 MiB?</h1>
+<p><strong>Final.</strong> Case <a href="case/index.html#case-7w8"><code>case-7w8</code></a>, closed 2026-12-21. Answer <a href="case/index.html#concl-1pn"><code>concl-1pn</code></a>, validated by a self-review in the same session (<a href="case/index.html#rev-3vi"><code>rev-3vi</code></a>). Full case: <a href="case/index.html">case/index.html</a>.</p>
+<h2>Summary</h2>
+<p>Yes on the measured Linux host. The native binary processed 43,017,151 event
+bytes under a 32 MiB address-space cap and gave the expected report (<a href="case/index.html#obs-nbf"><code>obs-nbf</code></a>).
+Each result below is the median wall time and maximum peak RSS across five
+fresh processes on one core, including startup.</p>
+<table>
+<thead><tr><th>Workload</th><th>Streaming Python</th><th>Standalone Tessera</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>Frozen, 1,500 rows</td><td>44.7 ms / 20,428 KiB</td><td>11.4 ms / 3,864 KiB</td><td><a href="case/index.html#obs-w1b"><code>obs-w1b</code></a></td></tr>
+<tr><td>Held-out seed 52711, 12,000 rows</td><td>72.1 ms / 20,004 KiB</td><td>81.6 ms / 3,864 KiB</td><td><a href="case/index.html#obs-307"><code>obs-307</code></a></td></tr>
+<tr><td>Wide held-out seed 52712, 12,000 rows</td><td>118.4 ms / 20,020 KiB</td><td>130.7 ms / 3,864 KiB</td><td><a href="case/index.html#obs-nbf"><code>obs-nbf</code></a></td></tr>
+</tbody>
+</table>
+<p><strong>What to do:</strong> Keep the isolated deployment and address-space tests as release gates.</p>
+<h2>Findings</h2>
+<h3>1. The report reads a file larger than its address-space cap</h3>
+<p>The driver checks output against an oracle based on values before serialization.
+The wide case also checks that an eager whole-file read fails under the same
+cap. The native binary keeps a bounded frame, a 64-event batch and a summary
+with at most one entry per registry site.</p>
+<p><code>measurements.txt</code> line 6 (<a href="case/index.html#obs-nbf"><code>obs-nbf</code></a>):</p>
+<pre><code>single process per sample, warm filesystem, RLIMIT_AS=33554432, samples=5
+</code></pre>
+<p><code>measurements.txt</code> line 13 (<a href="case/index.html#obs-nbf"><code>obs-nbf</code></a>):</p>
+<pre><code>held-out wide seed 52712: 12000 rows, 43017151 input bytes
+</code></pre>
+<h3>2. The frozen run does not predict the held-out timings</h3>
+<p>The native binary uses less peak RSS across these runs. Its median wall time
+is higher on both held-out workloads.</p>
+<p><code>measurements.txt</code> line 7 (<a href="case/index.html#obs-w1b"><code>obs-w1b</code></a>):</p>
+<pre><code>frozen: 1500 rows, 64500 input bytes
+</code></pre>
+<p><code>measurements.txt</code> line 10 (<a href="case/index.html#obs-307"><code>obs-307</code></a>):</p>
+<pre><code>held-out seed 52711: 12000 rows, 664035 input bytes
+</code></pre>
+<h2>What else we considered</h2>
+<p>The hypothesis that native wall time is lower on every measured workload
+(<a href="case/index.html#hyp-5t6"><code>hyp-5t6</code></a>) is ruled out by the short held-out run (<a href="case/index.html#assess-tuh"><code>assess-tuh</code></a>, <a href="case/index.html#obs-307"><code>obs-307</code></a>).</p>
+<h2>Limits</h2>
+<p>The runs used a warm filesystem and one x86-64 Linux host. The benchmark does
+not compare with optimized Rust. It uses a streaming Python reference with
+an indexed lookup and direct accumulation; the interpreter is a separate
+correctness reference in the deployment test. The timings do not establish
+performance or address-space requirements on other hosts.</p>
+<h2>What would change this</h2>
+<p>A rerun that fails the cap, changes a report, or consistently changes the
+median ranking would change the corresponding finding.</p>
+<p>To reproduce from the repository root, select an available CPU and use a
+system Python build that can start under the same cap:</p>
+<pre><code>mkdir -p target/tmp
+export TMPDIR=&quot;$PWD/target/tmp&quot;
+tessera build examples/ingestion-report.tes -o target/tmp/ingestion-report
+taskset -c 24 /usr/bin/python3 performance/ingestion/report.py \
+  measure target/tmp/ingestion-report --repeats 5 --seed 52711
+</code></pre>
+<p>The raw measurements include the host, tool versions and samples.</p>
+<hr>
+<p>Terms: RSS is resident set size, the physical memory resident at a point in time.
+<code>RLIMIT_AS</code> is a Linux cap on a process&#39;s mapped virtual address space.</p>
+</article>
+</body>
+</html>

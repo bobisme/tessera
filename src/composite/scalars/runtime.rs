@@ -1,10 +1,11 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::IoDiagnostic;
-use super::random::{KeyValue, RandomError};
+use super::random::KeyValue;
 use super::streams::Stream;
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
+use crate::random::RandomError;
 use std::{cmp::Ordering, ffi::OsStr, fmt, sync::Arc};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
@@ -219,8 +220,8 @@ impl Kind {
         )
     }
 
-    pub(super) fn native_value(&self, ordered: bool) -> bool {
-        let supported = |kind: &Kind| kind.native_value(ordered);
+    pub(super) fn native_value(&self, ordered: bool, random: bool) -> bool {
+        let supported = |kind: &Kind| kind.native_value(ordered, random);
         match self {
             Self::Tuple(items) => items.iter().all(supported),
             Self::Record(fields) => fields.iter().all(|(_, kind)| supported(kind)),
@@ -235,7 +236,12 @@ impl Kind {
             }
             Self::Applied(_, args) => args.iter().all(supported),
             Self::Branded(BrandRole::Rows | BrandRole::Mask, _, payload) => supported(payload),
+            Self::Task(item) | Self::Sender(item) | Self::Receiver(item) => {
+                ordered && supported(item)
+            }
+            Self::Duration | Self::Instant | Self::Timestamp | Self::NetHandle => ordered,
             Self::IoError | Self::Path | Self::NativeString => ordered,
+            Self::RandomKey => random,
             Self::Nominal(_)
             | Self::ErrorSet(_)
             | Self::String

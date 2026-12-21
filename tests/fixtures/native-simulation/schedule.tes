@@ -1,0 +1,14 @@
+use std.fs (readText, replaceFileAtomic)
+use std.io (printOrFail as print)
+use std.task as task
+use std.time as clock
+
+write(label, unit) : String × Unit → Result Unit IOError ←
+  _ ← clock.sleep(clock.seconds(3600))
+  _ ← print(label)
+  _ ← replaceFileAtomic("state", encodeUtf8(label))?
+  Ok(())
+
+main() : () → Result String IOError ←
+  _ ← task.both(write("left"), write("right"), ["time.timer","io.stdout","fs.replace_atomic"])
+  Ok(readText("state"))

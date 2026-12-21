@@ -1,0 +1,6 @@
+use contractChecks (checked)
+
+main(n) : Int → Int ←
+  match checked(n)
+    Ok(value) → value
+    Err(_) → 99

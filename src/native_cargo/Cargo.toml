@@ -1,0 +1,27 @@
+# Embedded by the Tessera CLI and materialized beside the generated report.rs.
+[package]
+name = "tessera-native-report"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "report"
+path = "report.rs"
+
+[features]
+network = ["dep:serde", "dep:ureq-proto", "dep:url"]
+sha256 = ["dep:sha2"]
+seeded_random = ["dep:blake3", "dep:serde", "dep:serde_json"]
+sqlite_journal = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"], optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+blake3 = { version = "=1.8.9", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
+ureq-proto = { version = "=0.7.2", optional = true }
+url = { version = "=2.5.9", optional = true }

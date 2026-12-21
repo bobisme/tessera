@@ -25,6 +25,7 @@ pub(crate) use bytes::ByteOp;
 mod collections;
 mod crypto;
 mod data_plan;
+mod durable;
 mod error_sets;
 mod flow;
 mod folding;
@@ -36,6 +37,7 @@ mod limits;
 pub(crate) mod machine;
 mod native_control;
 mod native_effects;
+mod native_tasks;
 mod native_values;
 mod network;
 mod order;
@@ -52,6 +54,7 @@ mod repetition;
 mod resources;
 mod runtime;
 mod schema;
+mod sha256;
 pub(crate) use schema::SchemaOp;
 mod sums;
 pub(crate) use sums::Sum;
@@ -84,6 +87,9 @@ impl Kind {
             Self::Set(el) => format!("Kind::Set(({}).into())", el.rust()),
             Self::Option(el) => format!("Kind::Option(({}).into())", el.rust()),
             Self::Transition(el) => format!("Kind::Transition(({}).into())", el.rust()),
+            Self::Task(el) => format!("Kind::Task(({}).into())", el.rust()),
+            Self::Sender(el) => format!("Kind::Sender(({}).into())", el.rust()),
+            Self::Receiver(el) => format!("Kind::Receiver(({}).into())", el.rust()),
             Self::Map(a, b) => format!("Kind::Map(({}).into(), ({}).into())", a.rust(), b.rust()),
             Self::Result(a, b) => {
                 format!("Kind::Result(({}).into(), ({}).into())", a.rust(), b.rust())
@@ -1343,6 +1349,8 @@ pub(crate) struct Plan {
     structured: bool,
     has_secret_data: bool,
     signature: Option<SourceSpan>,
+    durable_names: BTreeMap<usize, String>,
+    durable_output: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
     continuations: tasks::Lowering,
     data: data_plan::DataPlan,
@@ -1856,6 +1864,7 @@ impl Plan {
             mut graph,
             ops,
             bindings,
+            durable_names,
             calls,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
@@ -2271,6 +2280,13 @@ impl Plan {
             structured: graph.output_layout.is_some(),
             has_secret_data,
             signature: graph.span(line),
+            durable_names,
+            durable_output: source
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| !line.trim().is_empty())
+                .last()
+                .and_then(|(line, _)| graph.span(line + 1)),
             ordering: None,
             data: data_plan::DataPlan::default(),
             strict_optimization: false,
@@ -3902,6 +3918,7 @@ impl Plan {
         sites: &super::native::Sites<'_>,
         boundary: Option<usize>,
     ) {
+        let structured = self.native_tasks();
         for i in self.block_steps(range) {
             let step = &self.steps[i];
             if matches!(
@@ -3919,6 +3936,9 @@ impl Plan {
             let kind = &self.slots[i + 1];
             let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
             let class = step.op.failure_class();
+            if structured {
+                code.push_str("host.check()?;\n");
+            }
             write!(code, "let v{} = ", i + 1).unwrap();
             if let Some(value) = self.folds.value(i + 1) {
                 writeln!(code, "Scalar::{value:?};").unwrap();
@@ -3934,9 +3954,12 @@ impl Plan {
                 ).unwrap(),
                 ScalarOp::Binary(op, rhs) if op.is_order() && matches!(kind, Kind::Dense(..)) =>
                     write!(code, "value_ops::mask(&v{src}, &v{rhs}, |a, b| Binary::{op:?}.test_order(a.order(b)), dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?").unwrap(),
-                ScalarOp::Binary(op, rhs) => write!(
-                    code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), {}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.rust()
-                ).unwrap(),
+                ScalarOp::Binary(op, rhs) => {
+                    let warn = if structured { "host.warn" } else { "warnings.push" };
+                    write!(
+                        code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), {}, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.rust()
+                    ).unwrap();
+                }
                 ScalarOp::Product(layout, _) => code.push_str(&rust_product(layout, "Scalar", |&id| format!("v{id}.clone()"))),
                 ScalarOp::Collection(ids) => {
                     let cells = ids.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
@@ -3960,8 +3983,7 @@ impl Plan {
                 }
                 ScalarOp::ArrayCall(_, args) => {
                     let args = args.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
-                    let call = sites.site("array_call", None, step.origin.clone());
-                    write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_call(({call}).call))?").unwrap();
+                    write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_array_call({site}))?").unwrap();
                 }
                 ScalarOp::Field(key) => write!(code, "v{src}.field({}).clone()", self.slots[src].field(key).unwrap().0).unwrap(),
                 ScalarOp::RecordUpdate(updates) => {
@@ -3986,17 +4008,26 @@ impl Plan {
                 ScalarOp::Match(_) => {
                     self.rust_match(i, code, functions, sites, boundary);
                 }
-                ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::MapErr { .. }
+                ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. } | ScalarOp::MapErr { .. }
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
-                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) | ScalarOp::Origin(_) =>
+                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) | ScalarOp::Origin(_)
+                | ScalarOp::WithFile { .. } =>
                     self.rust_control(i, code, functions, sites, boundary),
-                ScalarOp::Host(..) | ScalarOp::Stream(_) =>
+                _ if native_tasks::supports(&step.op) => self.rust_task_step(i, code, functions, sites, &site),
+                ScalarOp::Host(..) | ScalarOp::Stream(_) => {
+                    if structured {
+                        code.push_str("host.with_binding(|host| -> Result<Scalar, NativeFailure> { Ok(");
+                    }
+                    native_effects::emit_step(code, step, &site);
+                    if structured {
+                        code.push_str(") })?");
+                    }
+                }
+                ScalarOp::ReadUpTo { .. } =>
                     native_effects::emit_step(code, step, &site),
                 ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
-                | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
-                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
                 | ScalarOp::LoopInput { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -4026,6 +4057,21 @@ impl Plan {
                 }
             }
             code.push_str(";\n");
+            if matches!(
+                step.op,
+                ScalarOp::Host(..)
+                    | ScalarOp::Stream(_)
+                    | ScalarOp::WithFile { .. }
+                    | ScalarOp::ReadUpTo { .. }
+            ) && !native_tasks::supports(&step.op)
+            {
+                let check = if structured {
+                    "host.with_binding(|host| host.provider.check_simulation())?"
+                } else {
+                    "host.provider.check_simulation()?"
+                };
+                writeln!(code, "#[cfg(tessera_simulation)] {check};").unwrap();
+            }
         }
     }
 
@@ -4033,13 +4079,14 @@ impl Plan {
         &self,
         sites: &super::native::Sites<'_>,
     ) -> Result<super::native::CpuArtifact, String> {
-        self.rust_with_bindings(sites, None)
+        self.rust_with_bindings(sites, None, None)
     }
 
     fn rust_with_bindings(
         &self,
         sites: &super::native::Sites<'_>,
         packages: Option<&[EffectGrants]>,
+        replay_only: Option<bool>,
     ) -> Result<super::native::CpuArtifact, String> {
         let ordered = packages.is_some();
         if let Some(step) = self.steps.iter().find(|step| {
@@ -4071,7 +4118,7 @@ impl Plan {
             ));
         }
         let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
-        if self.inputs.iter().any(|kind| !kind.native_value(false))
+        if self.inputs.iter().any(|kind| !kind.native_value(false, true))
             || self
                 .inputs
                 .iter()
@@ -4081,7 +4128,7 @@ impl Plan {
                 .slots
                 .iter()
                 .chain(&self.output_kinds)
-                .any(|kind| !kind.native_value(ordered))
+                .any(|kind| !kind.native_value(ordered, true))
             || self.steps.iter().any(|step| {
                 (matches!(
                     step.op,
@@ -4092,14 +4139,13 @@ impl Plan {
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Stream(_)
-                        | ScalarOp::Contract { .. }
                 ) && !(ordered && native_effects::supports(&step.op)))
                     || matches!(&step.op, ScalarOp::Repeat(repeat)
                     if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
-                        | Repetition::For | Repetition::Scan | Repetition::Iterate
+                        | Repetition::For | Repetition::Scan | Repetition::Iterate | Repetition::LoopFuel
                         | Repetition::SegmentScan | Repetition::SegmentReduce))
                     || matches!(&step.op, ScalarOp::Construct(ctor, _)
-                    if ctor.checked_payload.iter().any(|kind| !kind.native_value(ordered)))
+                    if ctor.checked_payload.iter().any(|kind| !kind.native_value(ordered, true)))
             })
         {
             return Err(
@@ -4132,7 +4178,7 @@ impl Plan {
             }
         }
         if ordered {
-            native_effects::include_host(&mut artifact);
+            native_effects::include_host(&mut artifact, self, replay_only.is_some());
         } else {
             artifact.rust.push_str(
                 "type IoDiagnostic = std::convert::Infallible;\n\
@@ -4141,16 +4187,29 @@ impl Plan {
         }
         let code = &mut artifact.rust;
         code.push_str(
-            "mod random {\n\
-                 pub type KeyValue = std::convert::Infallible;\n\
-                 pub type RandomError = std::convert::Infallible;\n\
-             }\n\
-             mod crypto {\n\
+            "mod crypto {\n\
                  pub type EntropyError = std::convert::Infallible;\n\
                  pub type SecretBytes = std::convert::Infallible;\n\
                  pub type SigningKey = std::convert::Infallible;\n\
              }\n",
         );
+        let random = self
+            .inputs
+            .iter()
+            .any(|kind| !kind.native_value(false, false))
+            || self
+                .slots
+                .iter()
+                .chain(&self.output_kinds)
+                .any(|kind| !kind.native_value(ordered, false));
+        native_values::include_random(&mut artifact, random, json_inputs);
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Sha256Hex, _)))
+        {
+            native_values::include_sha256(&mut artifact);
+        }
         let json_primitives = self
             .steps
             .iter()
@@ -4176,6 +4235,13 @@ impl Plan {
                 ],
             );
         }
+        if self.native_tasks() {
+            native_tasks::include_scheduler(&mut artifact);
+        } else if ordered {
+            artifact
+                .rust
+                .push_str("\ntype ExecutionFailure = NativeFailure;\n");
+        }
         let code = &mut artifact.rust;
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
@@ -4189,6 +4255,12 @@ impl Plan {
                 include_str!("scalars/table_storage.rs"),
                 "\n}\nmod time_values {\n",
                 include_str!("../modules/time_values.rs"),
+                if ordered { "\nmod clock {\n" } else { "" },
+                if ordered { include_str!("../modules/time.rs") } else { "" },
+                if ordered {
+                    "\n}\npub(crate) use clock::{SystemClock, VirtualClock};\n\
+                    pub(crate) fn sleep_duration(d: Duration) -> Result<std::time::Duration, crate::NativeFailure> { d.for_sleep() }\n"
+                } else { "" },
                 "\n}\nmod scalar {\n",
                 include_str!("scalars/runtime.rs"),
                 "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
@@ -4238,6 +4310,18 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                     "\n}\n",
                 ],
             );
+        }
+        if self.native_tasks() {
+            artifact.rust.push_str("\nmod native_tasks {\n");
+            artifact
+                .rust
+                .push_str(include_str!("scalars/native_task_runtime.rs"));
+            artifact.rust.push_str("\nmod groups {\n");
+            artifact
+                .rust
+                .push_str(include_str!("scalars/native_group_runtime.rs"));
+            artifact.rust.push_str("\n}\n");
+            artifact.rust.push_str("\n}\n");
         }
         let code = &mut artifact.rust;
         let whitespace =
@@ -4315,6 +4399,9 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
                 .join(", ")
         )
         .unwrap();
+        if self.native_tasks() {
+            code.push_str("native_tasks::run(host, warnings, |host| async move {\n");
+        }
         let entry_result = match self.result_layout {
             Layout::Leaf(id) if matches!(self.slots[id], Kind::Result(..)) => Some(id),
             _ => None,
@@ -4367,14 +4454,13 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             self.structured.then_some(&self.result_layout),
             |id| format!("{{v{id}}}"),
         );
-        writeln!(
-            code,
-            "Ok((format!({:?}), warnings))\n}}\n{functions}",
-            fields
-        )
-        .unwrap();
+        if self.native_tasks() {
+            writeln!(code, "Ok(format!({fields:?}))\n}})\n}}\n{functions}").unwrap();
+        } else {
+            writeln!(code, "Ok((format!({fields:?}), warnings))\n}}\n{functions}").unwrap();
+        }
         if let Some(packages) = packages {
-            native_effects::driver(&mut artifact, self, sites, packages);
+            native_effects::driver(&mut artifact, self, sites, packages, replay_only);
             return Ok(artifact);
         }
         artifact.rust.push_str("}\n");

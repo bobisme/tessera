@@ -403,6 +403,32 @@ fn validate(connection: &Connection, identity: Identity<'_>) -> Result<(), Error
             "program or state codec identity differs",
         ));
     }
+    // Format 1 retains every event. Positive, unique revision numbers must
+    // exhaust 1..=head. A foreign key alone only proves the head exists.
+    let gap: bool = connection.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM workflow w JOIN consumed_event e USING (workflow_id)
+            GROUP BY w.workflow_id
+            HAVING count(*) != w.revision OR max(e.revision) != w.revision
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+    if gap {
+        return Err(Error::Corrupt("inconsistent workflow revision history"));
+    }
+    // Command ordinals are unique, nonnegative and restart at zero per event.
+    let gap: bool = connection.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM command GROUP BY workflow_id, revision
+            HAVING max(ordinal) != count(*) - 1
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+    if gap {
+        return Err(Error::Corrupt("noncontiguous command ordinals"));
+    }
     Ok(())
 }
 

@@ -1086,8 +1086,14 @@ a success-only check. Scalar coverage
 reports the `ok` and `err` counts reaching each `ensures` in `returned_variants`,
 so a run set that exercised only `Err` gives no evidence for its `Ok` branch.
 False predicates report a contract violation; an arithmetic or bounds failure
-in a predicate reports `predicate_evaluation`. These contracts run on the
-scalar interpreter.
+in a predicate reports `predicate_evaluation`. The scalar interpreter and
+standalone CPU builds with supported operations run clauses in source order
+within each phase: `requires` before the body, `ensures` against its returned
+`Result`. The first checked failure stops execution, skipping later clauses
+and effects; effects already performed stay visible. With `--json`, a false
+predicate points to its clause and, for a helper, its call site. A predicate
+evaluation error keeps the failing operation's spans and includes the clause
+as a related span.
 
 Use `quotientResult(n, d)` when integer division is a recoverable operation.
 It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`
@@ -1238,6 +1244,8 @@ printf '%s\n' '["{\"z\": [3.200, true], \"a\": null}"]' | target/json-roundtrip
 printf '%s\n' '["{\"x\":1,\"x\":2}"]' | target/json-roundtrip --json
 tessera build examples/packages/http-service/src/workload.tes -o target/http-queue
 printf '20\n' | target/http-queue
+tessera build examples/replicated-register.tes -o target/register
+printf '%s\n' '[{"version":1,"value":"first"},{"version":1,"value":"first"},[],true]' | target/register
 ```
 
 The queue workload models requests as data and needs no sockets or providers.
@@ -1248,12 +1256,18 @@ key order and number spelling and reports a returned `Err` with exit status 1.
 `--json` reports checked failures with operation and source spans. Malformed
 launcher JSON can have less detailed diagnostics than `tessera run`.
 
-This build path rejects provider and task operations, streams, composite
-contracts, `parMap`, `parSum`, Unicode
+The register binary accepts admitted deliveries and checks the merge
+postcondition. Packet scheduling and fault injection remain in the simulation
+driver. Native CPU support does not extend to legacy vector contracts or to
+operations lacking native lowering inside a predicate.
+
+This build path rejects provider and task operations, streams, `parMap`, `parSum`, Unicode
 lowercasing, normalization and grapheme segmentation, byte-search and chunk
-storage primitives, sorted JSON serialization, crypto/random operations, and
-`Secret` values. Host-bound information flow policies apply to the embedded
-interpreter.
+storage primitives, sorted JSON serialization, secure cryptographic
+operations, system entropy, and `Secret` values. Host-bound information flow
+policies apply to the embedded interpreter. Pure `sha256Hex` and seeded
+integer sampling (`std.random.derive` and `std.random.uniformIntAt`, including
+`uniformInt`) also compile.
 
 ### Compile heterogeneous array products and grouped CPU training
 
@@ -1338,8 +1352,15 @@ ranked helpers called from scalar code select `array_bridge`, and gradient calcu
 The standalone CPU build runs without the Tessera frontend, interpreter,
 CUDA, or a daemon. The [ordered CPU examples](#deploy-the-ordered-cpu-examples)
 select directory and process providers; pure applications need none.
+The [streaming ingestion report](#deploy-a-streaming-ingestion-report)
+combines schema migration, table joins and segmented reductions with
+bounded directory reads.
 
 The build uses `rustc` and, for the inventory, `readelf` from binutils.
+When `loopback_network`, `sha256`, or `seeded_random` is selected, the build
+uses Cargo offline with a single embedded lockfile and its local dependency
+cache. These features can be combined; only the selected dependencies are
+compiled and their Rust code is statically linked into the executable.
 `elf_interpreter` is the binary's dynamic loader path (or `null`), and
 `system_libraries` lists its direct ELF dependencies. The destination system
 must supply those libraries and their transitive dependencies; the inventory
@@ -1357,6 +1378,89 @@ to check a numerical deployment. The test compares successful output and
 checked failures with the interpreter in a private network and a read-only
 filesystem containing only the application, loader and listed libraries.
 Removing libc must prevent startup. The test requires a compatible host CPU.
+
+### Build the Shakespeare corpus and batch launcher
+
+On x86-64 GNU/Linux, compile the [Tessera entry](examples/shakespeare.tes)
+and grant read access to a local copy of the pinned Tiny Shakespeare edition:
+
+```sh
+tessera build examples/shakespeare.tes -o target/shakespeare-corpus \
+  --dependency-inventory > target/shakespeare-corpus-deps.json
+printf '%s\n' '["tinyshakespeare.txt","ROMEO:\n",{"generator":"philox4x32-10/1","seed":9001,"path":[]},17]' |
+  target/shakespeare-corpus --fs-root=/path/to/corpus-dir --read=tinyshakespeare.txt
+```
+
+The input array contains the file key, prompt, versioned numerical key and
+absolute training step. The executable reads the file at the existing byte
+limit, checks its SHA-256 before decoding, and returns the training alphabet,
+split lengths, prompt IDs and four deterministic `windows/1` rows. A denied
+read returns `Read(Denied)` and a readable file within the limit with the
+wrong digest returns `WrongEdition`; add `--json` for structured diagnostics.
+Training, checkpoint persistence, validation and generation remain separate.
+
+With `bwrap`, unprivileged namespaces and the pinned file available locally,
+the isolated test checks repeated and out-of-order steps and failure cases
+with only the executable, inventoried libraries and a read-only data mount:
+
+```sh
+TESSERA_SHAKESPEARE_CORPUS=/path/to/tinyshakespeare.txt \
+  cargo test --locked --offline --test shakespeare isolated_native_corpus -- --ignored
+```
+
+### Run standalone simulation and replay
+
+Build the same ordered CPU entry with virtual providers and a seeded
+scheduler on x86-64 GNU/Linux:
+
+```sh
+tessera build tests/fixtures/native-simulation/schedule.tes --profile simulation -o worker-sim
+tessera build tests/fixtures/native-simulation/schedule.tes --profile replay -o worker-replay
+
+./worker-sim --seed 42 --record run.trace \
+  --stdout --timer --read=state --write=state --file state original
+./worker-replay --replay run.trace
+./worker-sim --replay run.trace
+```
+
+The fixture runs two generated tasks that sleep for a virtual hour and
+replace the same virtual file. Try seed 45 to exercise a different runnable
+order. `--record FILE` is optional and creates a new file, including when the
+entry returns a checked failure. `--replay FILE` takes its seed, grants and
+initial world from the transcript. The replay profile requires a transcript.
+
+Use `--input RAW` for entry input (the normal launcher format, passed as a
+flag instead of stdin); `--args --arg VALUE` supplies virtual process
+arguments. `--file KEY TEXT` seeds UTF-8 contents. `--read=KEY` and
+`--write=KEY` grant exact virtual keys; seeding a file does not grant access.
+`--clock-monotonic`, `--clock-wall`, and `--timer` enable virtual clocks and
+sleep. `--stdout` sends application print effects to the transcript; the
+launcher emits only the entry result and its diagnostics. Package ceilings
+and task delegation still apply. `--faults` enables a separate seeded
+choice that can return `DiskFull` before an authorized atomic replacement
+changes the virtual file. The
+[failure fixture](tests/fixtures/native-simulation/failure.tes) demonstrates
+that error with seed 2, `--input '["state"]'`, and the same file and grants.
+
+Replay checks the format and generated build identity before running. It
+then compares task paths, runnable sets and dispatch, provider requests and
+outcomes, virtual time, and the final result or failure in order. It fails
+at the first divergent event, before applying the corresponding provider
+mutation or dispatching the task, and rejects missing or extra events.
+Transcripts are limited to 16 MiB and include input and effect payloads.
+They are deterministic test inputs, not authenticated logs or durable
+checkpoints. Rebuilds that change generated code, grants or source sites
+require a fresh recording.
+
+Application files, output, and clocks remain virtual. The standalone
+launcher uses the host only for explicit transcript input/output and for
+reporting the result. Networking, GPU and training builds, process restart
+and durable storage are unsupported by these profiles. The default
+`production` profile links the live launcher without seed, replay or fault
+controls. Standalone simulation runs the selected compiled entry; use
+[`tessera sim`](#run-native-simulation-scenarios) for source-level scenario suites.
+The [target matrix](notes/language/capability-matrix.md#native-dependency-inventory)
+lists the clean-namespace gate.
 
 ### Deploy the ordered CPU examples
 
@@ -1408,17 +1512,63 @@ for the durability outcome and how to initialize a store.
 
 The ordered backend supports `print`, `tryPrint`, `printOrFail`, directory
 reads, file-backed byte stream pulls and cancellation, Unicode word
-frequencies, atomic replacement, arguments and stdout. Whole-file and
+frequencies, atomic replacement, arguments, stdout, and
+[structured tasks and loopback HTTP](#deploy-the-http-worker). Whole-file and
 streaming word count share the pinned Unicode lowercase mapping in native
 builds. Pure CPU builds also support `std.text.lower`.
-General stream callbacks, scoped file loans, task scheduling, simulation
-builds, and CUDA lowering of these effects are
-unsupported. `cargo test --locked --offline --test native_ordered` runs
+`withFile` and `readUpTo` lend a read-only cursor to ordered callbacks.
+Standalone entries using the structured runtime (for example, tasks,
+timers or loopback HTTP) reject `withFile` at build time, even when the
+cursor loan and structured operation occur in separate scopes.
+General stream callbacks, simulation builds, and CUDA lowering of
+these effects are unsupported. `cargo test --locked --offline --test native_ordered` runs
 the applications after removing their source trees and checks denial,
 malformed input, short I/O, failure order, and cleanup. With bubblewrap
 and unprivileged namespaces, run the `ordered_apps_in_clean_cpu_namespace`
 test with `-- --ignored` to allow only the declared loader, libraries,
 executables and data directory.
+
+### Deploy the HTTP worker
+
+On x86-64 GNU/Linux, build the single-exchange
+[HTTP worker](examples/packages/http-service/src/worker.tes). Network builds
+use Cargo's offline cache for the locked HTTP and URL libraries. The executable
+links that code statically and runs with only its listed system libraries.
+
+```sh
+tessera build examples/packages/http-service/src/worker.tes -o worker \
+  --dependency-inventory > worker-deps.json
+printf '%s\n' '["127.0.0.1:18080",2000000000,0]' |
+  ./worker --network --net-listen=127.0.0.1:18080 --clock-monotonic --timer
+# From another shell while the worker is listening:
+curl -s --data '[]' http://127.0.0.1:18080/
+# array
+```
+
+The input is `[endpoint, budgetNs, delayNs]`. A completed reply reports
+`Ok(Some(status))`; deadline cancellation reports `Ok(None)` and closes the
+pending reply. A client that disconnects with a truncated request produces a
+checked protocol error. The worker closes its listener after accepting one
+connection. `--json` formats checked failures for callers.
+
+`--network` binds the loopback transport. `--net-listen=ADDR` authorizes an
+exact numeric endpoint. Outbound grants use `--net-connect=SCHEME,HOST,ADDR`
+(`tcp` with the numeric IP as `HOST`, or `http`). A named destination needs
+`--net-resolve=HOST,PORT` and a static `--net-host=HOST,IP` mapping. Package and
+task ceilings remain in effect; native deployment has no ambient DNS or TLS.
+
+Children run cooperatively. Bounded FIFO sends park when full and return the
+unsent value if intake closes. Timer and channel waits retain native
+continuations, and a ready handoff at the deadline wins over a timeout.
+Socket operations remain synchronous with a finite budget, bounded by an
+enclosing task deadline. Task exit closes owned sockets and scoped queues.
+File channels and native simulation, replay, and durable resume are
+unsupported.
+
+Run `cargo test --offline --locked --test native_tasks` for the worker,
+backpressure, checked failure and deterministic deadline fixtures. To run
+the worker with only the declared Linux loader and libraries, run
+`cargo test --offline --locked --test native_tasks -- --ignored`.
 
 ## Comments and documentation
 
@@ -2306,6 +2456,55 @@ The wire identifies the revision and layout, so an application that stores
 multiple schema families must track the family separately. The library does
 not perform storage updates or register durable workflow revisions. See the
 [target matrix](notes/language/capability-matrix.md#versioned-schema-probes).
+
+#### Deploy a streaming ingestion report
+
+[`ingestion-report.tes`](examples/ingestion-report.tes) reads a bounded
+JSON Lines device registry and a stream of binary-framed events. Build it
+on x86-64 GNU/Linux and copy the binary and data to a compatible CPU host
+with the loader, libraries and directory provider listed in the inventory.
+
+```sh
+tessera build examples/ingestion-report.tes -o target/ingestion-report \
+  --dependency-inventory > target/ingestion-deps.json
+python3 performance/ingestion/report.py fixture target/ingest-good positive
+python3 performance/ingestion/report.py fixture target/ingest-bad negative
+target/ingestion-report --fs-root=target/ingest-good \
+  --read=registry.jsonl --read=events.frames </dev/null
+# ⟨result: Ok(⟨rows: 5 ∥ migrated: 2 ∥ matched: 6 ∥ sites: [("west", 6), ("east", 12)]⟩)⟩
+target/ingestion-report --json --fs-root=target/ingest-bad \
+  --read=registry.jsonl --read=events.frames </dev/null
+# Exit 1, empty stdout: event row 2: schema predicate failed
+```
+
+Each event has a two-byte unsigned big-endian length (1–4096 bytes),
+followed by one UTF-8 payload. A `C` marker selects the current logical JSON
+record; `L` selects a revision-1 ordered-JSON record. The explicit migration
+renames `cents` to `amount` and marks legacy events accepted. Validation
+requires 1–32 Unicode scalars per name and an integer amount in `0..1000000`.
+The first bad frame, UTF-8 sequence, schema, or predicate stops the run;
+event row numbers start at one. No partial report is emitted.
+
+The registry is limited to 8 KiB and 64 rows. The application accepts at most
+1,000,000 events and keeps at most 64 events per join batch. The inner join
+skips unmatched devices and keeps every registry match, including duplicates.
+Only accepted events join. A segmented reduction sums the matched amounts,
+and the report preserves first matched site appearance across batches.
+Empty inputs are valid. The binary reads regular files with exact grants;
+neither data file can be written through this entry.
+
+Run both deployment gates on a Linux host with bubblewrap and unprivileged
+namespaces:
+
+```sh
+cargo test --offline --locked -j2 --test native_deployment heterogeneous_report \
+  -- --include-ignored
+```
+
+The gates inherit a 32 MiB Linux address-space cap and process an event
+file larger than that cap. See the [measurement report](notes/investigations/bn-1gvi/report.md)
+for reproducible timings and peak RSS. Frame and batch limits belong to this
+example; the native runtime does not promise a general memory meter.
 
 ### Check and publish reference examples
 
@@ -4116,7 +4315,8 @@ ordinary result data. The same simulation schedule/replay selects the
 same failure. Cancellation drops suspended descendants, cancels their
 timers and releases their resources before returning.
 
-This is cooperative CPU interpreter scheduling. Live providers may block
+These groups run cooperatively in the CPU interpreter and in
+[standalone CPU builds](#deploy-the-http-worker). Live providers may block
 their caller; a deadline does not interrupt an arbitrary synchronous
 provider call. Task groups are rejected before launch under `--max-work`,
 `--max-memory`, or `--require-termination`. In simulation, use a `World` to
@@ -4312,6 +4512,8 @@ and two body withholding schedules.
 The [single-connection worker](examples/packages/http-service/src/worker.tes)
 uses `std.net` and `std.http` with a task deadline. The embedding supplies a
 transport, an exact listen grant, and the monotonic clock and timer grants.
+The [standalone worker](#deploy-the-http-worker) binds these through launcher
+flags.
 The worker owns its listener and reply throughout the exchange. The tests
 bind an in-memory transport, exercise the real HTTP framing and verify
 cleanup before the task joins. Four-worker saturation and FIFO wait are
@@ -4350,6 +4552,55 @@ charges for an unkeyed resend.
 This is a CPU interpreter simulation with in-memory commit boundaries and a
 single synchronous fake provider. Real persistence, provider fencing, retry
 scheduling, and crash recovery for deployed binaries are outside the model.
+
+### Check durable continuations
+
+```sh
+tessera durable tests/fixtures/durable/timers.tes fulfillment 1
+tessera durable tests/fixtures/durable/reject-socket.tes fulfillment 1
+cargo test --locked --offline -j2 --test durable_continuations
+```
+
+`durable` checks the typed entry and emits a JSON schema without running it.
+Give each workflow a stable, application-unique name and a positive schema
+version. Bind each `std.time.sleep` in the entry's direct statement sequence
+to a distinct name, such as `waitForStock ← sleep(nanoseconds(5))`. The
+binding name identifies the suspension. Only values read afterwards are
+persisted: entry arguments use `arg:<position>` and locals use
+`local:<binding>` with a member path for flattened products. Bind live
+intermediate values before the timer. Source
+positions and instruction indices are excluded from the schema and state.
+
+The relative timer is the first classified durable effect. A recovery
+driver must check its duration using the usual `sleep` contract, commit the
+timer intent and state together, and supply Unit to the suspended call upon
+completion. Other provider and scheduler operations are rejected, including
+providers that only support simulation or transcript replay. The checker
+refuses borrowed and owned files, sockets and process-local identities
+across a suspension. It also refuses typed secrets without a persistence
+policy, including when they are absent from the live slots. Refusals show
+the acquisition, suspension and next-use sites when those exist.
+
+From Rust, call [`OrderedPlan::durable_plan`](src/modules/link.rs) and use
+its [`durable::Schema`](src/durable.rs) to encode and decode named `State` fields.
+Codecs validate exact field names and types. They support public structural
+values (for example records, tuples, sequences and sums) with supported
+leaves; nominal values, dense arrays, and runtime extent witnesses are
+outside this version. In the Rust JSON representation, Unit is `null`,
+duration and timestamp are integer nanoseconds, bytes are an array of byte
+integers, Option is `[]` or `[value]`, and Result is `["ok", value]` or
+`["err", value]`. The wire encodes record fields in declaration order and
+finite Real values by their binary64 bits.
+
+Use `schema_identity()` as the journal's state codec identity and pin the
+executable's program identity separately. An executable can embed
+`serde_json::to_vec(plan.schema())` and load it with
+`Schema::from_compiled_manifest` and the pinned codec identity.
+`Plan::lowering(suspension)` gives code generation the current compilation's
+slot linkage. Renaming a suspension or
+changing the live schema makes existing state incompatible. The command
+and API provide the eligibility check and codecs; automatic native resume
+and timer recovery are not available yet.
 
 ### Store workflow transitions in SQLite
 
@@ -4392,7 +4643,10 @@ invalidate the rollback journal while the lock is held. A SQLite error
 during operation requires dropping and reopening the handle before
 acknowledging or dispatching further work. A failed provision may leave a
 file for inspection; neither open nor commit falls back to volatile state.
-SQLite checks the storage structure and references. The caller must check
+SQLite checks the storage structure and references. On open, format 1
+also requires contiguous event revisions through each workflow head and
+zero-based command ordinals without gaps per event. These checks cannot
+detect deletion of a trailing command or altered payloads. The caller must check
 that recovered state and command bytes are valid for the pinned codecs.
 For classified transitions, use `commit_classified(transition, classification)`.
 It refuses sensitive, secret and unknown classifications before accessing

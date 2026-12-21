@@ -1,0 +1,7 @@
+use std.fs (tryReadText)
+use std.time (sleep, nanoseconds)
+
+main(path) : String → Bool ←
+  text ← tryReadText(path)
+  wait ← sleep(nanoseconds(5))
+  isOk(text)

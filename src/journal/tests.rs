@@ -43,6 +43,43 @@ fn has_code<T>(result: Result<T, Error>, code: ErrorCode) -> bool {
 }
 
 #[test]
+fn startup_refuses_history_gaps_even_when_foreign_keys_hold() {
+    for (mutation, reason) in [
+        (
+            "DELETE FROM consumed_event WHERE revision = 1",
+            "inconsistent workflow revision history",
+        ),
+        (
+            "UPDATE workflow SET revision = 1",
+            "inconsistent workflow revision history",
+        ),
+        (
+            "UPDATE command SET ordinal = 1 WHERE revision = 2",
+            "noncontiguous command ordinals",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("orders.db");
+        let mut journal = Journal::create(&path, IDENTITY).unwrap();
+        journal
+            .commit(Transition {
+                commands: &[],
+                ..INITIAL
+            })
+            .unwrap();
+        journal.commit(NEXT).unwrap();
+        drop(journal);
+        let valid = Journal::open(&path, IDENTITY).unwrap();
+        valid.connection.execute(mutation, []).unwrap();
+        drop(valid);
+        assert!(
+            matches!(Journal::open(&path, IDENTITY), Err(Error::Corrupt(why)) if why == reason),
+            "{mutation}"
+        );
+    }
+}
+
+#[test]
 fn classified_transition_is_rejected_before_state_or_intents_are_written() {
     use crate::observe::Classification;
 

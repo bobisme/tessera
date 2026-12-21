@@ -658,7 +658,7 @@ fn a_helper_checks_its_propagated_err_before_returning_to_the_caller() {
 }
 
 #[test]
-fn result_contracts_check_ranked_helper_outputs_and_reject_native_builds() {
+fn result_contracts_check_ranked_helper_outputs_on_both_cpu_paths() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
     std::fs::write(
@@ -666,7 +666,7 @@ fn result_contracts_check_ranked_helper_outputs_and_reject_native_builds() {
         r#"dot(x,y) : Vec Int n × Vec Int n → Int ← sum(x × y)
 main(x,y) : Seq Int × Seq Int → Result Int String
   spec
-    ensures isOk(result)
+    ensures isOk(result) ∧ dot(stack(x), stack(x)) ≥ 0
   ← quotientResult(dot(stack(x), stack(y)), 1)
 "#,
     )
@@ -692,16 +692,35 @@ main(x,y) : Seq Int × Seq Int → Result Int String
         .arg(&binary)
         .output()
         .unwrap();
-    assert_eq!(build.status.code(), Some(1), "{build:?}");
-    let failure: serde_json::Value = serde_json::from_slice(&build.stderr).unwrap();
-    assert!(
-        failure["message"]
-            .as_str()
-            .unwrap()
-            .contains("CPU interpreter"),
-        "{failure}"
-    );
-    assert!(!binary.exists());
+    assert!(build.status.success(), "{build:?}");
+    let native = |input: &[u8]| {
+        let mut child = Command::new(&binary)
+            .arg("--json")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let success = native(b"[[1,2],[3,4]]");
+    assert!(success.status.success(), "{success:?}");
+    assert_eq!(success.stdout, "⟨result: Ok(11)⟩\n".as_bytes());
+    let rejected = native(b"[[1,2],[3]]");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(rejected.stdout.is_empty());
+    let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(failure["class"], "precondition");
+    assert_eq!(failure["operation"], "array_call_shape");
+
+    let input = "[[9223372036854775807],[0]]";
+    let reference = linked.execution_failure(program.run_scalar_entry(input).unwrap_err());
+    assert_eq!(reference.class, FailureClass::PredicateEvaluation);
+    let rejected = native(input.as_bytes());
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let failure: serde_json::Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(failure, serde_json::to_value(reference).unwrap());
 }
 
 #[test]

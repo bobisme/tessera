@@ -38,7 +38,32 @@ pub(crate) mod bounded_read;
 mod directory_atomic;
 mod directory_provider;
 pub(crate) mod http;
+macro_rules! network_provider_contract {
+    () => {
+        /// Advertise the transport method family independently of endpoint grants.
+        fn provider_contract(
+            &self,
+            signature: super::ProviderSignature,
+        ) -> Option<super::ProviderContract> {
+            use super::{Capability, ProviderContract, ProviderRecovery, ProviderSignature};
+            matches!(
+                signature,
+                ProviderSignature::V1(
+                    Capability::NetResolve
+                        | Capability::NetConnect
+                        | Capability::NetListen
+                        | Capability::NetStream
+                )
+            )
+            .then_some(ProviderContract::new(
+                signature,
+                ProviderRecovery::NonRecoverable,
+            ))
+        }
+    };
+}
 mod network;
+mod network_state;
 mod provider;
 pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage};

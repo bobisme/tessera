@@ -101,6 +101,28 @@ impl ExecutionFailure {
             .push(failure);
     }
 
+    pub(crate) fn annotate_task(&mut self, path: &impl std::fmt::Display) {
+        use std::fmt::Write;
+        write!(self.message, " [task {path}]").unwrap();
+    }
+
+    pub(crate) fn secondary_task(&mut self, path: &impl std::fmt::Display, failure: Self) {
+        use std::fmt::Write;
+        write!(
+            self.message,
+            "\nsecondary task failure at {path} ({}): {}",
+            failure.class.as_str(),
+            failure.message
+        )
+        .unwrap();
+        let mut related = std::mem::take(&mut self.related).into_vec();
+        related.extend(failure.declaration.iter().map(|span| (**span).clone()));
+        related.extend(failure.call.iter().map(|span| (**span).clone()));
+        related.extend(failure.related.iter().cloned());
+        self.related = related.into();
+        self.push_cleanup(failure);
+    }
+
     pub(crate) fn map_cleanup(&mut self, map: impl FnMut(Self) -> Self) {
         if let Some(failures) = self.cleanup.as_deref_mut() {
             failures.0 = std::mem::take(&mut failures.0)

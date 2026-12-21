@@ -7,7 +7,7 @@ pub struct Site {
     pub operation: &'static str,
     pub declaration: &'static str,
     pub call: &'static str,
-    pub related: &'static str,
+    pub related: &'static [&'static str],
 }
 
 impl Site {
@@ -16,7 +16,7 @@ impl Site {
             operation,
             declaration: "",
             call: "",
-            related: "",
+            related: &[],
         }
     }
 
@@ -39,7 +39,7 @@ impl Site {
 #[derive(Clone, Debug)]
 pub struct NativeFailure {
     site: Site,
-    class: FailureClass,
+    pub(crate) class: FailureClass,
     message: String,
     display_line: Option<usize>,
     counts: Option<(&'static str, usize, usize)>,
@@ -48,7 +48,44 @@ pub struct NativeFailure {
     target: Option<&'static str>,
 }
 
+impl From<&str> for NativeFailure {
+    fn from(message: &str) -> Self {
+        Site::new("").fail(FailureClass::Diagnostic, message)
+    }
+}
+
 impl NativeFailure {
+    pub fn new(class: FailureClass, operation: &'static str, message: impl Into<String>) -> Self {
+        Site::new(operation).fail(class, message)
+    }
+
+    fn at_site(mut self, site: Site) -> Self {
+        self.site = site;
+        self
+    }
+
+    fn annotate_task(&mut self, path: &impl std::fmt::Display) {
+        use std::fmt::Write;
+        write!(self.message, " [task {path}]").unwrap();
+    }
+
+    fn secondary_task(&mut self, path: &impl std::fmt::Display, failure: Self) {
+        use std::fmt::Write;
+        write!(
+            self.message,
+            "\nsecondary task failure at {path} ({}): {}",
+            failure.class.as_str(),
+            failure.message
+        )
+        .unwrap();
+        self.related.extend(
+            [failure.site.declaration, failure.site.call]
+                .into_iter()
+                .filter(|span| !span.is_empty()),
+        );
+        self.related.extend(failure.related.iter().copied());
+        self.push_cleanup(failure);
+    }
     fn with_target(mut self, target: &'static str) -> Self {
         self.target = Some(target);
         self
@@ -89,8 +126,24 @@ impl NativeFailure {
     }
 
     #[allow(dead_code)] // Used by embedded array kernels.
-    fn at_call(mut self, call: &'static str) -> Self {
-        self.site.call = call;
+    fn at_array_call(mut self, caller: Site) -> Self {
+        self.related.extend(
+            [self.site.call, caller.call]
+                .into_iter()
+                .filter(|span| !span.is_empty()),
+        );
+        self.site.call = caller.declaration;
+        self
+    }
+
+    #[allow(dead_code)] // Used by scalar contract predicates.
+    fn in_predicate(mut self, clause: Site) -> Self {
+        if !matches!(self.class, FailureClass::HostAbort | FailureClass::ResourceLimit) {
+            self.class = FailureClass::PredicateEvaluation;
+            if !clause.declaration.is_empty() {
+                self.related.push(clause.declaration);
+            }
+        }
         self
     }
 
@@ -105,7 +158,6 @@ impl NativeFailure {
         for (key, span) in [
             ("declaration", self.site.declaration),
             ("call", self.site.call),
-            ("related", self.site.related),
         ] {
             if !span.is_empty() {
                 write!(out, ",\"{key}\":{span}").unwrap();
@@ -119,8 +171,15 @@ impl NativeFailure {
             )
             .unwrap();
         }
-        if !self.related.is_empty() {
-            write!(out, ",\"related\":[{}]", self.related.join(",")).unwrap();
+        if !self.site.related.is_empty() || !self.related.is_empty() {
+            out.push_str(",\"related\":[");
+            for (index, span) in self.site.related.iter().chain(&self.related).enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                out.push_str(span);
+            }
+            out.push(']');
         }
         if let Some(target) = self.target {
             write!(out, ",\"target\":{}", json_string(target)).unwrap();

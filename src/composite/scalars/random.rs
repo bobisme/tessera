@@ -2,8 +2,6 @@ use super::runtime::{Kind, Scalar};
 use crate::random::{Distribution, FloatDistribution, Key, Label};
 use std::{fmt, sync::Arc};
 
-pub(super) use crate::random::RandomError;
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct KeyValue(pub(super) Arc<Key>);
 
@@ -84,7 +82,7 @@ impl RandomOp {
             {
                 return Ok(RandomKey);
             }
-            (Self::Split, RandomKey, Some(Int(_)), None) => return Ok(Kind::seq(RandomKey)),
+            (Self::Split, RandomKey, Some(Int(_)), None) => return Ok(Seq(RandomKey.into())),
             (Self::Int, RandomKey, Some(Int(_)), Some(Tuple(bounds)))
                 if matches!(bounds.as_ref(), [Int(_), Int(_)]) =>
             {
@@ -104,7 +102,7 @@ impl RandomOp {
         Err(format!("{} expects {expected}", self.name()))
     }
 
-    pub(super) fn apply(
+    pub(crate) fn apply(
         self,
         key: &Scalar,
         mut extra: impl Iterator<Item = Scalar>,
