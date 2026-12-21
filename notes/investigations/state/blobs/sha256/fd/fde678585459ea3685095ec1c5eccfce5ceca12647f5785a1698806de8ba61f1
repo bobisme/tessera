@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-pgq","command_id":"proof-tests","extract_text":true,"content":{"kind":"stdin","name":"proof-tests.txt"},"schema_version":"inv.ingest.v1","source":{"title":"Lean and differential test results"}}

@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-pgq","command_id":"suite","extract_text":true,"content":{"kind":"stdin","name":"interactions.rs"},"schema_version":"inv.ingest.v1","source":{"title":"Test design and negative controls"}}

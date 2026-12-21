@@ -1,6 +1,8 @@
 //! Discovery of costs on unordered integer gaps.
 //! Independent of the indexed polynomial parser and its checked execution.
 use std::collections::BTreeMap;
+mod interactions;
+pub use interactions::{InteractionLaw, InteractionPlan};
 mod properties;
 mod refine;
 pub use properties::{GapProperties, GapSolutions, GapViolation};

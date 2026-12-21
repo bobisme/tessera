@@ -2,6 +2,7 @@
 mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod gaps;
+pub use gaps::{InteractionLaw, InteractionPlan};
 mod incremental;
 pub use gaps::{
     GapLaw, GapProperties, GapRefinement, GapSearch, GapShape, GapSolutions, GapViolation,

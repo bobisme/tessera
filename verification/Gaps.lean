@@ -33,20 +33,22 @@ theorem prefixRow (left right : List Int) (cut : Int)
 def score (xs : List Int) (cost : Int → Int) : Int :=
   (xs.map fun x => (xs.map fun y => cost (x-y)).sum).sum
 
-theorem permScore {xs ys : List Int} (p : xs.Perm ys) (cost : Int → Int) :
-    score xs cost = score ys cost := by
-  have h (f : Int → Int) : (xs.map f).sum = (ys.map f).sum := by
+theorem permMap {xs ys : List Int} (p : xs.Perm ys) (f : Int → Int) :
+    (xs.map f).sum = (ys.map f).sum := by
     induction p with
     | nil => rfl
     | cons x _ ih => simp [ih]
     | swap => simp; omega
     | trans _ _ a b => exact a.trans b
+
+theorem permScore {xs ys : List Int} (p : xs.Perm ys) (cost : Int → Int) :
+    score xs cost = score ys cost := by
   unfold score
-  rw [h]
+  rw [permMap p]
   congr 1
   congr 1
   funext x
-  exact h _
+  exact permMap p _
 
 def sweep (ys : List Int) (t : Int) (left : Int → List Int) : Int :=
   (ys.map fun x => (x-t) * ((left x).length : Int) - (left x).sum).sum
