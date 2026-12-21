@@ -1,0 +1,78 @@
+{
+  "allocation_limit": {
+    "class": "resource_limit",
+    "counts": {"observed": 32, "permitted": 16, "unit": "bytes"},
+    "declaration": {"end": 18, "line": 2, "start": 15},
+    "message": "line 2: Host allocation needs 16 bytes with 16 still live; payload limit is 16",
+    "operation": "allocation"
+  },
+  "cleanup_failure": {
+    "committed_stdout": "",
+    "failure": {
+      "call": {"end": 13, "file": "main.tes", "line": 7, "start": 2},
+      "class": "arithmetic",
+      "cleanup": [
+        {
+          "class": "host_operation",
+          "declaration": {"end": 13, "file": "main.tes", "line": 7, "start": 2},
+          "message": "withFile.join: TimedOut",
+          "operation": "withFile.join"
+        },
+        {
+          "class": "host_operation",
+          "declaration": {"end": 13, "file": "main.tes", "line": 7, "start": 2},
+          "message": "withFile.release: Denied",
+          "operation": "withFile.release"
+        }
+      ],
+      "declaration": {"end": 16, "file": "main.tes", "line": 4, "start": 8},
+      "message": "division by zero",
+      "operation": "quotient"
+    },
+    "resource_events": ["acquire", "read", "join", "release"]
+  },
+  "competing_errors": {
+    "committed_stdout": "committed",
+    "failure": {
+      "call": {"end": 16, "file": "main.tes", "line": 6, "start": 12},
+      "class": "arithmetic",
+      "declaration": {"end": 15, "file": "main.tes", "line": 2, "start": 14},
+      "message": "integer overflow",
+      "operation": "add"
+    },
+    "resource_events": []
+  },
+  "helper_origins": {
+    "call": {"end": 19, "line": 5, "start": 13},
+    "class": "bounds",
+    "declaration": {"end": 29, "line": 2, "start": 0},
+    "message": "line 5: x axis 0 expects 3: 3 conflicts with 2",
+    "operation": "array_call_shape",
+    "related": [
+      {"end": 18, "line": 5, "start": 17},
+      {"end": 17, "line": 6, "start": 9}
+    ]
+  },
+  "partial_output": {
+    "committed_stdout": "committedpar",
+    "failure": {
+      "class": "host_abort",
+      "counts": {"observed": 3, "permitted": 7, "unit": "bytes"},
+      "declaration": {"end": 19, "file": "main.tes", "line": 4, "start": 8},
+      "message": "test sink failed after committing a prefix",
+      "operation": "io.stdout"
+    },
+    "resource_events": []
+  },
+  "task_failure": {
+    "committed_stdout": "started",
+    "failure": {
+      "call": {"end": 18, "file": "main.tes", "line": 10, "start": 8},
+      "class": "arithmetic",
+      "declaration": {"end": 24, "file": "main.tes", "line": 7, "start": 23},
+      "message": "integer overflow [task root/1]",
+      "operation": "add"
+    },
+    "resource_events": []
+  }
+}
