@@ -600,7 +600,16 @@ fn spell(g: &Graph, text: &str, depth: usize) -> String {
 }
 
 fn slot(g: &Graph, id: usize, depth: usize) -> String {
-    if let Some((name, _, _)) = g.names.iter().find(|(_, _, s)| *s == id) {
+    // A slot can have several names: a binding, the helper whose result it
+    // is, and the parameters of helpers it is passed to. The latest
+    // declaration is the caller's own name: `μ` in `μ ← mean ys`, not
+    // `mean`, and `ys` rather than `distance`'s parameter `v`.
+    if let Some((name, _, _)) = g
+        .names
+        .iter()
+        .filter(|(_, _, s)| *s == id)
+        .max_by_key(|(_, line, _)| *line)
+    {
         return name.clone();
     }
     match id.checked_sub(1).and_then(|n| g.nodes.get(n)) {
@@ -613,14 +622,35 @@ fn slot(g: &Graph, id: usize, depth: usize) -> String {
 /// Where a program can still fail: each check inference could not discharge,
 /// with the one-based source line of the operation it guards. Slots are
 /// spelled by source names or expressions, as in `division by length xs`.
+/// A check inside an inlined helper stays on the helper's line; see
+/// [`failure_sites_at_calls`] to report it where the helper is called.
 pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
+    sites(source, None)
+}
+
+/// [`failure_sites`], with each check inside an inlined helper reported at
+/// the outermost call that produced it, as `… (in mean)`: the caller's input
+/// decides whether it fails, and each call can fail differently. `name`
+/// spells a called helper, for sources whose helpers were renamed by linking.
+pub fn failure_sites_at_calls(
+    source: &str,
+    name: &dyn Fn(&str) -> String,
+) -> Result<Vec<(usize, String)>, String> {
+    sites(source, Some(name))
+}
+
+fn sites(
+    source: &str,
+    at_calls: Option<&dyn Fn(&str) -> String>,
+) -> Result<Vec<(usize, String)>, String> {
     if composite::arrays::recognized(source) || composite::scalars::recognized(source) {
         return Ok(vec![]);
     }
+    let mut calls = vec![];
     let (g, input) = if composite::Program::uses_extensions(source) {
-        parse(source)?
+        parse_calls(source, Some(&mut calls))?
     } else {
-        (crate::parse(source)?, Input::default())
+        (crate::parse_calls(source, Some(&mut calls))?, Input::default())
     };
     let report = infer(&g, input)?;
     let mut out: Vec<(usize, String)> = vec![];
@@ -635,9 +665,20 @@ pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
         let Some(node) = id.checked_sub(1).and_then(|n| g.nodes.get(n)) else {
             continue;
         };
-        let text = format!("{}: {}", slot(&g, id, 3), spell(&g, what, 3));
-        if !out.contains(&(node.line, text.clone())) {
-            out.push((node.line, text));
+        let mut text = format!("{}: {}", slot(&g, id, 3), spell(&g, what, 3));
+        let mut line = node.line;
+        let n = id - 1;
+        if let Some(name) = at_calls
+            && let Some(call) = calls
+                .iter()
+                .filter(|call| call.start <= n && n < call.end)
+                .min_by_key(|call| (call.start, std::cmp::Reverse(call.end)))
+        {
+            write!(text, " (in {})", name(&call.name)).unwrap();
+            line = call.line;
+        }
+        if !out.contains(&(line, text.clone())) {
+            out.push((line, text));
         }
     }
     Ok(out)
@@ -728,5 +769,16 @@ mod failure_sites_tests {
         );
         // Nothing left to check.
         assert_eq!(super::failure_sites("f(xs) ← xs → sort").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn helper_checks_land_on_their_calls_under_the_callers_names() {
+        let src = "mean ← sum ÷ length\nanalyze(xs) ←\n  ys ← xs → positive\n  μ ← mean ys\n  ⟨ mean: μ\n    spread: mean ((ys - μ)²) ⟩";
+        let sites = super::failure_sites_at_calls(src, &|name| name.to_owned()).unwrap();
+        // Nothing on the helper's own line; each call reports its own checks.
+        assert!(sites.iter().all(|(line, _)| *line == 4 || *line == 6), "{sites:?}");
+        assert!(sites.contains(&(4, "μ: positive(xs) > 0 (in mean)".into())), "{sites:?}");
+        assert!(sites.contains(&(6, "ys − μ: finite arithmetic".into())), "{sites:?}");
+        assert!(sites.iter().any(|(line, s)| *line == 6 && s.ends_with("(in mean)")));
     }
 }

@@ -29,7 +29,7 @@ struct Document {
 
 /// Failure sites with zero-based lines.
 fn failures(code: &str) -> Vec<(usize, String)> {
-    tessera::types::failure_sites(code)
+    tessera::types::failure_sites_at_calls(code, &|name| name.to_owned())
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(line, what)| Some((line.checked_sub(1)?, what)))
@@ -1214,11 +1214,22 @@ impl Server {
                         continue;
                     }
                     seen.push(*line);
-                    let what: Vec<&str> = doc
-                        .failures
+                    // Group checks of one kind; name the operations when a
+                    // kind repeats: `finite arithmetic: ys − μ, (ys − μ)²`.
+                    let mut kinds: Vec<(&str, Vec<&str>)> = vec![];
+                    for (_, w) in doc.failures.iter().filter(|(l, _)| l == line) {
+                        let (operation, what) = w.split_once(": ").unwrap_or(("", w));
+                        match kinds.iter_mut().find(|(kind, _)| *kind == what) {
+                            Some((_, operations)) => operations.push(operation),
+                            None => kinds.push((what, vec![operation])),
+                        }
+                    }
+                    let what: Vec<String> = kinds
                         .iter()
-                        .filter(|(l, _)| l == line)
-                        .map(|(_, w)| w.split_once(": ").map_or(w.as_str(), |(_, w)| w))
+                        .map(|(kind, operations)| match operations.as_slice() {
+                            [_] => (*kind).to_owned(),
+                            _ => format!("{kind}: {}", operations.join(", ")),
+                        })
                         .collect();
                     let character = lines[*line].encode_utf16().count();
                     hints.push(json!({"position":{"line":line,"character":character},

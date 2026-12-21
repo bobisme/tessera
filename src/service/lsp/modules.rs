@@ -257,7 +257,10 @@ impl Server {
                     }
                     // Checks in this file's own lines, not in imported helpers.
                     for (line, what) in
-                        tessera::types::failure_sites(&linked.source).unwrap_or_default()
+                        tessera::types::failure_sites_at_calls(&linked.source, &|name| {
+                            linked.source_name(name).unwrap_or(name).to_owned()
+                        })
+                        .unwrap_or_default()
                     {
                         if let Some((file, original)) = linked.origin(line)
                             && file == entry

@@ -561,6 +561,12 @@ impl Linked {
             .map(|definition| definition.label.as_str())
     }
 
+    /// The source name of a definition this link renamed, as `mean` for
+    /// a generated helper name.
+    pub fn source_name(&self, name: &str) -> Option<&str> {
+        self.definition_target(name)?.definition.as_deref()
+    }
+
     pub(super) fn definition_target(&self, name: &str) -> Option<&Target> {
         self.helpers.get(name).map(|definition| &definition.target)
     }
