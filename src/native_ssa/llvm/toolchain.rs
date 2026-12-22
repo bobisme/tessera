@@ -134,25 +134,29 @@ impl Clang {
             Optimization::O0 => "-O0",
             Optimization::O3 => "-O3",
         };
-        run(
-            &self.program,
-            "compile LLVM IR",
-            [
-                OsStr::new("-target"),
-                OsStr::new(TARGET),
-                OsStr::new("-Werror=override-module"),
-                OsStr::new("-Xclang"),
-                OsStr::new("-llvm-verify-each"),
-                OsStr::new(level),
-                OsStr::new("-x"),
-                OsStr::new("ir"),
-                OsStr::new("-c"),
-                OsStr::new("-o"),
-                object.as_os_str(),
-                OsStr::new("--"),
-                ir.as_os_str(),
-            ],
-        )?;
+        // clang always verifies the module it is given. Verifying again after
+        // every pass checks LLVM itself: it doubles the time of a large
+        // program and does not change its object.
+        let each_pass: &[&str] = if cfg!(debug_assertions) {
+            &["-Xclang", "-llvm-verify-each"]
+        } else {
+            &[]
+        };
+        let mut args = vec![
+            OsStr::new("-target"),
+            OsStr::new(TARGET),
+            OsStr::new("-Werror=override-module"),
+            OsStr::new(level),
+            OsStr::new("-x"),
+            OsStr::new("ir"),
+            OsStr::new("-c"),
+            OsStr::new("-o"),
+            object.as_os_str(),
+            OsStr::new("--"),
+            ir.as_os_str(),
+        ];
+        args.splice(0..0, each_pass.iter().map(OsStr::new));
+        run(&self.program, "compile LLVM IR", args)?;
         Ok(())
     }
 }
