@@ -281,3 +281,18 @@ fn native_build_prints_the_same_reports_and_errors() {
         assert_eq!(native, interpreted, "{args:?}");
     }
 }
+
+#[test]
+fn its_own_tests_pass() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("test")
+        .arg(Path::new(ROOT).join("examples/packages/tstat"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("PASS src/arguments::test parse [\"one file\"]"),
+        "{text}"
+    );
+}

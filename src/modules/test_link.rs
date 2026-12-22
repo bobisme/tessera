@@ -1,6 +1,6 @@
 use super::{
-    Fragment, Linked, Project, Reference, Target, TestCase, TestDeclaration, TestDeclarationId,
-    stdlib,
+    Definition, Fragment, Linked, Project, Reference, Target, TestCase, TestDeclaration,
+    TestDeclarationId, stdlib,
 };
 use crate::{
     composite::scalars,
@@ -84,7 +84,7 @@ impl Project {
                     file,
                     part,
                     &self.files[file].references[&def.name.text],
-                    &ids,
+                    |target| ids[target].as_str(),
                     None,
                 );
             }
@@ -99,7 +99,14 @@ impl Project {
             );
         }
         linked.push(file, &test.header, &format!("{prefix} ←"));
-        push_case(&mut linked, case, test, &ids, property.is_some(), false);
+        push_case(
+            &mut linked,
+            case,
+            test,
+            |target| ids[target].as_str(),
+            property.is_some(),
+            false,
+        );
         let program = crate::parser::lower_test(&linked.source, &metadata, property, coverage)
             .map_err(|error| test_diagnostic(&linked, &ids, error))?;
         Ok((linked, program))
@@ -110,61 +117,91 @@ impl Project {
         case: &TestCase,
     ) -> Result<(Linked, scalars::Plan), String> {
         let test = self.native_declaration(case);
-        let (prefix, ids) = self.test_names(case, test);
-        let mut linked = Linked::default();
-        linked.package_grants = self.provider_restrictions(ids.keys());
-        linked.push(&case.file, &test.header, &format!("{prefix} : () → Unit"));
-        for (target, id) in &ids {
-            let def = self.definition(target).unwrap();
-            let file = &target.module;
-            if let Some(op) = stdlib::host_op(file, def.name.text.as_str()) {
-                linked.hosts.insert(id.clone(), op);
-                continue;
-            }
-            let location = super::resolve::location(file, &def.name);
-            if def.is_type_declaration() {
+        let mut reachable = BTreeSet::new();
+        for target in case
+            .references
+            .iter()
+            .map(|r| &r.target)
+            .chain(&case.target)
+        {
+            if let Some(name) = stdlib::test_intrinsic(target) {
                 return Err(format!(
-                    "{location}: nominal constructors are unsupported by integration tests"
+                    "{}: std.test.{name} is unavailable in a test that uses text, variants, typed helpers or providers",
+                    super::resolve::location(&case.file, &case.site),
                 ));
             }
-            if def.is_hole() {
+            reachable.extend(self.reachable(target));
+        }
+        for target in &reachable {
+            let def = self.definition(target).unwrap();
+            if def.is_hole() && !self.has_host_provider(target) {
                 return Err(format!(
-                    "{location}: {} has no implementation (← ?)",
+                    "{}: {} has no implementation (← ?)",
+                    super::resolve::location(&target.module, &def.name),
                     def.name.text
                 ));
             }
-            if !def.signature.is_empty() || def.spec.is_some() {
-                return Err(format!(
-                    "{location}: integration helpers must be unannotated and have no contracts"
-                ));
-            }
-            let parameters = def.parameters.as_ref().map_or_else(String::new, |params| {
-                format!(
-                    "({})",
-                    params
-                        .iter()
-                        .map(|p| p.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            });
-            linked.push(file, &def.name, &format!("{id}{parameters} ←"));
-            for part in &def.body {
-                push_fragment(
-                    &mut linked,
-                    file,
-                    part,
-                    &self.files[file].references[&def.name.text],
-                    &ids,
-                    None,
-                );
-            }
         }
-        linked.push(&case.file, &test.header, &format!("{prefix}() ←"));
-        push_case(&mut linked, case, test, &ids, false, true);
-        let plan = scalars::Plan::parse_integration(&linked.source, &linked.hosts)
-            .map_err(|error| test_diagnostic(&linked, &ids, error))?;
+        let start = Target {
+            module: case.file.clone(),
+            // Not a name, so it cannot collide with a definition.
+            definition: Some("test case".into()),
+        };
+        let entry = TestEntry {
+            definition: test_definition(test),
+            case,
+            test,
+        };
+        let linked = self.lower_mode(start, reachable, false, false, false, Some(&entry))?;
+        let plan = scalars::Plan::parse_integration(
+            &linked.source,
+            &linked.hosts,
+            linked.linked_types.as_ref().unwrap(),
+        )
+        .map_err(|error| linked.diagnostic(error))?;
         Ok((linked, plan))
+    }
+
+    /// Compile a unit case for the interpreter that `run` uses, which handles
+    /// text, variants, records and typed helpers. Unit cases stay pure.
+    pub(crate) fn compile_values(
+        &self,
+        case: &TestCase,
+    ) -> Result<(Linked, scalars::Plan), String> {
+        let (linked, plan) = self.compile_integration(case)?;
+        if let Some(capability) = plan.replay_capabilities().next() {
+            return Err(format!(
+                "{}: a unit test cannot use {}; move it to tests/integration",
+                super::resolve::location(&case.file, &case.site),
+                capability.name()
+            ));
+        }
+        Ok((linked, plan))
+    }
+
+    /// Whether a case uses text or typed code, so that the interpreter's
+    /// error explains more than the integer-vector graph's refusal.
+    pub(crate) fn needs_values(&self, case: &TestCase) -> bool {
+        let test = self.native_declaration(case);
+        let quoted = |part: &Fragment| part.text.contains(['"', '\'']);
+        test.body.iter().any(quoted)
+            || test
+                .rows
+                .iter()
+                .any(|row| quoted(&row.arguments) || quoted(&row.expected))
+            || case
+                .references
+                .iter()
+                .map(|r| &r.target)
+                .chain(&case.target)
+                .flat_map(|target| self.reachable(target))
+                .filter_map(|target| self.definition(&target))
+                .any(|def| {
+                    def.is_type_declaration()
+                        || def.body.iter().any(quoted)
+                        || !def.signature.is_empty()
+                            && !matches!(def.vector_signature(), Ok(Some(_)))
+                })
     }
 
     fn test_names(
@@ -225,11 +262,61 @@ fn test_diagnostic(linked: &Linked, ids: &BTreeMap<Target, String>, error: Strin
     error
 }
 
-fn push_case(
+/// A test case as the entry of a linked scalar program.
+pub(super) struct TestEntry<'a> {
+    pub definition: Definition,
+    case: &'a TestCase,
+    test: &'a TestDeclaration,
+}
+
+impl TestEntry<'_> {
+    pub fn mentions(&self, name: &str) -> bool {
+        self.test
+            .body
+            .iter()
+            .chain(
+                self.test
+                    .rows
+                    .iter()
+                    .flat_map(|row| [&row.arguments, &row.expected]),
+            )
+            .any(|part| part.text.contains(name))
+    }
+
+    pub fn push_body<'a>(&self, out: &mut Linked, name: impl Fn(&Target) -> &'a str + Copy) {
+        push_case(out, self.case, self.test, name, false, true);
+    }
+}
+
+fn test_definition(test: &TestDeclaration) -> Definition {
+    let at = |text: &str| Fragment {
+        text: text.into(),
+        ..test.header.clone()
+    };
+    Definition {
+        public: false,
+        name: at(&test.header.text),
+        parameters: Some(vec![]),
+        docs: vec![],
+        signature: vec![at(": () → Unit")],
+        effects: None,
+        no_suspend: None,
+        spec: None,
+        clauses: vec![],
+        arrow: at("←"),
+        body: vec![],
+        type_alias: None,
+        codec: None,
+        variant: None,
+        constructor_of: None,
+    }
+}
+
+fn push_case<'a>(
     linked: &mut Linked,
     case: &TestCase,
     test: &TestDeclaration,
-    ids: &BTreeMap<Target, String>,
+    name_for: impl Fn(&Target) -> &'a str + Copy,
     property: bool,
     integration: bool,
 ) {
@@ -241,7 +328,7 @@ fn push_case(
             .find(|row| Some(&row.id) == case.id.row.as_ref())
             .unwrap();
         let callable = case.target.as_ref().map_or(name.as_str(), |t| {
-            stdlib::test_intrinsic(t).unwrap_or_else(|| ids[t].as_str())
+            stdlib::test_intrinsic(t).unwrap_or_else(|| name_for(t))
         });
         linked.push(file, &row.arguments, &format!("  assert {callable}("));
         let arguments = argument_tail(&row.arguments.text);
@@ -250,7 +337,7 @@ fn push_case(
             file,
             &row.arguments,
             &case.references,
-            ids,
+            name_for,
             arguments,
         );
         // A scalar expected expression may contain lower-precedence boolean
@@ -260,14 +347,26 @@ fn push_case(
             &row.arguments,
             if integration { "  ) = (" } else { "  ) =" },
         );
-        push_fragment(linked, file, &row.expected, &case.references, ids, None);
+        push_fragment(
+            linked,
+            file,
+            &row.expected,
+            &case.references,
+            name_for,
+            None,
+        );
         if integration {
             linked.push(file, &row.expected, "  )");
         }
     } else {
         let start = usize::from(property);
         for part in &test.body[start..] {
-            push_fragment(linked, file, part, &case.references, ids, None);
+            if integration {
+                // Keep relative indentation, so match arms stay below their match.
+                linked.push_indented_body(file, part, part.start, &case.references, name_for);
+            } else {
+                push_fragment(linked, file, part, &case.references, name_for, None);
+            }
         }
     }
 }
@@ -295,12 +394,12 @@ fn argument_tail(text: &str) -> Option<Range<usize>> {
     Some(first.span.end..last.span.start)
 }
 
-fn push_fragment(
+fn push_fragment<'a>(
     linked: &mut Linked,
     file: &Path,
     part: &Fragment,
     refs: &[Reference],
-    ids: &BTreeMap<Target, String>,
+    name_for: impl Fn(&Target) -> &'a str,
     keep: Option<Range<usize>>,
 ) {
     let keep = keep.unwrap_or(0..part.text.len());
@@ -322,7 +421,7 @@ fn push_fragment(
             end: start + relative.end,
         };
         linked.push_body(file, &site, refs, |target| {
-            stdlib::test_intrinsic(target).unwrap_or_else(|| ids[target].as_str())
+            stdlib::test_intrinsic(target).unwrap_or_else(|| name_for(target))
         });
     }
 }

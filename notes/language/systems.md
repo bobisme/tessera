@@ -786,7 +786,8 @@ tests; external tests use public APIs. Exclude dependency tests by default
 and erase test-only code from normal builds. Compile each suite once and
 give each case fresh state, budgets and no ambient host access. A test
 can eventually opt into a named simulated world. Pure tests use the scalar
-and vector graph without host providers. Explicitly granted integration
+and vector graph, or the ordered scalar interpreter for text, variants and
+typed helpers, in both cases without host providers. Explicitly granted integration
 tests are discovered separately under `tests/integration/` and run with
 `tessera test --integration PATH --grants FILE.toml`. The grant file must
 contain `[grants]` with exact read, write and environment allowlists and
@@ -795,7 +796,8 @@ optional `stdout`, `stderr` and `args` permissions. Top-level `args`,
 file contents. Each case gets a fresh
 in-memory provider, with no OS access. Launcher grants and reachable package
 restrictions are enforced by the ordered scalar interpreter. This suite
-supports scalar named tests and table rows; integration properties,
+supports scalar named tests and table rows, including typed helpers and
+variants; integration properties,
 OS providers and named simulation worlds are unavailable. Rank-aware
 entry signatures and other frontends are not available here.
 Identity includes module, declaration and row label or ordinal, scoped to a

@@ -69,6 +69,8 @@ pub struct MutationReport {
     pub source_snapshot: String,
     pub baseline_cases: usize,
     pub excluded_properties: usize,
+    /// Cases over text, variants or typed helpers, which have no mutable graph.
+    pub excluded_values: usize,
     pub operator_fuel_per_execution: usize,
     pub counts: MutationCounts,
     pub mutants: Vec<MutationResult>,
@@ -87,13 +89,24 @@ impl NativeSuite {
         let package = &self.project.workspace.packages[root];
         let mut sites = BTreeMap::new();
         let mut baseline_cases = 0;
+        let mut excluded_values = 0;
         for (case_index, case) in self.cases.iter().enumerate() {
             if matches!(case.id.declaration, TestDeclarationId::Property(_)) {
                 continue;
             }
-            let (linked, program) = self.project.compile_native(case, None).map_err(|detail| {
-                format!("mutation baseline: {}", relative_message(&detail, root))
-            })?;
+            let (linked, program) = match self.project.compile_native(case, None) {
+                Ok(compiled) => compiled,
+                Err(_) if self.project.compile_values(case).is_ok() => {
+                    excluded_values += 1;
+                    continue;
+                }
+                Err(detail) => {
+                    return Err(format!(
+                        "mutation baseline: {}",
+                        relative_message(&detail, root)
+                    ));
+                }
+            };
             run_case(&program).map_err(|failure| {
                 format!(
                     "mutation baseline: {:?} {}",
@@ -160,7 +173,8 @@ impl NativeSuite {
             suite: "mutation",
             source_snapshot: self.source_snapshot().to_hex().to_string(),
             baseline_cases,
-            excluded_properties: self.cases.len() - baseline_cases,
+            excluded_properties: self.cases.len() - baseline_cases - excluded_values,
+            excluded_values,
             operator_fuel_per_execution: super::CASE_FUEL,
             counts,
             mutants,

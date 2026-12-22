@@ -1850,6 +1850,13 @@ mod tree_agreement {
         }
     }
 
+    fn in_test(lines: &[&str], line: usize) -> bool {
+        lines[..=line]
+            .iter()
+            .rfind(|text| text.starts_with(|c: char| !c.is_whitespace() && c != '#'))
+            .is_some_and(|text| text.starts_with("test ") || text.starts_with("property "))
+    }
+
     /// Wherever the shared tree parses a file, the resolver declares the
     /// same parameters and `x ←` bindings at the same spans, including
     /// lambda parameters. Generators and match arm bindings are separate.
@@ -1870,11 +1877,12 @@ mod tree_agreement {
             let mut want = vec![];
             declared(&tree, tree.root, &mut want);
             let lines: Vec<&str> = src.lines().collect();
-            // The tree keeps a `sim` scenario as one opaque declaration.
+            // The tree keeps a `sim` scenario or a test as one opaque declaration.
             let scenarios = scenario_lines(&src);
             let got: Vec<(Kind, Span)> = symbols(&src)
                 .iter()
                 .filter(|s| !scenarios.iter().any(|r| r.contains(&s.declaration.line)))
+                .filter(|s| !in_test(&lines, s.declaration.line))
                 .filter(|s| match s.kind {
                     Kind::Parameter => !lines[s.declaration.line].trim_start().starts_with("for "),
                     Kind::Binding => lines[s.declaration.line][s.declaration.end..]

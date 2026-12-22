@@ -304,6 +304,17 @@ impl Kind {
             }
     }
 
+    fn mentions_sequence(&self) -> bool {
+        match self {
+            Self::Seq(_) => true,
+            Self::Option(item) => item.mentions_sequence(),
+            Self::Result(ok, error) => ok.mentions_sequence() || error.mentions_sequence(),
+            Self::Tuple(items) => items.iter().any(Self::mentions_sequence),
+            Self::Record(fields) => fields.iter().any(|(_, kind)| kind.mentions_sequence()),
+            _ => false,
+        }
+    }
+
     fn common(&self, other: &Self) -> Option<Self> {
         match (self, other) {
             (a, b) if a == b => Some(a.clone()),
@@ -1644,12 +1655,30 @@ fn specialize_real_literal(id: usize, uses: &[usize], steps: &mut [Step], slots:
     }
 }
 
+/// The literal on the right of a comparison takes its type from the left, so
+/// `sizes = [1, 2]` and `names = []` work when the left side is a `Seq`.
+fn compared_literal(steps: &[Step], comparison: &Step) -> Option<(usize, usize)> {
+    let ScalarOp::Binary(op, literal) = comparison.op else {
+        return None;
+    };
+    let is_literal = matches!(
+        steps.get(literal.checked_sub(1)?)?.op,
+        ScalarOp::Collection(_)
+            | ScalarOp::Product(..)
+            | ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err)
+    );
+    (op.is_comparison() && is_literal && comparison.src > 0 && comparison.src < literal)
+        .then_some((comparison.src, literal))
+}
+
 fn collection_contexts(
     steps: &[Step],
+    range: Range<usize>,
     hints: &mut [Option<Kind>],
     names: &BTreeMap<String, Nominal>,
 ) {
-    for (i, step) in steps.iter().enumerate().rev() {
+    for i in range.rev() {
+        let step = &steps[i];
         let hint = hints[i + 1].clone();
         let mut set = |id: usize, hint: Option<Kind>| {
             if hints[id].is_none() {
@@ -1869,15 +1898,10 @@ impl Plan {
     pub(crate) fn parse_integration(
         source: &str,
         hosts: &BTreeMap<String, HostOp>,
+        linked: &LinkedTypes,
     ) -> Result<Self, String> {
-        Self::parse_mode(
-            source,
-            Some(hosts),
-            FoldBudget::default(),
-            &LinkedTypes::default(),
-            true,
-        )
-        .map(|(_, plan)| plan)
+        Self::parse_mode(source, Some(hosts), FoldBudget::default(), linked, true)
+            .map(|(_, plan)| plan)
     }
 
     fn parse_mode(
@@ -2032,7 +2056,14 @@ impl Plan {
             hints[*id] = Kind::from_layout(ty, Option::clone);
             true
         });
-        collection_contexts(&steps, &mut hints, &linked.names);
+        collection_contexts(&steps, 0..steps.len(), &mut hints, &linked.names);
+        let mut compared = BTreeMap::<usize, Vec<usize>>::new();
+        for (left, literal) in steps
+            .iter()
+            .filter_map(|step| compared_literal(&steps, step))
+        {
+            compared.entry(left).or_default().push(literal);
+        }
         let symbolic_results = steps
             .iter()
             .filter_map(|step| match &step.op {
@@ -2049,6 +2080,16 @@ impl Plan {
         let mut propagations = vec![];
         let mut symbolic_calls = symbolic::Calls::default();
         for i in 0..steps.len() {
+            if let Some(literals) = compared.get(&i)
+                && slots[i].mentions_sequence()
+            {
+                for &literal in literals {
+                    if hints[literal].is_none() {
+                        hints[literal] = Some(slots[i].clone());
+                        collection_contexts(&steps, i..literal, &mut hints, &linked.names);
+                    }
+                }
+            }
             let (previous, current) = steps.split_at_mut(i);
             let Step {
                 src,
@@ -2964,6 +3005,12 @@ impl Plan {
                     (index, &values[*id], kind)
                 }),
             ),
+            ScalarOp::Unary(Unary::Assert) => match (&values[step.src], step.src.checked_sub(1)) {
+                (Scalar::Bool(false), Some(condition)) => {
+                    Err(self.false_assertion(&self.steps[condition], values))
+                }
+                (value, _) => Unary::Assert.apply(value.clone()),
+            },
             ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
             ScalarOp::Binary(op, rhs)
                 if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
@@ -3444,6 +3491,9 @@ impl Plan {
     }
 }
 
+/// Longest value shown when an assertion fails.
+const ASSERTION_VALUE_CHARS: usize = 400;
+
 impl ScalarOp {
     fn failure_class(&self) -> FailureClass {
         match self {
@@ -3475,6 +3525,30 @@ impl ScalarOp {
 }
 
 impl Plan {
+    /// Show both sides when the condition compares two values.
+    fn false_assertion(&self, condition: &Step, values: &[Scalar]) -> String {
+        let ScalarOp::Binary(op, rhs) = condition.op else {
+            return "assertion was false".into();
+        };
+        if !op.is_comparison() {
+            return "assertion was false".into();
+        }
+        let show = |slot: usize| {
+            let text = values[slot].to_string();
+            match text.char_indices().nth(ASSERTION_VALUE_CHARS) {
+                Some((end, _)) => {
+                    format!("{}… ({} characters)", &text[..end], text.chars().count())
+                }
+                None => text,
+            }
+        };
+        format!(
+            "assertion was false: left {}, right {}",
+            show(condition.src),
+            show(rhs)
+        )
+    }
+
     pub(crate) fn require_verified_optimizations(&mut self) {
         self.strict_optimization = true;
     }

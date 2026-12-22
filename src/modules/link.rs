@@ -533,7 +533,7 @@ impl Linked {
         self.push_indented_body(file, part, 2, refs, name_for);
     }
 
-    fn push_indented_body<'a>(
+    pub(super) fn push_indented_body<'a>(
         &mut self,
         file: &std::path::Path,
         part: &Fragment,
@@ -1127,23 +1127,26 @@ impl Project {
         check_helpers: bool,
         completions: bool,
     ) -> Result<Linked, String> {
-        self.lower_mode(start, reachable, check_helpers, completions, false)
+        self.lower_mode(start, reachable, check_helpers, completions, false, None)
     }
 
-    fn lower_mode(
+    /// Link `start` and what it reaches. A test case is not a definition of
+    /// any module, so it supplies its own entry and `reachable` omits `start`.
+    pub(super) fn lower_mode(
         &self,
         start: Target,
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
         completions: bool,
         ranked_entry: bool,
+        test: Option<&super::test_link::TestEntry<'_>>,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
         let names = self.nominal_names();
         let nominal = self.uses_nominal_types(&reachable, &names)?;
         let repetition = self.reaches_repetition(&reachable);
         let record_update = self.reaches_record_update(&reachable);
-        let signatures = reachable
+        let mut signatures = reachable
             .iter()
             .map(|target| {
                 let def = self
@@ -1155,6 +1158,9 @@ impl Project {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
+        if let Some(test) = test {
+            signatures.insert(start.clone(), test.definition.clone());
+        }
         let main = &signatures[&start];
         if has_symbolic_signature(main) {
             return Err(format!(
@@ -1165,7 +1171,9 @@ impl Project {
         }
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
         let scalar_signature = !ranked_entry
-            && (classified || has_scalar_signature(main, repetition || record_update));
+            && (test.is_some()
+                || classified
+                || has_scalar_signature(main, repetition || record_update));
         let linked_scalar = classified || scalar_signature && repetition;
         let scalar_record_update = scalar_signature && record_update;
         let array_inputs = crate::composite::arrays::array_inputs;
@@ -1226,7 +1234,9 @@ impl Project {
                     ));
                 }
                 if (target == &start
-                    || (linked_scalar && def.parameters.as_ref().is_some_and(Vec::is_empty)))
+                    || (linked_scalar
+                        && test.is_none()
+                        && def.parameters.as_ref().is_some_and(Vec::is_empty)))
                     && def.signature_parts().is_none()
                 {
                     return Err(format!(
@@ -1308,6 +1318,7 @@ impl Project {
                     .chain(&d.clauses)
                     .any(|p| p.text.contains(&prefix))
             })
+            || test.is_some_and(|test| test.mentions(&prefix))
         {
             prefix.push('_');
         }
@@ -1374,7 +1385,7 @@ impl Project {
                                 || def.effects.as_ref().is_some_and(|e| !e.is_empty())
                         });
                         let call = if pure {
-                            self.lower_mode(target.clone(), reachable, false, false, true)
+                            self.lower_mode(target.clone(), reachable, false, false, true, None)
                                 .and_then(|linked| {
                                     crate::composite::arrays::ArrayCall::compile(
                                         &signatures[target].name.text,
@@ -1555,6 +1566,12 @@ impl Project {
                 })
                 .unwrap_or_default();
             out.push(file, &def.name, &format!("{}{} ←", ids[target], params));
+            if Some(target) == order.last()
+                && let Some(test) = test
+            {
+                test.push_body(&mut out, |target| ids[target].as_str());
+                continue;
+            }
             let refs = &self.files[file].references[&def.name.text];
             if scalar_signature {
                 for clause in &def.clauses {

@@ -3,8 +3,8 @@ use crate::{
     ExecutionFailure, FailureClass, Graph, Op, Ty, Value,
     contract::Clause,
     modules::{
-        EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, TestCaseId, TestDeclarationId,
-        VirtualProvider,
+        EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, TestCase, TestCaseId,
+        TestDeclarationId, VirtualProvider,
     },
 };
 use serde::Serialize;
@@ -252,6 +252,40 @@ impl NativeSuite {
         self.run_with_observer(seed, None)
     }
 
+    /// Run a case that the integer-vector graph refused, with the interpreter
+    /// that `run` uses. `refusal` says why the graph could not take it.
+    fn run_values(&self, case: &TestCase, refusal: String, result: &mut CaseResult) {
+        let root = &self.project.workspace.root;
+        let property = matches!(case.id.declaration, TestDeclarationId::Property(_));
+        let compiled = if property {
+            Err(refusal)
+        } else {
+            self.project.compile_values(case).map_err(|error| {
+                if self.project.needs_values(case) {
+                    error
+                } else {
+                    refusal
+                }
+            })
+        };
+        match compiled {
+            Err(detail) => {
+                result.status = Status::Failed;
+                result.detail = Some(relative_message(&detail, root));
+            }
+            Ok((linked, plan)) => {
+                let grants = EffectGrants::default();
+                let mut provider = VirtualProvider::default();
+                let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+                if let Err(mut failure) = linked.run_integration(plan, &mut bindings) {
+                    result.status = Status::Failed;
+                    make_failure_relative(&mut failure, root);
+                    result.failure = Some(failure);
+                }
+            }
+        }
+    }
+
     fn run_with_observer(
         &self,
         seed: u64,
@@ -303,8 +337,10 @@ impl NativeSuite {
                             Some("expected property generators 'xs : Vec Int n, k : Int'".into());
                     }
                     Some(Err(detail)) => {
-                        result.status = Status::Failed;
-                        result.detail = Some(relative_message(&detail, root));
+                        if let Some(coverage) = &mut coverage {
+                            coverage.mark_loss();
+                        }
+                        self.run_values(case, detail, &mut result);
                     }
                     Some(Ok((linked, program, Some(generators)))) => {
                         let mut observe = |event| {

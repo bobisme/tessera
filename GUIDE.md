@@ -1792,9 +1792,36 @@ valid trials. Exhausting the rejection budget makes a run inconclusive
 and returns a nonzero exit status. Other generator shapes are unsupported.
 See [generation and replay](notes/language/systems.md#generation-and-evidence)
 for the bounds and how to save a counterexample with `--public`.
-The pure runner accepts unannotated numeric helpers and supported integer
-vector signatures. Typed scalar and ranked array entries and simulation
-are unavailable in this runner.
+Tests can use text, variants, records, options, results, sequences, maps and
+helpers with type signatures or contracts:
+
+```tessera
+type Command ← Help | Open(String)
+
+parse(word) : String → Result Command String ←
+  if word = "" then Err("nothing to open") else Ok(Open(word))
+
+test parse
+  "a file": "a.csv" ⇒ Ok(Open("a.csv"))
+  "nothing": "" ⇒ Err("nothing to open")
+```
+
+A failed comparison shows both values and its source line:
+
+```text
+FAIL src/lib::test "open"
+  src/lib.tes:7: assertion was false: left Err("nothing to open"), right Ok(Open(""))
+```
+
+Put the expected value on the right, where a literal takes its type from the
+left: `sizes(words) = [1, 2]` works when `sizes` returns a `Seq Int`.
+
+Such cases run in the interpreter that `tessera run` uses; numeric cases
+keep the integer-vector evaluator. The interpreted cases have no work budget,
+cannot use `std.test.assertNear` or `std.test.expectFailure`, and are left out
+of mutation testing and coverage. A unit test cannot read files, print or use
+any other provider. Property inputs are still limited to the generators above.
+Simulation is unavailable in this runner.
 
 Ordinary checks, runs, and builds omit test declarations and never load
 external suites. Listing validates declaration structure and resolves module
@@ -1848,9 +1875,8 @@ fails, is unsupported or is inconclusive.
 The integration runner uses the ordered scalar interpreter. Named cases
 use local bindings and `assert` with a `Bool` condition. A failed assertion
 stops that case before later operations; other cases continue. Helpers
-cannot have type signatures or contracts. The runner does not support
-integration properties, `std.test` intrinsics, nominal constructors,
-ranked array programs, OS providers, or named simulation worlds. See the
+can have type signatures and contracts, and can use variants. The runner does
+not support integration properties, `std.test` intrinsics, ranked array programs, OS providers, or named simulation worlds. See the
 [runnable fixture](tests/fixtures/native-integration/).
 
 ### Check local data round trips

@@ -79,7 +79,7 @@ fn unsupported_integration_cases_cannot_pass_the_suite() {
 }
 
 #[test]
-fn integration_cannot_reinterpret_a_classified_signature_as_untyped() {
+fn integration_keeps_a_classified_signature() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fixture(root);
@@ -101,7 +101,7 @@ test "classified helper"
         case["status"] == "failed"
             && case["detail"]
                 .as_str()
-                .is_some_and(|detail| detail.contains("integration helpers must be unannotated"))
+                .is_some_and(|detail| detail.contains("Secret"))
     }));
     assert!(!result.to_string().contains("synthetic-fixture-value"));
 }
@@ -265,8 +265,12 @@ test identity
     );
     assert_eq!(outcome["failed"], 2);
     assert_eq!(outcome["passed"], 1);
-    for case in &outcome["cases"].as_array().unwrap()[..2] {
+    let expected = [
+        "assertion was false",
+        "assertion was false: left false, right true",
+    ];
+    for (case, message) in outcome["cases"].as_array().unwrap().iter().zip(expected) {
         assert_eq!(case["failure"]["operation"], "assert");
-        assert_eq!(case["failure"]["message"], "assertion was false");
+        assert_eq!(case["failure"]["message"], message);
     }
 }

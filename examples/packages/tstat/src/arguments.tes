@@ -39,3 +39,14 @@ command(name, files, by, value) : String × Seq String × String × String → R
     1 if name = "summary" → Ok(Summary(⟨path: files[0] ∥ by: by ∥ value: value⟩))
     2 if name = "compare" → Ok(Compare(⟨path: files[0] ∥ by: by ∥ value: value⟩, ⟨path: files[1] ∥ by: by ∥ value: value⟩))
     _ → Err(usage())
+
+test parse
+  "one file": ["summary", "a.csv", "--by", "case", "--value", "ms"] ⇒ Ok(Summary(⟨path: "a.csv" ∥ by: "case" ∥ value: "ms"⟩))
+  "nothing": [] ⇒ Err(usage())
+  "unfinished option": ["summary", "a.csv", "--by"] ⇒ Err("--by needs a column name")
+  "unknown option": ["summary", "--fast"] ⇒ Err("unknown option --fast")
+  "too few files": ["compare", "a.csv", "--by", "case", "--value", "ms"] ⇒ Err(usage())
+
+test "options and files come in any order"
+  asked ← parse(["compare", "--by", "case", "a.csv", "--value", "ms", "b.csv"])
+  assert asked = Ok(Compare(⟨path: "a.csv" ∥ by: "case" ∥ value: "ms"⟩, ⟨path: "b.csv" ∥ by: "case" ∥ value: "ms"⟩))

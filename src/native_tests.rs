@@ -242,7 +242,10 @@ fn print_report(report: &Report, json: bool) -> Result<ExitCode, String> {
                 println!("  {detail}");
             }
             if let Some(failure) = &case.failure {
-                println!("  {failure}");
+                let place = failure.declaration.as_ref().and_then(|span| {
+                    Some(format!("{}:{}: ", span.file.as_ref()?.display(), span.line))
+                });
+                println!("  {}{failure}", place.unwrap_or_default());
             }
             if let Some(counts) = &case.trials {
                 println!(
@@ -296,14 +299,15 @@ fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
             }
         }
         println!(
-            "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties excluded)",
+            "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties and {} text or typed cases excluded)",
             counts.killed,
             counts.surviving,
             counts.proved_equivalent,
             counts.invalid,
             counts.timed_out,
             report.baseline_cases,
-            report.excluded_properties
+            report.excluded_properties,
+            report.excluded_values
         );
     }
     Ok(

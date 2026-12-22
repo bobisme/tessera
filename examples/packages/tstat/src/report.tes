@@ -47,3 +47,18 @@ split(field, separator) : String × String → Seq String ←
   match text.split(field, separator)
     Ok(parts) → parts
     Err(_) → [field]
+
+test "changes are relative to the size of the first median"
+  assert percent(2.0, 3.0) = "50"
+  assert percent(-2.0, 3.0) = "250"
+  assert percent(0.0, 3.0) = ""
+
+test quoted
+  "plain": "abc" ⇒ "abc"
+  "comma": "a,b" ⇒ "\"a,b\""
+  "quotes": "say \"hi\"" ⇒ "\"say \"\"hi\"\"\""
+
+test "a group can be missing from either file"
+  assert changeLine(⟨group: "a" ∥ before: Some(2.0) ∥ after: Some(3.0)⟩) = "a,2,3,50,both"
+  assert changeLine(⟨group: "a" ∥ before: Some(2.0) ∥ after: None()⟩) = "a,2,,,only before"
+  assert changeLine(⟨group: "a" ∥ before: None() ∥ after: Some(3.0)⟩) = "a,,3,,only after"
