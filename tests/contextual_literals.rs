@@ -192,3 +192,111 @@ fn literal_rows_of_different_lengths_are_still_a_mistake() {
     let (accepted, text) = cli("check", &entry, &["--no-lean"]);
     assert!(!accepted && text.contains("ragged array literal"), "{text}");
 }
+
+/// A state that starts with a list literal, whose length the step changes.
+#[test]
+fn a_starting_state_can_hold_a_list_literal() {
+    let append = "use std.seq as seq\nuse std.collections as c\n";
+    for (body, expected) in [
+        (
+            "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ ⟨s ∥ ys: [x, x]⟩, ⟨n: 0 ∥ ys: [1]⟩, xs).ys",
+            "[6, 6]",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ ⟨s ∥ ys: seq.append(s.ys, [x])⟩, ⟨n: 0 ∥ ys: []⟩, xs).ys",
+            "[5, 6]",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ ⟨s ∥ ys: [x]⟩, ⟨n: 0 ∥ ys: []⟩, xs).ys",
+            "[6]",
+        ),
+        (
+            "main(xs: Seq Int) → Option Int ← fold((s, x) ↦ ⟨s ∥ best: Some(x)⟩, ⟨n: 0 ∥ best: None()⟩, xs).best",
+            "Some(6)",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ (seq.append(s.0, [x]), s.1 + 1), ([9], 0), xs).0",
+            "[9, 5, 6]",
+        ),
+        (
+            "main(xs: Seq Int) → Seq (Seq Int) ← fold((s, x) ↦ (seq.append(s.0, [[x, x]]), 1), ([[9]], 0), xs).0",
+            "[[9], [5, 5], [6, 6]]",
+        ),
+        // Both loops change their state, and the inner one starts from the outer.
+        (
+            "main(xs: Seq Int) → Seq Int ← fold((s, x) ↦ ⟨ys: fold((t, y) ↦ (seq.append(t.0, [y]), 0), (s.ys, 0), [x]).0⟩, ⟨ys: [9]⟩, xs).ys",
+            "[9, 5, 6]",
+        ),
+        (
+            "main(xs: Seq Int) → Result (Seq Int) Int ←\n  s ← tryFold((s, x) ↦ if x < 0 then Err(x) else Ok(⟨ys: seq.append(s.ys, [x])⟩), ⟨ys: [9]⟩, xs)?\n  Ok(s.ys)",
+            "Ok([9, 5, 6])",
+        ),
+        (
+            "main(xs: Seq Int) → Seq (Seq Int) ← scan((s, x) ↦ (seq.append(s.0, [x]), 0), ([], 0), xs) → map(s ↦ s.0)",
+            "[[5], [5, 6]]",
+        ),
+        // A length that does not change is still a `Vec`.
+        (
+            "main(xs: Seq Int) → Int ← fold((s, x) ↦ (s.0 + [x, 1], 0), ([0, 0], 0), xs).0 → sum",
+            "13",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← getOr(c.mapLookup(1, c.mapFromEntries([(3, xs)])), [])",
+            "[]",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← getOr(c.mapLookup(1, c.mapInsert(1, [7], c.mapFromEntries([(3, xs)]))), [0])",
+            "[7]",
+        ),
+        ("main(xs: Seq Int) → Int ← length([]) + length(xs)", "2"),
+    ] {
+        same_result(
+            &format!("{append}{body}\n"),
+            "[[5, 6]]",
+            &format!("⟨result: {expected}⟩"),
+        );
+    }
+}
+
+#[test]
+fn a_literal_state_still_reports_real_mistakes() {
+    for (body, message) in [
+        (
+            "fold((s, x) ↦ (s.0, x + \"a\"), ([1], 0), xs).1",
+            "add needs numbers, got Int and String",
+        ),
+        (
+            "fold((s, x) ↦ (s.0 + [x, 1], 0), ([0], 0), xs).1",
+            "Vec Int 1",
+        ),
+        (
+            "fold((s, x) ↦ ⟨ys: \"a\"⟩, ⟨ys: [0]⟩, xs).ys → length",
+            "Vec Int 1",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("main.tes");
+        fs::write(&entry, format!("main(xs: Seq Int) → Int ← {body}\n")).unwrap();
+        let (accepted, text) = cli("check", &entry, &["--no-lean"]);
+        assert!(!accepted && text.contains(message), "{body}: {text}");
+    }
+}
+
+fn same_result(source: &str, input: &str, expected: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let file = dir.path().join("input");
+    let program = dir.path().join("program");
+    fs::write(&entry, source).unwrap();
+    fs::write(&file, input).unwrap();
+    let ran = cli("run", &entry, &[file.to_str().unwrap()]);
+    assert_eq!(ran, (true, expected.to_owned()), "{source}");
+    let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+    assert!(built, "{source}: {message}");
+    let output = Command::new(&program)
+        .stdin(fs::File::open(&file).unwrap())
+        .output()
+        .unwrap();
+    let found = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(found.trim(), expected, "{source}");
+}

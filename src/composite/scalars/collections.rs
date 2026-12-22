@@ -177,9 +177,10 @@ pub(super) fn literal_kind(
         _ => None,
     };
     let mut elements = elements.iter().map(|&id| &slots[id]);
-    let first = context
-        .or_else(|| elements.next().cloned())
-        .ok_or("empty literal needs a Seq or dense array type")?;
+    let Some(first) = context.or_else(|| elements.next().cloned()) else {
+        // Its surroundings may still say what it holds.
+        return Ok(Kind::seq(Kind::Bottom));
+    };
     let element = elements.try_fold(first, |a, b| common_element(&a, b))?;
     if !element.dense_element()
         && !matches!(element, Kind::Dense(..))

@@ -258,13 +258,24 @@ to count, index, and slice it.
 | `["a", "long"]` | `Seq String` |
 | `[[1, 2], [3, 4]]` | `Matrix Int 2 2`, stored as a dense rectangular array |
 | `[[1], [2, 3]]` | Requires an explicit context such as `Seq (Seq Int)`; otherwise ragged |
-| `[]` | Requires a collection type, such as `Seq Int`, `Vec Int 0`, or `Matrix Int 0 3` |
+| `[]` | An empty `Seq`, or an empty array if the context asks for one, such as `Matrix Int 0 3` |
 
 A literal takes its type from what surrounds it: a declared type, the other
 branch of an `if` or `match`, the other items of a list, the field that a record
 update replaces, or an operation on sequences such as `seq.append`. So
 `seq.append(rows, [row])` and `if done then Stop([x]) else Continue(xs)` need no
 annotation. The table applies when none of these decides.
+
+The state of a loop can start with a literal too. If a step changes the length
+of a list in it, the literal is a `Seq`; otherwise it is a `Vec` that keeps its
+length. `[]` and `None()` in a starting state take their type from the step:
+
+```text
+use std.seq as seq
+
+main(xs: Seq Int) → ⟨seen: Seq Int ∥ last: Option Int⟩ ←
+  fold((s, x) ↦ ⟨seen: seq.append(s.seen, [x]) ∥ last: Some(x)⟩, ⟨seen: [] ∥ last: None()⟩, xs)
+```
 
 A dense array can be used wherever a `Seq` is expected, because it is a list
 whose length is known. This covers arguments, results of helpers, branches of

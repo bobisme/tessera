@@ -372,6 +372,21 @@ impl Kind {
             .or_else(|| other.takes(self).then(|| other.clone()))
     }
 
+    /// This kind with what `actual` says about the parts that are not known,
+    /// as in the type of `[]` or `None()`. `None` if it is already complete.
+    fn completed(&self, actual: &Self) -> Option<Self> {
+        if !self.has_unresolved_component() {
+            return None;
+        }
+        self.common(actual).or_else(|| match self {
+            Self::Seq(item) if matches!(actual, Self::Dense(..)) => {
+                let row = actual.element()?;
+                Some(Self::seq(item.completed(&row)?))
+            }
+            _ => None,
+        })
+    }
+
     fn mentions_sequence(&self) -> bool {
         match self {
             Self::Seq(_) => true,
@@ -1252,11 +1267,21 @@ impl ScalarOp {
                 if !matches!(kind, Kind::Record(_)) {
                     return Err("record update requires a structural record".into());
                 }
+                let mut updated = kind.clone();
                 for (label, id) in updates {
-                    let (_, expected) = kind
+                    let (at, expected) = kind
                         .field(label)
                         .ok_or_else(|| format!("record update has no field {label}"))?;
                     let actual = &slots[*id];
+                    if let Some(complete) = expected.completed(actual) {
+                        let Kind::Record(fields) = &updated else {
+                            unreachable!("checked record")
+                        };
+                        let mut fields = fields.to_vec();
+                        fields[at].1 = complete;
+                        updated = Kind::Record(fields.into());
+                        continue;
+                    }
                     if !expected.takes(actual) {
                         if expected.is_secret() || actual.is_secret() {
                             return Err(format!(
@@ -1268,7 +1293,7 @@ impl ScalarOp {
                         ));
                     }
                 }
-                kind.clone()
+                updated
             }
             Self::Unary(op) => {
                 slots[src].require_public(op.name())?;
@@ -2331,9 +2356,13 @@ impl Plan {
         let mut symbolic_calls = symbolic::Calls::default();
         let readers = context::readers(&steps, &graph.outputs);
         let mut loops = context::Loops::new(&steps);
+        let mut again = None;
         let mut i = 0;
         while i < steps.len() {
-            if let Some(start) = loops.widen_state(i, &readers, &steps, &mut slots)? {
+            if let Some(start) = again
+                .take()
+                .map_or_else(|| loops.widen_state(i, &readers, &steps, &mut slots), |start| Ok(Some(start)))?
+            {
                 slots.truncate(start + 1);
                 propagations.truncate(propagations.partition_point(|(step, _)| *step < start));
                 for (literal, _) in following.range(start..).flat_map(|(_, literals)| literals) {
@@ -2560,7 +2589,7 @@ impl Plan {
                 let contextual =
                     |e| format!("line {line}: {e}{}", parser::call_note(call_lines, line));
                 streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
-                context::match_siblings(op, &readers, previous, &mut slots);
+                context::match_siblings(op, src, &readers, previous, &mut slots);
                 if let ScalarOp::Binary(arithmetic, rhs) = *op
                     && collections::elementwise_kind(arithmetic, &slots[src], &slots[rhs])
                         .map_err(contextual)?
@@ -2616,7 +2645,13 @@ impl Plan {
             })();
             let kind = match typed {
                 Ok(kind) => kind,
-                Err(error) => loops.defer(i, &steps[i].op, &slots, error)?,
+                Err(mut error) => {
+                    again = loops.loosen_state(i, &readers, &steps, &mut slots, &mut error);
+                    if again.is_some() {
+                        continue;
+                    }
+                    loops.defer(i, &steps[i].op, &slots, error)?
+                }
             };
             slots.push(kind);
             i += 1;

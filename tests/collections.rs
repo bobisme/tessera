@@ -37,7 +37,6 @@ fn deeply_nested_sequence_types_are_rejected_before_execution() {
 #[test]
 fn literal_inference_checks_shapes_and_element_kinds() {
     for (source, expected) in [
-        ("f : () → Int\nf() ← length([])", "empty literal needs"),
         (
             "f : () → Int\nf() ← length([[1], [2, 3]])",
             "ragged array literal",

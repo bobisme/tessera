@@ -114,9 +114,55 @@ pub(super) fn branch_results(op: &ScalarOp) -> Vec<usize> {
     }
 }
 
+/// The type of the value built at `id` if every list literal in it is a `Seq`.
+fn loosened(id: usize, readers: &[usize], steps: &[Step], slots: &[Kind]) -> Kind {
+    let kind = &slots[id];
+    let Some(step) = id.checked_sub(1).and_then(|i| steps.get(i)) else {
+        return kind.clone();
+    };
+    if readers[id] != 1 {
+        return kind.clone();
+    }
+    let part = |id: usize| loosened(id, readers, steps, slots);
+    match (&step.op, kind) {
+        (ScalarOp::Collection(items), Kind::Dense(..)) => items
+            .iter()
+            .try_fold(Kind::Bottom, |kind, &id| kind.common(&part(id)))
+            .map_or_else(|| kind.clone(), Kind::seq),
+        (ScalarOp::Product(layout, _), _) => {
+            Kind::from_layout(layout, |&id| Some(part(id))).unwrap_or_else(|| kind.clone())
+        }
+        (ScalarOp::Sum(Sum::Some), Kind::Option(_)) => Kind::Option(part(step.src).into()),
+        _ => kind.clone(),
+    }
+}
+
 /// Where branches meet, or beside other items of a list, a list literal takes
-/// its `Seq` type from the others.
-pub(super) fn match_siblings(op: &ScalarOp, readers: &[usize], steps: &[Step], slots: &mut [Kind]) {
+/// its `Seq` type from the others. So does a fallback or a new map value.
+pub(super) fn match_siblings(
+    op: &ScalarOp,
+    src: usize,
+    readers: &[usize],
+    steps: &[Step],
+    slots: &mut [Kind],
+) {
+    let beside = match (op, &slots[src]) {
+        (ScalarOp::Sum(Sum::GetOr(id)), Kind::Option(kind) | Kind::Result(kind, _)) => {
+            Some((*id, kind))
+        }
+        (
+            ScalarOp::Text(TextOp::Table(tables::TableOp::MapInsert), [_, Some(id)]),
+            Kind::Map(_, kind),
+        ) => Some((*id, kind)),
+        _ => None,
+    };
+    if let Some((id, kind)) = beside {
+        let kind = kind.as_ref().clone();
+        if !kind.accepts(&slots[id]) && adoptable(id, &kind, readers, steps, slots) {
+            adopt(id, &kind, readers, steps, slots);
+        }
+        return;
+    }
     if let ScalarOp::Collection(items) = op {
         let Some(kind) = items
             .iter()
@@ -198,6 +244,9 @@ struct Loop {
     start: usize,
     end: usize,
     widened: usize,
+    /// The first problem that appeared while the starting state held a `Vec`
+    /// literal, and the step that had it.
+    loosened: Option<(usize, String)>,
 }
 
 /// Loops can start from `None()` or `Ok(0)`, whose type is not complete until
@@ -219,6 +268,7 @@ impl Loops {
                     start: state - 1,
                     end,
                     widened: 0,
+                    loosened: None,
                 });
             }
         }
@@ -232,6 +282,43 @@ impl Loops {
         self.loops.iter().any(|each| {
             each.start <= index && index < each.end && slots[each.seed].has_unresolved_component()
         })
+    }
+
+    /// A list literal in a starting state is a `Vec` of that length. If the step
+    /// at `index` cannot use it, read the literal as a `Seq` and return the
+    /// first step to check again.
+    pub(super) fn loosen_state(
+        &mut self,
+        index: usize,
+        readers: &[usize],
+        steps: &[Step],
+        slots: &mut [Kind],
+        error: &mut String,
+    ) -> Option<usize> {
+        // Inner loops end first, so they come first.
+        for each in &mut self.loops {
+            if index < each.start || each.end < index {
+                continue;
+            }
+            if let Some((step, first)) = &each.loosened {
+                // It got no further, so report the problem as it first appeared.
+                if index <= *step {
+                    error.clone_from(first);
+                }
+                continue;
+            }
+            let kind = loosened(each.seed, readers, steps, slots);
+            if kind == slots[each.seed] || !adoptable(each.seed, &kind, readers, steps, slots) {
+                continue;
+            }
+            adopt(each.seed, &kind, readers, steps, slots);
+            each.loosened = Some((index, error.clone()));
+            if matches!(self.deferred, Some((step, _)) if step >= each.start) {
+                self.deferred = None;
+            }
+            return Some(each.start);
+        }
+        None
     }
 
     /// Put a problem aside while the state's type is incomplete.
@@ -278,7 +365,7 @@ impl Loops {
         if !seed.has_unresolved_component() || seed.accepts(next) {
             return Ok(None);
         }
-        let Some(wider) = seed.common(next) else {
+        let Some(wider) = seed.completed(next) else {
             return Ok(None);
         };
         if each.widened == MAX_WIDENINGS {
