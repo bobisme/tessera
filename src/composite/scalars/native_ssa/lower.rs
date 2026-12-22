@@ -16,9 +16,11 @@ use std::sync::Arc;
 mod aggregates;
 mod byte_values;
 mod effects;
+mod elementwise;
 mod joins;
 mod rows;
 mod sequences;
+mod sorting;
 mod table;
 mod values;
 

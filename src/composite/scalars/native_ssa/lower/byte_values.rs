@@ -1,7 +1,13 @@
 //! Emit operations between String and Bytes. Results that borrow are copied
 //! only where they leave the scope of their source.
 use super::{Builder, Lowering, guard, guard_with_lane, one, sequences::guard_pair};
-use crate::composite::scalars::native_ssa::byte_values::Operation;
+use crate::composite::scalars::{
+    Kind,
+    native_ssa::{
+        aggregate::{Case, Emit},
+        byte_values::Operation,
+    },
+};
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
 };
@@ -37,6 +43,37 @@ impl Lowering<'_> {
                 self.collection_owners
                     .extend([(Type::TEXT, values[1]), (Type::BYTES, values[2])]);
                 Ok(values)
+            }
+            Operation::PushChunk {
+                callee,
+                chunk,
+                refused,
+            } => {
+                let (stored, lane) = self.fragments(slot);
+                let (bytes, chunk) = (self.value_at(slot, lane), self.value(chunk));
+                let owner = match self.takes(builder, bytes, &[chunk], self.after(index)) {
+                    Some(owner) => owner,
+                    None => {
+                        let copy = self.steps[index].join.expect("an append may copy");
+                        let copied = copy.emit(builder, block, bytes, Type::BYTES, metadata)?;
+                        self.collection_owners.push((Type::BYTES, copied));
+                        self.collection_owners.len() - 1
+                    }
+                };
+                let call = Op::Call(callee, vec![self.collection_owners[owner].1, chunk]);
+                let grown = builder.emit(*block, call, metadata.clone())?;
+                guard(builder, block, grown[1], refused, metadata)?;
+                self.collection_owners[owner].1 = grown[0];
+                Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                }
+                .tagged(self.shape(slot), &stored, vec![grown[0]])
+            }
+            Operation::JoinChunks => {
+                let (_, lane) = self.fragments(slot);
+                Ok(vec![self.value_at(slot, lane)])
             }
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),
             Operation::Index {
@@ -135,6 +172,17 @@ impl Lowering<'_> {
                 Ok(vec![self.value_at(slot, 2)])
             }
         }
+    }
+
+    /// The case of byte fragments that holds bytes, and their lane. The other
+    /// case leaves that lane empty.
+    fn fragments(&self, slot: usize) -> (Case, usize) {
+        let Kind::Nominal(id) = &self.plan.slots[slot] else {
+            unreachable!("checked byte fragments")
+        };
+        let stored = Case::Named(id.clone(), "StoredFragments".into());
+        let (_, _, range) = self.shape(slot).alternative(&stored);
+        (stored, range.start)
     }
 
     fn value_at(&self, slot: usize, lane: usize) -> ValueId {

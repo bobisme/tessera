@@ -63,8 +63,10 @@ pub(super) enum Operation<'a> {
     /// The concatenation of a static list of sequences. It extends the first
     /// one in place when nothing reads that again.
     Concat(Concat<'a>),
-    /// The checked sum or product of a sequence of Int.
+    /// The checked sum or product of a sequence of numbers.
     Reduce {
+        cell: Cell,
+        ty: Type,
         op: Math,
         overflow: SiteId,
         invalid: SiteId,
@@ -75,6 +77,8 @@ pub(super) enum Operation<'a> {
     },
     Repeat(Repeat<'a>),
     Bytes(byte_values::Operation),
+    Sort(sorting::Sort),
+    Elementwise(elementwise::Elementwise),
 }
 
 #[derive(Clone)]
@@ -105,6 +109,8 @@ pub(super) enum Part<'a> {
     Literal(&'a str),
     Text(usize),
     Format(FunctionId, usize),
+    /// The text of an I/O failure; the site reports an invalid one.
+    Error(FunctionId, SiteId, usize),
 }
 
 /// What an ordered loop does with the result of its body.
@@ -318,8 +324,13 @@ pub(super) fn operation<'a>(
                 lanes,
             }
         }
-        ScalarOp::Text(TextOp::Reduce(op), _) if layouts.cell(input) == Some(Cell::Int) => {
+        ScalarOp::Text(TextOp::Reduce(op), _)
+            if let (Some(cell), Some(ty)) = (layouts.cell(input), scalar_type(input.cell()))
+                && ty != Type::BOOL =>
+        {
             Operation::Reduce {
+                cell,
+                ty,
                 op: match op {
                     Binary::Mul => Math::Mul,
                     _ => Math::Add,
@@ -360,7 +371,16 @@ pub(super) fn operation<'a>(
                         Kind::F32 => RowsHelper::FormatF32,
                         Kind::Real => RowsHelper::FormatReal,
                         kind if kind.integer() => RowsHelper::FormatInt,
-                        _ => return Err(refuse("only scalars and String values are formatted")),
+                        Kind::IoError => {
+                            let (callee, failure) =
+                                effects::error_text(origin, step.op.name(), module, contracts)?;
+                            return Ok(Part::Error(callee, failure, slot));
+                        }
+                        _ => {
+                            return Err(refuse(
+                                "only scalars, String and IOError values are formatted",
+                            ));
+                        }
                     };
                     Ok(Part::Format(
                         rows::declare(helper, module, contracts)?,
@@ -447,6 +467,16 @@ pub(super) fn operation<'a>(
             })
         }
         _ => {
+            let sort = sorting::operation(plan, step, origin, layouts, module, contracts)?;
+            if let Some(sort) = sort {
+                return Ok(Some(Operation::Sort(sort)));
+            }
+            let each =
+                elementwise::operation(plan, step, index, origin, layouts, module, contracts)
+                    .map_err(refuse)?;
+            if let Some(each) = each {
+                return Ok(Some(Operation::Elementwise(each)));
+            }
             let op = byte_values::operation(plan, step, origin, module, contracts)?;
             return Ok(op.map(Operation::Bytes));
         }

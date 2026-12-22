@@ -14,6 +14,9 @@ pub(crate) const ARGUMENTS: u64 = 6;
 /// The text form of a native string in; two status words and its text out.
 pub(crate) const DECODE: u64 = 7;
 
+/// An I/O failure in; two status words and an owner of its text out.
+pub(crate) const ERROR_TEXT: u64 = 8;
+
 /// Phases of [`CONTROL`] that no operation owns: a source step, and whether
 /// two I/O failures hold the same error.
 pub(crate) const STEP: u64 = 2;

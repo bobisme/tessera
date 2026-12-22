@@ -18,6 +18,15 @@ pub(super) enum Operation {
         carry: usize,
         refused: SiteId,
     },
+    /// The fragments with one more chunk, extended in place when nothing
+    /// reads the old ones again.
+    PushChunk {
+        callee: FunctionId,
+        chunk: usize,
+        refused: SiteId,
+    },
+    /// The bytes of every chunk, which the result borrows.
+    JoinChunks,
     Length,
     Index {
         callee: FunctionId,
@@ -64,6 +73,15 @@ pub(super) fn operation(
                 refused: site(module, class, Some(sequence::REFUSED))?,
             }
         }
+        (TextOp::ByteStorage(ByteOp::PushChunk), _, [Some(chunk), None]) => {
+            let class = FailureClass::HostAbort;
+            Operation::PushChunk {
+                callee: declare(Helper::Extend, module)?,
+                chunk,
+                refused: site(module, class, Some(sequence::REFUSED))?,
+            }
+        }
+        (TextOp::ByteStorage(ByteOp::JoinChunks), ..) => Operation::JoinChunks,
         (TextOp::Length, Kind::Bytes, _) => Operation::Length,
         (TextOp::Index, Kind::String | Kind::Bytes, [Some(offset), None]) => {
             let helper = if *input == Kind::String {

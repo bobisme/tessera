@@ -110,8 +110,8 @@ readDigit(source, direction, state) : Bytes × Int × IntStep → IntStep ←
   at ← state.at + direction
   ⟨at: at ∥ value: state.value × 256 + toInt(source[at])⟩
 
-# The private kernel uses the StoredFragments payload slot for append storage.
-type Fragments ← NoFragments | StoredFragments(Unit)
+# The private kernels keep the bytes of every chunk so far in StoredFragments.
+type Fragments ← NoFragments | StoredFragments(Bytes)
 pub opaque type Builder ← ByteBuilder(BuilderData)
 type BuilderData ← ⟨capacity: Int ∥ used: Int ∥ fragments: Fragments⟩
 

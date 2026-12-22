@@ -373,10 +373,24 @@ verifier checks the generated releases as before.
 This profile adds the Transition loops (`foldWhile`, `iterate`, `loopFuel`
 and `for`), `tryFold`, folds with a composite state, structural equality of
 tagged values and collections, `mapErr`, `toByte` and refined conversions, string
-interpolation of scalars, `trim`, `split` and `sliceBytes`. Local closures
-are inlined, so they may capture borrowed storage. A rank-one Int array is an
+interpolation of scalars, `String` and `IOError`, `trim`, `split`, `sliceBytes`,
+`distinct` of Int, Rune and String, `sort`, `sortBy`, `sum` and `product` of
+any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
+one number type. Two arrays need equal static extents, and an Int sequence does
+not mix with a Real one . Local closures are
+inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span. Its fixed extents are checked at run time where the interpreter
 checks them, and extents inside other values are refused.
+
+Sorting is stable. It computes the order of the keys as an Int span, then
+picks items by it, so one pair of helpers serves every item layout.
+
+A `bytes.Builder` keeps all its bytes in one `Bytes` owner. An append moves
+that owner and grows it in place if no later step reads the old builder, and
+copies it otherwise. The allocation of raw bytes is larger than their length;
+`runtime/native_cpu/bytes_layout.rs` computes it from the length alone, so the
+owner stays an address and a length. Free one only with
+`nc_bytes_release_v1`, never as text.
 
 Equality compares each lane of the operands' common kind. The kind picks the
 comparison: maps and sets by key in any order, sequences element by element.
@@ -390,9 +404,9 @@ invalid byte. Text and bytes have the same storage, so `encodeUtf8`,
 A view is copied where it leaves the scope of its source, by the rule above.
 The chunk decoder of `std.bytes` returns two owners instead, because its text
 may join a character carried from the last chunk. Offsets into a String count
-characters and offsets into Bytes count bytes. `bytePushChunk` and
-`byteJoinChunks` are still refused: an append must extend its owner in place,
-which waits for `bn-3ivv`. A package must advertise `flat-bytes` for these
+characters and offsets into Bytes count bytes. A byte builder
+holds one owner with the bytes of every chunk so far, and an append extends it
+in place when nothing reads the old builder again. A package must advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 
 Table keys other than Int, Rune and String are refused, as is

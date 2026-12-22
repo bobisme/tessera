@@ -1020,11 +1020,11 @@ fn provider_payload_layout_is_frozen() {
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
+    let wire::EntryError::Io(entry_error) = decoded.entry_error else {
+        panic!("missing entry template");
+    };
     assert_eq!(
-        decoded
-            .entry_error
-            .unwrap()
-            .render(wire::IoError::BrokenPipe),
+        entry_error.render(wire::IoError::BrokenPipe),
         (
             "entry: BrokenPipe".into(),
             "{\"message\":\"BrokenPipe\"}".into()

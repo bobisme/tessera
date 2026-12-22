@@ -1,7 +1,7 @@
 //! Standalone admission, publication and dynamic bounds diagnostics for flat
 //! collections. Kernel execution stays in the verified emitted object.
 use super::{
-    Failure, Options, Rejection,
+    Failure, Options, Rejection, bytes_v1,
     flat_wire::{
         Container, Detail, Kind, Metadata, Output, RowField, Value as Layout,
         descriptor::{self, Child, Lane},
@@ -37,6 +37,9 @@ pub(super) trait Host {
 
     /// The failure of an entry that returned this I/O error.
     fn returned(&self, word: u64) -> Rejection<'static>;
+
+    /// The failure of an entry that returned another error holding these.
+    fn wrapped(&self, returned: Failure<'static>, errors: &[u64]) -> Rejection<'static>;
 }
 
 pub(super) fn run(
@@ -153,15 +156,21 @@ pub(super) fn run(
                 {
                     return Err(host.returned(result[1 + ok.words()]));
                 }
-                return Err(Failure {
+                let returned = Failure {
                     declaration: metadata.declaration,
                     ..Failure::new(
                         "returned_error",
                         "result",
                         format!("{}entry returned Err{error}", metadata.message_prefix),
                     )
-                }
-                .into());
+                };
+                return Err(match (layout, &host) {
+                    (Layout::Result(cases), Some(host)) => {
+                        let words = &result[1 + cases[0].words()..];
+                        host.wrapped(returned, &io_errors(&cases[1], words))
+                    }
+                    _ => returned.into(),
+                });
             }
             Ok(format!("⟨{output}⟩\n"))
         }
@@ -174,6 +183,24 @@ pub(super) fn run(
         }
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
     }
+}
+
+/// The I/O errors directly inside the case that a variant holds.
+fn io_errors(layout: &Layout<'_>, words: &[u64]) -> Vec<u64> {
+    let (Layout::Variant(cases), Some((&tag, mut words))) = (layout, words.split_first()) else {
+        return vec![];
+    };
+    let mut found = vec![];
+    for (at, case) in cases.iter().enumerate() {
+        for field in &case.fields {
+            let (held, rest) = words.split_at(field.words());
+            if at as u64 == tag && *field == Layout::Leaf(Kind::IoError) {
+                found.extend(held);
+            }
+            words = rest;
+        }
+    }
+    found
 }
 
 fn integer(value: &Value) -> Result<i64, String> {
@@ -673,7 +700,7 @@ fn span<'a>([address, count]: [u64; 2]) -> &'a [i64] {
 fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     match kind {
         Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
-        Kind::Bytes => Some(format!("{:?}", text_bytes(TextOwner::admit(result)?.0))),
+        Kind::Bytes => Some(format!("{:?}", text_bytes(BytesOwner::admit(result)?.0))),
         Kind::Rune => format_rune(result[0]),
         Kind::Utf8Error => Some(format_utf8_error(result[0])),
         Kind::Rows(container, key, value) => {
@@ -690,7 +717,16 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     }
 }
 
-/// An independent owner of UTF-8 or bytes returned by a successful kernel.
+/// An independent owner of bytes returned by a successful kernel.
+struct BytesOwner([u64; 2]);
+
+impl Drop for BytesOwner {
+    fn drop(&mut self) {
+        unsafe { bytes_v1::nc_bytes_release_v1(self.0.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+    }
+}
+
+/// An independent owner of UTF-8 returned by a successful kernel.
 struct TextOwner([u64; 2]);
 
 impl Drop for TextOwner {
@@ -700,16 +736,26 @@ impl Drop for TextOwner {
 }
 
 impl TextOwner {
-    fn admit([address, bytes]: [u64; 2]) -> Option<Self> {
-        let valid = (address == 0) == (bytes == 0)
-            && bytes <= isize::MAX as u64
-            && address.checked_add(bytes).is_some();
-        valid.then(|| Self([address, bytes]))
+    fn admit(words: [u64; 2]) -> Option<Self> {
+        admissible(words).then(|| Self(words))
     }
 
     fn format(&self) -> Option<String> {
         format_text(self.0)
     }
+}
+
+impl BytesOwner {
+    fn admit(words: [u64; 2]) -> Option<Self> {
+        admissible(words).then(|| Self(words))
+    }
+}
+
+/// Whether words can be the handle of an owner of text or bytes.
+fn admissible([address, bytes]: [u64; 2]) -> bool {
+    (address == 0) == (bytes == 0)
+        && bytes <= isize::MAX as u64
+        && address.checked_add(bytes).is_some()
 }
 
 fn text_bytes<'a>([address, bytes]: [u64; 2]) -> &'a [u8] {
@@ -794,6 +840,7 @@ enum Leaf {
 enum Held {
     Span(Owner),
     Text(TextOwner),
+    Bytes(BytesOwner),
     Rows(Block),
 }
 
@@ -860,6 +907,7 @@ fn structured(
                 let leaf = match &owner {
                     Held::Rows(block) => Leaf::Rows(block.handle()),
                     Held::Text(text) => Leaf::Text(text.0),
+                    Held::Bytes(bytes) => Leaf::Text(bytes.0),
                     Held::Span(span) => Leaf::Span(span.0),
                 };
                 held.push(owner);
@@ -877,8 +925,8 @@ fn structured(
                     .and_then(|words| unsafe { Block::admit(0, table, words) })
                     .map(Held::Rows),
             ),
-            // Bytes have the storage of text.
-            Kind::STRING | Kind::Bytes => hold(handle.and_then(TextOwner::admit).map(Held::Text)),
+            Kind::STRING => hold(handle.and_then(TextOwner::admit).map(Held::Text)),
+            Kind::Bytes => hold(handle.and_then(BytesOwner::admit).map(Held::Bytes)),
             _ => hold(handle.and_then(Owner::admit).map(Held::Span)),
         });
     }

@@ -31,7 +31,9 @@
 //! the owner always suffices. Every helper returns transport status zero.
 use super::{sequence_i64_v1, utf8_v1};
 use std::{
-    alloc, fmt,
+    alloc,
+    cmp::Ordering::Equal,
+    fmt,
     hash::{BuildHasher, RandomState},
     marker::PhantomData,
     mem::ManuallyDrop,
@@ -1548,6 +1550,105 @@ pub unsafe extern "C" fn nc_rows_filter_v1(args: *const u64, out: *mut u64, _: *
     };
     let kept = (0..rows.len).filter(|&row| mask.get(row).is_some_and(|&keep| keep != 0));
     unsafe { publish(Block::gather(rows.schema & !TABLE, rows, kept), out) }
+}
+
+/// The row numbers in ascending order of their lanes, the first lane first.
+/// Equal rows keep their order.
+fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
+    let lanes: Vec<_> = lanes(keys.schema).collect();
+    let compare = |a: usize, b: usize| {
+        let lane = |lane: &Lane| {
+            let [a, b] = [a, b].map(|row| {
+                let word = if lane.kind == STRING {
+                    0
+                } else {
+                    keys.word(row, lane.at)
+                };
+                (row, word)
+            });
+            match lane.kind {
+                STRING => keys.text(a.0, lane.at).cmp(keys.text(b.0, lane.at)),
+                // Real values are finite, and the two zeros are equal.
+                F64 => f64::from_bits(a.1)
+                    .partial_cmp(&f64::from_bits(b.1))
+                    .unwrap_or(Equal),
+                F32 => f32::from_bits(a.1 as u32)
+                    .partial_cmp(&f32::from_bits(b.1 as u32))
+                    .unwrap_or(Equal),
+                _ => (a.1 as i64).cmp(&(b.1 as i64)),
+            }
+        };
+        lanes
+            .iter()
+            .map(lane)
+            .find(|order| *order != Equal)
+            .unwrap_or(Equal)
+    };
+    let mut order: Vec<u64> = Vec::new();
+    order.try_reserve_exact(keys.len).ok()?;
+    order.extend(0..keys.len as u64);
+    order.sort_unstable_by(|&a, &b| compare(a as usize, b as usize).then(a.cmp(&b)));
+    Some(order)
+}
+
+/// `(address, count, refused)` of a word span.
+unsafe fn publish_order(order: Option<Vec<u64>>, out: *mut u64) -> u32 {
+    let Some(order) = order else {
+        unsafe { out.cast::<[u64; 3]>().write([0, 0, 1]) };
+        return 0;
+    };
+    let span = [order.as_ptr() as u64, order.len() as u64];
+    unsafe { sequence_i64_v1::nc_seq_i64_copy_v1(span.as_ptr(), out, ptr::null_mut()) }
+}
+
+/// The stable ascending order of a sequence, as row numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_order_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    unsafe { publish_order(order(Rows::read(address, count)), out) }
+}
+
+/// `(words, schema)`: the same for keys stored as bare words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_order_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, schema] = unsafe { args.cast::<[u64; 3]>().read() };
+    unsafe { publish_order(order(Rows::words(words(address, count), schema)), out) }
+}
+
+/// `(rows, order)`: the rows in that order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_pick_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, order, picks] = unsafe { args.cast::<[u64; 4]>().read() };
+    let rows = unsafe { Rows::read(address, count) };
+    let picks = unsafe { words(order, picks) }
+        .iter()
+        .map(|&row| row as usize);
+    unsafe { publish(Block::gather(rows.schema & !TABLE, rows, picks), out) }
+}
+
+/// `(words, order, width)`: items of `width` bare words in that order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_pick_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    fail: *mut u64,
+) -> u32 {
+    let [address, count, order, picks, width] = unsafe { args.cast::<[u64; 5]>().read() };
+    let [items, order] = unsafe { [words(address, count), words(order, picks)] };
+    let width = width as usize;
+    unsafe { sequence_i64_v1::nc_seq_i64_alloc_v1(&raw const count, out, fail) };
+    let to = unsafe { out.read() } as *mut i64;
+    if !to.is_null() {
+        for (at, &row) in order.iter().enumerate() {
+            let item = &items[row as usize * width..][..width];
+            unsafe { ptr::copy_nonoverlapping(item.as_ptr(), to.add(at * width), width) };
+        }
+    }
+    0
 }
 
 struct Json(String);

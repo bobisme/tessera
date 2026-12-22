@@ -245,6 +245,24 @@ impl Lowering<'_> {
         self.enter_join(builder, block, join, value, None, metadata)
     }
 
+    /// An owner of the text of an interned I/O failure.
+    pub(super) fn error_text(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        callee: FunctionId,
+        failure: SiteId,
+        error: ValueId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let zero = integer(builder, *block, 0, metadata)?;
+        let text = Op::Call(callee, vec![self.context(), zero, error]);
+        let text = builder.emit(*block, text, metadata.clone())?;
+        aborted(builder, block, text[0], failure, metadata)?;
+        self.own_text(text[2]);
+        Ok(text[2])
+    }
+
     /// Whether two interned I/O failures hold the same error.
     pub(super) fn same_error(
         &self,

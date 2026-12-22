@@ -695,11 +695,23 @@ pub(crate) enum Dynamic {
     Slice,
     /// Two lanes: the mask and source lengths.
     Filter,
+    /// Two lanes: the numbers of keys and items.
+    SortBy,
     /// Two lanes: the length and the expected extent.
     Shape,
     /// One lane: the item where a reduction overflowed.
     Overflow,
+    /// One lane: the item where elementwise arithmetic failed. The site's
+    /// message is what failed, up to the index.
+    Item,
+    /// Two lanes: the lengths of the operands of elementwise arithmetic.
+    Lengths,
 }
+
+/// Ends the message of a site whose lane is the index of an item.
+pub(super) const AT_INDEX: &str = " at logical index";
+/// The message of a site whose lanes are two lengths.
+pub(super) const LENGTHS: &str = "elementwise arithmetic needs equal lengths";
 
 const SUM: TextOp = TextOp::Reduce(Binary::Add);
 const PRODUCT: TextOp = TextOp::Reduce(Binary::Mul);
@@ -707,10 +719,15 @@ const PRODUCT: TextOp = TextOp::Reduce(Binary::Mul);
 impl Dynamic {
     pub(crate) fn of(module: Verified<'_>, site: SiteId) -> Option<Self> {
         let site = module.failure_sites.get(site.0)?;
-        if site.message.is_some() {
-            return None;
+        if let Some(message) = &site.message {
+            return match message.as_str() {
+                LENGTHS => Some(Self::Lengths),
+                message => message.ends_with(AT_INDEX).then_some(Self::Item),
+            };
         }
-        if site.class == FailureClass::Precondition
+        // A failure inside a contract clause has the class of the clause.
+        let is = |class| [class, FailureClass::PredicateEvaluation].contains(&site.class);
+        if is(FailureClass::Precondition)
             && ["constructor", "type ascription"].contains(&site.operation.as_str())
         {
             return Some(Self::Shape);
@@ -719,12 +736,13 @@ impl Dynamic {
             (TextOp::Index, FailureClass::Bounds, Self::Index),
             (TextOp::Slice, FailureClass::Bounds, Self::Slice),
             (TextOp::Filter, FailureClass::Precondition, Self::Filter),
+            (TextOp::SortBy, FailureClass::Precondition, Self::SortBy),
             (SUM, FailureClass::Arithmetic, Self::Overflow),
             (PRODUCT, FailureClass::Arithmetic, Self::Overflow),
         ]
         .into_iter()
         .find_map(|(op, class, dynamic)| {
-            (site.class == class && site.operation == op.name()).then_some(dynamic)
+            (is(class) && site.operation == op.name()).then_some(dynamic)
         })
     }
 }
@@ -747,6 +765,16 @@ pub(in crate::composite) fn failure(
         }
         (Some(Dynamic::Filter), &[mask, items]) => {
             value_ops::filter_length_message(mask as usize, items as usize)
+        }
+        (Some(Dynamic::Item), &[index]) => {
+            let what = module.failure_sites.get(site.0)?.message.as_ref()?;
+            format!("{what} {index}")
+        }
+        (Some(Dynamic::Lengths), &[left, right]) => {
+            value_ops::equal_lengths_message(left as usize, right as usize)
+        }
+        (Some(Dynamic::SortBy), &[keys, items]) => {
+            value_ops::sort_length_message(keys as usize, items as usize)
         }
         (Some(Dynamic::Overflow), &[index]) => {
             let name = &module.failure_sites.get(site.0)?.operation;

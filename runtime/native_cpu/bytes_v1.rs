@@ -2,13 +2,16 @@
 //! count, both zero when empty, so generated cleanup may always release it.
 use std::{alloc, ptr, slice, str};
 
+#[path = "bytes_layout.rs"]
+mod bytes_layout;
+use bytes_layout::layout;
+
 /// Copy bytes into an independent owner. `None` when the allocator refuses.
 fn own(bytes: &[u8]) -> Option<[u64; 2]> {
     if bytes.is_empty() {
         return Some([0, 0]);
     }
-    let layout = alloc::Layout::array::<u8>(bytes.len()).ok()?;
-    let copy = unsafe { alloc::alloc(layout) };
+    let copy = unsafe { alloc::alloc(layout(bytes.len())?) };
     if copy.is_null() {
         return None;
     }
@@ -16,14 +19,64 @@ fn own(bytes: &[u8]) -> Option<[u64; 2]> {
     Some([copy as u64, bytes.len() as u64])
 }
 
-/// Move a vector's bytes into an independent owner.
-pub(super) fn take(bytes: Vec<u8>) -> [u64; 2] {
+/// Grow or shrink the storage of an owner, which keeps its contents up to the
+/// smaller length. `None` leaves the owner as it was.
+fn resize([address, old]: [u64; 2], new: usize) -> Option<*mut u8> {
+    let old = layout(old as usize)?;
+    let new = layout(new)?;
+    if old == new {
+        return Some(address as *mut u8);
+    }
+    let moved = unsafe { alloc::realloc(address as *mut u8, old, new.size()) };
+    (!moved.is_null()).then_some(moved)
+}
+
+/// Append `part` to an owner that it does not view.
+fn extend(owner: [u64; 2], part: &[u8]) -> Option<[u64; 2]> {
+    let [_, old] = owner;
+    if old == 0 {
+        return own(part);
+    }
+    if part.is_empty() {
+        return Some(owner);
+    }
+    let len = (old as usize).checked_add(part.len())?;
+    let bytes = resize(owner, len)?;
+    unsafe { ptr::copy_nonoverlapping(part.as_ptr(), bytes.add(old as usize), part.len()) };
+    Some([bytes as u64, len as u64])
+}
+
+/// Move a vector's bytes into an independent owner of a text, whose
+/// allocation is exact.
+pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
     let bytes = bytes.into_boxed_slice();
     if bytes.is_empty() {
         return [0, 0];
     }
     let len = bytes.len();
     [Box::into_raw(bytes).cast::<u8>() as u64, len as u64]
+}
+
+/// Move a vector's bytes into an independent owner of bytes.
+pub(super) fn take(bytes: Vec<u8>) -> Option<[u64; 2]> {
+    let mut bytes = std::mem::ManuallyDrop::new(bytes);
+    let (len, capacity) = (bytes.len(), bytes.capacity());
+    let address = bytes.as_mut_ptr();
+    if capacity == 0 {
+        return Some([0, 0]);
+    }
+    let from = alloc::Layout::array::<u8>(capacity).ok()?;
+    if len == 0 {
+        unsafe { alloc::dealloc(address, from) };
+        return Some([0, 0]);
+    }
+    let owned = layout(len)?;
+    let address = if from == owned {
+        address
+    } else {
+        unsafe { alloc::realloc(address, from, owned.size()) }
+    };
+    (!address.is_null()).then_some([address as u64, len as u64])
 }
 
 /// Borrow a verified handle for this synchronous call.
@@ -50,7 +103,7 @@ pub unsafe extern "C" fn nc_bytes_copy_v1(args: *const u64, out: *mut u64, _: *m
 pub unsafe extern "C" fn nc_bytes_release_v1(args: *const u64, _: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
     if bytes != 0 {
-        let layout = alloc::Layout::array::<u8>(bytes as usize).expect("runtime-owned byte length");
+        let layout = layout(bytes as usize).expect("runtime-owned byte length");
         unsafe { alloc::dealloc(address as *mut u8, layout) };
     }
     0
@@ -60,6 +113,19 @@ pub unsafe extern "C" fn nc_bytes_release_v1(args: *const u64, _: *mut u64, _: *
 pub unsafe extern "C" fn nc_bytes_same_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [a, b, c, d] = unsafe { args.cast::<[u64; 4]>().read() };
     unsafe { out.write((view([a, b]) == view([c, d])).into()) };
+    0
+}
+
+/// Take an owner and append a borrowed part: `(address, bytes, refused)`. A
+/// refusal returns the taken owner, still valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_extend_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes, part, count] = unsafe { args.cast::<[u64; 4]>().read() };
+    let owner = [address, bytes];
+    let grown = extend(owner, unsafe { view([part, count]) });
+    let [address, bytes] = grown.unwrap_or(owner);
+    let result = [address, bytes, grown.is_none().into()];
+    unsafe { out.cast::<[u64; 3]>().write(result) };
     0
 }
 
@@ -151,7 +217,7 @@ pub unsafe extern "C" fn nc_bytes_decode_chunk_v1(
                 None => [0, 0, 0, 0, 0, 0, 1],
                 Some([pending, unfinished]) => {
                     parts.iter().for_each(|part| text.extend_from_slice(part));
-                    let [address, count] = take(text);
+                    let [address, count] = take_text(text);
                     [0, address, count, pending, unfinished, 0, 0]
                 }
             }

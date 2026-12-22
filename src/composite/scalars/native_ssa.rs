@@ -17,16 +17,24 @@ mod aggregate_publish;
 mod byte_values;
 pub(crate) mod continuations;
 pub(crate) mod effects;
+mod elementwise;
 mod flat_launcher;
 mod layouts;
 mod lower;
 mod parts;
 mod rows;
 mod sequence;
+mod sorting;
 mod tables;
 pub(crate) use sequence::Dynamic;
 pub(in crate::composite) use sequence::failure as sequence_failure;
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(all(
+    test,
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
 mod growth_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod retention_tests;
@@ -624,7 +632,15 @@ impl Plan {
                         .is_some_and(|shape| owned(&shape));
                     let copies = with_values
                         && (matches!(rows_op, Some(rows::Operation::Change { .. }))
-                            || matches!(value_op, Some(values::Operation::Concat(_))));
+                            || matches!(
+                                value_op,
+                                Some(
+                                    values::Operation::Concat(_)
+                                        | values::Operation::Bytes(
+                                            byte_values::Operation::PushChunk { .. }
+                                        )
+                                )
+                            ));
                     if copies || conditional && (owned(&shape) || owned_state) {
                         join = Some(sequence::Publication::new(
                             &mut module,

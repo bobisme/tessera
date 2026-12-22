@@ -139,11 +139,7 @@ pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
     let items = linear_items(value);
     let keys = linear_items(keys);
     if items.len() != keys.len() {
-        return Err(format!(
-            "sortBy has {} keys for {} items",
-            keys.len(),
-            items.len()
-        ));
+        return Err(sort_length_message(keys.len(), items.len()));
     }
     let mut order = (0..items.len()).collect::<Vec<_>>();
     order.sort_by(|&a, &b| keys[a].order(&keys[b]));
@@ -155,6 +151,14 @@ pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
 
 pub(super) fn reverse(value: &Scalar) -> Scalar {
     linear_result(value, linear_items(value).iter().rev().cloned().collect())
+}
+
+pub(super) fn equal_lengths_message(left: usize, right: usize) -> String {
+    format!("elementwise arithmetic needs equal lengths, got {left} and {right}")
+}
+
+pub(super) fn sort_length_message(keys: usize, items: usize) -> String {
+    format!("sortBy has {keys} keys for {items} items")
 }
 
 pub(super) fn filter_length_message(mask: usize, items: usize) -> String {
@@ -270,11 +274,7 @@ pub(super) fn elementwise(
     let items = match (a, b) {
         (Scalar::Seq(a), Scalar::Seq(b)) => {
             if a.len() != b.len() {
-                return Err(format!(
-                    "elementwise arithmetic needs equal lengths, got {} and {}",
-                    a.len(),
-                    b.len()
-                ));
+                return Err(equal_lengths_message(a.len(), b.len()));
             }
             a.iter()
                 .zip(b.iter())

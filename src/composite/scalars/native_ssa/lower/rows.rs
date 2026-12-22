@@ -120,6 +120,18 @@ impl<'a> Lowering<'a> {
                 let call = Op::Call(callee, args);
                 self.build(builder, block, call, result, refused, metadata)
             }
+            Operation::DistinctInts {
+                table,
+                items,
+                schema,
+                refused,
+            } => {
+                let schema = int(builder, *block, schema, metadata)?;
+                let table = Op::Call(table, vec![source, schema]);
+                let table = self.build(builder, block, table, Type::ROWS, refused, metadata)?;
+                let items = Op::Call(items, table);
+                self.build(builder, block, items, BUFFER, refused, metadata)
+            }
             Operation::Group {
                 callee,
                 item,
@@ -381,7 +393,7 @@ impl<'a> Lowering<'a> {
 
     /// Copy `values` into the lanes of row `at` from the lane `first` on.
     #[allow(clippy::too_many_arguments)]
-    fn write_lanes(
+    pub(super) fn write_lanes(
         &self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

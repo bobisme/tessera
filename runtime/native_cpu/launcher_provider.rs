@@ -2,7 +2,7 @@
 //! stream, argument and file grants, scoped reads and one-shot file streams.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CONTROL, Context, DECODE, SAME, STEP, TEXT, TEXT_WORD,
+    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, SAME, STEP, TEXT, TEXT_WORD,
 };
 use super::modules::{
     DirectoryProvider, EffectProvider, IoError, ProviderError, ReadOutput, ReadRequest, ScopedFile,
@@ -11,7 +11,7 @@ use super::{
     Failure, Options, Rejection,
     flat::Host,
     flat_wire::Kind,
-    provider_wire::{self as wire, Diagnostic, Op, Provider, Site},
+    provider_wire::{self as wire, Diagnostic, EntryError, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
 };
@@ -443,9 +443,42 @@ impl Host for Invocation {
     fn returned(&self, word: u64) -> Rejected {
         match (self.failure(word), &self.metadata.entry_error) {
             (Some(failure), _) if failure.at_entry => failure.report(&self.metadata.sites).render(),
-            (Some(failure), Some(entry)) => Report::new(entry.render(failure.error)).render(),
+            (Some(failure), EntryError::Io(entry)) => {
+                Report::new(entry.render(failure.error)).render()
+            }
             _ => protocol().into(),
         }
+    }
+
+    fn wrapped(&self, returned: Failure<'static>, errors: &[u64]) -> Rejected {
+        let (EntryError::Wrapped, &[word]) = (&self.metadata.entry_error, errors) else {
+            return returned.into();
+        };
+        let Some(origin) = self.failure(word) else {
+            return protocol().into();
+        };
+        let origin = origin.report(&self.metadata.sites);
+        let Ok(site) = serde_json::from_str::<serde_json::Value>(&origin.json) else {
+            return protocol().into();
+        };
+        let spans: Vec<_> = ["declaration", "call"]
+            .into_iter()
+            .filter_map(|key| site.get(key))
+            .collect();
+        let related = if spans.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&spans).unwrap_or_default()
+        };
+        let mut returned: Failure<'_> = returned;
+        returned.related = &related;
+        let json = returned.json();
+        Report {
+            message: returned.message,
+            json,
+            cleanup: origin.cleanup,
+        }
+        .render()
     }
 }
 
@@ -484,6 +517,14 @@ impl Invocation {
                 }
                 _ => {}
             }
+        }
+        if transport == ERROR_TEXT {
+            let error = self.failure(unsafe { args.read() });
+            return error.map_or([2, 0, 0, 0], |failure| {
+                let text = failure.error.to_string().into_bytes();
+                let [address, len] = bytes_v1::take_text(text);
+                [0, 0, address, len]
+            });
         }
         match unsafe { self.call(index, transport, args) } {
             Ok(Success::Word(word)) => [0, word, 0, 0],
@@ -573,7 +614,9 @@ impl Invocation {
                         Op::ReadBytes => host_abort(error),
                         _ => host_error(error),
                     })?;
-                Ok(Success::Value(bytes_v1::take(bytes)))
+                bytes_v1::take(bytes)
+                    .map(Success::Value)
+                    .ok_or_else(invalid)
             }
             (Op::Args, ARGUMENTS) => host
                 .arguments(metadata.allowed)
@@ -626,7 +669,9 @@ impl Invocation {
                     .file
                     .read_up_to(count)
                     .map_err(|error| IoFailure::at(index, 0, modeled(error)))?;
-                Ok(Success::Value(bytes_v1::take(bytes)))
+                bytes_v1::take(bytes)
+                    .map(Success::Value)
+                    .ok_or_else(invalid)
             }
             (Op::Length, CONTROL) => {
                 let id = unsafe { args.add(1).read() };
@@ -767,7 +812,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
     unsafe {
         out.cast::<[u64; 2]>().write([status, payload]);
         // The other transports declare two result words.
-        if matches!(transport, BYTES | ARGUMENTS | DECODE) {
+        if matches!(transport, BYTES | ARGUMENTS | DECODE | ERROR_TEXT) {
             out.add(2).cast::<[u64; 2]>().write([address, len]);
         }
     }

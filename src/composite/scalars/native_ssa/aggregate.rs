@@ -323,6 +323,22 @@ pub(super) struct Emit<'a, 'b> {
     pub(super) metadata: &'a Metadata,
 }
 
+/// Whether widening gives some case another number.
+fn renumbers(source: &Shape, dest: &Shape) -> bool {
+    match (source, dest) {
+        (Shape::Product(fields), Shape::Product(targets)) => {
+            fields.iter().zip(targets).any(|(a, b)| renumbers(a, b))
+        }
+        (Shape::Tagged(from), Shape::Tagged(_)) => {
+            from.iter().enumerate().any(|(old, (case, field))| {
+                let (new, target, _) = dest.alternative(case);
+                new != old || renumbers(field, target)
+            })
+        }
+        _ => false,
+    }
+}
+
 impl Emit<'_, '_> {
     pub(super) fn one(&mut self, op: Op) -> Result<ValueId, Error> {
         Ok(self.builder.emit(self.block, op, self.metadata.clone())?[0])
@@ -331,6 +347,21 @@ impl Emit<'_, '_> {
     pub(super) fn tag_test(&mut self, tag: ValueId, case: usize) -> Result<ValueId, Error> {
         let expected = self.one(Op::Const(Constant::I64(case as i64)))?;
         self.one(Op::Compare(Compare::Eq, tag, expected))
+    }
+
+    /// Whether a tag selects a case, within an alternative that is `held`.
+    fn selected(
+        &mut self,
+        tag: ValueId,
+        case: usize,
+        held: Option<ValueId>,
+    ) -> Result<ValueId, Error> {
+        let matched = self.tag_test(tag, case)?;
+        let Some(held) = held else {
+            return Ok(matched);
+        };
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        self.one(Op::Select(held, matched, no))
     }
 
     pub(super) fn tagged(
@@ -383,6 +414,19 @@ impl Emit<'_, '_> {
         dest: &Shape,
         values: &[ValueId],
     ) -> Result<Vec<ValueId>, Error> {
+        self.widen_within(source, dest, values, None)
+    }
+
+    /// `held` says whether the enclosing alternative is the one its tag
+    /// selects. The lanes of any other are inert, and must stay so: a tag
+    /// there is zero, which is not the number of a case.
+    fn widen_within(
+        &mut self,
+        source: &Shape,
+        dest: &Shape,
+        values: &[ValueId],
+        held: Option<ValueId>,
+    ) -> Result<Vec<ValueId>, Error> {
         if source == dest {
             return Ok(values.to_vec());
         }
@@ -392,7 +436,12 @@ impl Emit<'_, '_> {
                 let mut result = Vec::with_capacity(dest.width());
                 for (index, target) in targets.iter().enumerate() {
                     let (_, range) = source.field(index);
-                    result.extend(self.widen(&fields[index], target, &values[range])?);
+                    result.extend(self.widen_within(
+                        &fields[index],
+                        target,
+                        &values[range],
+                        held,
+                    )?);
                 }
                 Ok(result)
             }
@@ -401,17 +450,23 @@ impl Emit<'_, '_> {
                 for (old, (case, _)) in from.iter().enumerate() {
                     let (new, _, _) = dest.alternative(case);
                     if new != old {
-                        let matched = self.tag_test(values[0], old)?;
+                        let matched = self.selected(values[0], old, held)?;
                         let new = self.one(Op::Const(Constant::I64(new as i64)))?;
                         tag = self.one(Op::Select(matched, new, tag))?;
                     }
                 }
                 let mut result = vec![tag];
                 for (case, target) in to {
-                    if let Some((_, field, range)) =
-                        alternatives(from).find(|(key, _, _)| key == &case)
-                    {
-                        result.extend(self.widen(field, target, &values[range])?);
+                    let found = alternatives(from)
+                        .enumerate()
+                        .find(|(_, (key, _, _))| key == &case);
+                    if let Some((old, (_, field, range))) = found {
+                        let held = if renumbers(field, target) {
+                            Some(self.selected(values[0], old, held)?)
+                        } else {
+                            None
+                        };
+                        result.extend(self.widen_within(field, target, &values[range], held)?);
                     } else {
                         result.extend(self.padding(&target.types())?);
                     }

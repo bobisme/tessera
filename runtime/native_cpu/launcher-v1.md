@@ -243,21 +243,13 @@ cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml
   --target x86_64-unknown-linux-gnu --target-dir "$stage/launcher-target" \
   -- -Crelocation-model=pic -Ctarget-cpu=x86-64
 cc -r -Wl,--gc-sections,-u,main \
-  -Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1 \
-  -Wl,-u,nc_unicode_lower_v1 \
-  -Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1 \
-  -Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1 \
-  -Wl,-u,nc_table_i64_pair_v1 \
-  -Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1 \
-  -Wl,-u,nc_rows_set_text_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1 \
-  -Wl,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1 \
-  -Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1 \
-  -Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1 \
-  -Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1 \
-  -Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1 \
+  $ROOTS \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```
+
+`ROOTS` is the list of `-u` arguments in `runtime/native_cpu/build_launcher.rs`,
+one for each helper that generated code may call.
 
 Ship the relocatable object, not the intermediate archive. It contains the
 Rust code and the needed standard-library objects, but uses the normal Linux
@@ -468,9 +460,10 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
 and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, and
 `length` of the bytes or chunks read. File writes, `openFile`, text reads,
-stream transforms, `Path` keys, a `main` that returns an error set with an
-`IOError` inside, tasks, other host capabilities, fusion, snapshots and
-execution limits are refused.
+stream transforms, `Path` keys, tasks, other host capabilities, fusion,
+snapshots and execution limits are refused. When `main` returns an error set
+whose member holds one `IOError`, the report names where that error came from,
+as `run` does.
 
 The entry uses the v1 native call frame, with the invocation context as a last
 hidden argument. Its metadata is `TSLAUNE2`: the number of typed slots, the

@@ -15,6 +15,8 @@ mod files;
 mod flat;
 #[path = "native_cli/nested.rs"]
 mod nested;
+#[path = "native_cli/programs.rs"]
+mod programs;
 #[path = "native_cli/provider.rs"]
 mod provider;
 #[path = "native_cli/snapshots.rs"]
@@ -681,6 +683,26 @@ fn bytes_programs(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     bytes::verify_programs(packaged.root(), backend, path, &build);
+}
+
+// LLVM takes minutes on whole programs, because every helper is inlined into
+// one function (bn-2f6o).
+#[test]
+fn tstat() {
+    on_backend("cranelift", |packaged, backend, path| {
+        programs::tstat(packaged.root(), backend, |source, dest| {
+            packaged.build(backend, source, dest, path)
+        });
+    });
+}
+
+#[test]
+fn csv_totals() {
+    on_backend("cranelift", |packaged, backend, path| {
+        programs::csv_totals(packaged.root(), backend, |source, dest| {
+            packaged.build(backend, source, dest, path)
+        });
+    });
 }
 
 #[test]

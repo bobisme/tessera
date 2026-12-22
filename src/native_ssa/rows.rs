@@ -71,10 +71,14 @@ pub(crate) enum Helper {
     FlattenSpan,
     Group,
     GroupInts,
+    Order,
+    OrderSpan,
+    Pick,
+    PickSpan,
 }
 
 impl Helper {
-    const ALL: [Self; 47] = [
+    const ALL: [Self; 51] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -122,6 +126,10 @@ impl Helper {
         Self::FlattenSpan,
         Self::Group,
         Self::GroupInts,
+        Self::Order,
+        Self::OrderSpan,
+        Self::Pick,
+        Self::PickSpan,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -322,6 +330,15 @@ impl Helper {
                 "nc_rows_group_i64_v1",
                 &[SPAN, TEXT, INT],
                 &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::Order => ("nc_rows_order_v1", &[LOAN], &[WORDS, FLAG], BUILD),
+            Self::OrderSpan => ("nc_rows_order_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
+            Self::Pick => ("nc_rows_pick_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
+            Self::PickSpan => (
+                "nc_rows_pick_span_v1",
+                &[SPAN, SPAN, INT],
+                &[WORDS, FLAG],
                 BUILD,
             ),
             Self::Sorted => (

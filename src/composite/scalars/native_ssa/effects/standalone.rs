@@ -176,18 +176,16 @@ impl OrderedPlan<'_> {
             (Layout::Leaf(slot), [Kind::Result(_, error)]) if **error == Kind::IoError => {
                 Some(*slot)
             }
-            // Its report also names where the I/O error came from.
-            (Layout::Leaf(_), [Kind::Result(_, error)])
-                if linked.is_main() && wraps_io_error(error, linked) =>
-            {
-                return Err(unsupported(
-                    "entry",
-                    "a packaged main cannot return an error set that contains IOError",
-                ));
-            }
             _ => None,
         };
-        payload.push(u8::from(entry_error.is_some()));
+        payload.push(
+            match (&source.result_layout, source.output_kinds.as_slice()) {
+                _ if entry_error.is_some() => 1,
+                // Its report also names where the I/O error came from.
+                (Layout::Leaf(_), [Kind::Result(_, error)]) if wraps_io_error(error, linked) => 2,
+                _ => 0,
+            },
+        );
         if let Some(slot) = entry_error {
             append_template(&mut payload, |error| {
                 let mut values = vec![Scalar::Unit; slots];

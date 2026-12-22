@@ -4,7 +4,7 @@
 use super::{TESSERA, call, flat, fs, success};
 use std::{path::Path, process::Command};
 
-const HEADER: &str = "use std.bytes as bytes\n\n";
+const HEADER: &str = "use std.bytes as bytes\nuse std.seq as seq\n\n";
 
 /// One operation, its result type, and its value from `s`, `b` and `n`.
 const OPERATIONS: &[(&str, &str, &str)] = &[
@@ -84,6 +84,34 @@ main(s, b, n) : String × Bytes × Int → Result ({t}, {t}, Option ({t}), Keep,
 
 /// Programs whose failures or storage the template does not reach.
 const PROGRAMS: &[(&str, &str, &[&str])] = &[
+    // The old builder is read again, so an append must not change it.
+    (
+        "builder",
+        "type Kept ← ⟨last: bytes.Builder ∥ all: Seq Int⟩
+
+main(room, parts) : Int × Seq String → Result (Bytes, Bytes, Bytes, Seq Int) bytes.Error ←
+  empty ← bytes.builder(room)?
+  first ← bytes.append(empty, encodeUtf8(\"é\"))?
+  left ← bytes.append(first, encodeUtf8(\"left\"))?
+  right ← bytes.append(first, bytes.finish(left))?
+  done ← tryFold(add, start(right), parts)?
+  Ok((bytes.finish(first), bytes.finish(left), bytes.finish(done.last), done.all))
+
+start(last) : bytes.Builder → Kept ← ⟨last: last ∥ all: []⟩
+
+add(kept, part) : Kept × String → Result Kept bytes.Error ←
+  next ← bytes.append(kept.last, encodeUtf8(part))?
+  Ok(⟨last: next ∥ all: seq.append(kept.all, [length(bytes.finish(next))])⟩)
+",
+        &[
+            "[100,[]]",
+            "[100,[\"a\",\"\",\"日本\",\"0123456789012345678901234567890123456789\"]]",
+            "[8,[]]",
+            "[1,[]]",
+            "[9,[\"a\",\"b\"]]",
+            "[-1,[]]",
+        ],
+    ),
     // The start is checked, then the end, then the range.
     (
         "text-bounds",

@@ -48,6 +48,7 @@ const KINDS: &[(&str, &str, &str, &str)] = &[
 ];
 
 const HEADER: &str = "use std.cli as cli
+use std.error (context)
 use std.fs as fs
 use std.io (print, printOrFail, printError)
 
@@ -216,6 +217,58 @@ badAt(part) : Bytes → String ←
             r#"["x"]"#,
             "[",
         ],
+    ),
+    (
+        "returned",
+        "type ReadError ← Read(IOError) | At(String, IOError) | Both(IOError, IOError)
+type SizeError ← Size(Int, String) | Nothing
+type Error ← ErrorSet (ReadError, SizeError)
+
+main(n: Int) → Result Int Error ←
+  _ ← mapErr(Read, print(\"start\\n\"))?
+  first ← mapErr(Read, fs.withFile(\"data\", ReadOnly, f ↦ fs.readUpTo(n, f)))?
+  sized ← checked(first)?
+  next ← mapErr(e ↦ At(\"next\", e), fs.tryReadBytes(\"sub/data\", n - 10))?
+  last ← both(fs.tryReadBytes(\"absent\", 1))?
+  Ok(sized + length(next) + last)
+
+checked(bytes: Bytes) → Result Int Error ←
+  if length(bytes) == 3 then Err(Size(3, \"three\")) else if length(bytes) == 4 then Err(Nothing()) else Ok(length(bytes))
+
+both(read: Result Bytes IOError) → Result Int Error ←
+  match read
+    Ok(_) → Ok(0)
+    Err(e) → Err(Both(e, e))
+",
+        &["-1", "3", "4", "5", "12", "13"],
+    ),
+    (
+        "error-text",
+        "main(n: Int) → Result (String, Int) String ←
+  shown ← match fs.tryReadBytes(\"absent\", n)
+    Ok(_) → \"read\"
+    Err(e) → f\"[{e}] {e}\"
+  _ ← mapErr(e ↦ f\"print: {e}\", print(shown))?
+  part ← context(f\"part {n}\", fs.withFile(\"data\", ReadOnly, f ↦ fs.readUpTo(n, f)))?
+  whole ← context(\"whole\", fs.tryReadBytes(\"sub/data\", n))?
+  Ok((shown, length(part) + length(whole)))
+",
+        &["-1", "2", "3", "20"],
+    ),
+    // The message of a failure in a clause needs an index or a range.
+    (
+        "clause-lanes",
+        "total(xs: Seq Int, i: Int) → Int
+  spec
+    ensures result + xs[i] - xs[i] = sum(xs)
+    ensures length(slice(0, i, xs)) = i
+  ← fold((a, b) ↦ a + b, 0, xs)
+
+main(n: Int) → Result Int IOError ←
+  _ ← print(\"start\")?
+  Ok(total(if n = 5 then [9223372036854775807, -1, 1, 1] else [1, 2, 3], n))
+",
+        &["1", "2", "3", "-1", "5"],
     ),
 ];
 

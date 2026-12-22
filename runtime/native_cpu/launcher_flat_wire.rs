@@ -670,6 +670,12 @@ pub enum Detail {
     Shape = 4,
     /// One lane: the item where a reduction overflowed.
     Overflow = 5,
+    /// Two lanes: the numbers of keys and items.
+    SortBy = 6,
+    /// One lane: the item where elementwise arithmetic failed.
+    Item = 7,
+    /// Two lanes: the lengths of two operands.
+    Lengths = 8,
 }
 
 impl Detail {
@@ -681,6 +687,9 @@ impl Detail {
             Self::Filter,
             Self::Shape,
             Self::Overflow,
+            Self::SortBy,
+            Self::Item,
+            Self::Lengths,
         ]
         .into_iter()
         .find(|detail| *detail as u8 == tag)
@@ -699,6 +708,11 @@ impl Detail {
             (Self::Slice, &[start, end]) => Some(format!("slice {start}..{end} is out of bounds")),
             (Self::Filter, &[mask, items]) => {
                 Some(format!("filter mask has length {mask}; expected {items}"))
+            }
+            (Self::Item, &[index]) => Some(index.to_string()),
+            (Self::Lengths, &[left, right]) => Some(format!("{left} and {right}")),
+            (Self::SortBy, &[keys, items]) => {
+                Some(format!("sortBy has {keys} keys for {items} items"))
             }
             (Self::Shape, &[actual, expected]) => Some(format!(
                 "shape [{actual}] does not match expected [{expected}]"

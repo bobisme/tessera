@@ -12,6 +12,8 @@ mod standalone;
 #[allow(dead_code)] // The in-process host has no native arguments.
 #[path = "../../../../runtime/native_cpu/effects_wire.rs"]
 mod wire;
+#[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
+mod bytes_layout;
 
 pub(super) use wire::{SAME as SAME_ERROR, STEP as METER_STEP};
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -81,10 +83,11 @@ enum Helper {
     Bytes,
     Arguments,
     Decode,
+    ErrorText,
 }
 
 impl Helper {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -93,6 +96,7 @@ impl Helper {
         Self::Bytes,
         Self::Arguments,
         Self::Decode,
+        Self::ErrorText,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -114,6 +118,11 @@ impl Helper {
                 "nc_effect_decode_v1",
                 &[Type::TEXT],
                 Some((Type::TEXT, ResultMode::View(2))),
+            ),
+            Self::ErrorText => (
+                "nc_effect_error_text_v1",
+                &[WORD],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
         };
         // Every call starts with the invocation context and the step.
@@ -315,10 +324,30 @@ pub(super) fn compare_errors(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<(FunctionId, SiteId), ExecutionFailure> {
+    on_errors(Helper::Control, origin, operation, module, contracts)
+}
+
+/// The call that returns the text of an interned error.
+pub(super) fn error_text(
+    origin: &Origin,
+    operation: &str,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<(FunctionId, SiteId), ExecutionFailure> {
+    on_errors(Helper::ErrorText, origin, operation, module, contracts)
+}
+
+fn on_errors(
+    helper: Helper,
+    origin: &Origin,
+    operation: &str,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<(FunctionId, SiteId), ExecutionFailure> {
     let message = Some("invalid native I/O error");
     let class = crate::FailureClass::HostAbort;
     Ok((
-        Helper::Control.declare(module, contracts)?,
+        helper.declare(module, contracts)?,
         sequence::site(module, origin, class, operation, message)?,
     ))
 }

@@ -6,12 +6,13 @@ use crate::composite::scalars::{
 use crate::modules::ScopedFile;
 use crate::{FailureClass, products::render_outputs};
 use std::{
+    alloc::Layout,
     ffi::{OsStr, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
 };
 
-use super::wire as bridge;
+use super::{bytes_layout, wire as bridge};
 
 type Entry = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
 
@@ -136,14 +137,33 @@ fn byte_words(bytes: &[u8]) -> [u64; 2] {
     }
 }
 
-/// Take a result owner that the runtime allocated byte by byte.
-fn take_bytes([address, len]: [u64; 2]) -> Vec<u8> {
+/// Allocate an owner of raw bytes for the program to release.
+fn own_bytes(bytes: &[u8]) -> [u64; 2] {
+    if bytes.is_empty() {
+        return [0, 0];
+    }
+    let layout = bytes_layout::layout(bytes.len()).expect("owned byte length");
+    let copy = unsafe { std::alloc::alloc(layout) };
+    if copy.is_null() {
+        std::alloc::handle_alloc_error(layout);
+    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len()) };
+    [copy as u64, bytes.len() as u64]
+}
+
+/// Take a result owner that the runtime allocated, as raw bytes or as text.
+fn take_bytes([address, len]: [u64; 2], text: bool) -> Vec<u8> {
     if len == 0 {
         return Vec::new();
     }
     let bytes = address as *mut u8;
     let copy = unsafe { std::slice::from_raw_parts(bytes, len as usize) }.to_vec();
-    let layout = std::alloc::Layout::array::<u8>(len as usize).expect("owned byte length");
+    let layout = if text {
+        Layout::array::<u8>(len as usize).ok()
+    } else {
+        bytes_layout::layout(len as usize)
+    };
+    let layout = layout.expect("owned byte length");
     unsafe { std::alloc::dealloc(bytes, layout) };
     copy
 }
@@ -167,6 +187,20 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
     // The corresponding word frame is owned by `Invocation::run_entry`.
     let run = unsafe { &mut *state.cast::<Run<'_, '_, '_>>() };
     let index = unsafe { args.read() } as usize;
+    if transport == bridge::ERROR_TEXT {
+        let error = io_error(&run.errors, unsafe { args.add(1).read() });
+        let words = match error {
+            Ok(error) => {
+                let text = Box::<str>::from(error.to_string());
+                let [address, len] = text_words(&text);
+                std::mem::forget(text);
+                [0, 0, address, len]
+            }
+            Err(_) => [2, 0, 0, 0],
+        };
+        unsafe { out.cast::<[u64; 4]>().write(words) };
+        return;
+    }
     let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
         run.dispatch(transport, index, args.add(1))
     }))
@@ -186,12 +220,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
     }
     let payload = |run: &mut Run<'_, '_, '_>, value: &Scalar| match value {
         Scalar::Bytes(bytes) if transport == bridge::BYTES => {
-            let owner = Box::<[u8]>::from(bytes.as_ref());
-            let words = byte_words(&owner);
-            if !owner.is_empty() {
-                std::mem::forget(owner);
-            }
-            unsafe { out.add(2).cast::<[u64; 2]>().write(words) };
+            unsafe { out.add(2).cast::<[u64; 2]>().write(own_bytes(bytes)) };
             [0, 0]
         }
         value => run.payload(index, value),
@@ -500,7 +529,7 @@ fn decode(
             let owner = words
                 .get(start..start + 2)
                 .ok_or_else(|| protocol("truncated native result"))?;
-            let bytes = take_bytes([owner[0], owner[1]]);
+            let bytes = take_bytes([owner[0], owner[1]], *kind == Kind::String);
             if *kind == Kind::Bytes {
                 Scalar::Bytes(bytes.into())
             } else {

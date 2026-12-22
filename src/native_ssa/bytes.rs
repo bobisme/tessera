@@ -35,10 +35,12 @@ pub(crate) enum Helper {
     Slice,
     /// The scalar value of one character.
     Rune,
+    /// Take an owner and append a part.
+    Extend,
 }
 
 impl Helper {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -48,11 +50,13 @@ impl Helper {
         Self::Get,
         Self::Slice,
         Self::Rune,
+        Self::Extend,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
         const LOAN: (Type, Param) = (Type::BYTES, Param::Read);
         const TEXT: (Type, Param) = (Type::TEXT, Param::Read);
+        const TAKEN: Param = Param::Take(Owner::Unique);
         const INT: (Type, Param) = (Type::I64, Param::Scalar);
         const FLAG: (Type, ResultMode) = (Type::BOOL, ResultMode::Scalar);
         const WORD: (Type, ResultMode) = (Type::I64, ResultMode::Scalar);
@@ -112,6 +116,12 @@ impl Helper {
                 &[TEXT, INT],
                 &[WORD, FLAG],
                 &[Effect::ReadMemory],
+            ),
+            Self::Extend => (
+                "nc_bytes_extend_v1",
+                &[(Type::BYTES, TAKEN), LOAN],
+                &[(Type::BYTES, OWNED), FLAG],
+                &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host],
             ),
         };
         let signature = Signature {

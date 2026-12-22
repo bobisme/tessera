@@ -256,6 +256,13 @@ pub(super) enum Operation<'a> {
         result: Type,
         refused: SiteId,
     },
+    /// The first of each Int, through the set of them.
+    DistinctInts {
+        table: FunctionId,
+        items: FunctionId,
+        schema: i64,
+        refused: SiteId,
+    },
     /// The table from each key to the sequence of its values.
     Group {
         callee: FunctionId,
@@ -451,6 +458,15 @@ pub(super) fn operation<'a>(
                     refused: refused(module)?,
                 })
             }
+            (TextOp::Distinct, _) if sequence::is_sequence(input) => {
+                let set = Kind::Set(Kind::INT.into());
+                Some(Operation::DistinctInts {
+                    table: declare(Helper::FromInts, module, contracts)?,
+                    items: declare(Helper::ToInts, module, contracts)?,
+                    schema: row(&set).expect("a table has rows").schema(),
+                    refused: refused(module)?,
+                })
+            }
             _ => {
                 let Some(Cell::Row(item)) = layouts.cell(input) else {
                     return Ok(None);
@@ -465,6 +481,12 @@ pub(super) fn operation<'a>(
                             failure: site(module, FailureClass::Bounds, None)?,
                             invalid: invalid(module)?,
                         })
+                    }
+                    // A set keeps the first of each item, in order.
+                    (TextOp::Distinct, _)
+                        if is_sequence(input) && small.is_some_and(|row| row.value.is_none()) =>
+                    {
+                        build(Helper::Table, Type::ROWS, module, contracts)?
                     }
                     (TextOp::Slice, [Some(start), Some(end)]) if is_sequence(input) => {
                         Some(Operation::Slice {

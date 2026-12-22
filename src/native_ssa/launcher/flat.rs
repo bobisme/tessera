@@ -172,14 +172,21 @@ impl Launcher {
                 Some(Dynamic::Index) => Detail::Index,
                 Some(Dynamic::Slice) => Detail::Slice,
                 Some(Dynamic::Filter) => Detail::Filter,
+                Some(Dynamic::SortBy) => Detail::SortBy,
+                Some(Dynamic::Item) => Detail::Item,
+                Some(Dynamic::Lengths) => Detail::Lengths,
                 Some(Dynamic::Shape) => Detail::Shape,
                 Some(Dynamic::Overflow) => Detail::Overflow,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
                 Detail::Static => &[],
-                Detail::Index | Detail::Overflow => &[0],
-                Detail::Slice | Detail::Filter | Detail::Shape => &[0, 0],
+                Detail::Index | Detail::Overflow | Detail::Item => &[0],
+                Detail::Slice
+                | Detail::Filter
+                | Detail::Shape
+                | Detail::SortBy
+                | Detail::Lengths => &[0, 0],
             };
             let mut failure = linked
                 .native_sequence_failure(module, site, sample)
@@ -210,23 +217,30 @@ impl Launcher {
             .iter()
             .filter_map(|function| function.body.as_ref())
         {
-            if body.blocks.iter().any(|block| {
+            let mismatched = body.blocks.iter().find_map(|block| {
                 let (site, lanes) = match block.exit.as_ref().unwrap().term {
                     Terminator::Fail { site, lane } => (site, usize::from(lane.is_some())),
                     Terminator::FailPair { site, .. } => (site, 2),
-                    _ => return false,
+                    _ => return None,
                 };
-                !matches!(
+                let agree = matches!(
                     (details[site.0], lanes),
                     (Detail::Static, 0)
-                        | (Detail::Index | Detail::Overflow, 1)
+                        | (Detail::Index | Detail::Overflow | Detail::Item, 1)
                         | (Detail::Slice, 1 | 2)
-                        | (Detail::Filter | Detail::Shape, 2)
-                )
-            }) {
-                return Err(unsupported(
-                    "flat launcher failure lanes do not match their diagnostic site",
-                ));
+                        | (
+                            Detail::Filter | Detail::Shape | Detail::SortBy | Detail::Lengths,
+                            2
+                        )
+                );
+                (!agree).then_some((site, lanes))
+            });
+            if let Some((site, lanes)) = mismatched {
+                let site = &module.failure_sites[site.0];
+                return Err(unsupported(&format!(
+                    "a failure of '{}' has {lanes} lanes, which its diagnostic {:?} does not expect",
+                    site.operation, site.message,
+                )));
             }
         }
         if bytes.len() > wire::MAX_METADATA_BYTES {

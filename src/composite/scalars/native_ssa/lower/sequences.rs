@@ -307,21 +307,27 @@ impl Lowering<'_> {
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        source: usize,
+        (source, cell, ty): (usize, Cell, Type),
         op: Math,
         [overflow, invalid]: [SiteId; 2],
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let start = constant(builder, *block, i64::from(op == Math::Mul), metadata)?;
+        let start = u8::from(op == Math::Mul);
+        let start = Op::Const(match ty {
+            Type::F64 => Constant::F64(f64::from(start).to_bits()),
+            Type::F32 => Constant::F32(f32::from(start).to_bits()),
+            _ => Constant::I64(start.into()),
+        });
+        let start = one(builder, *block, start, metadata)?;
         self.counted_loop(
             builder,
             block,
-            Extent::Items(source, Cell::Int),
+            Extent::Items(source, cell),
             vec![start],
             invalid,
             metadata,
             |this, builder, work, lane, state| {
-                let item = one(builder, *work, Op::Load(this.value(source), lane), metadata)?;
+                let item = this.number(builder, work, source, cell, lane, invalid, metadata)?;
                 let next = Op::Checked(op, state[0], item);
                 let next = builder.emit(*work, next, metadata.clone())?;
                 guard_with_lane(builder, work, next[1], overflow, Some(lane), metadata)?;
@@ -370,7 +376,7 @@ impl Lowering<'_> {
     /// Owners are rebound to the loop header. Owners that the body acquires
     /// end with the iteration.
     #[allow(clippy::too_many_arguments)]
-    fn counted_loop(
+    pub(super) fn counted_loop(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
@@ -390,7 +396,8 @@ impl Lowering<'_> {
         let unit = constant(builder, *block, 1, metadata)?;
         let owner_count = self.collection_owners.len();
         let mut types: Vec<_> = self.collection_owners.iter().map(|&(ty, _)| ty).collect();
-        types.extend(std::iter::repeat_n(Type::I64, 1 + state.len()));
+        types.push(Type::I64);
+        types.extend(state.iter().map(|&value| builder.ty(value)));
         let mut enter: Vec<_> = self.collection_owners.iter().map(|&(_, v)| v).collect();
         enter.push(zero);
         enter.extend(&state);
@@ -861,7 +868,7 @@ impl Lowering<'_> {
 
 /// What a counted loop traverses.
 #[derive(Clone, Copy)]
-enum Extent {
+pub(super) enum Extent {
     Items(usize, Cell),
     Owner(usize),
 }

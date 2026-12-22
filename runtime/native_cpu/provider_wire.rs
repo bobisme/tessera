@@ -189,13 +189,23 @@ pub(crate) struct Site<'a> {
     pub(crate) checks: Vec<Diagnostic<'a>>,
 }
 
+/// How the launcher reports an error that the entry returns.
+pub(crate) enum EntryError<'a> {
+    /// No I/O error needs a report of its own.
+    Plain,
+    /// The error is an I/O error.
+    Io(Template<'a>),
+    /// The error is an error set. If the member it holds has one I/O error,
+    /// the report also names where that came from.
+    Wrapped,
+}
+
 pub(crate) struct Provider<'a> {
     pub(crate) allowed: u8,
     /// Exact read keys of every reachable package ceiling.
     pub(crate) packages: Vec<Vec<&'a [u8]>>,
     pub(crate) preflight: Vec<Diagnostic<'a>>,
-    /// The report of an I/O error that the entry returns.
-    pub(crate) entry_error: Option<Template<'a>>,
+    pub(crate) entry_error: EntryError<'a>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
 }
 
@@ -251,8 +261,9 @@ impl<'a> Provider<'a> {
             preflight.push(diagnostic(&mut cursor)?);
         }
         let entry_error = match cursor.byte()? {
-            0 => None,
-            1 => Some(template(&mut cursor)?),
+            0 => EntryError::Plain,
+            1 => EntryError::Io(template(&mut cursor)?),
+            2 => EntryError::Wrapped,
             _ => return None,
         };
         let mut sites = Vec::new();

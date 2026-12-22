@@ -149,6 +149,7 @@ fn build_in(
         runtime_dir.join("../../src/modules/directory_provider/atomic.rs"),
         runtime_dir.join("../../src/modules/file_write.rs"),
         source.with_file_name("provider_wire.rs"),
+        source.with_file_name("bytes_layout.rs"),
         source.with_file_name("bytes_v1.rs"),
         source.with_file_name("effects_v1.rs"),
         source.with_file_name("effects_wire.rs"),

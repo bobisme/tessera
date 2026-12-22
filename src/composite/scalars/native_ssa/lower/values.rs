@@ -154,10 +154,19 @@ impl<'a> Lowering<'a> {
                 optional(builder, block, Op::Call(callee, args), invalid, metadata)
             }
             &Operation::Reduce {
+                cell,
+                ty,
                 op,
                 overflow,
                 invalid,
-            } => self.reduce(builder, block, source, op, [overflow, invalid], metadata),
+            } => self.reduce(
+                builder,
+                block,
+                (source, cell, ty),
+                op,
+                [overflow, invalid],
+                metadata,
+            ),
             &Operation::RealFromDecimal { callee, invalid } => {
                 let call = Op::Call(callee, vec![self.value(source)]);
                 optional(builder, block, call, invalid, metadata)
@@ -183,6 +192,12 @@ impl<'a> Lowering<'a> {
                         }
                         Part::Text(slot) => (set_text, self.value(slot)),
                         Part::Format(callee, slot) => (callee, self.value(slot)),
+                        Part::Error(callee, failure, slot) => {
+                            let error = self.value(slot);
+                            let text =
+                                self.error_text(builder, block, callee, failure, error, metadata)?;
+                            (set_text, text)
+                        }
                     };
                     let pieces = self.collection_owners[pieces].1;
                     let call = Op::Call(callee, vec![pieces, at, field, value]);
@@ -249,6 +264,8 @@ impl<'a> Lowering<'a> {
             }
             Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
+            &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
+            &Operation::Sort(spec) => self.sort(builder, block, index, spec),
         }
     }
 
