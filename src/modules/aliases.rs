@@ -150,12 +150,22 @@ impl Project {
                         .unwrap_or(&reference.site.text),
                 );
             } else {
-                expanded.push_str(&self.expand_part(
+                let body = self.expand_part(
                     &reference.target.module,
                     def.type_alias.as_ref().unwrap(),
                     depth + 1,
                     nominals,
-                )?);
+                )?;
+                // `Option Row` with `Row ← Seq Int` means `Option (Seq Int)`.
+                let argument = part.text[..start]
+                    .trim_end()
+                    .ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '⟩'));
+                if argument && crate::products::split_where(&body, char::is_whitespace).count() > 1
+                {
+                    expanded.push_str(&format!("({body})"));
+                } else {
+                    expanded.push_str(&body);
+                }
             }
             cursor = end;
             if expanded.len() > 65536 {

@@ -3,10 +3,9 @@ use std.seq as seq
 
 # Rules for std.csv, checked on random text and bytes by tests/test_values.rs.
 
-# In a `Result`, `Rows` needs parentheses until aliases keep their own.
 type Rows ← Seq (Seq String)
 
-keep(rows, row) : Rows × csv.Row → Result (Rows) csv.Error ← Ok(seq.append(rows, alone(row.fields)))
+keep(rows, row) : Rows × csv.Row → Result Rows csv.Error ← Ok(seq.append(rows, alone(row.fields)))
 
 alone(fields) : Seq String → Rows ← map(i ↦ fields, zero())
 
@@ -16,10 +15,10 @@ noRows() : () → Rows ← []
 
 noNames() : () → Seq String ← []
 
-whole(input) : Bytes → Result (Rows) csv.Error ←
+whole(input) : Bytes → Result Rows csv.Error ←
   csv.read(keep, noRows(), csv.defaults(), noNames(), input)
 
-divided(input, at) : Bytes × Int → Result (Rows) csv.Error ←
+divided(input, at) : Bytes × Int → Result Rows csv.Error ←
   reader ← csv.start(csv.defaults(), noNames())?
   first ← csv.feed(keep, noRows(), reader, slice(0, at, input))?
   second ← csv.feed(keep, first.value, first.reader, slice(at, length(input), input))?

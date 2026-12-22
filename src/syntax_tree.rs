@@ -11,6 +11,8 @@ pub enum NodeKind {
     File,
     Definition,
     Parameters,
+    /// A parameter written with its type, as in `f(x: Int) → Int`.
+    TypedParameter,
     Signature,
     /// An import, type, test, property or sim declaration, with its tokens intact.
     Declaration,
@@ -598,12 +600,15 @@ impl Parser<'_> {
         }
         children.push(self.name()?);
         if self.peek() == "(" {
-            let params = self.delimited(NodeKind::Parameters, |parser| parser.name())?;
+            let params = self.delimited(NodeKind::Parameters, Self::parameter)?;
             children.push(params);
         }
         let mut row = 0;
-        if self.peek() == ":"
-            || self.peek().is_empty() && lines.get(1).is_some_and(|l| self.first(*l) == ":")
+        if matches!(self.peek(), ":" | "→")
+            || self.peek().is_empty()
+                && lines
+                    .get(1)
+                    .is_some_and(|l| matches!(self.first(*l), ":" | "→"))
         {
             children.push(self.signature(lines, &mut row)?);
         }
@@ -678,12 +683,27 @@ impl Parser<'_> {
             end = line.end;
         }
         self.range(start, end);
-        let colon = self.expect(":")?;
+        let start = if self.peek() == "→" {
+            self.leaf()
+        } else {
+            self.expect(":")?
+        };
         let ty = self.ty(0, 0)?;
         if !matches!(self.peek(), "" | "←") {
             return Err(self.error("unexpected token in signature"));
         }
-        Ok(self.branch(NodeKind::Signature, vec![colon, ty]))
+        Ok(self.branch(NodeKind::Signature, vec![start, ty]))
+    }
+
+    fn parameter(&mut self) -> Parsed {
+        let name = self.name()?;
+        if self.peek() != ":" {
+            return Ok(name);
+        }
+        let colon = self.leaf();
+        // Products and functions need parentheses here.
+        let ty = self.ty(3, 0)?;
+        Ok(self.branch(NodeKind::TypedParameter, vec![name, colon, ty]))
     }
 
     fn header_block(&mut self, lines: &[Line], row: &mut usize, kind: NodeKind) -> NodeId {

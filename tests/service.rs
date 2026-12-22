@@ -1439,7 +1439,7 @@ fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
     let h = c.call("textDocument/hover", cursor("score"));
     let body = h["contents"]["value"].as_str().unwrap();
     assert!(
-        body.contains("Unsaved docs") && body.contains("Vec Int n → Int"),
+        body.contains("Unsaved docs") && body.contains("score(x: Vec Int n) → Int"),
         "{body}"
     );
     assert_eq!(

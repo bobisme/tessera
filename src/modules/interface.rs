@@ -396,6 +396,36 @@ pub(super) fn prose_line(doc: &Fragment) -> &str {
         .unwrap_or(&doc.text)
 }
 
+/// Parameters with their types, as in `(x: Int) → Int`. Types that do not
+/// split into one per parameter stay together after a colon.
+fn header(parameters: Option<&[Fragment]>, signature: &str) -> String {
+    let Some(parameters) = parameters else {
+        return if signature.is_empty() {
+            String::new()
+        } else {
+            format!(" {signature}")
+        };
+    };
+    let mut halves = crate::products::split(signature.trim_start_matches(':'), '→');
+    let input = halves.next().unwrap_or_default();
+    let output = halves.collect::<Vec<_>>().join(" → ");
+    let types: Vec<_> = crate::products::split(input, '×').collect();
+    if !output.is_empty() && parameters.is_empty() && input == "()" {
+        format!("() → {output}")
+    } else if !output.is_empty() && types.len() == parameters.len() {
+        let typed: Vec<_> = parameters
+            .iter()
+            .zip(types)
+            .map(|(name, ty)| format!("{}: {ty}", name.text))
+            .collect();
+        format!("({}) → {output}", typed.join(", "))
+    } else if signature.is_empty() {
+        format!("({})", fragments(parameters, ", "))
+    } else {
+        format!("({}) {signature}", fragments(parameters, ", "))
+    }
+}
+
 impl InterfaceItem<'_> {
     fn prose(&self) -> String {
         self.docs
@@ -500,17 +530,11 @@ impl InterfaceItem<'_> {
                 target_support,
                 ..
             } => {
-                write!(out, "{visibility}{name}").unwrap();
-                if let Some(parameters) = parameters {
-                    write!(out, "({})", fragments(parameters, ", ")).unwrap();
-                }
                 let signature = expanded
                     .clone()
                     .unwrap_or_else(|| fragments(signature, " "));
-                if !signature.is_empty() {
-                    write!(out, " {signature}").unwrap();
-                }
-                out.push('\n');
+                let header = header(parameters.as_deref(), &signature);
+                writeln!(out, "{visibility}{name}{header}").unwrap();
                 if let Some(signature) = inferred_signature {
                     writeln!(out, "Inferred signature: {signature}").unwrap();
                 }

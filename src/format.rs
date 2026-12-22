@@ -374,6 +374,10 @@ fn space(
                 .windows(2)
                 .any(|pair| pair[0].0 == ")" && pair[1].0 == ":")
             || tokens[0].0 == "pub" && signature(&tokens[1..]));
+    // `f(x: Vec F32 a*b) → T`, with the types beside the names.
+    let typed = top
+        && matches!(&tokens[usize::from(tokens[0].0 == "pub")..],
+            [(name, _), ("(", _), (first, _), (":", _), ..] if word(name) && word(first));
     let import = top
         && (tokens[0].0 == "use"
             || tokens[0].0 == "pub" && tokens.get(1).is_some_and(|t| t.0 == "use"));
@@ -404,7 +408,10 @@ fn space(
             false
         } else if brackets > 0 && t != "]" || a == "[" {
             false
-        } else if (sig || tokens[0].0 == ":") && !arrow_seen && (t == "*" || a == "*") {
+        } else if (sig || typed || matches!(tokens[0].0, ":" | "→"))
+            && !arrow_seen
+            && (t == "*" || a == "*")
+        {
             // A dimension product in a type: `Vec F32 batch*context`.
             false
         } else if t == ":" {

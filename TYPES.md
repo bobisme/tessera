@@ -93,6 +93,20 @@ queries and generated `kernel`. Each range counts as a fresh input.
 
 ### Signature grammar
 
+Write each parameter's type beside its name, or list the types after the
+names. These two lines mean the same:
+
+```text
+split(line: String, at: Int) → Result (String, String) String ← ...
+split(line, at) : String × Int → Result (String, String) String ← ...
+```
+
+Prefer the first when a function takes more than one parameter. Give every
+parameter a type or none, and always give the result type. Put parentheses
+around a parameter type that contains `×` or `→`. A function without
+parameters is `zero() → Int ← 0`. Hover, `exports` and `reference` show the
+first form whichever you write.
+
 | Position | Syntax |
 | --- | --- |
 | Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |

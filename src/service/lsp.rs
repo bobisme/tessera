@@ -286,10 +286,10 @@ fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result
 /// after its parameters or on the next line.
 fn signed(lines: &[&str], line: usize) -> bool {
     let header = lines[line].split('←').next().unwrap();
-    header.contains(':')
+    header.contains([':', '→'])
         || lines
             .get(line + 1)
-            .is_some_and(|next| next.trim_start().starts_with(':'))
+            .is_some_and(|next| next.trim_start().starts_with([':', '→']))
 }
 
 // The inferred type of a declared name, when the parser recorded it.

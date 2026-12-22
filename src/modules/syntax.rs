@@ -17,6 +17,13 @@ pub fn has_interface(text: &str) -> bool {
     if text.lines().any(|line| separate_signature(line).is_some()) {
         return true;
     }
+    if scan
+        .tokens
+        .chunk_by(|a, b| a.line == b.line)
+        .any(|line| typed_parameters(text, line))
+    {
+        return true;
+    }
     let mut prev = None;
     for t in scan.tokens {
         let value = &text[t.span];
@@ -31,6 +38,27 @@ pub fn has_interface(text: &str) -> bool {
             return true;
         }
         prev = Some((t.line, value));
+    }
+    false
+}
+
+/// Whether a line begins a definition such as `f(x: Int) → Int` or `f() → Int`.
+fn typed_parameters(text: &str, line: &[crate::source::Token]) -> bool {
+    let word = |i: usize| line.get(i).map_or("", |t| &text[t.span.clone()]);
+    if line[0].column != 0 || line[0].kind != crate::source::Kind::Name || word(1) != "(" {
+        return false;
+    }
+    let mut depth = 0;
+    for i in 1..line.len() {
+        match word(i) {
+            "(" | "[" | "⟨" => depth += 1,
+            ")" | "]" | "⟩" => depth -= 1,
+            ":" if depth == 1 => return true,
+            _ => {}
+        }
+        if depth == 0 {
+            return word(i + 1) == "→";
+        }
     }
     false
 }
@@ -231,12 +259,23 @@ impl Line<'_> {
         })
     }
 
-    fn parameters(&mut self) -> Result<Option<Vec<Fragment>>, String> {
-        if self.token("(").is_none() {
-            return Ok(None);
-        }
+    /// Parameter names, and the input half of the signature when the types are
+    /// written beside them: `f(a: Int, b: Real)` gives `: Int × Real`.
+    fn parameters(&mut self) -> Result<(Option<Vec<Fragment>>, Vec<Fragment>), String> {
+        let Some(open) = self.token("(") else {
+            return Ok((None, vec![]));
+        };
         let mut params = Vec::<Fragment>::new();
-        if self.token(")").is_none() {
+        let mut signature = vec![];
+        if self.token(")").is_some() {
+            if self.rest.starts_with('→') {
+                signature.push(Fragment {
+                    text: ": ()".into(),
+                    ..open
+                });
+            }
+        } else {
+            let mut typed = None;
             loop {
                 let at = *self;
                 let name = self.name()?;
@@ -244,6 +283,17 @@ impl Line<'_> {
                     return Err(at.error("duplicate parameter"));
                 }
                 params.push(name);
+                let colon = self.token(":");
+                if *typed.get_or_insert(colon.is_some()) != colon.is_some() {
+                    return Err(at.error("give every parameter a type, or none of them"));
+                }
+                if let Some(colon) = colon {
+                    signature.push(Fragment {
+                        text: if signature.is_empty() { ":" } else { "×" }.into(),
+                        ..colon
+                    });
+                    signature.push(self.parameter_type()?);
+                }
                 if self.token(")").is_some() {
                     break;
                 }
@@ -251,7 +301,36 @@ impl Line<'_> {
                     .ok_or_else(|| self.error("expected ',' or ')' after parameter"))?;
             }
         }
-        Ok(Some(params))
+        Ok((Some(params), signature))
+    }
+
+    /// A type up to the `,` or `)` that ends its parameter.
+    fn parameter_type(&mut self) -> Result<Fragment, String> {
+        let mut depth = 0usize;
+        let mut end = self.rest.len();
+        for (at, c) in self.rest.char_indices() {
+            match c {
+                ',' | ')' if depth == 0 => {
+                    end = at;
+                    break;
+                }
+                '(' | '[' | '⟨' => depth += 1,
+                ')' | ']' | '⟩' => depth = depth.saturating_sub(1),
+                '×' | '→' if depth == 0 => {
+                    let mut at_type = *self;
+                    at_type.take(at);
+                    return Err(at_type.error(&format!(
+                        "put parentheses around a parameter type that contains '{c}'"
+                    )));
+                }
+                '←' => break,
+                _ => {}
+            }
+        }
+        if self.rest[..end].trim().is_empty() {
+            return Err(self.error("expected a type after ':'"));
+        }
+        Ok(self.take(end))
     }
 }
 
@@ -262,8 +341,8 @@ fn definition(
     suite: &[Line<'_>],
 ) -> Result<Definition, String> {
     let name = head.name()?;
-    let parameters = head.parameters()?;
-    let mut signature = vec![];
+    let (parameters, mut signature) = head.parameters()?;
+    let typed = !signature.is_empty();
     let mut effects = None;
     let mut no_suspend = None;
     let mut spec = None;
@@ -271,11 +350,14 @@ fn definition(
     let mut lines = suite.iter().copied().peekable();
     let mut arrow_line = head;
     let mut base = 0;
-    if head.rest.starts_with(':') {
+    if typed && head.rest.starts_with([':', '←']) {
+        return Err(head.error("expected '→' and a result type after typed parameters"));
+    }
+    if head.rest.starts_with(if typed { '→' } else { ':' }) {
         let n = head.rest.find('←').unwrap_or(head.rest.len());
         let part = head.take(n);
-        if part.text == ":" {
-            return Err(arrow_line.error("missing signature after ':'"));
+        if matches!(part.text.as_str(), ":" | "→") {
+            return Err(arrow_line.error(&format!("missing type after '{}'", part.text)));
         }
         signature.push(part);
     }
@@ -376,6 +458,9 @@ fn definition(
         arrow_line = line;
     } else {
         arrow_line = head;
+    }
+    if typed && !signature.iter().any(|part| part.text.starts_with('→')) {
+        return Err(arrow_line.error("expected '→' and a result type after typed parameters"));
     }
     let arrow = arrow_line
         .token("←")

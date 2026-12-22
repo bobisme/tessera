@@ -10,20 +10,20 @@ use self.measurements (Measurement, Reading, feed, finish, start)
 use self.report (changeTable, summaryTable)
 use self.summary (compare, summarize)
 
-main() : () → Result Unit String ←
+main() → Result Unit String ←
   given ← context("cannot read the arguments", cli.args())?
   words ← tryFold(addWord, noWords(), given)?
   command ← parse(words)?
   output ← perform(command)?
   context("cannot write the result", io.print(output))
 
-noWords() : () → Seq String ← []
+noWords() → Seq String ← []
 
-addWord(words, value) : Seq String × NativeString → Result (Seq String) String ←
+addWord(words: Seq String, value: NativeString) → Result (Seq String) String ←
   word ← context("an argument is not valid text", cli.decode(value))?
   Ok(seq.append(words, [word]))
 
-perform(command) : Command → Result String String ←
+perform(command: Command) → Result String String ←
   match command
     arguments.Summary(table) →
       rows ← read(table)?
@@ -33,7 +33,7 @@ perform(command) : Command → Result String String ←
       new ← read(after)?
       Ok(changeTable(compare(old, new)))
 
-read(table) : Table → Result (Seq Measurement) String ←
+read(table: Table) → Result (Seq Measurement) String ←
   path ← table.path
   state ← context(f"{path}: cannot read the file", fs.withFile(path, ReadOnly, file ↦ readChunks(table, file)))?
   reading ← state?
@@ -46,7 +46,7 @@ readChunks(table, file) ←
     Ok(state) → Ok(state)
     Err(state) → Ok(state)
 
-begin(table) : Table → Result Reading String ←
+begin(table: Table) → Result Reading String ←
   path ← table.path
   mapErr(error ↦ describe(path, error), start(table.by, table.value))
 

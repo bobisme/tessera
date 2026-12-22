@@ -785,7 +785,12 @@ fn resolve_in<'a>(
                             let s = declare(symbols, t, Kind::Parameter, false);
                             locals.insert(t.text, s);
                         }
-                        _ if name(t) => annotations.push(*t),
+                        _ if name(t)
+                            && head.get(k).is_none_or(|n| n.text != ":")
+                            && head[k - 2].text != "." =>
+                        {
+                            annotations.push(*t);
+                        }
                         _ => {}
                     }
                     if depth == 0 {
@@ -1817,6 +1822,9 @@ mod tree_agreement {
                 if tree.nodes[head].kind == NodeKind::Name {
                     out.push((Kind::Parameter, span(tree, head)));
                 }
+            }
+            NodeKind::TypedParameter => {
+                out.push((Kind::Parameter, span(tree, node.children[0])));
             }
             NodeKind::Parameters => {
                 for &c in &node.children {
