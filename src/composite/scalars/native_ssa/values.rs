@@ -49,6 +49,11 @@ pub(super) enum Operation<'a> {
         range: [usize; 2],
         invalid: SiteId,
     },
+    /// The nearest finite Real to a decimal spelling, if any.
+    RealFromDecimal {
+        callee: FunctionId,
+        invalid: SiteId,
+    },
     Interpolate {
         parts: Vec<Part<'a>>,
         concat: FunctionId,
@@ -283,6 +288,12 @@ pub(super) fn operation<'a>(
             callee: text(TextHelper::Trim, module, contracts)?,
             invalid: invalid_text(module)?,
         },
+        ScalarOp::Text(TextOp::RealFromDecimal, _) if *input == Kind::String => {
+            Operation::RealFromDecimal {
+                callee: text(TextHelper::Real, module, contracts)?,
+                invalid: invalid_text(module)?,
+            }
+        }
         ScalarOp::Text(TextOp::SliceBytes, [Some(start), Some(end)]) if *input == Kind::String => {
             Operation::SliceBytes {
                 callee: text(TextHelper::Slice, module, contracts)?,

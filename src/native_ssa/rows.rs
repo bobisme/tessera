@@ -263,7 +263,7 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
 
 /// Whether the module calls a helper that packages without `flat-values` lack.
 pub(crate) fn uses_values(module: Verified<'_>) -> bool {
-    let trim = "nc_utf8_trim_v1";
+    let texts = ["nc_utf8_trim_v1", "nc_utf8_to_f64_v1"];
     let same = "nc_seq_i64_same_v1";
     let names = [
         Helper::Same,
@@ -279,6 +279,8 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
     .map(|helper| helper.spec().0);
     module.functions.iter().any(|f| {
         f.body.is_none()
-            && ([trim, same].contains(&f.name.as_str()) || names.contains(&f.name.as_str()))
+            && (texts.contains(&f.name.as_str())
+                || f.name == same
+                || names.contains(&f.name.as_str()))
     })
 }

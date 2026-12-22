@@ -12,6 +12,7 @@ pub(crate) enum Helper {
     Lower,
     Trim,
     Compare,
+    Real,
     Copy,
     Release,
 }
@@ -28,13 +29,14 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
         Self::Lower,
         Self::Trim,
         Self::Compare,
+        Self::Real,
         Self::Copy,
         Self::Release,
     ];
@@ -69,6 +71,12 @@ impl Helper {
                 "nc_utf8_compare_v1",
                 &[LOAN, LOAN],
                 &[NUMBER, STATUS],
+                &[Effect::ReadMemory],
+            ),
+            Self::Real => (
+                "nc_utf8_to_f64_v1",
+                &[LOAN],
+                &[(Type::F64, ResultMode::Scalar), STATUS],
                 &[Effect::ReadMemory],
             ),
             Self::Copy => (

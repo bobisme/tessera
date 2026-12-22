@@ -533,8 +533,8 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 let bits = self.builder.ins().bitcast(bits, MemFlags::new(), value);
                 self.builder.ins().icmp_imm(IntCC::SignedLessThan, bits, 0)
             }
-            Op::CheckedF32ToI64(value) => {
-                let (value, failed) = f32_to_i64(&mut self.builder, scalar(value));
+            Op::CheckedFloatToI64(value) => {
+                let (value, failed) = float_to_i64(&mut self.builder, scalar(value));
                 flag = Some(failed);
                 value
             }
@@ -693,18 +693,21 @@ fn zero(builder: &mut FunctionBuilder<'_>, ty: cranelift_codegen::ir::Type) -> V
 
 /// Range check, then require an exact round trip. This needs no rounding
 /// instruction or libcall on the baseline target: the integer part of an
-/// in-range binary32 value is itself representable in binary32.
-fn f32_to_i64(builder: &mut FunctionBuilder<'_>, x: Value) -> (Value, Value) {
-    let low = builder
-        .ins()
-        .f32const(Ieee32::with_bits((i64::MIN as f32).to_bits()));
-    let high = builder
-        .ins()
-        .f32const(Ieee32::with_bits((-(i64::MIN as f32)).to_bits()));
+/// in-range value is itself representable at the value's own width.
+fn float_to_i64(builder: &mut FunctionBuilder<'_>, x: Value) -> (Value, Value) {
+    let ty = builder.func.dfg.value_type(x);
+    let [low, high] = [i64::MIN as f64, -(i64::MIN as f64)].map(|bound| {
+        if ty == F32 {
+            let bits = (bound as f32).to_bits();
+            builder.ins().f32const(Ieee32::with_bits(bits))
+        } else {
+            builder.ins().f64const(Ieee64::with_bits(bound.to_bits()))
+        }
+    });
     let above = builder.ins().fcmp(FloatCC::GreaterThanOrEqual, x, low);
     let below = builder.ins().fcmp(FloatCC::LessThan, x, high);
     let value = builder.ins().fcvt_to_sint_sat(I64, x);
-    let back = builder.ins().fcvt_from_sint(F32, value);
+    let back = builder.ins().fcvt_from_sint(ty, value);
     let integral = builder.ins().fcmp(FloatCC::Equal, back, x);
     let in_range = builder.ins().band(above, below);
     let exact = builder.ins().band(in_range, integral);

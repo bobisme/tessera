@@ -202,7 +202,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::CheckedHypot(lhs, rhs) => write!(f, "checked.hypot {lhs}, {rhs}"),
         Op::SignBit(value) => write!(f, "sign.bit {value}"),
         Op::I64ToF64(value) => write!(f, "i64.to_f64 {value}"),
-        Op::CheckedF32ToI64(value) => write!(f, "checked.f32_to_i64 {value}"),
+        Op::CheckedFloatToI64(value) => write!(f, "checked.float_to_i64 {value}"),
         Op::WrapAdd(lhs, rhs) => write!(f, "wrap.add {lhs}, {rhs}"),
         Op::WrapSub(lhs, rhs) => write!(f, "wrap.sub {lhs}, {rhs}"),
         Op::WrapMul(lhs, rhs) => write!(f, "wrap.mul {lhs}, {rhs}"),

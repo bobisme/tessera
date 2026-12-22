@@ -548,7 +548,7 @@ impl LoopBuilder<'_, '_> {
         self.fold(tokens, None, |b, position, _| {
             let value = b.load(ids, position, position)?;
             let converted =
-                b.b.emit(b.current, Op::CheckedF32ToI64(value), b.metadata.clone())?;
+                b.b.emit(b.current, Op::CheckedFloatToI64(value), b.metadata.clone())?;
             b.guard(converted[1], token, Some(position))?;
             let id = converted[0];
             let negative = b.one(Op::Compare(Compare::Lt, id, zero))?;

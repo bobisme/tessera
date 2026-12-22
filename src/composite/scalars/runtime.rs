@@ -801,7 +801,7 @@ impl Unary {
             (Self::ToF32, F32(x)) => Ok(F32(x)),
             (Self::Sqrt, Real(x)) if x >= 0.0 => Ok(Real(x.sqrt())),
             (Self::Sqrt, F32(x)) if x >= 0.0 => Ok(F32(x.sqrt())),
-            (Self::Sqrt, _) => Err("sqrt of a negative number".into()),
+            (Self::Sqrt, _) => Err(NEGATIVE_ROOT.into()),
             _ => unreachable!("checked scalar operand"),
         }
     }
@@ -815,11 +815,14 @@ pub(super) fn range_message((lo, hi): (i64, i64)) -> String {
     }
 }
 
+pub(super) const NOT_INTEGRAL: &str = "expected an integral value in Int range";
+pub(super) const NEGATIVE_ROOT: &str = "sqrt of a negative number";
+
 fn float_to_int(x: f64) -> Result<i64, String> {
     // i64::MAX rounds up to 2^63 as f64. Use an exclusive upper bound.
     let bound = -(i64::MIN as f64);
     if !(-bound..bound).contains(&x) || x.trunc() != x {
-        return Err("expected an integral value in Int range".into());
+        return Err(NOT_INTEGRAL.into());
     }
     Ok(x as i64)
 }

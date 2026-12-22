@@ -109,6 +109,18 @@ pub unsafe extern "C" fn nc_utf8_trim_v1(args: *const u64, out: *mut u64, _: *mu
     unsafe { write(out, result) }
 }
 
+/// The nearest binary64 to a decimal spelling. Status one is a spelling that
+/// Rust rejects or a value that is not finite, as in the interpreter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_to_f64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let result = unsafe { text(address, bytes) }.map_or([0, INVALID_UTF8], |s| {
+        let value = s.parse::<f64>().ok().filter(|value| value.is_finite());
+        value.map_or([0, 1], |value| [value.to_bits(), VALID])
+    });
+    unsafe { write(out, result) }
+}
+
 /// The Unicode White_Space property, a stable set of 25 scalars.
 pub(super) fn whitespace(ch: char) -> bool {
     matches!(ch, '\t'..='\r' | ' ' | '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'

@@ -296,7 +296,15 @@ fn evaluate(
         }
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => checked_real(real(get(*value)).exp()),
-        Op::CheckedSqrt(value) => checked_real(real(get(*value)).sqrt()),
+        Op::CheckedSqrt(value) => match get(*value) {
+            Value::Scalar(Constant::F32(bits)) => {
+                let result = f32::from_bits(bits).sqrt();
+                let failed = !result.is_finite();
+                let result = if failed { 0.0 } else { result };
+                Results::Checked(Constant::F32(result.to_bits()).into(), failed)
+            }
+            value => checked_real(real(value).sqrt()),
+        },
         Op::CheckedHypot(lhs, rhs) => checked_real(real(get(*lhs)).hypot(real(get(*rhs)))),
         Op::SignBit(value) => Results::One(
             Constant::Bool(match get(*value) {
@@ -305,12 +313,13 @@ fn evaluate(
             })
             .into(),
         ),
-        Op::CheckedF32ToI64(value) => {
-            let Value::Scalar(Constant::F32(bits)) = get(*value) else {
-                unreachable!("verified binary32 conversion")
+        Op::CheckedFloatToI64(value) => {
+            // Every binary32 value is also a binary64 value.
+            let x = match get(*value) {
+                Value::Scalar(Constant::F32(bits)) => f32::from_bits(bits).into(),
+                value => real(value),
             };
-            let x = f32::from_bits(bits);
-            let exact = x >= i64::MIN as f32 && x < -(i64::MIN as f32) && x.trunc() == x;
+            let exact = x >= i64::MIN as f64 && x < -(i64::MIN as f64) && x.trunc() == x;
             let result = if exact { x as i64 } else { 0 };
             Results::Checked(Constant::I64(result).into(), !exact)
         }

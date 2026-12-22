@@ -64,6 +64,15 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
         self.expect_type(value, self.ty(value)?, ty)
     }
 
+    fn float(&self, value: ValueId) -> Result<Type, Error> {
+        let ty = self.ty(value)?;
+        if matches!(ty, Type::F32 | Type::F64) {
+            Ok(ty)
+        } else {
+            Err(self.error(Problem::ExpectedNumeric(value)))
+        }
+    }
+
     pub(super) fn arity(
         &self,
         role: &'static str,
@@ -158,18 +167,16 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 vec![Type::F64, Type::BOOL]
             }
             Op::SignBit(value) => {
-                let ty = self.ty(*value)?;
-                if !matches!(ty, Type::F32 | Type::F64) {
-                    return Err(self.error(Problem::ExpectedNumeric(*value)));
-                }
+                self.float(*value)?;
                 vec![Type::BOOL]
             }
-            Op::CheckedExp(value) | Op::CheckedSqrt(value) => {
+            Op::CheckedExp(value) => {
                 self.expect(*value, Type::F64)?;
                 vec![Type::F64, Type::BOOL]
             }
-            Op::CheckedF32ToI64(value) => {
-                self.expect(*value, Type::F32)?;
+            Op::CheckedSqrt(value) => vec![self.float(*value)?, Type::BOOL],
+            Op::CheckedFloatToI64(value) => {
+                self.float(*value)?;
                 vec![Type::I64, Type::BOOL]
             }
             Op::I64ToF64(value) => {

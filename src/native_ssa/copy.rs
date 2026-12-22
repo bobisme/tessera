@@ -24,7 +24,7 @@ pub(super) fn remap(
             | Op::CheckedExp(a)
             | Op::CheckedSqrt(a)
             | Op::SignBit(a)
-            | Op::CheckedF32ToI64(a)
+            | Op::CheckedFloatToI64(a)
             | Op::Len(a) => value(a),
             Op::Checked(_, a, b)
             | Op::Compare(_, a, b)

@@ -44,7 +44,7 @@ function bound by the reference `f64::exp`; the LLVM call site is
 sets `failed` with a zero payload. Only an emitted object that uses it
 imports `exp`, and only then (or for `hypot`) does the packaged link add `-lm`. The
 dependency inventory reports the resulting `libm.so.6`.
-`checked.f32_to_i64` converts an `f32` exactly and produces `(value, failed)`;
+`checked.float_to_i64` converts an `f32` or `f64` exactly and produces `(value, failed)`;
 a fractional, non-finite or out-of-range input sets `failed` with a zero
 payload. It needs no rounding instruction or libcall.
 `i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
@@ -444,8 +444,8 @@ stops any later stage. Fusion treats `exp` as a region barrier.
 `einsum`, Real `softmax`, `layerNorm` and `attention`, and reverse passes use
 one kernel form: read-only operands, private zeroed buffers, then `i64`
 extents. The kernel derives its strides from the extents and checks every
-buffer length against them. `checked.sqrt` is the correctly rounded binary64
-square root, `checked.hypot` calls the C library function that `f64::hypot`
+buffer length against them. `checked.sqrt` is the correctly rounded square
+root at either width, `checked.hypot` calls the C library function that `f64::hypot`
 binds, and `sign.bit` separates the two signed zeros; `layerNorm` needs all
 three. Fusion treats each of these stages as a region barrier.
 

@@ -56,6 +56,7 @@ pub(crate) fn emit(
     }
     if module.uses(|op| matches!(op, Op::CheckedSqrt(_))) {
         ir.push_str("declare double @llvm.sqrt.f64(double)\n");
+        ir.push_str("declare float @llvm.sqrt.f32(float)\n");
     }
 
     let symbols = module
@@ -407,7 +408,10 @@ impl FunctionEmitter<'_, '_> {
                 self.real_call(&format!("@{EXP_SYMBOL}(double {}) #0", Name(*x)), results)
             }
             Op::CheckedSqrt(x) => {
-                self.real_call(&format!("@llvm.sqrt.f64(double {})", Name(*x)), results)
+                let ty = self.ty(*x);
+                let bits = if ty == Type::F32 { 32 } else { 64 };
+                let call = format!("@llvm.sqrt.f{bits}({} {})", llvm_type(ty), Name(*x));
+                self.float_call(ty, &call, results);
             }
             Op::CheckedHypot(x, y) => self.real_call(
                 &format!(
@@ -428,22 +432,23 @@ impl FunctionEmitter<'_, '_> {
                 )
                 .unwrap();
             }
-            Op::CheckedF32ToI64(argument) => {
+            Op::CheckedFloatToI64(argument) => {
                 let [value, failed] = results.as_slice() else {
                     unreachable!("verified checked conversion")
                 };
                 let (value, failed, x) = (Name(*value), Name(*failed), Name(*argument));
                 // `fptosi` is poison out of range, so convert a safe value.
-                // The bounds are -2^63 and 2^63 as binary32 (hex doubles).
+                // The bounds are -2^63 and 2^63, exact at both widths.
+                let ty = llvm_type(self.ty(*argument));
                 writeln!(
                     self.ir,
-                    "  {value}.above = fcmp oge float {x}, 0xC3E0000000000000
-  {value}.below = fcmp olt float {x}, 0x43E0000000000000
+                    "  {value}.above = fcmp oge {ty} {x}, 0xC3E0000000000000
+  {value}.below = fcmp olt {ty} {x}, 0x43E0000000000000
   {value}.range = and i1 {value}.above, {value}.below
-  {value}.safe = select i1 {value}.range, float {x}, float zeroinitializer
-  {value}.raw = fptosi float {value}.safe to i64
-  {value}.back = sitofp i64 {value}.raw to float
-  {value}.integral = fcmp oeq float {value}.back, {x}
+  {value}.safe = select i1 {value}.range, {ty} {x}, {ty} zeroinitializer
+  {value}.raw = fptosi {ty} {value}.safe to i64
+  {value}.back = sitofp i64 {value}.raw to {ty}
+  {value}.integral = fcmp oeq {ty} {value}.back, {x}
   {value}.exact = and i1 {value}.range, {value}.integral
   {failed} = xor i1 {value}.exact, true
   {value} = select i1 {failed}, i64 0, i64 {value}.raw"
@@ -520,15 +525,19 @@ impl FunctionEmitter<'_, '_> {
 
     /// Call a binary64 function and flag a non-finite result.
     fn real_call(&mut self, call: &str, results: &[ValueId]) {
+        self.float_call(Type::F64, call, results);
+    }
+
+    fn float_call(&mut self, ty: Type, call: &str, results: &[ValueId]) {
         let [value, failed] = results else {
-            unreachable!("verified checked binary64 call")
+            unreachable!("verified checked floating-point call")
         };
-        let (value, failed) = (Name(*value), Name(*failed));
-        writeln!(self.ir, "  {value}.raw = call double {call}").unwrap();
-        self.nonfinite(&value, &failed, Type::F64);
+        let (value, failed, llvm) = (Name(*value), Name(*failed), llvm_type(ty));
+        writeln!(self.ir, "  {value}.raw = call {llvm} {call}").unwrap();
+        self.nonfinite(&value, &failed, ty);
         writeln!(
             self.ir,
-            "  {value} = select i1 {failed}, double zeroinitializer, double {value}.raw"
+            "  {value} = select i1 {failed}, {llvm} zeroinitializer, {llvm} {value}.raw"
         )
         .unwrap();
     }

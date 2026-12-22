@@ -9,7 +9,7 @@ use crate::composite::scalars::native_ssa::{
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
+    BlockId, Compare, Constant, Edge, Error, Metadata, Op, SiteId, Terminator, Type, ValueId,
 };
 
 const STRING: Row = Row {
@@ -156,14 +156,11 @@ impl<'a> Lowering<'a> {
                     self.value(end),
                     bytes,
                 ];
-                let result = builder.emit(*block, Op::Call(callee, args), metadata.clone())?;
-                // Zero is a part, one a rejected range and two invalid UTF-8.
-                let two = int(builder, *block, 2, metadata)?;
-                let bad = Op::Compare(Compare::Eq, result[1], two);
-                let bad = one(builder, *block, bad, metadata)?;
-                guard(builder, block, bad, invalid, metadata)?;
-                let tag = one(builder, *block, Op::WrapSub(bytes, result[1]), metadata)?;
-                Ok(vec![tag, result[0]])
+                optional(builder, block, Op::Call(callee, args), invalid, metadata)
+            }
+            &Operation::RealFromDecimal { callee, invalid } => {
+                let call = Op::Call(callee, vec![self.value(source)]);
+                optional(builder, block, call, invalid, metadata)
             }
             Operation::Interpolate {
                 parts,
@@ -431,4 +428,23 @@ fn int(
     metadata: &Metadata,
 ) -> Result<ValueId, Error> {
     one(builder, block, Op::Const(Constant::I64(value)), metadata)
+}
+
+/// The Option lanes of a text helper whose status is zero for a value, one for
+/// none and two for invalid UTF-8.
+fn optional(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    call: Op,
+    invalid: SiteId,
+    metadata: &Metadata,
+) -> Result<Vec<ValueId>, Error> {
+    let result = builder.emit(*block, call, metadata.clone())?;
+    let two = int(builder, *block, 2, metadata)?;
+    let bad = Op::Compare(Compare::Eq, result[1], two);
+    let bad = one(builder, *block, bad, metadata)?;
+    guard(builder, block, bad, invalid, metadata)?;
+    let unit = int(builder, *block, 1, metadata)?;
+    let tag = one(builder, *block, Op::WrapSub(unit, result[1]), metadata)?;
+    Ok(vec![tag, result[0]])
 }

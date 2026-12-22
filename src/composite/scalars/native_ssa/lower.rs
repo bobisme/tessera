@@ -523,6 +523,14 @@ impl<'a> Lowering<'a> {
             Operation::Constant(value) => emit(builder, *block, Op::Const(value)),
             Operation::Alias => Ok(self.value(source)),
             Operation::I64ToF64 => emit(builder, *block, Op::I64ToF64(self.value(source))),
+            Operation::FloatToI64 => {
+                let op = Op::CheckedFloatToI64(self.value(source));
+                checked_op(builder, block, op, step)
+            }
+            Operation::Sqrt => {
+                let op = Op::CheckedSqrt(self.value(source));
+                checked_op(builder, block, op, step)
+            }
             Operation::Not => {
                 let no = emit(builder, *block, Op::Const(Constant::Bool(false)))?;
                 emit(
@@ -746,7 +754,17 @@ fn checked(
     [lhs, rhs]: [ValueId; 2],
     step: &Prepared<'_>,
 ) -> Result<ValueId, Error> {
-    let values = builder.emit(*block, Op::Checked(op, lhs, rhs), step.metadata.clone())?;
+    checked_op(builder, block, Op::Checked(op, lhs, rhs), step)
+}
+
+/// Emit an operation with a failure flag, and fail the step if it is set.
+fn checked_op(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    op: Op,
+    step: &Prepared<'_>,
+) -> Result<ValueId, Error> {
+    let values = builder.emit(*block, op, step.metadata.clone())?;
     if let Some(site) = step.failure {
         guard(builder, block, values[1], site, &step.metadata)?;
     }

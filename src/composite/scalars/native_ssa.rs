@@ -46,6 +46,9 @@ enum Operation<'a> {
     Constant(Constant),
     Alias,
     I64ToF64,
+    /// An exact Int, or a failure.
+    FloatToI64,
+    Sqrt,
     Negate(Type),
     Not,
     Binary {
@@ -1037,6 +1040,13 @@ impl Plan {
             ScalarOp::Unary(Unary::Not) => Operation::Not,
             ScalarOp::Unary(Unary::ToReal) if source.integer() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
+            ScalarOp::Unary(Unary::ToInt) if source.integer() => Operation::Alias,
+            ScalarOp::Unary(Unary::ToInt) if matches!(source, Kind::Real | Kind::F32) => {
+                Operation::FloatToI64
+            }
+            ScalarOp::Unary(Unary::Sqrt) if matches!(source, Kind::Real | Kind::F32) => {
+                Operation::Sqrt
+            }
             ScalarOp::Binary(op, rhs) => {
                 let lhs = step.src;
                 let types = [source, &self.slots[*rhs]].map(|kind| match kind {
@@ -1112,6 +1122,8 @@ impl Operation<'_> {
     fn failures(&self) -> (Option<&'static str>, Option<&'static str>) {
         match *self {
             Self::Negate(Type::I64) => (Some("integer overflow"), None),
+            Self::FloatToI64 => (Some(super::runtime::NOT_INTEGRAL), None),
+            Self::Sqrt => (Some(super::runtime::NEGATIVE_ROOT), None),
             Self::Contract { postcondition, .. } => (
                 Some(if postcondition {
                     "postcondition was false"

@@ -56,7 +56,7 @@ pub(super) fn f32_to_i64_fixture() -> (Module, FunctionId, String) {
         .define(id, plain(), |b| {
             let entry = b.entry();
             let input = b.params(entry)?[0];
-            let results = b.emit(entry, Op::CheckedF32ToI64(input), plain())?;
+            let results = b.emit(entry, Op::CheckedFloatToI64(input), plain())?;
             end(b, entry, Terminator::Return(results))
         })
         .unwrap();
@@ -191,6 +191,15 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
     let sqrt = define("sqrt", vec![Type::F64], checked.clone(), |p| {
         Op::CheckedSqrt(p[0])
     });
+    let sqrt32 = define(
+        "sqrt32",
+        vec![Type::F32],
+        vec![Type::F32, Type::BOOL],
+        |p| Op::CheckedSqrt(p[0]),
+    );
+    let whole = define("whole", vec![Type::F64], vec![Type::I64, Type::BOOL], |p| {
+        Op::CheckedFloatToI64(p[0])
+    });
     let hypot = define("hypot", vec![Type::F64; 2], checked, |p| {
         Op::CheckedHypot(p[0], p[1])
     });
@@ -207,7 +216,7 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
             Constant::F64(bits) => bits,
             Constant::F32(bits) => bits.into(),
             Constant::Bool(value) => value.into(),
-            _ => unreachable!("floating fixture"),
+            Constant::I64(value) => value as u64,
         };
         let values: Vec<_> = args.iter().copied().map(eval::Value::from).collect();
         let run = eval::execute(verified, id, &values, &mut [], eval::Limits::default());
@@ -250,6 +259,25 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
         f64::MAX,
         f64::MIN,
     ];
+    let two_63 = -(i64::MIN as f64);
+    for (x, expected) in [
+        (0.0, Some(0)),
+        (-0.0, Some(0)),
+        (-1.0, Some(-1)),
+        (9_007_199_254_740_993.0, Some(9_007_199_254_740_992)),
+        (-two_63, Some(i64::MIN)),
+        (two_63.next_down(), Some(9_223_372_036_854_774_784)),
+        (two_63, None),
+        ((-two_63).next_down(), None),
+        (0.5, None),
+        (-4_503_599_627_370_495.5, None),
+        (5e-324, None),
+        (f64::MAX, None),
+        (f64::MIN, None),
+    ] {
+        let expected = expected.map_or([0, 1], |value: i64| [value as u64, 0]);
+        case(whole, &[Constant::F64(f64::to_bits(x))], &expected);
+    }
     for x in values {
         let constant = Constant::F64(x.to_bits());
         case(sqrt, &[constant], &expect(x.sqrt()));
@@ -257,13 +285,23 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
         let single = x.clamp(f32::MIN.into(), f32::MAX.into()) as f32;
         let expected = [single.is_sign_negative().into()];
         case(sign32, &[Constant::F32(single.to_bits())], &expected);
+        let root = single.sqrt();
+        let expected = match root.is_finite() {
+            true => [root.to_bits().into(), 0],
+            false => [0, 1],
+        };
+        case(sqrt32, &[Constant::F32(single.to_bits())], &expected);
         for y in values {
             let args = [constant, Constant::F64(y.to_bits())];
             case(hypot, &args, &expect(x.hypot(y)));
         }
     }
     main.push_str("return 0; }\n");
-    (module, vec![sqrt, hypot, sign64, sign32], main)
+    (
+        module,
+        vec![sqrt, sqrt32, whole, hypot, sign64, sign32],
+        main,
+    )
 }
 
 #[test]
@@ -288,10 +326,7 @@ fn checked_exp_is_binary64_only() {
                 end(b, entry, Terminator::Return(results))
             })
             .unwrap_err();
-        assert!(
-            matches!(error.kind, Problem::Type { .. }),
-            "{ty}: {error}"
-        );
+        assert!(matches!(error.kind, Problem::Type { .. }), "{ty}: {error}");
     }
     let (module, ..) = exp_fixture();
     let text = module.verify().unwrap().dump(None);

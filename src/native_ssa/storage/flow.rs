@@ -409,7 +409,7 @@ impl Flow<'_> {
             | Op::CheckedHypot(..)
             | Op::SignBit(_)
             | Op::I64ToF64(_)
-            | Op::CheckedF32ToI64(_)
+            | Op::CheckedFloatToI64(_)
             | Op::WrapAdd(..)
             | Op::WrapSub(..)
             | Op::WrapMul(..)
