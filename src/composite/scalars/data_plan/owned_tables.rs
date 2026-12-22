@@ -369,12 +369,27 @@ mod tests {
              {reused} updates in place, {failures} failures"
         );
         // Guard against passing only because nothing was planned or reused.
-        assert!(planned > 100 && reused > 1_000 && failures > 50 && rejected == 0);
+        let programs = total as usize;
+        assert!(planned > programs / 4 && failures > programs / 8 && rejected == 0);
+        assert!(reused as u64 > total * 5 / 2);
     }
 
-    #[test]
-    fn random_loops_keep_results_and_failures() {
-        compare(0..400);
+    /// Fixed seed ranges, split so that they run in parallel.
+    macro_rules! random_loops {
+        ($($name:ident: $seeds:expr),* $(,)?) => {
+            $(#[test] fn $name() { compare($seeds) })*
+        };
+    }
+
+    random_loops! {
+        random_loops_0: 0..50,
+        random_loops_1: 50..100,
+        random_loops_2: 100..150,
+        random_loops_3: 150..200,
+        random_loops_4: 200..250,
+        random_loops_5: 250..300,
+        random_loops_6: 300..350,
+        random_loops_7: 350..400,
     }
 
     #[test]

@@ -131,7 +131,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     let requirement = root.join("requirement.json");
     fs::write(
         &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
+        distribution::build_shared(&runtime, &core, "cc").unwrap(),
     )
     .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -241,7 +241,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     let requirement = root.join("requirement.json");
     fs::write(
         &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
+        distribution::build_shared(&runtime, &core, "cc").unwrap(),
     )
     .unwrap();
     let program = |name: &str, text: &str| {
@@ -451,7 +451,7 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
     let requirement = root.join("requirement.json");
     fs::write(
         &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
+        distribution::build_shared(&runtime, &core, "cc").unwrap(),
     )
     .unwrap();
     // Each case gives stdout, or the operation and message suffix of the
@@ -703,7 +703,7 @@ fn four_way_native_conformance() {
     let requirement = root.join("requirement.json");
     fs::write(
         &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
+        distribution::build_shared(&runtime, &core, "cc").unwrap(),
     )
     .unwrap();
     for fixture in fixtures["programs"].as_array().unwrap() {

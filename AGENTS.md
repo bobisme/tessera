@@ -22,6 +22,7 @@ Tessera is an experimental **array programming language for AI agents**. Write a
   - Every workaround gets a bone, and a comment in the code naming it.
   - New special-case optimizations are paused unless a profile of a real program justifies one. Work already in progress may finish.
 - For synthesis research, see `bn show bn-2gs6` and `bn list -l research-frontier --state open,doing -n 0`. At a pivot, record the evidence and resume condition on the outgoing bone and mark the recommended experiment `research-next`.
+- Run tests with `cargo nextest run`. Split any test that it reports as slow (`bn-34nx`).
 - Do all work in maw (`maw --help`) workspaces.
 - Merge with `maw ws merge NAME --into default --destroy`. When integrating submissions through another workspace, verify their work landed, then destroy the merged source workspaces too. Preserve active work and any unmerged changes.
 - Use the `investigation` skill for root-cause analysis, performance measurements, competing explanations, and other work requiring several pieces of evidence. If unavailable, run `investigation docs agents`.

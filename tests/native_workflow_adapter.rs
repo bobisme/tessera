@@ -240,7 +240,7 @@ mod emitted {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
         fs::write(
             &requirement,
-            distribution::build(&runtime, &core, "cc").unwrap(),
+            distribution::build_shared(&runtime, &core, "cc").unwrap(),
         )
         .unwrap();
         let source = root.join("main.tes");

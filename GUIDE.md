@@ -11,6 +11,10 @@ cargo run -- inspect examples/day1.tes examples/day1.txt
 cargo test
 ```
 
+`cargo nextest run` runs the same tests faster, because it runs test files in
+parallel. It takes the same filters, such as `--lib` or `--test cli`. It skips
+documentation tests; run those with `cargo test --doc`.
+
 Add `--json` to `run`, `inspect` or `build` to receive a JSON failure object
 on the last stderr line, with a nonzero exit status. Successful output keeps its usual
 format. Use `class` for decisions and `message` for display. The object can

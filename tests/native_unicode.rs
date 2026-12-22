@@ -108,7 +108,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
     let requirement = root.join("requirement.json");
     fs::write(
         &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
+        distribution::build_shared(&runtime, &core, "cc").unwrap(),
     )
     .unwrap();
     let ordinary_source = root.join("ordinary.tes");

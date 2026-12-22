@@ -57,7 +57,24 @@ fn checked(command: &mut Command) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Build a distribution from scratch, in a private build directory.
 pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String, String> {
+    build_in(root, source, compiler, None)
+}
+
+/// Build a test package, reusing launcher archives that Cargo finds up to date.
+/// Cargo's lock covers concurrent test processes. Only tests may share them.
+#[allow(dead_code)]
+pub(crate) fn build_shared(root: &Path, source: &Path, compiler: &str) -> Result<String, String> {
+    build_in(root, source, compiler, Some(&launcher_build::shared()))
+}
+
+fn build_in(
+    root: &Path,
+    source: &Path,
+    compiler: &str,
+    shared: Option<&Path>,
+) -> Result<String, String> {
     let target = env!("TESSERA_REPLAY_TARGET");
     if target != "x86_64-unknown-linux-gnu" {
         return Err(format!("unsupported distribution target {target}"));
@@ -234,8 +251,10 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
+    // Each variant writes the same archive name, so each has its own directory.
+    let launcher_target = shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let (mut command, archive) =
-        launcher_build::archive(runtime_dir, &stage.join("launcher-target"));
+        launcher_build::archive(runtime_dir, &launcher_target.join("plain"));
     checked(&mut command)?;
     for (file, roots) in [
         (LAUNCHER_FILE, launcher_build::ROOTS),
@@ -254,7 +273,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     }
     let provider_object = stage.join(PROVIDER_FILE);
     let (mut command, archive) =
-        launcher_build::archive_with_provider(runtime_dir, &stage.join("launcher-target"), true);
+        launcher_build::archive_with_provider(runtime_dir, &launcher_target.join("provider"), true);
     checked(&mut command)?;
     checked(
         Command::new(&cc)

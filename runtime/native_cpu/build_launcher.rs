@@ -28,6 +28,12 @@ pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+/// Launcher builds that test processes share.
+#[allow(dead_code)]
+pub(crate) fn shared() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-launcher")
+}
+
 pub(crate) fn archive(source: &Path, target_dir: &Path) -> (Command, PathBuf) {
     archive_with_provider(source, target_dir, false)
 }

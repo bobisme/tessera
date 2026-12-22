@@ -142,197 +142,318 @@ fn stock_text_build_uses_rustc_without_cargo() {
     );
 }
 
-#[test]
-fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let source = root.join("main.tes");
-    fs::write(
+type TextCase<'a> = (&'a str, &'a str, &'a [&'a [u8]]);
+const TEXT_CASES: &[TextCase<'_>] = &[
+    (
+        "text",
+        include_str!("../performance/native-ir/fixtures/text.tes"),
+        &[
+            br#"[""]"#,
+            br#"["abc"]"#,
+            br#"["abcx"]"#,
+            "[\"e\u{301}♥\"]".as_bytes(),
+            br#"["a\u0000b\u03bb"]"#,
+            br#"["\ud83d\udc08\ud83d\udc08"]"#,
+            br#"["   "]"#,
+            "[\"λ\\n🍐💛\"]".as_bytes(),
+            br#"["\ud800"]"#,
+            b"[\"\xff\"]",
+            b"[\"x\0y\"]",
+            b"[",
+            b"{}",
+            b"[42]",
+            b"[]",
+            br#"["x","y"]"#,
+            br#"["x"] trailing"#,
+        ],
+    ),
+    (
+        "substring",
+        "main(text) : String → String ← slice(1, 3, text)\n",
+        &["[\"a😀\\u0000é\"]".as_bytes(), br#"["ab"]"#, br#"["abc"]"#],
+    ),
+    (
+        "byte-boundaries",
+        "use std.text (sliceBytes)\nmain(text, start, end) : String × Int × Int → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
+        &[
+            "[\"a😀\\u0000\",1,6]".as_bytes(),
+            "[\"a😀\",2,5]".as_bytes(),
+            br#"["a",-1,0]"#,
+            br#"["",0,0]"#,
+            br#"["x",0.0,1]"#,
+        ],
+    ),
+    (
+        "split-count",
+        "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+        &[
+            br#"["\u0000a\u0000\u0000","\u0000"]"#,
+            br#"["",","]"#,
+            br#"["abc",""]"#,
+            "[\"😀😀é\",\"😀\"]".as_bytes(),
+        ],
+    ),
+];
+
+/// Nested products and tuples still refuse before publication.
+const REFUSED_PRODUCTS: &[(&str, &str, &str)] = &[
+    (
+        "nested-vector",
+        "main(xs) ←\n  ⟨outer: ⟨total: sum xs ∥ size: length xs⟩ ∥ n: length xs⟩\n",
+        "native vectors require one flat result or a flat named record",
+    ),
+    (
+        "tuple-vector",
+        "main(xs) ← (sum xs, length xs)\n",
+        "native vectors require one flat result or a flat named record",
+    ),
+    (
+        "nested-array",
+        "main(a,b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: Vec Int m⟩\n  ← ⟨p: ⟨q: a⟩ ∥ r: b⟩\n",
+        "native arrays require one flat result or a flat named record",
+    ),
+    (
+        "tuple-array",
+        "main(a,b) : Vec Int n × Vec Int m → (Vec Int n, Vec Int m) ← (a, b)\n",
+        "native arrays require one flat result or a flat named record",
+    ),
+    (
+        "owned-field",
+        "main(s) : String → ⟨a: String ∥ n: Int⟩ ← ⟨a: s ∥ n: length s⟩\n",
+        "native SSA requires one scalar result",
+    ),
+];
+
+/// Sources, a runtime package and tool directories without a Rust toolchain.
+/// Every test owns one, so tests run in any order and in parallel.
+struct Packaged {
+    dir: tempfile::TempDir,
+    no_clang: PathBuf,
+    clang: Option<PathBuf>,
+}
+
+impl Packaged {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("main.tes");
+        fs::write(
         &source,
         "use helper (twice)\nmain(x, y) : Int × Int → Int ← if x < 0 then x else twice(quotient(x, y))\n",
     ).unwrap();
-    fs::write(
-        root.join("helper.tes"),
-        "pub twice(x) : Int → Int ← x + x\n",
-    )
-    .unwrap();
-    fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
-    // The deployment fixture: `frequencies` is unreachable from `main`.
-    fs::write(
-        root.join("take.tes"),
-        include_str!("fixtures/native-deployment/numerical.tes"),
-    )
-    .unwrap();
-    fs::write(
-        root.join("array.tes"),
-        "f(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("matrix.tes"),
-        "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
-    )
-    .unwrap();
-    let unsupported = root.join("unsupported.tes");
-    fs::write(
-        &unsupported,
-        "use std.io (print)\nf(s) : String → Result Unit IOError ← print(s)\n",
-    )
-    .unwrap();
-    let frozen: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-        "../src/composite/arrays/native_ssa/tests/trial_inputs.json"
-    ))
-    .unwrap();
-    let frozen_text = frozen
-        .iter()
-        .filter(|row| row["name"] == "text")
-        .map(|row| serde_json::to_vec(&serde_json::json!([row["input"]])).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(frozen_text.len(), 8);
-    type TextCase<'a> = (&'a str, &'a str, &'a [&'a [u8]]);
-    let text_cases: &[TextCase<'_>] = &[
-        (
-            "text",
-            include_str!("../performance/native-ir/fixtures/text.tes"),
-            &[
-                br#"[""]"#,
-                br#"["abc"]"#,
-                br#"["abcx"]"#,
-                "[\"e\u{301}♥\"]".as_bytes(),
-                br#"["a\u0000b\u03bb"]"#,
-                br#"["\ud83d\udc08\ud83d\udc08"]"#,
-                br#"["   "]"#,
-                "[\"λ\\n🍐💛\"]".as_bytes(),
-                br#"["\ud800"]"#,
-                b"[\"\xff\"]",
-                b"[\"x\0y\"]",
-                b"[",
-                b"{}",
-                b"[42]",
-                b"[]",
-                br#"["x","y"]"#,
-                br#"["x"] trailing"#,
-            ],
-        ),
-        (
-            "substring",
-            "main(text) : String → String ← slice(1, 3, text)\n",
-            &["[\"a😀\\u0000é\"]".as_bytes(), br#"["ab"]"#, br#"["abc"]"#],
-        ),
-        (
-            "byte-boundaries",
-            "use std.text (sliceBytes)\nmain(text, start, end) : String × Int × Int → Int ←\n  match sliceBytes(text, start, end)\n    Ok(part) → length(part)\n    Err(_) → -1\n",
-            &[
-                "[\"a😀\\u0000\",1,6]".as_bytes(),
-                "[\"a😀\",2,5]".as_bytes(),
-                br#"["a",-1,0]"#,
-                br#"["",0,0]"#,
-                br#"["x",0.0,1]"#,
-            ],
-        ),
-        (
-            "split-count",
-            "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
-            &[
-                br#"["\u0000a\u0000\u0000","\u0000"]"#,
-                br#"["",","]"#,
-                br#"["abc",""]"#,
-                "[\"😀😀é\",\"😀\"]".as_bytes(),
-            ],
-        ),
-    ];
-    for (name, source, _) in text_cases {
-        fs::write(root.join(format!("{name}.tes")), source).unwrap();
-    }
-    fs::write(
-        root.join("fusion.tes"),
-        "main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("reuse.tes"),
-        "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
-    )
-    .unwrap();
-    // Flat named records: two helper calls, reordered vector fields, and a
-    // published field that is also the boundary of a fused region.
-    fs::write(
-        root.join("helpers.tes"),
-        include_str!("fixtures/backends/repeated-helper.tes"),
-    )
-    .unwrap();
-    fs::write(
-        root.join("products.tes"),
-        include_str!("fixtures/backends/record.tes"),
-    )
-    .unwrap();
-    fs::write(
+        fs::write(
+            root.join("helper.tes"),
+            "pub twice(x) : Int → Int ← x + x\n",
+        )
+        .unwrap();
+        fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
+        // The deployment fixture: `frequencies` is unreachable from `main`.
+        fs::write(
+            root.join("take.tes"),
+            include_str!("fixtures/native-deployment/numerical.tes"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("array.tes"),
+            "f(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("matrix.tes"),
+            "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+        )
+        .unwrap();
+        let unsupported = root.join("unsupported.tes");
+        fs::write(
+            &unsupported,
+            "use std.io (print)\nf(s) : String → Result Unit IOError ← print(s)\n",
+        )
+        .unwrap();
+        for (name, source, _) in TEXT_CASES {
+            fs::write(root.join(format!("{name}.tes")), source).unwrap();
+        }
+        fs::write(
+            root.join("fusion.tes"),
+            "main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("reuse.tes"),
+            "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
+        )
+        .unwrap();
+        // Flat named records: two helper calls, reordered vector fields, and a
+        // published field that is also the boundary of a fused region.
+        fs::write(
+            root.join("helpers.tes"),
+            include_str!("fixtures/backends/repeated-helper.tes"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("products.tes"),
+            include_str!("fixtures/backends/record.tes"),
+        )
+        .unwrap();
+        fs::write(
         root.join("fields.tes"),
         "main(a) : Vec Int n → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum (b + a)⟩\n",
     )
     .unwrap();
-    // Nested products and tuples still refuse before publication.
-    let refused_products = [
-        (
-            "nested-vector",
-            "main(xs) ←\n  ⟨outer: ⟨total: sum xs ∥ size: length xs⟩ ∥ n: length xs⟩\n",
-            "native vectors require one flat result or a flat named record",
-        ),
-        (
-            "tuple-vector",
-            "main(xs) ← (sum xs, length xs)\n",
-            "native vectors require one flat result or a flat named record",
-        ),
-        (
-            "nested-array",
-            "main(a,b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: Vec Int m⟩\n  ← ⟨p: ⟨q: a⟩ ∥ r: b⟩\n",
-            "native arrays require one flat result or a flat named record",
-        ),
-        (
-            "tuple-array",
-            "main(a,b) : Vec Int n × Vec Int m → (Vec Int n, Vec Int m) ← (a, b)\n",
-            "native arrays require one flat result or a flat named record",
-        ),
-        (
-            "owned-field",
-            "main(s) : String → ⟨a: String ∥ n: Int⟩ ← ⟨a: s ∥ n: length s⟩\n",
-            "native SSA requires one scalar result",
-        ),
-    ];
-    for (name, source, _) in refused_products {
-        fs::write(root.join(format!("{name}.tes")), source).unwrap();
-    }
-    fs::write(
-        root.join("effect.tes"),
-        "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
-    )
-    .unwrap();
-    let runtime = root.join("runtime");
-    fs::create_dir(&runtime).unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
-    let requirement = root.join("requirement.json");
-    fs::write(
-        &requirement,
-        distribution::build(&runtime, &core, "cc").unwrap(),
-    )
-    .unwrap();
-    let runtime_requirement: serde_json::Value =
-        serde_json::from_slice(&fs::read(&requirement).unwrap()).unwrap();
-    assert!(
-        runtime_requirement["identity"]["features"]
-            .as_array()
+        for (name, source, _) in REFUSED_PRODUCTS {
+            fs::write(root.join(format!("{name}.tes")), source).unwrap();
+        }
+        fs::write(
+            root.join("effect.tes"),
+            "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
+        )
+        .unwrap();
+        let runtime = root.join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let core =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
+        let requirement = root.join("requirement.json");
+        fs::write(
+            &requirement,
+            distribution::build_shared(&runtime, &core, "cc").unwrap(),
+        )
+        .unwrap();
+        let runtime_requirement: serde_json::Value =
+            serde_json::from_slice(&fs::read(&requirement).unwrap()).unwrap();
+        assert!(
+            runtime_requirement["identity"]["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f == "text")
+        );
+        let mut missing_text = runtime_requirement;
+        missing_text["identity"]["features"]
+            .as_array_mut()
             .unwrap()
-            .iter()
-            .any(|f| f == "text")
-    );
-    let mut missing_text = runtime_requirement;
-    missing_text["identity"]["features"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|f| f != "text");
-    let missing_text_requirement = root.join("no-text-requirement.json");
-    fs::write(&missing_text_requirement, missing_text.to_string()).unwrap();
+            .retain(|f| f != "text");
+        let missing_text_requirement = root.join("no-text-requirement.json");
+        fs::write(&missing_text_requirement, missing_text.to_string()).unwrap();
 
+        let no_clang = tool_path(root, "no-clang", false);
+        let clang = tool("clang-23").map(|_| tool_path(root, "llvm-tools", true));
+        Self {
+            dir,
+            no_clang,
+            clang,
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Tools for a backend, or `None` if this host or build cannot run it.
+    fn tools(&self, backend: &str) -> Option<&Path> {
+        match backend {
+            "cranelift" => cfg!(feature = "native-cranelift").then_some(self.no_clang.as_path()),
+            "llvm" => self.clang.as_deref(),
+            _ => unreachable!("{backend}"),
+        }
+    }
+
+    fn build(&self, backend: &str, input: &Path, destination: &Path, path: &Path) -> Command {
+        let mut command = Command::new(TESSERA);
+        command
+            .arg("build")
+            .arg(input)
+            .arg("-o")
+            .arg(destination)
+            .args(["--backend", backend, "--runtime-dir"])
+            .arg(self.root().join("runtime"))
+            .arg("--runtime-requirement")
+            .arg(self.root().join("requirement.json"))
+            .env("PATH", path)
+            .env("CUDA_VISIBLE_DEVICES", "");
+        command
+    }
+}
+
+/// Dumps must not depend on the backend.
+#[derive(Default)]
+struct Dumps(BTreeMap<String, String>);
+
+impl Dumps {
+    fn compare(&mut self, name: &str, text: &str) {
+        if let Some(previous) = self.0.insert(name.to_owned(), text.to_owned()) {
+            assert_eq!(previous, text, "{name}");
+        }
+    }
+}
+
+macro_rules! on_each_backend {
+    ($($name:ident),* $(,)?) => {
+        mod cranelift {
+            $(#[test] fn $name() { super::on_backend("cranelift", super::$name) })*
+        }
+        mod llvm {
+            $(#[test] fn $name() { super::on_backend("llvm", super::$name) })*
+        }
+    };
+}
+
+on_each_backend! {
+    flat_collections,
+    contract_programs,
+    task_programs,
+    ordered_provider,
+    file_effects,
+    text_programs,
+    refusals,
+}
+
+fn on_backend(backend: &str, check: fn(&Packaged, &str, &Path)) {
+    let packaged = Packaged::new();
+    if let Some(path) = packaged.tools(backend) {
+        check(&packaged, backend, path);
+    }
+}
+
+fn flat_collections(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    flat::verify(packaged.root(), backend, path, &build);
+}
+
+fn contract_programs(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    contracts::verify(packaged.root(), backend, path, &build);
+}
+
+fn task_programs(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    tasks::verify(packaged.root(), backend, path, &build);
+}
+
+fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {
+    provider::verify(packaged.root(), backend, path, |source, dest| {
+        packaged.build(backend, source, dest, path)
+    });
+}
+
+fn file_effects(packaged: &Packaged, backend: &str, path: &Path) {
+    files::verify(packaged.root(), backend, path, |source, dest| {
+        packaged.build(backend, source, dest, path)
+    });
+}
+
+#[test]
+fn scalar_programs_and_snapshots() {
+    let packaged = Packaged::new();
+    let root = packaged.root();
+    let source = root.join("main.tes");
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
     let stock = root.join("stock");
     success(
         &Command::new(TESSERA)
@@ -343,47 +464,12 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             .output()
             .unwrap(),
     );
-    let no_clang = tool_path(root, "no-clang", false);
-    let clang = tool("clang-23").map(|_| tool_path(root, "llvm-tools", true));
-    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
-        let mut command = Command::new(TESSERA);
-        command
-            .arg("build")
-            .arg(input)
-            .arg("-o")
-            .arg(destination)
-            .args(["--backend", backend, "--runtime-dir"])
-            .arg(&runtime)
-            .arg("--runtime-requirement")
-            .arg(&requirement)
-            .env("PATH", path)
-            .env("CUDA_VISIBLE_DEVICES", "");
-        command
-    };
-    let mut dumps = BTreeMap::new();
-    let mut compare_dump = |name, text: &str| {
-        if let Some(previous) = dumps.insert(name, text.to_owned()) {
-            assert_eq!(previous, text, "{name}");
-        }
-    };
-    for (backend, path) in [
-        (
-            "cranelift",
-            cfg!(feature = "native-cranelift").then_some(no_clang.as_path()),
-        ),
-        ("llvm", clang.as_deref()),
-    ] {
-        let Some(path) = path else { continue };
+    let mut dumps = Dumps::default();
+    for backend in ["cranelift", "llvm"] {
+        let Some(path) = packaged.tools(backend) else {
+            continue;
+        };
         let destination = root.join(backend);
-        flat::verify(root, backend, path, &build);
-        contracts::verify(root, backend, path, &build);
-        tasks::verify(root, backend, path, &build);
-        provider::verify(root, backend, path, |source, dest| {
-            build(backend, source, dest, path)
-        });
-        files::verify(root, backend, path, |source, dest| {
-            build(backend, source, dest, path)
-        });
         let dump = root.join(format!("{backend}.ssa"));
         let result = build(backend, &source, &destination, path)
             .arg("--dump-ssa")
@@ -431,7 +517,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         assert!(text.contains("checked.div"), "{text}");
         assert!(text.contains("helper.tes"), "{text}");
         assert!(text.contains("fusion=not-applicable"), "{text}");
-        compare_dump("scalar", &text);
+        dumps.compare("scalar", &text);
 
         let snapshot_dump = snapshots::verify(
             root,
@@ -442,7 +528,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             path,
             |input, output| build(backend, input, output, path),
         );
-        compare_dump("snapshots", &snapshot_dump);
+        dumps.compare("snapshots", &snapshot_dump);
 
         for input in ["6 3", "-7 0", "1 0", "9223372036854775807 1", "one two"] {
             let expected = call(Command::new(&stock).arg("--json"), path, input);
@@ -470,6 +556,21 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             .unwrap();
         assert!(!error.status.success() && !rejected.exists());
         assert_eq!(fs::read_to_string(&dump).unwrap(), text);
+    }
+}
+
+#[test]
+fn array_programs() {
+    let packaged = Packaged::new();
+    let root = packaged.root();
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    let mut dumps = Dumps::default();
+    for backend in ["cranelift", "llvm"] {
+        let Some(path) = packaged.tools(backend) else {
+            continue;
+        };
         let matrix_rows: &[(&str, &[&str])] = &[
             ("1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
             ("", &["--dims", "m=2,k=0,n=3"]),
@@ -552,7 +653,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             success(&result);
             if explain {
                 let text = fs::read_to_string(dump).unwrap();
-                compare_dump(name, &text);
+                dumps.compare(name, &text);
                 assert!(text.contains("comparison-path=ordered"), "{text}");
                 let explanations: &[&str] = match name {
                     "fusion" => &[
@@ -610,7 +711,12 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                     assert_eq!(text.matches("\nfn").count(), 1, "{text}");
                     assert!(!text.contains("frequencies") && !text.contains("unselected"));
                     let artifact = fs::read(&executable).unwrap();
-                    for absent in [&b"frequencies"[..], b"unselected", b"nc_rows_f", b"tessera_fn_1"] {
+                    for absent in [
+                        &b"frequencies"[..],
+                        b"unselected",
+                        b"nc_rows_f",
+                        b"tessera_fn_1",
+                    ] {
                         assert!(
                             !artifact.windows(absent.len()).any(|w| w == absent),
                             "{}",
@@ -656,151 +762,191 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                 }
             }
         }
-        for (name, _, rows) in text_cases {
-            let input_source = root.join(format!("{name}.tes"));
-            let executable = root.join(format!("{backend}-{name}"));
-            success(
-                &build(backend, &input_source, &executable, path)
-                    .output()
-                    .unwrap(),
-            );
-            let frozen = if *name == "text" {
-                frozen_text.as_slice()
-            } else {
-                &[]
-            };
-            for input in rows.iter().copied().chain(frozen.iter().map(Vec::as_slice)) {
-                for flags in [&[][..], &["--json"][..]] {
-                    let expected = call_bytes(
-                        Command::new(TESSERA)
-                            .arg("run")
-                            .arg(&input_source)
-                            .args(flags),
-                        path,
-                        input,
-                    );
-                    let actual = call_bytes(Command::new(&executable).args(flags), path, input);
-                    assert_eq!(
-                        (actual.status, actual.stdout, actual.stderr),
-                        (expected.status, expected.stdout, expected.stderr),
-                        "{backend} {name} {} {flags:?}",
-                        String::from_utf8_lossy(input)
-                    );
-                }
+    }
+}
+
+fn text_programs(packaged: &Packaged, backend: &str, path: &Path) {
+    let root = packaged.root();
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    let frozen: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../src/composite/arrays/native_ssa/tests/trial_inputs.json"
+    ))
+    .unwrap();
+    let frozen_text = frozen
+        .iter()
+        .filter(|row| row["name"] == "text")
+        .map(|row| serde_json::to_vec(&serde_json::json!([row["input"]])).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(frozen_text.len(), 8);
+    for (name, _, rows) in TEXT_CASES {
+        let input_source = root.join(format!("{name}.tes"));
+        let executable = root.join(format!("{backend}-{name}"));
+        success(
+            &build(backend, &input_source, &executable, path)
+                .output()
+                .unwrap(),
+        );
+        let frozen = if *name == "text" {
+            frozen_text.as_slice()
+        } else {
+            &[]
+        };
+        for input in rows.iter().copied().chain(frozen.iter().map(Vec::as_slice)) {
+            for flags in [&[][..], &["--json"][..]] {
+                let expected = call_bytes(
+                    Command::new(TESSERA)
+                        .arg("run")
+                        .arg(&input_source)
+                        .args(flags),
+                    path,
+                    input,
+                );
+                let actual = call_bytes(Command::new(&executable).args(flags), path, input);
+                assert_eq!(
+                    (actual.status, actual.stdout, actual.stderr),
+                    (expected.status, expected.stdout, expected.stderr),
+                    "{backend} {name} {} {flags:?}",
+                    String::from_utf8_lossy(input)
+                );
             }
-            if *name == "text" {
-                let input_file = root.join("text.json");
-                fs::write(&input_file, br#"["a\u0000b\u03bb"]"#).unwrap();
+        }
+        if *name == "text" {
+            let input_file = root.join("text.json");
+            fs::write(&input_file, br#"["a\u0000b\u03bb"]"#).unwrap();
+            let expected = call(
+                Command::new(TESSERA)
+                    .arg("run")
+                    .arg(&input_source)
+                    .arg(&input_file),
+                path,
+                "",
+            );
+            let actual = call(Command::new(&executable).arg(&input_file), path, "");
+            success(&expected);
+            success(&actual);
+            assert_eq!(actual.stdout, expected.stdout);
+        }
+        if matches!(*name, "text" | "split-count") {
+            for memory in ["--max-memory=0", "--max-memory=7", "--max-memory=100"] {
+                let input = if *name == "text" {
+                    r#"["a\u0000b"]"#
+                } else {
+                    r#"["a",","]"#
+                };
                 let expected = call(
                     Command::new(TESSERA)
                         .arg("run")
                         .arg(&input_source)
-                        .arg(&input_file),
+                        .args([memory, "--json"]),
                     path,
-                    "",
+                    input,
                 );
-                let actual = call(Command::new(&executable).arg(&input_file), path, "");
-                success(&expected);
-                success(&actual);
-                assert_eq!(actual.stdout, expected.stdout);
+                let actual = call(
+                    Command::new(&executable).args([memory, "--json"]),
+                    path,
+                    input,
+                );
+                assert_eq!(
+                    (actual.status, actual.stdout, actual.stderr),
+                    (expected.status, expected.stdout, expected.stderr),
+                    "{backend} {name} {memory}"
+                );
             }
-            if matches!(*name, "text" | "split-count") {
-                for memory in ["--max-memory=0", "--max-memory=7", "--max-memory=100"] {
-                    let input = if *name == "text" {
-                        r#"["a\u0000b"]"#
-                    } else {
-                        r#"["a",","]"#
-                    };
-                    let expected = call(
-                        Command::new(TESSERA)
-                            .arg("run")
-                            .arg(&input_source)
-                            .args([memory, "--json"]),
-                        path,
-                        input,
-                    );
-                    let actual = call(
-                        Command::new(&executable).args([memory, "--json"]),
-                        path,
-                        input,
-                    );
-                    assert_eq!(
-                        (actual.status, actual.stdout, actual.stderr),
-                        (expected.status, expected.stdout, expected.stderr),
-                        "{backend} {name} {memory}"
-                    );
-                }
-            }
-        }
-        let reject = || {
-            build(backend, &unsupported, &rejected, path)
-                .arg("--json")
-                .output()
-                .unwrap()
-        };
-        let error = reject();
-        assert!(!error.status.success() && !rejected.exists());
-        assert_eq!(error.stderr, reject().stderr);
-        assert!(
-            String::from_utf8_lossy(&error.stderr)
-                .contains("ordered host effects are not supported")
-        );
-        for fixture in ["concurrent-pair.tes", "native-task-owners.tes"] {
-            let source = Path::new("tests/fixtures/tasks").join(fixture);
-            let task = build(backend, &source, &rejected, path)
-                .arg("--json")
-                .output()
-                .unwrap();
-            assert_eq!(task.status.code(), Some(1), "{backend}: {fixture}");
-            assert!(task.stdout.is_empty() && !rejected.exists());
-            let failure: serde_json::Value = serde_json::from_slice(&task.stderr).unwrap();
-            assert_eq!(failure["class"], "unsupported_target");
-            assert_eq!(failure["target"], "native-ssa");
-            assert_eq!(
-                failure["message"],
-                "ordered host effects are not supported by native SSA"
-            );
-        }
-        let no_text = Command::new(TESSERA)
-            .arg("build")
-            .arg(root.join("text.tes"))
-            .arg("-o")
-            .arg(&rejected)
-            .args(["--backend", backend, "--runtime-dir"])
-            .arg(&runtime)
-            .arg("--runtime-requirement")
-            .arg(&missing_text_requirement)
-            .arg("--json")
-            .env("PATH", path)
-            .output()
-            .unwrap();
-        assert!(!no_text.status.success() && !rejected.exists());
-        assert!(
-            String::from_utf8_lossy(&no_text.stderr)
-                .contains("packaged runtime does not advertise text")
-        );
-        let effect = build(backend, &root.join("effect.tes"), &rejected, path)
-            .arg("--native-fusion")
-            .arg("--json")
-            .output()
-            .unwrap();
-        assert!(!effect.status.success() && !rejected.exists());
-        assert!(String::from_utf8_lossy(&effect.stderr).contains("ordered host effects"));
-        for (name, _, message) in refused_products {
-            let refusal = build(backend, &root.join(format!("{name}.tes")), &rejected, path)
-                .arg("--json")
-                .output()
-                .unwrap();
-            assert_eq!(refusal.status.code(), Some(1), "{backend}: {name}");
-            assert!(refusal.stdout.is_empty() && !rejected.exists(), "{name}");
-            let failure: serde_json::Value = serde_json::from_slice(&refusal.stderr).unwrap();
-            assert_eq!(failure["class"], "unsupported_target", "{name}");
-            assert!(
-                failure["message"].as_str().unwrap().contains(message),
-                "{name}: {failure}"
-            );
         }
     }
+}
+
+fn refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let root = packaged.root();
+    let runtime = root.join("runtime");
+    let unsupported = root.join("unsupported.tes");
+    let missing_text_requirement = root.join("no-text-requirement.json");
+    let rejected = root.join("rejected");
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    let reject = || {
+        build(backend, &unsupported, &rejected, path)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    let error = reject();
+    assert!(!error.status.success() && !rejected.exists());
+    assert_eq!(error.stderr, reject().stderr);
+    assert!(
+        String::from_utf8_lossy(&error.stderr).contains("ordered host effects are not supported")
+    );
+    for fixture in ["concurrent-pair.tes", "native-task-owners.tes"] {
+        let source = Path::new("tests/fixtures/tasks").join(fixture);
+        let task = build(backend, &source, &rejected, path)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(task.status.code(), Some(1), "{backend}: {fixture}");
+        assert!(task.stdout.is_empty() && !rejected.exists());
+        let failure: serde_json::Value = serde_json::from_slice(&task.stderr).unwrap();
+        assert_eq!(failure["class"], "unsupported_target");
+        assert_eq!(failure["target"], "native-ssa");
+        assert_eq!(
+            failure["message"],
+            "ordered host effects are not supported by native SSA"
+        );
+    }
+    let no_text = Command::new(TESSERA)
+        .arg("build")
+        .arg(root.join("text.tes"))
+        .arg("-o")
+        .arg(&rejected)
+        .args(["--backend", backend, "--runtime-dir"])
+        .arg(&runtime)
+        .arg("--runtime-requirement")
+        .arg(&missing_text_requirement)
+        .arg("--json")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(!no_text.status.success() && !rejected.exists());
+    assert!(
+        String::from_utf8_lossy(&no_text.stderr)
+            .contains("packaged runtime does not advertise text")
+    );
+    let effect = build(backend, &root.join("effect.tes"), &rejected, path)
+        .arg("--native-fusion")
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!effect.status.success() && !rejected.exists());
+    assert!(String::from_utf8_lossy(&effect.stderr).contains("ordered host effects"));
+    for (name, _, message) in REFUSED_PRODUCTS {
+        let refusal = build(backend, &root.join(format!("{name}.tes")), &rejected, path)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(refusal.status.code(), Some(1), "{backend}: {name}");
+        assert!(refusal.stdout.is_empty() && !rejected.exists(), "{name}");
+        let failure: serde_json::Value = serde_json::from_slice(&refusal.stderr).unwrap();
+        assert_eq!(failure["class"], "unsupported_target", "{name}");
+        assert!(
+            failure["message"].as_str().unwrap().contains(message),
+            "{name}: {failure}"
+        );
+    }
+}
+
+#[test]
+fn unavailable_backends_and_altered_packages() {
+    let packaged = Packaged::new();
+    let root = packaged.root();
+    let source = root.join("main.tes");
+    let runtime = root.join("runtime");
+    let requirement = root.join("requirement.json");
+    let no_clang = packaged.no_clang.clone();
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
     for (backend, message) in [
         ("llvm", "clang-23"),
         ("cranelift", "without the native-cranelift feature"),

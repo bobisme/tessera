@@ -1,0 +1,12 @@
+[profile.default]
+# Name anything that takes a minute, so slow tests get noticed and split.
+slow-timeout = "60s"
+
+# The development machine has one GPU, and separate processes would compete
+# for its memory. These tests are ignored unless requested.
+[test-groups]
+gpu = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(gpu) | test(/cuda|gpu/)"
+test-group = "gpu"

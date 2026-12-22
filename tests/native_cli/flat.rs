@@ -1,7 +1,13 @@
 use super::{TESSERA, call, fs, success};
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
-const TABLE_OPERATIONS: &[(&str, &str, &[&str])] = &[
+type Case = (&'static str, &'static str, &'static [&'static str]);
+
+const TABLE_OPERATIONS: &[Case] = &[
     (
         "integer-map-equal",
         "main(left, right) : Map Int Int × Map Int Int → Bool ← left = right\n",
@@ -45,7 +51,7 @@ const TABLE_OPERATIONS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-const SEQUENCE_OPERATIONS: &[(&str, &str, &[&str])] = &[
+const SEQUENCE_OPERATIONS: &[Case] = &[
     (
         "flat-literal",
         "main(x) : Int → Seq Int ← [1, x, -3]\n",
@@ -160,7 +166,7 @@ const SEQUENCE_OPERATIONS: &[(&str, &str, &[&str])] = &[
 
 /// Every element is a copy that its collection owns; admission, order,
 /// duplicates and rendering match the interpreter.
-const TEXT_OPERATIONS: &[(&str, &str, &[&str])] = &[
+const TEXT_OPERATIONS: &[Case] = &[
     (
         "text-word-count",
         "use std.text (lower, words)\nmain(text) : String → Map String Int ← frequencies(words(lower(text)))\n",
@@ -254,9 +260,9 @@ pub(super) fn verify(
     root: &Path,
     backend: &str,
     tools: &Path,
-    build: &impl Fn(&str, &Path, &Path, &Path) -> Command,
+    build: &(impl Fn(&str, &Path, &Path, &Path) -> Command + Sync),
 ) {
-    let cases: &[(&str, &str, &[&str])] = &[
+    let cases: &[Case] = &[
         (
             "flat-get",
             "use std.seq (get as lookup)\nmain(xs, i) : Seq Int × Int → Option Int ← lookup(i, xs)\n",
@@ -366,7 +372,8 @@ pub(super) fn verify(
         .chain(TABLE_OPERATIONS)
         .chain(TEXT_OPERATIONS)
         .map(|case| (case, true));
-    for (&(name, source, inputs), compare_stock) in flat.chain(compared) {
+    let cases: Vec<_> = flat.chain(compared).collect();
+    let check = |&(&(name, source, inputs), compare_stock): &(&Case, bool)| {
         let source_path = root.join(format!("{name}.tes"));
         let binary = root.join(format!("{backend}-{name}"));
         fs::write(&source_path, source).unwrap();
@@ -443,7 +450,18 @@ pub(super) fn verify(
                 );
             }
         }
-    }
+    };
+    // Each case has its own files, and most of its time is a stock build.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    check(case);
+                }
+            });
+        }
+    });
 
     // Nested collections, nested records and masks still refuse
     // before any artifact is published.
