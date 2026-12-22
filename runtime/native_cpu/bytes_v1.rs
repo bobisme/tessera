@@ -16,6 +16,8 @@ fn own(bytes: &[u8]) -> Option<[u64; 2]> {
         return None;
     }
     unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len()) };
+    #[cfg(test)]
+    accounting::copied(bytes.len());
     Some([copy as u64, bytes.len() as u64])
 }
 
@@ -27,6 +29,9 @@ fn resize([address, old]: [u64; 2], new: usize) -> Option<*mut u8> {
     if old == new {
         return Some(address as *mut u8);
     }
+    // Growth may move everything written so far.
+    #[cfg(test)]
+    accounting::copied(old.size());
     let moved = unsafe { alloc::realloc(address as *mut u8, old, new.size()) };
     (!moved.is_null()).then_some(moved)
 }
@@ -43,6 +48,8 @@ fn extend(owner: [u64; 2], part: &[u8]) -> Option<[u64; 2]> {
     let len = (old as usize).checked_add(part.len())?;
     let bytes = resize(owner, len)?;
     unsafe { ptr::copy_nonoverlapping(part.as_ptr(), bytes.add(old as usize), part.len()) };
+    #[cfg(test)]
+    accounting::copied(part.len());
     Some([bytes as u64, len as u64])
 }
 
@@ -54,6 +61,8 @@ pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
         return [0, 0];
     }
     let len = bytes.len();
+    #[cfg(test)]
+    super::utf8_v1::accounting::acquire(len);
     [Box::into_raw(bytes).cast::<u8>() as u64, len as u64]
 }
 
@@ -264,4 +273,23 @@ pub unsafe extern "C" fn nc_bytes_rune_v1(args: *const u64, out: *mut u64, _: *m
     let word = found.map_or(0, |rune| u32::from(rune).into());
     unsafe { out.cast::<[u64; 2]>().write([word, found.is_some().into()]) };
     0
+}
+
+#[cfg(test)]
+#[allow(dead_code)] // Each linked fixture observes a different subset.
+pub mod accounting {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COPIED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Bytes copied into owners, counting every growth as a move.
+    pub fn traffic() -> usize {
+        COPIED.get()
+    }
+
+    pub(super) fn copied(bytes: usize) {
+        COPIED.set(COPIED.get() + bytes);
+    }
 }

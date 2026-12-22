@@ -1,9 +1,13 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 
+#[path = "native_cli/builders.rs"]
+mod builders;
 #[path = "native_cli/bytes.rs"]
 mod bytes;
 #[path = "native_cli/contracts.rs"]
 mod contracts;
+#[path = "native_cli/csv.rs"]
+mod csv;
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
@@ -36,6 +40,11 @@ use std::{
 };
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
+const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
+
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
+}
 
 fn tool(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -446,6 +455,8 @@ on_each_backend! {
     bytes_and_views,
     bytes_and_offsets,
     bytes_programs,
+    byte_builders,
+    error_sets,
     text_programs,
     refusals,
 }
@@ -703,6 +714,35 @@ fn csv_totals() {
             packaged.build(backend, source, dest, path)
         });
     });
+}
+
+fn byte_builders(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    builders::verify(packaged.root(), backend, path, &build);
+    builders::verify_growth(packaged.root(), backend, path, &build);
+}
+
+fn error_sets(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    csv::verify_errors(packaged.root(), backend, path, &build);
+}
+
+fn csv_files(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    csv::verify(packaged.root(), backend, path, &build);
+}
+
+#[test]
+fn csv_files_on_cranelift() {
+    on_backend("cranelift", csv_files);
+}
+
+#[test]
+#[ignore = "clang needs over a minute for one large function (bn-2f6o)"]
+fn csv_files_on_llvm() {
+    on_backend("llvm", csv_files);
 }
 
 #[test]

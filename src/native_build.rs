@@ -29,8 +29,11 @@ pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEAT
 pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_FEATURE;
 pub const FLAT_NESTED_FEATURE: &str = crate::native_ssa::launcher::flat::NESTED_FEATURE;
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
+pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
+/// Advertised by a provider launcher that reports I/O errors in error sets.
+pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -206,6 +209,16 @@ fn build_entry(
                             ),
                         FLAT_BYTES_FEATURE,
                         "operations between String and Bytes",
+                    ),
+                    (
+                        crate::native_ssa::bytes::uses_builder(module),
+                        BYTES_EXTEND_FEATURE,
+                        "byte builders",
+                    ),
+                    (
+                        launcher.uses_error_set(),
+                        ERROR_SET_FEATURE,
+                        "error sets that contain IOError",
                     ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {

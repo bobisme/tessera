@@ -11,8 +11,8 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, NESTED_FEATURE, Output, RowField,
-    STRUCTURED_FEATURE, TEXT_FEATURE, VALUES_FEATURE, Value, descriptor,
+    BUILDER_FEATURE, BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, NESTED_FEATURE,
+    Output, RowField, STRUCTURED_FEATURE, TEXT_FEATURE, VALUES_FEATURE, Value, descriptor,
 };
 
 pub(crate) fn admitted(
@@ -260,7 +260,11 @@ impl Launcher {
         let host_effects = provider
             .map(|(payload, slots)| {
                 provider_wire::Provider::decode(payload, slots, module.failure_sites.len())
-                    .map(|provider| provider.effects())
+                    .map(|provider| {
+                        let wraps =
+                            matches!(provider.entry_error, provider_wire::EntryError::Wrapped);
+                        (provider.effects(), wraps)
+                    })
                     .ok_or_else(|| unsupported("invalid standalone provider metadata"))
             })
             .transpose()?;
@@ -274,7 +278,8 @@ impl Launcher {
                 || details
                     .iter()
                     .any(|detail| !matches!(detail, Detail::Static | Detail::Index)),
-            provider: host_effects,
+            error_set: host_effects.as_ref().is_some_and(|&(_, wraps)| wraps),
+            provider: host_effects.map(|(effects, _)| effects),
             bytes,
         };
         if let Some((payload, slots)) = provider {

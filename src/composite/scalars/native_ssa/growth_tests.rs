@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{fmt::Write, fs, path::Path, process::Command};
 
-const HEAD: &str = "use std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
+const HEAD: &str = "use std.bytes as bytes\nuse std.csv as csv\nuse std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
 
 #[derive(Debug)]
 struct Traffic {
@@ -29,6 +29,7 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
         let mut admitted = native_ssa::sequence::admitted(module);
         admitted.extend(native_ssa::text::admitted(module));
         admitted.extend(native_ssa::rows::admitted(module));
+        admitted.extend(native_ssa::bytes::admitted(module));
         fs::write(
             root.join("kernel.o"),
             clif::emit(module, &admitted).unwrap(),
@@ -40,7 +41,7 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
         .with_native_values(consume)
         .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
     let mut fixture = String::from("#![allow(dead_code)]\n");
-    for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
+    for name in ["sequence_i64_v1", "utf8_v1", "rows_v1", "bytes_v1"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("runtime/native_cpu")
             .join(format!("{name}.rs"));
@@ -51,16 +52,17 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
         r#"unsafe extern "C" {{ fn tessera_fn_{0}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}
 use sequence_i64_v1::accounting as blocks;
 use utf8_v1::accounting as texts;
+use bytes_v1::accounting as bytes;
 fn main() {{
     for n in std::env::args().skip(1) {{
         let n: i64 = n.parse().unwrap();
-        let before = (blocks::traffic(), texts::copied());
+        let before = (blocks::traffic(), texts::copied() + bytes::traffic());
         let (mut out, mut failure) = ([0u64; 1], [0u64; 4]);
         let start = std::time::Instant::now();
         let status = unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }};
         let nanos = start.elapsed().as_nanos();
         assert_eq!(status, 0, "{{failure:?}}");
-        let (after, text) = (blocks::traffic(), texts::copied() - before.1);
+        let (after, text) = (blocks::traffic(), texts::copied() + bytes::traffic() - before.1);
         println!("{{}} {{}} {{}} {{nanos}}", out[0] as i64, after.0 - before.0.0 + text, after.1 - before.0.1 + text);
         let (made, freed, live) = blocks::counts();
         assert_eq!((made, live, texts::bytes().0), (freed, 0, 0));
@@ -228,5 +230,112 @@ main(n) : Int → Int ←
 ",
         16,
         |n| 1000 * (n + 1) + n,
+    );
+}
+
+/// Each push copies its chunk once, and growth by about a quarter moves each
+/// byte less than seven times more, wherever the builder is kept.
+#[test]
+fn byte_builders_grow_in_place() {
+    linear(
+        "push(s) : Result bytes.Builder bytes.Error → Result bytes.Builder bytes.Error ←
+  held ← s?
+  bytes.append(held, encodeUtf8(\"x\"))
+main(n) : Int → Int ← match iterate(push, n, bytes.builder(n))
+  Ok(s) → length(bytes.finish(s))
+  Err(_) → -1
+",
+        8,
+        |n| n,
+    );
+    // In a record that tryFold returns inside a Result, as `std.csv` keeps it.
+    linear(
+        "type State ← ⟨n: Int ∥ held: bytes.Builder⟩
+type Outer ← ⟨total: Int ∥ state: State⟩
+push(o, x) : Outer × Int → Result Outer bytes.Error ←
+  held ← bytes.append(o.state.held, encodeUtf8(\"12345678\"))?
+  Ok(⟨total: o.total + x ∥ state: ⟨o.state ∥ held: held ∥ n: o.state.n + 1⟩⟩)
+main(n) : Int → Int ←
+  items ← iterate(s ↦ seq.append(s, one(1)), n, none())
+  match bytes.builder(8 × n)
+    Err(_) → -1
+    Ok(b) → match tryFold(push, ⟨total: 0 ∥ state: ⟨n: 0 ∥ held: b⟩⟩, items)
+      Ok(o) → length(bytes.finish(o.state.held)) + o.total + o.state.n
+      Err(_) → -2
+",
+        8 * 8 + 40,
+        |n| 10 * n,
+    );
+    // Large chunks, up to 256 MiB in all.
+    let body = "block() : () → String ← fold((s, i) ↦ f\"{s}{s}\", \"x\", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+push(s, chunk) : Result bytes.Builder bytes.Error × Bytes → Result bytes.Builder bytes.Error ←
+  held ← s?
+  bytes.append(held, chunk)
+main(n) : Int → Int ←
+  chunk ← block()
+  match iterate(s ↦ push(s, encodeUtf8(chunk)), n, bytes.builder(65536 × n))
+    Ok(s) → length(bytes.finish(s))
+    Err(_) → -1
+";
+    for (n, run) in [64, 512, 4096]
+        .into_iter()
+        .zip(traffic(body, &[64, 512, 4096]))
+    {
+        assert_eq!(run.result, 65536 * n);
+        assert!(run.copied <= 8 * 65536 * n as usize, "{n}: {run:?}");
+    }
+}
+
+/// An unfinished row of a reader that keeps receiving chunks.
+#[test]
+fn a_reader_keeps_its_unfinished_row_in_place() {
+    linear(
+        "type Progress ← ⟨rows: Int ∥ reader: csv.Reader⟩
+row(rows, r) : Int × csv.Row → Result Int csv.Error ← Ok(rows + length(r.fields))
+feed(p, x) : Progress × Int → Result Progress csv.Error ←
+  fed ← csv.feed(row, p.rows, p.reader, encodeUtf8(\"12345678\"))?
+  Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
+read(n) : Int → Result Int csv.Error ←
+  items ← iterate(s ↦ seq.append(s, one(1)), n, none())
+  start ← csv.start(⟨field: 8 × n ∥ row: 8 × n ∥ total: 9 × n⟩, slice(0, 0, [\"\"]))?
+  begun ← csv.feed(row, 0, start, encodeUtf8(\"a\\n\"))?
+  p ← tryFold(feed, ⟨rows: begun.value ∥ reader: begun.reader⟩, items)?
+  csv.finish(row, p.rows, p.reader)
+main(n) : Int → Int ← match read(n)
+  Ok(rows) → rows
+  Err(e) → 0 - e.byteOffset
+",
+        400,
+        |_| 1,
+    );
+}
+
+#[test]
+fn an_older_byte_builder_keeps_its_bytes() {
+    // The compiler does not know that this push succeeds, so `s` may be read.
+    copies(
+        "push(s) : bytes.Builder → bytes.Builder ← match bytes.append(s, encodeUtf8(\"x\"))
+  Ok(next) → next
+  Err(_) → s
+main(n) : Int → Int ← match bytes.builder(n)
+  Ok(s) → length(bytes.finish(iterate(push, n, s)))
+  Err(_) → -1
+",
+        1,
+        |n| n,
+    );
+    copies(
+        "type Pair ← ⟨old: bytes.Builder ∥ new: bytes.Builder⟩
+next(p) : Pair → Pair ← match bytes.append(p.new, encodeUtf8(\"x\"))
+  Ok(new) → ⟨old: p.new ∥ new: new⟩
+  Err(_) → p
+main(n) : Int → Int ← match bytes.builder(n)
+  Err(_) → -1
+  Ok(s) →
+    p ← iterate(next, n, ⟨old: s ∥ new: s⟩)
+    1000 × length(bytes.finish(p.new)) + length(bytes.finish(p.old))
+",
+        1,
+        |n| 1000 * n + n - 1,
     );
 }

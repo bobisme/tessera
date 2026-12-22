@@ -233,6 +233,13 @@ The `flat-bytes` feature adds Bytes to entries without effects, as an argument
 encode, decode, index and slice text and bytes. An entry with effects could
 already return Bytes, and does so without this feature.
 
+The `bytes-extend` feature adds `nc_bytes_extend_v1`, which takes an owner of
+bytes and appends to it. `bytes_layout.rs` gives the allocation of an owner,
+so only `nc_bytes_release_v1` may free one.
+
+The `io-error-sets` feature lets `main` return an error set with an `IOError`
+inside. The provider payload then has 2 where 1 marks a bare `IOError`.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved

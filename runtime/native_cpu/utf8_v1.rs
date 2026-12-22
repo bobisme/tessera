@@ -220,7 +220,7 @@ pub mod accounting {
             }
         }
     }
-    pub(super) fn acquire(bytes: usize) {
+    pub fn acquire(bytes: usize) {
         COPIED.set(COPIED.get() + bytes);
         let (a, r) = COUNTS.get();
         COUNTS.set((a + 1, r));

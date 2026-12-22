@@ -153,6 +153,15 @@ impl Helper {
     }
 }
 
+/// Whether a program appends to an owner of bytes.
+pub(crate) fn uses_builder(module: Verified<'_>) -> bool {
+    let (name, ..) = Helper::Extend.spec();
+    module
+        .functions
+        .iter()
+        .any(|f| f.body.is_none() && f.name == name)
+}
+
 /// Whether the module calls a helper that a launcher without `flat-bytes`
 /// lacks. A launcher with effects already had the first three.
 pub(crate) fn uses_extended(module: Verified<'_>, provider: bool) -> bool {

@@ -253,6 +253,19 @@ fn reads<'a>(
         ScalarOp::MatchProject(Projection::SumPayload(case)) => {
             within(shape(source).alternative(&Case::Sum(*case)).2)
         }
+        // Only a type with an extent is checked against the value.
+        ScalarOp::Ascribe(..) if !plan.slots[index + 1].has_shape() => {
+            vec![part(source, result, needed)]
+        }
+        ScalarOp::Product(_, slots) => {
+            let mut at = 0;
+            let field = |&slot: &usize| {
+                let start = at;
+                at += shape(slot).width();
+                (slot, needed[start..at].to_vec())
+            };
+            slots.iter().map(field).collect()
+        }
         ScalarOp::RecordUpdate(updates) => {
             let mut kept = needed.to_vec();
             let mut found = Vec::new();

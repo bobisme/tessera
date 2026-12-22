@@ -4,6 +4,12 @@ use super::{Scalar, decode};
 #[path = "../../../../runtime/native_cpu/bytes_v1.rs"]
 #[allow(dead_code)]
 mod bytes_v1;
+/// Counts the text that the decoder makes. Its symbols are linked elsewhere.
+mod utf8_v1 {
+    pub mod accounting {
+        pub fn acquire(_: usize) {}
+    }
+}
 
 /// The packaged decoder's result as the interpreter's value. Its owners are
 /// copied and released.
@@ -14,16 +20,22 @@ fn native(chunk: &[u8], carry: &[u8]) -> Scalar {
     unsafe { bytes_v1::nc_bytes_decode_chunk_v1(args.as_ptr().cast(), out.as_mut_ptr(), null) };
     let [tag, text, text_len, pending, pending_len, offset, refused] = out;
     assert_eq!(refused, 0);
-    let take = |owner: [u64; 2]| {
+    let read = |owner: [u64; 2]| {
         assert_eq!(owner[0] == 0, owner[1] == 0);
         let mut bytes = Vec::new();
         for at in 0..owner[1] {
             bytes.push(unsafe { *((owner[0] + at) as *const u8) });
         }
-        unsafe { bytes_v1::nc_bytes_release_v1(owner.as_ptr(), null, null) };
         bytes
     };
-    let (text, pending) = (take([text, text_len]), take([pending, pending_len]));
+    let owners = [[text, text_len], [pending, pending_len]];
+    let [text, pending] = owners.map(read);
+    // Text is one exact allocation; bytes have the layout of `bytes_layout.rs`.
+    if owners[0][1] != 0 {
+        let [address, len] = owners[0].map(|word| word as usize);
+        drop(unsafe { Vec::from_raw_parts(address as *mut u8, len, len) });
+    }
+    unsafe { bytes_v1::nc_bytes_release_v1(owners[1].as_ptr(), null, null) };
     if tag == 1 {
         assert!(text.is_empty() && pending.is_empty());
         return Scalar::Result(Err(Scalar::Int(offset as i64).into()));

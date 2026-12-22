@@ -1,0 +1,43 @@
+use std.csv as csv
+use std.fs as fs
+use std.seq as seq
+
+# Read rows.csv in chunks of `size` bytes and keep what each row holds.
+type Limits ← ⟨size: Int ∥ field: Int ∥ row: Int ∥ total: Int ∥ required: Seq String⟩
+type Kept ← ⟨number: Int ∥ byteOffset: Int ∥ fields: Seq String⟩
+type Progress ← ⟨rows: Seq Kept ∥ reader: csv.Reader⟩
+type ReadError ← Read(IOError)
+type TableError ← Table(csv.Error)
+type Error ← ErrorSet (ReadError, TableError)
+
+one(row) : csv.Row → Seq Kept ← [⟨number: row.number ∥ byteOffset: row.byteOffset ∥ fields: row.fields⟩]
+noRows() : () → Seq Kept ← []
+
+keep(rows, row) : Seq Kept × csv.Row → Result (Seq Kept) csv.Error ←
+  if row.fields[0] = "reject" then Err(csv.reject(row, row.header[0], "rejected")) else Ok(seq.append(rows, one(row)))
+
+feed(progress, chunk) : Progress × Bytes → Result Progress Error ←
+  fed ← mapErr(Table, csv.feed(keep, progress.rows, progress.reader, chunk))?
+  Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
+
+advance(size, file, state) ←
+  match state
+    Err(error) → Stop(Err(error))
+    Ok(progress) →
+      match fs.readUpTo(size, file)
+        Err(error) → Stop(Err(Read(error)))
+        Ok(chunk) → if length(chunk) = 0 then Stop(state) else Continue(feed(progress, chunk))
+
+start(limits) : Limits → Result Progress Error ←
+  reader ← mapErr(Table, csv.start(⟨field: limits.field ∥ row: limits.row ∥ total: limits.total⟩, limits.required))?
+  Ok(⟨rows: noRows() ∥ reader: reader⟩)
+
+readChunks(limits, file) ←
+  match loopFuel(state ↦ advance(limits.size, file, state), 1000, start(limits))
+    Ok(state) → Ok(state)
+    Err(state) → Ok(state)
+
+main(limits) : Limits → Result (Seq Kept) Error ←
+  state ← mapErr(Read, fs.withFile("rows.csv", ReadOnly, file ↦ readChunks(limits, file)))?
+  progress ← state?
+  mapErr(Table, csv.finish(keep, progress.rows, progress.reader))

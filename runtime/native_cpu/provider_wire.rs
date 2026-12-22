@@ -14,6 +14,8 @@ pub(crate) const BINDINGS: usize = 16;
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. No earlier provider payload is decoded.
 pub(crate) const FEATURE: &str = "ordered-values-v1";
+/// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
+pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
 /// The production `IOError` cases reachable from the packaged provider and
 /// the shared filesystem sources. The compiler checks each case's spelling.

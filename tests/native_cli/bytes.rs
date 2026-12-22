@@ -1,7 +1,7 @@
 //! Operations between String and Bytes, compared with the interpreter over
 //! empty, multibyte, invalid, boundary and large inputs. Most results borrow
 //! their source, so each operation also runs where that source ends first.
-use super::{TESSERA, call, flat, fs, success};
+use super::{TESSERA, call, flat, fs, quoted, success};
 use std::{path::Path, process::Command};
 
 const HEADER: &str = "use std.bytes as bytes\nuse std.seq as seq\n\n";
@@ -205,10 +205,6 @@ add(kept, part) : Kept × String → Result Kept bytes.Error ←
     ),
 ];
 
-fn quoted(text: &str) -> String {
-    serde_json::to_string(text).unwrap()
-}
-
 /// Whole, unfinished, stray, overlong, surrogate and out-of-range sequences.
 const BYTES: [&[u8]; 9] = [
     b"",
@@ -326,7 +322,7 @@ step(b, size, state, at) ←
         String::from_utf8(output.stdout).unwrap(),
         format!("⟨result: {}⟩\n", 3000 * (1 << 15))
     );
-    older_package(root, backend, tools);
+    older_package(root, backend, tools, "flat-bytes", BEFORE);
     builder_equality(root, backend, tools, build);
 }
 
@@ -366,17 +362,68 @@ fn builder_equality(root: &Path, backend: &str, tools: &Path, build: &flat::Buil
     assert!(!refused.status.success() && !binary.exists());
 }
 
-/// A package from before these operations refuses them before a link.
-fn older_package(root: &Path, backend: &str, tools: &Path) {
+const MISSING: &str = "does not advertise operations between String and Bytes";
+const EFFECTS: &str = "native-effects";
+/// A name, a program, the flag of its build and why it is refused.
+const BEFORE: &[(&str, &str, &str, &str)] = &[
+    (
+        "inside",
+        "main(s) : String → Int ← length(encodeUtf8(s))\n",
+        "",
+        MISSING,
+    ),
+    (
+        "argument",
+        "main(b) : Bytes → Int ← length(b)\n",
+        "",
+        MISSING,
+    ),
+    (
+        "error",
+        "main(r) : Result Int Utf8Error → Bool ← isOk(r)\n",
+        "",
+        MISSING,
+    ),
+    (
+        "with-effects",
+        "use std.io (printOrFail)\nmain(s) : String → Rune ←\n  _ ← printOrFail(s)\n  s[0]\n",
+        EFFECTS,
+        MISSING,
+    ),
+    // Values without Bytes, and Bytes that only effects read, were served
+    // before.
+    (
+        "plain",
+        "main(s, o) : String × Option Int → Result (String, Int) String ← match o\n  Some(n) → Ok((f\"{s}{n}\", length(s)))\n  None → Err(s)\n",
+        "",
+        "",
+    ),
+    (
+        "effect-bytes",
+        "use std.fs as fs\nmain(n) : Int → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n",
+        EFFECTS,
+        "",
+    ),
+];
+
+/// A package without `feature` refuses the programs that need it before a
+/// link, with the given message, and still serves the others.
+pub fn older_package(
+    root: &Path,
+    backend: &str,
+    tools: &Path,
+    feature: &str,
+    programs: &[(&str, &str, &str, &str)],
+) {
     let runtime = root.join("runtime");
-    let older = root.join(format!("{backend}-before-bytes-runtime"));
-    let request = root.join("without-bytes.json");
+    let older = root.join(format!("{backend}-before-{feature}"));
+    let request = root.join(format!("{backend}-without-{feature}.json"));
     let without = |path: &Path| {
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         let features = value["identity"]["features"].as_array_mut().unwrap();
         let count = features.len();
-        features.retain(|feature| feature != "flat-bytes");
+        features.retain(|known| known != feature);
         assert_eq!(features.len() + 1, count, "{path:?}");
         value
     };
@@ -393,50 +440,9 @@ fn older_package(root: &Path, backend: &str, tools: &Path) {
     }
     fs::write(older.join("runtime-manifest.json"), manifest.to_string()).unwrap();
 
-    let missing = "does not advertise operations between String and Bytes";
-    let unused = "native-effects";
-    for (name, body, effects, message) in [
-        (
-            "inside",
-            "main(s) : String → Int ← length(encodeUtf8(s))\n",
-            "",
-            missing,
-        ),
-        (
-            "argument",
-            "main(b) : Bytes → Int ← length(b)\n",
-            "",
-            missing,
-        ),
-        (
-            "error",
-            "main(r) : Result Int Utf8Error → Bool ← isOk(r)\n",
-            "",
-            missing,
-        ),
-        (
-            "with-effects",
-            "use std.io (printOrFail)\nmain(s) : String → Rune ←\n  _ ← printOrFail(s)\n  s[0]\n",
-            unused,
-            missing,
-        ),
-        // Values without Bytes, and Bytes that only effects read, were served
-        // before.
-        (
-            "plain",
-            "main(s, o) : String × Option Int → Result (String, Int) String ← match o\n  Some(n) → Ok((f\"{s}{n}\", length(s)))\n  None → Err(s)\n",
-            "",
-            "",
-        ),
-        (
-            "effect-bytes",
-            "use std.fs as fs\nmain(n) : Int → Result Bytes IOError ← fs.tryReadBytes(\"a\", n)\n",
-            unused,
-            "",
-        ),
-    ] {
-        let source = root.join(format!("{backend}-older-{name}.tes"));
-        let output = root.join(format!("{backend}-older-{name}"));
+    for &(name, body, effects, message) in programs {
+        let source = root.join(format!("{backend}-{feature}-{name}.tes"));
+        let output = root.join(format!("{backend}-{feature}-{name}"));
         fs::write(&source, body).unwrap();
         let mut command = Command::new(TESSERA);
         command

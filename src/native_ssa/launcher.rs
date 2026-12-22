@@ -32,6 +32,8 @@ pub(crate) struct Launcher {
     /// The flat metadata uses a structured layout or a two-lane diagnostic.
     structured: bool,
     provider: Option<Vec<&'static str>>,
+    /// The entry returns an error set that may wrap an I/O error.
+    error_set: bool,
     bytes: Vec<u8>,
 }
 
@@ -241,6 +243,7 @@ impl Launcher {
             flat: false,
             structured: false,
             provider: None,
+            error_set: false,
         })
     }
 
@@ -257,6 +260,7 @@ impl Launcher {
             flat: false,
             structured: false,
             provider: None,
+            error_set: false,
         })
     }
 
@@ -274,6 +278,10 @@ impl Launcher {
 
     pub(crate) fn uses_structured(&self) -> bool {
         self.structured
+    }
+
+    pub(crate) fn uses_error_set(&self) -> bool {
+        self.error_set
     }
 
     pub(crate) fn uses_provider(&self) -> bool {

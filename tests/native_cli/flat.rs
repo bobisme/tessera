@@ -1,4 +1,4 @@
-use super::{TESSERA, call, fs, success};
+use super::{HEAP_CHECK, TESSERA, call, fs, success};
 use std::{
     path::Path,
     process::Command,
@@ -554,8 +554,6 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     let run = call(&mut Command::new(&output), tools, "[[7,-3],1]");
     assert_eq!(run.stdout, "⟨result: Some(-3)⟩\n".as_bytes());
 }
-
-const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
 
 /// Compare each packaged program with the interpreter, and with a stock build
 /// if asked, for text and JSON output.

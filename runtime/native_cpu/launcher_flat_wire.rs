@@ -22,6 +22,8 @@ pub const NESTED_FEATURE: &str = "flat-nested";
 /// Bytes on either side of an entry without effects, Bytes arguments,
 /// Utf8Error, and the helpers between String and Bytes.
 pub const BYTES_FEATURE: &str = "flat-bytes";
+/// The helper that appends to an owner of bytes in place.
+pub const BUILDER_FEATURE: &str = "bytes-extend";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;

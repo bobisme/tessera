@@ -9,6 +9,12 @@ use std::{
 #[allow(dead_code)]
 #[path = "../runtime/native_cpu/bytes_v1.rs"]
 mod bytes_v1;
+/// Counts the text that the decoder makes. This test needs no count.
+mod utf8_v1 {
+    pub mod accounting {
+        pub fn acquire(_: usize) {}
+    }
+}
 use bytes_v1::{nc_bytes_copy_v1, nc_bytes_extend_v1, nc_bytes_release_v1, take};
 
 const HEADER: usize = 16;
