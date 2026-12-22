@@ -2899,6 +2899,20 @@ main(xs) : Seq Int → Seq Int ← xs → scan(add, 0)
 Run with `printf '[[2,3]]' | tessera run prefixes.tes` to get `[2, 5]`.
 On empty input a fold returns its seed and a scan returns `[]`.
 
+The seed can be `None()`, `Ok(0)` or a tuple that contains one. Tessera takes
+the rest of its type from what the step returns:
+
+```tessera
+larger(best, x) ← match best
+  None → Some(x)
+  Some(b) → if x > b then Some(x) else Some(b)
+
+main(xs) : Seq Int → Int ← getOr(fold(larger, None(), xs), 0)
+```
+
+`getOr(value, fallback)` returns the value inside `Some` or `Ok`, and the
+fallback for `None` or `Err`. Both arguments are always evaluated.
+
 - `foldWhile(step, seed, xs)` takes a step returning `Continue(state)` to
   advance or `Stop(state)` to return immediately. A typed step can declare
   `Transition S` as its result for state type `S`.
@@ -2920,6 +2934,10 @@ steps or effects can reveal its value. Wrapping a `Secret` state in
 branch on a classified transition.
 
 ### Transform sequences and ordered collections
+
+`reverse(xs)` and `sort(xs)` are built in and accept a `Seq` or a `Vec`. A list
+literal becomes a `Seq` where the other branch of an `if` or `match` is one, so
+`seq.append(xs, [1])` works.
 
 Import `std.seq` for strict sequence transforms. Indexes start at zero.
 Callbacks run in the documented order and stop at the first checked
@@ -4041,7 +4059,7 @@ it first if it may have spaces.
 first character that doesn't fit, and `OutOfRange` at the start of the number.
 `parseReal(f"{x}")` returns exactly `x`. For JSON numbers, use
 `json.decimalInt(token)` and `json.decimalReal(token)`, which follow the same
-rules.
+rules. Use `getOr(text.parseInt(word), 0)` when a default is enough.
 
 The capacity for a builder, join or replace counts **output UTF-8 bytes**.
 A negative capacity returns `ByteError(InvalidCapacity)`, and the first

@@ -9,8 +9,8 @@ pub(super) fn supports_text(op: TextOp) -> bool {
     use TextOp::*;
     match op {
         Encode | Decode | DecodeLossy | ToRunes | FromRunes | RuneIds | Words | Length | Index
-        | Slice | Stack | Filter | EqualEach | Sort | SortBy | Distinct | IsOk | GetOr
-        | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
+        | Slice | Stack | Filter | EqualEach | Sort | SortBy | Reverse | Distinct | IsOk
+        | GetOr | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
         | SplitLiteral | Reduce(_) | RealFromDecimal | ConcatSeq | BadSegmentOffset | Sha256Hex => {
             true
         }
@@ -262,6 +262,7 @@ pub(super) fn emit_text(
         )),
         Sort => checked(format!("value_ops::sort(&v{src}, &v{src})")),
         SortBy => checked(format!("value_ops::sort(&v{src}, &v{})", arg())),
+        Reverse => format!("value_ops::reverse(&v{src})"),
         Distinct => checked(format!("value_ops::distinct(&v{src})")),
         Table(op) => checked(format!(
             "tables::TableOp::{op:?}.apply(&v{src}, [{}].into_iter(), &{})",

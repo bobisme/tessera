@@ -287,7 +287,11 @@ impl Check<'_> {
                 ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err | Sum::Propagate | Sum::Discard)
                 | ScalarOp::Transition { .. }
                 | ScalarOp::Text(
-                    TextOp::Index | TextOp::Slice | TextOp::Stack | TextOp::SortBy,
+                    TextOp::Index
+                    | TextOp::Slice
+                    | TextOp::Stack
+                    | TextOp::SortBy
+                    | TextOp::Reverse,
                     _,
                 )
                 | ScalarOp::Host(

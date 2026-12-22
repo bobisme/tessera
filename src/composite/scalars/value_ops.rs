@@ -153,6 +153,10 @@ pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
     ))
 }
 
+pub(super) fn reverse(value: &Scalar) -> Scalar {
+    linear_result(value, linear_items(value).iter().rev().cloned().collect())
+}
+
 pub(super) fn filter_length_message(mask: usize, items: usize) -> String {
     format!("filter mask has length {mask}; expected {items}")
 }

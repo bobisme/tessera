@@ -1,0 +1,50 @@
+use std.seq as seq
+use std.text as text
+
+# A list literal joins a Seq from either side.
+joined(xs) : Seq Int → Seq Int ← seq.append(seq.append([1, 2], xs), [9])
+
+labelled(xs) : Seq Int → Seq Int ←
+  more ← [7, 8]
+  match length(xs)
+    0 → more
+    _ → map(x ↦ x + 1, xs)
+
+# Loops start from None() or Ok(0), including when the step inspects the state.
+larger(best, x) ← match best
+  None → Some(x)
+  Some(b) → if x > b then Some(x) else Some(b)
+
+largestOf(best, row) ← fold(larger, best, row)
+
+rows(xs) : Seq Int → Seq (Seq Int) ← [xs, map(x ↦ x × 2, xs)]
+
+latest(state, x) ← (Some(x), state.1 + 1)
+
+small(total, x) ← if x > 5 then Err("too big") else match total
+  Ok(subtotal) → Ok(subtotal + x)
+  Err(why) → Err(why)
+
+stopAtBig(best, x) ← match best
+  None → Continue(Some(x))
+  Some(b) → if x > 5 then Stop(Some(x)) else Continue(Some(b))
+
+keep(best, x) ← if x > 100 then Err("huge") else Ok(Some(x))
+
+number(word) : String → Int ← getOr(text.parseInt(word), 0 - 1)
+
+main(xs, words) : Seq Int × Seq String → (Seq Int, Seq Int, Int, Int, (Int, Int), Int, Int, Int, Seq Int, Seq Int, Seq String) ←
+  last ← fold(latest, (None(), 0), xs)
+  (
+    joined(xs),
+    labelled(xs),
+    getOr(fold(larger, None(), xs), 0),
+    getOr(fold(largestOf, None(), rows(xs)), 0),
+    (getOr(last.0, 0), last.1),
+    getOr(fold(small, Ok(0), xs), 0 - 1),
+    getOr(foldWhile(stopAtBig, None(), xs), 0),
+    getOr(getOr(tryFold(keep, None(), xs), None()), 0),
+    map(number, words),
+    reverse(xs),
+    reverse(words)
+  )

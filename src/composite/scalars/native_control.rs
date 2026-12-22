@@ -26,9 +26,12 @@ impl Plan {
                 Sum::Some => write!(code, "Scalar::Option(Some({}.into()))", self.rust_value(src)).unwrap(),
                 Sum::Ok => write!(code, "Scalar::ok({})", self.rust_value(src)).unwrap(),
                 Sum::Err => write!(code, "Scalar::Result(Err({}.into()))", self.rust_value(src)).unwrap(),
-                Sum::GetOr(id) => write!(code,
-                    "{{ let Scalar::Option(value) = &v{src} else {{ unreachable!() }}; value.as_deref().unwrap_or(&v{id}).clone() }}"
-                ).unwrap(),
+                Sum::GetOr(id) => {
+                    let case = if matches!(self.slots[src], Kind::Result(..)) { "Result" } else { "Option" };
+                    write!(code,
+                        "{{ let Scalar::{case}(value) = &v{src} else {{ unreachable!() }}; value.as_deref().unwrap_or(&v{id}).clone() }}"
+                    ).unwrap();
+                }
                 Sum::Discard => code.push_str("Scalar::Unit"),
                 Sum::Propagate => {
                     let label = boundary.expect("typed propagation has a result boundary");

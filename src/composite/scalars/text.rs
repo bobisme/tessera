@@ -43,6 +43,7 @@ pub(crate) enum TextOp {
     EqualEach,
     Sort,
     SortBy,
+    Reverse,
     Distinct,
     /// Checked `sum` (Add) or `product` (Mul).
     Reduce(Binary),
@@ -136,6 +137,7 @@ impl TextOp {
             Self::EqualEach => "equalEach",
             Self::Sort => "sort",
             Self::SortBy => "sortBy",
+            Self::Reverse => "reverse",
             Self::Distinct => "distinct",
             Self::Reduce(Binary::Mul) => "product",
             Self::Reduce(_) => "sum",
@@ -197,6 +199,12 @@ impl TextOp {
                         "{} needs a Seq or Vec of numbers, got {value}",
                         self.name()
                     )),
+                };
+            }
+            Self::Reverse => {
+                return match value.linear_element() {
+                    Some(_) => Ok(value.clone()),
+                    None => Err(format!("reverse expects a Seq or Vec, got {value}")),
                 };
             }
             Self::EqualEach => {
@@ -385,6 +393,7 @@ impl TextOp {
             )?,
             (Self::Sort, _) => collections::sort(value, value)?,
             (Self::SortBy, _) => collections::sort(value, &extra.next().expect("checked keys"))?,
+            (Self::Reverse, _) => value_ops::reverse(value),
             (Self::Distinct, _) => collections::distinct(value)?,
             (Self::BadSegmentOffset, Seq(items)) => {
                 let Seq(offsets) = extra.next().expect("checked operand") else {

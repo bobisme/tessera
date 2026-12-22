@@ -107,8 +107,7 @@ impl<'a> Lowering<'a> {
             }
             ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, source, metadata),
             ScalarOp::Sum(Sum::GetOr(fallback)) => {
-                let (tag, payload, range) =
-                    self.shape(source).alternative(&Case::Sum(SumCase::Some));
+                let (tag, payload, range) = self.shape(source).alternative(&self.present(source));
                 if prepared.join.is_some() {
                     return self.fallback(builder, block, index, *fallback);
                 }
@@ -165,6 +164,14 @@ impl<'a> Lowering<'a> {
         self.finish_join(builder, join)
     }
 
+    /// The case of an Option or Result whose payload `getOr` returns.
+    fn present(&self, source: usize) -> Case {
+        Case::Sum(match self.plan.slots[source] {
+            super::super::super::Kind::Result(..) => SumCase::Ok,
+            _ => SumCase::Some,
+        })
+    }
+
     /// Select a payload or its evaluated fallback when either owns storage.
     fn fallback(
         &mut self,
@@ -176,7 +183,7 @@ impl<'a> Lowering<'a> {
         let source = self.plan.steps[index].src;
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
-        let (tag, payload, range) = self.shape(source).alternative(&Case::Sum(SumCase::Some));
+        let (tag, payload, range) = self.shape(source).alternative(&self.present(source));
         let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
         let selected = Emit {
             builder,

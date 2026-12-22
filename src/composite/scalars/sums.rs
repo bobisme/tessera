@@ -107,12 +107,14 @@ impl Sum {
             (Self::Some, _) => Kind::Option(src.clone().into()),
             (Self::Ok, _) => Kind::result(src.clone(), Kind::Bottom),
             (Self::Err, _) => Kind::result(Kind::Bottom, src.clone()),
-            (Self::GetOr(id), Kind::Option(el)) => el.common(&slots[id]).ok_or_else(|| {
-                format!(
-                    "getOr expects a fallback compatible with {el}, got {}",
-                    slots[id]
-                )
-            })?,
+            (Self::GetOr(id), Kind::Option(el) | Kind::Result(el, _)) => {
+                el.common(&slots[id]).ok_or_else(|| {
+                    format!(
+                        "getOr expects a fallback compatible with {el}, got {}",
+                        slots[id]
+                    )
+                })?
+            }
             (Self::Discard, Kind::Result(..)) => Kind::Unit,
             (Self::Propagate, Kind::Result(ok, _)) => ok.as_ref().clone(),
             (Self::Propagate, Kind::Option(_)) => {
@@ -129,6 +131,9 @@ impl Sum {
             (Self::Ok, _) => Scalar::ok(src.clone()),
             (Self::Err, _) => Scalar::Result(Err(src.clone().into())),
             (Self::GetOr(id), Scalar::Option(value)) => {
+                value.as_deref().unwrap_or(&slots[id]).clone()
+            }
+            (Self::GetOr(id), Scalar::Result(value)) => {
                 value.as_deref().unwrap_or(&slots[id]).clone()
             }
             (Self::Discard, _) => Scalar::Unit,

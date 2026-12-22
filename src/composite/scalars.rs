@@ -29,6 +29,7 @@ mod bytes;
 pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
+mod context;
 mod crypto;
 mod data_plan;
 mod durable;
@@ -2077,6 +2078,7 @@ impl Plan {
                     b,
                 ),
                 Op::Sum => ScalarOp::Text(TextOp::Reduce(Binary::Add), [None; 2]),
+                Op::Reverse => ScalarOp::Text(TextOp::Reverse, [None; 2]),
                 Op::Product => ScalarOp::Text(TextOp::Reduce(Binary::Mul), [None; 2]),
                 _ => {
                     return Err(format!(
@@ -2157,243 +2159,288 @@ impl Plan {
         let mut slots = vec![inputs.first().cloned().unwrap_or(Kind::Unit)];
         let mut propagations = vec![];
         let mut symbolic_calls = symbolic::Calls::default();
-        for i in 0..steps.len() {
-            if let Some(literals) = compared.get(&i)
-                && slots[i].mentions_sequence()
-            {
-                for &literal in literals {
-                    if hints[literal].is_none() {
-                        hints[literal] = Some(slots[i].clone());
-                        collection_contexts(&steps, i..literal, &mut hints, &linked.names);
+        let readers = context::readers(&steps, &graph.outputs);
+        let mut loops = context::Loops::new(&steps);
+        let mut i = 0;
+        while i < steps.len() {
+            if let Some(start) = loops.widen_state(i, &readers, &steps, &mut slots)? {
+                slots.truncate(start + 1);
+                propagations.truncate(propagations.partition_point(|(step, _)| *step < start));
+                for literal in compared.range(start..).flat_map(|(_, literals)| literals) {
+                    hints[*literal] = None;
+                }
+                // Forget what the first check of the body inferred.
+                symbolic_calls = symbolic::Calls::default();
+                for step in &steps[..start] {
+                    if let ScalarOp::Ascribe(_, Some(boundary)) = &step.op {
+                        // A refused boundary was already reported.
+                        let _ = symbolic_calls.check(boundary, &slots[step.src]);
                     }
                 }
+                i = start;
+                continue;
             }
-            let (previous, current) = steps.split_at_mut(i);
-            let Step {
-                src,
-                ref mut op,
-                line,
-                ref call_lines,
-                ..
-            } = current[0];
-            if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
-                if matches!(task, TaskOp::Spawn) {
+            loops.report(i, &slots)?;
+            let typed = (|| {
+                if let Some(literals) = compared.get(&i)
+                    && slots[i].mentions_sequence()
+                {
+                    for &literal in literals {
+                        if hints[literal].is_none() {
+                            hints[literal] = Some(slots[i].clone());
+                            collection_contexts(&steps, i..literal, &mut hints, &linked.names);
+                        }
+                    }
+                }
+                let (previous, current) = steps.split_at_mut(i);
+                let Step {
+                    src,
+                    ref mut op,
+                    line,
+                    ref call_lines,
+                    ..
+                } = current[0];
+                if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
+                    if matches!(task, TaskOp::Spawn) {
+                        let callback = &previous[body.steps.clone()];
+                        if streams::captures_stream(body, callback, &slots) {
+                            return Err(format!("line {line}: spawn cannot capture a Stream"));
+                        }
+                        if streams::captures(body, callback)
+                            .any(|id| slots[id].has_net_handle(linked))
+                        {
+                            return Err(format!("line {line}: spawn cannot capture a NetHandle"));
+                        }
+                        if streams::captures(body, callback)
+                            .any(|id| slots[id].contains_brand(None))
+                            || slots[src].contains_brand(None)
+                        {
+                            return Err(format!(
+                                "line {line}: spawn cannot receive a scoped origin"
+                            ));
+                        }
+                    }
+                    if slots[body.result].has_net_handle(linked) {
+                        return Err(format!(
+                            "line {line}: a NetHandle cannot leave its owning task scope"
+                        ));
+                    }
+                }
+                if let ScalarOp::TaskGroup(group) = op {
+                    group
+                        .check_children(src, previous, &slots, linked)
+                        .map_err(|message| format!("line {line}: {message}"))?;
+                }
+                if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
+                    && slots[*item].has_net_handle(linked)
+                {
+                    return Err(format!("line {line}: a channel cannot carry a NetHandle"));
+                }
+                if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
+                    && slots[*item].contains_brand(None)
+                {
+                    return Err(format!(
+                        "line {line}: a channel cannot carry a scoped origin"
+                    ));
+                }
+                if let ScalarOp::Origin(origins::Op::Scope { body, .. }) = op
+                    && previous[body.steps.clone()].iter().any(|step| {
+                        matches!(
+                            step.op,
+                            ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
+                        )
+                    })
+                {
+                    return Err(format!(
+                        "line {line}: origin scope callbacks cannot schedule tasks"
+                    ));
+                }
+                // The body contains the specialized invocation and all its
+                // possible branches, but excludes already evaluated captures.
+                if let ScalarOp::Map {
+                    body,
+                    parallel: true,
+                    ..
+                } = op
+                {
                     let callback = &previous[body.steps.clone()];
                     if streams::captures_stream(body, callback, &slots) {
-                        return Err(format!("line {line}: spawn cannot capture a Stream"));
+                        return Err(format!(
+                            "line {line}: parMap callback cannot capture a Stream"
+                        ));
                     }
                     if streams::captures(body, callback).any(|id| slots[id].has_net_handle(linked))
                     {
-                        return Err(format!("line {line}: spawn cannot capture a NetHandle"));
+                        return Err(format!(
+                            "line {line}: parMap callback cannot capture a NetHandle"
+                        ));
                     }
-                    if streams::captures(body, callback).any(|id| slots[id].contains_brand(None))
-                        || slots[src].contains_brand(None)
+                    if slots[src].has_net_handle(linked) {
+                        return Err(format!(
+                            "line {line}: parMap cannot send a NetHandle to a worker"
+                        ));
+                    }
+                    if callback
+                        .iter()
+                        .any(|step| matches!(step.op, ScalarOp::Stream(_)))
                     {
-                        return Err(format!("line {line}: spawn cannot receive a scoped origin"));
+                        return Err(format!(
+                            "line {line}: parMap callback cannot operate on a Stream"
+                        ));
+                    }
+                    if let Some(effect) = callback.iter().find_map(|step| step.op.effect()) {
+                        return Err(format!(
+                            "line {line}: parMap callback must be pure; it can perform {effect}"
+                        ));
                     }
                 }
-                if slots[body.result].has_net_handle(linked) {
-                    return Err(format!(
-                        "line {line}: a NetHandle cannot leave its owning task scope"
-                    ));
-                }
-            }
-            if let ScalarOp::TaskGroup(group) = op {
-                group
-                    .check_children(src, previous, &slots, linked)
-                    .map_err(|message| format!("line {line}: {message}"))?;
-            }
-            if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
-                && slots[*item].has_net_handle(linked)
-            {
-                return Err(format!("line {line}: a channel cannot carry a NetHandle"));
-            }
-            if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
-                && slots[*item].contains_brand(None)
-            {
-                return Err(format!(
-                    "line {line}: a channel cannot carry a scoped origin"
-                ));
-            }
-            if let ScalarOp::Origin(origins::Op::Scope { body, .. }) = op
-                && previous[body.steps.clone()].iter().any(|step| {
-                    matches!(
-                        step.op,
-                        ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
-                    )
-                })
-            {
-                return Err(format!(
-                    "line {line}: origin scope callbacks cannot schedule tasks"
-                ));
-            }
-            // The body contains the specialized invocation and all its
-            // possible branches, but excludes already evaluated captures.
-            if let ScalarOp::Map {
-                body,
-                parallel: true,
-                ..
-            } = op
-            {
-                let callback = &previous[body.steps.clone()];
-                if streams::captures_stream(body, callback, &slots) {
-                    return Err(format!(
-                        "line {line}: parMap callback cannot capture a Stream"
-                    ));
-                }
-                if streams::captures(body, callback).any(|id| slots[id].has_net_handle(linked)) {
-                    return Err(format!(
-                        "line {line}: parMap callback cannot capture a NetHandle"
-                    ));
-                }
-                if slots[src].has_net_handle(linked) {
-                    return Err(format!(
-                        "line {line}: parMap cannot send a NetHandle to a worker"
-                    ));
-                }
-                if callback
-                    .iter()
-                    .any(|step| matches!(step.op, ScalarOp::Stream(_)))
-                {
-                    return Err(format!(
-                        "line {line}: parMap callback cannot operate on a Stream"
-                    ));
-                }
-                if let Some(effect) = callback.iter().find_map(|step| step.op.effect()) {
-                    return Err(format!(
-                        "line {line}: parMap callback must be pure; it can perform {effect}"
-                    ));
-                }
-            }
-            if let ScalarOp::Ascribe(ty, None) = op {
-                match parse(ty) {
-                    Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
-                    Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
-                    _ => {}
-                }
-            }
-            if matches!(
-                op,
-                ScalarOp::LoopInput { item: false } | ScalarOp::Transition { .. }
-            ) {
-                match &hints[src] {
-                    Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
-                    Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
-                    _ => {}
-                }
-            }
-            if let ScalarOp::Match(branch) = op {
-                slots[src]
-                    .require_public("match")
-                    .map_err(|e| format!("line {line}: {e}"))?;
-                let space = patterns::Space {
-                    types: linked,
-                    owner: branch.owner.as_deref(),
-                    delta: None,
-                };
-                space.check(&slots[src], &branch.arms, line)?;
-                for body in branch.blocks.iter().skip(1).step_by(2) {
-                    match hints[i + 1] {
-                        Some(Kind::F32) => {
-                            specialize_f32(body.result, &uses, previous, &mut slots)?
-                        }
+                if let ScalarOp::Ascribe(ty, None) = op {
+                    match parse(ty) {
+                        Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
                         Some(Kind::Real) => {
-                            specialize_real_literal(body.result, &uses, previous, &mut slots)
+                            specialize_real_literal(src, &uses, previous, &mut slots)
                         }
                         _ => {}
                     }
                 }
-            }
-            let pair = match op {
-                ScalarOp::Binary(op, rhs)
-                    if !matches!(op, Binary::Quotient | Binary::QuotientResult) =>
+                if matches!(
+                    op,
+                    ScalarOp::LoopInput { item: false } | ScalarOp::Transition { .. }
+                ) {
+                    match &hints[src] {
+                        Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
+                        Some(Kind::Real) => {
+                            specialize_real_literal(src, &uses, previous, &mut slots)
+                        }
+                        _ => {}
+                    }
+                }
+                if let ScalarOp::Match(branch) = op {
+                    slots[src]
+                        .require_public("match")
+                        .map_err(|e| format!("line {line}: {e}"))?;
+                    let space = patterns::Space {
+                        types: linked,
+                        owner: branch.owner.as_deref(),
+                        delta: None,
+                    };
+                    space.check(&slots[src], &branch.arms, line)?;
+                    for body in branch.blocks.iter().skip(1).step_by(2) {
+                        match hints[i + 1] {
+                            Some(Kind::F32) => {
+                                specialize_f32(body.result, &uses, previous, &mut slots)?
+                            }
+                            Some(Kind::Real) => {
+                                specialize_real_literal(body.result, &uses, previous, &mut slots)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let pair = match op {
+                    ScalarOp::Binary(op, rhs)
+                        if !matches!(op, Binary::Quotient | Binary::QuotientResult) =>
+                    {
+                        Some((src, *rhs))
+                    }
+                    ScalarOp::Select { arms, .. } => Some((arms[0].result, arms[1].result)),
+                    _ => None,
+                };
+                if let Some((a, b)) = pair {
+                    if slots[a] == Kind::F32 {
+                        specialize_f32(b, &uses, previous, &mut slots)?;
+                    } else if slots[b] == Kind::F32 {
+                        specialize_f32(a, &uses, previous, &mut slots)?;
+                    } else if matches!(op, ScalarOp::Binary(op, _) if op.is_comparison()) {
+                        if slots[a] == Kind::Real {
+                            specialize_real_literal(b, &uses, previous, &mut slots);
+                        } else if slots[b] == Kind::Real {
+                            specialize_real_literal(a, &uses, previous, &mut slots);
+                        }
+                    }
+                }
+                if let ScalarOp::Collection(elements) = op {
+                    for &id in elements.iter() {
+                        if hints[id] == Some(Kind::F32) {
+                            specialize_f32(id, &uses, previous, &mut slots)?;
+                        }
+                        if hints[id] == Some(Kind::Real) {
+                            specialize_real_literal(id, &uses, previous, &mut slots);
+                        }
+                    }
+                }
+                if matches!(op, ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err)) {
+                    match &hints[src] {
+                        Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
+                        Some(Kind::Real) => {
+                            specialize_real_literal(src, &uses, previous, &mut slots)
+                        }
+                        _ => {}
+                    }
+                }
+                let contextual =
+                    |e| format!("line {line}: {e}{}", parser::call_note(call_lines, line));
+                streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
+                context::match_siblings(op, &readers, previous, &mut slots);
+                if let ScalarOp::Binary(arithmetic, rhs) = *op
+                    && collections::elementwise_kind(arithmetic, &slots[src], &slots[rhs])
+                        .map_err(contextual)?
+                        .is_some()
                 {
-                    Some((src, *rhs))
+                    *op = ScalarOp::Elementwise(arithmetic, rhs);
                 }
-                ScalarOp::Select { arms, .. } => Some((arms[0].result, arms[1].result)),
-                _ => None,
-            };
-            if let Some((a, b)) = pair {
-                if slots[a] == Kind::F32 {
-                    specialize_f32(b, &uses, previous, &mut slots)?;
-                } else if slots[b] == Kind::F32 {
-                    specialize_f32(a, &uses, previous, &mut slots)?;
-                } else if matches!(op, ScalarOp::Binary(op, _) if op.is_comparison()) {
-                    if slots[a] == Kind::Real {
-                        specialize_real_literal(b, &uses, previous, &mut slots);
-                    } else if slots[b] == Kind::Real {
-                        specialize_real_literal(a, &uses, previous, &mut slots);
+                let mut kind = match op {
+                    ScalarOp::Ascribe(_, Some(boundary)) => {
+                        symbolic_calls.check(boundary, &slots[src])
                     }
+                    ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
+                        let context = symbolic_results.get(&(i + 1)).and_then(|(ty, boundary)| {
+                            symbolic_calls.result_context(boundary, ty, &linked.names)
+                        });
+                        ctor.specialize(
+                            args.iter().map(|&id| slots[id].clone()),
+                            context.as_ref().or(hints[i + 1].as_ref()),
+                            &linked.names,
+                        )
+                    }
+                    _ => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
                 }
-            }
-            if let ScalarOp::Collection(elements) = op {
-                for &id in elements.iter() {
-                    if hints[id] == Some(Kind::F32) {
-                        specialize_f32(id, &uses, previous, &mut slots)?;
-                    }
-                    if hints[id] == Some(Kind::Real) {
-                        specialize_real_literal(id, &uses, previous, &mut slots);
-                    }
+                .map_err(contextual)?;
+                if !matches!(kind, Kind::Stream(..)) && kind.has_stream()
+                    || matches!(&kind, Kind::Stream(item, error) if item.has_stream() || error.has_stream())
+                {
+                    return Err(contextual(
+                        "a Stream cannot be stored inside another value".into(),
+                    ));
                 }
-            }
-            if matches!(op, ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err)) {
-                match &hints[src] {
-                    Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
-                    Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
+                match op {
+                    ScalarOp::Sum(Sum::Propagate) => {
+                        let Kind::Result(_, error) = &slots[src] else {
+                            unreachable!("checked propagation operand")
+                        };
+                        propagations.push((i, error.as_ref().clone()));
+                    }
+                    ScalarOp::Boundary(block) => {
+                        let start =
+                            propagations.partition_point(|(step, _)| *step < block.steps.start);
+                        kind = sums::boundary_kind(
+                            &kind,
+                            &propagations[start..],
+                            hints[i + 1].as_ref(),
+                            |i| previous[i].line,
+                        )?;
+                        propagations.truncate(start);
+                    }
                     _ => {}
                 }
-            }
-            let contextual = |e| format!("line {line}: {e}{}", parser::call_note(call_lines, line));
-            streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
-            if let ScalarOp::Binary(arithmetic, rhs) = *op
-                && collections::elementwise_kind(arithmetic, &slots[src], &slots[rhs])
-                    .map_err(contextual)?
-                    .is_some()
-            {
-                *op = ScalarOp::Elementwise(arithmetic, rhs);
-            }
-            let mut kind = match op {
-                ScalarOp::Ascribe(_, Some(boundary)) => symbolic_calls.check(boundary, &slots[src]),
-                ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
-                    let context = symbolic_results.get(&(i + 1)).and_then(|(ty, boundary)| {
-                        symbolic_calls.result_context(boundary, ty, &linked.names)
-                    });
-                    ctor.specialize(
-                        args.iter().map(|&id| slots[id].clone()),
-                        context.as_ref().or(hints[i + 1].as_ref()),
-                        &linked.names,
-                    )
-                }
-                _ => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
-            }
-            .map_err(contextual)?;
-            if !matches!(kind, Kind::Stream(..)) && kind.has_stream()
-                || matches!(&kind, Kind::Stream(item, error) if item.has_stream() || error.has_stream())
-            {
-                return Err(contextual(
-                    "a Stream cannot be stored inside another value".into(),
-                ));
-            }
-            match op {
-                ScalarOp::Sum(Sum::Propagate) => {
-                    let Kind::Result(_, error) = &slots[src] else {
-                        unreachable!("checked propagation operand")
-                    };
-                    propagations.push((i, error.as_ref().clone()));
-                }
-                ScalarOp::Boundary(block) => {
-                    let start = propagations.partition_point(|(step, _)| *step < block.steps.start);
-                    kind = sums::boundary_kind(
-                        &kind,
-                        &propagations[start..],
-                        hints[i + 1].as_ref(),
-                        |i| previous[i].line,
-                    )?;
-                    propagations.truncate(start);
-                }
-                _ => {}
-            }
+                Ok::<_, String>(kind)
+            })();
+            let kind = match typed {
+                Ok(kind) => kind,
+                Err(error) => loops.defer(i, &steps[i].op, &slots, error)?,
+            };
             slots.push(kind);
+            i += 1;
         }
         if !propagations.is_empty() {
             let returned = Kind::from_layout(&expected, Option::clone)

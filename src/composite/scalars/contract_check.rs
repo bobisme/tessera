@@ -590,6 +590,7 @@ impl Plan {
                         | TextOp::EqualEach
                         | TextOp::Sort
                         | TextOp::SortBy
+                        | TextOp::Reverse
                         | TextOp::Distinct
                         | TextOp::Reduce(_)
                         | TextOp::IsOk

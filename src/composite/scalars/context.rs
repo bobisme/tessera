@@ -1,0 +1,282 @@
+//! Give a literal the type its surroundings need, after both are known.
+use super::*;
+
+/// How often one loop may widen its starting state. A step such as
+/// `state ↦ Some(state)` would otherwise widen it forever.
+const MAX_WIDENINGS: usize = 8;
+
+/// How many steps and outputs read each slot. Names do not count, and neither
+/// does a loop's own view of its starting state.
+pub(super) fn readers(steps: &[Step], outputs: &[(String, usize)]) -> Vec<usize> {
+    let mut readers = vec![0; steps.len() + 1];
+    for step in steps {
+        if !matches!(step.op, ScalarOp::LoopInput { .. } | ScalarOp::FoldState) {
+            readers[step.src] += 1;
+        }
+        for id in step.op.operands() {
+            readers[id] += 1;
+        }
+    }
+    for (_, id) in outputs {
+        readers[*id] += 1;
+    }
+    readers
+}
+
+/// Whether `id` is a value built in place, and read once, that can have type
+/// `kind`. Values read elsewhere keep the type those readers already saw.
+fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &[Kind]) -> bool {
+    if kind.accepts(&slots[id]) {
+        return true;
+    }
+    let Some(step) = id.checked_sub(1).and_then(|i| steps.get(i)) else {
+        return false;
+    };
+    let part = |id: usize, kind: &Kind| adoptable(id, kind, readers, steps, slots);
+    readers[id] == 1
+        && match (&step.op, kind) {
+            (ScalarOp::Collection(items), Kind::Seq(item)) => {
+                items.iter().all(|&id| part(id, item))
+            }
+            (ScalarOp::Product(layout, _), _) => product_parts(layout, kind)
+                .is_some_and(|parts| parts.iter().all(|(id, kind)| part(*id, kind))),
+            (ScalarOp::Sum(Sum::Some), Kind::Option(item)) => part(step.src, item),
+            (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
+            | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => part(step.src, item),
+            _ => false,
+        }
+}
+
+fn product_parts<'a>(layout: &Layout<usize>, kind: &'a Kind) -> Option<Vec<(usize, &'a Kind)>> {
+    let mut parts = Vec::new();
+    match (layout, kind) {
+        (Layout::Leaf(id), kind) => parts.push((*id, kind)),
+        (Layout::Tuple(items), Kind::Tuple(kinds)) if items.len() == kinds.len() => {
+            for (item, kind) in items.iter().zip(kinds.iter()) {
+                parts.extend(product_parts(item, kind)?);
+            }
+        }
+        (Layout::Record(fields), Kind::Record(kinds)) if fields.len() == kinds.len() => {
+            for ((name, item), (key, kind)) in fields.iter().zip(kinds.iter()) {
+                if name != key {
+                    return None;
+                }
+                parts.extend(product_parts(item, kind)?);
+            }
+        }
+        _ => return None,
+    }
+    Some(parts)
+}
+
+fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut [Kind]) {
+    let Some(step) = id.checked_sub(1).and_then(|i| steps.get(i)) else {
+        return;
+    };
+    if readers[id] != 1 {
+        return;
+    }
+    match (&step.op, kind) {
+        (ScalarOp::Collection(items), Kind::Seq(item)) => {
+            for &id in items {
+                adopt(id, item, readers, steps, slots);
+            }
+        }
+        (ScalarOp::Product(layout, _), _) => {
+            for (id, kind) in product_parts(layout, kind).into_iter().flatten() {
+                adopt(id, kind, readers, steps, slots);
+            }
+        }
+        (ScalarOp::Sum(Sum::None), Kind::Option(_)) => {}
+        (ScalarOp::Sum(Sum::Some), Kind::Option(item))
+        | (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
+        | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => {
+            adopt(step.src, item, readers, steps, slots);
+        }
+        _ => return,
+    }
+    slots[id] = kind.clone();
+}
+
+fn branch_results(op: &ScalarOp) -> Vec<usize> {
+    match op {
+        ScalarOp::Select { arms, .. } => arms.iter().map(|arm| arm.result).collect(),
+        ScalarOp::Match(branch) => branch
+            .blocks
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|body| body.result)
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Where branches meet, a list literal takes its `Seq` type from the others.
+pub(super) fn match_siblings(op: &ScalarOp, readers: &[usize], steps: &[Step], slots: &mut [Kind]) {
+    let results = branch_results(op);
+    for &id in &results {
+        for &other in &results {
+            let kind = slots[other].clone();
+            if kind.mentions_sequence()
+                && slots[id].common(&kind).is_none()
+                && adoptable(id, &kind, readers, steps, slots)
+            {
+                adopt(id, &kind, readers, steps, slots);
+            }
+        }
+    }
+}
+
+/// The type a branch or inner loop probably has, although part of it could not
+/// be checked. `None → Some(x)` gives the type of a match on its own.
+fn guess(op: &ScalarOp, slots: &[Kind]) -> Option<Kind> {
+    if let Some((seed, _)) = loop_state(op) {
+        let state = slots[seed].common(next_state(op, slots)?)?;
+        return Some(match op {
+            ScalarOp::Repeat(repeat) if repeat.kind.collects() => Kind::seq(state),
+            ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopFuel => {
+                Kind::result(state.clone(), state)
+            }
+            ScalarOp::TryFold { .. } => Kind::result(state, Kind::Bottom),
+            _ => state,
+        });
+    }
+    branch_results(op)
+        .into_iter()
+        .try_fold(Kind::Bottom, |kind, id| kind.common(&slots[id]))
+}
+
+/// The slots of a loop's starting state and of the state its body reads.
+fn loop_state(op: &ScalarOp) -> Option<(usize, usize)> {
+    match op {
+        ScalarOp::Repeat(repeat) => Some((repeat.seed?, repeat.state?)),
+        ScalarOp::TryFold {
+            seed, arguments, ..
+        } => Some((*seed, arguments[0])),
+        _ => None,
+    }
+}
+
+/// The type of the state that a loop's step returns.
+fn next_state<'a>(op: &ScalarOp, slots: &'a [Kind]) -> Option<&'a Kind> {
+    match op {
+        ScalarOp::Repeat(repeat) => Some(match &slots[repeat.body.result] {
+            Kind::Transition(next) if repeat.kind.takes_transition() => next,
+            next => next,
+        }),
+        ScalarOp::TryFold { body, .. } => match &slots[body.result] {
+            Kind::Result(next, _) => Some(next),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+struct Loop {
+    seed: usize,
+    /// The first step of the body, which reads the state.
+    start: usize,
+    end: usize,
+    widened: usize,
+}
+
+/// Loops can start from `None()` or `Ok(0)`, whose type is not complete until
+/// the step's result is known. Check such a body once with what is known, and
+/// take the state's type from its result. Then check it again.
+pub(super) struct Loops {
+    loops: Vec<Loop>,
+    /// The first problem found while a state's type was incomplete.
+    deferred: Option<(usize, String)>,
+}
+
+impl Loops {
+    pub(super) fn new(steps: &[Step]) -> Self {
+        let mut loops = Vec::new();
+        for (end, step) in steps.iter().enumerate() {
+            if let Some((seed, state)) = loop_state(&step.op) {
+                loops.push(Loop {
+                    seed,
+                    start: state - 1,
+                    end,
+                    widened: 0,
+                });
+            }
+        }
+        Self {
+            loops,
+            deferred: None,
+        }
+    }
+
+    fn incomplete(&self, index: usize, slots: &[Kind]) -> bool {
+        self.loops.iter().any(|each| {
+            each.start <= index && index < each.end && slots[each.seed].has_unresolved_component()
+        })
+    }
+
+    /// Put a problem aside while the state's type is incomplete.
+    pub(super) fn defer(
+        &mut self,
+        index: usize,
+        op: &ScalarOp,
+        slots: &[Kind],
+        error: String,
+    ) -> Result<Kind, String> {
+        if !self.incomplete(index, slots) {
+            return Err(error);
+        }
+        self.deferred.get_or_insert((index, error));
+        Ok(guess(op, slots).unwrap_or(Kind::Bottom))
+    }
+
+    /// Report a problem that completing the state's type did not solve.
+    pub(super) fn report(&mut self, index: usize, slots: &[Kind]) -> Result<(), String> {
+        if self.deferred.is_some() && !self.incomplete(index, slots) {
+            return Err(self.deferred.take().expect("checked problem").1);
+        }
+        Ok(())
+    }
+
+    /// Complete the type of the state of the loop at `index`, and return the
+    /// first step to check again.
+    pub(super) fn widen_state(
+        &mut self,
+        index: usize,
+        readers: &[usize],
+        steps: &[Step],
+        slots: &mut [Kind],
+    ) -> Result<Option<usize>, String> {
+        let Ok(at) = self.loops.binary_search_by_key(&index, |each| each.end) else {
+            return Ok(None);
+        };
+        let each = &mut self.loops[at];
+        let step = &steps[index];
+        let Some(next) = next_state(&step.op, slots) else {
+            return Ok(None);
+        };
+        let seed = &slots[each.seed];
+        if !seed.has_unresolved_component() || seed.accepts(next) {
+            return Ok(None);
+        }
+        let Some(wider) = seed.common(next) else {
+            return Ok(None);
+        };
+        if each.widened == MAX_WIDENINGS {
+            return Err(format!(
+                "line {}: the type of the {} state grows with every step",
+                step.line,
+                step.op.name()
+            ));
+        }
+        each.widened += 1;
+        adopt(each.seed, &wider, readers, steps, slots);
+        if slots[each.seed] != wider {
+            return Ok(None);
+        }
+        if matches!(self.deferred, Some((step, _)) if step >= each.start) {
+            self.deferred = None;
+        }
+        Ok(Some(each.start))
+    }
+}
