@@ -331,6 +331,29 @@ impl Project {
         files
     }
 
+    /// Resolve `file` again with `text` added at its end.
+    pub(super) fn with_appended(&self, file: &Path, text: &str) -> Result<Self, String> {
+        let source = match self.overlays.get(file) {
+            Some(source) => source.clone(),
+            None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
+        };
+        let resolved = &self.files[file];
+        if blake3::hash(source.as_bytes()) != resolved.snapshot {
+            return Err(format!("{}: the file changed", file.display()));
+        }
+        let mut project = Self {
+            overlays: self.overlays.clone(),
+            loaded_sources: None,
+            workspace: self.workspace.clone(),
+            files: BTreeMap::new(),
+        };
+        project
+            .overlays
+            .insert(file.into(), format!("{}\n{text}", source.trim_end()));
+        project.visit(&resolved.package_root, file, false, &mut vec![])?;
+        Ok(project)
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
         Self::load_edition(path, None)
     }

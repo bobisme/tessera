@@ -1,4 +1,5 @@
 use super::composite::scalars::polymorphism::{self, Declaration, Member, Restriction};
+use super::composite::scalars::symbolic::{Annotation, Function};
 use super::composite::scalars::{
     Block, Interpolation, Repeat, Repetition, ScalarOp, StreamOp, StreamRegion, Sum, TextOp, Unary,
 };
@@ -55,6 +56,14 @@ type Actual = (Operand, SourceSpan);
 enum Callee<'a> {
     Named(&'a str),
     Lambda(usize),
+    /// A function passed to a parameter that declares its type.
+    Declared(usize),
+}
+
+/// `function` indexes `Parser::functions`.
+struct Declared {
+    function: usize,
+    ty: std::sync::Arc<Function>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,6 +165,7 @@ struct Parser<'a> {
     functions: Vec<Application<'a>>,
     lambda_code: HashMap<usize, LambdaCode<'a>>,
     lambdas: Vec<Lambda<'a>>,
+    declared: Vec<Declared>,
     argument_depth: usize,
     active: Vec<ExpansionFrame<'a>>,
     static_codes: HashMap<StaticCode<'a>, usize>,
@@ -500,6 +510,7 @@ fn tokens(
         functions: vec![],
         lambda_code,
         lambdas: vec![],
+        declared: vec![],
         argument_depth: 0,
         active: Vec::new(),
         static_codes: HashMap::new(),
@@ -588,13 +599,23 @@ impl<'a> Parser<'a> {
                     owner: lambda.owner,
                 }
             }
+            Callee::Declared(index) => {
+                let function = self.declared[index].function;
+                self.callee_code(self.functions[function].callee)
+            }
         }
     }
 
     fn function(&mut self, callee: Callee<'a>, actuals: Vec<Actual>, site: SourceSpan) -> Operand {
         let static_code = self.specialization(callee, &actuals);
         let borrows_file = actuals.iter().any(|arg| self.borrows_file(arg.0))
-            || matches!(callee, Callee::Lambda(index) if self.lambdas[index].borrows_file);
+            || match callee {
+                Callee::Lambda(index) => self.lambdas[index].borrows_file,
+                Callee::Declared(index) => {
+                    self.functions[self.declared[index].function].borrows_file
+                }
+                Callee::Named(_) => false,
+            };
         let result = Operand::Function(self.functions.len());
         let calls = self.call_lines();
         self.functions.push(Application {
@@ -675,6 +696,10 @@ impl<'a> Parser<'a> {
         }
         let captures = match callee {
             Callee::Lambda(index) => self.lambdas[index].captured_code.clone(),
+            Callee::Declared(index) => {
+                let function = self.declared[index].function;
+                vec![(usize::MAX, self.functions[function].static_code)]
+            }
             Callee::Named(_) => vec![],
         };
         self.intern_code(StaticCode::Callable {
@@ -765,6 +790,7 @@ impl<'a> Parser<'a> {
     fn callee_name(callee: Callee<'a>) -> &'a str {
         match callee {
             Callee::Named(name) => name,
+            Callee::Declared(_) => "the function",
             Callee::Lambda(_) => "lambda",
         }
     }
@@ -773,6 +799,7 @@ impl<'a> Parser<'a> {
         match callee {
             Callee::Named(name) => self.arity(name).expect("resolved callee"),
             Callee::Lambda(index) => self.lambda_code[&self.lambdas[index].code].parameters.len(),
+            Callee::Declared(index) => self.declared[index].ty.arguments.len(),
         }
     }
 
@@ -835,8 +862,14 @@ impl<'a> Parser<'a> {
                 Operand::Function(id) => {
                     let application = &self.functions[id];
                     pending.extend(application.actuals.iter().map(|&(value, _)| value));
-                    if let Callee::Lambda(id) = application.callee {
-                        pending.extend(self.lambdas[id].names.values().copied());
+                    match application.callee {
+                        Callee::Lambda(id) => {
+                            pending.extend(self.lambdas[id].names.values().copied());
+                        }
+                        Callee::Declared(id) => {
+                            pending.push(Operand::Function(self.declared[id].function));
+                        }
+                        Callee::Named(_) => {}
                     }
                 }
                 _ => {}
@@ -1129,6 +1162,8 @@ impl<'a> Parser<'a> {
         let declaration = match callee {
             Callee::Named(name) => self.defs.get(name).map(|def| Declaration::Named(def.body)),
             Callee::Lambda(index) => Some(Declaration::Lambda(self.lambdas[index].code)),
+            // The function itself is recorded when it is invoked below.
+            Callee::Declared(_) => None,
         };
         let track = self.scalars.is_some()
             && (restriction.is_some() || (declaration.is_some() && self.track_scalar_effects));
@@ -1144,6 +1179,7 @@ impl<'a> Parser<'a> {
         let result = match callee {
             Callee::Named(name) => self.invoke(name, actuals, site.clone(), start),
             Callee::Lambda(index) => self.invoke_lambda(index, actuals, site.clone()),
+            Callee::Declared(index) => self.invoke_declared(index, actuals, site.clone(), start),
         }?;
         if track {
             let result = self.specialization_layout(result)?;
@@ -1157,6 +1193,89 @@ impl<'a> Parser<'a> {
             });
         }
         Ok(result)
+    }
+
+    /// Give a function the type that its parameter declares.
+    fn declare_function(
+        &mut self,
+        value: Operand,
+        ty: &std::sync::Arc<Function>,
+        site: &SourceSpan,
+    ) -> Result<Operand, String> {
+        let Operand::Function(function) = value else {
+            return Err(format!(
+                "line {}: {}: expected a function",
+                site.line, ty.origin
+            ));
+        };
+        let application = &self.functions[function];
+        let arity = self.callee_arity(application.callee);
+        let count = |n| format!("{n} argument{}", if n == 1 { "" } else { "s" });
+        let missing = arity - application.actuals.len();
+        if missing != ty.arguments.len() {
+            return Err(format!(
+                "line {}: {}: expected a function of {}, got a function of {}",
+                site.line,
+                ty.origin,
+                count(ty.arguments.len()),
+                count(missing)
+            ));
+        }
+        let index = self.declared.len();
+        self.declared.push(Declared {
+            function,
+            ty: ty.clone(),
+        });
+        Ok(self.function(Callee::Declared(index), vec![], site.clone()))
+    }
+
+    /// Check the arguments and the result against the declared type.
+    fn invoke_declared(
+        &mut self,
+        index: usize,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let Declared { function, ty } = &self.declared[index];
+        let (function, ty) = (*function, ty.clone());
+        let Application {
+            callee,
+            mut actuals,
+            restriction,
+            ..
+        } = self.functions[function].clone();
+        let call = self.scalar_ops.len();
+        for (index, ((value, span), annotation)) in args.into_iter().zip(&ty.arguments).enumerate()
+        {
+            let value = self.annotate(value, annotation, (call, Some(index)), &ty.origin, &span)?;
+            actuals.push((value, span));
+        }
+        let result = self.invoke_callee(callee, actuals, site.clone(), start, restriction)?;
+        let result = self.scalar_value(result, &site)?;
+        self.annotate(result, &ty.result, (call, None), &ty.origin, &site)
+    }
+
+    /// Check a value against a declared type. `place` is the call and, for an
+    /// argument, its position.
+    fn annotate(
+        &mut self,
+        value: Operand,
+        ty: &Annotation,
+        (call, argument): (usize, Option<usize>),
+        origin: &str,
+        site: &SourceSpan,
+    ) -> Result<Operand, String> {
+        if let Some(function) = &ty.function {
+            return self.declare_function(value, function, site);
+        }
+        let value = self.scalar_value(value, site)?;
+        let boundary = ty.boundary(call, argument, origin);
+        self.scalar(
+            value,
+            ScalarOp::Ascribe(ty.text.clone(), boundary),
+            site.clone(),
+        )
     }
 
     /// Parse the program. An error inside a helper also names its call, which
@@ -3210,6 +3329,9 @@ impl<'a> Parser<'a> {
                 .zip(&helper.arguments)
                 .enumerate()
                 .map(|(index, ((value, span), ty))| {
+                    if let Some(function) = &ty.function {
+                        return self.declare_function(value, function, &span);
+                    }
                     let value = self.scalar_value(value, &site)?;
                     let boundary = ty.boundary(call, Some(index), &helper.origin);
                     let span = if boundary.is_some() {

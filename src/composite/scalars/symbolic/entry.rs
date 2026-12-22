@@ -117,6 +117,7 @@ impl Entry {
         }
         let annotations = Helper::parse(
             arguments.into_iter().map(str::to_owned).collect(),
+            &[],
             result.into(),
             format!("line {line}"),
             names,

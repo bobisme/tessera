@@ -149,6 +149,30 @@ pub(crate) fn split_where(
     .map(str::trim)
 }
 
+/// The two sides of the first `→` outside brackets.
+pub(crate) fn arrow(text: &str) -> Option<(&str, &str)> {
+    let input = split(text, '→').next()?;
+    let at = input.as_ptr() as usize - text.as_ptr() as usize + input.len();
+    let (_, result) = text[at..].split_once('→')?;
+    Some((input, result.trim()))
+}
+
+/// The arguments and result of a function type such as `(Int × Int → Bool)`.
+pub(crate) fn function_type(text: &str) -> Option<(Vec<&str>, &str)> {
+    let mut text = text.trim();
+    while let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+        && split(inner, ',').count() == 1
+    {
+        text = inner.trim();
+    }
+    let (input, result) = arrow(text)?;
+    let arguments = match input {
+        "()" => vec![],
+        input => split(input, '×').collect(),
+    };
+    Some((arguments, result))
+}
+
 pub(crate) fn parse_type(text: &str) -> Result<Layout<&str>, String> {
     parse_type_with_unit(text, false)
 }

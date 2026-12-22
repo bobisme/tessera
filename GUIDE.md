@@ -1076,6 +1076,25 @@ main(x) : Int → Int ←
   x → twice → (n ↦ n + 1)
 ```
 
+Put parentheses around a parameter type that is a function. Separate its
+arguments with `×`, and write `()` if it takes none:
+
+```tessera
+type Test ← Int → Bool
+
+count(keep: Test, xs: Seq Int) → Int ← length(filter(map(keep, xs), xs))
+combine(f: (Int × Int → Int), x: Int) → Int ← f(x, x + 1)
+main(x: Int) → Int ← count(n ↦ n > 1, [x, 2]) + combine((a, b) ↦ a × b, x)
+```
+
+`check` then checks the body against the declared type, even if nothing calls
+the function, and each call checks the function that it passes. If the function
+type is an alias from another module and its result type is declared there too,
+`check` says that the body is checked only where it is called. A function that
+is passed but never applied is checked only for its number of arguments. A
+function type cannot contain a type variable or return another function yet;
+leave out the whole signature for those.
+
 Each lambda uses the immutable bindings visible where it was created.
 A parameter of the lambda can shadow an outer name; a caller's local
 bindings cannot change what the lambda captures. Captured data uses the

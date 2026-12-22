@@ -34,6 +34,16 @@ enum Axis {
 pub(crate) struct Annotation {
     pub text: String,
     pattern: Option<Arc<Pattern>>,
+    pub function: Option<Arc<Function>>,
+}
+
+/// The type of a parameter that is itself a function.
+#[derive(Debug)]
+pub(crate) struct Function {
+    pub arguments: Vec<Annotation>,
+    pub result: Annotation,
+    /// The declaration, for errors.
+    pub origin: String,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +89,7 @@ pub(crate) fn explicit(text: &str) -> bool {
 impl Helper {
     pub fn parse(
         args: Vec<String>,
+        parameters: &[&str],
         result: String,
         origin: String,
         names: &BTreeMap<String, Nominal>,
@@ -90,6 +101,7 @@ impl Helper {
                 return Ok(Annotation {
                     text,
                     pattern: None,
+                    function: None,
                 });
             }
             let pattern = products::parse_type_with_unit(&text, true)?
@@ -97,12 +109,19 @@ impl Helper {
             Ok::<_, String>(Annotation {
                 text,
                 pattern: Some(Arc::new(pattern)),
+                function: None,
             })
         };
         let arguments = args
             .into_iter()
             .enumerate()
-            .map(|(index, ty)| annotation(ty, &format!("argument {}", index + 1), true))
+            .map(|(index, ty)| {
+                if products::function_type(&ty).is_some() {
+                    let name = parameters.get(index).copied().unwrap_or("_");
+                    return Annotation::function(ty, name, &origin, names, 0);
+                }
+                annotation(ty, &format!("argument {}", index + 1), true)
+            })
             .collect::<Result<_, _>>()
             .map_err(|error| format!("{origin}: {error}"))?;
         let result =
@@ -116,6 +135,61 @@ impl Helper {
 }
 
 impl Annotation {
+    /// A function type with concrete arguments and a concrete result.
+    fn function(
+        text: String,
+        name: &str,
+        origin: &str,
+        names: &BTreeMap<String, Nominal>,
+        depth: usize,
+    ) -> Result<Self, String> {
+        if depth >= 96 {
+            return Err("function type nesting is too deep".into());
+        }
+        let origin = format!("{origin}, '{name}: {text}'");
+        let (arguments, result) = products::function_type(&text).expect("a function type");
+        let concrete = |ty: &str| {
+            let Some(kind) = Kind::parse_at(ty, 0, names) else {
+                return Err(if explicit(ty) {
+                    format!("the type of function '{name}' cannot use a type variable yet: '{ty}'")
+                } else {
+                    format!("unsupported or unknown type '{ty}' in the type of function '{name}'")
+                });
+            };
+            kind.check_table_keys()?;
+            Ok(Self {
+                text: ty.into(),
+                // Always checked at the call, so that an error names the parameter.
+                pattern: Some(Arc::new(Layout::Leaf(Leaf::Concrete(kind)))),
+                function: None,
+            })
+        };
+        if products::function_type(result).is_some() {
+            return Err(format!("function '{name}' cannot return a function yet"));
+        }
+        let result = concrete(result)?;
+        let arguments = arguments
+            .into_iter()
+            .map(|ty| {
+                if products::function_type(ty).is_some() {
+                    Self::function(ty.into(), name, &origin, names, depth + 1)
+                } else {
+                    concrete(ty)
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        let function = Function {
+            arguments,
+            result,
+            origin,
+        };
+        Ok(Self {
+            text,
+            pattern: None,
+            function: Some(Arc::new(function)),
+        })
+    }
+
     pub fn boundary(
         &self,
         call: usize,

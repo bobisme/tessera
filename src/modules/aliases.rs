@@ -160,8 +160,11 @@ impl Project {
                 let argument = part.text[..start]
                     .trim_end()
                     .ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '⟩'));
-                if argument && crate::products::split_where(&body, char::is_whitespace).count() > 1
-                {
+                // `Test × Int` with `Test ← Int → Bool` means `(Int → Bool) × Int`.
+                let grouped = crate::products::arrow(&body).is_some()
+                    || argument
+                        && crate::products::split_where(&body, char::is_whitespace).count() > 1;
+                if grouped {
                     expanded.push_str(&format!("({body})"));
                 } else {
                     expanded.push_str(&body);
@@ -226,7 +229,15 @@ impl Definition {
             .map(|s| s.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        let (input, result) = signature.trim_start_matches(':').split_once('→')?;
+        let (input, result) = crate::products::arrow(signature.trim_start_matches(':'))?;
         Some((input.trim().into(), result.trim().into()))
+    }
+
+    /// Whether a parameter has a function type, once aliases are expanded.
+    pub(super) fn takes_function(&self) -> bool {
+        self.signature_parts().is_some_and(|(input, _)| {
+            crate::products::split(&input, '×')
+                .any(|ty| crate::products::function_type(ty).is_some())
+        })
     }
 }

@@ -54,7 +54,7 @@ impl Definition {
             .map(|s| s.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        let Some((arg, result)) = ty.trim_start_matches(':').split_once('→') else {
+        let Some((arg, result)) = crate::products::arrow(ty.trim_start_matches(':')) else {
             return Ok(None);
         };
         let parts = arg.split_whitespace().collect::<Vec<_>>();

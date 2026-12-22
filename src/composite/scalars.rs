@@ -1794,7 +1794,7 @@ fn collection_contexts(
             }
         };
         match &step.op {
-            ScalarOp::Ascribe(ty, None) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Ascribe(ty, _) => set(step.src, Kind::parse_at(ty, 0, names)),
             ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
                 if let Some(kind @ Kind::Applied(id, _)) = &hint
                     && *id == ctor.nominal
@@ -2333,7 +2333,7 @@ impl Plan {
                         ));
                     }
                 }
-                if let ScalarOp::Ascribe(ty, None) = op {
+                if let ScalarOp::Ascribe(ty, _) = op {
                     match parse(ty) {
                         Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
                         Some(Kind::Real) => {

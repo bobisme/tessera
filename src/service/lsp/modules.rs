@@ -295,6 +295,12 @@ impl Server {
                     if def.name.text != "main" && project.provider_helper(&entry, def)? {
                         continue;
                     }
+                    if project
+                        .check_function_helper(&entry, def, &mut call_sites)?
+                        .is_some()
+                    {
+                        continue;
+                    }
                     if !selected.is_some_and(|entry| entry.name == def.name)
                         && (project.is_row_template(&entry, def)
                             || project.uses_contextual_origins(&entry, def))

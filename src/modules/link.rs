@@ -1193,6 +1193,14 @@ impl Project {
                 main.name.line + 1
             ));
         }
+        if main.takes_function() {
+            return Err(format!(
+                "{}:{}: '{}' takes a function, so it can only be called from another function",
+                entry.display(),
+                main.name.line + 1,
+                main.name.text
+            ));
+        }
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
         let scalar_signature = !ranked_entry
             && (test.is_some()
@@ -1760,7 +1768,13 @@ fn scalar_helper(
             args.len()
         ));
     }
-    scalars::symbolic::Helper::parse(args, result, origin, names)
+    let parameters: Vec<_> = def
+        .parameters
+        .iter()
+        .flatten()
+        .map(|p| p.text.as_str())
+        .collect();
+    scalars::symbolic::Helper::parse(args, &parameters, result, origin, names)
 }
 
 fn has_scalar_signature(def: &Definition, requires_scalar: bool) -> bool {

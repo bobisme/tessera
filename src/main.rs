@@ -131,6 +131,19 @@ fn check_project(
                 ));
                 continue;
             }
+            if !def.is_hole() && !project.provider_helper(source, def)? {
+                match project.check_function_helper(source, def, &mut call_sites) {
+                    Ok(None) => {}
+                    Ok(Some(checked)) => {
+                        note(&format!("{label}: {checked}"));
+                        continue;
+                    }
+                    Err(error) => {
+                        incomplete.push(format!("{label}: {error}"));
+                        continue;
+                    }
+                }
+            }
             if !selected && !def.is_hole() && project.is_row_template(source, def) {
                 note(&format!("{label}: record rows checked at call sites"));
                 continue;
