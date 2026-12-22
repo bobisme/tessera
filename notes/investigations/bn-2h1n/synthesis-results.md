@@ -22,14 +22,14 @@ not show how to combine chunks.
 
 ## Why they were refused
 
-1. **Typed functions cannot be synthesized.** `synth` rejects even
+1. **Typed functions cannot be synthesized** (`bn-2bl0`). `synth` rejects even
    `same(n) : Int → Int` with `ensures result = n`, saying "typed contracts
    require signature checking". The quantile takes two arguments and the
    verdict takes three, so both need this.
-2. **A contract describes one call.** Order invariance, merging and swapping
+2. **A contract describes one call** (`bn-1mnd`). Order invariance, merging and swapping
    the runs each compare two calls. A `spec` clause has no way to name the
    second call.
-3. **The vocabulary is small.** There is no minimum or maximum beside a count
+3. **The vocabulary is small** (`bn-1wja`, `bn-m4hr`). There is no minimum or maximum beside a count
    or sum. Asking for them as one-item lists works without `--certify`, but
    those cannot share a report with a count.
 
@@ -46,7 +46,7 @@ been tried.
 * **Author effort and speed.** With no synthesized version there was nothing
   to compare. `tessera-jce` will write the parts by hand.
 * **Search quality** on these problems, since no search ran.
-* **Every possible wording.** Eight of the attempts are reworded or weakened
+* **Every possible wording.** Most of the attempts are reworded or weakened
   versions, to separate a missing feature from a mistake in the request. Some
   other wording might be accepted.
 
