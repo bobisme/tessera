@@ -58,6 +58,8 @@ pub struct Program<'a> {
     pub stock: bool,
     /// Build the native executables with `--native-fusion`.
     pub fusion: bool,
+    /// Build with `--native-effects`, and let every run print.
+    pub effects: bool,
 }
 
 impl Program<'_> {
@@ -91,6 +93,9 @@ impl Packaged {
             if program.fusion {
                 command.arg("--native-fusion");
             }
+            if program.effects {
+                command.arg("--native-effects");
+            }
             command.arg("--runtime-dir").arg(root.join("runtime"));
             command
                 .arg("--runtime-requirement")
@@ -120,6 +125,9 @@ impl Packaged {
                 }
                 if json {
                     command.arg("--json");
+                }
+                if program.effects {
+                    command.arg("--stdout");
                 }
             };
             let mut reference = limited(Path::new(TESSERA));
@@ -207,6 +215,7 @@ impl Packaged {
             only: None,
             stock: true,
             fusion: false,
+            effects: false,
         }
     }
 }

@@ -69,6 +69,49 @@ pub(in crate::composite::scalars) fn without_names(ty: &str) -> Option<String> {
 
 type Dimensions = Extents<usize, String>;
 
+/// One axis of a dense value that a signature names.
+pub(in crate::composite::scalars) struct NamedExtent {
+    /// The product fields that lead to the value.
+    pub(in crate::composite::scalars) path: Vec<usize>,
+    pub(in crate::composite::scalars) axis: usize,
+    pub(in crate::composite::scalars) rank: usize,
+    pub(in crate::composite::scalars) name: String,
+}
+
+fn named_extents(pattern: &Pattern) -> Vec<NamedExtent> {
+    fn collect<'a>(pattern: &'a Pattern, path: &mut Vec<usize>, names: &mut Vec<NamedExtent>) {
+        let mut fields = |items: &mut dyn Iterator<Item = &'a Pattern>| {
+            for (at, item) in items.enumerate() {
+                path.push(at);
+                collect(item, path, names);
+                path.pop();
+            }
+        };
+        match pattern {
+            Layout::Tuple(items) => fields(&mut items.iter()),
+            Layout::Record(items) => fields(&mut items.iter().map(|(_, item)| item)),
+            Layout::Leaf(Leaf::Dense(_, axes)) => {
+                names.extend(axes.iter().enumerate().filter_map(|(axis, extent)| {
+                    let Axis::Symbol(name) = extent else {
+                        return None;
+                    };
+                    Some(NamedExtent {
+                        path: path.clone(),
+                        axis,
+                        rank: axes.len(),
+                        name: name.clone(),
+                    })
+                }));
+            }
+            // An entry names extents only in its own products.
+            Layout::Leaf(_) => {}
+        }
+    }
+    let mut names = Vec::new();
+    collect(pattern, &mut Vec::new(), &mut names);
+    names
+}
+
 pub(in crate::composite::scalars) struct Entry {
     arguments: Vec<Pattern>,
     result: Pattern,
@@ -184,6 +227,24 @@ impl Entry {
         dimensions: Option<&Dimensions>,
     ) -> Result<Layout<Kind>, String> {
         resolve(&self.result, dimensions)
+    }
+
+    /// The named extents of every argument.
+    pub(in crate::composite::scalars) fn input_names(&self) -> Vec<Vec<NamedExtent>> {
+        self.arguments.iter().map(named_extents).collect()
+    }
+
+    /// The same for every output of this layout.
+    pub(in crate::composite::scalars) fn result_names<T>(
+        &self,
+        layout: &Layout<T>,
+    ) -> Vec<Vec<NamedExtent>> {
+        let mut names = Vec::new();
+        assert!(layout.matches_subtrees(&self.result, &mut |_, subtree| {
+            names.push(named_extents(subtree));
+            true
+        }));
+        names
     }
 
     pub(in crate::composite::scalars) fn bind(&self, args: &[Value]) -> Result<Dimensions, String> {

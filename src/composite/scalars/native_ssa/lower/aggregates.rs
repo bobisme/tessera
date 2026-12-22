@@ -1,4 +1,4 @@
-use super::{Builder, Lowering, Point, Publication, ResultBoundary, sequence};
+use super::{Builder, Lowering, Point, ResultBoundary, sequence};
 use crate::composite::scalars::{
     Block, Scalar, ScalarOp, Sum, TextOp,
     native_ssa::aggregate::{Case, Emit, Shape},
@@ -285,11 +285,8 @@ impl<'a> Lowering<'a> {
                 self.enter_join(builder, early, &join, result, at, metadata)?;
                 self.collection_owners = owners;
             }
-            ResultBoundary::Publish(Publication::Sequence(copy, types), _) => {
-                self.publish_spans(builder, early, result, copy, types, metadata)?
-            }
             ResultBoundary::Publish(publication, _) => {
-                publication.emit(builder, early, result, metadata)?
+                self.finish_return(builder, early, result, Some(publication), metadata)?
             }
         }
         *block = next;

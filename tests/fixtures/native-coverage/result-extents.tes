@@ -1,0 +1,1 @@
+main(xs) : Seq (Vec Int _) → ⟨first: Vec Int 2 ∥ all: Seq (Vec Int 2)⟩ ← ⟨first: xs[0] ∥ all: xs⟩

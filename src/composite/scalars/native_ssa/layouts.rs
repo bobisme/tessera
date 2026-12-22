@@ -124,6 +124,14 @@ impl<'a> Layouts<'a> {
         shape.map(|_| id)
     }
 
+    /// The lanes of one row.
+    pub(super) fn row_shape(&self, id: usize) -> Option<Shape> {
+        match &self.items.borrow()[id].1 {
+            Slot::Known(item) => Some(item.shape.clone()),
+            Slot::Open | Slot::Refused(_) => None,
+        }
+    }
+
     /// Whether the rows have a small schema.
     pub(super) fn small(&self, id: usize) -> bool {
         matches!(&self.items.borrow()[id].1, Slot::Known(item) if item.small.is_some())

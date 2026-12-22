@@ -1,5 +1,8 @@
 //! Lower from typed scalar slots, never from Tessera source text.
-use super::{Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary, repetition::Repetition};
+use super::{
+    Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary, repetition::Repetition,
+    symbolic::NamedExtent,
+};
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
@@ -18,6 +21,7 @@ mod byte_values;
 pub(crate) mod continuations;
 pub(crate) mod effects;
 mod elementwise;
+mod extents;
 mod flat_launcher;
 mod layouts;
 mod lower;
@@ -113,6 +117,8 @@ struct Prepared<'a> {
     /// Copies borrowed spans that leave a conditional region of this step.
     join: Option<sequence::Publication>,
     metadata: Metadata,
+    /// Declared extents that are compared before the step.
+    checks: Vec<extents::Check>,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
     /// Reports an Int that may lose precision as a Real, and where it is.
@@ -486,6 +492,21 @@ impl Plan {
                 )
             })
             .transpose()?;
+        let result_checks = self
+            .result_checks(
+                &results,
+                &input_shapes,
+                &layouts,
+                &entry_metadata,
+                &mut module,
+            )
+            .map_err(|(why, internal)| {
+                let mut failure = signature_error(why);
+                if internal {
+                    failure.class = crate::FailureClass::Diagnostic;
+                }
+                failure
+            })?;
         // Checked host plans evaluate contracts. Inner clauses precede outer ones.
         let clauses: Vec<_> = self
             .steps
@@ -784,6 +805,15 @@ impl Plan {
                     self.native_step(index, step, with_text, aggregates, with_rows, warn.is_some())
                         .map_err(refuse)?
                 };
+                let checks = self
+                    .step_checks(index, &op, &origin, &shape_of, &layouts, &mut module)
+                    .map_err(|why| {
+                        let mut failure = refuse(why);
+                        if with_values && extents::internal(why) {
+                            failure.class = crate::FailureClass::Diagnostic;
+                        }
+                        failure
+                    })?;
                 let origin = module.add_origin(origin);
                 let meter = host
                     .filter(|host| host.metered)
@@ -822,6 +852,7 @@ impl Plan {
                         origin: Some(origin),
                         reason: None,
                     },
+                    checks,
                     failure,
                     divide_by_zero,
                     warn,
@@ -981,6 +1012,7 @@ impl Plan {
             uses::Uses::new(self, &shape, &slots, joined.items())
         });
         let mut scope_ends = Default::default();
+        let mut written = Default::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
@@ -1000,6 +1032,7 @@ impl Plan {
                 if let Some(access) = access {
                     lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
                 }
+                lowering.check_results(&result_checks);
                 if let Some(collectors) = &collectors {
                     lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;
                 }
@@ -1033,10 +1066,27 @@ impl Plan {
                         }),
                 )?;
                 scope_ends = lowering.scope_ends();
+                written = lowering.written();
                 Ok(())
             })
             .map_err(invalid_ssa)?;
         let body = module.functions[entry.0].body.as_ref();
+        // Nothing above may have skipped a comparison that a step or the entry
+        // needs.
+        let (compared, checked) = &written;
+        let returns = body.map_or(0, |body| {
+            let terms = body.blocks.iter().filter_map(|block| block.exit.as_ref());
+            terms
+                .filter(|exit| matches!(exit.term, crate::native_ssa::Terminator::Return(_)))
+                .count()
+        });
+        if !result_checks.is_empty() && *compared != returns
+            || (0..steps.len()).any(|at| !steps[at].checks.is_empty() && !checked.contains(&at))
+        {
+            let mut failure = signature_error(extents::forgotten().into());
+            failure.class = crate::FailureClass::Diagnostic;
+            return Err(failure);
+        }
         if let Some(refusal) = body.and_then(|body| cleanup::too_large(body.blocks.len())) {
             return Err(signature_error(refusal));
         }
@@ -1078,6 +1128,186 @@ impl Plan {
             }
         }
         Ok((module, entry, contracts))
+    }
+
+    /// What the entry compares after its body: every extent that its declared
+    /// result fixes or names, output by output.
+    fn result_checks(
+        &self,
+        results: &Layout<(usize, aggregate::Shape)>,
+        inputs: &[aggregate::Shape],
+        layouts: &layouts::Layouts<'_>,
+        metadata: &Metadata,
+        module: &mut Module,
+    ) -> Result<Vec<extents::Check>, (String, bool)> {
+        let refuse = |why: &str| (why.to_owned(), extents::internal(why));
+        let (named, names) = self.named_extents(inputs).map_err(|why| (why, false))?;
+        let mut outputs = Vec::new();
+        let _: Result<_, std::convert::Infallible> = results.try_map(&mut |(slot, shape)| {
+            outputs.push((*slot, shape.clone()));
+            Ok(())
+        });
+        let mut checks = Vec::new();
+        let mut first = 0;
+        for (at, (slot, shape)) in outputs.iter().enumerate() {
+            let (name, published) = &self.outputs[at];
+            let mut parts = extents::settle(
+                layouts,
+                &self.output_kinds[at],
+                &self.slots[*slot],
+                shape,
+                named.get(at).unwrap_or(&names),
+            )
+            .map_err(refuse)?;
+            if !parts.is_empty() {
+                if published != slot {
+                    return Err(refuse(extents::REFUSED));
+                }
+                for part in &mut parts {
+                    part.lane += first;
+                    part.when.iter_mut().for_each(|(tag, _)| *tag += first);
+                }
+                let mut site = |class, operation: &str, message: String| {
+                    module
+                        .add_failure_site(FailureSite {
+                            class,
+                            operation: operation.into(),
+                            message: Some(message),
+                            origin: metadata.origin,
+                        })
+                        .map_err(|error| (error.to_string(), true))
+                };
+                checks.push(extents::Check {
+                    slot: None,
+                    parts,
+                    mismatch: site(
+                        crate::FailureClass::Postcondition,
+                        "result",
+                        format!("{name}: {}", extents::SHAPE),
+                    )?,
+                    invalid: site(
+                        crate::FailureClass::Diagnostic,
+                        "result",
+                        sequence::INVALID_CURSOR.into(),
+                    )?,
+                });
+            }
+            first += shape.width();
+        }
+        Ok(checks)
+    }
+
+    /// The named extents of each output, bound to the lengths of the inputs,
+    /// and no names.
+    fn named_extents(
+        &self,
+        inputs: &[aggregate::Shape],
+    ) -> Result<(Vec<extents::Names>, extents::Names), String> {
+        let none = extents::Names::new();
+        let Some(signature) = &self.extent_signature else {
+            return Ok((vec![], none));
+        };
+        let mut bound = std::collections::BTreeMap::new();
+        for (argument, names) in signature.input_names().into_iter().enumerate() {
+            for NamedExtent {
+                path,
+                axis,
+                rank,
+                name,
+            } in names
+            {
+                let mut shape = &inputs[argument];
+                let mut lane = 0;
+                for field in path {
+                    let (inner, range) = shape.field(field);
+                    lane += range.start;
+                    shape = inner;
+                }
+                // The length of a lane is an extent only for a vector.
+                if (axis, rank) != (0, 1) {
+                    return Err(extents::REFUSED.into());
+                }
+                let extent = extents::Extent::Input { argument, lane };
+                if bound.insert(name.clone(), extent).is_some() {
+                    return Err(format!(
+                        "the extent '{name}' names more than one input axis, and native builds cannot compare them yet; give each axis its own name and compare the lengths in the body"
+                    ));
+                }
+            }
+        }
+        let outputs = signature
+            .result_names(&self.result_layout)
+            .into_iter()
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(
+                        |NamedExtent {
+                             path, axis, name, ..
+                         }| {
+                            let extent = bound.get(&name).copied();
+                            let extent = extent.ok_or_else(|| extents::REFUSED.to_owned())?;
+                            Ok(((path, axis), extent))
+                        },
+                    )
+                    .collect::<Result<_, String>>()
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((outputs, none))
+    }
+
+    /// What a step compares before its own work. An operation with a check of
+    /// its own has to cover every extent, and any other must have none left.
+    fn step_checks(
+        &self,
+        index: usize,
+        op: &Operation<'_>,
+        origin: &Origin,
+        shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
+        layouts: &layouts::Layouts<'_>,
+        module: &mut Module,
+    ) -> Result<Vec<extents::Check>, &'static str> {
+        let step = &self.steps[index];
+        let none = extents::Names::new();
+        let mut checks = Vec::new();
+        for demand in extents::demands(self, index) {
+            if !demand.expected.has_shape() {
+                continue;
+            }
+            let shape = shape_of(demand.actual)?;
+            let parts = extents::settle(layouts, &demand.expected, demand.actual, &shape, &none)?;
+            if !parts.is_empty() {
+                checks.push((demand.slot, parts));
+            }
+        }
+        let before = matches!(
+            step.op,
+            ScalarOp::ToSeq | ScalarOp::Collection(_) | ScalarOp::Text(super::TextOp::Table(_), _)
+        );
+        match op {
+            Operation::Value(values::Operation::Checked(own)) if own.len() == checks.len() => {
+                return Ok(vec![]);
+            }
+            _ if checks.is_empty() => return Ok(vec![]),
+            _ if before => {}
+            _ => return Err(extents::forgotten()),
+        }
+        let name = step.op.name();
+        let mut site = |class, message| {
+            sequence::site(module, origin, class, name, Some(message))
+                .map_err(|_| extents::forgotten())
+        };
+        let mismatch = site(step.op.failure_class(), extents::SHAPE)?;
+        let invalid = site(crate::FailureClass::Diagnostic, sequence::INVALID_CURSOR)?;
+        Ok(checks
+            .into_iter()
+            .map(|(slot, parts)| extents::Check {
+                slot: Some(slot),
+                parts,
+                mismatch,
+                invalid,
+            })
+            .collect())
     }
 
     fn native_step<'a>(

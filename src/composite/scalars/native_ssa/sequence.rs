@@ -1,6 +1,6 @@
 //! Admit only flat i64 spans and lexical callbacks. A span holds Int items,
 //! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
-use super::{layouts::Layouts, *};
+use super::{extents::SHAPE, layouts::Layouts, *};
 use crate::FailureClass;
 use crate::composite::scalars::{TextOp, flow, repetition::Repetition, value_ops};
 use crate::native_ssa::{BlockId, Op, ValueId, Verified, builder::Builder};
@@ -722,6 +722,7 @@ impl Dynamic {
         if let Some(message) = &site.message {
             return match message.as_str() {
                 LENGTHS => Some(Self::Lengths),
+                message if message.ends_with(SHAPE) => Some(Self::Shape),
                 message => message.ends_with(AT_INDEX).then_some(Self::Item),
             };
         }
@@ -781,7 +782,11 @@ pub(in crate::composite) fn failure(
             value_ops::overflow_message(name, index as usize)
         }
         (Some(Dynamic::Shape), &[length, extent]) => {
-            format!("shape [{length}] does not match expected [{extent}]")
+            // What is compared comes first, if the operation does not say it.
+            let message = module.failure_sites.get(site.0)?.message.as_deref();
+            let what = message.and_then(|message| message.strip_suffix(SHAPE));
+            let what = what.unwrap_or_default();
+            format!("{what}shape [{length}] does not match expected [{extent}]")
         }
         _ => return None,
     };

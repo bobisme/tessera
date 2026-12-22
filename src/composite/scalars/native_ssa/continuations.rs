@@ -60,6 +60,10 @@ impl Plan {
                 "task continuations require a monomorphic entry without warnings",
             ));
         }
+        // The launcher of tasks compares nothing with the declared result.
+        if self.output_kinds.iter().any(super::extents::fixes) {
+            return Err(unsupported("entry", super::extents::REFUSED));
+        }
         let mut compiler = Compiler {
             source: self,
             linked,

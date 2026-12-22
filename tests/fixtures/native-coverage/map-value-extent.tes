@@ -1,0 +1,1 @@
+main(m, a) : Map String (Vec Int 2) × Vec Int _ → Map String (Vec Int 2) ← mapInsert("k", a, m)

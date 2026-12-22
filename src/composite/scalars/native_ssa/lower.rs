@@ -1,7 +1,9 @@
 use super::aggregate::{Emit, Shape, result_types};
 use super::aggregate_calls::Call;
 use super::aggregate_publish;
-use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text, uses::Point};
+use super::{
+    BinaryOp, Block, Operation, Plan, Prepared, extents::Check, sequence, text, uses::Point,
+};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
@@ -17,6 +19,7 @@ mod aggregates;
 mod byte_values;
 mod effects;
 mod elementwise;
+mod extents;
 mod joins;
 mod moves;
 mod rows;
@@ -117,6 +120,11 @@ pub(super) struct Lowering<'a> {
     rows: Option<super::rows::Access>,
     layouts: Option<&'a super::layouts::Table>,
     ownership: joins::Ownership<'a>,
+    /// What every return of the entry compares, and how many did.
+    result_checks: &'a [Check],
+    returns: std::cell::Cell<usize>,
+    /// The steps whose comparisons were written.
+    checked: BTreeSet<usize>,
 }
 
 impl<'a> Lowering<'a> {
@@ -153,6 +161,9 @@ impl<'a> Lowering<'a> {
             rows: None,
             layouts: None,
             ownership: Default::default(),
+            result_checks: &[],
+            returns: Default::default(),
+            checked: BTreeSet::new(),
         }
     }
 
@@ -188,7 +199,20 @@ impl<'a> Lowering<'a> {
             rows: None,
             layouts: None,
             ownership: Default::default(),
+            result_checks: &[],
+            returns: Default::default(),
+            checked: BTreeSet::new(),
         }
+    }
+
+    /// Compare the declared extents of the result before each return.
+    pub(super) fn check_results(&mut self, checks: &'a [Check]) {
+        self.result_checks = checks;
+    }
+
+    /// The returns and the steps whose comparisons were written.
+    pub(super) fn written(self) -> (usize, BTreeSet<usize>) {
+        (self.returns.get(), self.checked)
     }
 
     pub(super) fn enable_snapshots(
@@ -313,11 +337,18 @@ impl<'a> Lowering<'a> {
     fn finish_return(
         &self,
         builder: &mut Builder<'_>,
-        block: BlockId,
+        mut block: BlockId,
         values: Vec<ValueId>,
         publication: Option<Publication<'a>>,
         metadata: &Metadata,
     ) -> Result<(), Error> {
+        if !self.result_checks.is_empty() {
+            let lanes = values.iter().copied().enumerate().collect();
+            for check in self.result_checks {
+                self.compare(builder, &mut block, check, &check.parts, &lanes, metadata)?;
+            }
+            self.returns.set(self.returns.get() + 1);
+        }
         match publication {
             Some(Publication::Sequence(copy, types)) => {
                 self.publish_spans(builder, block, values, copy, types, metadata)
@@ -366,6 +397,7 @@ impl<'a> Lowering<'a> {
             if let Some((control, failure)) = self.steps[index].meter {
                 self.meter_step(builder, &mut block, index, control, failure)?;
             }
+            self.check_step(builder, &mut block, index)?;
             let steps = self.steps;
             let values = match steps[index].op {
                 Operation::Value(ref op) => self.general(builder, &mut block, index, op)?,

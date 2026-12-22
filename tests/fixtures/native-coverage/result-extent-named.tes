@@ -1,0 +1,1 @@
+main(a, xs) : Vec Int n × Seq (Vec Int _) → Vec Int n ← xs[0]

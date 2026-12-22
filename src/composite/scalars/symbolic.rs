@@ -8,7 +8,7 @@ use crate::{
 use std::{collections::BTreeMap, sync::Arc};
 
 mod entry;
-pub(super) use entry::{Entry, heterogeneous_inputs, without_names};
+pub(super) use entry::{Entry, NamedExtent, heterogeneous_inputs, without_names};
 
 type Bindings = Substitution<Kind, usize, Kind, String>;
 type Pattern = Layout<Leaf>;

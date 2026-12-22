@@ -40,6 +40,7 @@ fn generated_array_cases_match_in_packaged_builds() {
             only: None,
             stock: true,
             fusion: false,
+            effects: false,
         };
         let outcomes = packaged.compare(&built, &inputs);
         assert_eq!(outcomes.len(), cases.len());
@@ -445,6 +446,7 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
             only: Some(name),
             stock: true,
             fusion: false,
+            effects: false,
         };
         let outcomes = packaged.compare(&program, cases);
         assert!(outcomes.iter().any(|run| run.status.success()), "{name}");

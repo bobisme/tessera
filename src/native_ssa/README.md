@@ -380,7 +380,16 @@ one number type. Two arrays need equal static extents, and an Int sequence does
 not mix with a Real one . Local closures are
 inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span. Its fixed extents are checked at run time where the interpreter
-checks them, and extents inside other values are refused.
+checks them.
+
+`extents.rs` decides every extent that a declared type fixes: the types prove
+it, the program compares it, or the build is refused. An extent that no
+decision covers is an internal error. The entry's result is compared at every
+return, inside products, tagged values, sequences and map values, and against
+an extent that an input names. `mapInsert` compares the value it stores. A
+fixed extent inside a nested value is still refused in an ascription, a
+constructor, a record update and loop state, and so is an entry whose inputs
+share a named extent (bn-f3xbs).
 
 An interpolation that starts with a String, such as `f"{all}{line}"`, appends
 the other parts to that text in place if no later step reads it, so building a
