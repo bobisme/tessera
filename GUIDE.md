@@ -2028,7 +2028,7 @@ tessera test --mutate examples/mutation-killed.tes
 Replacing `x × x` with `x + x` still returns 4 for `square(2)`. The second
 suite tests `square(3)`: it expects 9 and the mutant returns 6.
 
-`--mutate [PATH] [--json]` requires a passing baseline of unit tests, table
+`--mutate [PATH] [--json | --write]` requires a passing baseline of unit tests, table
 rows and properties over typed values. It considers arithmetic operators,
 comparisons, `and` and `or` in selected-package `src/`
 definitions (or in the standalone file) that the baseline lowers. It
@@ -2058,7 +2058,19 @@ surviving src/arguments.tes:34:23 greater → greater_or_equal (6 affected cases
     changed:  fails: slice 0..2 is out of bounds
 ```
 
-Check that the original answer is right, then add it as a test. If nothing is
+Add `--write` to put these tests at the end of the file whose function they
+call. Each test passes now and fails with the change it is for:
+
+```tessera
+# Unreviewed: no other test notices `≤` instead of `<` on line 68.
+# This is the answer now. If it is right, delete this comment.
+test "gaps case 1"
+  assert gaps([⟨start: 0 ∥ end: 1⟩, ⟨start: 2 ∥ end: 3⟩]) = [⟨start: 1 ∥ end: 2⟩]
+```
+
+Review every answer: a test that records a mistake would protect it. One test
+may cover several changes. A value with no literal, such as an opaque one,
+cannot become a test, and the command says so. If nothing is
 found, the report says how many inputs were tried and in how many the changed
 operator gave another value. When that is common, the change is probably
 harmless. When it never happened, the search says little. Neither is a proof.

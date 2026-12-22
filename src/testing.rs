@@ -16,8 +16,10 @@ use std::{
 };
 
 mod difference;
+mod missing;
 mod mutation;
 pub use difference::{DifferingInput, Search};
+pub use missing::MissingTests;
 pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
 pub mod coverage;
 pub mod plans;

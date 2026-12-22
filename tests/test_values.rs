@@ -257,6 +257,53 @@ fn text_reports_give_the_line() {
 }
 
 #[test]
+fn missing_tests_are_written_once_and_catch_their_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("write.tes");
+    let source = r#"type Order ← Before | Same | After
+order(a, b) : String × String → Order ← if a < b then Before() else if a = b then Same() else After()
+crlf(line) : Bytes → Bool ← length(line) > 0 and line[0] = 13
+size(n) : Int → Int ← if n < 0 then 0 - n else n
+
+test "order case 1"
+  assert order("a", "b") = Before()
+test "typical"
+  assert crlf(encodeUtf8("\r"))
+  assert not crlf(encodeUtf8("a"))
+  assert size(-1) = 1"#;
+    fs::write(&file, source).unwrap();
+    let (_, text) = run(&file, &["--mutate", "--write"]);
+    let written = fs::read_to_string(&file).unwrap();
+    let added = written.strip_prefix(source).expect("only appends");
+    // One test covers both comparisons. The name "order case 1" was taken.
+    assert_eq!(
+        added,
+        r#"
+
+# Unreviewed: no other test notices `≤` instead of `<` on line 2, or `≠` instead of `=` on line 2.
+# This is the answer now. If it is right, delete this comment.
+test "order case 2"
+  assert order("", "") = Same()
+
+# Unreviewed: no other test notices `≥` instead of `>` on line 3.
+# This is the answer now. If it is right, delete this comment.
+test "crlf case 1"
+  assert not crlf(encodeUtf8(""))
+"#,
+        "{text}"
+    );
+    assert!(
+        text.contains("added tests: 2, which catch 3 of the 4 surviving changes"),
+        "{text}"
+    );
+    assert!(run(&file, &[]).0);
+    // Only the harmless change is left, so nothing more is added.
+    let (_, text) = run(&file, &["--mutate", "--write"]);
+    assert!(text.contains("added tests: 0"), "{text}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+}
+
+#[test]
 fn a_surviving_change_comes_with_an_input_that_shows_it() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("gaps.tes");

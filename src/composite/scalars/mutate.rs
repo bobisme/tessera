@@ -58,6 +58,26 @@ impl Operator {
         )
     }
 
+    /// As written in source.
+    pub(crate) fn symbol(self) -> &'static str {
+        match self {
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Binary(op) => match op {
+                Binary::Add => "+",
+                Binary::Sub => "-",
+                Binary::Mul => "×",
+                Binary::Div | Binary::Quotient | Binary::QuotientResult => "÷",
+                Binary::Equal => "=",
+                Binary::Unequal => "≠",
+                Binary::Less => "<",
+                Binary::LessEqual => "≤",
+                Binary::Greater => ">",
+                Binary::GreaterEqual => "≥",
+            },
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::And => "and",
@@ -229,4 +249,40 @@ impl Plan {
             |_| Ok(()),
         )
     }
+}
+
+/// Source text for a value, where its type is known from context. None if no
+/// literal can make it.
+pub(crate) fn literal(value: &Scalar) -> Option<String> {
+    let list = |items: &[Scalar]| {
+        let items: Option<Vec<_>> = items.iter().map(literal).collect();
+        items.map(|items| items.join(", "))
+    };
+    Some(match value {
+        Scalar::Int(_) | Scalar::Bool(_) | Scalar::Unit => value.to_string(),
+        // Bytes have no literal, but text does.
+        Scalar::Bytes(bytes) => format!("encodeUtf8({:?})", std::str::from_utf8(bytes).ok()?),
+        // `{:?}` keeps a decimal point or an exponent.
+        Scalar::Real(x) if x.is_finite() => format!("{x:?}"),
+        Scalar::Rune(_) | Scalar::String(_) => value.to_string(),
+        Scalar::Seq(items) => format!("[{}]", list(items)?),
+        Scalar::Dense { shape, cells } if shape.len() == 1 => format!("[{}]", list(cells)?),
+        Scalar::Option(None) => "None()".into(),
+        Scalar::Option(Some(x)) => format!("Some({})", literal(x)?),
+        Scalar::Result(Ok(x)) => format!("Ok({})", literal(x)?),
+        Scalar::Result(Err(x)) => format!("Err({})", literal(x)?),
+        Scalar::Tuple(items) if items.len() == 1 => format!("({},)", list(items)?),
+        Scalar::Tuple(items) => format!("({})", list(items)?),
+        Scalar::Record(fields) => {
+            let fields: Option<Vec<_>> = fields
+                .iter()
+                .map(|(name, x)| Some(format!("{name}: {}", literal(x)?)))
+                .collect();
+            format!("⟨{}⟩", fields?.join(" ∥ "))
+        }
+        Scalar::Variant(id, case, items) if !id.opaque && !id.secret => {
+            format!("{case}({})", list(items)?)
+        }
+        _ => return None,
+    })
 }

@@ -14,6 +14,7 @@ The pass marks and the hand sorting of the known cases were written on the bone 
 
 Every reported input was confirmed by editing the operator in the source text and running both versions (`confirm.py`; the one in `tstat` by a separate script).
 
+- **Corrected check.** The first `confirm.py` compared error messages that held the names of two different files, so it could not fail, and six `csv` probes did not even compile. The present one asserts the original answer: that must pass on the source and fail at run time on the edited source. All 19 inputs in single files pass it, and the separate check of `tstat` was sound. `bn-1gbz` found the mistake.
 - **Who sorted them.** I sorted the known cases, by reading. An agent that was not told the purpose wrote the unseen modules and their tests. Another agent sorted those 12 changes without access to the search.
 - **Changes after the first run.** The first version found 9 of 13. One round of fixes added the program's Real constants, variations of inputs that came close, and a search through callers.
 - **Change after the freeze.** The first run on `wrap.tes` did not finish: widths near 2^63 ran each input to the work limit. The search now allows the original 50,000 steps and stops after 200 slow inputs. No search result for the unseen modules had been seen by then.

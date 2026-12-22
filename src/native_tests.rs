@@ -11,7 +11,7 @@ use tessera::{
         EffectGrants, Project, TestCase, TestCaseId, TestDeclarationId, TestRowId,
         doc_tests::ResultKind,
     },
-    testing::{MutationStatus, Report, Status},
+    testing::{MutationReport, MutationStatus, Report, Status},
 };
 
 pub const USAGE: &str = concat!(
@@ -20,7 +20,7 @@ pub const USAGE: &str = concat!(
     "\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)",
     "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json | --reuse-proof REPORT.json]",
     "\n       tessera test --spec [PATH] [--only NAME] [--json]",
-    "\n       tessera test --mutate [PATH] [--json]",
+    "\n       tessera test --mutate [PATH] [--json | --write]",
     "\n       tessera test --roundtrip [--seed N] [--draws N] [--save-private FILE]",
     "\n       tessera test --plans [--seed N] [--draws N] [--save FILE]",
     "\n       tessera test --plan-symmetry",
@@ -60,6 +60,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut doc = false;
     let mut ci = false;
     let mut mutate = false;
+    let mut write = false;
     let mut proof_policy = None;
     let mut only = None;
     let mut publish = None;
@@ -76,6 +77,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--doc" if !doc => doc = true,
             "--ci" if !ci => ci = true,
             "--mutate" if !mutate => mutate = true,
+            "--write" if !write => write = true,
             "--prove" if proof_policy.is_none() => proof_policy = Some(ProofPolicy::Prove),
             "--require-proof" if proof_policy.is_none() => {
                 let report = Path::new(destination_arg(args.next())?);
@@ -116,6 +118,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let path = path.unwrap_or(".");
+    if write && (!mutate || json) {
+        return Err(format!("usage: {USAGE}"));
+    }
     if integration {
         if ci
             || spec
@@ -204,7 +209,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         if list || seed.is_some() {
             return Err(format!("usage: {USAGE}"));
         }
-        return run_mutations(path, json);
+        return run_mutations(path, json, write);
     }
     let suite = Project::discover_tests(path)?;
     if list {
@@ -270,8 +275,35 @@ fn print_report(report: &Report, json: bool) -> Result<ExitCode, String> {
     )
 }
 
-fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
-    let report = Project::discover_tests(path)?.run_mutations()?;
+fn write_missing_tests(
+    suite: &tessera::modules::NativeSuite,
+    path: &str,
+    report: &MutationReport,
+) -> Result<(), String> {
+    let missing = suite.missing_tests(Path::new(path), report)?;
+    missing.write()?;
+    for reason in &missing.skipped {
+        println!("no test written for {reason}");
+    }
+    if missing.added.is_empty() {
+        println!("added tests: 0");
+        return Ok(());
+    }
+    println!(
+        "added tests: {}, which catch {} of the {} surviving changes; review each answer:",
+        missing.added.len(),
+        missing.caught,
+        report.counts.surviving
+    );
+    for (file, name) in &missing.added {
+        println!("  {}: test \"{name}\"", file.display());
+    }
+    Ok(())
+}
+
+fn run_mutations(path: &str, json: bool, write: bool) -> Result<ExitCode, String> {
+    let suite = Project::discover_tests(path)?;
+    let report = suite.run_mutations()?;
     let counts = &report.counts;
     if json {
         println!(
@@ -330,6 +362,9 @@ fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
             report.baseline_cases,
             report.excluded_properties
         );
+    }
+    if write {
+        write_missing_tests(&suite, path, &report)?;
     }
     Ok(
         if report.mutants.iter().any(|mutant| {

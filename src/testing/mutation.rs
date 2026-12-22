@@ -53,6 +53,11 @@ pub struct MutationResult {
     pub site: MutationSite,
     pub original: &'static str,
     pub replacement: &'static str,
+    /// The operators as written in source.
+    #[serde(skip)]
+    pub(super) old_symbol: &'static str,
+    #[serde(skip)]
+    pub(super) new_symbol: &'static str,
     pub affected_cases: usize,
     pub status: MutationStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +130,11 @@ impl Candidate {
 impl NativeSuite {
     /// Rebuild and run cases against one typed operator change at a time.
     pub fn run_mutations(&self) -> Result<MutationReport, String> {
+        self.mutations(true)
+    }
+
+    /// As `run_mutations`, with or without the search for missing tests.
+    pub(super) fn mutations(&self, search: bool) -> Result<MutationReport, String> {
         let root = &self.project.workspace.root;
         let mut sites = BTreeMap::new();
         let mut baseline_cases = 0;
@@ -216,7 +226,7 @@ impl NativeSuite {
             .map(|(site, candidate)| {
                 let original = candidate.original;
                 let mut result = self.run_mutant(site, candidate, &mut value_tests);
-                if result.status == MutationStatus::Surviving {
+                if search && result.status == MutationStatus::Surviving {
                     let replacement = original.replacement().expect("replaceable operator");
                     result.search = Some(
                         entries
@@ -392,6 +402,8 @@ impl NativeSuite {
             site,
             original: original.name(),
             replacement: replacement.name(),
+            old_symbol: original.symbol(),
+            new_symbol: replacement.symbol(),
             affected_cases: native.len() + values.len(),
             status: Surviving,
             case: None,
