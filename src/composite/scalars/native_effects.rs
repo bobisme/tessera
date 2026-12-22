@@ -15,7 +15,10 @@ pub(super) fn supports(op: &ScalarOp) -> bool {
             op,
             ScalarOp::Host(
                 HostOp::Process(
-                    ProcessOp::Args | ProcessOp::PathFromNative | ProcessOp::PathFromText
+                    ProcessOp::Args
+                        | ProcessOp::Decode
+                        | ProcessOp::PathFromNative
+                        | ProcessOp::PathFromText
                 ) | HostOp::Print
                     | HostOp::PrintOrFail
                     | HostOp::TryPrint
@@ -127,6 +130,9 @@ pub(super) fn emit_step(code: &mut String, step: &Step, site: &str) {
     let expr = match step.op {
         ScalarOp::Host(HostOp::Process(ProcessOp::Args), _) => {
             format!("ordered::args(host, {site})")
+        }
+        ScalarOp::Host(HostOp::Process(ProcessOp::Decode), _) => {
+            format!("ordered::decode(&v{src}, {site})")
         }
         ScalarOp::Host(HostOp::Process(ProcessOp::PathFromNative), _) => {
             format!("ordered::from_native(&v{src})")

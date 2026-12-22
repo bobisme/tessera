@@ -75,15 +75,19 @@ impl Plan {
                 write!(code, "v{}.clone()\n}});\n}}\nScalar::Seq(output.into())\n}}", body.result).unwrap();
             }
             ScalarOp::TryFold { seed, arguments: [state, item], body } => {
-                let kind = self.slots[*seed].rust();
                 let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+                let check = super::rust_check(
+                    "next",
+                    &self.slots[*seed],
+                    &format!("{site}.fail(FailureClass::Postcondition, e)"),
+                );
                 writeln!(code, "'fold{i}: {{ let mut state = v{seed}.clone();\nfor item in value_ops::linear_items(&v{src}) {{ let v{state} = state; let v{item} = item.clone();").unwrap();
                 writeln!(code, "let result = 'result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
                 writeln!(code, "v{}.clone()\n}};", body.result).unwrap();
                 write!(code, "match &result {{
                     Scalar::Result(Ok(next)) => {{
-                        check_value(next, &{kind}).map_err(|e| {site}.fail(FailureClass::Postcondition, e))?;
+                        {check}
                         state = next.as_ref().clone();
                     }}
                     Scalar::Result(Err(_)) => break 'fold{i} result,
@@ -209,7 +213,8 @@ impl Plan {
                 &self.slots[result]
             };
             if &self.slots[seed] != actual {
-                writeln!(code, "check_value(next, &{}).map_err(|e| {site}.fail(FailureClass::Precondition, e))?;", self.slots[seed].rust()).unwrap();
+                let failure = format!("{site}.fail(FailureClass::Precondition, e)");
+                code.push_str(&super::rust_check("next", &self.slots[seed], &failure));
             }
             code.push_str("state = next.clone();\n");
         }

@@ -231,8 +231,7 @@ The result does not depend on where chunks end.
   header is row 0. `csv.reject(row, "ms", "expected a number")` makes one for a
   value your program cannot use.
 
-`std.csv` runs in the interpreter. Native builds do not support it yet
-(`bn-15e3`).
+`std.csv` works in `tessera run` and in native builds.
 
 ### Sequences and collection literals
 

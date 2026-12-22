@@ -62,6 +62,14 @@ pub(super) fn from_native(value: &Scalar) -> Scalar {
     Scalar::Path(name.clone())
 }
 
+pub(super) fn decode(value: &Scalar, site: Site) -> Scalar {
+    let Scalar::NativeString(name) = value else {
+        unreachable!("checked NativeString")
+    };
+    let text = name.to_str().ok_or(IoError::InvalidText);
+    modeled(text.map(|text| Scalar::String(text.into())), site)
+}
+
 pub(super) fn from_text(value: &Scalar) -> Scalar {
     Scalar::Path(OsStr::new(text(value)).into())
 }

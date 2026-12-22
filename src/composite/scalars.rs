@@ -90,6 +90,11 @@ pub(crate) use text::TextOp;
 type IoDiagnostic = ExecutionFailure;
 
 impl Kind {
+    /// Generated code that borrows this kind, building it only once.
+    fn rust_ref(&self) -> String {
+        rust_once("Kind", &self.rust())
+    }
+
     fn rust(&self) -> String {
         match self {
             Self::Dense(el, shape) => {
@@ -406,6 +411,10 @@ fn rust_path(path: &std::path::Path) -> String {
 }
 
 impl Nominal {
+    fn rust_ref(&self) -> String {
+        rust_once("Nominal", &self.rust())
+    }
+
     fn rust(&self) -> String {
         // Preserve both module identity and the path shown in type errors.
         let module = rust_path(&self.module);
@@ -414,6 +423,23 @@ impl Nominal {
             self.name, self.snapshot, self.opaque, self.secret, self.arity,
         )
     }
+}
+
+/// Generated code that borrows a value which is the same on every use.
+fn rust_once(ty: &str, value: &str) -> String {
+    format!(
+        "(&**{{ static ONCE: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {value}); &ONCE }})"
+    )
+}
+
+/// Generated code that compares the shapes inside `value` with `kind`. Most
+/// kinds hold no arrays, so need no check.
+fn rust_check(value: &str, kind: &Kind, failure: &str) -> String {
+    if !kind.has_shape() {
+        return String::new();
+    }
+    let kind = kind.rust_ref();
+    format!("check_value({value}, {kind}).map_err(|e| {failure})?;")
 }
 
 pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
@@ -4110,7 +4136,10 @@ impl Plan {
             match &step.op {
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
-                ScalarOp::Constant(Scalar::String(x), _) => write!(code, "Scalar::String({x:?}.into())").unwrap(),
+                ScalarOp::Constant(Scalar::String(x), _) => {
+                    let value = rust_once("Scalar", &format!("Scalar::String({x:?}.into())"));
+                    write!(code, "{value}.clone()").unwrap();
+                }
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
                     code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?"
@@ -4134,7 +4163,7 @@ impl Plan {
                     let cells = ids.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
                     match kind {
                         Kind::Dense(_, shape) => write!(code, "pack(&[{cells}], &{shape:?}, false, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap(),
-                        Kind::Seq(_) => write!(code, "{{let value = Scalar::Seq(vec![{cells}].into()); check_value(&value, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?; value}}", kind.rust()).unwrap(),
+                        Kind::Seq(_) => write!(code, "{{let value = Scalar::Seq(vec![{cells}].into()); {}value}}", rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
                         _ => unreachable!("checked collection type"),
                     }
                 }
@@ -4158,7 +4187,7 @@ impl Plan {
                 ScalarOp::RecordUpdate(updates) => {
                     let fields = updates.iter().map(|(label, id)| {
                         let (index, expected) = self.slots[src].field(label).expect("checked update field");
-                        format!("({index}, &v{id}, &{})", expected.rust())
+                        format!("({index}, &v{id}, {})", expected.rust_ref())
                     }).collect::<Vec<_>>().join(", ");
                     write!(code, "update_record(&v{src}, [{fields}]).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap();
                 }
@@ -4166,11 +4195,17 @@ impl Plan {
                     let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
                     code.push('{');
                     for (id, expected) in args.iter().zip(&ctor.checked_payload) {
-                        write!(code, "check_value(&v{id}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?;", expected.rust()).unwrap();
+                        code.push_str(&rust_check(&format!("&v{id}"), expected, &format!("{site}.fail(FailureClass::{class:?}, e)")));
                     }
-                    write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())}}", ctor.nominal.rust(), ctor.case).unwrap();
+                    if args.is_empty() {
+                        let value = format!("Scalar::Variant({}, {:?}.into(), [].into())", ctor.nominal.rust(), ctor.case);
+                        write!(code, "{}.clone()}}", rust_once("Scalar", &value)).unwrap();
+                    } else {
+                        let case = rust_once("Arc<str>", &format!("{:?}.into()", ctor.case));
+                        write!(code, "Scalar::Variant({}.clone(), {case}.clone(), vec![{cells}].into())}}", ctor.nominal.rust_ref()).unwrap();
+                    }
                 }
-                ScalarOp::Ascribe(..) => write!(code, "{{check_value(&v{src}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?;v{src}.clone()}}", kind.rust()).unwrap(),
+                ScalarOp::Ascribe(..) => write!(code, "{{{}v{src}.clone()}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
                 ScalarOp::MatchProject(field) => {
                     write!(code, "v{src}.field({}).clone()", field.native_index(&self.slots[src])).unwrap();
                 }
@@ -4395,6 +4430,10 @@ impl Plan {
             .steps
             .iter()
             .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Json(_), _)));
+        let byte_chunks = self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Text(TextOp::ByteStorage(_), _)));
         let schema = self
             .steps
             .iter()
@@ -4402,6 +4441,7 @@ impl Plan {
         native_values::include_json(
             &mut artifact,
             json_primitives,
+            byte_chunks,
             json_inputs,
             self.extent_signature.is_some(),
             schema,

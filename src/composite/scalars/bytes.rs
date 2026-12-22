@@ -1,7 +1,8 @@
 //! Private search, chunk storage and UTF-8 kernels for `std.bytes`.
-use super::json::Buffer;
-use super::runtime::{Kind, Scalar};
+use super::runtime::Kind;
 use std::sync::Arc;
+
+include!("bytes/runtime.rs");
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ByteOp {
@@ -69,26 +70,9 @@ impl ByteOp {
                     .and_then(|view| memchr::memmem::find(view, &needle));
                 Option(found.map(|offset| Arc::new(Int(offset as i64))))
             }
-            (Self::PushChunk, Variant(id, _, payload), Some(chunk @ Bytes(_))) => {
-                with_fragments(payload, |buffer| {
-                    let next = buffer.push(chunk, None).expect("unkeyed append");
-                    Variant(
-                        id.clone(),
-                        "StoredFragments".into(),
-                        [AppendBuffer(next)].into(),
-                    )
-                })
-            }
-            (Self::JoinChunks, Variant(_, _, payload), Some(Int(used))) => {
-                with_fragments(payload, |buffer| {
-                    buffer.read(|items| join(items, used as usize))
-                })
-            }
-            (Self::DecodeChunk, Bytes(chunk), Some(Bytes(carry))) => Result(
-                decode_chunk(&carry, chunk)
-                    .map(|(text, pending)| Tuple([String(text), Bytes(pending)].into()).into())
-                    .map_err(|offset| Int(offset as i64).into()),
-            ),
+            (Self::PushChunk, fragments, Some(chunk)) => push(fragments, &chunk),
+            (Self::JoinChunks, fragments, Some(used)) => join(fragments, &used),
+            (Self::DecodeChunk, chunk, Some(carry)) => decode(chunk, &carry),
             _ => unreachable!("checked byte operands"),
         }
     }
@@ -100,74 +84,4 @@ fn view_fields(fields: &[(std::string::String, Kind)]) -> bool {
         ("at", &Kind::INT),
         ("end", &Kind::INT),
     ])
-}
-
-fn with_fragments<T>(payload: &[Scalar], action: impl FnOnce(&Buffer) -> T) -> T {
-    match payload {
-        [] => action(&Buffer::default()),
-        [Scalar::AppendBuffer(buffer)] => action(buffer),
-        _ => unreachable!("internal byte fragments"),
-    }
-}
-
-fn join(items: &[Scalar], used: usize) -> Scalar {
-    if let [chunk] = items {
-        return chunk.clone();
-    }
-    let mut joined = Vec::with_capacity(used);
-    for item in items {
-        let Scalar::Bytes(chunk) = item else {
-            unreachable!("checked byte chunk")
-        };
-        joined.extend_from_slice(chunk);
-    }
-    debug_assert_eq!(joined.len(), used);
-    Scalar::Bytes(joined.into())
-}
-
-/// Return complete scalars and an owned tail of at most three bytes.
-/// Combine a split scalar on the stack before validating the rest in place.
-fn decode_chunk(carry: &[u8], chunk: &[u8]) -> Result<(Arc<str>, Arc<[u8]>), usize> {
-    if carry.len() > 3 {
-        return Err(0);
-    }
-    let mut head_bytes = [0; 4];
-    head_bytes[..carry.len()].copy_from_slice(carry);
-    let mut consumed = 0;
-    let head = if carry.is_empty() {
-        ""
-    } else {
-        loop {
-            let end = carry.len() + consumed;
-            match std::str::from_utf8(&head_bytes[..end]) {
-                Ok(text) => break text,
-                Err(error) if error.error_len().is_some() => return Err(0),
-                Err(_) => match chunk.get(consumed) {
-                    Some(byte) => head_bytes[end] = *byte,
-                    None => return Ok(("".into(), head_bytes[..end].into())),
-                },
-            }
-            consumed += 1;
-        }
-    };
-    let rest = &chunk[consumed..];
-    let (valid, pending) = match std::str::from_utf8(rest) {
-        Ok(text) => (text, &[][..]),
-        Err(error) if error.error_len().is_some() => {
-            return Err(carry.len() + consumed + error.valid_up_to());
-        }
-        Err(error) => {
-            let (valid, pending) = rest.split_at(error.valid_up_to());
-            (
-                std::str::from_utf8(valid).expect("validated prefix"),
-                pending,
-            )
-        }
-    };
-    let text = if head.is_empty() {
-        valid.into()
-    } else {
-        format!("{head}{valid}").into()
-    };
-    Ok((text, pending.into()))
 }

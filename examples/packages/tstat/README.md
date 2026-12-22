@@ -24,7 +24,15 @@ status 1 and a message such as
 `runs.csv, row 2, column ms: expected a number, found 'fast'`. Rows are counted
 from 1 after the header.
 
-`tessera run` adds its own `⟨result: Ok(())⟩` line after the table
+To build a standalone program, which takes the same options:
+
+```sh
+tessera build examples/packages/tstat -o tstat
+./tstat --args --stdout --fs-root=examples --read=runs.csv -- \
+  summary runs.csv --by bench --value ms
+```
+
+`tessera run` adds its own `⟨result: Ok(())⟩` line after the table, as does the built program
 (`bn-3k7a`).
 
 | Module | Contents |

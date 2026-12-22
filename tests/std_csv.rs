@@ -30,10 +30,15 @@ fn case(input: &[u8], limits: &Limits, required: &[&str]) -> Value {
 
 /// The printed `(outcome, number of divisions that gave another outcome)` pairs.
 fn read(cases: &[Value]) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .arg("run")
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    run.arg("run")
         .arg(Path::new(ROOT).join("tests/fixtures/csv-cases.tes"))
-        .arg("-")
+        .arg("-");
+    read_with(run, cases)
+}
+
+fn read_with(mut command: Command, cases: &[Value]) -> String {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -226,4 +231,45 @@ fn example_totals_a_column_and_reports_bad_values() {
         bad.contains("row: 2 ∥ column: Some(\"ms\")") && bad.contains("expected a number"),
         "{bad}"
     );
+}
+
+#[test]
+fn native_builds_read_the_same_rows_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("cases");
+    let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(Path::new(ROOT).join("tests/fixtures/csv-cases.tes"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let reference = reference();
+    let accepted = reference["accepted"].as_array().unwrap().iter();
+    let rejected = reference["rejected"].as_array().unwrap().iter();
+    let small = Limits {
+        field: 3,
+        row: 7,
+        total: 20,
+    };
+    let mut cases: Vec<Value> = accepted
+        .map(|pair| &pair[0])
+        .chain(rejected)
+        .map(|text| text.as_str().unwrap().as_bytes())
+        .flat_map(|input| [case(input, &ROOMY, &[]), case(input, &small, &["a"])])
+        .collect();
+    // Invalid and unfinished UTF-8 at every position.
+    for bad in [&b"\xff"[..], b"\xc3", b"\xf0\x9f\x98"] {
+        for at in 0..=5 {
+            let mut input = b"a\n1\n2".to_vec();
+            input.splice(at..at, bad.iter().copied());
+            cases.push(case(&input, &ROOMY, &[]));
+        }
+    }
+    assert_eq!(read_with(Command::new(&binary), &cases), read(&cases));
 }

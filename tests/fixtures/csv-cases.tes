@@ -23,13 +23,16 @@ readChunks(case, chunks) : Case × Seq Bytes → Result (Seq (Seq String)) csv.E
 halves(at, input) : Int × Bytes → Seq Bytes ←
   [slice(0,at,input),slice(at,length(input),input)]
 
+whole(input, bytes) : Bytes × Seq Bytes → Seq (Seq Bytes) ← [[input],bytes]
+
 # Read the input whole, then count the divisions that give another result: every
-# split into two chunks, and one byte at a time.
+# split into two chunks, and one byte at a time. All go through one call, because
+# each call of std.csv adds seconds to a native build (bn-1osx).
 readCase(case) : Case → (Result (Seq (Seq String)) csv.Error, Int) ←
   input ← case.input
-  whole ← readChunks(case, [input])
-  split ← map(at ↦ if readChunks(case, halves(at, input)) = whole then 0 else 1, case.offsets)
-  bytes ← readChunks(case, map(at ↦ slice(at, at + 1, input), case.offsets))
-  (whole, sum(split) + (if bytes = whole then 0 else 1))
+  bytes ← map(at ↦ slice(at, at + 1, input), case.offsets)
+  splits ← map(at ↦ halves(at, input), case.offsets)
+  results ← map(chunks ↦ readChunks(case, chunks), seq.append(whole(input, bytes), splits))
+  (results[0], sum(map(result ↦ if result = results[0] then 0 else 1, results)))
 
 main(cases) : Seq Case → Seq (Result (Seq (Seq String)) csv.Error, Int) ← map(readCase, cases)

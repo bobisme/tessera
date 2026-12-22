@@ -186,8 +186,8 @@ impl Pattern {
                 test
             }
             Self::Case(ctor, fields) => format!(
-                "matches!({value}, Scalar::Variant(id, case, _) if *id == {} && case.as_ref() == {:?}){}",
-                ctor.nominal.rust(),
+                "matches!({value}, Scalar::Variant(id, case, _) if id == {} && case.as_ref() == {:?}){}",
+                ctor.nominal.rust_ref(),
                 ctor.case,
                 test_fields(value, fields),
             ),

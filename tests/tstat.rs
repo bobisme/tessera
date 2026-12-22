@@ -221,3 +221,63 @@ fn package_passes_check() {
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(output.status.success(), "{text}");
 }
+
+fn words<'a>(words: &[&'a str]) -> Vec<&'a std::ffi::OsStr> {
+    words
+        .iter()
+        .map(|word| std::ffi::OsStr::new(*word))
+        .collect()
+}
+
+#[test]
+fn native_build_prints_the_same_reports_and_errors() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let (_, before) = convert("pipeline.jsonl");
+    let (_, after) = convert("pipeline-repeat.jsonl");
+    let tables = Tables::new(&before, &after);
+    std::fs::write(tables.0.path().join("bad.csv"), "bench,ms\nsort,fast\n").unwrap();
+    let binary = tables.0.path().join("tstat");
+    let package = Path::new(ROOT).join("examples/packages/tstat");
+    let tessera = env!("CARGO_BIN_EXE_tessera");
+    let built = Command::new(tessera)
+        .arg("build")
+        .arg(&package)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let columns = COLUMNS.map(OsStr::new);
+    for args in [
+        [&words(&["summary", "before.csv"]), &columns[..]].concat(),
+        [
+            &words(&["compare", "before.csv", "after.csv"]),
+            &columns[..],
+        ]
+        .concat(),
+        [&words(&["summary", "bad.csv"]), &columns[..]].concat(),
+        [&words(&["summary", "missing.csv"]), &columns[..]].concat(),
+        words(&["summary", "before.csv", "--by"]),
+        words(&[]),
+        vec![OsStr::from_bytes(b"\xff")],
+    ] {
+        let mut run = Command::new(tessera);
+        run.arg("run").arg(&package);
+        let [native, interpreted] = [Command::new(&binary), run].map(|mut command| {
+            command
+                .args(["--args", "--stdout"])
+                .arg(format!("--fs-root={}", tables.0.path().display()))
+                .args(["--read=before.csv", "--read=after.csv", "--read=bad.csv"])
+                .args(["--read=missing.csv", "--"])
+                .args(&args)
+                .output()
+                .unwrap()
+        });
+        assert_eq!(native, interpreted, "{args:?}");
+    }
+}

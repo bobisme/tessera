@@ -406,29 +406,28 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
             "{source}: {failure}"
         );
     }
-    let outcome = cli(
-        project,
-        &[
-            "build",
-            "tests/fixtures/text-builder.tes",
-            "-o",
-            binary.to_str().unwrap(),
-            "--json",
-        ],
-    )
-    .output()
-    .unwrap();
-    assert_eq!(outcome.status.code(), Some(1), "{outcome:?}");
-    assert!(!binary.exists());
-    let failure: Value = serde_json::from_slice(&outcome.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target");
-    assert!(
-        failure["message"]
-            .as_str()
-            .unwrap()
-            .contains("bytePushChunk"),
-        "{failure}"
-    );
+}
+
+#[test]
+fn native_byte_builders_keep_earlier_snapshots() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = "tests/fixtures/text-builder.tes";
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("builder");
+    let built = cli(project, &["build", source, "-o", binary.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    for input in [
+        r#"[50, "é", "left", "right", -3]"#,
+        r#"[50, "", "", "", 9223372036854775807]"#,
+        r#"[3, "a", "bcd", "e", 1]"#,
+        r#"[-1, "a", "b", "c", 1]"#,
+    ] {
+        let reference = run(&mut cli(project, &["run", source]), input);
+        let native = run(&mut Command::new(&binary), input);
+        assert_eq!(native, reference, "{input}");
+    }
 }
 
 #[test]

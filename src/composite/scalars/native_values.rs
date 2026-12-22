@@ -3,6 +3,8 @@ use super::super::native::CpuArtifact;
 use super::{FailureClass, Kind, RandomOp, TextOp, tables::TableOp};
 use std::fmt::Write;
 
+use super::bytes::ByteOp;
+
 pub(super) fn supports_text(op: TextOp) -> bool {
     use TextOp::*;
     match op {
@@ -14,6 +16,7 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         }
         Random(RandomOp::Derive | RandomOp::Int) => true,
         Table(op) => op != TableOp::SerializeSorted,
+        ByteStorage(op) => !matches!(op, ByteOp::Find),
         _ => false,
     }
 }
@@ -56,6 +59,7 @@ pub(super) fn include_random(artifact: &mut CpuArtifact, enabled: bool, json_inp
 pub(super) fn include_json(
     artifact: &mut CpuArtifact,
     primitives: bool,
+    bytes: bool,
     input: bool,
     extents: bool,
     schema: bool,
@@ -82,6 +86,15 @@ pub(super) fn include_json(
                 include_str!("json/buffer.rs"),
                 "\n}\n",
                 include_str!("json/runtime.rs"),
+            ],
+        );
+    } else if bytes {
+        artifact.include(
+            "scalar_append_buffer",
+            &[
+                "\nuse super::runtime::Scalar;\npub(super) use buffer::Buffer;\nmod buffer {\n",
+                include_str!("json/buffer.rs"),
+                "\n}\n",
             ],
         );
     } else {
@@ -116,6 +129,16 @@ pub(super) fn include_json(
         );
     }
     artifact.rust.push_str("\n}\n");
+    if bytes {
+        artifact.include(
+            "scalar_byte_chunks",
+            &[
+                "\nmod bytes {\nuse std::sync::Arc;\n",
+                include_str!("bytes/runtime.rs"),
+                "\n}\n",
+            ],
+        );
+    }
 }
 
 pub(super) fn include_tables(artifact: &mut CpuArtifact) {
@@ -245,6 +268,15 @@ pub(super) fn emit_text(
             extras(),
             kind.rust()
         )),
+        ByteStorage(op) => {
+            let kernel = match op {
+                ByteOp::PushChunk => "push",
+                ByteOp::JoinChunks => "join",
+                ByteOp::DecodeChunk => "decode",
+                ByteOp::Find => unreachable!("unsupported byte primitive"),
+            };
+            format!("super::bytes::{kernel}(&v{src}, &v{})", arg())
+        }
         Json(op) => format!(
             "json::JsonOp::{op:?}.apply(&v{src}, [{}].into_iter())",
             extras()
