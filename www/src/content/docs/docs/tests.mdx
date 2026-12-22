@@ -24,12 +24,36 @@ test "total of a singleton"
 
 A property describes something that holds for every input. Tessera generates inputs, aiming for 100 that fit the `requires` lines, and shrinks a failing one. Use `--seed` to repeat a run.
 
+## Find missing tests
+
+`tessera test --mutate` changes the program in small ways and reports the changes no test noticed, with an input that shows each one:
+
+<Example id="mutate" />
+
+`--write` adds those tests to the file, with the answers the program gives now. Review each answer before you keep it.
+
+## Benchmarks
+
+The last line of a `bench` is timed. The lines above it prepare the input:
+
+```tessera
+bench "total of eight"
+  xs ← [5, 5, 2, 3, 3, 3, 1, 7]
+  total(xs)
+```
+
+```sh
+tessera bench --save before      # keep this version
+tessera bench --against before   # after an edit, compare with it
+```
+
+Each benchmark is compiled to native code, and the comparison comes with a confidence interval. [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function) explains how to read it.
+
 ## Other checks
 
 | Command | What it does |
 |---|---|
 | `tessera test --spec` | generates tests from a spec |
-| `tessera test --mutate` | changes the program and reports changes no test noticed |
 | `tessera test --coverage` | shows which lines ran |
 | `tessera coverage --diff main --fail-under 90` | checks only the lines that changed |
 | `tessera test --sim FILE` | runs `sim` scenarios. See [Simulation](/features/simulation/). |

@@ -19,11 +19,13 @@ variance(xs) ←
 
 `#` starts a comment. `##` documents the definition below it.
 
-A type signature goes between the inputs and the body:
+Types are optional. Give them to every input or none, each beside its name, then the result type:
 
 ```tessera
-multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b
+multiply(a: Matrix Int m k, b: Matrix Int k n) → Matrix Int m n ← a @ b
 ```
+
+You'll also see the types listed after the inputs, as in `multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n`. It means the same.
 
 ## Pipelines and calls
 
@@ -33,6 +35,24 @@ These three mean the same thing:
 xs → sort → take 3
 take(3, sort(xs))
 take 3 (sort xs)
+```
+
+## Inline functions
+
+`↦` writes a function in place. Use `_` for an argument you don't need:
+
+```tessera
+count(xs: Seq Int) → Int ← fold((n, _) ↦ n + 1, 0, xs)
+```
+
+## Text with values in it
+
+`f"…"` puts local values into text. Numbers, lists, records and variants all work:
+
+```tessera
+describe(xs: Seq Int) → String ←
+  n ← length(xs)
+  f"{n} items in {xs}"
 ```
 
 ## Named results

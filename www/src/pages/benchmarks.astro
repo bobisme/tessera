@@ -19,13 +19,19 @@ const matrices = [
   ["65 × 97 × 79", "59.7", "73.2", "1.23"],
   ["80 × 95 × 112", "61.9", "46.5", "0.75"],
 ] as const;
+const tstat = [
+  ["50 groups", "400,000", "0.025", "0.178", "7.0"],
+  ["Quoted fields", "400,000", "0.030", "0.655", "22"],
+  ["Ten more columns", "400,000", "0.064", "0.242", "3.8"],
+  ["Nearly every row its own group", "200,000", "0.078", "0.223", "2.9"],
+] as const;
 ---
 
-<Site title="Benchmarks" description="Tessera against handwritten Rust on small single-core kernels, wins and losses.">
+<Site title="Benchmarks" description="Tessera against handwritten Rust on small single-core kernels and one whole application, wins and losses.">
   <div class="wrap article">
     <header class="page-head">
       <h1>Benchmarks against Rust</h1>
-      <p class="lede">The goal is to match or beat hand-optimized Rust on the same hardware. These are small single-core kernels, not applications, and Tessera loses some of them.</p>
+      <p class="lede">The goal is to match or beat hand-optimized Rust on the same hardware. Most of these are small single-core kernels, and Tessera loses some of them. On the one whole application measured so far, it’s well behind.</p>
     </header>
 
     <h2 id="fifty">Fifty short programs</h2>
@@ -49,6 +55,18 @@ const matrices = [
       </table>
     </div>
     <p>Wins need a ratio below 0.95 and losses above 1.05. From the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; it hasn’t been rerun since.</p>
+
+    <h2 id="application">A whole application</h2>
+    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints statistics for each group. The Rust version does the same job with only the standard library, and isn’t tuned. Times are CPU seconds on one core.</p>
+    <div class="scroll">
+      <table class="numbers">
+        <thead><tr><th>File</th><th>Rows</th><th>Rust</th><th>Tessera</th><th>Time vs Rust</th></tr></thead>
+        <tbody>
+          {tstat.map(([file, rows, rust, tessera, ratio]) => <tr><th>{file}</th><td>{rows}</td><td>{rust}</td><td>{tessera}</td><td>{ratio}×</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+    <p>From the <a href="https://github.com/bobisme/tessera/blob/main/performance/tstat/README.md">tstat comparison</a> on December 22, 2026, using the opt-in Cranelift compiler with the changes in <code>3945563d</code>.</p>
 
     <h2 id="matrices">Matrix products</h2>
     <p>One compiled <code>sum (a @ b)</code> over seven shapes, against a handwritten Rust loop with no explicit SIMD or blocking. Times are in microseconds.</p>

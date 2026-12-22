@@ -13,9 +13,9 @@
     { "name": "string.quoted.single.tessera", "match": "'(?:[^\\\\']|\\\\.)'" },
     { "name": "constant.numeric.tessera", "match": "\\b\\d[\\d_]*(?:\\.\\d+)?\\b" },
     { "name": "constant.language.tessera", "match": "\\b(?:true|false|asc|desc|upper|lower|Some|None|Ok|Err|Continue|Stop)\\b" },
-    { "name": "entity.name.function.tessera", "match": "^(?:pub\\s+)?(?!(?:use|type|test|sim|property)\\b)[\\p{L}_][\\p{L}\\p{N}_]*(?=\\s*(?:\\(|←|:|$))" },
+    { "name": "entity.name.function.tessera", "match": "^(?:pub\\s+)?(?!(?:use|type|test|bench|sim|property)\\b)[\\p{L}_][\\p{L}\\p{N}_]*(?=\\s*(?:\\(|←|:|$))" },
     { "name": "keyword.control.hole.tessera", "match": "(?<=← )\\?" },
-    { "name": "keyword.other.tessera", "match": "\\b(?:use|as|pub|type|spec|effects|requires|ensures|match|if|then|else|test|property|assert|for|in|and|or|not)\\b" },
+    { "name": "keyword.other.tessera", "match": "\\b(?:use|as|pub|type|spec|effects|requires|ensures|match|if|then|else|test|bench|property|assert|for|in|and|or|not)\\b" },
     { "name": "keyword.other.scenario.tessera", "match": "^sim(?=\\s+\")|^\\s+(?:setup|fault|run|expect|seed|next|after)\\b|\\bfails\\b" },
     { "name": "support.type.tessera", "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*" },
     {

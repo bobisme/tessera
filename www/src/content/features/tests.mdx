@@ -4,7 +4,7 @@ summary: "Write tables, named tests and properties next to the code, and run the
 group: "write"
 order: 6
 limits:
-  - "Mutation checks and coverage work on numeric programs. Tests that use text or variants run, but are left out of both."
+  - "Coverage works on numeric programs. Tests that use text, variants or declared types run, but are left out of it."
   - "Unit tests can’t read files or use the network. Use a simulation for that."
 docs:
   - { label: "Test a program", href: "/docs/tests/" }
@@ -19,4 +19,14 @@ A table lists inputs and expected results. A property holds for generated inputs
 
 ## Checking the tests
 
-`tessera test --mutate` changes the program in small ways and reports the changes no test noticed. `tessera coverage --diff main` reports which changed lines the tests ran.
+`tessera test --mutate` changes the program in small ways and reports the changes no test noticed. For each one, it looks for an input that would have shown the difference:
+
+<Example id="mutate" />
+
+Both tests pass whether a 100 gram letter costs 120 or 250. Add `--write` to append the missing test with today's answer. It's marked unreviewed, because today's answer could be the mistake.
+
+`tessera coverage --diff main` reports which changed lines the tests ran.
+
+## Timing
+
+A `bench` sits beside the tests. `tessera bench --save before` keeps the current program, and `tessera bench --against before` times it against your edit. [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function) has the details.

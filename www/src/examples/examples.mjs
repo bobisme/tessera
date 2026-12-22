@@ -357,6 +357,21 @@ property "a sorted prefix is never longer than the input"
     },
     args: "test average.tes",
   },
+  mutate: {
+    files: {
+      "postage.tes": `pub postage(grams: Int) → Int ←
+  if grams > 100 then 250 else 120
+
+test "a letter"
+  assert postage(20) = 120
+
+test "a parcel"
+  assert postage(500) = 250
+`,
+    },
+    args: "test --mutate postage.tes",
+    exit: 1,
+  },
 
   // Failures, waits and restarts
   sim: {

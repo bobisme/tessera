@@ -22,6 +22,8 @@ try {
   await $`git apply ${join(import.meta.dir, "wasi.patch")}`.cwd(source);
   await $`cargo build --release --locked --bin tessera --target wasm32-wasip1`.cwd(source).env({
     ...process.env,
+    // The copy has a mise.toml, which mise would otherwise refuse to load.
+    MISE_TRUSTED_CONFIG_PATHS: source,
     CARGO_TARGET_DIR: target,
     CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
     CARGO_PROFILE_RELEASE_LTO: "true",

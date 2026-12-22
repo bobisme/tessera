@@ -32,6 +32,7 @@
  "variants-missing": "order.tes:line 5: non-exhaustive match; missing (Pending, Dispatched(_))",
  "tasks": "⟨result: (\"doubled\", [2, 4, 6])⟩",
  "tests": "PASS src/average::test average [\"singleton\"]\nPASS src/average::test average [\"pair\"]\nPASS src/average::property \"a sorted prefix is never longer than the input\"\n  100 draws; 100 valid; 0 rejected\nunit: 3 passed; 0 failed; 0 unsupported; 0 inconclusive",
+ "mutate": "surviving postage.tes:2:12 greater → greater_or_equal (2 affected cases)\n  no test covers postage: grams = 100\n    original: 120\n    changed:  250\nmutation: 0 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
  "sim": "\"failed write preserves the prior contents\" (line 5): models [\"text-files/1\"], fuel 100000, events 1024, horizon 60000000000 ns\n  task 0 occurrence 1 WriteText(\"config\") fails Unavailable: armed 1, fired 1, successful retry 0, later restart 0\n  seed 42, fault mask 0, schedule 0 (\"default\"): passed",
  "durable": "waitForStock saves request, retained.active, retained.order\nwaitForShipment saves request, total",
  "durable-refused": "durable execution: live socket cannot cross a durable suspension\n  acquisition: socket.tes:5:14..21\n  suspension: socket.tes:6:12..17\n  next use: socket.tes:7:3..8"

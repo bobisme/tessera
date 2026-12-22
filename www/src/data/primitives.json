@@ -875,6 +875,21 @@
   ]
  },
  {
+  "name": "unicodeRune",
+  "glyphs": [],
+  "signature": "Int → Rune",
+  "laws": [
+   "Private std.text primitive: the Unicode scalar with a number that std.text has checked."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "unicodeTrim",
   "glyphs": [],
   "signature": "String → String",

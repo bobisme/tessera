@@ -22,6 +22,8 @@ echo '61 58 64 57 60' | ./podium
 
 The executable runs the optimized plan and keeps the same checked failures.
 
+Whole applications build too. [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) reads CSV files of benchmark results, then summarizes or compares them. It's slower than the same tool in Rust, and the [benchmarks](/benchmarks/#application) say by how much.
+
 ## GPU code
 
 `--target cuda` writes PTX for supported array programs. That doesn't need the CUDA Toolkit, only the driver to run it. The [GPU guide](/docs/reference/gpu/) builds up to training a small Transformer.

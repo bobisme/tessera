@@ -18,7 +18,7 @@ export const cards = () =>
       ["home", HOME],
       ["features", { title: "Features", text: "Real programs with their real output, and what doesn’t work yet." }],
       ["playground", { title: "Playground", text: "Edit and run Tessera programs in your browser." }],
-      ["benchmarks", { title: "Benchmarks against Rust", text: "Small single-core kernels, wins and losses." }],
+      ["benchmarks", { title: "Benchmarks against Rust", text: "Small kernels and one whole application, wins and losses." }],
     ]);
     for (const { id, data } of await getCollection("features")) list.set(`features-${id}`, { title: data.title, text: data.summary });
     for (const { id, data } of await getCollection("docs")) {
