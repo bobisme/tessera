@@ -5,6 +5,7 @@ use crate::native_ssa::builder::Builder;
 pub(super) mod fusion;
 pub(super) mod layout;
 mod nest;
+pub(super) mod order;
 pub(super) mod reverse;
 pub(super) mod vector;
 

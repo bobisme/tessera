@@ -6,6 +6,7 @@ use crate::composite::stages::Stage as Pipeline;
 use crate::native_ssa::launcher::array_wire::{Cells, DETAIL};
 use crate::native_ssa::storage::Param;
 use kernel::layout::{Arg, Definition, Mixed, Roles, retained};
+use kernel::order::BUCKETS;
 use kernel::vector::{Vector, compile};
 
 /// How much of an ordered result its only consumer reads.
@@ -148,7 +149,7 @@ impl NativeArray<'_> {
             Op::Sort | Op::KeysByCount { .. } => {
                 let demand = demand(graph, &uses, index + 1);
                 let mut last = demand.is_some_and(|demand| demand.last);
-                let mut shape = same;
+                let mut shape = same.clone();
                 // Only the leading rows of a frequency table are bounded.
                 if let Some(Demand { count, .. }) =
                     demand.filter(|demand| node.op == Op::Sort || !demand.last)
@@ -160,9 +161,26 @@ impl NativeArray<'_> {
                 } else {
                     last = false;
                 }
+                // The radix sort's spare buffer and buckets, then a place for
+                // the whole order when the result holds only part of it.
+                let bounded = shape != same;
+                let whole = |count| vec![same.clone(); count];
+                let buckets = vec![Extent::Fixed(BUCKETS as usize)];
                 let kernel = match node.op {
-                    Op::KeysByCount { descending } => Vector::KeysByCount { descending },
-                    _ => Vector::Sort { last },
+                    Op::KeysByCount { descending } => {
+                        buffers.extend(whole(1));
+                        buffers.push(buckets);
+                        buffers.extend(whole(usize::from(bounded)));
+                        Vector::KeysByCount {
+                            descending,
+                            bounded,
+                        }
+                    }
+                    _ => {
+                        buffers.extend(whole(1 + usize::from(bounded)));
+                        buffers.push(buckets);
+                        Vector::Sort { bounded, last }
+                    }
                 };
                 (kernel, shape)
             }

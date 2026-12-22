@@ -1,0 +1,235 @@
+# bn-3ir8 measurements, 2026-12-21. CPU 6, whole-process wall ms (median of 11 rotated paired samples).
+# Ratios are to stock. ? marks a noisy or undecided row. The M columns are invalid (inherited parent peak); see peak memory below.
+## Profile of the old heap sort: user cycles etc. per element, sort minus sum
+random      32000 old-rust       cycles=45.304 instructions=152.487 branch-misses=0.499 L1-dcache-load-misses=1.055 _stat.ic_dc_miss_in_l2=0.005 page-faults=0.002
+random      32000 old-cranelift  cycles=297.896 instructions=950.921 branch-misses=0.681 L1-dcache-load-misses=3.518 _stat.ic_dc_miss_in_l2=0.021 page-faults=0.002
+random      32000 old-llvm       cycles=162.644 instructions=440.420 branch-misses=0.673 L1-dcache-load-misses=3.549 _stat.ic_dc_miss_in_l2=0.013 page-faults=0.002
+random    1000000 old-rust       cycles=52.587 instructions=199.657 branch-misses=0.431 L1-dcache-load-misses=2.015 _stat.ic_dc_miss_in_l2=0.093 page-faults=0.000
+random    1000000 old-cranelift  cycles=602.678 instructions=1273.962 branch-misses=0.665 L1-dcache-load-misses=10.941 _stat.ic_dc_miss_in_l2=3.388 page-faults=0.000
+random    1000000 old-llvm       cycles=382.310 instructions=594.392 branch-misses=0.620 L1-dcache-load-misses=10.945 _stat.ic_dc_miss_in_l2=3.341 page-faults=0.000
+distinct    32000 old-rust       cycles=49.159 instructions=148.605 branch-misses=0.499 L1-dcache-load-misses=1.045 _stat.ic_dc_miss_in_l2=0.003 page-faults=0.002
+distinct    32000 old-cranelift  cycles=297.858 instructions=951.018 branch-misses=0.667 L1-dcache-load-misses=3.544 _stat.ic_dc_miss_in_l2=0.021 page-faults=0.002
+distinct    32000 old-llvm       cycles=174.695 instructions=440.460 branch-misses=0.668 L1-dcache-load-misses=3.553 _stat.ic_dc_miss_in_l2=0.036 page-faults=0.002
+distinct  1000000 old-rust       cycles=55.487 instructions=196.735 branch-misses=0.427 L1-dcache-load-misses=1.998 _stat.ic_dc_miss_in_l2=0.033 page-faults=0.000
+distinct  1000000 old-cranelift  cycles=584.370 instructions=1273.985 branch-misses=0.665 L1-dcache-load-misses=10.914 _stat.ic_dc_miss_in_l2=3.354 page-faults=0.000
+distinct  1000000 old-llvm       cycles=363.013 instructions=594.403 branch-misses=0.621 L1-dcache-load-misses=10.953 _stat.ic_dc_miss_in_l2=3.368 page-faults=0.000
+sorted      32000 old-rust       cycles=9.863 instructions=9.292 branch-misses=0.004 L1-dcache-load-misses=0.611 _stat.ic_dc_miss_in_l2=0.003 page-faults=0.002
+sorted      32000 old-cranelift  cycles=278.424 instructions=985.545 branch-misses=0.246 L1-dcache-load-misses=1.067 _stat.ic_dc_miss_in_l2=0.020 page-faults=0.002
+sorted      32000 old-llvm       cycles=144.871 instructions=456.613 branch-misses=0.245 L1-dcache-load-misses=1.087 _stat.ic_dc_miss_in_l2=0.022 page-faults=0.002
+sorted    1000000 old-rust       cycles=9.308 instructions=9.266 branch-misses=0.000 L1-dcache-load-misses=0.634 _stat.ic_dc_miss_in_l2=0.071 page-faults=0.000
+sorted    1000000 old-cranelift  cycles=402.014 instructions=1312.342 branch-misses=0.149 L1-dcache-load-misses=1.152 _stat.ic_dc_miss_in_l2=0.086 page-faults=0.000
+sorted    1000000 old-llvm       cycles=226.886 instructions=612.449 branch-misses=0.148 L1-dcache-load-misses=1.156 _stat.ic_dc_miss_in_l2=0.103 page-faults=0.000
+reversed    32000 old-rust       cycles=6.502 instructions=9.666 branch-misses=0.004 L1-dcache-load-misses=0.727 _stat.ic_dc_miss_in_l2=0.009 page-faults=0.002
+reversed    32000 old-cranelift  cycles=254.761 instructions=915.825 branch-misses=0.224 L1-dcache-load-misses=1.106 _stat.ic_dc_miss_in_l2=0.022 page-faults=0.002
+reversed    32000 old-llvm       cycles=136.148 instructions=423.295 branch-misses=0.223 L1-dcache-load-misses=1.112 _stat.ic_dc_miss_in_l2=0.036 page-faults=0.002
+reversed  1000000 old-rust       cycles=10.818 instructions=9.641 branch-misses=0.001 L1-dcache-load-misses=0.753 _stat.ic_dc_miss_in_l2=0.018 page-faults=0.000
+reversed  1000000 old-cranelift  cycles=376.886 instructions=1238.372 branch-misses=0.220 L1-dcache-load-misses=1.553 _stat.ic_dc_miss_in_l2=0.179 page-faults=0.000
+reversed  1000000 old-llvm       cycles=209.813 instructions=577.112 branch-misses=0.219 L1-dcache-load-misses=1.560 _stat.ic_dc_miss_in_l2=0.185 page-faults=0.000
+few         32000 old-rust       cycles=13.666 instructions=48.735 branch-misses=0.013 L1-dcache-load-misses=1.047 _stat.ic_dc_miss_in_l2=0.014 page-faults=0.002
+few         32000 old-cranelift  cycles=250.512 instructions=848.460 branch-misses=0.603 L1-dcache-load-misses=1.391 _stat.ic_dc_miss_in_l2=0.015 page-faults=0.002
+few         32000 old-llvm       cycles=138.992 instructions=392.075 branch-misses=0.611 L1-dcache-load-misses=1.416 _stat.ic_dc_miss_in_l2=0.025 page-faults=0.002
+few       1000000 old-rust       cycles=12.233 instructions=45.943 branch-misses=0.004 L1-dcache-load-misses=1.218 _stat.ic_dc_miss_in_l2=0.078 page-faults=0.000
+few       1000000 old-cranelift  cycles=340.000 instructions=1127.978 branch-misses=0.564 L1-dcache-load-misses=1.520 _stat.ic_dc_miss_in_l2=0.113 page-faults=0.000
+few       1000000 old-llvm       cycles=184.285 instructions=525.290 branch-misses=0.562 L1-dcache-load-misses=1.551 _stat.ic_dc_miss_in_l2=0.127 page-faults=0.000
+## Final against stock and the old heap sort; load 28-40
+sort     random        1000 19871 stock    0.35 109M | final-cranelift 109M    0.31 (0.89) | final-llvm 109M    0.30 (0.85?) | old-cranelift 109M    0.33 (0.94?) | old-llvm 109M    0.32 (0.91)
+sum      random        1000 19871 stock    0.32 109M | final-cranelift 109M    0.28 (0.89?) | final-llvm 109M    0.28 (0.86) | old-cranelift 109M    0.28 (0.87) | old-llvm 109M    0.29 (0.91?)
+sort     random        1000 63371 stock    0.36 109M | final-cranelift 109M    0.34 (0.95?) | final-llvm 109M    0.32 (0.90?) | old-cranelift 109M    0.37 (1.02?) | old-llvm 109M    0.34 (0.95)
+sum      random        1000 63371 stock    0.31 109M | final-cranelift 109M    0.28 (0.91) | final-llvm 109M    0.28 (0.89) | old-cranelift 109M    0.29 (0.95?) | old-llvm 109M    0.30 (0.96)
+sort     random       32000 19871 stock    1.21 109M | final-cranelift 109M    1.17 (0.97?) | final-llvm 109M    0.91 (0.75) | old-cranelift 109M    2.82 (2.33) | old-llvm 109M    1.92 (1.59)
+sum      random       32000 19871 stock    0.71 109M | final-cranelift 109M    0.75 (1.04?) | final-llvm 109M    0.67 (0.93) | old-cranelift 109M    0.72 (1.01?) | old-llvm 109M    0.68 (0.96)
+sort     random       32000 63371 stock    1.05 109M | final-cranelift 109M    1.06 (1.01?) | final-llvm 109M    0.80 (0.76) | old-cranelift 109M    2.65 (2.53) | old-llvm 109M    1.71 (1.63)
+sum      random       32000 63371 stock    0.73 109M | final-cranelift 109M    0.75 (1.03?) | final-llvm 109M    0.68 (0.94) | old-cranelift 109M    0.76 (1.05) | old-llvm 109M    0.67 (0.93)
+sort     random     1000000 19871 stock   24.53 109M | final-cranelift 109M   26.03 (1.06?) | final-llvm 109M   18.40 (0.75) | old-cranelift 109M  217.06 (8.85) | old-llvm 109M  118.21 (4.82)
+sum      random     1000000 19871 stock   13.89 109M | final-cranelift 109M   15.33 (1.10) | final-llvm 109M   13.35 (0.96) | old-cranelift 109M   15.41 (1.11) | old-llvm 109M   13.45 (0.97)
+sort     random     1000000 63371 stock   24.21 109M | final-cranelift 109M   24.62 (1.02?) | final-llvm 109M   18.12 (0.75) | old-cranelift 109M  186.00 (7.68) | old-llvm 109M  116.80 (4.82)
+sum      random     1000000 63371 stock   13.84 109M | final-cranelift 109M   15.45 (1.12) | final-llvm 109M   13.40 (0.97) | old-cranelift 109M   15.38 (1.11) | old-llvm 109M   13.40 (0.97)
+sort     distinct      1000 19871 stock    0.33 109M | final-cranelift 109M    0.31 (0.95?) | final-llvm 109M    0.29 (0.87) | old-cranelift 109M    0.32 (0.98?) | old-llvm 109M    0.30 (0.91)
+sum      distinct      1000 19871 stock    0.30 109M | final-cranelift 109M    0.28 (0.94) | final-llvm 109M    0.27 (0.89) | old-cranelift 109M    0.28 (0.92?) | old-llvm 109M    0.27 (0.91)
+sort     distinct      1000 63371 stock    0.32 109M | final-cranelift 109M    0.31 (0.98?) | final-llvm 109M    0.29 (0.91) | old-cranelift 109M    0.32 (1.01?) | old-llvm 109M    0.30 (0.95)
+sum      distinct      1000 63371 stock    0.31 109M | final-cranelift 109M    0.28 (0.90) | final-llvm 109M    0.27 (0.88?) | old-cranelift 109M    0.28 (0.90) | old-llvm 109M    0.27 (0.87)
+sort     distinct     32000 19871 stock    1.26 109M | final-cranelift 109M    1.54 (1.22) | final-llvm 109M    1.10 (0.87) | old-cranelift 109M    2.95 (2.33) | old-llvm 109M    2.02 (1.60)
+sum      distinct     32000 19871 stock    0.90 109M | final-cranelift 109M    0.98 (1.09) | final-llvm 109M    0.86 (0.96) | old-cranelift 109M    0.98 (1.09) | old-llvm 109M    0.84 (0.94)
+sort     distinct     32000 63371 stock    1.26 109M | final-cranelift 109M    1.53 (1.21) | final-llvm 109M    1.06 (0.84) | old-cranelift 109M    2.94 (2.32) | old-llvm 109M    2.02 (1.60)
+sum      distinct     32000 63371 stock    0.90 109M | final-cranelift 109M    0.99 (1.10) | final-llvm 109M    0.86 (0.96) | old-cranelift 109M    0.98 (1.09) | old-llvm 109M    0.86 (0.95)
+sort     distinct   1000000 19871 stock   30.06 109M | final-cranelift 109M   40.11 (1.33) | final-llvm 109M   29.03 (0.97) | old-cranelift 109M  222.96 (7.42) | old-llvm 109M  154.26 (5.13)
+sum      distinct   1000000 19871 stock   19.54 109M | final-cranelift 109M   23.06 (1.18) | final-llvm 109M   19.44 (1.00?) | old-cranelift 109M   23.10 (1.18) | old-llvm 109M   19.52 (1.00?)
+sort     distinct   1000000 63371 stock   31.42 109M | final-cranelift 109M   42.35 (1.35) | final-llvm 109M   32.43 (1.03?) | old-cranelift 109M  222.13 (7.07) | old-llvm 109M  165.00 (5.25)
+sum      distinct   1000000 63371 stock   19.32 109M | final-cranelift 109M   22.64 (1.17) | final-llvm 109M   19.33 (1.00?) | old-cranelift 109M   22.65 (1.17) | old-llvm 109M   19.32 (1.00?)
+sort     sorted        1000 19871 stock    0.34 109M | final-cranelift 109M    0.31 (0.93) | final-llvm 109M    0.30 (0.91?) | old-cranelift 109M    0.34 (1.00?) | old-llvm 109M    0.32 (0.94?)
+sum      sorted        1000 19871 stock    0.35 109M | final-cranelift 109M    0.31 (0.90?) | final-llvm 109M    0.29 (0.84) | old-cranelift 109M    0.31 (0.89?) | old-llvm 109M    0.30 (0.87)
+sort     sorted        1000 63371 stock    0.35 109M | final-cranelift 109M    0.33 (0.94?) | final-llvm 109M    0.31 (0.90) | old-cranelift 109M    0.36 (1.03) | old-llvm 109M    0.34 (0.99?)
+sum      sorted        1000 63371 stock    0.34 109M | final-cranelift 109M    0.32 (0.94?) | final-llvm 109M    0.30 (0.89) | old-cranelift 109M    0.31 (0.91?) | old-llvm 109M    0.30 (0.89)
+sort     sorted       32000 19871 stock    0.93 109M | final-cranelift 109M    1.01 (1.09) | final-llvm 109M    0.87 (0.93) | old-cranelift 109M    2.66 (2.86) | old-llvm 109M    1.76 (1.89)
+sum      sorted       32000 19871 stock    0.79 109M | final-cranelift 109M    0.88 (1.11) | final-llvm 109M    0.75 (0.95) | old-cranelift 109M    0.87 (1.10) | old-llvm 109M    0.77 (0.98)
+sort     sorted       32000 63371 stock    0.95 109M | final-cranelift 109M    1.01 (1.06) | final-llvm 109M    0.89 (0.94) | old-cranelift 109M    2.69 (2.83) | old-llvm 109M    1.78 (1.87)
+sum      sorted       32000 63371 stock    0.78 109M | final-cranelift 109M    0.88 (1.12) | final-llvm 109M    0.76 (0.97) | old-cranelift 109M    0.90 (1.15) | old-llvm 109M    0.75 (0.96)
+sort     sorted     1000000 19871 stock   18.18 109M | final-cranelift 109M   21.57 (1.19) | final-llvm 109M   18.82 (1.04?) | old-cranelift 109M  104.64 (5.76) | old-llvm 109M   61.02 (3.36)
+sum      sorted     1000000 19871 stock   15.50 109M | final-cranelift 109M   19.00 (1.23) | final-llvm 109M   15.92 (1.03) | old-cranelift 109M   19.12 (1.23) | old-llvm 109M   15.76 (1.02?)
+sort     sorted     1000000 63371 stock   17.88 109M | final-cranelift 109M   21.26 (1.19) | final-llvm 109M   17.36 (0.97) | old-cranelift 109M   95.43 (5.34) | old-llvm 109M   59.50 (3.33)
+sum      sorted     1000000 63371 stock   15.47 109M | final-cranelift 109M   19.10 (1.23) | final-llvm 109M   15.69 (1.01?) | old-cranelift 109M   19.17 (1.24) | old-llvm 109M   15.70 (1.01)
+sort     reversed      1000 19871 stock    0.31 109M | final-cranelift 109M    0.29 (0.93?) | final-llvm 109M    0.28 (0.88) | old-cranelift 109M    0.31 (0.99?) | old-llvm 109M    0.29 (0.93)
+sum      reversed      1000 19871 stock    0.30 109M | final-cranelift 109M    0.27 (0.89) | final-llvm 109M    0.26 (0.88) | old-cranelift 109M    0.27 (0.91?) | old-llvm 109M    0.27 (0.90?)
+sort     reversed      1000 63371 stock    0.30 109M | final-cranelift 109M    0.28 (0.96) | final-llvm 109M    0.28 (0.93) | old-cranelift 109M    0.32 (1.09) | old-llvm 109M    0.29 (0.98?)
+sum      reversed      1000 63371 stock    0.30 109M | final-cranelift 109M    0.27 (0.89) | final-llvm 109M    0.27 (0.88?) | old-cranelift 109M    0.27 (0.88) | old-llvm 109M    0.26 (0.87)
+sort     reversed     32000 19871 stock    0.84 109M | final-cranelift 109M    0.92 (1.09) | final-llvm 109M    0.80 (0.94) | old-cranelift 109M    2.47 (2.93) | old-llvm 109M    1.63 (1.93)
+sum      reversed     32000 19871 stock    0.77 109M | final-cranelift 109M    0.84 (1.09) | final-llvm 109M    0.73 (0.95) | old-cranelift 109M    0.84 (1.09) | old-llvm 109M    0.74 (0.96?)
+sort     reversed     32000 63371 stock    0.85 109M | final-cranelift 109M    0.93 (1.10) | final-llvm 109M    0.80 (0.94) | old-cranelift 109M    2.46 (2.89) | old-llvm 109M    1.62 (1.91)
+sum      reversed     32000 63371 stock    0.76 109M | final-cranelift 109M    0.86 (1.12) | final-llvm 109M    0.73 (0.96) | old-cranelift 109M    0.83 (1.09) | old-llvm 109M    0.73 (0.95)
+sort     reversed   1000000 19871 stock   17.99 109M | final-cranelift 109M   21.03 (1.17) | final-llvm 109M   17.19 (0.96) | old-cranelift 109M   96.45 (5.36) | old-llvm 109M   58.56 (3.26)
+sum      reversed   1000000 19871 stock   15.09 109M | final-cranelift 109M   18.84 (1.25) | final-llvm 109M   15.16 (1.00?) | old-cranelift 109M   18.84 (1.25) | old-llvm 109M   15.34 (1.02?)
+sort     reversed   1000000 63371 stock   17.76 109M | final-cranelift 109M   20.96 (1.18) | final-llvm 109M   17.12 (0.96) | old-cranelift 109M   93.42 (5.26) | old-llvm 109M   58.45 (3.29)
+sum      reversed   1000000 63371 stock   15.29 109M | final-cranelift 109M   18.97 (1.24) | final-llvm 109M   15.44 (1.01?) | old-cranelift 109M   18.93 (1.24) | old-llvm 109M   15.33 (1.00?)
+sort     few           1000 19871 stock    0.30 109M | final-cranelift 109M    0.31 (1.02?) | final-llvm 109M    0.29 (0.96?) | old-cranelift 109M    0.31 (1.03) | old-llvm 109M    0.29 (0.97?)
+sum      few           1000 19871 stock    0.29 109M | final-cranelift 109M    0.27 (0.92?) | final-llvm 109M    0.26 (0.90) | old-cranelift 109M    0.27 (0.92) | old-llvm 109M    0.27 (0.91?)
+sort     few           1000 63371 stock    0.30 109M | final-cranelift 109M    0.30 (1.00?) | final-llvm 109M    0.28 (0.93) | old-cranelift 109M    0.31 (1.01?) | old-llvm 109M    0.29 (0.96)
+sum      few           1000 63371 stock    0.29 109M | final-cranelift 109M    0.27 (0.92) | final-llvm 109M    0.27 (0.91?) | old-cranelift 109M    0.27 (0.93) | old-llvm 109M    0.26 (0.90?)
+sort     few          32000 19871 stock    0.96 109M | final-cranelift 109M    1.37 (1.43) | final-llvm 109M    0.99 (1.03?) | old-cranelift 109M    2.51 (2.61) | old-llvm 109M    1.69 (1.76)
+sum      few          32000 19871 stock    0.78 109M | final-cranelift 109M    0.81 (1.04) | final-llvm 109M    0.74 (0.95) | old-cranelift 109M    0.81 (1.03) | old-llvm 109M    0.74 (0.95)
+sort     few          32000 63371 stock    0.92 109M | final-cranelift 109M    1.36 (1.48) | final-llvm 109M    0.95 (1.03) | old-cranelift 109M    2.44 (2.64) | old-llvm 109M    1.66 (1.80)
+sum      few          32000 63371 stock    0.77 109M | final-cranelift 109M    0.82 (1.06) | final-llvm 109M    0.73 (0.95) | old-cranelift 109M    0.81 (1.05) | old-llvm 109M    0.74 (0.95)
+sort     few        1000000 19871 stock   18.87 109M | final-cranelift 109M   32.01 (1.70) | final-llvm 109M   20.85 (1.11) | old-cranelift 109M   86.43 (4.58) | old-llvm 109M   55.04 (2.92)
+sum      few        1000000 19871 stock   16.08 109M | final-cranelift 109M   17.75 (1.10) | final-llvm 109M   15.47 (0.96) | old-cranelift 109M   17.80 (1.11) | old-llvm 109M   15.50 (0.96)
+sort     few        1000000 63371 stock   18.80 109M | final-cranelift 109M   32.00 (1.70) | final-llvm 109M   20.92 (1.11) | old-cranelift 109M   86.12 (4.58) | old-llvm 109M   54.40 (2.89)
+sum      few        1000000 63371 stock   16.06 109M | final-cranelift 109M   17.86 (1.11) | final-llvm 109M   15.46 (0.96) | old-cranelift 109M   17.77 (1.11) | old-llvm 109M   15.67 (0.98?)
+## take k at 1M; load 24-33
+take10   random     1000000 19871 stock   14.87 107M | final-cranelift 107M   15.50 (1.04) | final-llvm 107M   13.58 (0.91) | old-cranelift 107M   15.54 (1.04) | old-llvm 107M   14.84 (1.00?)
+top10    random     1000000 19871 stock   13.74 107M | final-cranelift 107M   14.01 (1.02) | final-llvm 107M   13.43 (0.98) | old-cranelift 107M   13.77 (1.00?) | old-llvm 107M   14.80 (1.08)
+half     random     1000000 19871 stock   21.26 107M | final-cranelift 107M   25.37 (1.19) | final-llvm 107M   18.23 (0.86) | old-cranelift 107M  138.89 (6.53) | old-llvm 107M   74.82 (3.52)
+take10   random     1000000 63371 stock   15.32 107M | final-cranelift 107M   16.20 (1.06) | final-llvm 107M   13.98 (0.91) | old-cranelift 107M   16.17 (1.06) | old-llvm 107M   15.05 (0.98?)
+top10    random     1000000 63371 stock   13.65 107M | final-cranelift 107M   14.07 (1.03) | final-llvm 107M   13.33 (0.98) | old-cranelift 107M   13.84 (1.01?) | old-llvm 107M   14.89 (1.09)
+half     random     1000000 63371 stock   21.42 107M | final-cranelift 107M   25.76 (1.20) | final-llvm 107M   19.18 (0.90) | old-cranelift 107M  140.62 (6.57) | old-llvm 107M   90.42 (4.22)
+take10   distinct   1000000 19871 stock   21.33 107M | final-cranelift 107M   22.87 (1.07) | final-llvm 107M   19.32 (0.91) | old-cranelift 107M   22.68 (1.06) | old-llvm 107M   22.24 (1.04)
+top10    distinct   1000000 19871 stock   19.12 107M | final-cranelift 107M   20.33 (1.06) | final-llvm 107M   19.28 (1.01?) | old-cranelift 107M   20.03 (1.05) | old-llvm 107M   22.15 (1.16)
+half     distinct   1000000 19871 stock   27.18 107M | final-cranelift 107M   42.20 (1.55) | final-llvm 107M   29.00 (1.07) | old-cranelift 107M  141.27 (5.20) | old-llvm 107M   91.74 (3.38)
+take10   distinct   1000000 63371 stock   21.64 107M | final-cranelift 107M   22.81 (1.05?) | final-llvm 107M   19.20 (0.89) | old-cranelift 107M   22.49 (1.04?) | old-llvm 107M   21.93 (1.01?)
+top10    distinct   1000000 63371 stock   19.23 107M | final-cranelift 107M   20.53 (1.07) | final-llvm 107M   19.42 (1.01?) | old-cranelift 107M   20.16 (1.05) | old-llvm 107M   22.29 (1.16)
+half     distinct   1000000 63371 stock   27.11 107M | final-cranelift 107M   42.73 (1.58) | final-llvm 107M   29.23 (1.08) | old-cranelift 107M  143.06 (5.28) | old-llvm 107M   91.75 (3.38)
+take10   reversed   1000000 19871 stock   29.33 107M | final-cranelift 107M   26.59 (0.91) | final-llvm 107M   21.67 (0.74) | old-cranelift 107M   27.90 (0.95) | old-llvm 107M   24.15 (0.82)
+top10    reversed   1000000 19871 stock   15.37 107M | final-cranelift 107M   16.62 (1.08) | final-llvm 107M   15.67 (1.02?) | old-cranelift 107M   16.39 (1.07) | old-llvm 107M   18.52 (1.21)
+half     reversed   1000000 19871 stock   23.06 107M | final-cranelift 107M   21.86 (0.95) | final-llvm 107M   17.53 (0.76) | old-cranelift 107M   98.72 (4.28) | old-llvm 107M   62.07 (2.69)
+take10   reversed   1000000 63371 stock   29.14 107M | final-cranelift 107M   26.64 (0.91) | final-llvm 107M   21.24 (0.73) | old-cranelift 107M   27.74 (0.95) | old-llvm 107M   24.04 (0.83)
+top10    reversed   1000000 63371 stock   15.23 107M | final-cranelift 107M   16.45 (1.08) | final-llvm 107M   15.32 (1.01?) | old-cranelift 107M   16.20 (1.06) | old-llvm 107M   18.18 (1.19)
+half     reversed   1000000 63371 stock   23.15 107M | final-cranelift 107M   21.32 (0.92) | final-llvm 107M   17.05 (0.74) | old-cranelift 107M   95.79 (4.14) | old-llvm 107M   61.23 (2.65)
+## Without the order scan (noscan); rows from reversed 1M on were disturbed by other work
+sort     random       32000 19871 stock    1.06 | r1-cranelift    1.09 (1.03) | r1-llvm    0.84 (0.79) | noscan-cranelift    1.03 (0.97?) | noscan-llvm    0.84 (0.79)
+sort     random       32000 63371 stock    1.06 | r1-cranelift    1.07 (1.02?) | r1-llvm    0.83 (0.79) | noscan-cranelift    1.02 (0.97) | noscan-llvm    0.83 (0.79)
+sort     random     1000000 19871 stock   24.48 | r1-cranelift   24.71 (1.01?) | r1-llvm   17.95 (0.73) | noscan-cranelift   23.10 (0.94) | noscan-llvm   17.94 (0.73)
+sort     random     1000000 63371 stock   24.06 | r1-cranelift   24.34 (1.01?) | r1-llvm   17.48 (0.73) | noscan-cranelift   22.66 (0.94) | noscan-llvm   17.36 (0.72)
+sort     distinct     32000 19871 stock    1.28 | r1-cranelift    1.54 (1.20) | r1-llvm    1.10 (0.86) | noscan-cranelift    1.44 (1.12) | noscan-llvm    1.10 (0.86)
+sort     distinct     32000 63371 stock    1.28 | r1-cranelift    1.54 (1.20) | r1-llvm    1.11 (0.87) | noscan-cranelift    1.46 (1.14) | noscan-llvm    1.12 (0.87)
+sort     distinct   1000000 19871 stock   31.84 | r1-cranelift   39.53 (1.24) | r1-llvm   28.09 (0.88) | noscan-cranelift   36.99 (1.16) | noscan-llvm   27.75 (0.87)
+sort     distinct   1000000 63371 stock   30.53 | r1-cranelift   38.25 (1.25) | r1-llvm   26.16 (0.86) | noscan-cranelift   35.59 (1.17) | noscan-llvm   26.20 (0.86)
+sort     sorted       32000 19871 stock    0.95 | r1-cranelift    1.01 (1.05) | r1-llvm    0.89 (0.93) | noscan-cranelift    1.36 (1.42) | noscan-llvm    1.02 (1.07)
+sort     sorted       32000 63371 stock    0.93 | r1-cranelift    1.00 (1.08) | r1-llvm    0.89 (0.96?) | noscan-cranelift    1.36 (1.46) | noscan-llvm    1.05 (1.13)
+sort     sorted     1000000 19871 stock   17.86 | r1-cranelift   20.70 (1.16) | r1-llvm   16.71 (0.94) | noscan-cranelift   31.40 (1.76) | noscan-llvm   22.20 (1.24)
+sort     sorted     1000000 63371 stock   18.05 | r1-cranelift   20.86 (1.16) | r1-llvm   16.95 (0.94) | noscan-cranelift   32.59 (1.81) | noscan-llvm   23.70 (1.31)
+sort     reversed     32000 19871 stock    0.90 | r1-cranelift    0.95 (1.06) | r1-llvm    0.84 (0.93) | noscan-cranelift    1.30 (1.45) | noscan-llvm    0.97 (1.07)
+sort     reversed     32000 63371 stock    0.90 | r1-cranelift    0.96 (1.07) | r1-llvm    0.85 (0.94) | noscan-cranelift    1.32 (1.46) | noscan-llvm    0.98 (1.09)
+sort     reversed   1000000 19871 stock   21.87 | r1-cranelift   21.90 (1.00) | r1-llvm   22.55 (1.03?) | noscan-cranelift   53.44 (2.44?) | noscan-llvm   36.39 (1.66?)
+sort     reversed   1000000 63371 stock   36.72 | r1-cranelift   40.43 (1.10?) | r1-llvm   40.94 (1.11?) | noscan-cranelift   62.95 (1.71?) | noscan-llvm   62.75 (1.71?)
+sort     few          32000 19871 stock    1.72 | r1-cranelift    2.41 (1.40) | r1-llvm    1.80 (1.05?) | noscan-cranelift    2.33 (1.35) | noscan-llvm    1.82 (1.06?)
+sort     few          32000 63371 stock    1.76 | r1-cranelift    2.47 (1.40) | r1-llvm    1.88 (1.07?) | noscan-cranelift    2.34 (1.33) | noscan-llvm    1.79 (1.02?)
+sort     few        1000000 19871 stock   35.21 | r1-cranelift   57.88 (1.64) | r1-llvm   48.98 (1.39?) | noscan-cranelift   51.84 (1.47) | noscan-llvm   49.47 (1.40)
+sort     few        1000000 63371 stock   37.09 | r1-cranelift   64.35 (1.74?) | r1-llvm   41.19 (1.11?) | noscan-cranelift   52.82 (1.42?) | noscan-llvm   47.59 (1.28?)
+## Heap ms, then radix ms, net of sum, by k/n; Cranelift rows are noisy
+load (25.6875, 19.7783203125, 20.49609375)
+llvm      n=32000    k=n/256  | random   0.06   0.16 | distinct   0.16   0.23 | sorted   0.09   0.08 | reversed   0.46   0.10 | few   0.08   0.26
+llvm      n=32000    k=n/64   | random   0.11   0.14 | distinct   0.18   0.22 | sorted   0.11   0.10 | reversed   0.55   0.09 | few   0.11   0.23
+llvm      n=32000    k=n/32   | random   0.16   0.16 | distinct   0.19   0.20 | sorted   0.12   0.10 | reversed   0.62   0.09 | few   0.11   0.24
+llvm      n=32000    k=n/16   | random   0.22   0.13 | distinct   0.29   0.18 | sorted   0.13   0.09 | reversed   0.59   0.13 | few   0.15   0.21
+llvm      n=32000    k=n/8    | random   0.34   0.12 | distinct   0.39   0.18 | sorted   0.17   0.09 | reversed   0.61   0.09 | few   0.24   0.19
+llvm      n=32000    k=n/4    | random   0.53   0.13 | distinct   0.60   0.22 | sorted   0.24   0.08 | reversed   0.70   0.06 | few   0.41   0.20
+llvm      n=32000    k=n/2    | random   0.83   0.14 | distinct   0.82   0.19 | sorted   0.44   0.09 | reversed   0.76   0.08 | few   0.70   0.21
+llvm      n=1000000  k=n/256  | random   1.96   3.95 | distinct   3.44   7.56 | sorted   2.77   2.17 | reversed  19.05   2.11 | few   2.05   5.18
+llvm      n=1000000  k=n/64   | random   4.08   3.84 | distinct   5.46   7.02 | sorted   3.27   2.03 | reversed  22.79   1.85 | few   2.53   5.21
+llvm      n=1000000  k=n/32   | random   6.28   3.89 | distinct   7.79   7.71 | sorted   3.40   2.03 | reversed  24.90   1.94 | few   3.64   5.14
+llvm      n=1000000  k=n/16   | random  10.33   4.00 | distinct  11.67   7.03 | sorted   4.71   4.00 | reversed  35.67   3.49 | few   6.02   8.35
+llvm      n=1000000  k=n/8    | random  19.34   4.92 | distinct  20.31   9.45 | sorted   6.79   2.48 | reversed  37.28   2.36 | few  10.47   5.49
+llvm      n=1000000  k=n/4    | random  38.77   8.67 | distinct  35.87   9.46 | sorted  10.93   2.03 | reversed  38.98   1.84 | few  18.06   5.76
+llvm      n=1000000  k=n/2    | random  56.82   5.46 | distinct  57.09   8.18 | sorted  20.46   2.19 | reversed  42.57   2.25 | few  28.54   5.56
+cranelift n=32000    k=n/256  | random  -0.20   0.54 | distinct  -0.20   0.97 | sorted  -0.24  -0.13 | reversed   0.73   0.02 | few  -0.19   0.63
+cranelift n=32000    k=n/64   | random  -0.10   0.52 | distinct   0.02   0.95 | sorted  -0.10   0.31 | reversed   1.07   0.32 | few  -0.18   0.80
+cranelift n=32000    k=n/32   | random   0.19   0.49 | distinct   0.25   1.03 | sorted   0.06   0.03 | reversed   1.29   0.22 | few  -0.04   2.21
+cranelift n=32000    k=n/16   | random   0.28   0.46 | distinct   0.15   0.89 | sorted  -0.18  -0.01 | reversed   1.27   0.24 | few  -1.40   0.73
+cranelift n=32000    k=n/8    | random   0.63   2.24 | distinct   0.67   0.90 | sorted   1.03  -1.63 | reversed   1.43   0.27 | few   0.56   2.63
+cranelift n=32000    k=n/4    | random   1.26   0.75 | distinct   2.39   2.55 | sorted   0.96   1.93 | reversed   4.00   0.62 | few   3.02   3.02
+cranelift n=32000    k=n/2    | random   2.93   0.95 | distinct   6.52   6.08 | sorted   2.29  -0.04 | reversed   7.31   3.12 | few   3.87   3.17
+cranelift n=1000000  k=n/256  | random   1.04  45.48 | distinct  22.98  78.60 | sorted  -2.26  20.69 | reversed  38.80   2.26 | few  -5.23  14.92
+cranelift n=1000000  k=n/64   | random   1.13   8.96 | distinct   8.84  33.94 | sorted  -1.38   1.88 | reversed  48.32   1.51 | few   0.09  15.47
+cranelift n=1000000  k=n/32   | random   8.13  12.36 | distinct   7.22  19.91 | sorted   0.50   4.04 | reversed  50.40   2.05 | few   2.25  16.95
+cranelift n=1000000  k=n/16   | random  15.66  12.95 | distinct  13.88  25.60 | sorted   1.84   3.50 | reversed  54.12   3.27 | few   6.00  17.64
+cranelift n=1000000  k=n/8    | random  30.50  12.68 | distinct  29.19  24.22 | sorted   7.25   3.05 | reversed  65.66   4.13 | few  14.74  15.42
+cranelift n=1000000  k=n/4    | random  60.25  12.78 | distinct  58.93  23.70 | sorted  17.72   4.43 | reversed  74.31   2.67 | few  30.11  16.07
+cranelift n=1000000  k=n/2    | random 115.43  12.78 | distinct 122.53  22.03 | sorted  36.38   3.04 | reversed  78.83   2.85 | few  52.51  15.70
+## keysByCount, first radix build (cutoff n/16 instead of n/32; unused by these programs)
+rank     random        1000 19871 stock    0.49 | r1-cranelift    0.39 (0.80) | r1-llvm    0.38 (0.78) | old-cranelift    0.45 (0.93) | old-llvm    0.43 (0.88)
+rank-asc random        1000 19871 stock    0.45 | r1-cranelift    0.39 (0.87) | r1-llvm    0.38 (0.86) | old-cranelift    0.45 (1.00?) | old-llvm    0.40 (0.89)
+rank     random        1000 63371 stock    0.44 | r1-cranelift    0.35 (0.81) | r1-llvm    0.34 (0.78) | old-cranelift    0.38 (0.86) | old-llvm    0.37 (0.84)
+rank-asc random        1000 63371 stock    0.42 | r1-cranelift    0.34 (0.83) | r1-llvm    0.34 (0.82) | old-cranelift    0.39 (0.94?) | old-llvm    0.35 (0.84)
+rank     random       32000 19871 stock    2.34 | r1-cranelift    1.59 (0.68) | r1-llvm    1.34 (0.57) | old-cranelift    3.17 (1.35) | old-llvm    2.07 (0.88)
+rank-asc random       32000 19871 stock    2.28 | r1-cranelift    1.57 (0.69) | r1-llvm    1.34 (0.59) | old-cranelift    3.07 (1.34) | old-llvm    1.95 (0.86)
+rank     random       32000 63371 stock    2.27 | r1-cranelift    1.59 (0.70) | r1-llvm    1.35 (0.60) | old-cranelift    3.12 (1.38) | old-llvm    2.04 (0.90)
+rank-asc random       32000 63371 stock    2.28 | r1-cranelift    1.58 (0.70) | r1-llvm    1.35 (0.59) | old-cranelift    3.04 (1.33) | old-llvm    1.92 (0.84)
+rank     random     1000000 19871 stock  179.77 | r1-cranelift  130.15 (0.72?) | r1-llvm   78.30 (0.44?) | old-cranelift  188.20 (1.05?) | old-llvm  120.07 (0.67)
+rank-asc random     1000000 19871 stock  154.07 | r1-cranelift   88.43 (0.57?) | r1-llvm   47.19 (0.31?) | old-cranelift  186.97 (1.21?) | old-llvm  125.55 (0.81?)
+rank     random     1000000 63371 stock  115.78 | r1-cranelift   52.45 (0.45) | r1-llvm   38.09 (0.33) | old-cranelift  113.48 (0.98?) | old-llvm   73.85 (0.64)
+rank-asc random     1000000 63371 stock  120.20 | r1-cranelift   54.04 (0.45) | r1-llvm   40.47 (0.34) | old-cranelift  126.94 (1.06?) | old-llvm   89.30 (0.74?)
+rank     distinct      1000 19871 stock    0.50 | r1-cranelift    0.41 (0.83) | r1-llvm    0.42 (0.84) | old-cranelift    0.44 (0.89) | old-llvm    0.43 (0.86)
+rank-asc distinct      1000 19871 stock    0.48 | r1-cranelift    0.42 (0.87) | r1-llvm    0.41 (0.85) | old-cranelift    0.45 (0.94?) | old-llvm    0.42 (0.88)
+rank     distinct      1000 63371 stock    0.48 | r1-cranelift    0.41 (0.85) | r1-llvm    0.41 (0.84) | old-cranelift    0.45 (0.93) | old-llvm    0.42 (0.87)
+rank-asc distinct      1000 63371 stock    0.49 | r1-cranelift    0.42 (0.85) | r1-llvm    0.42 (0.86) | old-cranelift    0.45 (0.92) | old-llvm    0.41 (0.84)
+rank     distinct     32000 19871 stock    2.48 | r1-cranelift    1.81 (0.73) | r1-llvm    1.61 (0.65) | old-cranelift    3.54 (1.43) | old-llvm    2.50 (1.01?)
+rank-asc distinct     32000 19871 stock    2.43 | r1-cranelift    1.86 (0.76) | r1-llvm    1.67 (0.69) | old-cranelift    3.63 (1.49) | old-llvm    2.45 (1.01?)
+rank     distinct     32000 63371 stock    2.30 | r1-cranelift    1.71 (0.74) | r1-llvm    1.56 (0.68) | old-cranelift    3.46 (1.50) | old-llvm    2.36 (1.03?)
+rank-asc distinct     32000 63371 stock    2.28 | r1-cranelift    1.79 (0.78) | r1-llvm    1.60 (0.70) | old-cranelift    3.52 (1.54) | old-llvm    2.28 (1.00?)
+rank     distinct   1000000 19871 stock  121.91 | r1-cranelift   84.43 (0.69) | r1-llvm   65.24 (0.54) | old-cranelift  156.12 (1.28) | old-llvm  105.22 (0.86)
+rank-asc distinct   1000000 19871 stock  143.23 | r1-cranelift   87.56 (0.61) | r1-llvm   83.66 (0.58?) | old-cranelift  172.75 (1.21) | old-llvm  104.80 (0.73)
+rank     distinct   1000000 63371 stock  108.91 | r1-cranelift   83.04 (0.76?) | r1-llvm   59.33 (0.54?) | old-cranelift  165.49 (1.52?) | old-llvm  105.50 (0.97?)
+rank-asc distinct   1000000 63371 stock  120.63 | r1-cranelift  109.76 (0.91) | r1-llvm   90.90 (0.75) | old-cranelift  197.63 (1.64) | old-llvm  128.35 (1.06?)
+rank     few           1000 19871 stock    0.43 | r1-cranelift    0.36 (0.85) | r1-llvm    0.36 (0.85) | old-cranelift    0.36 (0.85) | old-llvm    0.40 (0.94)
+rank-asc few           1000 19871 stock    0.40 | r1-cranelift    0.41 (1.02?) | r1-llvm    0.35 (0.87) | old-cranelift    0.35 (0.87) | old-llvm    0.35 (0.87)
+rank     few           1000 63371 stock    0.40 | r1-cranelift    0.35 (0.87) | r1-llvm    0.37 (0.92?) | old-cranelift    0.38 (0.95) | old-llvm    0.34 (0.85)
+rank-asc few           1000 63371 stock    0.42 | r1-cranelift    0.36 (0.85) | r1-llvm    0.36 (0.85?) | old-cranelift    0.37 (0.87?) | old-llvm    0.34 (0.81)
+rank     few          32000 19871 stock    1.15 | r1-cranelift    1.02 (0.89) | r1-llvm    0.92 (0.80) | old-cranelift    1.02 (0.89) | old-llvm    0.99 (0.86)
+rank-asc few          32000 19871 stock    1.13 | r1-cranelift    1.08 (0.96) | r1-llvm    0.99 (0.88) | old-cranelift    1.07 (0.94) | old-llvm    0.92 (0.82)
+rank     few          32000 63371 stock    1.12 | r1-cranelift    1.01 (0.90) | r1-llvm    0.92 (0.82) | old-cranelift    1.00 (0.90) | old-llvm    0.97 (0.87)
+rank-asc few          32000 63371 stock    1.14 | r1-cranelift    1.07 (0.94) | r1-llvm    0.98 (0.86) | old-cranelift    1.07 (0.94) | old-llvm    0.91 (0.80)
+rank     few        1000000 19871 stock   23.61 | r1-cranelift   20.92 (0.89) | r1-llvm   18.26 (0.77) | old-cranelift   21.25 (0.90) | old-llvm   20.33 (0.86)
+rank-asc few        1000000 19871 stock   23.97 | r1-cranelift   22.93 (0.96) | r1-llvm   20.31 (0.85) | old-cranelift   22.94 (0.96?) | old-llvm   18.45 (0.77)
+rank     few        1000000 63371 stock   23.47 | r1-cranelift   20.96 (0.89) | r1-llvm   18.42 (0.78) | old-cranelift   20.84 (0.89) | old-llvm   20.04 (0.85)
+rank-asc few        1000000 63371 stock   23.90 | r1-cranelift   22.75 (0.95) | r1-llvm   20.14 (0.84) | old-cranelift   22.62 (0.95) | old-llvm   18.31 (0.77)
+## Collections: packaged against stock
+sorted rust REFUSED serializeSorted is not available in standalone scalar CPU builds
+
+sorted     1000 | cranelift     0.65 ⟨result: 19932⟩ | llvm     0.64 ⟨result: 19932⟩
+table      1000 | rust     0.75 ⟨result: 1000⟩ | cranelift     0.56 ⟨result: 1000⟩ | llvm     0.53 ⟨result: 1000⟩
+sorted    32000 | cranelift     8.59 ⟨result: 637883⟩ | llvm     8.64 ⟨result: 637883⟩
+table     32000 | rust    12.24 ⟨result: 32000⟩ | cranelift     5.59 ⟨result: 32000⟩ | llvm     5.17 ⟨result: 32000⟩
+sorted   300000 | cranelift    92.07 ⟨result: 5979968⟩ | llvm    92.97 ⟨result: 5979968⟩
+table    300000 | rust   175.15 ⟨result: 300000⟩ | cranelift    56.07 ⟨result: 300000⟩ | llvm    57.04 ⟨result: 300000⟩
+## Peak memory, counters and build time
+== peak MiB, 1M distinct
+sum:  old-rust 22.3  old-cranelift 22.4  old-llvm 22.8  final-rust 22.5  final-cranelift 22.8  final-llvm 22.1
+sort:  old-rust 29.4  old-cranelift 29.5  old-llvm 30.1  final-rust 30.4  final-cranelift 37.2  final-llvm 38.6
+take10:  old-cranelift 22.8  old-llvm 23.2  final-rust 23.2  final-cranelift 22.3  final-llvm 22.4
+half:  old-cranelift 26.8  old-llvm 27.8  final-rust 30.9  final-cranelift 42.3  final-llvm 41.7
+== counters, sort minus sum, per element
+distinct  1000000 final-rust     cycles=55.373 instructions=196.735 branch-misses=0.429 L1-dcache-load-misses=1.996 _stat.ic_dc_miss_in_l2=0.033 page-faults=0.000
+distinct  1000000 final-cranelift cycles=75.021 instructions=492.264 branch-misses=0.002 L1-dcache-load-misses=4.418 _stat.ic_dc_miss_in_l2=0.291 page-faults=0.001
+distinct  1000000 final-llvm     cycles=28.125 instructions=99.294 branch-misses=0.001 L1-dcache-load-misses=4.422 _stat.ic_dc_miss_in_l2=0.395 page-faults=0.001
+few       1000000 final-rust     cycles=14.032 instructions=45.942 branch-misses=0.003 L1-dcache-load-misses=1.218 _stat.ic_dc_miss_in_l2=0.082 page-faults=0.000
+few       1000000 final-cranelift cycles=69.887 instructions=492.264 branch-misses=0.001 L1-dcache-load-misses=1.899 _stat.ic_dc_miss_in_l2=0.029 page-faults=0.001
+few       1000000 final-llvm     cycles=22.671 instructions=99.294 branch-misses=-0.004 L1-dcache-load-misses=1.910 _stat.ic_dc_miss_in_l2=0.043 page-faults=0.001
+== Cranelift build ms, median of 11 on CPU 6
+old      30.7  x → sort
+final    32.1  x → sort
+old      31.5  x → sort → take 3
+final    34.3  x → sort → take 3
+old      30.0  x → sort → reverse → take 3
+final    34.5  x → sort → reverse → take 3
+old      31.2  x → frequencies → keysByCount(desc)
+final    32.5  x → frequencies → keysByCount(desc)
+old      31.1  x → frequencies → keysByCount(desc) → take 3
+final    32.8  x → frequencies → keysByCount(desc) → take 3
+ 20:55:07 up 7 days,  2:31,  1 user,  load average: 18.09, 26.57, 27.04

@@ -114,6 +114,101 @@ fn emitted_vector_layouts_match_the_interpreter() {
     }
 }
 
+/// Both sides of every rule in the ordering kernels: ordered input, one step
+/// out of order at either end, each radix digit's span, and the prefix length
+/// at which the heap gives way to the radix sort.
+fn orderings() -> Vec<Vec<i64>> {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as i64
+    };
+    let mut inputs = vec![];
+    for n in [0, 1, 2, 3, 63, 64, 65, 95, 96, 97, 2047, 2048, 2049] {
+        let mut wide: Vec<_> = (0..n).map(|_| next()).collect();
+        inputs.push(wide.clone());
+        inputs.push(wide.iter().map(|x| x.rem_euclid(5) - 2).collect());
+        inputs.push(vec![7; n]);
+        wide.sort_unstable();
+        inputs.push(wide.clone());
+        inputs.push(wide.iter().rev().copied().collect());
+        if n > 1 {
+            let mut late = wide.clone();
+            late.swap(n - 2, n - 1);
+            inputs.push(late);
+            wide.reverse();
+            wide.swap(0, 1);
+            inputs.push(wide);
+        }
+    }
+    for bit in [10, 11, 12, 22, 33, 44, 55, 62, 63, 64] {
+        for lo in [i64::MIN, -5] {
+            for step in -1..=1 {
+                let span = (1i128 << bit) + step;
+                let hi = (i128::from(lo) + span).min(i128::from(i64::MAX)) as i64;
+                let width = i128::from(hi) - i128::from(lo) + 1;
+                let mut cells = vec![hi, lo];
+                cells.extend(
+                    (0..40).map(|_| (i128::from(lo) + i128::from(next()).rem_euclid(width)) as i64),
+                );
+                cells.extend([lo, hi, hi - 1]);
+                inputs.push(cells);
+            }
+        }
+    }
+    inputs
+}
+
+#[test]
+fn ordering_kernels_match_the_interpreter_around_every_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let clang = Clang::discover().ok();
+    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let launcher = distribution_launcher(dir.path());
+    let inputs = orderings();
+    for (name, body) in [
+        ("sort.tes", ": Vec Int n → Vec Int n ← x → sort"),
+        ("low.tes", ": Vec Int n → Vec Int 2 ← x → sort → take 2"),
+        (
+            "high.tes",
+            ": Vec Int n → Vec Int 2 ← x → sort → reverse → take 2",
+        ),
+        // No signature can name the number of distinct keys.
+        ("desc.tes", "← x → frequencies → keysByCount(desc)"),
+        ("asc.tes", "← x → frequencies → keysByCount(asc)"),
+        (
+            "rare.tes",
+            ": Vec Int n → Vec Int 2 ← x → frequencies → keysByCount(asc) → take 2",
+        ),
+    ] {
+        let source = format!("main(x) {body}\n");
+        let linked = linked(dir.path(), name, &source);
+        let reference = linked.composite_program().unwrap();
+        for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+            for xs in &inputs {
+                let text: Vec<_> = xs.iter().map(ToString::to_string).collect();
+                let mut command = Command::new(&executable);
+                command.arg("--json");
+                let output = invoke(&mut command, text.join(" ").as_bytes());
+                let head = &xs[..xs.len().min(8)];
+                match reference.run_with_failure(xs, false) {
+                    Ok(expected) => assert!(
+                        output.status.success()
+                            && output.stdout == format!("{expected}\n").as_bytes(),
+                        "{name} {} cells {head:?}: {output:?}",
+                        xs.len()
+                    ),
+                    Err(_) => assert_eq!(output.status.code(), Some(1), "{name} {head:?}"),
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn only_a_sole_take_bounds_an_ordering_stage() {
     let dir = tempfile::tempdir().unwrap();
@@ -148,7 +243,7 @@ fn only_a_sole_take_bounds_an_ordering_stage() {
             let program = Array::decode(&launcher.bytes).unwrap();
             let stage = program.boundaries[0].stage.as_ref().unwrap();
             let layout = stage.layout.as_ref().unwrap();
-            assert_eq!(layout.buffers, [vec![Extent::Axis(0, 0)]]);
+            assert_eq!(layout.buffers[0], [Extent::Axis(0, 0)]);
         })
         .unwrap();
 }

@@ -1,0 +1,5 @@
+# Machine-local actor for writes in this workspace that name no other actor.
+# Set it with investigation init DIR --actor ACTOR. --actor, a request's actor, the
+# investigation.toml actor and AGENT take precedence. It is not canonical state.
+schema_version = "inv.local-actor.v1"
+actor = "agent:claude"

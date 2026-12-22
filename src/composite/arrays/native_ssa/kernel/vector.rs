@@ -6,6 +6,7 @@
 //! more than a constant factor, and replays the reference order to fail.
 use super::layout::{Arg, Definition, Frame, define};
 use super::nest::Cells;
+use super::order::Work;
 use super::*;
 use crate::indexed;
 use crate::native_ssa::storage::Contracts;
@@ -29,13 +30,16 @@ pub(in super::super) enum Vector<'a> {
     Indexed(&'a indexed::Program),
     /// First-occurrence `(key, count)` rows, using one scratch table.
     Frequencies,
-    /// The first (or last) cells of the ascending sort, still ascending.
+    /// The ascending sort. A bounded one keeps the first (or last) cells,
+    /// still ascending, and sorts a long prefix in an extra scratch buffer.
     Sort {
+        bounded: bool,
         last: bool,
     },
     /// Keys of a frequency table by count; ties keep their row order.
     KeysByCount {
         descending: bool,
+        bounded: bool,
     },
 }
 
@@ -145,19 +149,29 @@ pub(in super::super) fn compile(
                 let table = frame.value(Arg::Scratch(0));
                 return Ok(vec![b.frequencies(x, output, table)?]);
             }
-            Vector::Sort { last } => {
+            Vector::Sort { bounded: false, .. } => {
                 let n = b.one(Op::Len(x))?;
+                let work = [output, scratch(frame, 0), scratch(frame, 1)];
+                b.radix(n, 0, &|b, i| b.get(x, i), work)?;
+            }
+            Vector::Sort { last, .. } => {
+                let n = b.one(Op::Len(x))?;
+                let m = b.one(Op::Len(output))?;
+                let zero = b.int(0)?;
+                let sparse = b.sparse(m, n)?;
                 // `-1 - x` reverses the order of every integer.
                 let flip = |b: &mut Self_, value| {
                     let low = b.int(-1)?;
                     b.one(Op::WrapSub(low, value))
                 };
-                b.smallest(output, n, |b, i| {
-                    let value = b.get(x, i)?;
-                    if last { flip(b, value) } else { Ok(value) }
-                })?;
-                if last {
-                    let m = b.one(Op::Len(output))?;
+                let heap = |b: &mut Self_| {
+                    b.smallest(output, n, |b, i| {
+                        let value = b.get(x, i)?;
+                        if last { flip(b, value) } else { Ok(value) }
+                    })?;
+                    if !last {
+                        return Ok(zero);
+                    }
                     let [one, two] = [b.int(1)?, b.int(2)?];
                     let bounds = b.sites.bounds.unwrap();
                     let end = b.one(Op::WrapSub(m, one))?;
@@ -170,13 +184,32 @@ pub(in super::super) fn compile(
                         b.put(output, i, right)?;
                         b.put(output, j, left)
                     })?;
-                }
+                    Ok(zero)
+                };
+                b.choose(sparse, Type::I64, heap, |b| {
+                    let work = [0, 1, 2].map(|at| scratch(frame, at));
+                    b.radix(n, 0, &|b, i| b.get(x, i), work)?;
+                    let skipped = b.one(Op::WrapSub(n, m))?;
+                    b.copy_range(work[0], if last { skipped } else { zero }, output)?;
+                    Ok(zero)
+                })?;
             }
-            Vector::KeysByCount { descending } => b.keys_by_count(x, output, descending)?,
+            Vector::KeysByCount {
+                descending,
+                bounded,
+            } => {
+                let first = if bounded { scratch(frame, 2) } else { output };
+                let work = [first, scratch(frame, 0), scratch(frame, 1)];
+                b.keys_by_count(x, output, descending, bounded, work)?;
+            }
         }
         Ok(vec![])
     })?;
     Ok((function, sites, steps))
+}
+
+fn scratch(frame: &Frame<'_>, at: usize) -> ValueId {
+    frame.value(Arg::Scratch(at))
 }
 
 /// Names the builder inside closures that cannot say `Self`.
@@ -184,7 +217,7 @@ type Self_<'a, 'b> = LoopBuilder<'a, 'b>;
 
 impl LoopBuilder<'_, '_> {
     /// Run `body` for each index below `count`.
-    fn repeat(
+    pub(super) fn repeat(
         &mut self,
         count: ValueId,
         body: impl FnOnce(&mut Self, ValueId) -> Result<(), Error>,
@@ -245,7 +278,11 @@ impl LoopBuilder<'_, '_> {
     }
 
     /// Track the least and greatest value seen by a loop.
-    fn widen(&mut self, [lo, hi]: [ValueId; 2], x: ValueId) -> Result<[ValueId; 2], Error> {
+    pub(super) fn widen(
+        &mut self,
+        [lo, hi]: [ValueId; 2],
+        x: ValueId,
+    ) -> Result<[ValueId; 2], Error> {
         let below = self.one(Op::Compare(Compare::Lt, x, lo))?;
         let above = self.one(Op::Compare(Compare::Gt, x, hi))?;
         Ok([
@@ -636,8 +673,7 @@ impl LoopBuilder<'_, '_> {
         Ok(distinct)
     }
 
-    /// Fill `heap` with the smallest of `n` keys, ascending. A heap as long
-    /// as the input sorts all of it.
+    /// Fill `heap` with the smallest of `n` keys, ascending.
     fn smallest(
         &mut self,
         heap: ValueId,
@@ -646,8 +682,6 @@ impl LoopBuilder<'_, '_> {
     ) -> Result<(), Error> {
         let zero = self.int(0)?;
         let m = self.one(Op::Len(heap))?;
-        let excess = self.one(Op::Compare(Compare::Gt, m, n))?;
-        self.guard(excess, self.sites.bounds.unwrap(), None)?;
         self.repeat(m, |b, i| {
             let value = key(b, i)?;
             b.put(heap, i, value)
@@ -678,12 +712,15 @@ impl LoopBuilder<'_, '_> {
     }
 
     /// Order rows by one word, count first and then row number, so that ties
-    /// keep their order; then replace each word by its row's key.
+    /// keep their order; then replace each word by its row's key. The words
+    /// start in row order, so the radix sort can skip the row bits.
     fn keys_by_count(
         &mut self,
         table: ValueId,
         output: ValueId,
         descending: bool,
+        bounded: bool,
+        work: Work,
     ) -> Result<(), Error> {
         let bounds = self.sites.bounds.unwrap();
         let [one, two, half] = [self.int(1)?, self.int(2)?, self.int(HALF)?];
@@ -692,7 +729,7 @@ impl LoopBuilder<'_, '_> {
         let rows = self.calc(Math::Div, cells, two, bounds)?;
         let large = self.one(Op::Compare(Compare::Ge, rows, limit))?;
         self.guard(large, bounds, None)?;
-        self.smallest(output, rows, |b, row| {
+        let word = |b: &mut Self_, row| {
             let at = b.one(Op::WrapMul(row, two))?;
             let at = b.one(Op::WrapAdd(at, one))?;
             let count = b.get(table, at)?;
@@ -705,8 +742,25 @@ impl LoopBuilder<'_, '_> {
             };
             let word = b.one(Op::WrapMul(rank, half))?;
             b.one(Op::WrapAdd(word, row))
-        })?;
+        };
+        let shift = HALF.trailing_zeros();
         let m = self.one(Op::Len(output))?;
+        if bounded {
+            let zero = self.int(0)?;
+            let sparse = self.sparse(m, rows)?;
+            self.choose(
+                sparse,
+                Type::I64,
+                |b| b.smallest(output, rows, word).map(|()| zero),
+                |b| {
+                    b.radix(rows, shift, &word, work)?;
+                    b.copy_range(work[0], zero, output)?;
+                    Ok(zero)
+                },
+            )?;
+        } else {
+            self.radix(rows, shift, &word, work)?;
+        }
         self.repeat(m, |b, i| {
             let word = b.get(output, i)?;
             let rank = b.calc(Math::Div, word, half, bounds)?;

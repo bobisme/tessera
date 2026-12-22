@@ -410,9 +410,13 @@ algorithm stock Rust does, up to a constant factor:
 - `frequencies` indexes a table directly when the keys span fewer integers
   than it has buckets, and hashes with linear probing otherwise. It changes
   the multiplier and restarts if probing exceeds a budget linear in the input.
-- `sort` and `keysByCount` select into a heap. When `take k` is the only
-  reader, directly or through `reverse`, the heap holds `k` cells. A full sort
-  is a heap sort, about three times slower than stock at a million elements.
+- `sort` and `keysByCount` use a stable radix sort with 11-bit digits of the
+  distance from the least key. It takes one pass for each digit of the widest
+  distance, and none when the input is already ascending or descending. It
+  needs one spare buffer of the input's length and 2,048 counts. When `take k`
+  is the only reader, directly or through `reverse`, a heap of `k` cells
+  replaces it if `k` is at most a thirty-second of the length. A longer
+  prefix sorts everything in a second spare buffer and copies its part.
 
 Real cells are `f64`, an integer operand is converted first, and sums start
 at -0 as the reference does. Fusion treats each of these stages as a region

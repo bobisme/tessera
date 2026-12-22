@@ -19,6 +19,7 @@ const PROGRAMS: &[&str] = &[
     "sum (x ÷ length x)",
     "∑i,j (x[i] - x[j])²",
     "x → frequencies → keysByCount(desc)",
+    "x → frequencies → keysByCount(asc) → take 2",
 ];
 
 #[test]
