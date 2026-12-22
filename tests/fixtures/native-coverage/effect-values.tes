@@ -1,0 +1,16 @@
+use std.io (print)
+
+type Shape ← Round(Int) | Named(String, Seq Int)
+
+# Each iteration prints, and the state that holds owned values passes through.
+main(items) : Seq Int → Result ⟨last: Option Shape ∥ total: Int⟩ String ←
+  tryFold(step, begin(), items)
+
+begin() : () → ⟨last: Option Shape ∥ total: Int⟩ ← ⟨last: None() ∥ total: 0⟩
+
+step(state, item) : ⟨last: Option Shape ∥ total: Int⟩ × Int → Result ⟨last: Option Shape ∥ total: Int⟩ String ←
+  part ← quotient(12, item)
+  _ ← mapErr(ignored ↦ "cannot print", print(f"{item}:{part}"))?
+  if item = 5 then Err(f"five after {state.total}") else Ok(⟨last: Some(shape(item)) ∥ total: state.total + part⟩)
+
+shape(item) : Int → Shape ← if item > 2 then Named(f"n{item}", [item, 1]) else Round(item)

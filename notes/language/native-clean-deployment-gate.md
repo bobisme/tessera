@@ -80,7 +80,7 @@ For each emitter the gate also traces application compilation with
 `--native-effects` and checks the verified launcher and `host_effects`
 inventory. The resulting executable runs in the separate namespace. The
 interpreter comparison checks explicit grants, committed output, and the
-first checked diagnostic. Missing `ordered-stdio` and corrupted or absent
+first checked diagnostic. Missing `ordered-values-v1` and corrupted or absent
 provider components fail before publishing an executable.
 
 In the recorded local run both ordinary and snapshot artifacts on both
@@ -107,7 +107,7 @@ closure or compatibility with other libc versions.
 The gate targets Linux x86-64 glibc only. Builds select `cpu-core-v1` and
 `native-launcher-v1`, or `native-provider-v1` when ordered stdio is requested.
 The distribution advertises `text`, `snapshot`, `flat-collections`,
-`flat-structured`, `flat-text`, `flat-values` and `ordered-stdio` for those profiles. Snapshots
+`flat-structured`, `flat-text`, `flat-values` and `ordered-values-v1` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
 other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference

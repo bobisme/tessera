@@ -373,21 +373,17 @@ Limits of the pure launcher:
 - Interactive tracing and the CLI's terminal decoration are outside the
   executable profile.
 
-### Ordered streams and file reads
+### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-stdio` and carries
+`--native-effects`. The distribution advertises `ordered-values-v1` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
 
-File reads and streams also need the `ordered-files-v1` feature. A build that
-needs a missing feature is refused before it writes a dump or an executable.
-Stdio entries, with or without contracts, keep the original payload layout and
-need only `ordered-stdio`. File entries start their payload with a marker that
-a stdio-only launcher rejects. Independently of features, a requirement must
-carry the compiler's exact build ID, so a package from another Tessera build
-is refused.
+A build that needs a missing feature is refused before it writes a dump or an
+executable. Independently of features, a requirement must carry the compiler's
+exact build ID, so a package from another Tessera build is refused.
 
 ```sh
 target/debug/tessera build "$stage/ordered.tes" --backend llvm \
@@ -396,11 +392,13 @@ target/debug/tessera build "$stage/ordered.tes" --backend llvm \
   --dependency-inventory -o "$stage/ordered"
 "$stage/ordered" --stdout --stderr < "$stage/input.txt"
 "$stage/reader" --stdout --fs-root=/srv/data --read=orders.csv < "$stage/input.txt"
+"$stage/tool" --stdout --args -- first "second word"
 ```
 
 The inventory identifies the launcher and required `host_effects`. The
-runtime binds only the explicitly granted streams and files. It opens the
-root, checks missing providers, then opens input. It intersects the grants
+runtime binds only the explicitly granted streams, files and arguments. It
+opens the root, checks missing providers, then opens input, unless the entry
+takes none and no input file is named. It intersects the grants
 with the compiled package ceilings and preserves committed writes up to a
 checked failure. Modeled errors remain `Result` values; a returned `Err` or
 an unmodeled failure uses the production diagnostic and source spans.
@@ -420,32 +418,49 @@ File authority follows `tessera run`, including its flag diagnostics:
 - `streamFile` opens on the first pull and closes before `takeUpTo` returns.
   Canceling or taking zero chunks opens nothing.
 
-The compiler records the last step that can use each byte value, and the
-launcher frees the value before a later read. That is sound only if each site
-runs at most once, so the compiler refuses a module whose entry has a cycle,
-dispatches one site twice, or dispatches outside the entry. Supporting loops
-needs a different release rule.
-Returned error reports stay until exit, at most one per site.
+Arguments also follow `tessera run`. `--args` grants the words after the first
+`--`; words without the grant are an error. `cli.args` returns them in order,
+also when they are empty or not valid UTF-8, and `cli.decode` returns
+`InvalidText` for one that is not. Inside the program a native string is stored
+as text: UTF-8 is itself, and other bytes are a NUL, which no process argument
+contains, and hexadecimal digits. The form is injective, so equality is exact.
+It is never shown: an entry result that holds a native string is refused.
+
+An entry with effects uses the same general value profile as an entry without
+them. Variants, `Result`, `Option`, `String`, records, tuples and flat
+collections cross effects, joins and the entry boundary, and `main` may return
+a `Result` of any of these. `requires` and `ensures` clauses run in source
+order around the effects. The provider adds three kinds of value:
+
+- `Bytes` are an owned lane, with the ownership rules of `String`.
+- `IOError` is a word that names an interned failure. A failure is its error
+  and the places that reported it, so a loop that fails often interns no more.
+- A file stream, and the `Seq Bytes` that `takeUpTo` returns, are handles into
+  the invocation.
+
+**Release rule.** An owner made in an iteration ends with it unless the next
+state or the result of the loop takes it. Copies at joins and the release on
+every edge, including a failing one, enforce this, and the storage verifier
+checks it. Printing, reads, `withFile`, `cli.args` and `cli.decode` may
+therefore repeat, inside `loopFuel`, folds and `iterate`. Handles have no owner
+in the module: the compiler records the last step that can use each, and the
+launcher frees it before a later step makes another. That is sound only if
+such a step runs at most once, so `streamFile` and `takeUpTo` are refused in a
+loop, by name and source line.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
-and `cancelStream`, with `String` keys, and `length` of the bytes or chunks
-read. `requires` and `ensures` clauses run in source order around these effects.
-Inputs may be unrefined primitive scalars or `String`. The entry may return
-one unrefined `Int`, `Bool`, `F32`, `Real`, `Bytes`, `Seq Bytes`, or `Unit`,
-optionally in `Result … IOError`, or a flat named record with unwrapped fields
-of those same types. Record fields are published in source order after a
-successful call. `Unit` consumes no result word. Byte values cross the ABI as
-handles into the invocation's table. Nested products, tagged
-fields, and fields that carry ownership are rejected.
-It uses the v1 native call frame, a separate `TSLAUNE1` metadata format,
-and typed synchronous helper sites. The named record layout extends that
-format with a distinct tag; the launcher sizes the result buffer from the
-verified scalar-word layout before invoking the kernel. Application compilation still needs
-only the selected native emitter and system C/ELF tools. File writes,
-`openFile`, text reads, stream transforms, closures that capture a `String`,
-tasks, other host capabilities, fusion, snapshots and execution limits are
-outside the standalone profile and refuse explicitly.
+and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, and
+`length` of the bytes or chunks read. File writes, `openFile`, text reads,
+stream transforms, `Path` keys, a `main` that returns an error set with an
+`IOError` inside, tasks, other host capabilities, fusion, snapshots and
+execution limits are refused.
+
+The entry uses the v1 native call frame, with the invocation context as a last
+hidden argument. Its metadata is `TSLAUNE2`: the number of typed slots, the
+provider payload, then the flat metadata of an entry without effects.
+Application compilation still needs only the selected native emitter and
+system C/ELF tools.
 
 ## Verification
 

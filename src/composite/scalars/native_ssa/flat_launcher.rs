@@ -11,6 +11,13 @@ use crate::native_ssa::{
     },
 };
 
+/// The provider section of an entry with effects.
+pub(super) struct Provided<'a> {
+    pub(super) payload: &'a [u8],
+    /// Slots of the typed plan, which number its steps.
+    pub(super) slots: usize,
+}
+
 fn refuse(why: impl Into<String>) -> ExecutionFailure {
     unsupported("launcher", why.into())
 }
@@ -130,6 +137,10 @@ fn row_field(field: rows::Field) -> RowField {
 }
 
 fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
+    // The launcher would show the text form of a native string.
+    if rows::holds_native_string(kind) {
+        return Err(unsupported_type(kind));
+    }
     if let Some(row) = rows::row(kind) {
         let container = match kind {
             Kind::Map(..) => Container::Map,
@@ -147,6 +158,9 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::Seq(_) if sequence::is_sequence(kind) => WireKind::Sequence,
         Kind::Seq(_) if tables::is_pairs(kind) => WireKind::Pairs,
         Kind::String => WireKind::STRING,
+        Kind::Bytes => WireKind::Bytes,
+        Kind::IoError => WireKind::IoError,
+        kind if effects::byte_sequence(kind) => WireKind::Chunks,
         kind => WireKind::Scalar(crate::native_ssa::launcher::tag(
             plain_type(kind).ok_or_else(|| {
                 unsupported(
@@ -232,9 +246,8 @@ impl Plan {
         general: bool,
         consume: impl FnOnce(Verified<'_>, FunctionId, Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
-        let empty = LinkedTypes::default();
-        let types = linked.linked_types.as_ref().unwrap_or(&empty);
-        let (admission, _) = self.launcher_admission(linked)?;
+        // Reports a plan with warnings before lowering it.
+        self.launcher_admission(linked)?;
         let (module, entry, contracts) = if general {
             self.lower_native_values(linked)?
         } else if self
@@ -251,7 +264,22 @@ impl Plan {
             .map_err(invalid_ssa)?
             .verify_storage(&contracts)
             .map_err(text::invalid_storage)?;
-        // The lowering has bounded every layout and named what it refuses.
+        let launcher = self.flat_launcher(linked, verified, entry, None)?;
+        Ok(consume(verified.ssa(), entry, launcher))
+    }
+
+    /// Describe the entry of a lowered module. The lowering has bounded every
+    /// layout and named what it refuses.
+    pub(super) fn flat_launcher(
+        &self,
+        linked: &Linked,
+        verified: crate::native_ssa::storage::StorageVerified<'_>,
+        entry: FunctionId,
+        provided: Option<Provided<'_>>,
+    ) -> Result<Launcher, ExecutionFailure> {
+        let empty = LinkedTypes::default();
+        let types = linked.linked_types.as_ref().unwrap_or(&empty);
+        let (admission, _) = self.launcher_admission(linked)?;
         let result = self.flat_output(types, linked.is_main())?;
         let layouts = Layouts {
             types,
@@ -269,7 +297,7 @@ impl Plan {
             })
             .err()
             .map(|failure| linked.execution_failure(failure));
-        let launcher = Launcher::flat(
+        Launcher::flat(
             verified,
             entry,
             linked,
@@ -277,7 +305,7 @@ impl Plan {
             &result,
             admission,
             memory_refusal,
-        )?;
-        Ok(consume(verified.ssa(), entry, launcher))
+            provided.map(|provided| (provided.payload, provided.slots)),
+        )
     }
 }

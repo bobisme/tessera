@@ -81,7 +81,7 @@ pub(crate) fn add_entry(
         let valid_type = match signature.params.get(parameter).copied() {
             Some(Type::I64) => !length,
             Some(Type::Buffer(element)) => {
-                length && low >= 0 && !matches!(element, Scalar::Utf8 | Scalar::Rows)
+                length && low >= 0 && !matches!(element, Scalar::Utf8 | Scalar::Rows | Scalar::Byte)
             }
             _ => false,
         };

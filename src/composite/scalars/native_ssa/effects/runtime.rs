@@ -17,7 +17,7 @@ type Entry = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
 
 pub(crate) struct Invocation<'a> {
     pub(super) ordered: &'a OrderedPlan<'a>,
-    pub(super) plan: &'a EffectPlan<'a>,
+    pub(super) source: &'a Plan,
     pub(super) module: Verified<'a>,
     pub(super) entry: FunctionId,
 }
@@ -39,7 +39,7 @@ impl Invocation<'_> {
                     "native effects do not support task scheduling",
                 ));
             }
-            let source = self.plan.source;
+            let source = self.source;
             source.check_flow(provider, false)?;
             let (inputs, output_kinds) = source.read_inputs(raw)?;
             let mut run = Run {
@@ -58,7 +58,7 @@ impl Invocation<'_> {
                     Scalar::Real(x) => args.push(x.to_bits()),
                     Scalar::F32(x) => args.push(x.to_bits().into()),
                     Scalar::String(s) => args.extend(text_words(s)),
-                    Scalar::Bytes(_) => args.push(run.remember(input.clone())),
+                    Scalar::Bytes(bytes) => args.extend(byte_words(bytes)),
                     _ => return Err(protocol("unsupported admitted input")),
                 }
             }
@@ -67,8 +67,11 @@ impl Invocation<'_> {
                 dispatch,
             };
             args.push((&mut context as *mut bridge::Context) as u64);
-            args.extend(self.plan.literals.iter().flat_map(|text| text_words(text)));
-            let result_count = self.module.functions[self.entry.0].signature.results.len();
+            let results = &self.module.functions[self.entry.0].signature.results;
+            let result_count = results
+                .iter()
+                .map(|ty| if matches!(ty, Type::Buffer(_)) { 2 } else { 1 })
+                .sum();
             let mut words = vec![0; result_count];
             let mut failure = [0; 3];
             let status = unsafe { entry(args.as_ptr(), words.as_mut_ptr(), failure.as_mut_ptr()) };
@@ -121,7 +124,28 @@ impl Invocation<'_> {
 }
 
 fn text_words(s: &str) -> [u64; 2] {
-    [s.as_ptr() as u64, s.len() as u64]
+    byte_words(s.as_bytes())
+}
+
+/// Empty loans have a zero address, as owners do.
+fn byte_words(bytes: &[u8]) -> [u64; 2] {
+    if bytes.is_empty() {
+        [0, 0]
+    } else {
+        [bytes.as_ptr() as u64, bytes.len() as u64]
+    }
+}
+
+/// Take a result owner that the runtime allocated byte by byte.
+fn take_bytes([address, len]: [u64; 2]) -> Vec<u8> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let bytes = address as *mut u8;
+    let copy = unsafe { std::slice::from_raw_parts(bytes, len as usize) }.to_vec();
+    let layout = std::alloc::Layout::array::<u8>(len as usize).expect("owned byte length");
+    unsafe { std::alloc::dealloc(bytes, layout) };
+    copy
 }
 
 struct Scope {
@@ -147,13 +171,38 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         run.dispatch(transport, index, args.add(1))
     }))
     .unwrap_or_else(|_| Err(protocol("effect provider panicked").into()));
+    if transport == bridge::CONTROL && unsafe { args.add(1).read() } == bridge::SAME {
+        let [left, right] = unsafe { args.add(2).cast::<[u64; 2]>().read() };
+        let same = match [left, right].map(|id| io_error(&run.errors, id)) {
+            [Ok(left), Ok(right)] => left == right,
+            _ => left == right,
+        };
+        unsafe { out.cast::<[u64; 2]>().write([0, same.into()]) };
+        return;
+    }
+    if transport == bridge::BYTES {
+        // The empty owner of a failed call.
+        unsafe { out.add(2).cast::<[u64; 2]>().write([0, 0]) };
+    }
+    let payload = |run: &mut Run<'_, '_, '_>, value: &Scalar| match value {
+        Scalar::Bytes(bytes) if transport == bridge::BYTES => {
+            let owner = Box::<[u8]>::from(bytes.as_ref());
+            let words = byte_words(&owner);
+            if !owner.is_empty() {
+                std::mem::forget(owner);
+            }
+            unsafe { out.add(2).cast::<[u64; 2]>().write(words) };
+            [0, 0]
+        }
+        value => run.payload(index, value),
+    };
     let words = match outcome {
         Ok(Scalar::Result(Err(error))) => {
             run.errors.push(error);
             [1, run.errors.len() as u64]
         }
-        Ok(Scalar::Result(Ok(value))) => run.payload(index, value.as_ref()),
-        Ok(value) => run.payload(index, &value),
+        Ok(Scalar::Result(Ok(value))) => payload(run, value.as_ref()),
+        Ok(value) => payload(run, &value),
         Err(Exit::Failure(failure)) => {
             run.failure = Some((index, failure));
             [2, 0]
@@ -180,9 +229,7 @@ impl Run<'_, '_, '_> {
 
     fn payload(&mut self, index: usize, value: &Scalar) -> [u64; 2] {
         match value {
-            Scalar::Bytes(_) | Scalar::Seq(_) | Scalar::Stream(_) => {
-                [0, self.remember(value.clone())]
-            }
+            Scalar::Seq(_) | Scalar::Stream(_) => [0, self.remember(value.clone())],
             Scalar::Int(value) => [0, *value as u64],
             Scalar::Unit => [0, 0],
             _ => {
@@ -238,20 +285,14 @@ impl Run<'_, '_, '_> {
                 let result = self.provider.write_text(OsStr::new(path), text);
                 self.host(step, *op, result, |()| Scalar::Unit)
             }
-            (ScalarOp::Host(HostOp::ReplaceFileAtomic, _), bridge::TEXT_WORD) => {
+            (ScalarOp::Host(HostOp::ReplaceFileAtomic, _), bridge::TEXT_BYTES) => {
                 let path = unsafe { read_text(args) }?;
-                let Scalar::Bytes(bytes) = self.value(unsafe { args.add(2).read() })?.clone()
-                else {
-                    return Err(protocol("expected native bytes for atomic replacement").into());
-                };
+                let bytes = unsafe { read_bytes(args.add(2)) }?;
                 self.provider.replay_site(index);
-                let outcome = self.provider.replace_file_atomic(OsStr::new(path), &bytes);
+                let outcome = self.provider.replace_file_atomic(OsStr::new(path), bytes);
                 self.host(step, HostOp::ReplaceFileAtomic, outcome, |()| Scalar::Unit)
             }
-            (
-                ScalarOp::Host(op @ (HostOp::ReadBytes | HostOp::TryReadBytes), _),
-                bridge::TEXT_WORD,
-            ) => {
+            (ScalarOp::Host(op @ (HostOp::ReadBytes | HostOp::TryReadBytes), _), bridge::BYTES) => {
                 let path = unsafe { read_text(args) }?;
                 let limit = unsafe { args.add(2).read() } as i64;
                 self.provider.replay_site(index);
@@ -296,11 +337,8 @@ impl Run<'_, '_, '_> {
                 let live = self.scopes.pop().expect("checked file scope");
                 self.finish(live, Ok(incoming))
             }
-            (ScalarOp::ReadUpTo { scope }, bridge::CONTROL) => {
-                let [phase, count, _] = unsafe { args.cast::<[u64; 3]>().read() };
-                if phase != 0 {
-                    return Err(protocol("invalid native scoped read selector").into());
-                }
+            (ScalarOp::ReadUpTo { scope }, bridge::BYTES) => {
+                let count = unsafe { args.add(2).read() };
                 let count = resources::read_count(step, count as i64)?;
                 let file = self
                     .scopes
@@ -316,8 +354,8 @@ impl Run<'_, '_, '_> {
             (ScalarOp::Text(TextOp::Length, _), bridge::CONTROL) => {
                 let id = unsafe { args.add(1).read() };
                 match self.value(id)? {
-                    value @ (Scalar::Bytes(_) | Scalar::Seq(_)) => Ok(value.length()),
-                    _ => Err(protocol("expected native bytes or a byte sequence").into()),
+                    value @ Scalar::Seq(_) => Ok(value.length()),
+                    _ => Err(protocol("expected a native byte sequence").into()),
                 }
             }
             (ScalarOp::Stream(StreamOp::File { .. }), bridge::TEXT_WORD) => {
@@ -383,16 +421,20 @@ impl Run<'_, '_, '_> {
     }
 }
 
-unsafe fn read_text<'a>(words: *const u64) -> Result<&'a str, ExecutionFailure> {
+unsafe fn read_bytes<'a>(words: *const u64) -> Result<&'a [u8], ExecutionFailure> {
     let [address, len] = unsafe { words.cast::<[u64; 2]>().read() };
     if len == 0 {
-        return Ok("");
+        return Ok(&[]);
     }
     if address == 0 || len > isize::MAX as u64 || address.checked_add(len).is_none() {
-        return Err(protocol("invalid native text span"));
+        return Err(protocol("invalid native byte span"));
     }
-    let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, len as usize) };
-    std::str::from_utf8(bytes).map_err(|_| protocol("native effect input is not UTF-8"))
+    Ok(unsafe { std::slice::from_raw_parts(address as *const u8, len as usize) })
+}
+
+unsafe fn read_text<'a>(words: *const u64) -> Result<&'a str, ExecutionFailure> {
+    std::str::from_utf8(unsafe { read_bytes(words) }?)
+        .map_err(|_| protocol("native effect input is not UTF-8"))
 }
 
 fn io_error(errors: &[Arc<Scalar>], id: u64) -> Result<Arc<Scalar>, ExecutionFailure> {
@@ -407,7 +449,7 @@ pub(super) fn can_publish(kind: &Kind) -> bool {
         return true;
     }
     match kind {
-        Kind::Unit | Kind::Bottom | Kind::IoError | Kind::Bytes => true,
+        Kind::Unit | Kind::Bottom | Kind::IoError | Kind::Bytes | Kind::String => true,
         Kind::Result(ok, err) => can_publish(ok) && can_publish(err),
         Kind::Option(item) => can_publish(item),
         Kind::Tuple(items) => items.iter().all(can_publish),
@@ -419,6 +461,7 @@ pub(super) fn can_publish(kind: &Kind) -> bool {
 fn width(kind: &Kind) -> usize {
     match kind {
         Kind::Unit | Kind::Bottom => 0,
+        Kind::Bytes | Kind::String => 2,
         Kind::Result(ok, err) => 1 + width(ok) + width(err),
         Kind::Option(item) => 1 + width(item),
         Kind::Tuple(items) => items.iter().map(width).sum(),
@@ -453,7 +496,19 @@ fn decode(
             _ => return Err(protocol("invalid native Boolean")),
         },
         Kind::IoError => (*io_error(&run.errors, word()?)?).clone(),
-        Kind::Bytes | Kind::Seq(_) => run.value(word()?)?.clone(),
+        Kind::Bytes | Kind::String => {
+            let owner = words
+                .get(start..start + 2)
+                .ok_or_else(|| protocol("truncated native result"))?;
+            let bytes = take_bytes([owner[0], owner[1]]);
+            if *kind == Kind::Bytes {
+                Scalar::Bytes(bytes.into())
+            } else {
+                let text = String::from_utf8(bytes);
+                Scalar::String(text.map_err(|_| protocol("invalid native text"))?.into())
+            }
+        }
+        Kind::Seq(_) => run.value(word()?)?.clone(),
         Kind::Option(item) => match word()? {
             0 => Scalar::Option(None),
             1 => Scalar::Option(Some(decode(item, words, &mut (start + 1), run)?.into())),

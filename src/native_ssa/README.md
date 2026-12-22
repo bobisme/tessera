@@ -172,8 +172,14 @@ checked failures unwind active scopes inside out and preserve the primary
 failure and cleanup diagnostics. Stream transforms and task scheduling
 are outside this profile. Lambda applications stay expanded in ordered
 effects so their source-step charges and failure provenance remain visible.
-Capturing buffers is refused, and native snapshots cannot be combined with
-ordered host effects.
+Native snapshots cannot be combined with ordered host effects.
+
+Effects lower inside the general value profile, so variants, `Result`,
+`Option`, `String` and flat collections cross them. The entry takes one hidden
+word, the invocation context. `Bytes` are `buffer<byte>`, an owned lane with
+the rules of `buffer<utf8>`; a native string is a text lane in an injective
+form; an I/O error is a word that names an interned failure; and a stream or a
+`Seq Bytes` is a handle into the invocation.
 
 The entry calls the production provider's `before_step` hook before each
 executed typed step and each stream pull, including the pull that sees EOF.
@@ -181,10 +187,10 @@ A refused charge stops execution before the step or pull and retains the
 step's declaration and call spans. This meters provider source steps;
 it does not expose an `ExecutionLimits` work/memory configuration.
 
-The packaged LLVM/Cranelift path admits ordered stdout, stderr and file reads
-with `--native-effects`. This selects the verified `native-provider-v1`
+The packaged LLVM/Cranelift path admits ordered stdout, stderr, file reads and
+command-line arguments with `--native-effects`. It makes no metering calls. This selects the verified `native-provider-v1`
 component; the executable still needs explicit `--stdout`, `--stderr`,
-`--fs-root=DIR` and `--read=NAME` bindings. Compiler metadata captures
+`--fs-root=DIR`, `--read=NAME` and `--args` bindings. Compiler metadata captures
 production preflight diagnostics, the stream ceiling and each reachable
 package's exact read keys. Typed sites bind the synchronous v1 imports to one
 operation, its lexical file scope and its checked failure site. The launcher
@@ -197,7 +203,7 @@ false clause fails at its own site. A checked failure inside a predicate keeps
 its operation and spans, becomes `predicate_evaluation`, and lists the clause
 as related. Other native profiles still refuse scalar contracts.
 
-See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-and-file-reads)
+See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for the supported signature and runtime profile. File writes, `openFile`,
 stream transforms, tasks and other capabilities are refused before publishing
 an executable or dump.

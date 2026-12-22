@@ -935,14 +935,15 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     no_provider["identity"]["features"]
         .as_array_mut()
         .unwrap()
-        .retain(|feature| feature != "ordered-stdio");
+        .retain(|feature| feature != "ordered-values-v1");
     fs::write(&requirement_path, serde_json::to_vec(&no_provider).unwrap()).unwrap();
     for backend in ["cranelift", "llvm"] {
         let binary = format!("{backend}-missing-provider");
         let result = provider_build(root, backend, &binary);
         assert!(!result.status.success() && !root.join("output").join(binary).exists());
         assert!(
-            String::from_utf8_lossy(&result.stderr).contains("does not advertise ordered stdio")
+            String::from_utf8_lossy(&result.stderr)
+                .contains("does not advertise ordered effects with general values")
         );
     }
     fs::write(&requirement_path, &original).unwrap();

@@ -1,9 +1,9 @@
-use super::{Lowering, guard, one};
+use super::{Lowering, guard, joins::Join, one};
 use crate::composite::scalars::{
     ScalarOp,
     native_ssa::{
         aggregate::{Case, Emit, Shape},
-        effects::{Action, METER_STEP},
+        effects::{Action, METER_STEP, SAME_ERROR},
     },
     patterns::SumCase,
 };
@@ -22,7 +22,7 @@ impl Lowering<'_> {
         failure: SiteId,
     ) -> Result<(), Error> {
         let metadata = &self.steps[index].metadata;
-        let context = self.params[self.plan.inputs.len()][0];
+        let context = self.context();
         let site = integer(builder, *block, index, metadata)?;
         let meter = integer(builder, *block, METER_STEP as usize, metadata)?;
         let zero = integer(builder, *block, 0, metadata)?;
@@ -48,29 +48,32 @@ impl Lowering<'_> {
         let prepared = &self.steps[index];
         let metadata = &prepared.metadata;
         let shape = &prepared.shape;
-        let context = self.params[self.plan.inputs.len()][0];
-        let op = match op {
-            Action::Measure { control, failure } => Action::Control {
-                control,
-                failure,
-                extra: None,
-            },
-            op => op,
+        let context = self.context();
+        let word = |payload| {
+            if shape.width() == 0 {
+                vec![]
+            } else {
+                vec![payload]
+            }
         };
         match op {
-            Action::Measure { .. } => unreachable!("rewritten above"),
-            Action::Literal(arg) => Ok(self.params[arg].clone()),
+            Action::Length => Ok(vec![one(
+                builder,
+                *block,
+                Op::Len(self.value(source)),
+                metadata,
+            )?]),
             Action::Host {
                 function,
-                second,
+                args,
                 modeled,
                 failure,
             } => {
                 let site = integer(builder, *block, index, metadata)?;
-                let mut args = vec![context, site, self.value(source)];
-                args.extend(second.map(|slot| self.value(slot)));
+                let mut words = vec![context, site];
+                words.extend(args.into_iter().flatten().map(|slot| self.value(slot)));
                 let [status, payload] =
-                    call(builder, block, Op::Call(function, args), failure, metadata)?;
+                    call(builder, block, Op::Call(function, words), failure, metadata)?;
                 if modeled {
                     let ok = shape.alternative(&Case::Sum(SumCase::Ok)).1;
                     let ok = if ok.width() == 0 {
@@ -80,18 +83,57 @@ impl Lowering<'_> {
                     };
                     result(builder, *block, shape, status, ok, payload, metadata)
                 } else {
-                    Ok(if shape.width() == 0 {
-                        vec![]
-                    } else {
-                        vec![payload]
-                    })
+                    Ok(word(payload))
                 }
             }
-            Action::Control {
-                control,
+            Action::Acquire {
+                function,
+                args,
+                owner,
+                scoped,
+                modeled,
                 failure,
-                extra,
             } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let mut words = vec![context, site];
+                if scoped {
+                    words.push(one(builder, *block, Op::EmptyText, metadata)?);
+                }
+                words.extend(args.into_iter().flatten().map(|slot| self.value(slot)));
+                let call = Op::Call(function, words);
+                let [status, payload, value] = builder
+                    .emit(*block, call, metadata.clone())?
+                    .try_into()
+                    .expect("owned effect transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                self.collection_owners.push((owner, value));
+                // Ok is 0 with no error; Err is 1 with an empty owner. These
+                // are already the lanes of the Result.
+                Ok(if modeled {
+                    vec![status, value, payload]
+                } else {
+                    vec![value]
+                })
+            }
+            Action::Decode { function, failure } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let text = self.value(source);
+                let call = Op::Call(function, vec![context, site, text]);
+                let [status, error, text] = builder
+                    .emit(*block, call, metadata.clone())?
+                    .try_into()
+                    .expect("decode transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                Ok(vec![status, text, error])
+            }
+            Action::Control {
+                control, failure, ..
+            }
+            | Action::Measure { control, failure } => {
+                let extra = match op {
+                    Action::Control { extra, .. } => extra,
+                    _ => None,
+                };
                 let site = integer(builder, *block, index, metadata)?;
                 let zero = integer(builder, *block, 0, metadata)?;
                 let args = vec![
@@ -114,11 +156,7 @@ impl Lowering<'_> {
                         metadata,
                     )
                 } else {
-                    Ok(if shape.width() == 0 {
-                        vec![]
-                    } else {
-                        vec![payload]
-                    })
+                    Ok(word(payload))
                 }
             }
             Action::Open {
@@ -129,40 +167,20 @@ impl Lowering<'_> {
                 let ScalarOp::WithFile { body, .. } = &step.op else {
                     unreachable!("typed file scope")
                 };
+                let copy = prepared.join;
                 let site = integer(builder, *block, index, metadata)?;
                 let args = vec![context, site, self.value(source)];
                 let [status, error] =
                     call(builder, block, Op::Call(function, args), failure, metadata)?;
-                let mut emit = Emit {
-                    builder,
-                    block: *block,
-                    metadata,
-                };
-                let opened = emit.tag_test(status, 0)?;
-                let body_entry = builder.block(&[], metadata.clone())?;
-                let rejected = builder.block(&[], metadata.clone())?;
-                let join = builder.block(&shape.types(), metadata.clone())?;
-                builder.terminate(
-                    *block,
-                    Terminator::Branch(opened, Edge::new(body_entry, []), Edge::new(rejected, [])),
-                    metadata.clone(),
-                )?;
-                let rejected_value = Emit {
-                    builder,
-                    block: rejected,
-                    metadata,
-                }
-                .tagged(shape, &Case::Sum(SumCase::Err), vec![error])?;
-                builder.terminate(
-                    rejected,
-                    Terminator::Jump(Edge::new(join, rejected_value)),
-                    metadata.clone(),
-                )?;
+                let join = self.begin_join(builder, shape.types(), copy, metadata)?;
+                let owners = self.collection_owners.clone();
+                let [mut end, rejected] = self.on_success(builder, *block, status, metadata)?;
+                self.reject(builder, rejected, shape, error, &join, metadata)?;
+                self.restore_collection_owners(&owners);
 
                 // The lexical Result boundary catches callback `?` before
                 // finalizing the scope. Checked failures unwind at invocation.
-                let mut end = body_entry;
-                let value = self.result_boundary(builder, &mut end, body, shape, None, metadata)?;
+                let value = self.result_boundary(builder, &mut end, body, shape, copy, metadata)?;
                 let error_lane = shape.alternative(&Case::Sum(SumCase::Err)).2.start;
                 let close = integer(builder, end, 1, metadata)?;
                 let args = vec![context, site, close, value[0], value[error_lane]];
@@ -173,25 +191,86 @@ impl Lowering<'_> {
                     failure,
                     metadata,
                 )?;
-                let success = shape.alternative(&Case::Sum(SumCase::Ok)).2;
-                let value = result(
-                    builder,
-                    end,
-                    shape,
-                    status,
-                    value[success].to_vec(),
-                    error,
-                    metadata,
-                )?;
-                builder.terminate(
-                    end,
-                    Terminator::Jump(Edge::new(join, value)),
-                    metadata.clone(),
-                )?;
-                *block = join;
-                Ok(builder.params(join)?.to_vec())
+                // The callback failed, or closing did. Neither publishes the
+                // callback's value, whose owners end here.
+                let [closed, failed] = self.on_success(builder, end, status, metadata)?;
+                let owners = self.collection_owners.clone();
+                self.enter_join(builder, closed, &join, value, metadata)?;
+                self.collection_owners = owners;
+                self.reject(builder, failed, shape, error, &join, metadata)?;
+                *block = join.block;
+                self.finish_join(builder, join)
             }
         }
+    }
+
+    /// The invocation, passed after the arguments of the entry.
+    fn context(&self) -> ValueId {
+        self.params[self.plan.inputs.len()][0]
+    }
+
+    /// Branch to a block for success and a block for a modeled failure.
+    fn on_success(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        status: ValueId,
+        metadata: &Metadata,
+    ) -> Result<[BlockId; 2], Error> {
+        let ok = Emit {
+            builder,
+            block,
+            metadata,
+        }
+        .tag_test(status, 0)?;
+        let yes = builder.block(&[], metadata.clone())?;
+        let no = builder.block(&[], metadata.clone())?;
+        builder.terminate(
+            block,
+            Terminator::Branch(ok, Edge::new(yes, []), Edge::new(no, [])),
+            metadata.clone(),
+        )?;
+        Ok([yes, no])
+    }
+
+    fn reject(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        shape: &Shape,
+        error: ValueId,
+        join: &Join,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        let value = Emit {
+            builder,
+            block,
+            metadata,
+        }
+        .tagged(shape, &Case::Sum(SumCase::Err), vec![error])?;
+        self.enter_join(builder, block, join, value, metadata)
+    }
+
+    /// Whether two interned I/O failures hold the same error.
+    pub(super) fn same_error(
+        &self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        control: FunctionId,
+        failure: SiteId,
+        errors: [ValueId; 2],
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let zero = integer(builder, *block, 0, metadata)?;
+        let same = integer(builder, *block, SAME_ERROR as usize, metadata)?;
+        let args = vec![self.context(), zero, same, errors[0], errors[1]];
+        let [_, same] = call(builder, block, Op::Call(control, args), failure, metadata)?;
+        one(
+            builder,
+            *block,
+            Op::Compare(Compare::Ne, same, zero),
+            metadata,
+        )
     }
 }
 
@@ -220,6 +299,18 @@ fn call(
         .emit(*block, op, metadata.clone())?
         .try_into()
         .expect("effect transport signature");
+    aborted(builder, block, status, site, metadata)?;
+    Ok([status, payload])
+}
+
+/// Fail at `site` if the provider ended the invocation.
+fn aborted(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    status: ValueId,
+    site: SiteId,
+    metadata: &Metadata,
+) -> Result<(), Error> {
     let abort = integer(builder, *block, 2, metadata)?;
     let failed = one(
         builder,
@@ -227,8 +318,7 @@ fn call(
         Op::Compare(Compare::Eq, status, abort),
         metadata,
     )?;
-    guard(builder, block, failed, site, metadata)?;
-    Ok([status, payload])
+    guard(builder, block, failed, site, metadata)
 }
 
 fn result(

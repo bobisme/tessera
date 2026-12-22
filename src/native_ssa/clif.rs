@@ -256,7 +256,7 @@ fn scalar_type(scalar: Scalar) -> cranelift_codegen::ir::Type {
         Scalar::F32 => F32,
         Scalar::F64 => F64,
         Scalar::Bool => I8,
-        Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
+        Scalar::Utf8 | Scalar::Rows | Scalar::Byte => unreachable!("opaque storage"),
     }
 }
 
@@ -362,7 +362,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
             Type::Scalar(ty) => Repr::Scalar(match ty {
                 Scalar::I64 => word,
                 Scalar::Bool => self.builder.ins().ireduce(I8, word),
-                Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
+                Scalar::Utf8 | Scalar::Rows | Scalar::Byte => unreachable!("opaque storage"),
                 Scalar::F32 => {
                     let low = self.builder.ins().ireduce(I32, word);
                     self.builder.ins().bitcast(F32, MemFlags::new(), low)
@@ -501,7 +501,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let scalar = |id: ValueId| get(id.1).scalar();
         let mut flag = None;
         let value = match *op {
-            Op::EmptyText | Op::EmptySpan | Op::EmptyRows => {
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes => {
                 let zero = self.builder.ins().iconst(I64, 0);
                 self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
                 return;

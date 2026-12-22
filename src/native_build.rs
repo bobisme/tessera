@@ -26,8 +26,8 @@ pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEA
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
 pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_FEATURE;
-/// Advertised by a provider launcher that reads files and file streams.
-pub const FILES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FILES_FEATURE;
+/// Advertised by a provider launcher that takes general values at the entry.
+pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -197,15 +197,9 @@ fn build_entry(
                     }
                 }
                 let launcher_component = if launcher.uses_provider() {
-                    if !requirement.identity.features.contains("ordered-stdio") {
-                        return Err(backend
-                            .unavailable("the packaged runtime does not advertise ordered stdio"));
-                    }
-                    if launcher.uses_files()
-                        && !requirement.identity.features.contains(FILES_FEATURE)
-                    {
+                    if !requirement.identity.features.contains(EFFECTS_FEATURE) {
                         return Err(backend.unavailable(
-                            "the packaged runtime does not advertise ordered file reads",
+                            "the packaged runtime does not advertise ordered effects with general values",
                         ));
                     }
                     PROVIDER_COMPONENT

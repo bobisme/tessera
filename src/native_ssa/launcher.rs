@@ -15,16 +15,11 @@ mod reuse;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 pub(crate) mod wire;
 
-enum ScalarProfile<'a> {
+enum ScalarProfile {
     Primitive,
     Snapshot,
     Text {
         memory_refusal: Option<ExecutionFailure>,
-    },
-    Provider {
-        payload: &'a [u8],
-        inputs: usize,
-        result: Type,
     },
 }
 
@@ -109,37 +104,13 @@ impl Launcher {
         )
     }
 
-    pub(crate) fn provider(
-        module: Verified<'_>,
-        entry: FunctionId,
-        linked: &Linked,
-        admission: ExecutionFailure,
-        slots: usize,
-        payload: &[u8],
-        inputs: usize,
-        result: Type,
-    ) -> Result<Self, ExecutionFailure> {
-        Self::scalar(
-            module,
-            entry,
-            linked,
-            admission,
-            slots,
-            ScalarProfile::Provider {
-                payload,
-                inputs,
-                result,
-            },
-        )
-    }
-
     fn scalar(
         module: Verified<'_>,
         entry: FunctionId,
         linked: &Linked,
         admission: ExecutionFailure,
         slots: usize,
-        profile: ScalarProfile<'_>,
+        profile: ScalarProfile,
     ) -> Result<Self, ExecutionFailure> {
         let text = matches!(profile, ScalarProfile::Text { .. });
         let snapshots = matches!(profile, ScalarProfile::Snapshot);
@@ -147,57 +118,27 @@ impl Launcher {
             .functions
             .get(entry.0)
             .ok_or_else(|| unsupported("missing entry"))?;
-        let host_effects = if let ScalarProfile::Provider {
-            payload, result, ..
-        } = profile
-        {
-            let sites = module.failure_sites.len();
-            let provider = provider_wire::Provider::decode(payload, tag(result)?, slots, sites)
-                .ok_or_else(|| unsupported("invalid standalone provider metadata"))?;
-            if provider.result.words() != function.signature.results.len() {
-                return Err(unsupported(
-                    "provider result metadata does not match the verified ABI",
-                ));
-            }
-            Some(
-                ["io.stdout", "io.stderr", "fs.read", "fs.readFile"]
-                    .into_iter()
-                    .filter(|&name| {
-                        let mut sites = provider.sites.iter().flatten();
-                        sites.any(|site| site.op.effect() == Some(name))
-                    })
-                    .collect(),
-            )
-        } else {
-            None
+        let [result] = function.signature.results.as_slice() else {
+            return Err(unsupported("the launcher requires one scalar result"));
         };
-        let provider = host_effects.is_some();
-        let (params, result) = if let ScalarProfile::Provider { inputs, result, .. } = profile {
-            (&function.signature.params[..inputs], result)
-        } else {
-            let [result] = function.signature.results.as_slice() else {
-                return Err(unsupported("the launcher requires one scalar result"));
-            };
-            (function.signature.params.as_slice(), *result)
-        };
+        let params = &function.signature.params;
         let mut bytes = match profile {
             ScalarProfile::Primitive => wire::MAGIC,
             ScalarProfile::Text { .. } => wire::TEXT_MAGIC,
             ScalarProfile::Snapshot => wire::SNAPSHOT_MAGIC,
-            ScalarProfile::Provider { .. } => wire::PROVIDER_MAGIC,
         }
         .to_vec();
         append_count(&mut bytes, params.len())?;
         append_count(&mut bytes, slots)?;
         append_count(&mut bytes, module.failure_sites.len())?;
         let encode = |ty| {
-            if (text || provider) && ty == Type::TEXT {
+            if text && ty == Type::TEXT {
                 Ok(wire::Kind::String)
             } else {
                 tag(ty)
             }
         };
-        bytes.push(encode(result)? as u8);
+        bytes.push(encode(*result)? as u8);
         for &param in params {
             bytes.push(encode(param)? as u8);
         }
@@ -234,11 +175,7 @@ impl Launcher {
                 .collect();
             append_text(&mut bytes, &json(locations)?)?;
         }
-        let admitted = if let ScalarProfile::Provider { payload, .. } = profile {
-            append_count(&mut bytes, payload.len())?;
-            bytes.extend_from_slice(payload);
-            crate::composite::scalars::admitted_provider_imports(module)
-        } else if text {
+        let admitted = if text {
             text::admitted(module)
         } else if snapshots {
             snapshot::admitted(module)
@@ -254,8 +191,8 @@ impl Launcher {
                     "the launcher does not admit this external call",
                 ));
             };
-            if (!text && !snapshots && !provider && !function.signature.effects.is_empty())
-                || ((snapshots || provider)
+            if (!text && !snapshots && !function.signature.effects.is_empty())
+                || (snapshots
                     && function
                         .signature
                         .effects
@@ -265,9 +202,7 @@ impl Launcher {
                     .value_types
                     .iter()
                     .chain(&function.signature.results)
-                    .any(|&ty| {
-                        matches!(ty, Type::Buffer(_)) && (!(text || provider) || ty != Type::TEXT)
-                    })
+                    .any(|&ty| matches!(ty, Type::Buffer(_)) && (!text || ty != Type::TEXT))
             {
                 return Err(unsupported(
                     "the scalar launcher does not admit buffer or effectful functions",
@@ -285,23 +220,11 @@ impl Launcher {
             }
         }
         for index in 0..module.failure_sites.len() {
-            let failure = module
-                .static_failure(SiteId(index))
-                .or_else(|| {
-                    provider
-                        .then(|| {
-                            module.failure_with_message(
-                                SiteId(index),
-                                "missing native provider diagnostic",
-                            )
-                        })
-                        .flatten()
-                })
-                .ok_or_else(|| {
-                    unsupported(
-                        "the scalar launcher requires a static diagnostic at every failure site",
-                    )
-                })?;
+            let failure = module.static_failure(SiteId(index)).ok_or_else(|| {
+                unsupported(
+                    "the scalar launcher requires a static diagnostic at every failure site",
+                )
+            })?;
             let failure = linked.execution_failure(failure);
             append_text(&mut bytes, &failure.to_string())?;
             append_text(&mut bytes, &json(failure)?)?;
@@ -317,7 +240,7 @@ impl Launcher {
             snapshots,
             flat: false,
             structured: false,
-            provider: host_effects,
+            provider: None,
         })
     }
 
@@ -355,13 +278,6 @@ impl Launcher {
 
     pub(crate) fn uses_provider(&self) -> bool {
         self.provider.is_some()
-    }
-
-    /// File and stream entries need more than the original stdio launcher.
-    pub(crate) fn uses_files(&self) -> bool {
-        self.host_effects()
-            .iter()
-            .any(|effect| effect.starts_with("fs."))
     }
 
     pub(crate) fn host_effects(&self) -> Vec<&'static str> {
@@ -448,7 +364,8 @@ pub(crate) fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
         Type::F32 => Ok(wire::Kind::F32),
         Type::F64 => Ok(wire::Kind::F64),
         Type::BOOL => Ok(wire::Kind::Bool),
-        Type::Buffer(_) | Type::Scalar(super::Scalar::Utf8 | super::Scalar::Rows) => Err(
+        Type::Buffer(_)
+        | Type::Scalar(super::Scalar::Utf8 | super::Scalar::Rows | super::Scalar::Byte) => Err(
             unsupported("the scalar launcher does not admit buffer input or output"),
         ),
     }

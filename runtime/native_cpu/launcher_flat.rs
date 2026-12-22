@@ -10,9 +10,31 @@ use super::{
 use serde_json::Value;
 use std::{alloc, collections::HashSet, fmt::Write as _, ptr, slice};
 
+/// The invocation behind an entry with effects. It owns every value that the
+/// entry's words only name.
+#[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
+pub(super) trait Host {
+    /// The hidden argument that follows the entry's own.
+    fn context(&mut self) -> u64;
+
+    /// Check that a successful entry left no failure or open scope.
+    fn complete(&mut self) -> Result<(), Rejection<'static>>;
+
+    /// Close open scopes after a checked failure at `site`, whose own
+    /// diagnostic is `primary` unless an effect failed there.
+    fn fail(&mut self, site: usize, primary: Rejection<'static>) -> Rejection<'static>;
+
+    /// The text of a value that a word of the result names.
+    fn show(&self, kind: Kind, word: u64) -> Option<String>;
+
+    /// The failure of an entry that returned this I/O error.
+    fn returned(&self, word: u64) -> Rejection<'static>;
+}
+
 pub(super) fn run(
     metadata: Metadata<'static>,
     options: Options<'_>,
+    mut host: Option<&mut dyn Host>,
 ) -> Result<String, Rejection<'static>> {
     if options.snapshot.is_some() {
         return Err(snapshot_unavailable().into());
@@ -41,7 +63,12 @@ pub(super) fn run(
         )
         .into());
     }
-    let raw = read_input(options.input.unwrap_or("-"))?;
+    let raw = match options.input.unwrap_or("-") {
+        // As in the interpreter, an ordered entry that takes no arguments
+        // does not wait for standard input.
+        "-" if host.is_some() && metadata.params.is_empty() => String::new(),
+        path => read_input(path)?,
+    };
     let precondition = |message: String| Failure {
         declaration: metadata.declaration,
         ..Failure::new(
@@ -80,6 +107,9 @@ pub(super) fn run(
         }
     }
 
+    if let Some(host) = &mut host {
+        args.push(host.context());
+    }
     let mut result = vec![0; metadata.result.words()];
     // Range diagnostics use a second lane, the fourth word.
     let mut failure = [0; 4];
@@ -91,17 +121,30 @@ pub(super) fn run(
     drop((values, spans));
     match status {
         0 => {
+            if let Some(host) = &mut host {
+                host.complete()?;
+            }
+            let show = |kind, word| host.as_deref()?.show(kind, word);
             let output = match &metadata.result {
+                Output::Single(kind) if kind.needs_host() && kind.words() == 1 => {
+                    show(*kind, result[0]).map(|value| format!("result: {value}"))
+                }
                 Output::Single(kind) => single(*kind, [result[0], result.get(1).map_or(0, |&w| w)])
                     .map(|value| format!("result: {value}")),
-                output => structured(output, &result),
+                output => structured(output, &result, &show),
             }
             .ok_or_else(|| {
                 Failure::internal("native kernel returned an invalid flat collection result")
             })?;
-            if matches!(metadata.result, Output::Main(_))
+            if let Output::Main(layout) = &metadata.result
                 && let Some(error) = output.strip_prefix("result: Err")
             {
+                if let Layout::Result(cases) = layout
+                    && let [ok, Layout::Leaf(Kind::IoError)] = cases.as_ref()
+                    && let Some(host) = &host
+                {
+                    return Err(host.returned(result[1 + ok.words()]));
+                }
                 return Err(Failure {
                     declaration: metadata.declaration,
                     ..Failure::new(
@@ -114,7 +157,13 @@ pub(super) fn run(
             }
             Ok(format!("⟨{output}⟩\n"))
         }
-        1 => Err(diagnostic(&metadata, failure)?),
+        1 => {
+            let primary = diagnostic(&metadata, failure).unwrap_or_else(Rejection::from);
+            Err(match host {
+                Some(host) => host.fail(failure[0] as usize, primary),
+                None => primary,
+            })
+        }
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
     }
 }
@@ -458,6 +507,7 @@ impl Owner {
 fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     match kind {
         Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
+        Kind::Bytes => Some(format!("{:?}", TextOwner::admit(result)?.bytes())),
         Kind::Rune => format_rune(result[0]),
         Kind::Rows(container, key, value) => format_rows(
             container,
@@ -475,7 +525,7 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     }
 }
 
-/// An independent UTF-8 owner returned by a successful kernel.
+/// An independent owner of UTF-8 or bytes returned by a successful kernel.
 struct TextOwner([u64; 2]);
 
 impl Drop for TextOwner {
@@ -492,13 +542,18 @@ impl TextOwner {
         valid.then(|| Self([address, bytes]))
     }
 
-    fn format(&self) -> Option<String> {
+    fn bytes(&self) -> &[u8] {
         let [address, bytes] = self.0;
         if bytes == 0 {
-            return Some("\"\"".into());
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }
         }
-        let bytes = unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) };
-        str::from_utf8(bytes).ok().map(|text| format!("{text:?}"))
+    }
+
+    fn format(&self) -> Option<String> {
+        let text = str::from_utf8(self.bytes()).ok()?;
+        Some(format!("{text:?}"))
     }
 }
 
@@ -557,6 +612,8 @@ enum Leaf {
     Span(Option<Owner>),
     Text(Option<TextOwner>),
     Rows(Option<Block>),
+    /// A value named by a word, unless the word was invalid.
+    Shown(Option<String>),
 }
 
 impl Leaf {
@@ -565,6 +622,8 @@ impl Leaf {
             (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
             (Self::Word(word), Kind::Rune) => format_rune(*word),
             (Self::Text(owner), Kind::STRING) => owner.as_ref()?.format(),
+            (Self::Text(owner), Kind::Bytes) => Some(format!("{:?}", owner.as_ref()?.bytes())),
+            (Self::Shown(text), _) => text.clone(),
             (Self::Rows(owner), Kind::Rows(container, key, value)) => {
                 format_rows(container, key, value, owner.as_ref()?)
             }
@@ -577,6 +636,7 @@ impl Leaf {
     fn inert(&self) -> bool {
         match self {
             Self::Word(word) => *word == 0,
+            Self::Shown(_) => false,
             Self::Span(owner) => owner.as_ref().is_some_and(|owner| owner.words().is_empty()),
             Self::Text(owner) => owner.as_ref().is_some_and(|owner| owner.0 == [0, 0]),
             Self::Rows(owner) => owner.as_ref().is_some_and(|owner| owner.handle() == [0, 0]),
@@ -586,7 +646,11 @@ impl Leaf {
 
 /// Take ownership of every span before formatting any field, so dropping the
 /// leaves releases each one once even if a later field is malformed.
-fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
+fn structured(
+    output: &Output<'_>,
+    result: &[u64],
+    show: &dyn Fn(Kind, u64) -> Option<String>,
+) -> Option<String> {
     let mut kinds = Vec::new();
     for value in output.values() {
         value.lanes(&mut |kind| kinds.push(kind));
@@ -597,7 +661,10 @@ fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
     for kind in &kinds {
         let word = words.next()?;
         let Some(kind) = kind.filter(|kind| kind.words() == 2) else {
-            leaves.push(Leaf::Word(word));
+            leaves.push(match kind.filter(|kind| kind.needs_host() && word != 0) {
+                Some(kind) => Leaf::Shown(show(kind, word)),
+                None => Leaf::Word(word),
+            });
             continue;
         };
         let count = words.next()?;
@@ -608,7 +675,8 @@ fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
             Kind::Rows(container, key, value) => {
                 Leaf::Rows(handle.and_then(|words| rows_owner(container, key, value, words)))
             }
-            Kind::STRING => Leaf::Text(handle.and_then(TextOwner::admit)),
+            // Bytes have the storage of text.
+            Kind::STRING | Kind::Bytes => Leaf::Text(handle.and_then(TextOwner::admit)),
             _ => Leaf::Span(handle.and_then(Owner::admit)),
         });
     }

@@ -303,16 +303,11 @@ pub(super) fn verify(
             "mapStream",
             "use std.fs (streamFile)\nmain(path) : String → Result (Seq Int) IOError ←\n  takeUpTo(1, mapStream(chunk ↦ Ok(length(chunk)), streamFile(4, path)))\n",
         ),
-        // A repeated read would outlive the launcher's release rule.
+        // A repeated stream would outlive the launcher's release rule.
         (
             "loop",
-            "loop state",
-            "use std.fs (readBytes)\nmain(n) : Int → Int ← iterate(step, n, 0)\nstep(total) ← total + length(readBytes(\"data\", 9))\n",
-        ),
-        (
-            "capture",
-            "closure",
-            "use std.fs (withFile, readUpTo)\nuse std.io (printOrFail)\nmain(path) : String → Result Bytes IOError ←\n  withFile(path, ReadOnly, file ↦ show(path, file))\nshow(path, file) ←\n  _ ← printOrFail(path)\n  readUpTo(1, file)\n",
+            "streamFile",
+            "use std.fs (streamFile)\nmain(n) : Int → Result Int IOError ← tryFold(step, 0, [1, n])\nstep(total, k) : Int × Int → Result Int IOError ←\n  chunks ← takeUpTo(k, streamFile(3, \"data\"))?\n  Ok(total + length(chunks))\n",
         ),
     ] {
         let source = root.join(format!("refused-{name}.tes"));
@@ -328,6 +323,16 @@ pub(super) fn verify(
         assert_eq!(failed["class"], "unsupported_target", "{name}: {failed}");
         assert_eq!(failed["operation"], operation, "{name}: {failed}");
         assert!(!binary.exists() && !dump.exists());
+    }
+
+    let (source, binary) = compiled(
+        "repeat",
+        "use std.fs (readBytes, withFile, readUpTo)\nuse std.io (printOrFail)\nmain(path, n) : String × Int → Result Int IOError ←\n  size ← withFile(path, ReadOnly, file ↦ show(path, file))?\n  Ok(iterate(step, n, size))\nshow(path, file) ←\n  _ ← printOrFail(path)\n  part ← readUpTo(1, file)?\n  Ok(length(part))\nstep(total) ← total + length(readBytes(\"data\", 9))\n",
+        &["io.stdout", "fs.read", "fs.readFile"],
+    );
+    for input in [r#"["data",3]"#, r#"["third",0]"#, r#"["absent",1]"#] {
+        let grants = fixture.grants(&["data", "third", "absent"]);
+        fixture.compare(&source, &binary, &grants, input);
     }
 
     // Every scope still closes once, and each failing close is reported.
@@ -435,14 +440,14 @@ pub(super) fn verify(
         assert!(!binary.exists() && !dump.exists());
     }
 
-    // A package that advertises only stdio still serves stdio and contracts.
+    // A package without general values at the entry is refused before a dump
+    // or an executable is written, whatever effects it advertises.
     let original = fs::read(&requirement).unwrap();
-    let mut stdio_only: Value = serde_json::from_slice(&original).unwrap();
-    stdio_only["identity"]["features"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|feature| feature != "ordered-files-v1");
-    assert_ne!(stdio_only.to_string().into_bytes(), original);
+    let mut older: Value = serde_json::from_slice(&original).unwrap();
+    let features = older["identity"]["features"].as_array_mut().unwrap();
+    features.retain(|feature| feature != "ordered-values-v1");
+    features.extend([json!("ordered-stdio"), json!("ordered-files-v1")]);
+    features.sort_by_key(Value::to_string);
     let old = root.join("old-runtime");
     fs::create_dir(&old).unwrap();
     for entry in fs::read_dir(requirement.with_file_name("runtime")).unwrap() {
@@ -451,57 +456,51 @@ pub(super) fn verify(
     }
     let manifest = old.join("runtime-manifest.json");
     let mut identity: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    identity["identity"] = stdio_only["identity"].clone();
+    identity["identity"] = older["identity"].clone();
     fs::write(&manifest, identity.to_string()).unwrap();
     let old_requirement = root.join("old-requirement.json");
-    fs::write(&old_requirement, stdio_only.to_string()).unwrap();
-    let tools_path = tools;
-    let build_old = |source: &Path, binary: &Path, dump: &Path| {
+    fs::write(&old_requirement, older.to_string()).unwrap();
+    let build_old = |source: &Path, binary: &Path, flags: &[&str]| {
         Command::new(TESSERA)
             .arg("build")
             .arg(source)
             .arg("-o")
             .arg(binary)
-            .args(["--backend", backend, "--native-effects", "--json"])
+            .args(["--backend", backend, "--json"])
+            .args(flags)
             .arg("--runtime-dir")
             .arg(&old)
             .arg("--runtime-requirement")
             .arg(&old_requirement)
             .arg("--dump-ssa")
-            .arg(dump)
-            .env("PATH", tools_path)
+            .arg(binary.with_extension("ssa"))
+            .env("PATH", tools)
             .output()
             .unwrap()
     };
-    let source = root.join("stdio.tes");
     fs::write(
-        &source,
+        root.join("stdio.tes"),
         include_str!("../fixtures/native-coverage/contract-effects.tes"),
     )
     .unwrap();
-    let binary = root.join("stdio");
-    success(&build_old(&source, &binary, &root.join("stdio.ssa")));
-    for input in ["1", "-1", "3", "7", "8", "9"] {
-        fixture.compare(
-            &source,
-            &binary,
-            &["--stdout".into(), "--json".into()],
-            input,
-        );
-    }
-    for name in ["scope", "stream", "bytes", "contract"] {
-        let source = root.join(format!("{name}.tes"));
+    for name in ["stdio", "scope", "stream", "bytes", "contract"] {
         let binary = root.join(format!("old-{name}"));
-        let dump = root.join(format!("old-{name}.ssa"));
-        let failed = failure(&build_old(&source, &binary, &dump));
+        let source = root.join(format!("{name}.tes"));
+        let failed = failure(&build_old(&source, &binary, &["--native-effects"]));
         assert_eq!(failed["class"], "unsupported_target");
         assert!(
             failed["message"]
                 .as_str()
                 .unwrap()
-                .contains("does not advertise ordered file reads"),
+                .contains("does not advertise ordered effects with general values"),
             "{failed}"
         );
-        assert!(!binary.exists() && !dump.exists());
+        assert!(!binary.exists() && !binary.with_extension("ssa").exists());
     }
+    // The same package still serves entries without effects.
+    let source = root.join("pure.tes");
+    fs::write(&source, "main(n) : Int → Int ← n + 1\n").unwrap();
+    let binary = root.join("old-pure");
+    success(&build_old(&source, &binary, &[]));
+    success(&call(&mut Command::new(&binary), tools, "1"));
 }

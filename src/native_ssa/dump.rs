@@ -191,6 +191,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::EmptyText => f.write_str("empty.text"),
         Op::EmptySpan => f.write_str("empty.span"),
         Op::EmptyRows => f.write_str("empty.rows"),
+        Op::EmptyBytes => f.write_str("empty.bytes"),
         Op::Text(text) => {
             f.write_str("text ")?;
             quoted(f, text)

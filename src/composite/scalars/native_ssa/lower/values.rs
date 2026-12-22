@@ -110,6 +110,14 @@ impl<'a> Lowering<'a> {
                             let same = Op::Compare(Compare::Eq, result[0], zero);
                             one(builder, *block, same, metadata)?
                         }
+                        Same::Error(callee, failure) => self.same_error(
+                            builder,
+                            block,
+                            callee,
+                            failure,
+                            [left, right],
+                            metadata,
+                        )?,
                         Same::Word => {
                             let same = Op::Compare(Compare::Eq, left, right);
                             one(builder, *block, same, metadata)?

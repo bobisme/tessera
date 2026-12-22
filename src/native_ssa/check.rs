@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn types(types: impl Iterator<Item = Type>, at: Location) -> Result<(), Error> {
     if types
         .into_iter()
-        .any(|ty| matches!(ty, Type::Scalar(Scalar::Utf8 | Scalar::Rows)))
+        .any(|ty| matches!(ty, Type::Scalar(Scalar::Utf8 | Scalar::Rows | Scalar::Byte)))
     {
         return Err(at.error(Problem::TextScalar));
     }
@@ -142,6 +142,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             Op::EmptyText => vec![Type::TEXT],
             Op::EmptySpan => vec![super::sequence::BUFFER],
             Op::EmptyRows => vec![Type::ROWS],
+            Op::EmptyBytes => vec![Type::BYTES],
             Op::Text(_) => vec![Type::TEXT],
             Op::Checked(_, lhs, rhs) => {
                 let ty = self.ty(*lhs)?;

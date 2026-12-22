@@ -2,6 +2,7 @@
 //! product may hold any admitted lane, including owned String and collections.
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
+    aggregate::Lane,
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -71,6 +72,8 @@ pub(super) enum Same {
     Text(FunctionId, SiteId),
     /// Sequences in order, or tables by key.
     Buffer(FunctionId),
+    /// The errors of two I/O failures; the site reports an invalid one.
+    Error(FunctionId, SiteId),
 }
 
 #[derive(Clone, Copy)]
@@ -229,13 +232,26 @@ pub(super) fn operation<'a>(
             };
             let shape = shape_of(&common).map_err(refuse)?;
             let mut lanes = Vec::new();
-            shape.lanes(&mut |ty, table| lanes.push((ty, table)));
+            shape.lanes(&mut |ty, lane| lanes.push((ty, lane)));
             let lanes = lanes
                 .into_iter()
-                .map(|(ty, table)| {
+                .map(|(ty, lane)| {
                     Ok(match ty {
+                        _ if lane == Lane::Handle => {
+                            return Err(refuse("streams and Seq Bytes values are not compared"));
+                        }
+                        _ if lane == Lane::Error => {
+                            let (callee, failure) =
+                                effects::compare_errors(origin, name, module, contracts)?;
+                            Same::Error(callee, failure)
+                        }
+                        Type::BYTES => Same::Buffer(
+                            crate::native_ssa::bytes::Helper::Same
+                                .declare(module, contracts)
+                                .map_err(invalid_ssa)?,
+                        ),
                         Type::ROWS => {
-                            let helper = if table {
+                            let helper = if lane == Lane::Table {
                                 RowsHelper::Equal
                             } else {
                                 RowsHelper::Same
@@ -396,6 +412,7 @@ pub(super) fn joins(op: &ScalarOp) -> bool {
             | ScalarOp::MapErr { .. }
             | ScalarOp::TryFold { .. }
             | ScalarOp::Repeat(_)
+            | ScalarOp::WithFile { .. }
             | ScalarOp::Sum(Sum::GetOr(_))
     )
 }

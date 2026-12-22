@@ -49,9 +49,21 @@ fn fills(field: Field, kind: &Kind) -> bool {
 pub(super) fn field(kind: &Kind) -> Option<Field> {
     match kind {
         Kind::Rune => Some(Field::Rune),
-        Kind::String => Some(Field::String),
+        // A native string is stored in its text form; see `effects.rs`.
+        Kind::String | Kind::NativeString => Some(Field::String),
         kind if *kind == Kind::INT => Some(Field::Int),
         _ => None,
+    }
+}
+
+/// Whether a collection's cells hold native strings in their text form.
+pub(super) fn holds_native_string(kind: &Kind) -> bool {
+    match kind {
+        Kind::NativeString => true,
+        Kind::Seq(item) | Kind::Set(item) => holds_native_string(item),
+        Kind::Map(key, item) => holds_native_string(key) || holds_native_string(item),
+        Kind::Tuple(items) => items.iter().any(holds_native_string),
+        _ => false,
     }
 }
 
@@ -79,6 +91,9 @@ pub(super) fn row(kind: &Kind) -> Option<Row> {
             item => one(item),
         }
         .filter(|row| row.fields().any(|field| field != Field::Int)),
+        // Its text form does not keep the order of native strings.
+        Kind::Map(key, _) | Kind::Set(key) if **key == Kind::NativeString => None,
+        Kind::Map(_, value) if **value == Kind::NativeString => None,
         Kind::Map(key, value) => pair(key, value),
         Kind::Set(key) => one(key),
         _ => None,
@@ -114,6 +129,8 @@ pub(super) struct Access {
     pub(super) set_word: FunctionId,
     pub(super) allocate: FunctionId,
     pub(super) copy_text: text::Publication,
+    /// Copies and releases bytes, which only effects make.
+    pub(super) bytes: Option<[FunctionId; 2]>,
 }
 
 impl Access {
@@ -121,8 +138,21 @@ impl Access {
         module: &mut Module,
         contracts: &mut Contracts,
         metadata: &Metadata,
+        host: bool,
     ) -> Result<Self, ExecutionFailure> {
+        use crate::native_ssa::bytes::Helper as BytesHelper;
+        let bytes = |helper: BytesHelper, module: &mut Module, contracts: &mut Contracts| {
+            helper.declare(module, contracts).map_err(invalid_ssa)
+        };
         Ok(Self {
+            bytes: if host {
+                Some([
+                    bytes(BytesHelper::Copy, module, contracts)?,
+                    bytes(BytesHelper::Release, module, contracts)?,
+                ])
+            } else {
+                None
+            },
             text: declare(Helper::Text, module, contracts)?,
             word: declare(Helper::Word, module, contracts)?,
             set_text: declare(Helper::SetText, module, contracts)?,
@@ -136,12 +166,15 @@ impl Access {
         self,
         module: &mut Module,
         contracts: &mut Contracts,
-    ) -> Result<[FunctionId; 3], ExecutionFailure> {
-        Ok([
+    ) -> Result<impl Iterator<Item = FunctionId>, ExecutionFailure> {
+        let releases = [
             sequence::declare(sequence::Helper::Release, module, contracts)?,
             declare(Helper::Release, module, contracts)?,
             self.copy_text.release,
-        ])
+        ];
+        Ok(releases
+            .into_iter()
+            .chain(self.bytes.map(|[_, release]| release)))
     }
 }
 

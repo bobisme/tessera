@@ -68,14 +68,29 @@ struct Objects {
 impl Objects {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/effects_v1.rs");
+        // One archive holds the effect shims and the storage they share.
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
+        let modules = [
+            "effects_v1",
+            "bytes_v1",
+            "sequence_i64_v1",
+            "utf8_v1",
+            "rows_v1",
+        ];
+        let fixture: String = std::iter::once("#![allow(dead_code)]\n".into())
+            .chain(modules.map(|name| {
+                let path = runtime.join(format!("{name}.rs"));
+                format!("#[path = {path:?}]\npub mod {name};\n")
+            }))
+            .collect();
+        let path = dir.path().join("bridge.rs");
+        fs::write(&path, fixture).unwrap();
         command(
             Command::new("rustc")
                 .current_dir(dir.path())
                 .args([
                     "--edition=2024",
-                    "--crate-type=lib",
-                    "--emit=obj",
+                    "--crate-type=staticlib",
                     "-C",
                     "panic=abort",
                     "-C",
@@ -83,7 +98,7 @@ impl Objects {
                     "-C",
                     "relocation-model=pic",
                     "-o",
-                    "bridge.o",
+                    "libbridge.a",
                 ])
                 .arg(path),
         );
@@ -114,8 +129,9 @@ impl Objects {
                 "-o",
                 "program.so",
                 "kernel.o",
-                "bridge.o",
                 "test-entry.c",
+                "libbridge.a",
+                "-lgcc_s",
             ]));
             let library = Library::load(&path.join("program.so"));
             check(library.entry(), backend);
@@ -691,7 +707,7 @@ main(n) : Int → Int ←
 }
 
 #[test]
-fn native_effects_do_not_combine_with_snapshots_or_flat_collections() {
+fn native_effects_do_not_combine_with_snapshots_or_narrow_profiles() {
     let (_dir, linked) = source(
         "use std.io (printOrFail)\nmain(n) : Int → Int ←\n  _ ← printOrFail(\"before\")\n  n\n",
     );
@@ -723,15 +739,22 @@ fn native_effects_do_not_combine_with_snapshots_or_flat_collections() {
             .ordered_plan()
             .unwrap()
             .unwrap()
-            .with_native_effects(|_, _, _| panic!("flat collection reached effect emitter"))
+            .with_native_effects(|_, _, _| panic!("the in-process boundary admitted {kind}"))
             .unwrap_err();
         assert_eq!(refusal.class, FailureClass::UnsupportedTarget);
         assert!(
             refusal
                 .message
-                .contains(&format!("unsupported native effect input {kind}")),
+                .contains(&format!("effect boundary does not admit {kind}")),
             "{refusal:?}"
         );
+        // The packaged launcher admits general values.
+        linked
+            .ordered_plan()
+            .unwrap()
+            .unwrap()
+            .with_standalone_provider(|_, _| ())
+            .unwrap();
     }
 }
 
@@ -771,7 +794,8 @@ main(n) : Int → Int ←
 }
 
 #[test]
-fn native_effects_refuse_buffer_capture_before_emission() {
+fn native_effects_capture_owned_text() {
+    let objects = Objects::new();
     let (_dir, linked) = source(
         r#"
 use std.io (printOrFail)
@@ -780,19 +804,23 @@ main(text, n) : String × Int → Unit ←
   emit(n)
 "#,
     );
-    let plan = linked.ordered_plan().unwrap().unwrap();
-    let failure = plan
-        .with_native_effects(|_, _, _| panic!("buffer capture reached effect emitter"))
-        .unwrap_err();
-    assert_eq!(failure.class, FailureClass::UnsupportedTarget);
-    assert_eq!(failure.operation.as_deref(), Some("closure"));
-    assert!(
-        failure.message.contains("cannot capture a buffer"),
-        "{failure:?}"
-    );
-    assert!(
-        failure.declaration.is_some() && failure.call.is_some(),
-        "{failure:?}"
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                r#"["kept",1]"#,
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:kept"],
+            ),
+            (
+                r#"["",1]"#,
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:"],
+            ),
+        ],
     );
 }
 
@@ -949,36 +977,49 @@ main(n) : Int → Result Int IOError ←
     .unwrap();
 }
 
-/// The payload that launchers advertising only `ordered-stdio` accept. These
-/// bytes are written out by hand so that a change to both halves fails here.
+/// The provider section of `ordered-values-v1`, written out by hand so that a
+/// change to both halves fails here.
 #[test]
-fn original_stdio_payload_layout_is_frozen() {
-    use crate::native_ssa::launcher::{provider_wire as wire, wire::Kind};
+fn provider_payload_layout_is_frozen() {
+    use crate::native_ssa::launcher::{provider_wire as wire, wire as outer};
     fn text(bytes: &mut Vec<u8>, text: &str) {
         bytes.extend((text.len() as u32).to_le_bytes());
         bytes.extend(text.as_bytes());
     }
-    let mut stdio = vec![2, wire::STDOUT]; // Result of a word; stdout ceiling.
-    for _ in 0..4 {
-        text(&mut stdio, ""); // Preflight message and JSON per stream mask.
-        text(&mut stdio, "");
+    fn template(bytes: &mut Vec<u8>, name: &str) {
+        text(bytes, &format!("{name}: "));
+        text(bytes, "");
+        text(bytes, "{\"message\":\"");
+        text(bytes, "\"}");
     }
-    for error in ["Denied", "BrokenPipe", "Unavailable"] {
-        text(&mut stdio, &format!("entry: {error}"));
-        text(&mut stdio, &format!("{{\"message\":\"{error}\"}}"));
+    let mut payload = vec![wire::STDOUT | wire::ARGS]; // Package ceilings.
+    payload.extend(1u32.to_le_bytes()); // One package with one read key.
+    payload.extend(1u32.to_le_bytes());
+    text(&mut payload, "data");
+    for _ in 0..32 {
+        text(&mut payload, ""); // Preflight message and JSON per grant mask.
     }
-    stdio.extend(0u32.to_le_bytes()); // No literals.
-    let header = stdio.clone();
-    stdio.push(2); // A modeled print at failure site zero.
-    stdio.extend(0u32.to_le_bytes());
-    for _ in 0..3 {
-        text(&mut stdio, "");
-        text(&mut stdio, "");
+    payload.push(1);
+    template(&mut payload, "entry");
+    payload.push(8); // A file stream at failure site zero.
+    payload.extend(0u32.to_le_bytes());
+    payload.extend(0u32.to_le_bytes()); // No file scope.
+    payload.extend(2u32.to_le_bytes()); // Its handle's last use.
+    for phase in ["acquire", "read", "join", "release"] {
+        template(&mut payload, phase);
     }
-    let decoded = wire::Provider::decode(&stdio, Kind::F64, 2, 1).unwrap();
-    assert_eq!(decoded.result.words(), 3);
-    assert!(decoded.packages.is_empty());
-    assert!(decoded.sites[0].as_ref().unwrap().op == wire::Op::Print);
+    text(&mut payload, "bad size");
+    text(&mut payload, "{}");
+    payload.push(12); // Arguments at failure site one.
+    payload.extend(1u32.to_le_bytes());
+    payload.extend(0u32.to_le_bytes());
+    template(&mut payload, "arguments");
+    let decoded = wire::Provider::decode(&payload, 3, 2).unwrap();
+    assert_eq!(decoded.packages, [[b"data"]]);
+    assert_eq!(decoded.effects(), ["fs.readFile", "cli.args"]);
+    let sites: Vec<_> = decoded.sites.iter().flatten().collect();
+    assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
+    assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
     assert_eq!(
         decoded
             .entry_error
@@ -989,38 +1030,44 @@ fn original_stdio_payload_layout_is_frozen() {
             "{\"message\":\"BrokenPipe\"}".into()
         )
     );
-    // Neither layout reads as the other.
-    let marked = [&[wire::EXTENDED], stdio.as_slice()].concat();
-    assert!(wire::Provider::decode(&marked, Kind::F64, 2, 1).is_none());
-    let mut file = header;
-    file.push(wire::Op::ReadBytes as u8);
-    file.extend(&stdio[file.len()..]);
-    assert!(wire::Provider::decode(&file, Kind::F64, 2, 1).is_none());
+    // Truncation, trailing bytes and unknown failure sites are refused.
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 3, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 3, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 3, 1).is_none());
+
+    let mut bytes = outer::PROVIDER_MAGIC.to_vec();
+    bytes.extend(3u32.to_le_bytes());
+    bytes.extend((payload.len() as u32).to_le_bytes());
+    bytes.extend(&payload);
+    bytes.extend(b"flat");
+    assert_eq!(
+        outer::split_provider(&bytes),
+        Some((3, &payload[..], &b"flat"[..]))
+    );
 }
 
-/// The packaged launcher frees byte values in step order, so a module that
-/// could dispatch a site twice must be refused whatever the lowering admits.
+/// The packaged launcher frees streams in step order, so a module that could
+/// make one twice must be refused whatever the lowering admits.
 #[test]
-fn packaged_provider_sites_cannot_repeat() {
-    use super::standalone::check_sites_run_once;
+fn packaged_streams_cannot_repeat() {
+    use super::standalone::repeated_handle;
     use crate::native_ssa::{BlockId, Edge, Op, Terminator};
     let (_dir, linked) = source(
-        "use std.fs (tryReadBytes, withFile, readUpTo)\n\nmain(n) : Int → Result Int IOError ←\n  early ← tryReadBytes(\"data\", n)?\n  late ← withFile(\"data\", ReadOnly, file ↦ readUpTo(n, file))?\n  if n > 2 then Ok(length(early)) else Ok(length(late))\n",
+        "use std.fs (streamFile, tryReadBytes)\n\nmain(n) : Int → Result Int IOError ←\n  early ← tryReadBytes(\"data\", n)?\n  late ← takeUpTo(n, streamFile(2, \"data\"))?\n  if n > 2 then Ok(length(early)) else Ok(length(late))\n",
     );
     let ordered = linked.ordered_plan().unwrap().unwrap();
+    let steps = &ordered.scalar_plan().steps;
+    let is_stream = |index: usize| {
+        matches!(
+            steps[index].op,
+            ScalarOp::Stream(StreamOp::File { .. } | StreamOp::Take(_))
+        )
+    };
     let (module, entry) = ordered
-        .with_native_effects(|verified, entry, _| ((*verified.ssa()).clone(), entry))
+        .lower_effects(false, |verified, entry| ((*verified.ssa()).clone(), entry))
         .unwrap();
-    check_sites_run_once(&module, entry).unwrap();
-    let refused = |module: &Module| {
-        let failure = check_sites_run_once(module, entry).unwrap_err();
-        assert_eq!(failure.class, FailureClass::UnsupportedTarget);
-        assert!(failure.message.contains("at most once"), "{failure}");
-    };
-    let host = |module: &Module, op: &Op| match op {
-        Op::Call(callee, _) => module.functions[callee.0].body.is_none(),
-        _ => false,
-    };
+    let repeated = |module: &Module| repeated_handle(module, entry, is_stream);
+    assert_eq!(repeated(&module), None);
 
     // A back edge repeats every site after it.
     let mut looped = module.clone();
@@ -1036,32 +1083,25 @@ fn packaged_provider_sites_cannot_repeat() {
         })
         .unwrap();
     last.term = Terminator::Jump(Edge::new(BlockId(entry, 0), []));
-    refused(&looped);
-
+    assert!(repeated(&looped).is_some_and(is_stream));
     // Straight-line code repeats a site if it is lowered twice.
     let mut copied = module.clone();
-    let body = module.functions[entry.0].body.as_ref().unwrap();
-    let (block, call) = body
-        .blocks
-        .iter()
-        .enumerate()
-        .find_map(|(index, block)| {
-            let call = block
-                .instructions
-                .iter()
-                .find(|instruction| host(&module, &instruction.op))?;
-            Some((index, call.clone()))
-        })
-        .unwrap();
-    copied.functions[entry.0].body.as_mut().unwrap().blocks[block]
-        .instructions
-        .push(call);
-    refused(&copied);
+    let body = copied.functions[entry.0].body.as_mut().unwrap();
+    for block in &mut body.blocks {
+        let calls: Vec<_> = block
+            .instructions
+            .iter()
+            .filter(|instruction| matches!(instruction.op, Op::Call(..)))
+            .cloned()
+            .collect();
+        block.instructions.extend(calls);
+    }
+    assert!(repeated(&copied).is_some_and(is_stream));
 
-    // An outlined dispatch could be called more than once.
+    // An outlined call could run more than once.
     let mut outlined = module.clone();
     let mut helper = outlined.functions[entry.0].clone();
     helper.name = "helper".into();
     outlined.functions.push(helper);
-    refused(&outlined);
+    assert!(repeated(&outlined).is_some_and(is_stream));
 }

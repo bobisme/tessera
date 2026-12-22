@@ -8,6 +8,8 @@ mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
 #[cfg(feature = "ordered-provider")]
+mod bytes_v1;
+#[cfg(feature = "ordered-provider")]
 #[path = "effects_v1.rs"]
 mod effects;
 #[path = "launcher_flat.rs"]
@@ -204,6 +206,8 @@ impl Options<'_> {
 
 fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failure<'static>> {
     #[cfg(feature = "ordered-provider")]
+    let (args, words) = provider::Grants::words(args);
+    #[cfg(feature = "ordered-provider")]
     let (files, args) = provider::Grants::split(args);
     // The stock CLI diagnoses invalid argument encoding before looking for --json.
     if args.iter().any(|arg| arg.to_str().is_err()) {
@@ -214,6 +218,8 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
     options.json = args.iter().any(|arg| arg.to_bytes() == b"--json");
     #[cfg(feature = "ordered-provider")]
     options.grants.bind_files(&files)?;
+    #[cfg(feature = "ordered-provider")]
+    let mut grant_args = false;
     let mut seen_json = false;
     let mut args = args.iter().map(|arg| arg.to_str().unwrap());
     while let Some(arg) = args.next() {
@@ -231,6 +237,13 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
                 return Err(Failure::diagnostic(format!("duplicate flag {arg}")));
             }
             options.grants.streams |= flag;
+            continue;
+        }
+        #[cfg(feature = "ordered-provider")]
+        if arg == "--args" {
+            if std::mem::replace(&mut grant_args, true) {
+                return Err(Failure::diagnostic("duplicate flag --args"));
+            }
             continue;
         }
         if arg == "--dims" {
@@ -279,11 +292,19 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(if cfg!(feature = "ordered-provider") {
-                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdout] [--stderr] [--json]"
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdout] [--stderr] [--args] [--json] [-- WORD...]"
             } else {
                 "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
             }));
         }
+    }
+    #[cfg(feature = "ordered-provider")]
+    if grant_args {
+        options.grants.args = Some(words);
+    } else if !words.is_empty() {
+        return Err(Failure::diagnostic(
+            "application arguments after -- require --args",
+        ));
     }
     Ok(())
 }
@@ -360,26 +381,22 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             options,
         );
     }
+    let flat = |bytes| flat_wire::Metadata::decode(bytes).ok_or_else(invalid);
+    #[cfg(feature = "ordered-provider")]
+    if let Some((slots, provider, bytes)) = wire::split_provider(bytes) {
+        let metadata = flat(bytes)?;
+        let sites = metadata.site_count();
+        let mut invocation = provider::Invocation::prepare(provider, slots, sites, &options)?;
+        return flat::run(metadata, options, Some(&mut *invocation));
+    }
     if bytes.starts_with(flat_wire::MAGIC) {
-        return flat::run(
-            flat_wire::Metadata::decode(bytes).ok_or_else(invalid)?,
-            options,
-        );
+        let metadata = flat(bytes)?;
+        if metadata.needs_host() != [false; 2] {
+            return Err(invalid().into());
+        }
+        return flat::run(metadata, options, None);
     }
     let metadata = Metadata::decode(bytes).ok_or_else(invalid)?;
-    #[cfg(not(feature = "ordered-provider"))]
-    if metadata.provider.is_some() {
-        return Err(invalid().into());
-    }
-    #[cfg(feature = "ordered-provider")]
-    let provider = provider::Invocation::prepare(
-        metadata.provider.ok_or_else(invalid)?,
-        metadata.result,
-        metadata.slots,
-        metadata.site_count(),
-        &options,
-    )?;
-    #[cfg(not(feature = "ordered-provider"))]
     let snapshot = options
         .snapshot
         .map(|path| {
@@ -509,33 +526,9 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             }
         }
     }
-    #[cfg(feature = "ordered-provider")]
-    return run_provider(provider, args, &metadata);
-    #[cfg(not(feature = "ordered-provider"))]
     run_scalar(args, snapshot, &metadata)
 }
 
-#[cfg(feature = "ordered-provider")]
-fn run_provider(
-    mut provider: provider::Invocation,
-    mut args: Vec<u64>,
-    metadata: &Metadata<'static>,
-) -> Result<String, Rejection<'static>> {
-    let mut result = provider.result_buffer()?;
-    let context_slot = args.len();
-    let context = provider.prepare_call(&mut args);
-    args[context_slot] = (&raw const context) as u64;
-    // A two-lane failure writes four words. No provider kernel may use one.
-    let mut failure = [0; 4];
-    // The verified signature matches the metadata result width. Arguments
-    // and the synchronous provider context remain live until entry returns.
-    let status = unsafe {
-        tessera_launcher_entry_v1(args.as_ptr(), result.as_mut_ptr(), failure.as_mut_ptr())
-    };
-    provider.finish(&result, status, failure, metadata)
-}
-
-#[cfg(not(feature = "ordered-provider"))]
 fn run_scalar(
     args: Vec<u64>,
     snapshot: Option<(&str, &'static str)>,

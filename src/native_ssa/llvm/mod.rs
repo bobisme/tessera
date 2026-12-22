@@ -126,7 +126,7 @@ fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::F32 => "float",
         Scalar::F64 => "double",
         Scalar::Bool => "i1",
-        Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
+        Scalar::Utf8 | Scalar::Rows | Scalar::Byte => unreachable!("opaque storage"),
     }
 }
 
@@ -322,7 +322,9 @@ impl FunctionEmitter<'_, '_> {
                         Type::BOOL => {
                             writeln!(self.ir, "  {value} = trunc i64 {value}.word to i1").unwrap()
                         }
-                        Type::I64 | Type::Scalar(Scalar::Utf8 | Scalar::Rows) => unreachable!(),
+                        Type::I64 | Type::Scalar(Scalar::Utf8 | Scalar::Rows | Scalar::Byte) => {
+                            unreachable!()
+                        }
                     }
                 }
             }
@@ -354,7 +356,9 @@ impl FunctionEmitter<'_, '_> {
                 }
                 Type::F64 => writeln!(self.ir, "  {name} = bitcast double {value} to i64").unwrap(),
                 Type::BOOL => writeln!(self.ir, "  {name} = zext i1 {value} to i64").unwrap(),
-                Type::Scalar(Scalar::Utf8 | Scalar::Rows) => unreachable!("opaque storage"),
+                Type::Scalar(Scalar::Utf8 | Scalar::Rows | Scalar::Byte) => {
+                    unreachable!("opaque storage")
+                }
             }
             self.write_word(base, word, &format!("{name}.ptr"), &name);
             word += match ty {
@@ -392,7 +396,7 @@ impl FunctionEmitter<'_, '_> {
                 .unwrap();
                 self.texts.push(text.clone());
             }
-            Op::EmptyText | Op::EmptySpan | Op::EmptyRows => writeln!(
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes => writeln!(
                 self.ir,
                 "  {} = insertvalue {BUFFER} zeroinitializer, i64 0, 0",
                 Name(results[0])
@@ -625,7 +629,7 @@ impl FunctionEmitter<'_, '_> {
         writeln!(self.ir, "{key}.access:").unwrap();
         let (storage, align) = match element {
             Scalar::Bool => ("i8", 1),
-            Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
+            Scalar::Utf8 | Scalar::Rows | Scalar::Byte => unreachable!("opaque storage"),
             Scalar::F32 => ("float", 4),
             Scalar::I64 | Scalar::F64 => (scalar_type(element), 8),
         };

@@ -1,5 +1,6 @@
 //! Materialize the packaged provider contract without embedding a source
 //! evaluator: typed sites, package ceilings and complete diagnostics.
+use super::super::flat_launcher::Provided;
 use super::*;
 use crate::FailureClass;
 use crate::composite::scalars::{
@@ -9,8 +10,11 @@ use crate::composite::scalars::{
 };
 use crate::modules::{Capability, EffectGrants, EffectProvider, IoError};
 use crate::native_ssa::launcher::{
-    Launcher, append_count, append_text, json, provider_wire as wire, tag,
+    Launcher, append_count, append_text, json, provider_wire as wire,
 };
+
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments and explicit file reads by String key";
+const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// Every modeled error the packaged provider can return, in both spellings.
 const ERRORS: [(IoError, wire::IoError); 12] = [
@@ -39,6 +43,7 @@ impl EffectProvider for Bound {
         let binding = match capability {
             Capability::Stdout => wire::STDOUT,
             Capability::Stderr => wire::STDERR,
+            Capability::Arguments => wire::ARGS,
             Capability::ReadText | Capability::ReadFile => wire::FILES,
             _ => return false,
         };
@@ -61,6 +66,8 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::PrintError => wire::Op::PrintError,
             HostOp::ReadBytes if text_key => wire::Op::ReadBytes,
             HostOp::TryReadBytes if text_key => wire::Op::TryReadBytes,
+            HostOp::Process(ProcessOp::Args) => wire::Op::Args,
+            HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } if text_key => wire::Op::WithFile,
@@ -72,9 +79,7 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         ScalarOp::Stream(StreamOp::Cancel) if file_stream(&source.slots[step.src]) => {
             wire::Op::CancelStream
         }
-        ScalarOp::Text(TextOp::Length, _)
-            if source.slots[step.src] == Kind::Bytes || byte_sequence(&source.slots[step.src]) =>
-        {
+        ScalarOp::Text(TextOp::Length, _) if byte_sequence(&source.slots[step.src]) => {
             wire::Op::Length
         }
         // The transform that owns this callback input is refused below.
@@ -110,7 +115,9 @@ impl OrderedPlan<'_> {
                 })
         };
         let step = effects()
-            .find(|step| !native_effects::supports(&step.op))
+            .find(|step| {
+                !native_effects::supports(&step.op) && operation(self.scalar_plan(), step).is_err()
+            })
             .or_else(|| effects().next())?;
         let mut failure = unsupported(step.op.name(), message);
         failure.declaration = step.origin.clone().map(Box::new);
@@ -125,10 +132,7 @@ impl OrderedPlan<'_> {
         let linked = self.linked();
         let source = self.scalar_plan();
         let refuse = |step: &Step| {
-            let mut failure = unsupported(
-                step.op.name(),
-                "standalone native effects support stdout, stderr and explicit file reads by String key",
-            );
+            let mut failure = unsupported(step.op.name(), REFUSAL);
             failure.declaration = step.origin.clone().map(Box::new);
             failure.call = step.call.clone().map(Box::new);
             linked.execution_failure(failure)
@@ -138,68 +142,54 @@ impl OrderedPlan<'_> {
             .iter()
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
-        // Stdio entries keep the layout that older launchers understand.
-        let extended = operations.iter().flatten().any(|op| !op.is_stdio());
         let mut payload = Vec::new();
-        if extended {
-            payload.push(wire::EXTENDED);
-        }
-        let result = Output::encode(source, extended, &mut payload)?;
-        let mut params = source
-            .inputs
-            .iter()
-            .map(|kind| {
-                plain_type(kind)
-                    .or_else(|| (*kind == Kind::String).then_some(Type::TEXT))
-                    .ok_or_else(|| {
-                        unsupported(
-                            "entry",
-                            "standalone effects require primitive or String inputs",
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let (admission, slots) = source.launcher_admission(linked)?;
+        let (_, slots) = source.launcher_admission(linked)?;
         self.check_disclosure(false)?;
-        let allowed = with_bindings(wire::STDOUT | wire::STDERR | wire::FILES, |bindings| {
+        let every = wire::BINDINGS as u8 - 1;
+        let allowed = with_bindings(every, |bindings| {
             self.with_bindings(bindings, |bindings| {
                 source.check_flow(bindings, false)?;
                 let permits =
                     |capability| bindings.preflight_grant(capability, &[], [None; 2]).is_ok();
                 Ok((u8::from(permits(Capability::Stdout)) * wire::STDOUT)
-                    | (u8::from(permits(Capability::Stderr)) * wire::STDERR))
+                    | (u8::from(permits(Capability::Stderr)) * wire::STDERR)
+                    | (u8::from(permits(Capability::Arguments)) * wire::ARGS))
             })
         })?;
         payload.push(allowed);
-        if extended {
-            let ceilings = self.read_ceilings();
-            append_count(&mut payload, ceilings.len())?;
-            for keys in ceilings {
-                append_count(&mut payload, keys.len())?;
-                for key in keys {
-                    let key = key.to_str().ok_or_else(|| {
-                        unsupported("entry", "a package read ceiling needs Unicode file keys")
-                    })?;
-                    append_text(&mut payload, key)?;
-                }
+        let ceilings = self.read_ceilings();
+        append_count(&mut payload, ceilings.len())?;
+        for keys in ceilings {
+            append_count(&mut payload, keys.len())?;
+            for key in keys {
+                let key = key.to_str().ok_or_else(|| {
+                    unsupported("entry", "a package read ceiling needs Unicode file keys")
+                })?;
+                append_text(&mut payload, key)?;
             }
         }
-        let bindings = if extended {
-            wire::BINDINGS as u8
-        } else {
-            wire::FILES
-        };
-        for mask in 0..bindings {
+        for mask in 0..wire::BINDINGS as u8 {
             let failure = with_bindings(mask, |bindings| self.preflight(bindings)).err();
             append_diagnostic(&mut payload, failure.as_ref())?;
         }
-        if extended {
-            payload.push(u8::from(result.error_slot.is_some()));
-        } else if result.error_slot.is_none() {
-            append_no_errors(&mut payload)?;
-        }
-        if let Some(slot) = result.error_slot {
-            append_errors(&mut payload, extended, |error| {
+        let entry_error = match (&source.result_layout, source.output_kinds.as_slice()) {
+            (Layout::Leaf(slot), [Kind::Result(_, error)]) if **error == Kind::IoError => {
+                Some(*slot)
+            }
+            // Its report also names where the I/O error came from.
+            (Layout::Leaf(_), [Kind::Result(_, error)])
+                if linked.is_main() && wraps_io_error(error, linked) =>
+            {
+                return Err(unsupported(
+                    "entry",
+                    "a packaged main cannot return an error set that contains IOError",
+                ));
+            }
+            _ => None,
+        };
+        payload.push(u8::from(entry_error.is_some()));
+        if let Some(slot) = entry_error {
+            append_template(&mut payload, |error| {
                 let mut values = vec![Scalar::Unit; slots];
                 values[slot] = Scalar::Result(Err(Scalar::IoError(IoFailure {
                     error,
@@ -213,12 +203,14 @@ impl OrderedPlan<'_> {
         }
 
         let last_uses = last_uses(source, &operations);
-        self.with_native_effects(|verified, entry, invocation| {
+        self.lower_effects(false, |verified, entry| {
             let module = verified.ssa();
-            check_sites_run_once(&module, entry)?;
-            append_count(&mut payload, invocation.plan.literals.len())?;
-            for literal in &invocation.plan.literals {
-                append_text(&mut payload, literal)?;
+            if let Some(index) = repeated_handle(&module, entry, |index| {
+                operations[index].is_some_and(wire::Op::makes_handle)
+            }) {
+                let mut failure = refuse(&source.steps[index]);
+                failure.message = failure.message.replace(REFUSAL, REPEATED);
+                return Err(failure);
             }
             for (index, (step, op)) in source.steps.iter().zip(&operations).enumerate() {
                 let Some(op) = *op else {
@@ -240,25 +232,20 @@ impl OrderedPlan<'_> {
                         unsupported(step.op.name(), "missing typed provider failure site")
                     })?;
                 append_count(&mut payload, site)?;
-                if extended {
-                    let scope = match step.op {
-                        ScalarOp::WithFile { scope, .. } | ScalarOp::ReadUpTo { scope } => scope,
-                        _ => 0,
-                    };
-                    append_count(&mut payload, scope)?;
-                    if op.makes_value() {
-                        append_count(&mut payload, last_uses[index])?;
-                    }
-                } else if op != wire::Op::PrintOrFail {
-                    append_no_errors(&mut payload)?;
-                    continue;
+                let scope = match step.op {
+                    ScalarOp::WithFile { scope, .. } | ScalarOp::ReadUpTo { scope } => scope,
+                    _ => 0,
+                };
+                append_count(&mut payload, scope)?;
+                if op.makes_handle() {
+                    append_count(&mut payload, last_uses[index])?;
                 }
                 for phase in op.io() {
                     let operation = match *phase {
                         "" => step.op.name().to_string(),
                         phase => format!("{}.{phase}", step.op.name()),
                     };
-                    append_errors(&mut payload, extended, |error| {
+                    append_template(&mut payload, |error| {
                         let failure = match step.op {
                             // An unmodeled operation aborts at this exact site.
                             ScalarOp::Host(op, _) if !op.returns_result() => {
@@ -289,122 +276,27 @@ impl OrderedPlan<'_> {
                     append_diagnostic(&mut payload, Some(&failure))?;
                 }
             }
-            let signature = &module.functions[entry.0].signature;
-            params.push(Type::I64);
-            params.extend(std::iter::repeat_n(
-                Type::TEXT,
-                invocation.plan.literals.len(),
-            ));
-            if entry != FunctionId(0)
-                || signature.params != params
-                || signature.results != result.words
-                || !verified.contracts()[&entry]
-                    .results
-                    .iter()
-                    .all(|&mode| mode == ResultMode::Scalar)
-            {
-                return Err(unsupported(
-                    "entry",
-                    "invalid standalone provider entry ABI",
-                ));
-            }
-            let launcher = Launcher::provider(
-                module,
-                entry,
-                linked,
-                admission,
+            let provided = Provided {
+                payload: &payload,
                 slots,
-                &payload,
-                source.inputs.len(),
-                result.header_type,
-            )?;
+            };
+            let launcher = source.flat_launcher(linked, verified, entry, Some(provided))?;
             Ok(consume(module, launcher))
         })?
     }
 }
 
-struct Output {
-    header_type: Type,
-    error_slot: Option<usize>,
-    words: Vec<Type>,
-}
-
-impl Output {
-    fn encode(
-        source: &Plan,
-        extended: bool,
-        payload: &mut Vec<u8>,
-    ) -> Result<Self, ExecutionFailure> {
-        let published = |kind: &Kind| {
-            Ok::<_, ExecutionFailure>(match kind {
-                Kind::Unit => (wire::Value::Unit, None),
-                Kind::Bytes => (wire::Value::Bytes, Some(Type::I64)),
-                kind if byte_sequence(kind) => (wire::Value::Chunks, Some(Type::I64)),
-                kind => {
-                    let ty = plain_type(kind).ok_or_else(|| {
-                        unsupported(
-                            "entry",
-                            "standalone effects require unrefined primitive, Bytes, Seq Bytes or Unit results",
-                        )
-                    })?;
-                    (wire::Value::Word(tag(ty)?), Some(ty))
-                }
-            })
-        };
-        match (&source.result_layout, source.output_kinds.as_slice()) {
-            (Layout::Leaf(slot), [kind]) => {
-                let (kind, error_slot) = match kind {
-                    Kind::Result(ok, error) if **error == Kind::IoError => {
-                        (ok.as_ref(), Some(*slot))
-                    }
-                    kind => (kind, None),
-                };
-                let (value, word) = published(kind)?;
-                let returns_result = error_slot.is_some();
-                payload.push(
-                    u8::from(word.is_none()) * wire::UNIT_RESULT
-                        | u8::from(returns_result) * wire::RETURNS_RESULT,
-                );
-                if extended && word.is_some() {
-                    payload.push(value.encode());
-                }
-                Ok(Self {
-                    header_type: word.unwrap_or(Type::BOOL),
-                    error_slot,
-                    words: returns_result
-                        .then_some(Type::I64)
-                        .into_iter()
-                        .chain(word)
-                        .chain(returns_result.then_some(Type::I64))
-                        .collect(),
-                })
-            }
-            (Layout::Record(fields), kinds)
-                if !fields.is_empty()
-                    && fields.len() == kinds.len()
-                    && fields.iter().all(|(_, layout)| layout.leaf().is_some()) =>
-            {
-                payload.push(wire::FIELD_LAYOUT);
-                append_count(payload, fields.len())?;
-                let mut words = Vec::new();
-                for ((name, _), kind) in fields.iter().zip(kinds) {
-                    append_text(payload, name)?;
-                    let (value, word) = published(kind)?;
-                    payload.push(value.encode());
-                    words.extend(word);
-                }
-                Ok(Self {
-                    header_type: Type::BOOL,
-                    error_slot: None,
-                    words,
-                })
-            }
-            _ => Err(unsupported(
-                "entry",
-                "standalone effects require a scalar result or a flat named record",
-            )),
-        }
-    }
+/// Whether a member of this error set has an I/O error in its payload.
+fn wraps_io_error(error: &Kind, linked: &Linked) -> bool {
+    let (Kind::ErrorSet(ids), Some(types)) = (error, &linked.linked_types) else {
+        return false;
+    };
+    ids.iter()
+        .flat_map(|id| types.cases.get(id).into_iter().flatten())
+        .any(|case| {
+            case.payload_kinds(error, &types.names)
+                .is_ok_and(|payload| payload.contains(&Kind::IoError))
+        })
 }
 
 fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>) -> T) -> T {
@@ -415,6 +307,9 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     if mask & wire::STDERR != 0 {
         grants = grants.stderr();
     }
+    if mask & wire::ARGS != 0 {
+        grants = grants.args();
+    }
     use_bindings(&mut EffectBindings::new(
         &mut Bound(mask),
         &grants,
@@ -423,90 +318,70 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     ))
 }
 
-/// Refuse a module that could dispatch one provider site twice. `last_uses`
-/// frees values in step order, which is only sound without repetition: the
-/// entry must be acyclic, hold every dispatch, and name each site once.
-pub(super) fn check_sites_run_once(
+/// Find a step that could make a second stream or byte sequence. The provider
+/// holds these until a later step makes another, and `last_uses` orders steps
+/// once: each site must be in the entry, once, and on no cycle.
+pub(super) fn repeated_handle(
     module: &Module,
     entry: FunctionId,
-) -> Result<(), ExecutionFailure> {
-    use crate::native_ssa::{Op, Terminator};
-    let refuse = || {
-        unsupported(
-            "entry",
-            "a packaged provider site must run at most once; repeated effects need a different release rule",
-        )
-    };
-    let dispatches = |id: FunctionId| {
-        let function = &module.functions[id.0];
-        function.body.is_none() && function.signature.effects.contains(&Effect::Host)
-    };
+    makes_handle: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    use crate::native_ssa::Op;
     let mut seen = std::collections::BTreeSet::new();
     for (index, function) in module.functions.iter().enumerate() {
-        let Some(body) = &function.body else { continue };
+        let blocks = function.body.iter().flat_map(|body| &body.blocks);
         let mut constants = std::collections::BTreeMap::new();
-        for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
+        for (block, instruction) in blocks
+            .enumerate()
+            .flat_map(|(id, block)| block.instructions.iter().map(move |op| (id, op)))
+        {
             match &instruction.op {
                 Op::Const(Constant::I64(value)) => {
-                    constants.insert(instruction.results[0], *value);
+                    constants.insert(instruction.results[0], *value as usize);
                 }
-                Op::Call(callee, _) if *callee == entry => return Err(refuse()),
-                Op::Call(callee, args) if dispatches(*callee) => {
-                    // A control call's phase separates metering, use and close.
-                    let site = constants.get(&args[1]).copied().ok_or_else(refuse)?;
-                    let phase = constants.get(&args[2]).copied();
-                    if index != entry.0 || !seen.insert((*callee, site, phase)) {
-                        return Err(refuse());
+                Op::Call(callee, args)
+                    if Helper::ALL.iter().any(|helper| {
+                        let callee = &module.functions[callee.0];
+                        callee.body.is_none() && callee.name == helper.spec().0
+                    }) =>
+                {
+                    let Some(site) = constants.get(&args[1]).copied() else {
+                        continue;
+                    };
+                    if makes_handle(site)
+                        && (index != entry.0 || !seen.insert(site) || on_cycle(function, block))
+                    {
+                        return Some(site);
                     }
                 }
                 _ => {}
             }
         }
-        if body.blocks.iter().any(|block| {
-            matches!(
-                block.exit.as_ref().map(|exit| &exit.term),
-                Some(Terminator::TryCall { callee, .. }) if *callee == entry || dispatches(*callee)
-            )
-        }) {
-            return Err(refuse());
-        }
     }
-    // Peel blocks without unvisited predecessors; a cycle never empties.
-    let blocks = &module.functions[entry.0]
-        .body
-        .as_ref()
-        .ok_or_else(refuse)?
-        .blocks;
-    let successors = |block: usize| {
-        let exit = blocks[block].exit.as_ref();
-        exit.into_iter().flat_map(|exit| exit.term.successors())
-    };
-    let mut incoming = vec![0usize; blocks.len()];
-    for target in (0..blocks.len()).flat_map(successors) {
-        incoming[target.1] += 1;
-    }
-    let mut ready: Vec<_> = (0..blocks.len())
-        .filter(|&block| incoming[block] == 0)
-        .collect();
-    let mut peeled = 0;
-    while let Some(block) = ready.pop() {
-        peeled += 1;
-        for target in successors(block) {
-            incoming[target.1] -= 1;
-            if incoming[target.1] == 0 {
+    None
+}
+
+/// Whether control can return to `block` after leaving it.
+fn on_cycle(function: &crate::native_ssa::Function, block: usize) -> bool {
+    let blocks = &function.body.as_ref().expect("function with blocks").blocks;
+    let mut seen = vec![false; blocks.len()];
+    let mut ready = vec![block];
+    while let Some(from) = ready.pop() {
+        let exit = blocks[from].exit.iter();
+        for target in exit.flat_map(|exit| exit.term.successors()) {
+            if target.1 == block {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[target.1], true) {
                 ready.push(target.1);
             }
         }
     }
-    if peeled == blocks.len() {
-        Ok(())
-    } else {
-        Err(refuse())
-    }
+    false
 }
 
-/// The last step that can use each site's byte or stream value. A slot that
-/// can hold a handle carries every value its operands carry.
+/// The last step that can use each site's handle. A slot that can hold a
+/// handle carries every handle that its operands carry.
 fn last_uses(source: &Plan, operations: &[Option<wire::Op>]) -> Vec<usize> {
     const FOREVER: usize = u32::MAX as usize;
     let holds = |kind: &Kind| {
@@ -527,7 +402,7 @@ fn last_uses(source: &Plan, operations: &[Option<wire::Op>]) -> Vec<usize> {
                 values.insert(value);
             }
         }
-        if operations[index].is_some_and(wire::Op::makes_value) {
+        if operations[index].is_some_and(wire::Op::makes_handle) {
             last[index] = index;
             values.insert(index);
         }
@@ -542,26 +417,6 @@ fn last_uses(source: &Plan, operations: &[Option<wire::Op>]) -> Vec<usize> {
         Ok::<_, ()>(())
     });
     last
-}
-
-/// An extended payload isolates the I/O error; an original one spells out
-/// each stdio failure.
-fn append_errors(
-    bytes: &mut Vec<u8>,
-    extended: bool,
-    failure: impl Fn(IoError) -> Option<ExecutionFailure>,
-) -> Result<(), ExecutionFailure> {
-    if extended {
-        return append_template(bytes, failure);
-    }
-    for error in [IoError::Denied, IoError::BrokenPipe, IoError::Unavailable] {
-        append_diagnostic(bytes, failure(error).as_ref())?;
-    }
-    Ok(())
-}
-
-fn append_no_errors(bytes: &mut Vec<u8>) -> Result<(), ExecutionFailure> {
-    append_errors(bytes, false, |_| None)
 }
 
 /// Split a rendered failure around its I/O error, then check that the split

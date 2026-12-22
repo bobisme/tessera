@@ -275,21 +275,21 @@ fn first_failure_fixture(
         "committed\n⟨z: 7, write: (), b: true, f: -0, r: 2.5⟩\n".as_bytes()
     );
 
-    let unsupported_source = root.join("effect-fields-owned.tes");
-    fs::write(&unsupported_source, "use std.io (printOrFail as print)\nmain(s) : String → ⟨text: String ∥ effect: Unit⟩ ← ⟨text: s ∥ effect: print(s)⟩\n").unwrap();
+    // An owned field crosses the same boundary, in source order.
+    let source = root.join("effect-fields-owned.tes");
+    fs::write(&source, "use std.io (printOrFail as print)\nmain(s) : String → ⟨text: String ∥ effect: Unit⟩ ← ⟨text: s ∥ effect: print(s)⟩\n").unwrap();
     let binary = root.join(format!("{backend}-fields-owned"));
-    let dump = binary.with_extension("ssa");
-    let rejected = build(&unsupported_source, &binary)
-        .args(["--native-effects", "--json", "--dump-ssa"])
-        .arg(&dump)
-        .output()
-        .unwrap();
-    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
-    assert!(!binary.exists() && !dump.exists());
-    let failure: Value = serde_json::from_slice(&rejected.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target");
-    assert_eq!(
-        failure["message"],
-        "standalone effects require unrefined primitive, Bytes, Seq Bytes or Unit results"
+    success(
+        &build(&source, &binary)
+            .arg("--native-effects")
+            .output()
+            .unwrap(),
     );
+    let actual = call(
+        Command::new(&binary).args(["--stdout", "--json"]),
+        tools,
+        r#"["né"]"#,
+    );
+    success(&actual);
+    assert_eq!(actual.stdout, "né\n⟨text: \"né\", effect: ()⟩\n".as_bytes());
 }

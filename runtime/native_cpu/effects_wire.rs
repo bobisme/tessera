@@ -5,7 +5,19 @@ pub(crate) const TEXT: u64 = 0;
 pub(crate) const TWO_TEXTS: u64 = 1;
 pub(crate) const CONTROL: u64 = 2;
 pub(crate) const TEXT_WORD: u64 = 3;
+/// Text and bytes in.
+pub(crate) const TEXT_BYTES: u64 = 4;
+/// A path and a count in; two status words and an owner of bytes out.
+pub(crate) const BYTES: u64 = 5;
+/// Two status words and an owner of rows out.
+pub(crate) const ARGUMENTS: u64 = 6;
+/// The text form of a native string in; two status words and its text out.
+pub(crate) const DECODE: u64 = 7;
+
+/// Phases of [`CONTROL`] that no operation owns: a source step, and whether
+/// two I/O failures hold the same error.
 pub(crate) const STEP: u64 = 2;
+pub(crate) const SAME: u64 = 3;
 
 #[repr(C)]
 pub(crate) struct Context {

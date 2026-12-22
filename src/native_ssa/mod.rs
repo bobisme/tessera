@@ -4,6 +4,7 @@
 
 pub(crate) mod bounds;
 pub(crate) mod builder;
+pub(crate) mod bytes;
 mod check;
 #[cfg(feature = "native-cranelift")]
 pub(crate) mod clif;

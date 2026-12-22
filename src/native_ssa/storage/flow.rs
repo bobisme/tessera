@@ -359,7 +359,7 @@ impl Flow<'_> {
             state.redefine(value, at)?;
         }
         match instruction.op {
-            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::Text(_) => {
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes | Op::Text(_) => {
                 let result = instruction.results[0];
                 state.handles.insert(
                     result,
@@ -367,7 +367,7 @@ impl Flow<'_> {
                         root: result,
                         writable: false,
                         length: (!matches!(instruction.op, Op::Text(_))).then_some(0),
-                        stable_text: !matches!(instruction.op, Op::EmptySpan),
+                        stable_text: !matches!(instruction.op, Op::EmptySpan | Op::EmptyBytes),
                     },
                 );
             }

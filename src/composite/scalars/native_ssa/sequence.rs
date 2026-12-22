@@ -703,6 +703,7 @@ pub(super) struct Publication {
     allocation: SiteId,
     /// Copies for the other owned lanes of the rows profile.
     rows: Option<(FunctionId, super::text::Publication)>,
+    bytes: Option<FunctionId>,
 }
 
 impl Publication {
@@ -721,6 +722,7 @@ impl Publication {
             .transpose()?;
         Ok(Self {
             rows: copy_rows,
+            bytes: rows.and_then(|access| access.bytes).map(|[copy, _]| copy),
             copy: declare(Helper::Copy, module, contracts)?,
             allocation: site(
                 module,
@@ -739,7 +741,9 @@ impl Publication {
     /// Whether a lane of this type needs an independent owner to leave its
     /// scope. Text keeps its own rules outside the rows profile.
     pub(super) fn copies(self, ty: Type) -> bool {
-        ty == BUFFER || self.rows.is_some() && matches!(ty, Type::ROWS | Type::TEXT)
+        ty == BUFFER
+            || self.rows.is_some() && matches!(ty, Type::ROWS | Type::TEXT)
+            || self.bytes.is_some() && ty == Type::BYTES
     }
 
     pub(super) fn emit(
@@ -753,6 +757,7 @@ impl Publication {
         let copy = match (ty, self.rows) {
             (Type::TEXT, Some((_, text))) => return text.emit(builder, block, input, metadata),
             (Type::ROWS, Some((copy, _))) => copy,
+            (Type::BYTES, _) => self.bytes.expect("admitted bytes lane"),
             _ => self.copy,
         };
         let output = builder.emit(*block, Op::Call(copy, vec![input]), metadata.clone())?;

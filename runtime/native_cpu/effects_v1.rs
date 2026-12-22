@@ -1,7 +1,7 @@
 //! Private synchronous transport to an invocation's production provider.
 #[path = "effects_wire.rs"]
 pub(crate) mod wire;
-use wire::{CONTROL, Context, TEXT, TEXT_WORD, TWO_TEXTS};
+use wire::{ARGUMENTS, BYTES, CONTROL, Context, DECODE, TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS};
 
 // The generated call's first word is a live invocation context. All word
 // arrays are sized by the verified external signature. No callback outlives
@@ -32,4 +32,24 @@ pub unsafe extern "C" fn nc_effect_control_v1(a: *const u64, r: *mut u64, _: *mu
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_effect_text_word_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe { forward(TEXT_WORD, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_text_bytes_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(TEXT_BYTES, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_bytes_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(BYTES, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_args_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(ARGUMENTS, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_decode_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(DECODE, a, r) }
 }

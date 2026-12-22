@@ -22,6 +22,10 @@ pub const MAX_FIELDS: usize = 64;
 const OPTION: u8 = 12;
 const TUPLE: u8 = 13;
 const RUNE: u8 = 14;
+/// Results of an entry with effects.
+const BYTES: u8 = 15;
+const IO_ERROR: u8 = 16;
+const CHUNKS: u8 = 17;
 /// Introduces a general layout, or marks an argument that has one.
 const VALUES: u8 = 21;
 const UNIT: u8 = 22;
@@ -82,6 +86,12 @@ pub enum Kind {
     Rune,
     /// `buffer<rows>`: a table, or a sequence with a Rune or String field.
     Rows(Container, RowField, Option<RowField>),
+    /// One owner of raw bytes.
+    Bytes,
+    /// An I/O failure interned by the invocation.
+    IoError,
+    /// A byte sequence held by the invocation.
+    Chunks,
 }
 
 impl Kind {
@@ -94,6 +104,9 @@ impl Kind {
             Self::Pairs => 7,
             Self::OptionalInt => 10,
             Self::Rune => RUNE,
+            Self::Bytes => BYTES,
+            Self::IoError => IO_ERROR,
+            Self::Chunks => CHUNKS,
             Self::Rows(container, key, value) => {
                 ROWS | (container as u8) << 4 | value.map_or(0, |v| v as u8) << 2 | key as u8
             }
@@ -106,6 +119,9 @@ impl Kind {
             7 => Self::Pairs,
             10 => Self::OptionalInt,
             RUNE => Self::Rune,
+            BYTES => Self::Bytes,
+            IO_ERROR => Self::IoError,
+            CHUNKS => Self::Chunks,
             _ if tag & 0xc0 == ROWS => {
                 let key = RowField::decode(tag & 3)?;
                 let value = match tag >> 2 & 3 {
@@ -145,6 +161,9 @@ impl Kind {
             Self::Sequence => "Seq Int",
             Self::Pairs => "Seq (Int, Int)",
             Self::OptionalInt => "Option Int",
+            Self::Bytes => "Bytes",
+            Self::IoError => "IOError",
+            Self::Chunks => "Seq Bytes",
         })
     }
 
@@ -158,7 +177,12 @@ impl Kind {
     }
 
     pub fn is_span(self) -> bool {
-        !matches!(self, Self::Scalar(_) | Self::OptionalInt | Self::Rune)
+        matches!(self, Self::Sequence | Self::Pairs | Self::Rows(..))
+    }
+
+    /// Whether only an invocation with effects makes this value.
+    pub fn needs_host(self) -> bool {
+        matches!(self, Self::Bytes | Self::IoError | Self::Chunks)
     }
 
     /// Whether only a launcher with [`TEXT_FEATURE`] decodes this tag.
@@ -169,7 +193,7 @@ impl Kind {
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
-            Self::Rune => 1,
+            Self::Rune | Self::IoError | Self::Chunks => 1,
             _ => 2,
         }
     }
@@ -642,6 +666,21 @@ impl<'a> Metadata<'a> {
             }
     }
 
+    /// Whether an argument holds a value that only an effect makes, or a
+    /// result does.
+    pub fn needs_host(&self) -> [bool; 2] {
+        let holds = |value: &Value<'_>| {
+            let mut found = false;
+            value.lanes(&mut |kind| found |= kind.is_some_and(Kind::needs_host));
+            found
+        };
+        [
+            self.params.iter().any(holds),
+            matches!(self.result, Output::Single(kind) if kind.needs_host())
+                || self.result.values().any(holds),
+        ]
+    }
+
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.
     pub fn needs_values(&self) -> bool {
         let mut sites = Cursor(self.sites);
@@ -650,6 +689,10 @@ impl<'a> Metadata<'a> {
             .any(|value| !matches!(value, Value::Leaf(_)))
             || self.result.values().any(Value::needs_values)
             || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Shape)
+    }
+
+    pub fn site_count(&self) -> usize {
+        self.site_count
     }
 
     pub fn site(&self, index: usize) -> Option<Site<'a>> {

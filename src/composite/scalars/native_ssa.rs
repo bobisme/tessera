@@ -101,18 +101,18 @@ struct Prepared<'a> {
 }
 
 #[derive(Clone, Copy)]
-// Select a single entry ABI. Collection spans, snapshot collectors, and
-// ordered provider contexts cannot be combined by the lowerer.
+// Select a single entry ABI. Only general values combine with a provider
+// context, and nothing combines with snapshot collectors.
 enum Profile<'host, 'plan> {
     Primitive,
     Text,
     Aggregates,
     Sequence,
     Tables,
-    /// Tables, with owned lanes inside variants and across every join.
-    Values,
+    /// Tables, with owned lanes inside variants and across every join. A host
+    /// adds ordered effects and the values they make.
+    Values(Option<&'host effects::EffectPlan<'plan>>),
     Snapshots,
-    Effects(&'host effects::EffectPlan<'plan>),
 }
 
 /// A specialization request for an existing ranked helper. The adapter must
@@ -206,7 +206,7 @@ impl Plan {
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, Profile::Values, None)
+        self.lower_native(Some(linked), None, Profile::Values(None), None)
     }
 
     pub(in crate::composite) fn lower_native_snapshots(
@@ -236,16 +236,15 @@ impl Plan {
         let snapshots = matches!(profile, Profile::Snapshots);
         self.check_disclosure(snapshots)?;
         let with_text = matches!(profile, Profile::Text);
-        let with_values = matches!(profile, Profile::Values);
+        let with_values = matches!(profile, Profile::Values(_));
         let with_tables = with_values || matches!(profile, Profile::Tables);
         let with_sequence = with_tables || matches!(profile, Profile::Sequence);
         let with_rows = with_values || with_tables && self.slots.iter().any(rows::held);
         let host = match profile {
-            Profile::Effects(host) => Some(host),
+            Profile::Values(host) => host,
             _ => None,
         };
-        let aggregates =
-            matches!(profile, Profile::Aggregates | Profile::Effects(_)) || with_sequence;
+        let aggregates = matches!(profile, Profile::Aggregates) || with_sequence;
         let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
             plain_type(kind).or_else(|| {
@@ -276,13 +275,12 @@ impl Plan {
         let types = linked
             .and_then(|linked| linked.linked_types.as_ref())
             .unwrap_or(&empty);
-        let leaves = if host.is_some() {
-            aggregate::Leaves::Effects
-        } else if with_sequence {
+        let leaves = if with_sequence {
             aggregate::Leaves::Spans {
                 tables: with_tables,
                 rows: with_rows,
                 values: with_values,
+                host: host.is_some(),
             }
         } else {
             aggregate::Leaves::Plain
@@ -293,7 +291,10 @@ impl Plan {
             } else if with_rows && rows::row(kind).is_some() {
                 Ok(Shape::rows(kind))
             } else {
-                if with_sequence && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_)) {
+                if with_sequence
+                    && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_))
+                    && !(host.is_some() && effects::held(kind))
+                {
                     return Err(COLLECTIONS);
                 }
                 let shape = Shape::of_profile(kind, types, leaves)?;
@@ -329,8 +330,8 @@ impl Plan {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(host) = host {
-            input_shapes.extend(host.hidden_inputs());
+        if host.is_some() {
+            input_shapes.push(effects::EffectPlan::hidden_input());
         }
         let mut outputs = self.output_kinds.iter();
         let results = if aggregates {
@@ -409,6 +410,8 @@ impl Plan {
                         sequence::OWNED
                     } else if ty == Type::ROWS {
                         rows::OWNED
+                    } else if ty == Type::BYTES {
+                        crate::native_ssa::bytes::OWNED
                     } else {
                         ResultMode::Scalar
                     }
@@ -435,7 +438,7 @@ impl Plan {
         let mut can_fail = false;
         let text = matches!(
             profile,
-            Profile::Text | Profile::Aggregates | Profile::Tables | Profile::Effects(_)
+            Profile::Text | Profile::Aggregates | Profile::Tables
         )
         .then(|| text::Plan::new(self))
         .or_else(|| with_values.then(|| text::Plan::direct(self)));
@@ -449,7 +452,9 @@ impl Plan {
             reason: None,
         };
         let access = with_rows
-            .then(|| rows::Access::new(&mut module, &mut contracts, &entry_metadata))
+            .then(|| {
+                rows::Access::new(&mut module, &mut contracts, &entry_metadata, host.is_some())
+            })
             .transpose()?;
         // Checked host plans evaluate contracts. Inner clauses precede outer ones.
         let clauses: Vec<_> = self
@@ -702,6 +707,7 @@ impl Plan {
                 };
                 let origin = module.add_origin(origin);
                 let meter = host
+                    .filter(|host| host.metered)
                     .map(|_| effects::EffectPlan::meter(&mut module, &mut contracts, origin))
                     .transpose()?;
                 let mut site = |message: &str| {

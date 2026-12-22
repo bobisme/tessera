@@ -64,6 +64,10 @@ pub(super) enum Shape {
     /// The rows of a map or set, whose order carries no meaning. A sequence of
     /// rows is a `Leaf`: both have one lane type, but not one equality.
     Table,
+    /// An interned I/O failure. Equality compares its error, not its site.
+    Error,
+    /// A stream or byte sequence held by the invocation. It has no equality.
+    Handle,
     Product(Vec<Self>),
     Tagged(Vec<(Case, Self)>),
 }
@@ -72,8 +76,6 @@ pub(super) enum Shape {
 #[derive(Clone, Copy)]
 pub(super) enum Leaves {
     Plain,
-    /// Opaque handles of ordered host effects.
-    Effects,
     /// Flat i64 spans inside tuples, records, Option and Result.
     Spans {
         tables: bool,
@@ -81,7 +83,18 @@ pub(super) enum Leaves {
         rows: bool,
         /// Variant payloads, also of opaque types, hold any admitted lane.
         values: bool,
+        /// Bytes, native strings, I/O errors and handles of ordered effects.
+        host: bool,
     },
+}
+
+/// What a lane holds besides its type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lane {
+    Value,
+    Table,
+    Error,
+    Handle,
 }
 
 impl Shape {
@@ -112,16 +125,12 @@ impl Shape {
             .checked_sub(1)
             .ok_or("aggregate layout is too complex")?;
         budget.set(remaining);
-        let effects = matches!(leaves, Leaves::Effects);
+        let host = matches!(leaves, Leaves::Spans { host: true, .. });
         let rows = matches!(leaves, Leaves::Spans { rows: true, .. });
         let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves);
         // Outside the value profile no span owner enters a variant payload.
         let values = matches!(leaves, Leaves::Spans { values: true, .. });
-        let payload_leaves = if effects || values {
-            leaves
-        } else {
-            Leaves::Plain
-        };
+        let payload_leaves = if values { leaves } else { Leaves::Plain };
         let payload = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves);
         let nominal = |ids: &[Nominal]| {
             let mut cases = Vec::new();
@@ -152,12 +161,11 @@ impl Shape {
             _ if rows && super::rows::row(kind).is_some() => Self::rows(kind),
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
-            Kind::Bytes | Kind::IoError if effects => Self::Leaf(Type::I64),
-            _ if effects
-                && (super::effects::file_stream(kind) || super::effects::byte_sequence(kind)) =>
-            {
-                Self::Leaf(Type::I64)
-            }
+            // Any argument that is not UTF-8 has an injective text form.
+            Kind::NativeString if host => Self::Leaf(Type::TEXT),
+            Kind::Bytes if host => Self::Leaf(Type::BYTES),
+            Kind::IoError if host => Self::Error,
+            _ if host && super::effects::held(kind) => Self::Handle,
             Kind::Tuple(fields) => {
                 Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?)
             }
@@ -199,7 +207,7 @@ impl Shape {
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) | Self::Table => 1,
+            Self::Leaf(_) | Self::Table | Self::Error | Self::Handle => 1,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
@@ -256,15 +264,17 @@ impl Shape {
         self.lanes(&mut |ty, _| types.push(ty));
     }
 
-    /// The type of every lane in order, and whether it holds a table.
-    pub(super) fn lanes(&self, lane: &mut impl FnMut(Type, bool)) {
+    /// The type and meaning of every lane in order.
+    pub(super) fn lanes(&self, lane: &mut impl FnMut(Type, Lane)) {
         match self {
             Self::Empty => (),
-            Self::Leaf(ty) => lane(*ty, false),
-            Self::Table => lane(Type::ROWS, true),
+            Self::Leaf(ty) => lane(*ty, Lane::Value),
+            Self::Table => lane(Type::ROWS, Lane::Table),
+            Self::Error => lane(Type::I64, Lane::Error),
+            Self::Handle => lane(Type::I64, Lane::Handle),
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
             Self::Tagged(cases) => {
-                lane(Type::I64, false);
+                lane(Type::I64, Lane::Value);
                 cases.iter().for_each(|(_, payload)| payload.lanes(lane));
             }
         }
@@ -340,13 +350,16 @@ impl Emit<'_, '_> {
                     Type::TEXT => return self.one(Op::EmptyText),
                     super::sequence::BUFFER => return self.one(Op::EmptySpan),
                     Type::ROWS => return self.one(Op::EmptyRows),
+                    Type::BYTES => return self.one(Op::EmptyBytes),
                     Type::Scalar(crate::native_ssa::Scalar::I64) => Constant::I64(0),
                     Type::Scalar(crate::native_ssa::Scalar::F32) => Constant::F32(0),
                     Type::Scalar(crate::native_ssa::Scalar::F64) => Constant::F64(0),
                     Type::Scalar(crate::native_ssa::Scalar::Bool) => Constant::Bool(false),
                     Type::Buffer(_)
                     | Type::Scalar(
-                        crate::native_ssa::Scalar::Utf8 | crate::native_ssa::Scalar::Rows,
+                        crate::native_ssa::Scalar::Utf8
+                        | crate::native_ssa::Scalar::Rows
+                        | crate::native_ssa::Scalar::Byte,
                     ) => {
                         unreachable!("an owned lane cannot be padding")
                     }

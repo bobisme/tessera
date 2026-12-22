@@ -1,5 +1,5 @@
 //! Package the existing storage-verified flat collection profile.
-use super::{Launcher, append_count, append_text, json, unsupported, wire};
+use super::{Launcher, append_count, append_text, json, provider_wire, unsupported, wire};
 use crate::{
     ExecutionFailure,
     modules::Linked,
@@ -31,7 +31,8 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
-        Kind::Rune => Type::I64,
+        Kind::Rune | Kind::IoError | Kind::Chunks => Type::I64,
+        Kind::Bytes => Type::BYTES,
         Kind::Rows(..) => Type::ROWS,
         _ => sequence::BUFFER,
     }
@@ -54,12 +55,20 @@ fn lane_types(value: &Value<'_>) -> Vec<Type> {
 }
 
 impl Launcher {
+    fn flat_metadata(&self) -> Option<metadata::Metadata<'_>> {
+        if !self.flat {
+            return None;
+        }
+        let provided = wire::split_provider(&self.bytes);
+        metadata::Metadata::decode(provided.map_or(&self.bytes, |(_, _, bytes)| bytes))
+    }
+
     pub(crate) fn uses_flat_text(&self) -> bool {
-        self.flat && metadata::Metadata::decode(&self.bytes).is_some_and(|flat| flat.needs_text())
+        self.flat_metadata().is_some_and(|flat| flat.needs_text())
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {
-        self.flat && metadata::Metadata::decode(&self.bytes).is_some_and(|flat| flat.needs_values())
+        self.flat_metadata().is_some_and(|flat| flat.needs_values())
     }
 
     pub(crate) fn flat(
@@ -70,6 +79,7 @@ impl Launcher {
         result: &Output<'_>,
         admission: ExecutionFailure,
         memory_refusal: Option<ExecutionFailure>,
+        provider: Option<(&[u8], usize)>,
     ) -> Result<Self, ExecutionFailure> {
         let module = verified.ssa();
         let signature = &module.functions[entry.0].signature;
@@ -81,10 +91,14 @@ impl Launcher {
                 Type::TEXT => text::OWNED_TEXT,
                 sequence::BUFFER => sequence::OWNED,
                 Type::ROWS => rows::OWNED,
+                Type::BYTES => crate::native_ssa::bytes::OWNED,
                 _ => storage::ResultMode::Scalar,
             })
             .collect();
-        if signature.params != params.iter().flat_map(lane_types).collect::<Vec<_>>()
+        let mut inputs: Vec<_> = params.iter().flat_map(lane_types).collect();
+        // The invocation context follows the entry's own arguments.
+        inputs.extend(provider.map(|_| Type::I64));
+        if signature.params != inputs
             || signature.results != types
             || contract.results != result_modes
             || !contract
@@ -103,7 +117,11 @@ impl Launcher {
                 "flat launcher requires admitted loans and independent result owners",
             ));
         }
-        let helpers = admitted(module);
+        let helpers = if provider.is_some() {
+            crate::composite::scalars::admitted_provider_imports(module)
+        } else {
+            admitted(module)
+        };
         if module.functions.iter().any(|function| {
             function.body.is_none()
                 && !helpers.contains(&(function.name.as_str(), &function.signature))
@@ -153,6 +171,13 @@ impl Launcher {
             };
             let mut failure = linked
                 .native_sequence_failure(module, site, sample)
+                .or_else(|| {
+                    // The provider reports the effect that failed here.
+                    provider?;
+                    let message = "missing native provider diagnostic";
+                    let failure = module.failure_with_message(site, message)?;
+                    Some(linked.execution_failure(failure))
+                })
                 .ok_or_else(|| {
                     unsupported("the flat launcher does not admit this dynamic failure site")
                 })?;
@@ -195,12 +220,25 @@ impl Launcher {
         if bytes.len() > wire::MAX_METADATA_BYTES {
             return Err(unsupported("launcher metadata exceeds its size limit"));
         }
-        if metadata::Metadata::decode(&bytes).is_none() {
+        let Some(flat) = metadata::Metadata::decode(&bytes) else {
             return Err(unsupported(
                 "the entry layout exceeds the launcher's limits",
             ));
+        };
+        let [argument, result_needs] = flat.needs_host();
+        if argument || result_needs && provider.is_none() {
+            return Err(unsupported(
+                "only an effect makes Bytes, Seq Bytes and IOError values",
+            ));
         }
-        Ok(Self {
+        let host_effects = provider
+            .map(|(payload, slots)| {
+                provider_wire::Provider::decode(payload, slots, module.failure_sites.len())
+                    .map(|provider| provider.effects())
+                    .ok_or_else(|| unsupported("invalid standalone provider metadata"))
+            })
+            .transpose()?;
+        let mut launcher = Self {
             entry,
             array_functions: None,
             text: false,
@@ -210,8 +248,20 @@ impl Launcher {
                 || details
                     .iter()
                     .any(|detail| !matches!(detail, Detail::Static | Detail::Index)),
-            provider: None,
+            provider: host_effects,
             bytes,
-        })
+        };
+        if let Some((payload, slots)) = provider {
+            let mut bytes = wire::PROVIDER_MAGIC.to_vec();
+            append_count(&mut bytes, slots)?;
+            append_count(&mut bytes, payload.len())?;
+            bytes.extend_from_slice(payload);
+            bytes.append(&mut launcher.bytes);
+            if bytes.len() > wire::MAX_METADATA_BYTES {
+                return Err(unsupported("launcher metadata exceeds its size limit"));
+            }
+            launcher.bytes = bytes;
+        }
+        Ok(launcher)
     }
 }

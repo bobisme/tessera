@@ -42,6 +42,8 @@ pub(crate) enum Scalar {
     /// Opaque rows of String, Rune and Int fields with their own text arena;
     /// valid only as a buffer element marker. The length is the row count.
     Rows,
+    /// Opaque bytes with no encoding; valid only as a buffer element marker.
+    Byte,
 }
 
 impl Scalar {
@@ -53,6 +55,7 @@ impl Scalar {
             Self::Bool => "bool",
             Self::Utf8 => "utf8",
             Self::Rows => "rows",
+            Self::Byte => "byte",
         }
     }
 }
@@ -70,6 +73,7 @@ impl Type {
     pub(crate) const BOOL: Self = Self::Scalar(Scalar::Bool);
     pub(crate) const TEXT: Self = Self::Buffer(Scalar::Utf8);
     pub(crate) const ROWS: Self = Self::Buffer(Scalar::Rows);
+    pub(crate) const BYTES: Self = Self::Buffer(Scalar::Byte);
 
     pub(super) fn numeric(self) -> bool {
         matches!(self, Self::I64 | Self::F32 | Self::F64)
@@ -202,6 +206,8 @@ pub(crate) enum Op {
     EmptySpan,
     /// Inert, non-owning padding for an inactive rows lane.
     EmptyRows,
+    /// Inert, non-owning padding for an inactive bytes lane.
+    EmptyBytes,
     /// Immutable static text, valid for the whole program and never owned.
     Text(Arc<str>),
     Checked(Math, ValueId, ValueId),

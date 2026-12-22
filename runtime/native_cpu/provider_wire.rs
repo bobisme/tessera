@@ -1,33 +1,19 @@
 //! Versioned payload of the ordered provider launcher. Integers are little endian.
 #![allow(dead_code)] // The compiler writes this payload; the launcher reads it.
-use super::wire::{Cursor, Kind};
+use super::wire::Cursor;
 use std::fmt;
 
-/// Launcher bindings. Package ceilings cover the streams here and exact read
-/// keys separately.
+/// Launcher bindings. Package ceilings cover the first three here and exact
+/// read keys separately.
 pub(crate) const STDOUT: u8 = 1;
 pub(crate) const STDERR: u8 = 2;
-pub(crate) const FILES: u8 = 4;
-pub(crate) const BINDINGS: usize = 8;
+pub(crate) const ARGS: u8 = 4;
+pub(crate) const FILES: u8 = 8;
+pub(crate) const BINDINGS: usize = 16;
 
-/// Runtime feature required by a payload that starts with `EXTENDED`.
-pub(crate) const FILES_FEATURE: &str = "ordered-files-v1";
-/// Marks file and stream payloads. A stdio payload keeps the original layout,
-/// so launchers that advertise only `ordered-stdio` still accept it; they
-/// reject this marker.
-pub(crate) const EXTENDED: u8 = 0x80;
-
-/// Original scalar tags: `UNIT_RESULT` and `RETURNS_RESULT` bits.
-pub(crate) const UNIT_RESULT: u8 = 1;
-pub(crate) const RETURNS_RESULT: u8 = 2;
-pub(crate) const FIELD_LAYOUT: u8 = 4;
-/// Errors whose complete diagnostics an original payload carries, in order.
-pub(crate) const STDIO_ERRORS: [IoError; 3] =
-    [IoError::Denied, IoError::BrokenPipe, IoError::Unavailable];
-
-const UNIT: u8 = 0;
-const BYTES: u8 = 6;
-const CHUNKS: u8 = 7;
+/// A provider launcher that takes general values at the entry and owns byte
+/// and argument storage. No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v1";
 
 /// The production `IOError` cases reachable from the packaged provider and
 /// the shared filesystem sources. The compiler checks each case's spelling.
@@ -67,11 +53,6 @@ pub(crate) struct Template<'a> {
 }
 
 impl<'a> Template<'a> {
-    const EMPTY: Self = Self {
-        message: [""; 2],
-        json: [""; 2],
-    };
-
     /// Isolate the I/O error in two renderings of one diagnostic.
     pub(crate) fn split(first: IoError, [found, other]: [Diagnostic<'a>; 2]) -> Option<Self> {
         let name = first.to_string();
@@ -109,6 +90,8 @@ pub(crate) enum Op {
     TakeUpTo,
     CancelStream,
     Length,
+    Args,
+    Decode,
 }
 
 impl Op {
@@ -126,26 +109,17 @@ impl Op {
             TakeUpTo,
             CancelStream,
             Length,
+            Args,
+            Decode,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
     }
 
-    /// Whether the original stdio payload can describe this operation.
-    pub(crate) fn is_stdio(self) -> bool {
-        matches!(self, Self::PrintOrFail | Self::Print | Self::PrintError)
-    }
-
-    /// Whether a success returns a handle into the invocation's table.
-    pub(crate) fn makes_value(self) -> bool {
-        matches!(
-            self,
-            Self::ReadUpTo
-                | Self::ReadBytes
-                | Self::TryReadBytes
-                | Self::StreamFile
-                | Self::TakeUpTo
-        )
+    /// Whether a success returns a handle into the invocation's table. Such
+    /// a site runs at most once.
+    pub(crate) fn makes_handle(self) -> bool {
+        matches!(self, Self::StreamFile | Self::TakeUpTo)
     }
 
     /// The binding this operation needs, if it can dispatch an effect.
@@ -158,7 +132,8 @@ impl Op {
             | Self::ReadBytes
             | Self::TryReadBytes
             | Self::StreamFile => FILES,
-            Self::TakeUpTo | Self::CancelStream | Self::Length => 0,
+            Self::Args => ARGS,
+            Self::TakeUpTo | Self::CancelStream | Self::Length | Self::Decode => 0,
         }
     }
 
@@ -169,7 +144,8 @@ impl Op {
             Self::PrintError => "io.stderr",
             Self::WithFile | Self::ReadUpTo | Self::StreamFile => "fs.readFile",
             Self::ReadBytes | Self::TryReadBytes => "fs.read",
-            Self::TakeUpTo | Self::CancelStream | Self::Length => return None,
+            Self::Args => "cli.args",
+            Self::TakeUpTo | Self::CancelStream | Self::Length | Self::Decode => return None,
         })
     }
 
@@ -181,7 +157,9 @@ impl Op {
             | Self::PrintError
             | Self::ReadUpTo
             | Self::ReadBytes
-            | Self::TryReadBytes => &[""],
+            | Self::TryReadBytes
+            | Self::Args
+            | Self::Decode => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
             Self::TakeUpTo | Self::CancelStream | Self::Length => &[],
@@ -203,81 +181,22 @@ pub(crate) struct Site<'a> {
     pub(crate) failure: usize,
     /// Lexical file scope of `withFile` and `readUpTo`.
     pub(crate) scope: usize,
-    /// Last step that can use this site's value. No step runs twice, so the
-    /// launcher frees the value when a later site makes another.
+    /// Last step that can use this site's handle. A step that makes a handle
+    /// runs once, so the launcher frees the value when a later step makes
+    /// another.
     pub(crate) last_use: usize,
     pub(crate) io: Vec<Template<'a>>,
     pub(crate) checks: Vec<Diagnostic<'a>>,
 }
 
 pub(crate) struct Provider<'a> {
-    pub(crate) result: ResultLayout<'a>,
     pub(crate) allowed: u8,
     /// Exact read keys of every reachable package ceiling.
     pub(crate) packages: Vec<Vec<&'a [u8]>>,
     pub(crate) preflight: Vec<Diagnostic<'a>>,
+    /// The report of an I/O error that the entry returns.
     pub(crate) entry_error: Option<Template<'a>>,
-    pub(crate) literals: Vec<&'a str>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
-}
-
-/// A published value. `Unit` occupies no ABI word; byte values are handles
-/// into the invocation's table.
-#[derive(Clone, Copy)]
-pub(crate) enum Value {
-    Unit,
-    Word(Kind),
-    Bytes,
-    Chunks,
-}
-
-impl Value {
-    pub(crate) fn encode(self) -> u8 {
-        match self {
-            Self::Unit => UNIT,
-            Self::Word(kind) => kind as u8,
-            Self::Bytes => BYTES,
-            Self::Chunks => CHUNKS,
-        }
-    }
-
-    fn decode(tag: u8) -> Option<Self> {
-        Some(match tag {
-            UNIT => Self::Unit,
-            BYTES => Self::Bytes,
-            CHUNKS => Self::Chunks,
-            tag => match Kind::decode(tag)? {
-                Kind::String => return None,
-                kind => Self::Word(kind),
-            },
-        })
-    }
-
-    pub(crate) fn words(self) -> usize {
-        usize::from(!matches!(self, Self::Unit))
-    }
-}
-
-pub(crate) struct Field<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) value: Value,
-}
-
-pub(crate) enum ResultLayout<'a> {
-    Scalar { value: Value, returns_result: bool },
-    Fields(Vec<Field<'a>>),
-}
-
-impl ResultLayout<'_> {
-    pub(crate) fn words(&self) -> usize {
-        match self {
-            Self::Scalar {
-                value,
-                returns_result,
-            } => value.words() + 2 * usize::from(*returns_result),
-            Self::Fields(fields) => fields.iter().map(|field| field.value.words()).sum(),
-        }
-    }
 }
 
 fn diagnostic<'a>(cursor: &mut Cursor<'a>) -> Option<Diagnostic<'a>> {
@@ -294,72 +213,32 @@ fn template<'a>(cursor: &mut Cursor<'a>) -> Option<Template<'a>> {
     (template.json[0].starts_with('{') && template.json[1].ends_with('}')).then_some(template)
 }
 
-/// An original payload renders each stdio error in full, or none of them.
-fn stdio_template<'a>(cursor: &mut Cursor<'a>) -> Option<Option<Template<'a>>> {
-    let mut rendered = [("", ""); STDIO_ERRORS.len()];
-    for diagnostic in &mut rendered {
-        *diagnostic = self::diagnostic(cursor)?;
-    }
-    if rendered == [("", ""); STDIO_ERRORS.len()] {
-        return Some(None);
-    }
-    let template = Template::split(STDIO_ERRORS[0], [rendered[0], rendered[1]])?;
-    STDIO_ERRORS
-        .iter()
-        .zip(rendered)
-        .all(|(&error, (message, json))| {
-            let found = template.render(error);
-            (found.0.as_str(), found.1.as_str()) == (message, json)
-        })
-        .then_some(Some(template))
-}
-
 impl<'a> Provider<'a> {
-    /// `word` is the result kind in the launcher header; an original payload
-    /// does not repeat it.
-    pub(crate) fn decode(
-        bytes: &'a [u8],
-        word: Kind,
-        slots: usize,
-        failure_sites: usize,
-    ) -> Option<Self> {
-        let extended = bytes.first() == Some(&EXTENDED);
-        let mut cursor = Cursor(&bytes[usize::from(extended)..]);
-        let result = match cursor.byte()? {
-            tag if tag <= UNIT_RESULT | RETURNS_RESULT => ResultLayout::Scalar {
-                value: if tag & UNIT_RESULT != 0 {
-                    Value::Unit
-                } else if extended {
-                    Value::decode(cursor.byte()?)?
-                } else {
-                    Value::Word(word)
-                },
-                returns_result: tag & RETURNS_RESULT != 0,
-            },
-            FIELD_LAYOUT => {
-                let count = cursor.number()?;
-                if count == 0 {
-                    return None;
-                }
-                let mut fields = Vec::new();
-                for _ in 0..count {
-                    let name = cursor.text()?;
-                    if name.is_empty() {
-                        return None;
-                    }
-                    let value = Value::decode(cursor.byte()?)?;
-                    fields.push(Field { name, value });
-                }
-                ResultLayout::Fields(fields)
-            }
-            _ => return None,
-        };
+    /// The effects that some site can dispatch, in a fixed order.
+    pub(crate) fn effects(&self) -> Vec<&'static str> {
+        [
+            "io.stdout",
+            "io.stderr",
+            "fs.read",
+            "fs.readFile",
+            "cli.args",
+        ]
+        .into_iter()
+        .filter(|&name| {
+            let mut sites = self.sites.iter().flatten();
+            sites.any(|site| site.op.effect() == Some(name))
+        })
+        .collect()
+    }
+
+    pub(crate) fn decode(bytes: &'a [u8], slots: usize, failure_sites: usize) -> Option<Self> {
+        let mut cursor = Cursor(bytes);
         let allowed = cursor.byte()?;
-        if allowed > STDOUT | STDERR {
+        if allowed > STDOUT | STDERR | ARGS {
             return None;
         }
         let mut packages = Vec::new();
-        for _ in 0..if extended { cursor.number()? } else { 0 } {
+        for _ in 0..cursor.number()? {
             let mut keys = Vec::new();
             for _ in 0..cursor.number()? {
                 let len = cursor.number()?;
@@ -368,39 +247,14 @@ impl<'a> Provider<'a> {
             packages.push(keys);
         }
         let mut preflight = Vec::new();
-        for mask in 0..BINDINGS {
-            // Stdio preflight does not depend on the file binding.
-            preflight.push(if extended || mask < usize::from(FILES) {
-                diagnostic(&mut cursor)?
-            } else {
-                preflight[mask - usize::from(FILES)]
-            });
+        for _ in 0..BINDINGS {
+            preflight.push(diagnostic(&mut cursor)?);
         }
-        let entry_error = if extended {
-            match cursor.byte()? {
-                0 => None,
-                1 => Some(template(&mut cursor)?),
-                _ => return None,
-            }
-        } else {
-            stdio_template(&mut cursor)?
+        let entry_error = match cursor.byte()? {
+            0 => None,
+            1 => Some(template(&mut cursor)?),
+            _ => return None,
         };
-        if entry_error.is_some()
-            != matches!(
-                result,
-                ResultLayout::Scalar {
-                    returns_result: true,
-                    ..
-                }
-            )
-        {
-            return None;
-        }
-        let count = cursor.number()?;
-        let mut literals = Vec::new();
-        for _ in 0..count {
-            literals.push(cursor.text()?);
-        }
         let mut sites = Vec::new();
         for _ in 1..slots {
             let tag = cursor.byte()?;
@@ -408,29 +262,13 @@ impl<'a> Provider<'a> {
                 sites.push(None);
                 continue;
             }
-            let op = Op::decode(tag).filter(|op| extended || op.is_stdio())?;
+            let op = Op::decode(tag)?;
             let failure = cursor.number()?;
             if failure >= failure_sites {
                 return None;
             }
-            if !extended {
-                // Modeled writes reach a diagnostic only through the entry error.
-                let template = stdio_template(&mut cursor)?;
-                if template.is_some() != (op == Op::PrintOrFail) {
-                    return None;
-                }
-                sites.push(Some(Site {
-                    op,
-                    failure,
-                    scope: 0,
-                    last_use: 0,
-                    io: vec![template.unwrap_or(Template::EMPTY)],
-                    checks: Vec::new(),
-                }));
-                continue;
-            }
             let scope = cursor.number()?;
-            let last_use = if op.makes_value() {
+            let last_use = if op.makes_handle() {
                 cursor.number()?
             } else {
                 0
@@ -453,12 +291,10 @@ impl<'a> Provider<'a> {
             }));
         }
         cursor.0.is_empty().then_some(Self {
-            result,
             allowed,
             packages,
             preflight,
             entry_error,
-            literals,
             sites,
         })
     }

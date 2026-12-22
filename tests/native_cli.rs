@@ -5,6 +5,8 @@ mod contracts;
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "native_cli/effects.rs"]
+mod effects;
 #[path = "native_cli/files.rs"]
 mod files;
 #[path = "native_cli/flat.rs"]
@@ -402,6 +404,10 @@ on_each_backend! {
     task_programs,
     ordered_provider,
     file_effects,
+    effect_kinds,
+    effect_mains,
+    effect_values,
+    arguments,
     text_programs,
     refusals,
 }
@@ -464,6 +470,28 @@ fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {
 
 fn file_effects(packaged: &Packaged, backend: &str, path: &Path) {
     files::verify(packaged.root(), backend, path, |source, dest| {
+        packaged.build(backend, source, dest, path)
+    });
+}
+
+fn effect_kinds(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    effects::kinds(packaged.root(), backend, path, build, false);
+}
+
+fn effect_mains(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    effects::kinds(packaged.root(), backend, path, build, true);
+}
+
+fn effect_values(packaged: &Packaged, backend: &str, path: &Path) {
+    effects::values(packaged.root(), backend, path, |source, dest| {
+        packaged.build(backend, source, dest, path)
+    });
+}
+
+fn arguments(packaged: &Packaged, backend: &str, path: &Path) {
+    effects::arguments(packaged.root(), backend, path, |source, dest| {
         packaged.build(backend, source, dest, path)
     });
 }
