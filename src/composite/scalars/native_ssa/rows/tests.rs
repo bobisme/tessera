@@ -656,6 +656,31 @@ main(k, n) : String × Int → ⟨a: Seq Int ∥ b: Seq String ∥ c: Seq Int �
     }
 }
 
+/// Rows written in place are released once after every refused allocation:
+/// of the rows, of their text and of a nested collection.
+#[test]
+fn literals_written_in_place_are_released_after_every_refusal() {
+    let program = "type Item ← ⟨name: String ∥ tags: Seq String⟩
+none() : () → Seq Item ← []
+one(name) : String → Seq Item ← [⟨name: name ∥ tags: [name, \"é\"]⟩, ⟨name: \"\" ∥ tags: [name]⟩]
+main(names, at) : Seq String × Int → ⟨a: Seq String ∥ b: Int⟩ ←
+  items ← fold((all, name) ↦ seq.append(all, one(name)), none(), names)
+  ⟨a: items[at].tags ∥ b: length(items)⟩
+";
+    compare_in(
+        true,
+        &format!("{HEAD}{program}"),
+        &["Seq String", "Int"],
+        &[("⟨a: ", "Seq String"), (", b: ", "Int")],
+        "⟩",
+        &[
+            json!([[], 0]),
+            json!([["a"], 1]),
+            json!([["a", "", "日本"], 4]),
+        ],
+    );
+}
+
 /// Mutate every point where an owner or a borrow changes hands. The verifier
 /// alone, without running anything, must reject each result.
 #[test]

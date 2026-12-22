@@ -220,6 +220,19 @@ main(s) : String → Result Bytes bytes.Error ←
         ("prefixed", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "text-extend", &programs);
+
+    let grown = "use std.seq as seq\nmain(s) : Seq String → Seq String ← seq.append(s, [\"!\"])\n";
+    let unused = "main(s) : Seq String → Int ← length(s)\n";
+    let programs = [
+        (
+            "grown",
+            grown,
+            "",
+            "does not advertise writing rows in place",
+        ),
+        ("measured", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "rows-grow", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

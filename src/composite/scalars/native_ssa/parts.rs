@@ -6,11 +6,52 @@ use super::{
     Binary, comparison,
 };
 use crate::native_ssa::Compare;
+use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone)]
 pub(super) struct Parts<'a> {
     /// The kind of the concatenation.
     pub(super) kind: &'a Kind,
     pub(super) slots: Vec<usize>,
+    /// The items of each part that is a literal nothing else reads. They are
+    /// written straight into the concatenation, and the literal is not built.
+    pub(super) items: Vec<Option<&'a [usize]>>,
+}
+
+/// The concatenations of a plan, and the literals that they make unnecessary.
+#[derive(Default)]
+pub(super) struct Joined<'a> {
+    pub(super) parts: BTreeMap<usize, Parts<'a>>,
+    pub(super) unused: BTreeSet<usize>,
+}
+
+impl<'a> Joined<'a> {
+    /// `rows` tells whether a kind of sequence is stored as rows.
+    pub(super) fn new(plan: &'a Plan, rows: impl Fn(&Kind) -> bool) -> Self {
+        let mut joined = Self::default();
+        for index in 0..plan.steps.len() {
+            let Some(mut parts) = Parts::of(plan, index) else {
+                continue;
+            };
+            if rows(parts.kind) {
+                joined.unused.extend(parts.literals(plan, index));
+            }
+            joined.parts.insert(index, parts);
+        }
+        joined
+    }
+
+    /// The slots that each concatenation reads besides its parts.
+    pub(super) fn items(&self) -> BTreeMap<usize, Vec<usize>> {
+        let items = |parts: &Parts<'_>| {
+            let items = parts.items.iter().flatten();
+            items.flat_map(|items| items.iter().copied()).collect()
+        };
+        self.parts
+            .iter()
+            .map(|(&at, parts)| (at, items(parts)))
+            .collect()
+    }
 }
 
 impl<'a> Parts<'a> {
@@ -58,7 +99,54 @@ impl<'a> Parts<'a> {
             _ => return None,
         };
         let same = |&slot: &usize| plan.slots[slot] == **kind;
-        slots.iter().all(same).then_some(Self { kind, slots })
+        slots.iter().all(same).then(|| Self {
+            kind,
+            items: vec![None; slots.len()],
+            slots,
+        })
+    }
+
+    /// Find the literals among the parts of the step at `index`, and return
+    /// the steps that need no storage then.
+    fn literals(&mut self, plan: &'a Plan, index: usize) -> Vec<usize> {
+        let mut unused = Vec::new();
+        // The list that a callback chooses from is known already.
+        let body = match &plan.steps[index].op {
+            ScalarOp::Map { body, .. } => {
+                let list = plan.steps[index].src;
+                let here = |reader| reader == index || body.steps.contains(&reader);
+                if only_readers(plan, list, here) {
+                    unused.push(list - 1);
+                }
+                body.steps.clone()
+            }
+            _ => index..index,
+        };
+        for (at, &part) in self.slots.iter().enumerate().skip(1) {
+            if self.slots.iter().filter(|&&other| other == part).count() != 1 {
+                continue;
+            }
+            // Follow the literal through ascriptions that check nothing.
+            let mut chain = Vec::new();
+            let (mut slot, mut readers) = (part, body.start..index + 1);
+            while let Some(step) = slot.checked_sub(1)
+                && only_readers(plan, slot, |reader| readers.contains(&reader))
+            {
+                chain.push(step);
+                match &plan.steps[step].op {
+                    ScalarOp::Ascribe(_, None) if !plan.slots[slot].has_shape() => {
+                        (slot, readers) = (plan.steps[step].src, step..step + 1);
+                    }
+                    ScalarOp::Collection(items) if (1..=8).contains(&items.len()) => {
+                        self.items[at] = Some(items);
+                        unused.append(&mut chain);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        unused
     }
 
     /// Whether `slot` holds the parts that a `concatSeq` step joins.

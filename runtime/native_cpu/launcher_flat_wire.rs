@@ -28,6 +28,9 @@ pub const BUILDER_FEATURE: &str = "bytes-extend";
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.
 pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
+/// The helper that adds rows to an owner in place, and a helper that sets a
+/// text by the place of its lane.
+pub const ROWS_GROW_FEATURE: &str = "rows-grow";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;

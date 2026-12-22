@@ -66,10 +66,19 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_compare_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [left, left_bytes, right, right_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
-    let result = unsafe { text(left, left_bytes).zip(text(right, right_bytes)) }
-        .map_or([0, INVALID_UTF8], |(left, right)| {
-            [left.cmp(right) as i64 as u64, VALID]
-        });
+    let result = unsafe { text(left, left_bytes).zip(text(right, right_bytes)) }.map_or(
+        [0, INVALID_UTF8],
+        |(left, right)| {
+            // Comparing no bytes reads an invalid address through a mask in
+            // the C library, which costs hundreds of cycles.
+            let order = if left.is_empty() || right.is_empty() {
+                left.len().cmp(&right.len())
+            } else {
+                left.cmp(right)
+            };
+            [order as i64 as u64, VALID]
+        },
+    );
     unsafe { write(out, result) }
 }
 

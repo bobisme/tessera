@@ -867,3 +867,12 @@ fn guard_with_lane(
     *block = next;
     Ok(())
 }
+
+/// Whether a buffer is known to be empty where it is defined.
+pub(super) fn is_empty(builder: &Builder<'_>, value: ValueId) -> bool {
+    match builder.definition(value) {
+        Some((Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes, _)) => true,
+        Some((Op::Text(text), _)) => text.is_empty(),
+        _ => false,
+    }
+}

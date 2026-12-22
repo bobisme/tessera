@@ -1019,20 +1019,23 @@ impl Block {
             return false;
         };
         match (lane.kind, value) {
-            (STRING, Cell::Text(text)) => {
-                if !self.reserve(text.len()) {
-                    return false;
-                }
-                let start = self.write(|arena| unsafe { arena.bytes(text.as_ptr(), text.len()) });
-                unsafe { cell.cast::<[u64; 2]>().write([start, text.len() as u64]) };
-                true
-            }
+            (STRING, Cell::Text(text)) => self.set_text(cell.cast(), text),
             (STRING | SPAN | SEQUENCE | INDEXED, _) | (_, Cell::Text(_)) => false,
             (_, Cell::Word(word)) => {
                 unsafe { cell.write(word as u64) };
                 true
             }
         }
+    }
+
+    /// Copy a text into a lane whose old bytes were already counted as waste.
+    fn set_text(&mut self, cell: *mut [u64; 2], text: &str) -> bool {
+        if !self.reserve(text.len()) {
+            return false;
+        }
+        let start = self.write(|arena| unsafe { arena.bytes(text.as_ptr(), text.len()) });
+        unsafe { cell.write([start, text.len() as u64]) };
+        true
     }
 
     /// Copy a nested collection into a lane of this exclusively held block.
@@ -1267,6 +1270,24 @@ impl Block {
             return false;
         };
         if !self.reserve_rows(count, false) || !self.append(len, part, 0..part.len) {
+            return false;
+        }
+        self.0[1] = count as u64;
+        true
+    }
+
+    /// Add zeroed rows. A refusal changes nothing.
+    fn grow(&mut self, schema: u64, added: usize) -> bool {
+        let len = self.0[1] as usize;
+        let Some(count) = len.checked_add(added) else {
+            return false;
+        };
+        if len == 0 && added != 0 {
+            // A sequence that grows once usually grows again.
+            let grown = Self::with_capacity(schema, added, added.max(4));
+            return grown.map(|grown| *self = grown).is_some();
+        }
+        if !self.reserve_rows(count, false) {
             return false;
         }
         self.0[1] = count as u64;
@@ -1524,10 +1545,17 @@ pub unsafe extern "C" fn nc_rows_word_v1(args: *const u64, out: *mut u64, _: *mu
 /// Returns whether the bytes were copied in. A refusal leaves the block valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_set_text_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
-    let [address, count, row, at, value, bytes] = unsafe { args.cast::<[u64; 6]>().read() };
+    let [address, count, row, _, value, bytes, width, at] =
+        unsafe { args.cast::<[u64; 8]>().read() };
     let mut block = ManuallyDrop::new(Block([address, count]));
-    let value = Cell::Text(unsafe { text(value, bytes) });
-    unsafe { out.write(block.set(row as usize, at as usize, value).into()) };
+    let value = unsafe { text(value, bytes) };
+    // The caller knows the lane, so its place need not be looked up.
+    let stored = row < count && {
+        let cell = unsafe { block.cells().add((row * width + at) as usize) }.cast::<[u64; 2]>();
+        block.header()[5] += unsafe { cell.read() }[1];
+        block.set_text(cell, value)
+    };
+    unsafe { out.write(stored.into()) };
     0
 }
 
@@ -2076,6 +2104,23 @@ pub unsafe extern "C" fn nc_rows_make_v1(args: *const u64, out: *mut u64, _: *mu
         .ok()
         .and_then(|count| Block::allocate(schema(descriptor, bytes, entry), count));
     unsafe { publish(block, out) }
+}
+
+/// Take a sequence and add zeroed rows, whose lanes the caller then sets:
+/// `(address, count, refused)`. The arguments end with the descriptor and
+/// entry, which type an empty sequence, and the number of new rows.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_grow_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, descriptor, bytes, entry, added] =
+        unsafe { args.cast::<[u64; 6]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let grown = block.grow(schema(descriptor, bytes, entry), added as usize);
+    let [address, count] = block.0;
+    unsafe {
+        out.cast::<[u64; 3]>()
+            .write([address, count, (!grown).into()])
+    };
+    0
 }
 
 /// `(address, count, present)`: a view of a nested collection.

@@ -64,6 +64,8 @@ struct Walk<'a> {
     shape: &'a dyn Fn(usize) -> &'a Shape,
     /// The lanes of each slot that some later step needs.
     needed: Vec<Vec<bool>>,
+    /// Slots that a step reads although they are not among its operands.
+    extra: BTreeMap<usize, Vec<usize>>,
     time: usize,
     uses: Uses,
 }
@@ -73,6 +75,7 @@ impl Uses {
         plan: &'a Plan,
         shape: &'a dyn Fn(usize) -> &'a Shape,
         results: &[usize],
+        extra: BTreeMap<usize, Vec<usize>>,
     ) -> Self {
         let start = Point { time: 0, region: 0 };
         let count = plan.steps.len();
@@ -80,6 +83,7 @@ impl Uses {
             plan,
             shape,
             needed: needed(plan, shape, results),
+            extra,
             time: 0,
             uses: Self {
                 reads: (0..=count).map(|_| Vec::new()).collect(),
@@ -271,6 +275,9 @@ impl Walk<'_> {
                 let end = self.tick(inner);
                 self.uses.end.insert((index, at), end);
             }
+        }
+        for slot in self.extra.remove(&index).unwrap_or_default() {
+            self.read_all(slot, region);
         }
         self.uses.after[index] = self.tick(region);
     }

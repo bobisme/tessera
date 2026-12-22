@@ -1,6 +1,6 @@
 //! Emit collections with String or Rune fields. A cell write copies its bytes
 //! in; a cell read borrows them from the collection.
-use super::{Builder, Lowering, guard, guard_with_lane, one, sequences::guard_pair};
+use super::{Builder, Lowering, guard, guard_with_lane, is_empty, one, sequences::guard_pair};
 use crate::composite::scalars::native_ssa::{
     aggregate::{Case, Emit, Shape},
     layouts::{Schema, Table},
@@ -261,7 +261,29 @@ impl<'a> Lowering<'a> {
                 op,
                 invalid,
             } => {
-                let call = Op::Call(callee, vec![source, self.value(rhs)]);
+                let rhs = self.value(rhs);
+                if matches!(op, Compare::Eq | Compare::Ne) {
+                    let other = match [source, rhs].map(|text| is_empty(builder, text)) {
+                        [_, true] => Some(source),
+                        [true, _] => Some(rhs),
+                        _ => None,
+                    };
+                    if let Some(other) = other {
+                        let bytes = one(builder, *block, Op::Len(other), metadata)?;
+                        let zero = int(builder, *block, 0, metadata)?;
+                        let holds = Op::Compare(op, bytes, zero);
+                        return Ok(vec![one(builder, *block, holds, metadata)?]);
+                    }
+                }
+                if matches!(op, Compare::Eq | Compare::Ne) {
+                    let texts = [source, rhs];
+                    let same = self.same_text(builder, block, callee, texts, invalid, metadata)?;
+                    if op == Compare::Eq {
+                        return Ok(vec![same]);
+                    }
+                    return Ok(vec![not(builder, *block, same, metadata)?]);
+                }
+                let call = Op::Call(callee, vec![source, rhs]);
                 let result = builder.emit(*block, call, metadata.clone())?;
                 let zero = int(builder, *block, 0, metadata)?;
                 let bad = Op::Compare(Compare::Ne, result[1], zero);
@@ -448,7 +470,7 @@ impl<'a> Lowering<'a> {
             let place = places[position];
             let position = int(builder, *block, position as i64, metadata)?;
             let mut args = vec![output, at, position, value];
-            if !matches!(ty, Type::Buffer(_)) {
+            if ty == Type::TEXT || !matches!(ty, Type::Buffer(_)) {
                 for word in place {
                     args.push(int(builder, *block, word, metadata)?);
                 }
@@ -675,7 +697,16 @@ impl<'a> Lowering<'a> {
         spec: &Concat<'_>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let mut parts: Vec<_> = spec.parts.iter().map(|&slot| self.value(slot)).collect();
+        // The parts, and the lanes of the items that are written in place.
+        let mut parts = Vec::new();
+        for (&slot, items) in spec.parts.iter().zip(&spec.items) {
+            match items {
+                Some(items) => items
+                    .iter()
+                    .for_each(|&item| parts.extend(self.values(item))),
+                None => parts.push(self.value(slot)),
+            }
+        }
         let at = self.after(index);
         let takes = |this: &Self, builder: &Builder<'_>, parts: &[ValueId]| {
             this.takes(builder, parts[0], &parts[1..], at)
@@ -696,7 +727,8 @@ impl<'a> Lowering<'a> {
         {
             owner = takes(self, builder, &parts);
         }
-        let (first, rest) = parts.split_first().expect("a list of parts");
+        let mut parts = parts.into_iter();
+        let first = &parts.next().expect("a list of parts");
         if owner.is_none()
             && let Some(flatten) = spec.flatten
         {
@@ -717,13 +749,74 @@ impl<'a> Lowering<'a> {
         } else {
             self.nested().extend
         };
-        for &part in rest {
-            let call = Op::Call(callee, vec![self.collection_owners[owner].1, part]);
-            let result = builder.emit(*block, call, metadata.clone())?;
+        for items in &spec.items[1..] {
+            let Some(items) = items else {
+                let part = parts.next().expect("a part");
+                let call = Op::Call(callee, vec![self.collection_owners[owner].1, part]);
+                let result = builder.emit(*block, call, metadata.clone())?;
+                guard(builder, block, result[1], spec.refused, metadata)?;
+                self.collection_owners[owner].1 = result[0];
+                continue;
+            };
+            for &item in *items {
+                parts.by_ref().take(self.values(item).len()).for_each(drop);
+            }
+            let (grow, item, invalid) = spec.rows.expect("rows written in place");
+            let before = self.collection_owners[owner].1;
+            let mut at = one(builder, *block, Op::Len(before), metadata)?;
+            let mut args = vec![before];
+            args.extend(self.schema(builder, *block, item, metadata)?);
+            args.push(int(builder, *block, items.len() as i64, metadata)?);
+            let result = builder.emit(*block, Op::Call(grow, args), metadata.clone())?;
             guard(builder, block, result[1], spec.refused, metadata)?;
             self.collection_owners[owner].1 = result[0];
+            for (nth, &slot) in items.iter().enumerate() {
+                if nth != 0 {
+                    let unit = int(builder, *block, 1, metadata)?;
+                    at = one(builder, *block, Op::WrapAdd(at, unit), metadata)?;
+                }
+                let sites = [spec.refused, invalid];
+                self.write_row(builder, block, (owner, item), at, slot, sites, metadata)?;
+            }
         }
         Ok(vec![self.collection_owners[owner].1])
+    }
+
+    /// Whether two texts are equal. Most that differ have different lengths,
+    /// which needs no call.
+    pub(super) fn same_text(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        callee: FunctionId,
+        texts: [ValueId; 2],
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let [left, right] = texts;
+        let lengths = [
+            one(builder, *block, Op::Len(left), metadata)?,
+            one(builder, *block, Op::Len(right), metadata)?,
+        ];
+        let equal = Op::Compare(Compare::Eq, lengths[0], lengths[1]);
+        let equal = one(builder, *block, equal, metadata)?;
+        let mut compare = builder.block(&[], metadata.clone())?;
+        let join = builder.block(&[Type::BOOL], metadata.clone())?;
+        let edges = [Edge::new(compare, []), Edge::new(join, [equal])];
+        let [yes, no] = edges;
+        builder.terminate(*block, Terminator::Branch(equal, yes, no), metadata.clone())?;
+        let call = Op::Call(callee, texts.to_vec());
+        let result = builder.emit(compare, call, metadata.clone())?;
+        let zero = int(builder, compare, 0, metadata)?;
+        let bad = Op::Compare(Compare::Ne, result[1], zero);
+        let bad = one(builder, compare, bad, metadata)?;
+        guard(builder, &mut compare, bad, invalid, metadata)?;
+        let same = Op::Compare(Compare::Eq, result[0], zero);
+        let same = one(builder, compare, same, metadata)?;
+        let jump = Terminator::Jump(Edge::new(join, [same]));
+        builder.terminate(compare, jump, metadata.clone())?;
+        *block = join;
+        Ok(builder.params(join)?[0])
     }
 
     /// Own a copy of `value` for a loop to carry, and return its owner index.

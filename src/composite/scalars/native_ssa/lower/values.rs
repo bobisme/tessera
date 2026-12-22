@@ -97,14 +97,8 @@ impl<'a> Lowering<'a> {
                             one(builder, *block, call, metadata)?
                         }
                         Same::Text(callee, invalid) => {
-                            let call = Op::Call(callee, vec![left, right]);
-                            let result = builder.emit(*block, call, metadata.clone())?;
-                            let zero = int(builder, *block, 0, metadata)?;
-                            let bad = Op::Compare(Compare::Ne, result[1], zero);
-                            let bad = one(builder, *block, bad, metadata)?;
-                            guard(builder, block, bad, invalid, metadata)?;
-                            let same = Op::Compare(Compare::Eq, result[0], zero);
-                            one(builder, *block, same, metadata)?
+                            let texts = [left, right];
+                            self.same_text(builder, block, callee, texts, invalid, metadata)?
                         }
                         Same::Error(callee, failure) => self.same_error(
                             builder,
@@ -487,7 +481,13 @@ impl<'a> Lowering<'a> {
                 }
             };
             let pieces = self.collection_owners[pieces].1;
-            let call = Op::Call(callee, vec![pieces, at, field, value]);
+            let mut args = vec![pieces, at, field, value];
+            if callee == set_text {
+                // A row is one text, of two words.
+                args.push(int(builder, *block, 2, metadata)?);
+                args.push(field);
+            }
+            let call = Op::Call(callee, args);
             let stored = one(builder, *block, call, metadata)?;
             let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
             let bad = one(

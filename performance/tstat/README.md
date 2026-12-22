@@ -45,6 +45,17 @@ Reading and writing record fields without a runtime call (`bn-1gsm`), same day,
 | wide | 0.064 s | 0.287 s | 0.242 s | 3.8 |
 | groups | 0.078 s | 0.258 s | 0.223 s | 2.9 |
 
+Writing an appended item in place, comparing the lengths of texts first and
+splitting a quoted row in one pass (`bn-1gsm`), same day, 400,000 rows of every
+file, on a machine busy enough to slow all three programs:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 0.043 s | 0.331 s | 0.262 s | 6.0 |
+| quoted | 0.056 s | 1.007 s | 0.398 s | 7.2 |
+| wide | 0.085 s | 0.288 s | 0.256 s | 3.0 |
+| groups | 0.181 s | 0.486 s | 0.450 s | 2.5 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

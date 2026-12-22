@@ -32,6 +32,7 @@ pub const FLAT_MOVES_FEATURE: &str = crate::native_ssa::launcher::flat::MOVES_FE
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
+pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
@@ -226,6 +227,11 @@ fn build_entry(
                         crate::native_ssa::text::uses_extend(module),
                         TEXT_EXTEND_FEATURE,
                         "appending to a String",
+                    ),
+                    (
+                        crate::native_ssa::rows::uses_places(module),
+                        ROWS_GROW_FEATURE,
+                        "writing rows in place",
                     ),
                     (
                         launcher.uses_error_set(),

@@ -197,10 +197,48 @@ requireName(state: State, names: Seq String, name: String) → Result Unit Error
 splitRow(state: State, whole: String) → Result (Seq String) Error ←
   marked ← state.row = 0 and length(whole) > 0 and whole[0] = '\u{feff}'
   unmarked ← if marked then slice(1, length(whole), whole) else whole
-  ending ← length(unmarked) - 1
-  row ← if ending ≥ 0 and unmarked[ending] = '\r' then slice(0, ending, unmarked) else unmarked
-  parts ← pieces(row, ",")
-  if quotes(row) = 0 and size(row) ≤ state.limits.field then Ok(parts) else splitQuoted(state, row, state.start + (if marked then 3 else 0), parts)
+  row ← if endsInReturn(encodeUtf8(unmarked)) then slice(0, length(unmarked) - 1, unmarked) else unmarked
+  # No field of a row within the limit can be too long. Otherwise read the
+  # row field by field, which also finds where an error is.
+  match (if size(row) ≤ state.limits.field then quickFields(row) else None())
+    Some(fields) → Ok(fields)
+    None → splitQuoted(state, row, state.start + (if marked then 3 else 0), pieces(row, ","))
+
+endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row) - 1]) = 13
+
+# The fields of a row without errors.
+quickFields(row: String) → Option (Seq String) ←
+  segments ← pieces(row, "\"")
+  if length(segments) = 1 then Some(pieces(row, ",")) else joinSegments(segments)
+
+# `field` is the quoted field being read, and `at` counts segments.
+type Joined ← ⟨done: Seq String ∥ field: String ∥ at: Int ∥ valid: Bool⟩
+
+# The text between quotes is by turns outside and inside a quoted field.
+joinSegments(segments: Seq String) → Option (Seq String) ←
+  last ← length(segments) - 1
+  read ← fold((joined, segment) ↦ joinSegment(joined, segment, last), ⟨done: noNames() ∥ field: "" ∥ at: 0 ∥ valid: not odd(last)⟩, segments)
+  if read.valid then Some(read.done) else None()
+
+joinSegment(joined: Joined, segment: String, last: Int) → Joined ←
+  match ()
+    _ if odd(joined.at) → ⟨joined ∥ field: f"{joined.field}{segment}" ∥ at: joined.at + 1⟩
+    _ if segment = "" and 0 < joined.at < last → ⟨joined ∥ field: f"{joined.field}\"" ∥ at: joined.at + 1⟩
+    _ → joinOutside(joined, pieces(segment, ","), last)
+
+# A quoted field ends at a comma and starts after one, except at either end of
+# the row. The other parts are fields without quotes.
+joinOutside(joined: Joined, parts: Seq String, last: Int) → Joined ←
+  first ← joined.at = 0
+  final ← length(parts) - 1
+  match ()
+    _ if not first and parts[0] ≠ "" → ⟨joined ∥ valid: false ∥ at: joined.at + 1⟩
+    _ if joined.at < last and parts[final] ≠ "" → ⟨joined ∥ valid: false ∥ at: joined.at + 1⟩
+    _ if first → ⟨joined ∥ done: slice(0, final, parts) ∥ at: 1⟩
+    _ →
+      ended ← seq.append(joined.done, [joined.field])
+      plain ← slice(1, if joined.at = last then final + 1 else final, parts)
+      ⟨done: seq.append(ended, plain) ∥ field: "" ∥ at: joined.at + 1 ∥ valid: joined.valid⟩
 
 # The current field starts at character `from`, which is byte `at` of the input,
 # and has been read as far as character `to`.

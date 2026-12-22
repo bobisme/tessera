@@ -65,6 +65,8 @@ pub(crate) enum Helper {
     SetF32,
     SetF64,
     Extend,
+    /// Add zeroed rows to an owner.
+    Grow,
     Place,
     Remove,
     Flatten,
@@ -81,7 +83,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 53] = [
+    const ALL: [Self; 54] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -123,6 +125,7 @@ impl Helper {
         Self::SetF32,
         Self::SetF64,
         Self::Extend,
+        Self::Grow,
         Self::Place,
         Self::Remove,
         Self::Flatten,
@@ -184,7 +187,7 @@ impl Helper {
             ),
             Self::SetText => (
                 "nc_rows_set_text_v1",
-                &[STAGING, INT, INT, TEXT],
+                &[STAGING, INT, INT, TEXT, INT, INT],
                 &[FLAG],
                 WRITE,
             ),
@@ -318,6 +321,12 @@ impl Helper {
                 WRITE,
             ),
             Self::Extend => ("nc_rows_extend_v1", &[TAKEN, LOAN], &[OWNER, FLAG], WRITE),
+            Self::Grow => (
+                "nc_rows_grow_v1",
+                &[TAKEN, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                WRITE,
+            ),
             Self::Place => (
                 "nc_rows_place_v1",
                 &[TAKEN, TEXT, INT, TEXT, INT],
@@ -508,6 +517,12 @@ pub(crate) fn uses_moves(module: Verified<'_>) -> bool {
         module,
         &[Helper::Swap, Helper::SwapSpan].map(|h| h.spec().0),
     )
+}
+
+/// Whether the module calls a helper that packages without `rows-grow` lack,
+/// or that reads other arguments there.
+pub(crate) fn uses_places(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::Grow, Helper::SetText].map(|h| h.spec().0))
 }
 
 /// Whether the module calls one of these helpers. The value profile declares

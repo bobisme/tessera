@@ -209,6 +209,7 @@ fn build_in(
             tessera::native_build::FLAT_BYTES_FEATURE.into(),
             tessera::native_build::BYTES_EXTEND_FEATURE.into(),
             tessera::native_build::TEXT_EXTEND_FEATURE.into(),
+            tessera::native_build::ROWS_GROW_FEATURE.into(),
             tessera::native_build::EFFECTS_FEATURE.into(),
             tessera::native_build::ERROR_SET_FEATURE.into(),
             TASK_CONTINUATION_FEATURE.into(),

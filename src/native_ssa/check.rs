@@ -212,7 +212,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 vec![ty]
             }
             Op::Len(buffer) => {
-                if self.ty(*buffer)? != Type::ROWS {
+                if ![Type::ROWS, Type::TEXT].contains(&self.ty(*buffer)?) {
                     self.element(*buffer)?;
                 }
                 vec![Type::I64]

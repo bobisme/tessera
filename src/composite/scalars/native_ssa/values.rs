@@ -87,6 +87,10 @@ pub(super) enum Operation<'a> {
 #[derive(Clone)]
 pub(super) struct Concat<'a> {
     pub(super) parts: Vec<usize>,
+    /// The items of the parts that are written in place.
+    pub(super) items: Vec<Option<&'a [usize]>>,
+    /// Their layout, and the site of a write that finds no row.
+    pub(super) rows: Option<(FunctionId, usize, SiteId)>,
     /// Copies every part of an Int sequence when no owner can be taken.
     pub(super) flatten: Option<sequence::Flatten<'a>>,
     pub(super) refused: SiteId,
@@ -236,8 +240,18 @@ pub(super) fn operation<'a>(
             .then(|| sequence::flatten(plan, step, origin, layouts, module, contracts))
             .transpose()?
             .flatten();
+        let rows = match layouts.cell(parts.kind) {
+            Some(Cell::Row(item)) if parts.items.iter().any(Option::is_some) => Some((
+                rows::declare(RowsHelper::Grow, module, contracts)?,
+                item,
+                invalid(module)?,
+            )),
+            _ => None,
+        };
         return Ok(Some(Operation::Concat(Concat {
             parts: parts.slots,
+            items: parts.items,
+            rows,
             flatten,
             refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
         })));

@@ -247,6 +247,10 @@ The `text-extend` feature adds `nc_utf8_extend_v1`, the same for text. An owner
 of text has the allocation of an owner of bytes, and `nc_utf8_release_v1` frees
 it.
 
+The `rows-grow` feature adds `nc_rows_grow_v1`, which adds zeroed rows to a
+sequence that it takes. `nc_rows_set_text_v1` then reads the place of its lane,
+in words, from its last two arguments.
+
 The `io-error-sets` feature lets `main` return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 

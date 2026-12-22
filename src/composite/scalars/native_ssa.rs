@@ -497,6 +497,12 @@ impl Plan {
                 _ => None,
             })
             .collect();
+        let joined = if with_values {
+            let rows = |kind: &Kind| matches!(layouts.cell(kind), Some(sequence::Cell::Row(_)));
+            parts::Joined::new(self, rows)
+        } else {
+            parts::Joined::default()
+        };
         // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
             .steps
@@ -539,9 +545,7 @@ impl Plan {
                 let nested = with_sequence
                     && sequence::is_nested(&self.slots[index + 1])
                     && (!with_values || sequence::flattens(self, index, &layouts));
-                let concat = with_values
-                    .then(|| parts::Parts::of(self, index))
-                    .flatten();
+                let concat = joined.parts.get(&index).cloned();
                 let shape = if nested {
                     // Admitted below only as an eagerly flattened span.
                     Shape::Leaf(sequence::BUFFER)
@@ -676,7 +680,9 @@ impl Plan {
                         ));
                     }
                 }
-                let op = if let Some(op) = rows_op {
+                let op = if joined.unused.contains(&index) {
+                    Operation::Text(text::Operation::Elided)
+                } else if let Some(op) = rows_op {
                     Operation::Rows(op)
                 } else if let Some(op) = value_op {
                     Operation::Value(op)
@@ -972,7 +978,7 @@ impl Plan {
                 slots.push(slot);
                 Ok(())
             });
-            uses::Uses::new(self, &shape, &slots)
+            uses::Uses::new(self, &shape, &slots, joined.items())
         });
         let mut scope_ends = Default::default();
         module

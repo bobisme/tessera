@@ -488,6 +488,23 @@ main(n) : Int → Int ←
     }
 }
 
+/// A literal that is appended is written straight into the sequence, so only
+/// growth copies anything.
+#[test]
+fn appended_literals_are_written_in_place() {
+    linear(
+        "type Item ← ⟨name: String ∥ size: Int⟩
+noItems() : () → Seq Item ← []
+single(item) : Item → Seq Item ← [item]
+main(n) : Int → Int ←
+  items ← iterate(s ↦ seq.append(s, single(⟨name: \"ab\" ∥ size: length(s)⟩)), n, noItems())
+  length(items) + items[n - 1].size
+",
+        3 * 24,
+        |n| 2 * n - 1,
+    );
+}
+
 /// A text that a loop appends to grows in place, wherever it is kept.
 #[test]
 fn texts_grow_in_place() {
