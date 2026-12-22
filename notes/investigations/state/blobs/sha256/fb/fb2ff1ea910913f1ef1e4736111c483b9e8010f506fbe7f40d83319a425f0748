@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","command_id":"tx-psw8vncv","extract_text":true,"new_case":{"mode":"explore","objective":"Should Tessera suggest rules for existing typed code?","title":"Should Tessera suggest rules for existing typed code?"},"paths":["score.txt"],"schema_version":"inv.ingest.v1","source":{"title":"Initial attachment"}}

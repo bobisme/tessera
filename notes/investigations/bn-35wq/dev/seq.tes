@@ -1,0 +1,46 @@
+
+bothSeqIntInt(a, b) : Seq (Int, Int) × Seq (Int, Int) → Seq (Int, Int) ← trialSeq.append(a, b)
+
+bothSeqSeqInt(a, b) : Seq (Seq Int) × Seq (Seq Int) → Seq (Seq Int) ← trialSeq.append(a, b)
+
+bothSeqInt(a, b) : Seq Int × Seq Int → Seq Int ← trialSeq.append(a, b)
+
+property "seq 1"
+  for v4a: Seq Int
+    assert chunks(length(v4a), v4a) = windows(length(v4a), v4a)
+
+property "seq 2"
+  for na: Int, v4a: Seq Int, v4b: Seq Int
+    assert isOk(chunks(na, v4a)) = isOk(windows(na, v4b))
+
+property "seq 3"
+  for na: Int, v4b: Seq Int
+    assert append(singleton(na), v4b) = interleave(singleton(na), v4b)
+
+property "seq 4"
+  for v4a: Seq Int
+    assert get(1, interleave(v4a, v4a)) = get(0, v4a)
+
+property "seq 5"
+  for na: Int, nb: Int
+    assert set(na, nb, singleton(nb)) = set(na, nb, singleton(na))
+
+property "seq 6"
+  for v4a: Seq Int
+    assert chunks(1, v4a) = windows(1, v4a)
+
+property "seq 7"
+  for v4a: Seq Int, v4b: Seq Int
+    assert bothSeqInt(v4a, v4b) = append(v4a, v4b)
+
+property "seq 8"
+  for na: Int, nb: Int
+    assert set(nb, na, singleton(1)) = set(nb, na, singleton(na))
+
+property "seq 9"
+  for na: Int
+    assert get(na, singleton(0)) = get(na, singleton(na))
+
+property "seq 10"
+  for v4a: Seq Int, v4b: Seq Int
+    assert length(v4a) ≤ length(interleave(v4b, v4a))

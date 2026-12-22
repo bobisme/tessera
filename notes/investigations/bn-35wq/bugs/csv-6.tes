@@ -1,0 +1,248 @@
+use std.bytes as bytes
+use std.seq as seq
+use std.text as text
+
+## Sizes in UTF-8 bytes. `row` excludes the final newline; `total` is the input.
+type Limits ← ⟨field: Int ∥ row: Int ∥ total: Int⟩
+
+## One record. Rows are numbered from 1 after the header, which is row 0.
+## `byteOffset` is where the row starts in the input.
+type Row ← ⟨number: Int ∥ byteOffset: Int ∥ header: Seq String ∥ fields: Seq String⟩
+
+## Why reading stopped. `column` names the field, if the error is inside one.
+type Error ← ⟨row: Int ∥ column: Option String ∥ byteOffset: Int ∥ code: Code⟩
+
+## MissingHeader, UnfinishedQuote and UnfinishedCharacter mean the input ended
+## too early. InvalidField comes from `reject`. The others are malformed input.
+type Code ← MissingHeader | UnfinishedQuote | UnfinishedCharacter | InvalidUtf8 | QuoteInField | TextAfterQuote | DuplicateColumn | MissingColumn | FieldCount(⟨expected: Int ∥ actual: Int⟩) | FieldTooLong | RowTooLong | InputTooLong | InvalidLimits | InvalidField(String)
+
+type Reader ← CsvReader(State)
+
+# `pending` holds the `held` bytes read so far of an unfinished row. `open` says
+# whether they end inside quotes, and `wrapped` whether they include a newline.
+type State ← ⟨limits: Limits ∥ required: Seq String ∥ decoder: bytes.Utf8Decoder ∥ received: Int ∥ header: Seq String ∥ row: Int ∥ start: Int ∥ pending: bytes.Builder ∥ held: Int ∥ open: Bool ∥ wrapped: Bool⟩
+
+## Allow 1 MiB per field, 4 MiB per row and 1 GiB in total.
+defaults() : () → Limits ← ⟨field: 1048576 ∥ row: 4194304 ∥ total: 1073741824⟩
+
+## Begin reading a file whose header must contain the `required` columns.
+start(limits, required) : Limits × Seq String → Result Reader Error ←
+  valid ← limits.field ≥ 0 and limits.row ≥ 0 and limits.total ≥ 0
+  match (bytes.utf8Decoder(limits.total), bytes.builder(limits.row))
+    (Ok(decoder), Ok(pending)) if valid → Ok(CsvReader(⟨limits: limits ∥ required: required ∥ decoder: decoder ∥ received: 0 ∥ header: noNames() ∥ row: 0 ∥ start: 0 ∥ pending: pending ∥ held: 0 ∥ open: false ∥ wrapped: false⟩))
+    _ → Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 0 ∥ code: InvalidLimits⟩)
+
+noNames() : () → Seq String ← []
+
+## Read one chunk, calling `step(value, row)` for each row it completes.
+## `step` returns `Ok(next)` or an error made with `reject`. The result holds
+## the new value and the reader for the next chunk. Chunks can end anywhere.
+feed(step, value, reader, chunk) ←
+  match reader
+    CsvReader(state) → feedState(step, value, state, chunk)
+
+feedState(step, value, state, chunk) ←
+  room ← state.limits.total - state.received
+  part ← if length(chunk) > room then slice(0, room, chunk) else chunk
+  fed ← feedPart(step, value, state, part)?
+  if length(chunk) > room then Err(problem(fed.state, state.limits.total, InputTooLong)) else Ok(⟨value: fed.value ∥ reader: CsvReader(fed.state)⟩)
+
+feedPart(step, value, state, part) ←
+  decoded ← decode(state, part)
+  read ← readText(step, value, decoded.state, decoded.text)?
+  match decoded.invalid
+    Some(at) → Err(problem(read.state, at, InvalidUtf8))
+    None → Ok(read)
+
+type Text ← ⟨text: String ∥ state: State ∥ invalid: Option Int⟩
+
+# Stop before an invalid byte, whose offset is `invalid`. Its caller reads the
+# text before it first, so that errors do not depend on where chunks end.
+decode(state, part) : State × Bytes → Text ←
+  match bytes.utf8Feed(state.decoder, part)
+    Err(bytes.InvalidUtf8(at)) → decodeBefore(state, part, at)
+    decoded → decodedText(state, part, decoded, None())
+
+decodeBefore(state, part, at) : State × Bytes × Int → Text ←
+  before ← slice(0, if at > state.received then at - state.received else 0, part)
+  decodedText(state, before, bytes.utf8Feed(state.decoder, before), Some(at))
+
+decodedText(state, part, decoded, invalid) : State × Bytes × Result bytes.Decoded bytes.Error × Option Int → Text ←
+  match decoded
+    Ok(found) → ⟨text: found.text ∥ state: ⟨state ∥ decoder: found.next ∥ received: state.received + length(part)⟩ ∥ invalid: invalid⟩
+    Err(_) → ⟨text: "" ∥ state: state ∥ invalid: Some(state.received)⟩  # Unreachable: `part` fits and is valid.
+
+readText(step, value, state, added) ←
+  parts ← pieces(added, "\n")
+  last ← length(parts) - 1
+  read ← tryFold((done, piece) ↦ readLine(step, done.value, done.state, piece), ⟨value: value ∥ state: state⟩, slice(0, last, parts))?
+  held ← hold(read.state, parts[last])?
+  Ok(⟨value: read.value ∥ state: held⟩)
+
+## End the input. The last row does not need a newline. Returns the final value.
+finish(step, value, reader) ←
+  match reader
+    CsvReader(state) → finishState(step, value, state)
+
+finishState(step, value, state) ←
+  match bytes.utf8Finish(state.decoder)
+    Err(bytes.TruncatedUtf8(at)) → Err(problem(state, at, UnfinishedCharacter))
+    Err(_) → Err(problem(state, state.received, UnfinishedCharacter))
+    Ok(_) if state.open →
+      _ ← splitRow(state, closed(heldText(state)))?
+      Err(problem(state, state.received, UnfinishedQuote))
+    Ok(_) →
+      read ← (if state.held > 0 then readLine(step, value, state, "") else Ok(⟨value: value ∥ state: state⟩))?
+      if length(read.state.header) = 0 then Err(problem(read.state, state.received, MissingHeader)) else Ok(read.value)
+
+## Read a complete file held in memory.
+read(step, value, limits, required, input) ←
+  reader ← start(limits, required)?
+  fed ← feed(step, value, reader, input)?
+  finish(step, fed.value, fed.reader)
+
+## The field of `row` in the named column.
+get(row, name) : Row × String → Result String Error ←
+  match position(row.header, name)
+    Some(index) → Ok(row.fields[index])
+    None → Err(⟨row: row.number ∥ column: Some(name) ∥ byteOffset: row.byteOffset ∥ code: MissingColumn⟩)
+
+## An error for a field that was read correctly but has an unusable value.
+reject(row, name, reason) : Row × String × String → Error ←
+  ⟨row: row.number ∥ column: Some(name) ∥ byteOffset: row.byteOffset ∥ code: InvalidField(reason)⟩
+
+problem(state, at, code) : State × Int × Code → Error ←
+  ⟨row: state.row ∥ column: None() ∥ byteOffset: at ∥ code: code⟩
+
+position(names, name) : Seq String × String → Option Int ←
+  at ← foldWhile((index, other) ↦ if other = name then Stop(index) else Continue(index + 1), 0, names)
+  if at = length(names) then None() else Some(at)
+
+# The separators used here are never empty, the only case split rejects.
+pieces(input, separator) : String × String → Seq String ←
+  match text.split(input, separator)
+    Ok(parts) → parts
+    Err(_) → noNames()
+
+size(input) : String → Int ← length(encodeUtf8(input))
+
+quotes(input) : String → Int ← length(pieces(input, "\"")) - 1
+
+odd(count) : Int → Bool ← count - quotient(count, 2) × 2 = 1
+
+# Keep text that does not finish a row.
+hold(state, added) : State × String → Result State Error ←
+  held ← state.held + size(added)
+  match bytes.append(state.pending, encodeUtf8(added))
+    Ok(pending) → Ok(⟨state ∥ pending: pending ∥ held: held ∥ open: odd(quotes(added))⟩)
+    Err(_) → Err(problem(state, state.start + state.limits.row, RowTooLong))
+
+heldText(state) : State → String ←
+  match decodeUtf8(bytes.finish(state.pending))
+    Ok(held) → held
+    Err(_) → ""  # Unreachable: only whole characters are held.
+
+# One line has ended. That ends the row unless a quote is still open, which is
+# when the row has an odd number of quotes so far: a doubled quote adds two.
+readLine(step, value, state, piece) ←
+  ends ← odd(quotes(piece)) = state.open
+  # Report a stray quote on the line where it opens a field, rather than
+  # searching the rest of the file for its partner.
+  fields ← (if ends or not state.wrapped then splitLine(state, piece, ends) else Ok(noNames()))?
+  if ends then readRow(step, value, state, state.held + size(piece), fields) else keepOpen(value, state, piece)
+
+splitLine(state, piece, ends) : State × String × Bool → Result (Seq String) Error ←
+  row ← (if state.held = 0 and size(piece) ≤ state.limits.row then Ok(piece) else heldRow(state, piece))?
+  splitRow(state, if ends then row else closed(row))
+
+heldRow(state, piece) : State × String → Result String Error ←
+  held ← hold(state, piece)?
+  Ok(heldText(held))
+
+# Close an open quote, so that an unfinished row can be checked like a whole one.
+closed(row) : String → String ← f"{row}\""
+
+keepOpen(value, state, piece) ←
+  next ← hold(state, f"{piece}\n")?
+  Ok(⟨value: value ∥ state: ⟨next ∥ wrapped: true⟩⟩)
+
+emptied(state) : State → bytes.Builder ←
+  match bytes.builder(state.limits.row)
+    Ok(pending) → pending
+    Err(_) → state.pending  # Unreachable: `start` checked the limit.
+
+# `bytesRead` is the size of the row, without its newline.
+readRow(step, value, state, bytesRead, fields) ←
+  next ← ⟨state ∥ row: state.row + 1 ∥ start: state.start + bytesRead + 1 ∥ pending: (if state.held = 0 then state.pending else emptied(state)) ∥ held: 0 ∥ open: false ∥ wrapped: false⟩
+  match length(state.header)
+    0 →
+      header ← checkHeader(state, fields)?
+      Ok(⟨value: value ∥ state: ⟨next ∥ header: header⟩⟩)
+    expected if length(fields) ≠ expected → Err(problem(state, state.start, FieldCount(⟨expected: expected ∥ actual: length(fields)⟩)))
+    _ →
+      stepped ← step(value, ⟨number: state.row ∥ byteOffset: state.start ∥ header: state.header ∥ fields: fields⟩)?
+      Ok(⟨value: stepped ∥ state: next⟩)
+
+checkHeader(state, names) : State × Seq String → Result (Seq String) Error ←
+  _ ← (if length(distinct(names)) = length(names) then Ok(names) else tryFold((seen, name) ↦ newName(state, seen, name), noNames(), names))?
+  _ ← tryFold((ignored, name) ↦ requireName(state, names, name), (), state.required)?
+  Ok(names)
+
+newName(state, seen, name) : State × Seq String × String → Result (Seq String) Error ←
+  match position(seen, name)
+    None → Ok(seq.append(seen, [name]))
+    Some(_) → Err(⟨row: 0 ∥ column: Some(name) ∥ byteOffset: state.start ∥ code: DuplicateColumn⟩)
+
+requireName(state, names, name) : State × Seq String × String → Result Unit Error ←
+  match position(names, name)
+    Some(_) → Ok(())
+    None → Err(⟨row: 0 ∥ column: Some(name) ∥ byteOffset: state.start ∥ code: MissingColumn⟩)
+
+splitRow(state, whole) : State × String → Result (Seq String) Error ←
+  marked ← state.row = 0 and length(whole) > 0 and whole[0] = '\u{feff}'
+  unmarked ← if marked then slice(1, length(whole), whole) else whole
+  ending ← length(unmarked) - 1
+  row ← if ending ≥ 0 and unmarked[ending] = '\r' then slice(0, ending, unmarked) else unmarked
+  parts ← pieces(row, ",")
+  if quotes(row) = 0 and size(row) ≤ state.limits.field then Ok(parts) else splitQuoted(state, row, state.start + (if marked then 3 else 0), parts)
+
+# The current field starts at character `from`, which is byte `at` of the input,
+# and has been read as far as character `to`.
+type Fields ← ⟨done: Seq String ∥ open: Bool ∥ from: Int ∥ to: Int ∥ at: Int⟩
+
+splitQuoted(state, row, at, parts) : State × String × Int × Seq String → Result (Seq String) Error ←
+  read ← tryFold((fields, part) ↦ addPart(state, row, fields, part), ⟨done: noNames() ∥ open: false ∥ from: 0 ∥ to: 0 ∥ at: at⟩, parts)?
+  Ok(read.done)
+
+# A comma inside quotes belongs to the field, so go on to the next part.
+addPart(state, row, fields, part) : State × String × Fields × String → Result Fields Error ←
+  read ← ⟨fields ∥ open: odd(quotes(part)) ≠ fields.open ∥ to: fields.to + length(part) + 1⟩
+  raw ← if fields.open and not read.open then slice(read.from, read.to - 1, row) else part
+  if read.open then Ok(read) else addField(state, read, raw)
+
+addField(state, fields, raw) : State × Fields × String → Result Fields Error ←
+  value ← (unquote(raw) → mapErr(found ↦ fieldProblem(state, fields, found)))?
+  if size(value) > state.limits.field then Err(fieldProblem(state, fields, ⟨at: 0 ∥ code: FieldTooLong⟩)) else Ok(⟨done: seq.append(fields.done, [value]) ∥ open: false ∥ from: fields.to ∥ to: fields.to ∥ at: fields.at + size(raw) + 1⟩)
+
+type Found ← ⟨at: Int ∥ code: Code⟩
+
+fieldProblem(state, fields, found) : State × Fields × Found → Error ←
+  ⟨row: state.row ∥ column: seq.get(length(fields.done), state.header) ∥ byteOffset: fields.at + found.at ∥ code: found.code⟩
+
+unquote(raw) : String → Result String Found ←
+  parts ← pieces(raw, "\"")
+  match ()
+    _ if length(parts) = 1 → Ok(raw)
+    _ if parts[0] ≠ "" → Err(⟨at: size(parts[0]) ∥ code: QuoteInField⟩)
+    _ → unquoteBody(slice(1, length(raw), raw))
+
+# After the opening quote, doubled quotes stand for one. The first single quote
+# closes the field, so nothing may follow it.
+unquoteBody(body) : String → Result String Found ←
+  parts ← pieces(body, "\"\"")
+  closing ← foldWhile((at, part) ↦ if quotes(part) = 0 then Continue(at + size(part) + 2) else Stop(at + size(pieces(part, "\"")[0])), 0, parts)
+  value ← joinQuotes(parts)
+  if closing + 1 < size(body) then Err(⟨at: closing + 2 ∥ code: TextAfterQuote⟩) else Ok(slice(0, length(value) - 1, value))
+
+joinQuotes(parts) : Seq String → String ←
+  fold((all, part) ↦ f"{all}\"{part}", parts[0], slice(1, length(parts), parts))

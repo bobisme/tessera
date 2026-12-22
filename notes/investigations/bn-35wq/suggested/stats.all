@@ -1,0 +1,28 @@
+ 18 median(bothSeqReal(v4a, v4a)) = median(v4a)   if length(v4a) > 0
+ 18 median(bothSeqReal(v4b, v4b)) = median(v4b)   if length(v4b) > 0
+ 18 median(bothSeqReal(sort(v4a), v4a)) = median(v4a)   if length(v4a) > 0
+ 18 median(bothSeqReal(sort(v4b), v4b)) = median(v4b)   if length(v4b) > 0
+ 18 median(bothSeqReal(v4a, sort(v4a))) = median(v4a)   if length(v4a) > 0
+ 18 median(bothSeqReal(v4b, sort(v4b))) = median(v4b)   if length(v4b) > 0
+ 18 median(sort(bothSeqReal(v4a, v4a))) = median(v4a)   if length(v4a) > 0
+ 18 median(sort(bothSeqReal(v4b, v4b))) = median(v4b)   if length(v4b) > 0
+ 13 median(sort(v4a)) = median(v4a)   if length(v4a) > 0
+ 13 median(sort(v4b)) = median(v4b)   if length(v4b) > 0
+ 13 median(bothSeqReal(v4b, v4a)) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(bothSeqReal(v4b, v4a)) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+ 13 median(bothSeqReal(sort(v4a), v4b)) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(bothSeqReal(sort(v4a), v4b)) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+ 13 median(bothSeqReal(sort(v4b), v4a)) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(bothSeqReal(sort(v4b), v4a)) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+ 13 median(bothSeqReal(v4a, sort(v4b))) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(bothSeqReal(v4a, sort(v4b))) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+ 13 median(bothSeqReal(v4b, sort(v4a))) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(bothSeqReal(v4b, sort(v4a))) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+ 13 median(sort(bothSeqReal(v4b, v4a))) = median(bothSeqReal(v4a, v4b))   if length(v4a) > 0
+ 13 median(sort(bothSeqReal(v4b, v4a))) = median(bothSeqReal(v4a, v4b))   if length(v4b) > 0
+  4 interpolate(xa, xa, xa) = xa
+  4 interpolate(xa, xa, xb) = xa
+  4 interpolate(xa, xa, xa) ≤ xa
+  4 interpolate(xa, xa, xb) ≤ xa
+  4 xa ≤ interpolate(xa, xa, xa)
+  4 xa ≤ interpolate(xa, xa, xb)

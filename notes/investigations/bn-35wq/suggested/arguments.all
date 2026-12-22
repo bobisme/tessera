@@ -1,0 +1,40 @@
+  5 isOk(parseWords(sa, v0a)) = false
+  4 command("", v0a, "", "") = parse(noOptions().files)
+  4 command("", v0a, "", sa) = parse(noOptions().files)
+  4 command("", v0a, sa, "") = parse(noOptions().files)
+  4 command("", v0a, sa, sa) = parse(noOptions().files)
+  4 command("", v0a, sa, sb) = parse(noOptions().files)
+  3 addPlain(noOptions(), sb) = addWord(noOptions(), sb)
+  3 parseWords("", v0a) = parseWords(sa, v0a)
+  3 parseWords(sb, v0a) = parseWords(sa, v0a)
+  3 isOk(addPlain(noOptions(), sa)) = isOk(addPlain(v4a, sa))
+  3 isOk(addPlain(v4b, sa)) = isOk(addPlain(v4a, sa))
+  3 isOk(addWord(noOptions(), sb)) = isOk(addPlain(v4a, sb))
+  2 isOk(addPlain(v4a, usage())) = true
+  2 isOk(addWord(v4a, usage())) = true
+  2 parseWords("", noOptions().files) = parse(noOptions().files)
+  2 parseWords(sa, noOptions().files) = parse(noOptions().files)
+  2 isOk(addPlain(v4a, usage())) = isOk(addPlain(v4b, ""))
+  2 isOk(addWord(v4a, usage())) = isOk(addPlain(v4b, ""))
+  1 isOk(addPlain(v4a, "")) = true
+  1 isOk(addWord(v4a, "")) = true
+  1 addPlain(noOptions(), "") = addWord(noOptions(), "")
+  1 isOk(addPlain(v4a, "")) = isOk(addPlain(v4b, ""))
+  1 isOk(addWord(noOptions(), "")) = isOk(addPlain(v4b, ""))
+  1 isOk(addWord(v4a, "")) = isOk(addPlain(v4b, ""))
+  0 joined("", usage()) = usage()
+  0 joined(usage(), "") = usage()
+  0 noOptions().pending = noOptions().by
+  0 noOptions().value = noOptions().by
+  0 bothSeqString(noOptions().files, v0a) = v0a
+  0 bothSeqString(v0a, noOptions().files) = v0a
+  0 length(noOptions().files) = length("")
+  0 sort(noOptions().files) = noOptions().files
+  0 length(joined(sb, usage())) = length(joined(usage(), sb))
+  0 length(sa) ≤ length(usage())
+  0 length(noOptions().files) ≤ length(sb)
+  0 length("") ≤ length(joined(usage(), sb))
+  0 length("") ≤ length(joined(sa, usage()))
+  0 length(sa) ≤ length(joined(usage(), sb))
+  0 length(sa) ≤ length(joined(sa, usage()))
+  0 length(sa) ≤ length(joined(sb, usage()))

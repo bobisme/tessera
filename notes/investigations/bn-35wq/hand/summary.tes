@@ -1,0 +1,82 @@
+
+# Small whole values, so that sums are exact in any order.
+measured(pairs) : Seq (String, Int) → Seq Measurement ←
+  map(pair ↦ ⟨group: pair.0 ∥ value: toReal(pair.1 - quotient(pair.1, 1000) × 1000)⟩, pairs)
+
+names(rows) : Seq Measurement → Seq String ← sort(distinct(map(row ↦ row.group, rows)))
+
+# The values of one group, in the order they appear.
+valuesOf(name, rows) : String × Seq Measurement → Seq Real ←
+  map(row ↦ row.value, filter(map(row ↦ row.group = name, rows), rows))
+
+middle(name, rows) : String × Seq Measurement → Option Real ←
+  values ← valuesOf(name, rows)
+  if length(values) = 0 then None() else Some(stats.median(values))
+
+property "there is one summary per group, ordered by name"
+  for pairs: Seq (String, Int)
+    rows ← measured(pairs)
+    assert map(row ↦ row.group, summarize(rows)) = names(rows)
+
+property "groups keep all of their own values and no others"
+  for pairs: Seq (String, Int)
+    rows ← measured(pairs)
+    assert groups(rows) = map(name ↦ (name, valuesOf(name, rows)), names(rows))
+
+property "the counts cover every measurement"
+  for pairs: Seq (String, Int)
+    rows ← measured(pairs)
+    assert counted(summarize(rows)) = length(pairs)
+    assert map(row ↦ row.count, summarize(rows)) = map(name ↦ length(valuesOf(name, rows)), names(rows))
+
+property "a summary has the statistics of its values"
+  for numbers: Seq Int
+    requires length(numbers) > 0
+    rows ← measured(map(n ↦ ("g", n), numbers))
+    values ← map(row ↦ row.value, rows)
+    found ← summarize(rows)[0]
+    assert found.mean = stats.mean(values)
+    assert found.median = stats.median(values)
+    assert found.stddev = stats.stddev(sort(values))
+    assert found.min = fold((a, b) ↦ if b < a then b else a, values[0], values)
+    assert found.max = fold((a, b) ↦ if b > a then b else a, values[0], values)
+
+property "the order of the measurements does not matter"
+  for pairs: Seq (String, Int)
+    rows ← measured(pairs)
+    other ← sortBy(map(row ↦ row.value, rows), rows)
+    assert summarize(other) = summarize(rows)
+    assert compare(other, rows) = compare(rows, other)
+
+property "other groups do not affect a summary"
+  for pairs: Seq (String, Int), name: String
+    rows ← measured(pairs)
+    summaries ← summarize(rows)
+    alone ← filter(map(row ↦ row.group = name, rows), rows)
+    assert filter(map(row ↦ row.group = name, summaries), summaries) = summarize(alone)
+
+property "compare lists every group in either table once, ordered by name"
+  for pairs: Seq (String, Int), cut: Int
+    requires 0 ≤ cut ≤ length(pairs)
+    rows ← measured(pairs)
+    assert map(row ↦ row.group, compare(slice(0, cut, rows), slice(cut, length(rows), rows))) = names(rows)
+
+property "compare shows the median of each table, or None"
+  for old: Seq (String, Int), new: Seq (String, Int)
+    before ← measured(old)
+    after ← measured(new)
+    rows ← compare(before, after)
+    assert map(row ↦ row.before, rows) = map(row ↦ middle(row.group, before), rows)
+    assert map(row ↦ row.after, rows) = map(row ↦ middle(row.group, after), rows)
+
+property "swapping the tables swaps the medians"
+  for old: Seq (String, Int), new: Seq (String, Int)
+    before ← measured(old)
+    after ← measured(new)
+    assert compare(after, before) = map(row ↦ ⟨group: row.group ∥ before: row.after ∥ after: row.before⟩, compare(before, after))
+
+property "compare agrees with summarize"
+  for pairs: Seq (String, Int)
+    rows ← measured(pairs)
+    assert compare(rows, []) = map(row ↦ ⟨group: row.group ∥ before: Some(row.median) ∥ after: None()⟩, summarize(rows))
+    assert compare([], rows) = map(row ↦ ⟨group: row.group ∥ before: None() ∥ after: Some(row.median)⟩, summarize(rows))

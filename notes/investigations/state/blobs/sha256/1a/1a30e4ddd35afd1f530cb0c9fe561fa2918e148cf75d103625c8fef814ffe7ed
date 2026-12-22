@@ -1,0 +1,61 @@
+report candidates 161 pass 145 bugs caught by any 4
+    1 0 chosen missed []
+    2 12 chosen caught ['0 length(sa) ≤ length(table(sa, v2a))', '1 has(table(sa, v2a), sa) = has(sa, sa)']
+    3 1 chosen caught ['3 has(percent(xa, xa), sb) = has(percent(xb, xb), sb)']
+    4 0 chosen missed []
+    5 0 chosen missed []
+    6 2 chosen missed ['3 joined(wrap(v2a), wrap(v2a)) = wrap(bothSeqString(v2a, v2a))   if length(v2a) > 0', '3 joined(wrap(v2b), wrap(v2b)) = wrap(bothSeqString(v2b, v2b))   if length(v2b) > 0']
+    7 8 chosen caught ['1 has(shown(xa), shown(xa)) = true', '1 has(table(sa, v2a), sa) = has(sa, sa)']
+    8 0 chosen missed []
+    mutants 26 load 26
+arguments candidates 40 pass 37 bugs caught by any 1
+    1 0 chosen missed []
+    2 0 chosen missed []
+    3 0 chosen missed []
+    4 0 chosen missed []
+    5 0 chosen missed []
+    6 0 chosen missed []
+    7 0 chosen missed []
+    8 5 chosen caught ['4 command("", v0a, "", "") = parse(noOptions().files)', '4 command("", v0a, "", sa) = parse(noOptions().files)']
+    mutants 33 load 32
+summary candidates 17 pass 17 bugs caught by any 2
+    1 0 chosen missed []
+    2 0 chosen missed []
+    3 0 chosen missed []
+    4 3 chosen missed ['0 length(compare(v4a, v4b)) = length(compare(v4b, v4a))', '0 length(groups(bothSeqgroupStringvalueReal(v4a, v4b))) = length(compare(v4b, v4a))']
+    5 0 chosen missed []
+    6 0 chosen missed []
+    7 8 chosen missed ['0 medians(bothSeqgroupStringvalueReal(v4a, v4a)) = medians(v4a)', '0 compare(bothSeqgroupStringvalueReal(v4a, v4a), v4a) = compare(v4a, v4a)']
+    8 0 chosen missed []
+    mutants 14 load 14
+csv candidates 275 pass 275 bugs caught by any 1
+    1 0 chosen missed []
+    2 0 chosen missed []
+    3 0 chosen missed []
+    4 0 chosen missed []
+    5 0 chosen missed []
+    6 0 chosen missed []
+    7 4 chosen caught ['8 isOk(unquoteBody(closed(sa))) = isOk(unquoteBody(sa))   if length(sa) > 0', '8 isOk(unquoteBody(closed(sb))) = isOk(unquoteBody(sb))   if length(sb) > 0']
+    8 0 chosen missed []
+    mutants 80 load 79
+text candidates 342 pass 338 bugs caught by any 3
+    1 0 chosen missed []
+    2 4 chosen caught ['0 join(1, sa, sort(v10a)) = join(1, sa, v10a)', '1 replace(1, sa, sa, sb) = replace(1, sb, sa, sb)']
+    3 26 chosen caught ['3 length(formatSignedInt(length(v10a))) = 2', '2 length(formatSignedInt(1)) = length(formatSignedInt(0))']
+    4 0 chosen missed []
+    5 0 chosen missed []
+    6 4 chosen caught ['24 isOk(parseInt(formatInt(v14a.at))) = true', '23 isOk(parseInt(formatSignedInt(na))) = true']
+    7 0 chosen missed []
+    8 0 chosen missed []
+    mutants 78 load 75
+stats candidates 28 pass 28 bugs caught by any 4
+    1 0 chosen missed []
+    2 0 chosen missed []
+    3 22 chosen caught ['13 median(sort(v4b)) = median(v4b)   if length(v4b) > 0', '13 median(sort(v4a)) = median(v4a)   if length(v4a) > 0']
+    4 22 chosen caught ['13 median(sort(v4b)) = median(v4b)   if length(v4b) > 0', '13 median(sort(v4a)) = median(v4a)   if length(v4a) > 0']
+    5 0 chosen missed []
+    6 0 chosen missed []
+    7 8 chosen caught ['18 median(bothSeqReal(v4b, v4b)) = median(v4b)   if length(v4b) > 0', '18 median(bothSeqReal(v4a, v4a)) = median(v4a)   if length(v4a) > 0']
+    8 22 chosen caught ['13 median(sort(v4b)) = median(v4b)   if length(v4b) > 0', '13 median(sort(v4a)) = median(v4a)   if length(v4a) > 0']
+    mutants 42 load 42
+total 15

@@ -1,0 +1,70 @@
+
+# Not an option, known or unknown, so a file name.
+isFile(word) : String → Bool ← length(word) < 2 or slice(0, 2, word) ≠ "--"
+
+property "options and the file may come in any order"
+  for file: String, by: String, value: String
+    requires isFile(file)
+    expected ← Summary(⟨path: file ∥ by: by ∥ value: value⟩)
+    assert parse(["summary", file, "--by", by, "--value", value]) = Ok(expected)
+    assert parse(["summary", "--by", by, file, "--value", value]) = Ok(expected)
+    assert parse(["summary", "--value", value, "--by", by, file]) = Ok(expected)
+
+property "compare keeps the first file before the second"
+  for before: String, after: String, by: String, value: String
+    requires isFile(before) and isFile(after)
+    expected ← Compare(⟨path: before ∥ by: by ∥ value: value⟩, ⟨path: after ∥ by: by ∥ value: value⟩)
+    assert parse(["compare", before, after, "--by", by, "--value", value]) = Ok(expected)
+    assert parse(["compare", before, "--value", value, "--by", by, after]) = Ok(expected)
+
+property "each command takes exactly its own number of files"
+  for files: Seq String, by: String, value: String
+    requires filter(map(isFile, files), files) = files
+    words ← seq.append(files, ["--by", by, "--value", value])
+    assert isOk(parse(seq.append(["summary"], words))) = (length(files) = 1)
+    assert isOk(parse(seq.append(["compare"], words))) = (length(files) = 2)
+
+property "an unknown command gets the usage message"
+  for name: String, before: String, after: String, by: String, value: String
+    requires name ≠ "summary" and name ≠ "compare" and isFile(before) and isFile(after)
+    assert parse([name, before, "--by", by, "--value", value]) = Err(usage())
+    assert parse([name, before, after, "--by", by, "--value", value]) = Err(usage())
+
+property "an option at the end needs a column name"
+  for name: String, file: String, by: String, value: String
+    requires isFile(file)
+    assert parse([name, file, "--value", value, "--by"]) = Err("--by needs a column name")
+    assert parse([name, file, "--by", by, "--value"]) = Err("--value needs a column name")
+    assert parse([name, file, "--by", by, "--value", value, "--by"]) = Err("--by needs a column name")
+
+property "both options are required"
+  for file: String, column: String
+    requires isFile(file)
+    assert parse(["summary", file]) = Err(usage())
+    assert parse(["summary", file, "--by", column]) = Err(usage())
+    assert parse(["summary", file, "--value", column]) = Err(usage())
+
+property "an unknown option is named, wherever it is"
+  for suffix: String, file: String, by: String, value: String
+    requires suffix ≠ "by" and suffix ≠ "value" and isFile(file)
+    option ← f"--{suffix}"
+    assert parse(["summary", option, file, "--by", by, "--value", value]) = Err(f"unknown option {option}")
+    assert parse(["summary", file, "--by", by, "--value", value, option]) = Err(f"unknown option {option}")
+
+property "the word after an option is its column, even if it looks like an option"
+  for suffix: String, file: String
+    requires isFile(file)
+    column ← f"--{suffix}"
+    assert parse(["summary", file, "--by", column, "--value", "--by"]) = Ok(Summary(⟨path: file ∥ by: column ∥ value: "--by"⟩))
+    assert parse(["summary", file, "--by", "--value", "--value", column]) = Ok(Summary(⟨path: file ∥ by: "--value" ∥ value: column⟩))
+
+property "a repeated option replaces the earlier one"
+  for file: String, first: String, second: String, other: String
+    requires isFile(file)
+    assert parse(["summary", "--by", first, file, "--value", other, "--by", second]) = Ok(Summary(⟨path: file ∥ by: second ∥ value: other⟩))
+    assert parse(["summary", "--value", first, file, "--by", other, "--value", second]) = Ok(Summary(⟨path: file ∥ by: other ∥ value: second⟩))
+
+property "no words, or only a command, gets the usage message"
+  for name: String
+    assert parse([]) = Err(usage())
+    assert parse([name]) = Err(usage())

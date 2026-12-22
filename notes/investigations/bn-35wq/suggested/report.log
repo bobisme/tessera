@@ -1,0 +1,9 @@
+size 2: 46 terms, 45 new behaviours
+size 3: 101 terms, 84 new behaviours
+size 4: 547 terms, 413 new behaviours
+size 5: 2754 terms, 2009 new behaviours
+1434 rules hold on 400 draws
+249 after removing instances
+161 after 1200 fresh draws
+26 mutations, 20 change some term
+10 suggested, noticing 12 mutations

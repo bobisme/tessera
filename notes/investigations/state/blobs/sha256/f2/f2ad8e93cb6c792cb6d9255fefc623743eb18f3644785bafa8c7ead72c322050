@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-xib","command_id":"batch-670ebc4ebdde41b0c80e6b28ae5e671a.source-1","extract_text":true,"paths":["ceiling.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"ceiling.txt","verification_limits":[]}}

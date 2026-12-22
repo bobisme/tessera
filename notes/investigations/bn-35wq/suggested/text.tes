@@ -1,0 +1,46 @@
+
+bothSeqInt(a, b) : Seq Int × Seq Int → Seq Int ← trialSeq.append(a, b)
+
+bothSeqString(a, b) : Seq String × Seq String → Seq String ← trialSeq.append(a, b)
+
+joined(a, b) : String × String → String ← f"{a}{b}"
+
+property "text 1"
+  for na: Int
+    assert isOk(parseInt(formatSignedInt(na))) = true
+
+property "text 2"
+  for v4a: RealPart
+    assert complete(afterDigit(v4a)) = true
+
+property "text 3"
+  for v14a: ⟨at: Int ∥ part: RealPart⟩
+    assert isOk(parseInt(formatInt(v14a.at))) = true
+
+property "text 4"
+  for na: Int
+    assert isOk(parseReal(formatSignedInt(na))) = true
+
+property "text 5"
+  for unused: Int
+    assert outOfRange().offset = 0
+
+property "text 6"
+  for v10a: Seq String
+    assert length(formatSignedInt(length(v10a))) = 2
+
+property "text 7"
+  for sb: String
+    assert isOk(parseReal(joined(sb, sb))) = isOk(parseInt(sb))
+
+property "text 8"
+  for na: Int
+    assert parseInt(formatInt(na)) = parseInt(formatSignedInt(na))
+
+property "text 9"
+  for unused: Int
+    assert parseInt(formatSignedInt(0)) = appendDigit(0, 0)
+
+property "text 10"
+  for na: Int, sa: String, sb: String
+    assert replace(na, sa, sb, sb) = replace(na, sb, sb, sa)

@@ -1,0 +1,290 @@
+[
+ {
+  "id": "arguments-1",
+  "function": "parse",
+  "change": "starts the remaining words at 0, so the command name is also read as a file",
+  "example": "parse([\"summary\", \"a.csv\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-2",
+  "function": "parseWords",
+  "change": "checks for complete options before the unfinished one, so a trailing option without a name is ignored",
+  "example": "parse([\"summary\", \"a.csv\", \"--by\", \"g\", \"--value\", \"v\", \"--by\"])"
+ },
+ {
+  "id": "arguments-3",
+  "function": "addWord",
+  "change": "leaves the stale pending option after reading the --value column",
+  "example": "parse([\"summary\", \"a.csv\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-4",
+  "function": "addPlain",
+  "change": "off by one: a bare -- is taken as a file rather than an unknown option",
+  "example": "parse([\"summary\", \"--\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-5",
+  "function": "addPlain",
+  "change": "swapped append arguments reverse the order of the files",
+  "example": "parse([\"compare\", \"a\", \"b\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-6",
+  "function": "command",
+  "change": "the second table of a comparison uses the first file",
+  "example": "parse([\"compare\", \"a\", \"b\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-7",
+  "function": "addPlain",
+  "change": "tests for one dash, so a file name starting with a single dash is rejected",
+  "example": "parse([\"summary\", \"-a\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "arguments-8",
+  "function": "command",
+  "change": "dropped the command name check, so any command with two files is a comparison",
+  "example": "parse([\"summary\", \"a\", \"b\", \"--by\", \"g\", \"--value\", \"v\"])"
+ },
+ {
+  "id": "report-1",
+  "function": "summaryLine",
+  "change": "mean and median columns are swapped",
+  "example": "summaryLine(⟨group: \"g\" ∥ count: 3 ∥ mean: 1.5 ∥ median: 2.5 ∥ stddev: 3.5 ∥ min: 4.5 ∥ max: 5.5⟩)"
+ },
+ {
+  "id": "report-2",
+  "function": "table",
+  "change": "an empty table loses its header",
+  "example": "summaryTable([])"
+ },
+ {
+  "id": "report-3",
+  "function": "percent",
+  "change": "divides by the signed first median, so the change has the wrong sign when it is negative",
+  "example": "percent(-2.0, -1.0)"
+ },
+ {
+  "id": "report-4",
+  "function": "percent",
+  "change": "also leaves the change empty when the second median is zero",
+  "example": "percent(2.0, 0.0)"
+ },
+ {
+  "id": "report-5",
+  "function": "quoted",
+  "change": "forgets that a carriage return needs quoting",
+  "example": "quoted(\"a\\rb\")"
+ },
+ {
+  "id": "report-6",
+  "function": "wrap",
+  "change": "inner quotes are not doubled",
+  "example": "quoted(\"a\\\"b\")"
+ },
+ {
+  "id": "report-7",
+  "function": "has",
+  "change": "off by one: a separator that occurs only once is not found",
+  "example": "quoted(\"a,b\")"
+ },
+ {
+  "id": "report-8",
+  "function": "changeLine",
+  "change": "one comma missing, so the status of a removed group is in the change column",
+  "example": "changeLine(⟨group: \"g\" ∥ before: Some(1.5) ∥ after: None()⟩)"
+ },
+ {
+  "id": "summary-1",
+  "function": "groups",
+  "change": "forgets to order the groups by name",
+  "example": "summarize([⟨group: \"b\" ∥ value: 1.0⟩, ⟨group: \"a\" ∥ value: 2.0⟩])"
+ },
+ {
+  "id": "summary-2",
+  "function": "describe",
+  "change": "values are not sorted, so min and max are the first and last measured",
+  "example": "summarize([⟨group: \"a\" ∥ value: 5.0⟩, ⟨group: \"a\" ∥ value: 1.0⟩, ⟨group: \"a\" ∥ value: 3.0⟩])"
+ },
+ {
+  "id": "summary-3",
+  "function": "describe",
+  "change": "reports the variance as the standard deviation",
+  "example": "summarize([⟨group: \"a\" ∥ value: 1.0⟩, ⟨group: \"a\" ∥ value: 5.0⟩])"
+ },
+ {
+  "id": "summary-4",
+  "function": "compare",
+  "change": "takes names only from the first table, so groups that are new are missing",
+  "example": "compare([⟨group: \"a\" ∥ value: 1.0⟩], [⟨group: \"b\" ∥ value: 2.0⟩])"
+ },
+ {
+  "id": "summary-5",
+  "function": "compare",
+  "change": "forgets to order the names after merging",
+  "example": "compare([⟨group: \"b\" ∥ value: 1.0⟩], [⟨group: \"a\" ∥ value: 2.0⟩])"
+ },
+ {
+  "id": "summary-6",
+  "function": "compare",
+  "change": "before and after are swapped",
+  "example": "compare([⟨group: \"a\" ∥ value: 1.0⟩], [⟨group: \"a\" ∥ value: 2.0⟩])"
+ },
+ {
+  "id": "summary-7",
+  "function": "medians",
+  "change": "compares means rather than medians",
+  "example": "compare([⟨group: \"a\" ∥ value: 1.0⟩, ⟨group: \"a\" ∥ value: 2.0⟩, ⟨group: \"a\" ∥ value: 9.0⟩], [])"
+ },
+ {
+  "id": "summary-8",
+  "function": "counted",
+  "change": "counts the groups rather than their measurements",
+  "example": "counted([⟨group: \"a\" ∥ count: 3 ∥ mean: 1.0 ∥ median: 1.0 ∥ stddev: 1.0 ∥ min: 1.0 ∥ max: 1.0⟩])"
+ },
+ {
+  "id": "csv-1",
+  "function": "splitRow",
+  "change": "counts the byte order mark as one character rather than three bytes in error offsets",
+  "example": "reading the file \"\\u{feff}a\\\"b\\n\": QuoteInField offset"
+ },
+ {
+  "id": "csv-2",
+  "function": "addPart",
+  "change": "advances the character position by a size in bytes",
+  "example": "reading \"a,b\\né,\\\"x,y\\\"\\n\""
+ },
+ {
+  "id": "csv-3",
+  "function": "readRow",
+  "change": "forgets the newline when advancing the row offset",
+  "example": "reading \"a\\nb\\n\": byteOffset of row 1"
+ },
+ {
+  "id": "csv-4",
+  "function": "feedState",
+  "change": "off by one: input of exactly the total limit is rejected",
+  "example": "reading \"a\\nb\\n\" with a total limit of 4"
+ },
+ {
+  "id": "csv-5",
+  "function": "readRow",
+  "change": "held is not reset, so a row that was held leaves a stale size for the next",
+  "example": "reading \"a\\n\\\"x\\ny\\\"\\nb\\n\""
+ },
+ {
+  "id": "csv-6",
+  "function": "hold",
+  "change": "forgets a quote that was opened by earlier text, so later held text without quotes closes it",
+  "example": "reading \"a\\n\\\"x\\ny\\nz\\\"\\n\" (a quoted field over three lines)"
+ },
+ {
+  "id": "csv-7",
+  "function": "unquoteBody",
+  "change": "off by one: a single byte after a closing quote is accepted",
+  "example": "reading \"a\\n\\\"x\\\"y\\n\""
+ },
+ {
+  "id": "csv-8",
+  "function": "addField",
+  "change": "applies the field limit to the quoted source, so the quotes count towards it",
+  "example": "reading \"a\\n\\\"xyz\\\"\\n\" with a field limit of 3"
+ },
+ {
+  "id": "text-1",
+  "function": "find",
+  "change": "ends the byte span using the needle's length in characters",
+  "example": "find(\"aéb\", \"é\")"
+ },
+ {
+  "id": "text-2",
+  "function": "joinPiece",
+  "change": "stays on the first piece while pieces are empty, so separators after leading empty pieces are lost",
+  "example": "join(100, \",\", [\"\", \"a\"])"
+ },
+ {
+  "id": "text-3",
+  "function": "formatSignedInt",
+  "change": "zero is formatted without a plus sign",
+  "example": "formatSignedInt(0)"
+ },
+ {
+  "id": "text-4",
+  "function": "parseInt",
+  "change": "error offset ignores the sign",
+  "example": "parseInt(\"-1x\")"
+ },
+ {
+  "id": "text-5",
+  "function": "readDigits",
+  "change": "forgets that 2^63 has no positive Int, so negating it overflows",
+  "example": "parseInt(\"9223372036854775808\")"
+ },
+ {
+  "id": "text-6",
+  "function": "appendDigit",
+  "change": "off by one: the smallest Int is reported out of range",
+  "example": "parseInt(\"-9223372036854775808\")"
+ },
+ {
+  "id": "text-7",
+  "function": "nextPart",
+  "change": "forgets that an exponent can follow a fraction",
+  "example": "parseReal(\"1.5e3\")"
+ },
+ {
+  "id": "text-8",
+  "function": "complete",
+  "change": "treats a number ending in a point as complete",
+  "example": "parseReal(\"1.\")"
+ },
+ {
+  "id": "stats-1",
+  "function": "variance",
+  "change": "divides by n - 1, the sample variance",
+  "example": "variance([1.0, 3.0])"
+ },
+ {
+  "id": "stats-2",
+  "function": "median",
+  "change": "returns the upper middle item of an even number rather than halfway between the two",
+  "example": "median([1.0, 3.0])"
+ },
+ {
+  "id": "stats-3",
+  "function": "quantile",
+  "change": "does not sort the input",
+  "example": "quantile([3.0, 1.0, 2.0], 0.0)"
+ },
+ {
+  "id": "stats-4",
+  "function": "between",
+  "change": "dropped the zero weight case, so the last item reads past the end",
+  "example": "quantile([1.0, 2.0], 1.0)"
+ },
+ {
+  "id": "stats-5",
+  "function": "interpolate",
+  "change": "dropped the case for ends so far apart that their difference overflows",
+  "example": "quantile([-1.5e308, 1.5e308], 0.5)"
+ },
+ {
+  "id": "stats-6",
+  "function": "interpolate",
+  "change": "uses the weight from the wrong end when nearer the high item",
+  "example": "quantile([0.0, 8.0], 0.75)"
+ },
+ {
+  "id": "stats-7",
+  "function": "wholeBelow",
+  "change": "rounds to the nearest whole number rather than down",
+  "example": "quantile([0.0, 8.0, 100.0], 0.375)"
+ },
+ {
+  "id": "stats-8",
+  "function": "wholeBelow",
+  "change": "wrong comparison: a whole number is taken down by one, giving index -1 at the start",
+  "example": "quantile([1.0, 2.0], 0.0)"
+ }
+]

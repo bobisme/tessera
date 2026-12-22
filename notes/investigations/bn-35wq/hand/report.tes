@@ -1,0 +1,83 @@
+
+# Undo `quoted`. None if a CSV reader would not accept the cell.
+unquoted(cell) : String → Option String ←
+  parts ← split(cell, "\"")
+  if length(parts) = 1 then Some(cell) else unquotedBody(split(slice(1, length(cell) - 1, cell), "\"\""), parts)
+
+unquotedBody(inner, parts) : Seq String × Seq String → Option String ←
+  clean ← parts[0] = "" and parts[length(parts)-1] = "" and not has(fold((all, part) ↦ f"{all} {part}", "", inner), "\"")
+  if clean then Some(fold((all, part) ↦ f"{all}\"{part}", inner[0], slice(1, length(inner), inner))) else None()
+
+property "quoting can be undone"
+  for field: String
+    assert unquoted(quoted(field)) = Some(field)
+
+property "a field is quoted only when it holds a comma, quote or line ending"
+  for before: String, after: String
+    requires length(split(before, ",")) = 1 and length(split(before, "\"")) = 1 and length(split(before, "\n")) = 1 and length(split(before, "\r")) = 1
+    assert quoted(before) = before
+    assert slice(0, 1, quoted(f"{before},{after}")) = "\""
+    assert slice(0, 1, quoted(f"{before}\"{after}")) = "\""
+    assert slice(0, 1, quoted(f"{before}\n{after}")) = "\""
+    assert slice(0, 1, quoted(f"{before}\r{after}")) = "\""
+
+property "a table is its header and lines, with no final newline"
+  for whole: String
+    lines ← split(whole, "\n")
+    assert table(lines[0], slice(1, length(lines), lines)) = whole
+    assert table(whole, []) = whole
+
+property "a summary line has the columns in the order of the header"
+  for row: Summary
+    group ← quoted(row.group)
+    line ← summaryLine(row)
+    rest ← split(slice(length(group), length(line), line), ",")
+    assert slice(0, length(group), line) = group
+    assert rest = ["", f"{row.count}", shown(row.mean), shown(row.median), shown(row.stddev), shown(row.min), shown(row.max)]
+    assert split(summaryTable([]), ",") = ["group", "count", "mean", "median", "stddev", "min", "max"]
+
+property "a change with both medians shows them in order"
+  for group: String, before: Real, after: Real
+    requires (before < -0.001 or before = 0 or before > 0.001) and -1e200 < after < 1e200 and -1e200 < before < 1e200
+    name ← quoted(group)
+    change ← percent(before, after)
+    assert changeLine(⟨group: group ∥ before: Some(before) ∥ after: Some(after)⟩) = f"{name},{before},{after},{change},both"
+
+property "a missing median leaves its column and the change empty"
+  for group: String, median: Real
+    name ← quoted(group)
+    assert changeLine(⟨group: group ∥ before: Some(median) ∥ after: None()⟩) = f"{name},{median},,,only before"
+    assert changeLine(⟨group: group ∥ before: None() ∥ after: Some(median)⟩) = f"{name},,{median},,only after"
+
+property "a change line has as many columns as the header"
+  for before: Option Real, after: Option Real
+    requires before ≠ None() or after ≠ None()
+    line ← changeLine(⟨group: "g" ∥ before: before ∥ after: after⟩)
+    assert length(split(line, ",")) = length(split(changeTable([]), ","))
+    assert changeTable([]) = "group,before,after,change,status"
+
+# Multiples of 1/64 keep the arithmetic exact, so the text can be compared.
+property "the change is relative to the size of the first median"
+  for scale: Int, change: Int
+    requires 0 < scale < 1000000 and -1000000 < change < 1000000
+    size ← toReal(scale × 64)
+    moved ← toReal(scale × change)
+    expected ← toReal(change) ÷ 64 × 100
+    assert percent(size, size + moved) = shown(expected)
+    assert percent(0 - size, moved - size) = shown(expected)
+
+property "there is no change from zero"
+  for after: Real
+    assert percent(0.0, after) = ""
+    assert changeLine(⟨group: "g" ∥ before: Some(0.0) ∥ after: Some(after)⟩) = f"g,0,{after},,both"
+
+property "tables have one line per row, in order"
+  for first: Summary, second: Summary, old: Change, new: Change
+    header ← summaryTable([])
+    line ← summaryLine(first)
+    next ← summaryLine(second)
+    top ← changeTable([])
+    a ← changeLine(old)
+    b ← changeLine(new)
+    assert summaryTable([first, second]) = f"{header}\n{line}\n{next}"
+    assert changeTable([old, new]) = f"{top}\n{a}\n{b}"

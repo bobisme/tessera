@@ -1,0 +1,28 @@
+
+bothSeqString(a, b) : Seq String × Seq String → Seq String ← trialSeq.append(a, b)
+
+joined(a, b) : String × String → String ← f"{a}{b}"
+
+property "arguments 1"
+  for v0a: Seq String, sa: String
+    assert isOk(parseWords(sa, v0a)) = false
+
+property "arguments 2"
+  for sa: String
+    assert parseWords(sa, noOptions().files) = parse(noOptions().files)
+
+property "arguments 3"
+  for v4a: ⟨files: Seq String ∥ by: Option String ∥ value: Option String ∥ pending: Option String⟩
+    assert isOk(addWord(v4a, usage())) = true
+
+property "arguments 4"
+  for sb: String
+    assert addPlain(noOptions(), sb) = addWord(noOptions(), sb)
+
+property "arguments 5"
+  for v0a: Seq String, sa: String
+    assert command("", v0a, sa, sa) = parse(noOptions().files)
+
+property "arguments 6"
+  for v4a: ⟨files: Seq String ∥ by: Option String ∥ value: Option String ∥ pending: Option String⟩
+    assert isOk(addPlain(v4a, usage())) = true

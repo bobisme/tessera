@@ -1,0 +1,24 @@
+{
+  "seq": {
+    "concat": "Seq (Seq Int) → Seq Int",
+    "append": "Seq Int × Seq Int → Seq Int",
+    "get": "Int × Seq Int → Option Int",
+    "set": "Int × Int × Seq Int → Option (Seq Int)",
+    "replaceAt": "Int × Int × Seq Int → Seq Int",
+    "indices": "Seq Int → Seq Int",
+    "zipShortest": "Seq Int × Seq Int → Seq (Int, Int)",
+    "minimum": "Int × Int → Int",
+    "windows": "Int × Seq Int → Result (Seq (Seq Int)) Int",
+    "chunks": "Int × Seq Int → Result (Seq (Seq Int)) Int",
+    "interleave": "Seq Int × Seq Int → Seq Int",
+    "singleton": "Int → Seq Int"
+  },
+  "stats": {
+    "mean": "Seq Real → Real",
+    "variance": "Seq Real → Real",
+    "stddev": "Seq Real → Real",
+    "quantile": "Seq Real × Real → Real",
+    "median": "Seq Real → Real",
+    "between": "Seq Real × Int × Real → Real"
+  }
+}

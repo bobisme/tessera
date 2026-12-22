@@ -1,0 +1,113 @@
+
+size(text) : String → Int ← length(bytes.encodeUtf8(text))
+
+joined(separator, pieces) : String × Seq String → String ←
+  if length(pieces) = 0 then "" else fold((all, piece) ↦ f"{all}{separator}{piece}", pieces[0], slice(1, length(pieces), pieces))
+
+# Append two texts in turn to the same snapshot, so neither may see the other.
+branches(capacity, start, left, right) : Int × String × String × String → Result (String, String, String) Error ←
+  empty ← builder(capacity)?
+  shared ← append(empty, start)?
+  one ← append(shared, left)?
+  two ← append(shared, right)?
+  Ok((finish(shared), finish(one), finish(two)))
+
+# The text before the first match, found without `find`.
+firstPiece(text, needle) : String × String → String ←
+  match split(text, needle)
+    Ok(pieces) → pieces[0]
+    Err(_) → text
+
+property "find gives the byte span of the first match"
+  for before: String, needle: String, after: String
+    requires needle ≠ ""
+    text ← f"{before}{needle}{after}"
+    first ← firstPiece(text, needle)
+    start ← size(first)
+    assert find(text, needle) = Some(⟨start: start ∥ end: start + size(needle)⟩)
+    assert find(first, needle) = None()
+    assert find(text, "") = Some(⟨start: 0 ∥ end: 0⟩)
+
+property "replace changes every match and nothing else"
+  for pieces: Seq String, replacement: String, needle: String
+    requires needle ≠ "" and find(joined("", pieces), "|") = None()
+    text ← joined("|", pieces)
+    assert replace(1000000, text, "|", replacement) = Ok(joined(replacement, pieces))
+    assert replace(1000000, text, needle, needle) = Ok(text)
+    assert replace(1000000, text, "", replacement) = Err(EmptyNeedle)
+    assert replace(3, "aaa", "aa", "ab") = Ok("aba")
+
+property "join puts the separator only between pieces, within an exact byte limit"
+  for separator: String, pieces: Seq String
+    whole ← joined(separator, pieces)
+    assert join(size(whole), separator, pieces) = Ok(whole)
+    assert isOk(join(size(whole) - 1, separator, pieces)) = false
+
+property "appending leaves the old snapshot unchanged and counts bytes"
+  for start: String, left: String, right: String
+    requires size(left) ≥ size(right)
+    needed ← size(start) + size(left)
+    assert branches(needed, start, left, right) = Ok((start, f"{start}{left}", f"{start}{right}"))
+    assert isOk(branches(needed - 1, start, left, right)) = false
+
+property "every Int can be read back, with any sign or leading zeros"
+  for value: Int
+    requires value > -9223372036854775807
+    size ← if value < 0 then 0 - value else value
+    assert parseInt(formatInt(value)) = Ok(value)
+    assert parseInt(formatSignedInt(value)) = Ok(value)
+    assert slice(0, 1, formatSignedInt(size)) = "+"
+    assert parseInt(f"-000{size}") = Ok(0 - size)
+    assert parseInt(f"+00000000000000000000{size}") = Ok(size)
+
+property "an Int past either limit is out of range"
+  for past: Int, digits: Int
+    requires 0 ≤ past < 1000000 and digits ≥ 0
+    above ← 922337203685477581 + past
+    assert parseInt("9223372036854775807") = Ok(9223372036854775807)
+    assert parseInt("-9223372036854775808") = Ok(-9223372036854775808)
+    assert parseInt("9223372036854775808") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+    assert parseInt("-9223372036854775809") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+    assert parseInt(f"{above}{digits}") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+    assert parseInt(f"-{above}{digits}") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+
+property "parseInt reports the first character that does not fit"
+  for value: Int, junk: Rune, rest: String
+    requires not ('0' ≤ junk ≤ '9')
+    number ← formatInt(value)
+    assert parseInt(f"{number}{junk}{rest}") = Err(⟨offset: length(number) ∥ code: ExpectedEnd⟩)
+    assert parseInt(f"-{junk}{rest}") = Err(⟨offset: 1 ∥ code: ExpectedDigit⟩)
+    assert parseInt(f" {number}") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+    assert parseInt("") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+    assert parseInt("+") = Err(⟨offset: 1 ∥ code: ExpectedDigit⟩)
+
+property "every Real can be read back, in each allowed form"
+  for value: Real, whole: Int
+    requires -1000000000 < whole < 1000000000
+    assert parseReal(f"{value}") = Ok(value)
+    assert parseReal(f"{whole}") = Ok(toReal(whole))
+    assert parseReal(f"{whole}.500e+3") = parseReal(f"{whole}500")
+    assert parseReal(f"{whole}E2") = Ok(toReal(whole × 100))
+    assert parseReal(f"{whole}00e-2") = Ok(toReal(whole))
+
+property "parseReal reports the first character that does not fit"
+  for whole: Int, junk: Rune, rest: String
+    requires whole ≥ 0 and not ('0' ≤ junk ≤ '9') and junk ≠ '.' and junk ≠ 'e' and junk ≠ 'E' and junk ≠ '+' and junk ≠ '-'
+    at ← length(f"{whole}")
+    assert parseReal(f"{whole}{junk}{rest}") = Err(⟨offset: at ∥ code: ExpectedEnd⟩)
+    assert parseReal(f"{whole}.{junk}{rest}") = Err(⟨offset: at + 1 ∥ code: ExpectedDigit⟩)
+    assert parseReal(f"{whole}.5.{rest}") = Err(⟨offset: at + 2 ∥ code: ExpectedEnd⟩)
+    assert parseReal(f"-{whole}e+{junk}{rest}") = Err(⟨offset: at + 3 ∥ code: ExpectedDigit⟩)
+    assert parseReal(f"{whole}e5e{rest}") = Err(⟨offset: at + 2 ∥ code: ExpectedEnd⟩)
+    assert parseReal(f"{whole}.") = Err(⟨offset: at + 1 ∥ code: ExpectedDigit⟩)
+    assert parseReal(f"{whole}e") = Err(⟨offset: at + 1 ∥ code: ExpectedDigit⟩)
+    assert parseReal(f".{whole}") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+    assert parseReal("") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+
+property "a Real too large is out of range, and one too small is zero"
+  for whole: Int
+    requires whole > 0
+    assert parseReal(f"{whole}e309") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+    assert parseReal(f"-{whole}e309") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+    assert parseReal(f"{whole}e-400") = Ok(0.0)
+    assert parseReal(f"0e{whole}") = Ok(0.0)

@@ -1,0 +1,46 @@
+
+bothSeqString(a, b) : Seq String × Seq String → Seq String ← trialSeq.append(a, b)
+
+joined(a, b) : String × String → String ← f"{a}{b}"
+
+property "csv 1"
+  for unused: Int
+    assert unquote(closed(closed(""))) = unquote("")
+
+property "csv 2"
+  for sa: String
+    assert position(pieces(sa, sa), sa) = position(noNames(), sa)
+
+property "csv 3"
+  for sb: String
+    requires length(sb) > 0
+    assert isOk(unquoteBody(closed(sb))) = isOk(unquoteBody(sb))
+
+property "csv 4"
+  for unused: Int
+    assert isOk(unquote("")) = odd(1)
+
+property "csv 5"
+  for sa: String
+    assert odd(size(closed(closed(sa)))) = odd(size(sa))
+
+property "csv 6"
+  for sa: String, sb: String
+    assert position(pieces(sb, sb), sb) = position(noNames(), sa)
+
+property "csv 7"
+  for sb: String
+    requires length(sb) > 0
+    assert isOk(unquote(closed(closed(sb)))) = isOk(unquote(closed(sb)))
+
+property "csv 8"
+  for sa: String
+    assert odd(quotes(closed(closed(sa)))) = odd(quotes(sa))
+
+property "csv 9"
+  for v10a: Seq String
+    assert isOk(start(defaults(), v10a)) = odd(1)
+
+property "csv 10"
+  for unused: Int
+    assert unquote(closed(closed(closed("")))) = unquote("")

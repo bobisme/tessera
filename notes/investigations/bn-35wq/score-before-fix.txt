@@ -1,0 +1,27 @@
+rules: written, pass on the original, still hold on 20 more seeds
+  report suggested (10, 0, 0)
+  report hand (10, 10, 8)
+  report crash (11, 9, 7)
+  arguments suggested (6, 5, 5)
+  arguments hand (10, 10, 10)
+  arguments crash (5, 5, 5)
+  summary suggested (0, 0, 0)
+  summary hand (10, 10, 10)
+  summary crash (6, 3, 3)
+  csv suggested (10, 0, 0)
+  csv hand (10, 10, 10)
+  csv crash (12, 8, 8)
+  text suggested (10, 0, 0)
+  text hand (10, 10, 10)
+  text crash (18, 16, 15)
+  stats suggested (4, 4, 4)
+  stats hand (10, 10, 10)
+  stats crash (8, 0, 0)
+            suggested       hand      crash  sugg+hand         of
+report              0          8          0          8          8
+arguments           1          8          0          8          8
+summary             0          8          0          8          8
+csv                 0          8          0          8          8
+text                0          8          0          8          8
+stats               4          8          0          8          8
+total               5         48          0         48         48

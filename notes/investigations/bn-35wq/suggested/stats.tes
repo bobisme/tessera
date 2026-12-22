@@ -1,0 +1,20 @@
+
+bothSeqReal(a, b) : Seq Real × Seq Real → Seq Real ← trialSeq.append(a, b)
+
+property "stats 1"
+  for v4b: Seq Real
+    requires length(v4b) > 0
+    assert median(bothSeqReal(v4b, v4b)) = median(v4b)
+
+property "stats 2"
+  for xa: Real
+    assert interpolate(xa, xa, xa) = xa
+
+property "stats 3"
+  for v4a: Seq Real
+    requires length(v4a) > 0
+    assert median(bothSeqReal(v4a, v4a)) = median(v4a)
+
+property "stats 4"
+  for xa: Real
+    assert xa ≤ interpolate(xa, xa, xa)

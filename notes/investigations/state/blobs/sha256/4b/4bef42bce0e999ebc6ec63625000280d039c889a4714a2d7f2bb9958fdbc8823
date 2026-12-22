@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-xib","command_id":"batch-9bd8bce623ae685d9092bbb38d4678f5.source-1","extract_text":true,"paths":["protocol.md"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"protocol.md","verification_limits":[]}}

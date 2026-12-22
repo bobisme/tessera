@@ -1,0 +1,83 @@
+diff --git a/src/composite/scalars.rs b/src/composite/scalars.rs
+index 366e49cb..99cced28 100644
+--- a/src/composite/scalars.rs
++++ b/src/composite/scalars.rs
+@@ -3079,6 +3079,12 @@ impl Plan {
+                 (Scalar::Bool(false), Some(condition)) => {
+                     Err(self.false_assertion(&self.steps[condition], values))
+                 }
++                (Scalar::Bool(true), Some(condition)) if terms() > 0 => {
++                    Err(match self.steps[condition].op {
++                        ScalarOp::Binary(..) => values[self.steps[condition].src].to_string(),
++                        _ => "true".into(),
++                    })
++                }
+                 (value, _) => Unary::Assert.apply(value.clone()),
+             },
+             ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
+@@ -3564,6 +3570,14 @@ impl Plan {
+ /// The operation that fails when a drawn input misses a property's `requires`.
+ pub(crate) const REQUIRE: &str = "requires";
+ 
++/// Trial prototype (bn-35wq): how many draws to report values for.
++pub(crate) fn terms() -> u32 {
++    static TERMS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++    *TERMS.get_or_init(|| {
++        std::env::var("TESSERA_TERMS").ok().and_then(|n| n.parse().ok()).unwrap_or(0)
++    })
++}
++
+ /// Longest value shown in a test report.
+ const SHOWN_CHARS: usize = 400;
+ 
+@@ -3864,7 +3878,7 @@ impl Plan {
+             Input::Machine(inputs),
+             false,
+             None,
+-            Default::default(),
++            EvaluationMode { reference: terms() > 0, ..Default::default() },
+             |event| {
+                 if let ScalarEvent::MatchSelected(step, arm) = event
+                     && let ScalarOp::Match(branch) = &self.steps[step].op
+diff --git a/src/composite/scalars/generate.rs b/src/composite/scalars/generate.rs
+index 03e98b59..6b95c66f 100644
+--- a/src/composite/scalars/generate.rs
++++ b/src/composite/scalars/generate.rs
+@@ -95,6 +95,12 @@ impl Plan {
+                 _ => {}
+             }
+         }
++        if let Ok(path) = std::env::var("TESSERA_DICT") {
++            let text = std::fs::read_to_string(path).unwrap();
++            let (words, ints): (Vec<String>, Vec<i64>) = serde_json::from_str(&text).unwrap();
++            domain.words = words.into_iter().map(Into::into).collect();
++            domain.ints = ints;
++        }
+         Ok(domain)
+     }
+ }
+diff --git a/src/testing/value_property.rs b/src/testing/value_property.rs
+index 57fc3c3e..5e222780 100644
+--- a/src/testing/value_property.rs
++++ b/src/testing/value_property.rs
+@@ -91,6 +91,20 @@ impl NativeSuite {
+                 return;
+             }
+         };
++        let terms = crate::composite::scalars::terms();
++        if terms > 0 {
++            let values: Vec<String> = (0..terms)
++                .map(|draw| match run(&plan, &domain.draw(seed, draw)) {
++                    Ok(()) => "?".into(),
++                    Err(failure) if failure.operation.as_deref() == Some("assert") => {
++                        format!("={}", failure.message)
++                    }
++                    Err(failure) => format!("!{:?}", failure.class),
++                })
++                .collect();
++            result.detail = Some(serde_json::to_string(&values).unwrap());
++            return;
++        }
+         let mut counts = TrialCounts::default();
+         let mut requirements = None;
+         let inconclusive = loop {

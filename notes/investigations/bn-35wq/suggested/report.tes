@@ -1,0 +1,51 @@
+
+bothSeqString(a, b) : Seq String × Seq String → Seq String ← trialSeq.append(a, b)
+
+bothSeqgroupStringbeforeOptionRealafterOptionReal(a, b) : Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ × Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ → Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ ← trialSeq.append(a, b)
+
+bothSeqgroupStringcountIntmeanRealmedianRealstddevRealminRealmaxReal(a, b) : Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ × Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ → Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ ← trialSeq.append(a, b)
+
+joined(a, b) : String × String → String ← f"{a}{b}"
+
+property "report 1"
+  for unused: Int
+    assert quoted("") = ""
+
+property "report 2"
+  for v6a: Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩
+    assert has(summaryTable(v6a), summaryTable(v6a)) = true
+
+property "report 3"
+  for xa: Real
+    assert quoted(percent(xa, xa)) = percent(xa, xa)
+
+property "report 4"
+  for sb: String
+    assert length(wrap(split("", sb))) = 2
+
+property "report 5"
+  for xa: Real, v4b: Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩
+    requires 0 ≤ xa ≤ 1
+    assert joined(changeTable(v4b), "") = changeTable(v4b)
+
+property "report 6"
+  for v6b: Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩, sa: String
+    assert length(sa) ≤ length(quoted(summaryTable(v6b)))
+
+property "report 7"
+  for xa: Real, xb: Real, sb: String
+    assert has(percent(xa, xa), sb) = has(percent(xb, xb), sb)
+
+property "report 8"
+  for v12a: ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩
+    assert has(summaryLine(v12a), summaryLine(v12a)) = true
+
+property "report 9"
+  for v2b: Seq String
+    requires length(v2b) > 0
+    assert length(wrap(sort(v2b))) = length(wrap(v2b))
+
+property "report 10"
+  for xa: Real, v4b: Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩
+    requires 0 ≤ xa ≤ 1
+    assert joined("", changeTable(v4b)) = changeTable(v4b)

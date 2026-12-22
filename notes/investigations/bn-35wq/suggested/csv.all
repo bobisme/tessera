@@ -1,0 +1,275 @@
+  9 isOk(unquote(closed(closed(sa)))) = isOk(unquote(closed(sa)))   if length(sa) > 0
+  9 isOk(unquote(closed(closed(sb)))) = isOk(unquote(closed(sb)))   if length(sb) > 0
+  8 unquote(closed(closed(""))) = unquote("")
+  8 isOk(unquoteBody(closed(closed(sa)))) = isOk(unquoteBody(closed(sa)))
+  8 isOk(unquoteBody(closed(sa))) = isOk(unquoteBody(sa))   if length(sa) > 0
+  8 isOk(unquoteBody(closed(sb))) = isOk(unquoteBody(sb))   if length(sb) > 0
+  6 unquoteBody(closed("")) = unquote("")
+  6 unquoteBody(joinQuotes(pieces(sa, sa))) = unquote("")   if length(sa) > 0
+  6 unquoteBody(joinQuotes(pieces(sb, sb))) = unquote("")   if length(sb) > 0
+  6 isOk(unquoteBody(closed(closed(sa)))) = isOk(unquoteBody(sa))   if length(sa) > 0
+  6 isOk(unquoteBody(closed(closed(sb)))) = isOk(unquoteBody(sb))   if length(sb) > 0
+  5 unquote(closed(closed(closed("")))) = unquote("")
+  5 unquote(joined(closed(""), sa)) = unquoteBody(sa)   if length(sa) > 0
+  5 unquote(joined(closed(""), sb)) = unquoteBody(sb)   if length(sb) > 0
+  5 position(v10a, closed(joinQuotes(v10a))) = position(noNames(), "")   if length(v10a) > 0
+  4 unquoteBody(closed(closed(""))) = unquote("")
+  4 position(pieces("", sa), sa) = position(noNames(), sa)
+  4 position(pieces("", sb), sb) = position(noNames(), sa)
+  4 position(pieces(sa, sa), sa) = position(noNames(), sa)
+  4 position(pieces(sa, sb), sb) = position(noNames(), sa)
+  4 position(pieces(sb, sa), sa) = position(noNames(), sa)
+  4 position(pieces(sb, sb), sb) = position(noNames(), sa)
+  3 position(bothSeqString(v10a, v10a), "") = position(v10a, "")
+  3 position(bothSeqString(v10a, v10a), sa) = position(v10a, sa)
+  3 position(pieces("", sa), sb) = position(pieces(sa, sa), sb)
+  2 isOk(unquote("")) = odd(1)
+  2 quotes(joinQuotes(pieces("", sa))) = 0   if length(sa) > 0
+  2 quotes(joinQuotes(pieces("", sb))) = 0   if length(sb) > 0
+  2 unquote(joinQuotes(pieces("", sa))) = unquote("")   if length(sa) > 0
+  2 unquote(joinQuotes(pieces("", sb))) = unquote("")   if length(sb) > 0
+  1 quotes("") = 0
+  1 quotes(closed("")) = 1
+  1 isOk(start(defaults(), v10a)) = odd(1)
+  1 joinQuotes(pieces("", closed(sb))) = ""
+  1 joinQuotes(pieces(sa, closed(""))) = sa
+  1 joinQuotes(pieces(sa, closed(sa))) = sa
+  1 odd(quotes(joined(sa, sa))) = false
+  1 odd(quotes(joined(sa, sa))) = odd(0)
+  1 length(pieces(sa, closed(""))) = quotes(closed(sa))
+  1 odd(length(closed(closed(sa)))) = odd(length(sa))
+  1 odd(quotes(closed(closed(sa)))) = odd(quotes(sa))
+  1 odd(size(closed(closed(sa)))) = odd(size(sa))
+  1 quotes(closed(closed(""))) = size(closed(closed("")))
+  1 quotes(closed(closed(closed("")))) = size(closed(closed(closed(""))))
+  1 joinQuotes(pieces("", sa)) = ""   if length(sa) > 0
+  1 joinQuotes(pieces("", sb)) = ""   if length(sb) > 0
+  1 joined("", joinQuotes(v10a)) = joinQuotes(v10a)   if length(v10a) > 0
+  1 joined("", joinQuotes(v10b)) = joinQuotes(v10b)   if length(v10b) > 0
+  1 joined(joinQuotes(v10a), "") = joinQuotes(v10a)   if length(v10a) > 0
+  1 joined(joinQuotes(v10b), "") = joinQuotes(v10b)   if length(v10b) > 0
+  1 length(joinQuotes(pieces("", sa))) = 0   if length(sa) > 0
+  1 length(joinQuotes(pieces("", sb))) = 0   if length(sb) > 0
+  1 length(pieces(joinQuotes(v10a), "")) = 0   if length(v10a) > 0
+  1 length(pieces(joinQuotes(v10b), "")) = 0   if length(v10b) > 0
+  1 quotes(joinQuotes(pieces(sa, sa))) = 1   if length(sa) > 0
+  1 quotes(joinQuotes(pieces(sb, sb))) = 1   if length(sb) > 0
+  1 size(joinQuotes(pieces("", sa))) = 0   if length(sa) > 0
+  1 size(joinQuotes(pieces("", sb))) = 0   if length(sb) > 0
+  1 sort(pieces(joinQuotes(v10a), "")) = noNames()   if length(v10a) > 0
+  1 sort(pieces(joinQuotes(v10b), "")) = noNames()   if length(v10b) > 0
+  1 closed(joinQuotes(pieces("", sa))) = closed("")   if length(sa) > 0
+  1 closed(joinQuotes(pieces("", sb))) = closed("")   if length(sb) > 0
+  1 joinQuotes(pieces(closed(""), sa)) = closed("")   if length(sa) > 0
+  1 joinQuotes(pieces(closed(""), sb)) = closed("")   if length(sb) > 0
+  1 length(joinQuotes(sort(v10a))) = length(joinQuotes(v10a))   if length(v10a) > 0
+  1 length(joinQuotes(sort(v10b))) = length(joinQuotes(v10b))   if length(v10b) > 0
+  1 quotes(joinQuotes(sort(v10a))) = quotes(joinQuotes(v10a))   if length(v10a) > 0
+  1 quotes(joinQuotes(sort(v10b))) = quotes(joinQuotes(v10b))   if length(v10b) > 0
+  1 size(joinQuotes(sort(v10a))) = size(joinQuotes(v10a))   if length(v10a) > 0
+  1 size(joinQuotes(sort(v10b))) = size(joinQuotes(v10b))   if length(v10b) > 0
+  1 joinQuotes(pieces(closed(sa), sa)) = closed(closed(""))   if length(sa) > 0
+  1 joinQuotes(pieces(closed(sb), sb)) = closed(closed(""))   if length(sb) > 0
+  1 length(closed(joinQuotes(sort(v10a)))) = length(closed(joinQuotes(v10a)))   if length(v10a) > 0
+  1 length(closed(joinQuotes(sort(v10b)))) = length(closed(joinQuotes(v10b)))   if length(v10b) > 0
+  1 pieces("", joinQuotes(sort(v10a))) = pieces("", joinQuotes(v10a))   if length(v10a) > 0
+  1 pieces("", joinQuotes(sort(v10b))) = pieces("", joinQuotes(v10b))   if length(v10b) > 0
+  1 pieces(sa, joinQuotes(sort(v10a))) = pieces(sa, joinQuotes(v10a))   if length(v10a) > 0
+  1 pieces(sa, joinQuotes(sort(v10b))) = pieces(sa, joinQuotes(v10b))   if length(v10b) > 0
+  1 position(sort(v10a), joinQuotes(v10a)) = position(v10a, joinQuotes(v10a))   if length(v10a) > 0
+  1 position(sort(v10b), joinQuotes(v10b)) = position(v10b, joinQuotes(v10b))   if length(v10b) > 0
+  1 position(v10a, joinQuotes(sort(v10a))) = position(v10a, joinQuotes(v10a))   if length(v10a) > 0
+  1 position(v10a, joinQuotes(sort(v10b))) = position(v10a, joinQuotes(v10b))   if length(v10b) > 0
+  1 position(v10b, joinQuotes(sort(v10a))) = position(v10b, joinQuotes(v10a))   if length(v10a) > 0
+  1 quotes(closed(joinQuotes(sort(v10a)))) = quotes(closed(joinQuotes(v10a)))   if length(v10a) > 0
+  1 quotes(closed(joinQuotes(sort(v10b)))) = quotes(closed(joinQuotes(v10b)))   if length(v10b) > 0
+  1 size(closed(joinQuotes(sort(v10a)))) = size(closed(joinQuotes(v10a)))   if length(v10a) > 0
+  1 size(closed(joinQuotes(sort(v10b)))) = size(closed(joinQuotes(v10b)))   if length(v10b) > 0
+  1 length(joinQuotes(bothSeqString(v10b, v10a))) = length(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10a) > 0
+  1 length(joinQuotes(bothSeqString(v10b, v10a))) = length(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10b) > 0
+  1 length(joined(sa, joinQuotes(v10a))) = length(joined(joinQuotes(v10a), sa))   if length(v10a) > 0
+  1 length(joined(sa, joinQuotes(v10b))) = length(joined(joinQuotes(v10b), sa))   if length(v10b) > 0
+  1 quotes(joinQuotes(bothSeqString(v10b, v10a))) = quotes(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10a) > 0
+  1 quotes(joinQuotes(bothSeqString(v10b, v10a))) = quotes(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10b) > 0
+  1 size(joinQuotes(bothSeqString(v10b, v10a))) = size(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10a) > 0
+  1 size(joinQuotes(bothSeqString(v10b, v10a))) = size(joinQuotes(bothSeqString(v10a, v10b)))   if length(v10b) > 0
+  1 quotes("") ≤ size(sa)
+  1 quotes("") ≤ length(sb)
+  1 quotes(sa) ≤ size(sa)
+  1 quotes(sa) ≤ length(sa)
+  1 quotes(closed("")) ≤ size(closed(sb))
+  1 quotes(closed("")) ≤ length(closed(sb))
+  1 quotes(sa) ≤ size(joined(sb, sa))
+  1 quotes(sa) ≤ size(joined(sa, sb))
+  1 quotes(sa) ≤ length(joined(sb, sa))
+  1 quotes(sa) ≤ length(joined(sa, sb))
+  0 length(noNames()) = 0
+  0 size("") = 0
+  0 sort(noNames()) = noNames()
+  0 bothSeqString(noNames(), noNames()) = noNames()
+  0 bothSeqString(noNames(), v10a) = v10a
+  0 bothSeqString(v10a, noNames()) = v10a
+  0 length(closed("")) = 1
+  0 pieces("", "") = noNames()
+  0 pieces(sa, "") = noNames()
+  0 size(closed("")) = 1
+  0 isOk(start(defaults(), v10a)) = true
+  0 odd(defaults().field) = odd(0)
+  0 odd(defaults().row) = odd(0)
+  0 odd(defaults().total) = odd(0)
+  0 joined("", closed("")) = closed("")
+  0 joined("", closed(sa)) = closed(sa)
+  0 joined(closed(""), "") = closed("")
+  0 joined(closed(sa), "") = closed(sa)
+  0 joined(sa, closed("")) = closed(sa)
+  0 length(pieces("", closed(sb))) = 1
+  0 length(pieces(sa, closed(sa))) = 1
+  0 odd(length(bothSeqString(v10a, v10a))) = false
+  0 odd(length(joined(sa, sa))) = false
+  0 odd(length(pieces(sa, sa))) = false
+  0 odd(size(joined(sa, sa))) = false
+  0 position(noNames(), "") = position(noNames(), sa)
+  0 position(noNames(), sb) = position(noNames(), sa)
+  0 odd(length(bothSeqString(v10a, v10a))) = odd(0)
+  0 odd(length(joined(sa, sa))) = odd(0)
+  0 odd(length(pieces(sa, sa))) = odd(0)
+  0 odd(size(closed(closed("")))) = odd(0)
+  0 odd(size(joined(sa, sa))) = odd(0)
+  0 reject(v20a, "", "").byteOffset = v20a.byteOffset
+  0 reject(v20a, "", "").row = v20a.number
+  0 reject(v20a, "", sa).byteOffset = v20a.byteOffset
+  0 reject(v20a, "", sa).row = v20a.number
+  0 reject(v20a, sa, "").byteOffset = v20a.byteOffset
+  0 reject(v20a, sa, "").row = v20a.number
+  0 reject(v20a, sa, sa).byteOffset = v20a.byteOffset
+  0 reject(v20a, sa, sa).row = v20a.number
+  0 reject(v20a, sa, sb).byteOffset = v20a.byteOffset
+  0 reject(v20a, sa, sb).row = v20a.number
+  0 sort(pieces("", sa)) = pieces("", sa)
+  0 sort(pieces(sa, sa)) = pieces(sa, sa)
+  0 closed(joined(sa, sb)) = joined(sa, closed(sb))
+  0 isOk(start(v18a, noNames())) = isOk(start(v18a, v10b))
+  0 isOk(start(v18a, v10a)) = isOk(start(v18a, v10b))
+  0 joined(sa, closed(closed(""))) = closed(closed(sa))
+  0 length(closed(closed(""))) = size(closed(closed("")))
+  0 length(joined(closed(""), sa)) = length(closed(sa))
+  0 pieces("", closed("")) = pieces("", closed(sb))
+  0 pieces("", closed(sa)) = pieces("", closed(sb))
+  0 pieces("", joined(sa, sa)) = pieces("", sa)
+  0 quotes(joined(closed(""), sa)) = quotes(closed(sa))
+  0 quotes(joined(sa, sb)) = quotes(joined(sb, sa))
+  0 size(joined(closed(""), sa)) = size(closed(sa))
+  0 size(joined(sa, sb)) = size(joined(sb, sa))
+  0 length(sort(pieces(sa, sb))) = length(pieces(sa, sb))
+  0 pieces(sa, closed(closed(sa))) = pieces(sa, closed(sa))
+  0 sort(pieces(closed(""), sa)) = pieces(closed(""), sa)
+  0 sort(pieces(closed(sa), sa)) = pieces(closed(sa), sa)
+  0 sort(pieces(sa, closed(sa))) = pieces(sa, closed(sa))
+  0 sort(sort(pieces(sa, sb))) = sort(pieces(sa, sb))
+  0 closed(closed(joined(sa, sa))) = joined(sa, closed(closed(sa)))
+  0 closed(closed(joined(sb, sa))) = joined(sb, closed(closed(sa)))
+  0 length(closed(closed(closed("")))) = size(closed(closed(closed(""))))
+  0 length(closed(joined(sa, sa))) = length(joined(closed(sa), sa))
+  0 length(closed(joined(sb, sa))) = length(joined(sa, closed(sb)))
+  0 length(joined(closed(sa), sb)) = length(joined(sa, closed(sb)))
+  0 length(joined(closed(sb), sa)) = length(joined(sa, closed(sb)))
+  0 pieces("", joined(sa, sb)) = pieces("", joined(sb, sa))
+  0 pieces(closed(sa), closed(sa)) = pieces(closed(""), closed(""))
+  0 pieces(sa, joined(sb, sa)) = pieces(sa, joined(sa, sb))
+  0 position(v10b, joined(sa, sb)) = position(v10b, joined(sb, sa))
+  0 quotes(joined(closed(sa), sa)) = quotes(closed(joined(sa, sa)))
+  0 quotes(joined(closed(sa), sb)) = quotes(closed(joined(sb, sa)))
+  0 quotes(joined(closed(sb), sa)) = quotes(closed(joined(sb, sa)))
+  0 quotes(joined(sa, closed(sb))) = quotes(closed(joined(sb, sa)))
+  0 reject(v20a, "", "").code = reject(v20a, sa, "").code
+  0 reject(v20a, "", "").column = reject(v20a, "", sa).column
+  0 reject(v20a, "", sa).code = reject(v20b, sa, sa).code
+  0 reject(v20a, "", sb).code = reject(v20b, "", sb).code
+  0 reject(v20a, "", sb).column = reject(v20a, "", sa).column
+  0 reject(v20a, sa, "").column = reject(v20a, sa, sa).column
+  0 reject(v20a, sa, sa).code = reject(v20b, sa, sa).code
+  0 reject(v20a, sa, sb).code = reject(v20b, "", sb).code
+  0 reject(v20a, sa, sb).column = reject(v20a, sa, sa).column
+  0 reject(v20a, sb, "").code = reject(v20a, sa, "").code
+  0 reject(v20a, sb, "").column = reject(v20a, sb, sa).column
+  0 reject(v20a, sb, sa).code = reject(v20b, sa, sa).code
+  0 reject(v20b, "", "").column = reject(v20a, "", sa).column
+  0 reject(v20b, "", sa).column = reject(v20a, "", sa).column
+  0 reject(v20b, "", sb).column = reject(v20a, "", sa).column
+  0 reject(v20b, sa, "").code = reject(v20a, sa, "").code
+  0 reject(v20b, sa, "").column = reject(v20a, sa, sa).column
+  0 reject(v20b, sa, sa).column = reject(v20a, sa, sa).column
+  0 reject(v20b, sa, sb).column = reject(v20a, sa, sa).column
+  0 reject(v20b, sb, "").code = reject(v20a, sa, "").code
+  0 reject(v20b, sb, "").column = reject(v20a, sb, sa).column
+  0 reject(v20b, sb, sa).column = reject(v20a, sb, sa).column
+  0 size(closed(joined(sb, sa))) = size(joined(sa, closed(sb)))
+  0 size(closed(joined(sb, sb))) = size(joined(closed(sb), sb))
+  0 size(joined(closed(sa), sb)) = size(joined(sa, closed(sb)))
+  0 joinQuotes(pieces(sa, sa)) = closed("")   if length(sa) > 0
+  0 joinQuotes(pieces(sb, sb)) = closed("")   if length(sb) > 0
+  0 length(joinQuotes(pieces(sa, sa))) = 1   if length(sa) > 0
+  0 length(joinQuotes(pieces(sb, sb))) = 1   if length(sb) > 0
+  0 size(joinQuotes(pieces(sa, sa))) = 1   if length(sa) > 0
+  0 size(joinQuotes(pieces(sb, sb))) = 1   if length(sb) > 0
+  0 closed(joinQuotes(pieces(sa, sa))) = closed(closed(""))   if length(sa) > 0
+  0 closed(joinQuotes(pieces(sb, sb))) = closed(closed(""))   if length(sb) > 0
+  0 0 ≤ quotes(sb)
+  0 0 ≤ size(sa)
+  0 0 ≤ length(closed(sb))
+  0 1 ≤ quotes(closed(sb))
+  0 1 ≤ size(closed(sb))
+  0 1 ≤ length(closed(sb))
+  0 length("") ≤ quotes(sb)
+  0 length("") ≤ size(sa)
+  0 length(noNames()) ≤ quotes(sb)
+  0 length(noNames()) ≤ size(sa)
+  0 length(noNames()) ≤ length(sb)
+  0 length(sa) ≤ size(sa)
+  0 length(sa) ≤ defaults().total
+  0 length(sa) ≤ defaults().field
+  0 length(sa) ≤ defaults().row
+  0 quotes("") ≤ quotes(sb)
+  0 quotes(sa) ≤ defaults().total
+  0 quotes(sa) ≤ defaults().field
+  0 quotes(sa) ≤ defaults().row
+  0 size("") ≤ quotes(sb)
+  0 size("") ≤ size(sa)
+  0 size("") ≤ length(sb)
+  0 size(sa) ≤ defaults().total
+  0 size(sa) ≤ defaults().field
+  0 size(sa) ≤ defaults().row
+  0 0 ≤ length(pieces(sb, sb))
+  0 0 ≤ length(pieces(sa, sb))
+  0 length("") ≤ length(closed(sb))
+  0 length(pieces("", sa)) ≤ 1
+  0 length(sa) ≤ length(closed(sa))
+  0 length(sa) ≤ size(closed(sa))
+  0 quotes(sa) ≤ quotes(closed(sa))
+  0 quotes(sa) ≤ length(closed(sa))
+  0 quotes(sa) ≤ size(closed(sa))
+  0 size(sa) ≤ size(closed(sa))
+  0 length("") ≤ length(pieces(sb, sb))
+  0 length("") ≤ length(pieces(sa, sb))
+  0 length(closed("")) ≤ quotes(closed(sb))
+  0 length(closed("")) ≤ size(closed(sb))
+  0 length(closed("")) ≤ length(closed(sb))
+  0 length(pieces("", sa)) ≤ size(sa)
+  0 length(pieces("", sa)) ≤ length(sa)
+  0 length(sa) ≤ size(joined(sb, sa))
+  0 length(sa) ≤ size(joined(sa, sb))
+  0 length(sa) ≤ length(closed(closed(sa)))
+  0 length(sa) ≤ size(closed(closed(sa)))
+  0 quotes(closed("")) ≤ quotes(closed(sb))
+  0 quotes(sa) ≤ quotes(joined(sa, sa))
+  0 quotes(sa) ≤ quotes(closed(closed(sa)))
+  0 quotes(sa) ≤ quotes(joined(sb, sa))
+  0 quotes(sa) ≤ length(closed(closed(sa)))
+  0 quotes(sa) ≤ size(closed(closed(sa)))
+  0 quotes(sa) ≤ quotes(joined(sa, sb))
+  0 size(closed("")) ≤ quotes(closed(sb))
+  0 size(closed("")) ≤ size(closed(sb))
+  0 size(closed("")) ≤ length(closed(sb))
+  0 size(sa) ≤ size(joined(sb, sa))
+  0 size(sa) ≤ size(joined(sa, sb))
+  0 size(sa) ≤ size(closed(closed(sa)))

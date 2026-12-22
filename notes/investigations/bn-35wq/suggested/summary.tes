@@ -1,0 +1,10 @@
+
+bothSeqStringSeqReal(a, b) : Seq (String, Seq Real) × Seq (String, Seq Real) → Seq (String, Seq Real) ← trialSeq.append(a, b)
+
+bothSeqgroupStringbeforeOptionRealafterOptionReal(a, b) : Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ × Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ → Seq ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩ ← trialSeq.append(a, b)
+
+bothSeqgroupStringcountIntmeanRealmedianRealstddevRealminRealmaxReal(a, b) : Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ × Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ → Seq ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩ ← trialSeq.append(a, b)
+
+bothSeqgroupStringvalueReal(a, b) : Seq ⟨group: String ∥ value: Real⟩ × Seq ⟨group: String ∥ value: Real⟩ → Seq ⟨group: String ∥ value: Real⟩ ← trialSeq.append(a, b)
+
+joined(a, b) : String × String → String ← f"{a}{b}"

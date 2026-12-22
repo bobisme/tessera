@@ -1,0 +1,135 @@
+
+rows(limits, required, input) : Limits × Seq String × Bytes → Result (Seq Row) Error ←
+  read((all, row) ↦ Ok(seq.append(all, [row])), noRows(), limits, required, input)
+
+noRows() : () → Seq Row ← []
+
+# As `rows`, with the input cut into three chunks.
+chunked(limits, input, first, second) : Limits × Bytes × Int × Int → Result (Seq Row) Error ←
+  step ← (all, row) ↦ Ok(seq.append(all, [row]))
+  reader ← start(limits, ["a"])?
+  one ← feed(step, noRows(), reader, slice(0, first, input))?
+  two ← feed(step, one.value, one.reader, slice(first, second, input))?
+  three ← feed(step, two.value, two.reader, slice(second, length(input), input))?
+  finish(step, three.value, three.reader)
+
+quote(field) : String → String ←
+  parts ← pieces(field, "\"")
+  inner ← fold((all, part) ↦ f"{all}\"\"{part}", parts[0], slice(1, length(parts), parts))
+  f"\"{inner}\""
+
+line(record) : (String, String) → String ←
+  a ← quote(record.0)
+  b ← quote(record.1)
+  f"{a},{b}"
+
+# Records under the header `a,b`, with every field quoted.
+document(records, ending) : Seq (String, String) × String → String ←
+  fold((all, text) ↦ f"{all}{ending}{text}", "a,b", map(line, records))
+
+fieldsOf(found) : Result (Seq Row) Error → Seq (Seq String) ←
+  match found
+    Ok(all) → map(row ↦ row.fields, all)
+    Err(_) → [["could not be read"]]
+
+# The number of each row, and the input from its offset, as long as `line` makes it.
+placed(input, records) : Bytes × Seq (String, String) → Result (Seq (Int, Bytes)) Error ←
+  all ← rows(defaults(), ["a"], input)?
+  Ok(seq.mapIndexed((index, row) ↦ (row.number, slice(row.byteOffset, row.byteOffset + size(line(records[index])), input)), all))
+
+# Text that needs no quotes, so it can sit anywhere in a field.
+plain(field) : String → Bool ←
+  length(pieces(field, ",")) + length(pieces(field, "\"")) + length(pieces(field, "\n")) + length(pieces(field, "\r")) = 4
+
+property "quoted fields hold any text, whatever the line ending"
+  for records: Seq (String, String)
+    expected ← map(record ↦ [record.0, record.1], records)
+    text ← document(records, "\n")
+    windows ← document(records, "\r\n")
+    assert fieldsOf(rows(defaults(), ["b", "a"], encodeUtf8(text))) = expected
+    assert fieldsOf(rows(defaults(), ["b", "a"], encodeUtf8(f"{text}\n"))) = expected
+    assert fieldsOf(rows(defaults(), ["b", "a"], encodeUtf8(f"\u{feff}{windows}\r\n"))) = expected
+
+property "rows are numbered from 1 and know where they start"
+  for records: Seq (String, String)
+    input ← encodeUtf8(document(records, "\n"))
+    assert placed(input, records) = Ok(seq.mapIndexed((index, record) ↦ (index + 1, encodeUtf8(line(record))), records))
+
+# Small limits, stray quotes and invalid bytes, so that most errors occur too.
+property "the result does not depend on where chunks end"
+  for text: String, tail: Bytes, field: Int, row: Int, total: Int, cuts: (Int, Int)
+    requires 0 ≤ field ≤ 100 and 0 ≤ row ≤ 100 and 0 ≤ total ≤ 1000
+    input ← seq.concat([encodeUtf8(f"a,b\n1,2\n{text}"), tail])
+    limits ← ⟨field: field + 1 ∥ row: row + 3 ∥ total: total + 4⟩
+    n ← length(input) + 1
+    x ← cuts.0 - quotient(cuts.0, n) × n
+    y ← cuts.1 - quotient(cuts.1, n) × n
+    first ← if x < 0 then 0 - x else x
+    second ← if y < 0 then 0 - y else y
+    whole ← rows(limits, ["a"], input)
+    assert (if first < second then chunked(limits, input, first, second) else chunked(limits, input, second, first)) = whole
+
+property "each limit allows exactly that many bytes"
+  for field: String
+    requires size(field) ≥ 2
+    text ← quote(field)
+    input ← encodeUtf8(f"a\n{text}")
+    limits ← ⟨field: size(field) ∥ row: size(text) ∥ total: length(input)⟩
+    assert fieldsOf(rows(limits, ["a"], input)) = [[field]]
+    assert rows(⟨limits ∥ field: size(field) - 1⟩, ["a"], input) = Err(⟨row: 1 ∥ column: Some("a") ∥ byteOffset: 2 ∥ code: FieldTooLong⟩)
+    assert rows(⟨limits ∥ row: size(text) - 1⟩, ["a"], input) = Err(⟨row: 1 ∥ column: None() ∥ byteOffset: 1 + size(text) ∥ code: RowTooLong⟩)
+    assert rows(⟨limits ∥ total: length(input) - 1⟩, ["a"], input) = Err(⟨row: 1 ∥ column: None() ∥ byteOffset: length(input) - 1 ∥ code: InputTooLong⟩)
+    assert isOk(start(⟨limits ∥ field: -1⟩, [])) = false
+
+property "a row must have as many fields as the header"
+  for fields: Seq String
+    requires length(fields) > 0 and length(fields) ≠ 2
+    text ← fold((all, field) ↦ f"{all},{field}", quote(fields[0]), map(quote, slice(1, length(fields), fields)))
+    expected ← ⟨expected: 2 ∥ actual: length(fields)⟩
+    assert rows(defaults(), ["a"], encodeUtf8(f"a,b\n1,2\n{text}\n3,4\n")) = Err(⟨row: 2 ∥ column: None() ∥ byteOffset: 8 ∥ code: FieldCount(expected)⟩)
+
+property "the header must have every required column, and none twice"
+  for first: String, second: String, third: String
+    requires first ≠ second and second ≠ third and first ≠ third
+    header ← line((first, second))
+    again ← quote(second)
+    assert isOk(rows(defaults(), [second, first], encodeUtf8(header))) = true
+    assert rows(defaults(), [first, third], encodeUtf8(header)) = Err(⟨row: 0 ∥ column: Some(third) ∥ byteOffset: 0 ∥ code: MissingColumn⟩)
+    assert rows(defaults(), [first], encodeUtf8(f"{header},{again}")) = Err(⟨row: 0 ∥ column: Some(second) ∥ byteOffset: 0 ∥ code: DuplicateColumn⟩)
+
+property "a misplaced quote is reported where it goes wrong"
+  for other: String, before: String, after: String
+    requires plain(before) and plain(after) and before ≠ "" and after ≠ ""
+    start ← quote(other)
+    at ← 5 + size(start) + size(before)
+    assert rows(defaults(), ["a"], encodeUtf8(f"a,b\n{start},{before}\"{after}\n")) = Err(⟨row: 1 ∥ column: Some("b") ∥ byteOffset: at ∥ code: QuoteInField⟩)
+    assert rows(defaults(), ["a"], encodeUtf8(f"a,b\n{start},\"{before}\"{after}\n")) = Err(⟨row: 1 ∥ column: Some("b") ∥ byteOffset: at + 2 ∥ code: TextAfterQuote⟩)
+    assert rows(defaults(), ["a"], encodeUtf8(f"a,b\n{start},\"\"\"{before}\"{after}\n")) = Err(⟨row: 1 ∥ column: Some("b") ∥ byteOffset: at + 4 ∥ code: TextAfterQuote⟩)
+    assert rows(defaults(), ["a"], encodeUtf8(f"\u{feff}{before}\"{after}\n")) = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 3 + size(before) ∥ code: QuoteInField⟩)
+
+property "input that ends too early says what was unfinished"
+  for field: String
+    text ← slice(0, length(quote(field)) - 1, quote(field))
+    open ← encodeUtf8(f"a\n{text}")
+    cut ← seq.concat([encodeUtf8("a\n"), slice(0, 1, encodeUtf8("é"))])
+    assert rows(defaults(), ["a"], open) = Err(⟨row: 1 ∥ column: None() ∥ byteOffset: length(open) ∥ code: UnfinishedQuote⟩)
+    assert rows(defaults(), ["a"], cut) = Err(⟨row: 1 ∥ column: None() ∥ byteOffset: 2 ∥ code: UnfinishedCharacter⟩)
+    assert rows(defaults(), [], encodeUtf8("")) = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 0 ∥ code: MissingHeader⟩)
+
+property "invalid UTF-8 is reported at its byte, after the rows before it"
+  for records: Seq (String, String)
+    text ← document(records, "\n")
+    good ← encodeUtf8(f"{text}\n")
+    bad ← seq.concat([good, slice(1, 2, encodeUtf8("é")), encodeUtf8("\n")])
+    assert rows(defaults(), ["a"], bad) = Err(⟨row: length(records) + 1 ∥ column: None() ∥ byteOffset: length(good) ∥ code: InvalidUtf8⟩)
+    assert rows(defaults(), ["c"], bad) = Err(⟨row: 0 ∥ column: Some("c") ∥ byteOffset: 0 ∥ code: MissingColumn⟩)
+
+property "get finds a field by name, and reject stops the reading"
+  for row: Row, a: String, b: String, name: String, reason: String
+    requires name ≠ "a" and name ≠ "b"
+    named ← ⟨row ∥ header: ["a", "b"] ∥ fields: [a, b]⟩
+    expected ← ⟨row: 1 ∥ column: Some("b") ∥ byteOffset: 4 ∥ code: InvalidField(reason)⟩
+    assert get(named, "a") = Ok(a)
+    assert get(named, "b") = Ok(b)
+    assert get(named, name) = Err(⟨row: row.number ∥ column: Some(name) ∥ byteOffset: row.byteOffset ∥ code: MissingColumn⟩)
+    assert read((count, row) ↦ if row.number = 1 then Err(reject(row, "b", reason)) else Ok(count + 1), 0, defaults(), ["a"], encodeUtf8("a,b\n1,2\n3,4\n")) = Err(expected)

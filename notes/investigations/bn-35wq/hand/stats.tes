@@ -1,0 +1,82 @@
+
+# Values small enough that squares are exact.
+small(xs) : Seq Int → Seq Int ← map(x ↦ x - quotient(x, 1000) × 1000, xs)
+
+near(a, b) : Real × Real → Bool ← -0.000001 < a - b < 0.000001
+
+property "the mean is the sum divided by the length"
+  for numbers: Seq Int
+    requires length(numbers) > 0
+    xs ← small(numbers)
+    assert mean(xs) = toReal(sum(xs)) ÷ toReal(length(xs))
+    assert mean(map(x ↦ toReal(x), xs)) = mean(xs)
+
+property "the variance is the mean square less the squared mean"
+  for numbers: Seq Int
+    requires length(numbers) > 0
+    xs ← map(x ↦ toReal(x), small(numbers))
+    middle ← mean(xs)
+    assert near(variance(xs), mean(map(x ↦ x × x, xs)) - middle × middle) = true
+
+property "shifting leaves the spread alone and scaling scales it"
+  for numbers: Seq Int, shift: Int
+    requires length(numbers) > 0 and -1000 < shift < 1000
+    xs ← map(x ↦ toReal(x), small(numbers))
+    assert near(stddev(map(x ↦ x + toReal(shift), xs)), stddev(xs)) = true
+    assert near(stddev(map(x ↦ x × -3.0, xs)), 3.0 × stddev(xs)) = true
+
+property "equal values have no spread, and a pair is half its distance"
+  for low: Int, distance: Int
+    requires -1000000 < low < 1000000 and 0 ≤ distance < 1000000
+    a ← toReal(low)
+    b ← toReal(low + 2 × distance)
+    assert stddev([a, a, a]) = 0.0
+    assert stddev([a, b]) = toReal(distance)
+    assert variance([a, b]) = toReal(distance × distance)
+
+property "the median is the middle item, or halfway between two"
+  for numbers: Seq Int
+    requires length(numbers) > 0
+    xs ← small(numbers)
+    sorted ← sort(xs)
+    n ← length(xs)
+    assert median(xs) = toReal(sorted[quotient(n - 1, 2)] + sorted[quotient(n, 2)]) ÷ 2
+
+property "each item is the quantile at its own rank"
+  for numbers: Seq Int, rank: Int
+    requires length(numbers) > 1 and 0 ≤ rank < length(numbers)
+    xs ← small(numbers)
+    p ← toReal(rank) ÷ toReal(length(xs) - 1)
+    assert near(quantile(xs, p), toReal(sort(xs)[rank])) = true
+    assert quantile(xs, 0.0) = toReal(sort(xs)[0])
+    assert quantile(xs, 1.0) = toReal(sort(xs)[length(xs)-1])
+
+property "quantiles between two items are linear"
+  for low: Int, step: Int, percent: Int
+    requires -1000000 < low < 1000000 and 0 ≤ step < 1000000 and 0 ≤ percent ≤ 100
+    p ← toReal(percent) ÷ 100
+    assert near(quantile([low + step, low], p), toReal(low) + toReal(step) × p) = true
+
+property "quantiles do not depend on order, and rise with p"
+  for numbers: Seq Int, p: Int, more: Int
+    requires length(numbers) > 0 and 0 ≤ p ≤ 100 and 0 ≤ more ≤ 100 - p
+    xs ← small(numbers)
+    lower ← quantile(xs, toReal(p) ÷ 100)
+    assert quantile(sort(xs), toReal(p) ÷ 100) = lower
+    assert quantile(xs, toReal(p + more) ÷ 100) ≥ lower - 0.000001
+
+property "interpolation stays between its ends, even for the largest values"
+  for a: Real, b: Real, percent: Int
+    requires 0 ≤ percent ≤ 100
+    low ← if a < b then a else b
+    high ← if a < b then b else a
+    weight ← toReal(percent) ÷ 100
+    assert low ≤ interpolate(low, high, weight) ≤ high
+    assert interpolate(low, high, 0.0) = low
+    assert interpolate(low, high, 1.0) = high
+    assert interpolate(-1.5e308, 1.5e308, 0.5) = 0.0
+
+property "wholeBelow is the largest whole number not above its input"
+  for whole: Int, part: Int
+    requires -1000000000000 < whole < 1000000000000 and 0 ≤ part < 64
+    assert wholeBelow(toReal(whole) + toReal(part) ÷ 64) = whole

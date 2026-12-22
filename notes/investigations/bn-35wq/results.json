@@ -1,0 +1,451 @@
+{
+ "report-1": {
+  "suggested": [],
+  "hand": [
+   "a summary line has the columns in the order of the header"
+  ],
+  "crash": []
+ },
+ "report-2": {
+  "suggested": [
+   "report 2",
+   "report 6"
+  ],
+  "hand": [
+   "a change line has as many columns as the header",
+   "a summary line has the columns in the order of the header",
+   "a table is its header and lines, with no final newline",
+   "tables have one line per row, in order"
+  ],
+  "crash": []
+ },
+ "report-3": {
+  "suggested": [
+   "report 7"
+  ],
+  "hand": [
+   "the change is relative to the size of the first median"
+  ],
+  "crash": []
+ },
+ "report-4": {
+  "suggested": [],
+  "hand": [
+   "the change is relative to the size of the first median"
+  ],
+  "crash": []
+ },
+ "report-5": {
+  "suggested": [],
+  "hand": [
+   "a field is quoted only when it holds a comma, quote or line ending"
+  ],
+  "crash": []
+ },
+ "report-6": {
+  "suggested": [],
+  "hand": [
+   "quoting can be undone"
+  ],
+  "crash": []
+ },
+ "report-7": {
+  "suggested": [
+   "report 2",
+   "report 8"
+  ],
+  "hand": [
+   "a field is quoted only when it holds a comma, quote or line ending",
+   "quoting can be undone"
+  ],
+  "crash": []
+ },
+ "report-8": {
+  "suggested": [],
+  "hand": [
+   "a change line has as many columns as the header",
+   "a missing median leaves its column and the change empty"
+  ],
+  "crash": []
+ },
+ "arguments-1": {
+  "suggested": [],
+  "hand": [
+   "a repeated option replaces the earlier one",
+   "an option at the end needs a column name",
+   "an unknown command gets the usage message",
+   "compare keeps the first file before the second",
+   "each command takes exactly its own number of files",
+   "no words, or only a command, gets the usage message",
+   "options and the file may come in any order",
+   "the word after an option is its column, even if it looks like an option"
+  ],
+  "crash": []
+ },
+ "arguments-2": {
+  "suggested": [],
+  "hand": [
+   "an option at the end needs a column name"
+  ],
+  "crash": []
+ },
+ "arguments-3": {
+  "suggested": [],
+  "hand": [
+   "a repeated option replaces the earlier one",
+   "an option at the end needs a column name",
+   "an unknown command gets the usage message",
+   "an unknown option is named, wherever it is",
+   "both options are required",
+   "compare keeps the first file before the second",
+   "each command takes exactly its own number of files",
+   "options and the file may come in any order",
+   "the word after an option is its column, even if it looks like an option"
+  ],
+  "crash": []
+ },
+ "arguments-4": {
+  "suggested": [],
+  "hand": [
+   "an unknown option is named, wherever it is"
+  ],
+  "crash": []
+ },
+ "arguments-5": {
+  "suggested": [],
+  "hand": [
+   "compare keeps the first file before the second"
+  ],
+  "crash": []
+ },
+ "arguments-6": {
+  "suggested": [],
+  "hand": [
+   "compare keeps the first file before the second"
+  ],
+  "crash": []
+ },
+ "arguments-7": {
+  "suggested": [],
+  "hand": [
+   "a repeated option replaces the earlier one",
+   "an option at the end needs a column name",
+   "an unknown command gets the usage message",
+   "an unknown option is named, wherever it is",
+   "both options are required",
+   "compare keeps the first file before the second",
+   "each command takes exactly its own number of files",
+   "options and the file may come in any order",
+   "the word after an option is its column, even if it looks like an option"
+  ],
+  "crash": []
+ },
+ "arguments-8": {
+  "suggested": [
+   "arguments 5"
+  ],
+  "hand": [
+   "an unknown command gets the usage message",
+   "each command takes exactly its own number of files"
+  ],
+  "crash": []
+ },
+ "summary-1": {
+  "suggested": [],
+  "hand": [
+   "compare agrees with summarize",
+   "groups keep all of their own values and no others",
+   "the counts cover every measurement",
+   "the order of the measurements does not matter",
+   "there is one summary per group, ordered by name"
+  ],
+  "crash": []
+ },
+ "summary-2": {
+  "suggested": [],
+  "hand": [
+   "a summary has the statistics of its values",
+   "the order of the measurements does not matter"
+  ],
+  "crash": []
+ },
+ "summary-3": {
+  "suggested": [],
+  "hand": [
+   "a summary has the statistics of its values"
+  ],
+  "crash": []
+ },
+ "summary-4": {
+  "suggested": [],
+  "hand": [
+   "compare agrees with summarize",
+   "compare lists every group in either table once, ordered by name",
+   "swapping the tables swaps the medians"
+  ],
+  "crash": []
+ },
+ "summary-5": {
+  "suggested": [],
+  "hand": [
+   "compare lists every group in either table once, ordered by name",
+   "swapping the tables swaps the medians"
+  ],
+  "crash": []
+ },
+ "summary-6": {
+  "suggested": [],
+  "hand": [
+   "compare agrees with summarize",
+   "compare shows the median of each table, or None"
+  ],
+  "crash": []
+ },
+ "summary-7": {
+  "suggested": [],
+  "hand": [
+   "compare agrees with summarize",
+   "compare shows the median of each table, or None"
+  ],
+  "crash": []
+ },
+ "summary-8": {
+  "suggested": [],
+  "hand": [
+   "a summary has the statistics of its values",
+   "compare agrees with summarize",
+   "other groups do not affect a summary",
+   "the counts cover every measurement",
+   "the order of the measurements does not matter",
+   "there is one summary per group, ordered by name"
+  ],
+  "crash": []
+ },
+ "csv-1": {
+  "suggested": [],
+  "hand": [
+   "a misplaced quote is reported where it goes wrong"
+  ],
+  "crash": []
+ },
+ "csv-2": {
+  "suggested": [],
+  "hand": [
+   "a misplaced quote is reported where it goes wrong",
+   "a row must have as many fields as the header",
+   "each limit allows exactly that many bytes",
+   "input that ends too early says what was unfinished",
+   "invalid UTF-8 is reported at its byte, after the rows before it",
+   "quoted fields hold any text, whatever the line ending",
+   "rows are numbered from 1 and know where they start",
+   "the header must have every required column, and none twice"
+  ],
+  "crash": []
+ },
+ "csv-3": {
+  "suggested": [],
+  "hand": [
+   "a misplaced quote is reported where it goes wrong",
+   "a row must have as many fields as the header",
+   "each limit allows exactly that many bytes",
+   "get finds a field by name, and reject stops the reading",
+   "rows are numbered from 1 and know where they start"
+  ],
+  "crash": []
+ },
+ "csv-4": {
+  "suggested": [],
+  "hand": [
+   "each limit allows exactly that many bytes"
+  ],
+  "crash": []
+ },
+ "csv-5": {
+  "suggested": [],
+  "hand": [
+   "quoted fields hold any text, whatever the line ending",
+   "rows are numbered from 1 and know where they start",
+   "the result does not depend on where chunks end"
+  ],
+  "crash": []
+ },
+ "csv-6": {
+  "suggested": [],
+  "hand": [
+   "a misplaced quote is reported where it goes wrong",
+   "a row must have as many fields as the header",
+   "each limit allows exactly that many bytes",
+   "input that ends too early says what was unfinished",
+   "invalid UTF-8 is reported at its byte, after the rows before it",
+   "quoted fields hold any text, whatever the line ending",
+   "rows are numbered from 1 and know where they start",
+   "the header must have every required column, and none twice"
+  ],
+  "crash": []
+ },
+ "csv-7": {
+  "suggested": [
+   "csv 3"
+  ],
+  "hand": [
+   "a misplaced quote is reported where it goes wrong"
+  ],
+  "crash": []
+ },
+ "csv-8": {
+  "suggested": [],
+  "hand": [
+   "each limit allows exactly that many bytes"
+  ],
+  "crash": []
+ },
+ "text-1": {
+  "suggested": [],
+  "hand": [
+   "find gives the byte span of the first match"
+  ],
+  "crash": []
+ },
+ "text-2": {
+  "suggested": [
+   "text 10"
+  ],
+  "hand": [
+   "join puts the separator only between pieces, within an exact byte limit",
+   "replace changes every match and nothing else"
+  ],
+  "crash": []
+ },
+ "text-3": {
+  "suggested": [
+   "text 6"
+  ],
+  "hand": [
+   "every Int can be read back, with any sign or leading zeros"
+  ],
+  "crash": []
+ },
+ "text-4": {
+  "suggested": [],
+  "hand": [
+   "parseInt reports the first character that does not fit"
+  ],
+  "crash": []
+ },
+ "text-5": {
+  "suggested": [],
+  "hand": [
+   "an Int past either limit is out of range"
+  ],
+  "crash": []
+ },
+ "text-6": {
+  "suggested": [
+   "text 1",
+   "text 3"
+  ],
+  "hand": [
+   "an Int past either limit is out of range"
+  ],
+  "crash": []
+ },
+ "text-7": {
+  "suggested": [],
+  "hand": [
+   "every Real can be read back, in each allowed form"
+  ],
+  "crash": []
+ },
+ "text-8": {
+  "suggested": [],
+  "hand": [
+   "parseReal reports the first character that does not fit"
+  ],
+  "crash": []
+ },
+ "stats-1": {
+  "suggested": [],
+  "hand": [
+   "equal values have no spread, and a pair is half its distance",
+   "shifting leaves the spread alone and scaling scales it",
+   "the variance is the mean square less the squared mean"
+  ],
+  "crash": []
+ },
+ "stats-2": {
+  "suggested": [],
+  "hand": [
+   "the median is the middle item, or halfway between two"
+  ],
+  "crash": []
+ },
+ "stats-3": {
+  "suggested": [
+   "stats 1",
+   "stats 3"
+  ],
+  "hand": [
+   "each item is the quantile at its own rank",
+   "quantiles between two items are linear",
+   "quantiles do not depend on order, and rise with p",
+   "the median is the middle item, or halfway between two"
+  ],
+  "crash": []
+ },
+ "stats-4": {
+  "suggested": [
+   "stats 1",
+   "stats 3"
+  ],
+  "hand": [
+   "each item is the quantile at its own rank",
+   "quantiles between two items are linear",
+   "quantiles do not depend on order, and rise with p",
+   "the median is the middle item, or halfway between two"
+  ],
+  "crash": []
+ },
+ "stats-5": {
+  "suggested": [],
+  "hand": [
+   "interpolation stays between its ends, even for the largest values"
+  ],
+  "crash": []
+ },
+ "stats-6": {
+  "suggested": [],
+  "hand": [
+   "interpolation stays between its ends, even for the largest values",
+   "quantiles between two items are linear",
+   "quantiles do not depend on order, and rise with p"
+  ],
+  "crash": []
+ },
+ "stats-7": {
+  "suggested": [
+   "stats 1",
+   "stats 3"
+  ],
+  "hand": [
+   "quantiles between two items are linear",
+   "quantiles do not depend on order, and rise with p",
+   "the median is the middle item, or halfway between two",
+   "wholeBelow is the largest whole number not above its input"
+  ],
+  "crash": []
+ },
+ "stats-8": {
+  "suggested": [
+   "stats 1",
+   "stats 3"
+  ],
+  "hand": [
+   "each item is the quantile at its own rank",
+   "quantiles between two items are linear",
+   "quantiles do not depend on order, and rise with p",
+   "the median is the middle item, or halfway between two",
+   "wholeBelow is the largest whole number not above its input"
+  ],
+  "crash": []
+ }
+}

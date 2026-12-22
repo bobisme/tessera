@@ -1,0 +1,41 @@
+use std.seq as seq
+
+type Table ← ⟨path: String ∥ by: String ∥ value: String⟩
+type Command ← Summary(Table) | Compare(Table, Table)
+
+type Options ← ⟨files: Seq String ∥ by: Option String ∥ value: Option String ∥ pending: Option String⟩
+
+## Shown when the arguments cannot be understood.
+usage() : () → String ← "usage: tstat summary FILE --by COLUMN --value COLUMN, or tstat compare BEFORE AFTER --by COLUMN --value COLUMN"
+
+## Read a command. Options and files may come in any order.
+parse(words) : Seq String → Result Command String ←
+  if length(words) = 0 then Err(usage()) else parseWords(words[0], slice(1, length(words), words))
+
+parseWords(name, words) : String × Seq String → Result Command String ←
+  options ← tryFold(addWord, noOptions(), words)?
+  match (options.pending, options.by, options.value)
+    (Some(option), _, _) → Err(f"{option} needs a column name")
+    (_, Some(by), Some(value)) → command(name, options.files, by, value)
+    _ → Err(usage())
+
+noOptions() : () → Options ← ⟨files: [] ∥ by: None() ∥ value: None() ∥ pending: None()⟩
+
+# Guards, because a pattern cannot contain a literal yet (bn-2yhu).
+addWord(options, word) : Options × String → Result Options String ←
+  match options.pending
+    Some(option) if option = "--by" → Ok(⟨options ∥ by: Some(word) ∥ pending: None()⟩)
+    Some(_) → Ok(⟨options ∥ value: Some(word)⟩)
+    None → addPlain(options, word)
+
+addPlain(options, word) : Options × String → Result Options String ←
+  match ()
+    _ if word = "--by" or word = "--value" → Ok(⟨options ∥ pending: Some(word)⟩)
+    _ if length(word) > 1 and slice(0, 2, word) = "--" → Err(f"unknown option {word}")
+    _ → Ok(⟨options ∥ files: seq.append(options.files, [word])⟩)
+
+command(name, files, by, value) : String × Seq String × String × String → Result Command String ←
+  match length(files)
+    1 if name = "summary" → Ok(Summary(⟨path: files[0] ∥ by: by ∥ value: value⟩))
+    2 if name = "compare" → Ok(Compare(⟨path: files[0] ∥ by: by ∥ value: value⟩, ⟨path: files[1] ∥ by: by ∥ value: value⟩))
+    _ → Err(usage())
