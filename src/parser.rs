@@ -2,6 +2,7 @@ use super::composite::scalars::polymorphism::{self, Declaration, Member, Restric
 use super::composite::scalars::symbolic::{Annotation, Function};
 use super::composite::scalars::{
     Block, Interpolation, Repeat, Repetition, ScalarOp, StreamOp, StreamRegion, Sum, TextOp, Unary,
+    patterns,
 };
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
@@ -200,6 +201,8 @@ struct Parser<'a> {
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
     durable_names: BTreeMap<usize, String>,
+    /// The parts a pattern names, at the step that reads the first of them.
+    destructured: BTreeMap<usize, Vec<String>>,
     durable_products: HashSet<usize>,
     ordered_scalar: bool,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
@@ -239,6 +242,7 @@ pub(crate) struct ScalarLowering {
     pub ops: Vec<ScalarOp>,
     pub bindings: Vec<ScalarBinding>,
     pub durable_names: BTreeMap<usize, String>,
+    pub destructured: BTreeMap<usize, Vec<String>>,
     pub calls: Vec<polymorphism::Call>,
     pub closures: BTreeMap<usize, ScalarClosure>,
     /// First operation of a benchmark's last line.
@@ -349,6 +353,7 @@ pub(crate) fn lower_scalars<'a>(
         ops: parser.scalar_ops,
         bindings: parser.scalar_bindings,
         durable_names: parser.durable_names,
+        destructured: parser.destructured,
         calls: parser.scalar_calls,
         closures: parser.scalar_closures,
         measured: parser.measured,
@@ -545,6 +550,7 @@ fn tokens(
         scalar_scoped: false,
         scalar_bindings: vec![],
         durable_names: BTreeMap::new(),
+        destructured: BTreeMap::new(),
         durable_products: HashSet::new(),
         ordered_scalar,
         hosts: None,
@@ -3715,8 +3721,9 @@ impl<'a> Parser<'a> {
         &mut self,
         pattern: Pattern<'a>,
         value: Operand,
-        line: usize,
+        site: &SourceSpan,
     ) -> Result<(), String> {
+        let line = site.line;
         if matches!(value, Operand::FileLoan(_)) {
             return Err(resources::borrow_escape(line));
         }
@@ -3761,8 +3768,12 @@ impl<'a> Parser<'a> {
                         "line {line}: destructuring pattern does not match product kind, arity or field order"
                     )
                 };
-                let Some(parts) = self.product_parts(value) else {
-                    return Err(mismatch());
+                let parts = match self.product_parts(value) {
+                    Some(parts) => parts,
+                    None if self.scalars.is_some() && matches!(value, Operand::Slot(_)) => {
+                        self.project_parts(&pattern, value, site)?
+                    }
+                    None => return Err(mismatch()),
                 };
                 match (pattern, parts) {
                     (Product::Tuple(patterns), Product::Tuple(values))
@@ -3771,7 +3782,7 @@ impl<'a> Parser<'a> {
                         patterns
                             .into_iter()
                             .zip(values)
-                            .try_for_each(|(p, v)| self.bind_pattern(p, v, line))
+                            .try_for_each(|(p, v)| self.bind_pattern(p, v, site))
                     }
                     (Product::Record(patterns), Product::Record(values))
                         if patterns
@@ -3782,7 +3793,7 @@ impl<'a> Parser<'a> {
                         patterns
                             .into_iter()
                             .zip(values)
-                            .try_for_each(|((_, p), (_, v))| self.bind_pattern(p, v, line))
+                            .try_for_each(|((_, p), (_, v))| self.bind_pattern(p, v, site))
                     }
                     _ => Err(mismatch()),
                 }
@@ -3846,7 +3857,8 @@ impl<'a> Parser<'a> {
     }
 
     fn binding(&mut self) -> Result<(), String> {
-        let line = self.current().1;
+        let site = self.token_span(self.pos);
+        let line = site.line;
         let pattern = self.pattern()?;
         self.expect("←")?;
         let ctor = self.current().0;
@@ -3875,7 +3887,41 @@ impl<'a> Parser<'a> {
         if self.scalar_effects != effects {
             id = self.restrict_functions(id, Restriction::Computed)?;
         }
-        self.bind_pattern(pattern, id, line)
+        self.bind_pattern(pattern, id, &site)
+    }
+
+    /// Read each part of a value whose type is not known yet. Type checking
+    /// compares the shape of the pattern with that type.
+    fn project_parts(
+        &mut self,
+        pattern: &Product<'a, Pattern<'a>>,
+        value: Operand,
+        site: &SourceSpan,
+    ) -> Result<Product<'a, Operand>, String> {
+        let first = self.graph.nodes.len();
+        let mut part = |key: &str| {
+            let field = patterns::Projection::Field(key.into());
+            self.scalar(value, ScalarOp::MatchProject(field), site.clone())
+        };
+        let (parts, keys) = match pattern {
+            Product::Tuple(items) => {
+                let keys: Vec<_> = (0..items.len()).map(|i| i.to_string()).collect();
+                let parts = keys.iter().map(|key| part(key)).collect::<Result<_, _>>()?;
+                (Product::Tuple(parts), keys)
+            }
+            Product::Record(fields) => {
+                let parts = fields
+                    .iter()
+                    .map(|(key, _)| Ok((*key, part(key)?)))
+                    .collect::<Result<_, String>>()?;
+                let keys = fields.iter().map(|(key, _)| key.to_string()).collect();
+                (Product::Record(parts), keys)
+            }
+        };
+        if !keys.is_empty() {
+            self.destructured.insert(first, keys);
+        }
+        Ok(parts)
     }
 
     fn scalar_contracts(

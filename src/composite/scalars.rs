@@ -278,6 +278,18 @@ impl Kind {
         }
     }
 
+    /// Check that a destructuring pattern names every part in order.
+    fn check_parts(&self, names: &[String]) -> Result<(), String> {
+        let same = match self {
+            Self::Tuple(items) => (0..items.len()).map(|i| i.to_string()).eq(names.iter().cloned()),
+            Self::Record(fields) => fields.iter().map(|(name, _)| name).eq(names),
+            _ => false,
+        };
+        same.then_some(()).ok_or_else(|| {
+            format!("destructuring pattern does not match product kind, arity or field order of {self}")
+        })
+    }
+
     fn field(&self, name: &str) -> Option<(usize, &Self)> {
         match self {
             Self::Tuple(items) => {
@@ -2173,6 +2185,7 @@ impl Plan {
             ops,
             bindings,
             durable_names,
+            destructured,
             calls,
             closures,
             measured,
@@ -2342,6 +2355,11 @@ impl Plan {
                     ref call_lines,
                     ..
                 } = current[0];
+                if let Some(keys) = destructured.get(&i) {
+                    slots[src]
+                        .check_parts(keys)
+                        .map_err(|e| format!("line {line}: {e}"))?;
+                }
                 if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
                     if matches!(task, TaskOp::Spawn) {
                         let callback = &previous[body.steps.clone()];
