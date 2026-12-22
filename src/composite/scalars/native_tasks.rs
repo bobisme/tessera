@@ -178,16 +178,20 @@ fn emit_time(code: &mut String, op: TimeOp, src: usize, args: [Option<usize>; 2]
         )
     };
     let duration = |value: &str| {
-        format!("{{ let Scalar::Duration(value) = {value} else {{ unreachable!() }}; value }}")
+        format!(
+            "{{ let Scalar::Duration(value) = {value}.clone() else {{ unreachable!() }}; value }}"
+        )
     };
     let instant = |value: &str| {
         format!("{{ let Scalar::Instant(value) = &{value} else {{ unreachable!() }}; value }}")
     };
     let timestamp = |value: &str| {
-        format!("{{ let Scalar::Timestamp(value) = {value} else {{ unreachable!() }}; value }}")
+        format!(
+            "{{ let Scalar::Timestamp(value) = {value}.clone() else {{ unreachable!() }}; value }}"
+        )
     };
     let integer =
-        format!("{{ let Scalar::Int(value) = {first} else {{ unreachable!() }}; value }}");
+        format!("{{ let Scalar::Int(value) = {first}.clone() else {{ unreachable!() }}; value }}");
     let text = |value: String| {
         format!(
             "{{ let Scalar::String(value) = &{value} else {{ unreachable!() }}; value.as_ref() }}"

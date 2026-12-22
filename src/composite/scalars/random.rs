@@ -1,6 +1,7 @@
 use super::runtime::{Kind, Scalar};
 use crate::random::{Distribution, FloatDistribution, Key, Label};
-use std::{fmt, sync::Arc};
+use crate::shared::Arc;
+use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct KeyValue(pub(super) Arc<Key>);

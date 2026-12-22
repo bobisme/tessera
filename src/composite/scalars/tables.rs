@@ -207,7 +207,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Record(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, item)| (name.clone(), sorted_json(item)))
+                .map(|(name, item)| (name.to_string(), sorted_json(item)))
                 .collect(),
         ),
         Dense { shape, cells } => json!({

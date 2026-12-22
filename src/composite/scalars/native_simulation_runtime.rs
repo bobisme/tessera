@@ -1,8 +1,9 @@
 //! Native simulation launcher. Given the same generated entry and launch
 //! options, the seed determines every virtual scheduling and fault choice.
+use crate::shared::Arc;
 use super::*;
 use crate::time_values::VirtualClock;
-use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc};
 
 const FORMAT: &str = "tessera-native-simulation/1";
 const MAX_TRANSCRIPT: usize = 16 * 1024 * 1024;

@@ -469,7 +469,7 @@ fn samples(kind: &Kind, literals: &[Scalar]) -> Option<Samples> {
             let (cases, all) = product(&domains, MAX_INPUTS);
             exhaustive = all;
             for case in cases {
-                let names = fields.iter().map(|(name, _)| name.clone());
+                let names = fields.iter().map(|(name, _)| name.as_str().into());
                 add(Scalar::Record(names.zip(case).collect()));
             }
         }

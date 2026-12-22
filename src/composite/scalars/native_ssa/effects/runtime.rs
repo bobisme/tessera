@@ -476,7 +476,9 @@ fn decode(
         Kind::Record(fields) => Scalar::Record(
             fields
                 .iter()
-                .map(|(name, kind)| Ok((name.clone(), decode(kind, words, &mut lane, run)?)))
+                .map(|(name, kind)| {
+                    Ok((name.as_str().into(), decode(kind, words, &mut lane, run)?))
+                })
                 .collect::<Result<Vec<_>, ExecutionFailure>>()?
                 .into(),
         ),

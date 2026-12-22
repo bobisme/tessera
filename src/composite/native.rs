@@ -134,6 +134,16 @@ impl CpuArtifact {
         }
     }
 
+    /// Define the reference count that the scalar runtime files import. The
+    /// Rust compiler rejects `Rc` if any value could reach another thread.
+    pub(super) fn include_shared(&mut self, threads: bool) {
+        self.rust.push_str(if threads {
+            "\nmod shared { pub(crate) use std::sync::Arc; }\n"
+        } else {
+            "\nmod shared { pub(crate) use std::rc::Rc as Arc; }\n"
+        });
+    }
+
     pub(super) fn include(&mut self, name: &'static str, sources: &[&str]) {
         self.runtime_components.insert(name);
         for source in sources {

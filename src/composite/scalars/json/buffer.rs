@@ -1,8 +1,6 @@
 use super::Scalar;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use crate::shared::Arc;
+use std::{collections::HashMap, sync::Mutex};
 
 /// `len` is part of the value: reads never expose a newer snapshot. The
 /// usual, unbranched append can share storage; appending to an older prefix

@@ -14,7 +14,7 @@ use crate::observe::{
 };
 use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
-pub(crate) use runtime::Nominal;
+pub(crate) use runtime::{Nominal, NominalInfo};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -90,6 +90,21 @@ pub(crate) use text::TextOp;
 type IoDiagnostic = ExecutionFailure;
 
 impl Kind {
+    /// The generated accessor for a kind whose values own no storage.
+    fn copy_name(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Int(_) => "int",
+            Self::Real => "real",
+            Self::F32 => "f32",
+            Self::Bool => "bool",
+            _ => return None,
+        })
+    }
+
+    fn is_copy(&self) -> bool {
+        self.copy_name().is_some()
+    }
+
     /// Generated code that borrows this kind, building it only once.
     fn rust_ref(&self) -> String {
         rust_once("Kind", &self.rust())
@@ -126,10 +141,13 @@ impl Kind {
                     .join(", ");
                 format!("Kind::Record(vec![{fields}].into())")
             }
-            Self::Nominal(id) => format!("Kind::Nominal({})", id.rust()),
+            Self::Nominal(id) => format!("Kind::Nominal({}.clone())", id.rust_ref()),
             Self::Applied(id, args) => {
                 let args = args.iter().map(Self::rust).collect::<Vec<_>>().join(", ");
-                format!("Kind::Applied({}, vec![{args}].into())", id.rust())
+                format!(
+                    "Kind::Applied({}.clone(), vec![{args}].into())",
+                    id.rust_ref()
+                )
             }
             Self::ErrorSet(ids) => {
                 let ids = ids.iter().map(Nominal::rust).collect::<Vec<_>>().join(", ");
@@ -430,17 +448,56 @@ impl Nominal {
         // Preserve both module identity and the path shown in type errors.
         let module = rust_path(&self.module);
         format!(
-            "Nominal {{ module: {module}, name: {:?}.into(), snapshot: {:?}.into(), opaque: {}, secret: {}, arity: {} }}",
+            "Nominal::from(NominalInfo {{ module: {module}, name: {:?}.into(), snapshot: {:?}, opaque: {}, secret: {}, arity: {} }})",
             self.name, self.snapshot, self.opaque, self.secret, self.arity,
         )
     }
 }
 
 /// Generated code that borrows a value which is the same on every use.
+/// `share_constants` must rewrite the result before it is compiled.
 fn rust_once(ty: &str, value: &str) -> String {
-    format!(
-        "(&**{{ static ONCE: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {value}); &ONCE }})"
-    )
+    // Generated literals escape control characters, so these cannot occur in
+    // the value except around a constant nested in it.
+    format!("\u{1}{ty}\u{2}{value}\u{3}")
+}
+
+/// Declare each distinct `rust_once` value in `code` once, and return the
+/// declarations. Equal type identities then also compare by address.
+/// Without threads, values are not `Sync`, so each belongs to the one thread
+/// that uses it. It lives until the program exits, like a static.
+fn share_constants(code: &mut String, threads: bool) -> String {
+    let mut names = BTreeMap::new();
+    let mut declarations = String::new();
+    let mut open = vec![String::new()];
+    for piece in code.split_inclusive(['\u{1}', '\u{3}']) {
+        let text = piece.trim_end_matches(['\u{1}', '\u{3}']);
+        open.last_mut().expect("balanced constants").push_str(text);
+        if piece.ends_with('\u{1}') {
+            open.push(String::new());
+        } else if piece.ends_with('\u{3}') {
+            let constant = open.pop().expect("balanced constants");
+            let next = names.len();
+            let index = *names.entry(constant).or_insert_with_key(|constant| {
+                let (ty, value) = constant.split_once('\u{2}').expect("typed constant");
+                if threads {
+                    writeln!(declarations, "static ONCE_{next}: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {value});")
+                } else {
+                    writeln!(declarations, "thread_local!(static ONCE_{next}: &'static {ty} = Box::leak(Box::new({value})));")
+                }
+                .unwrap();
+                next
+            });
+            let use_site = open.last_mut().expect("balanced constants");
+            if threads {
+                write!(use_site, "(&*ONCE_{index})").unwrap();
+            } else {
+                write!(use_site, "ONCE_{index}.with(|once| *once)").unwrap();
+            }
+        }
+    }
+    *code = open.pop().expect("balanced constants");
+    declarations
 }
 
 /// Generated code that compares the shapes inside `value` with `kind`. Most
@@ -451,6 +508,16 @@ fn rust_check(value: &str, kind: &Kind, failure: &str) -> String {
     }
     let kind = kind.rust_ref();
     format!("check_value({value}, {kind}).map_err(|e| {failure})?;")
+}
+
+/// Generated code for a copy of the value at `place`, or for `place` itself
+/// when a reference is enough.
+fn rust_copy(place: String, borrow: bool, kind: &Kind) -> String {
+    match kind.copy_name() {
+        Some(name) => format!("{place}.copy_{name}()"),
+        None if borrow => place,
+        None => format!("{place}.clone()"),
+    }
 }
 
 pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
@@ -529,6 +596,7 @@ pub(super) fn product_value<T, V>(
 pub(super) fn rust_product<T>(
     layout: &Layout<T>,
     value: &str,
+    label: impl Fn(&str) -> String,
     leaf: impl Fn(&T) -> String,
 ) -> String {
     product_value(
@@ -538,7 +606,7 @@ pub(super) fn rust_product<T>(
         |fields| {
             let fields = fields
                 .iter()
-                .map(|(key, value)| format!("({key:?}.into(), {value})"))
+                .map(|(key, value)| format!("({}, {value})", label(key)))
                 .collect::<Vec<_>>();
             format!("{value}::Record(vec![{}].into())", fields.join(", "))
         },
@@ -2987,7 +3055,7 @@ impl Plan {
                 layout,
                 &|&id| Some(values[id].clone()),
                 |items| Scalar::Tuple(items.into()),
-                |fields| Scalar::Record(fields.into()),
+                |fields| Scalar::record(fields),
             )
             .unwrap()),
             ScalarOp::Field(key) => {
@@ -4167,6 +4235,56 @@ impl Plan {
             .collect()
     }
 
+    /// Whether generated code binds this step to a reference. Values never
+    /// change, so a part or another name of one needs no copy. Numbers are
+    /// bound to storage that is never dropped. Tasks may outlive the block
+    /// that starts them, so programs with tasks own every value.
+    fn rust_borrows(&self, step: usize, structured: bool) -> bool {
+        let op = &self.steps[step].op;
+        !structured
+            && !matches!(op, ScalarOp::WithFile { .. })
+            && (self.slots[step + 1].is_copy()
+                || (self.folds.value(step + 1).is_none()
+                    && match op {
+                        ScalarOp::Argument(_)
+                        | ScalarOp::Field(_)
+                        | ScalarOp::MatchProject(_)
+                        | ScalarOp::Ascribe(..)
+                        | ScalarOp::Constant(Scalar::String(_), _)
+                        | ScalarOp::Sum(Sum::Propagate) => true,
+                        ScalarOp::Construct(_, args) => args.is_empty(),
+                        _ => false,
+                    }))
+    }
+
+    /// Generated code for an owned copy of a value.
+    fn rust_value(&self, id: usize) -> String {
+        rust_copy(format!("v{id}"), false, &self.slots[id])
+    }
+
+    /// Generated code that takes a block's result out of the block, without
+    /// copying it when the block made it.
+    fn rust_result(&self, block: &Block, structured: bool) -> String {
+        let id = block.result;
+        let made_here = id.checked_sub(1).is_some_and(|step| {
+            block.steps.contains(&step)
+                && !matches!(
+                    self.steps[step].op,
+                    ScalarOp::MapErrInput
+                        | ScalarOp::MapItem
+                        | ScalarOp::FoldItem
+                        | ScalarOp::FoldState
+                        | ScalarOp::LoopInput { .. }
+                )
+                && !self.rust_borrows(step, structured)
+        });
+        if made_here && !structured {
+            format!("v{id}")
+        } else {
+            self.rust_value(id)
+        }
+    }
+
     fn rust_steps(
         &self,
         range: Range<usize>,
@@ -4196,9 +4314,20 @@ impl Plan {
             if structured {
                 code.push_str("host.check()?;\n");
             }
-            write!(code, "let v{} = ", i + 1).unwrap();
+            let borrowed = self.rust_borrows(i, structured);
+            if borrowed {
+                write!(code, "let v{}: &Scalar = ", i + 1).unwrap();
+                if kind.is_copy() {
+                    // Dropping a number does nothing, but the compiler cannot
+                    // see that from the type.
+                    code.push_str("&std::mem::ManuallyDrop::new(");
+                }
+            } else {
+                write!(code, "let v{} = ", i + 1).unwrap();
+            }
             if let Some(value) = self.folds.value(i + 1) {
-                writeln!(code, "Scalar::{value:?};").unwrap();
+                let close = if borrowed { ")" } else { "" };
+                writeln!(code, "Scalar::{value:?}{close};").unwrap();
                 continue;
             }
             #[cfg(test)]
@@ -4208,22 +4337,26 @@ impl Plan {
                 continue;
             }
             match &step.op {
+                ScalarOp::Argument(index) if borrowed => write!(code, "&arg{index}").unwrap(),
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
                 ScalarOp::Constant(Scalar::String(x), _) => {
                     let value = rust_once("Scalar", &format!("Scalar::String({x:?}.into())"));
-                    write!(code, "{value}.clone()").unwrap();
+                    code.push_str(&value);
+                    if !borrowed {
+                        code.push_str(".clone()");
+                    }
                 }
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
-                    code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?"
+                    code, "Unary::{op:?}.apply({}).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", self.rust_value(src)
                 ).unwrap(),
                 ScalarOp::Binary(op, rhs) if op.is_order() && matches!(kind, Kind::Dense(..)) =>
                     write!(code, "value_ops::mask(&v{src}, &v{rhs}, |a, b| Binary::{op:?}.test_order(a.order(b)), dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?").unwrap(),
                 ScalarOp::Binary(op, rhs) => {
                     let warn = if structured { "host.warn" } else { "warnings.push" };
                     write!(
-                        code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), {}, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.rust()
+                        code, "Binary::{op:?}.apply({}, {}, {}, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", self.rust_value(src), self.rust_value(*rhs), kind.rust()
                     ).unwrap();
                 }
                 ScalarOp::Elementwise(op, rhs) => {
@@ -4232,9 +4365,14 @@ impl Plan {
                         code, "value_ops::elementwise(Binary::{op:?}, &v{src}, &v{rhs}, &{}, dense_volume, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
                     ).unwrap();
                 }
-                ScalarOp::Product(layout, _) => code.push_str(&rust_product(layout, "Scalar", |&id| format!("v{id}.clone()"))),
+                ScalarOp::Product(layout, _) => {
+                    let label = |key: &str| {
+                        rust_once("Arc<str>", &format!("{key:?}.into()")) + ".clone()"
+                    };
+                    code.push_str(&rust_product(layout, "Scalar", label, |&id| self.rust_value(id)));
+                }
                 ScalarOp::Collection(ids) => {
-                    let cells = ids.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
+                    let cells = ids.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>().join(", ");
                     match kind {
                         Kind::Dense(_, shape) => write!(code, "pack(&[{cells}], &{shape:?}, false, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap(),
                         Kind::Seq(_) => write!(code, "{{let value = Scalar::Seq(vec![{cells}].into()); {}value}}", rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
@@ -4257,31 +4395,36 @@ impl Plan {
                     let args = args.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
                     write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_array_call({site}))?").unwrap();
                 }
-                ScalarOp::Field(key) => write!(code, "v{src}.field({}).clone()", self.slots[src].field(key).unwrap().0).unwrap(),
+                ScalarOp::Field(key) => {
+                    let index = self.slots[src].field(key).unwrap().0;
+                    code.push_str(&rust_copy(format!("v{src}.field({index})"), borrowed, kind));
+                }
                 ScalarOp::RecordUpdate(updates) => {
                     let fields = updates.iter().map(|(label, id)| {
                         let (index, expected) = self.slots[src].field(label).expect("checked update field");
-                        format!("({index}, &v{id}, {})", expected.rust_ref())
+                        format!("({index}, &v{id} as &Scalar, {})", expected.rust_ref())
                     }).collect::<Vec<_>>().join(", ");
                     write!(code, "update_record(&v{src}, [{fields}]).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap();
                 }
                 ScalarOp::Construct(ctor, args) => {
-                    let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
+                    let cells = args.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>().join(", ");
                     code.push('{');
                     for (id, expected) in args.iter().zip(&ctor.checked_payload) {
                         code.push_str(&rust_check(&format!("&v{id}"), expected, &format!("{site}.fail(FailureClass::{class:?}, e)")));
                     }
                     if args.is_empty() {
-                        let value = format!("Scalar::Variant({}, {:?}.into(), [].into())", ctor.nominal.rust(), ctor.case);
-                        write!(code, "{}.clone()}}", rust_once("Scalar", &value)).unwrap();
+                        let value = format!("Scalar::Variant({}.clone(), {:?}.into(), [].into())", ctor.nominal.rust_ref(), ctor.case);
+                        let clone = if borrowed { "" } else { ".clone()" };
+                        write!(code, "{}{clone}}}", rust_once("Scalar", &value)).unwrap();
                     } else {
                         let case = rust_once("Arc<str>", &format!("{:?}.into()", ctor.case));
                         write!(code, "Scalar::Variant({}.clone(), {case}.clone(), vec![{cells}].into())}}", ctor.nominal.rust_ref()).unwrap();
                     }
                 }
-                ScalarOp::Ascribe(..) => write!(code, "{{{}v{src}.clone()}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
+                ScalarOp::Ascribe(..) => write!(code, "{{{}{}}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)")), rust_copy(format!("(&v{src})"), borrowed, kind)).unwrap(),
                 ScalarOp::MatchProject(field) => {
-                    write!(code, "v{src}.field({}).clone()", field.native_index(&self.slots[src])).unwrap();
+                    let index = field.native_index(&self.slots[src]);
+                    code.push_str(&rust_copy(format!("v{src}.field({index})"), borrowed, kind));
                 }
                 ScalarOp::Match(_) => {
                     self.rust_match(i, code, functions, sites, boundary);
@@ -4312,16 +4455,16 @@ impl Plan {
                     if *lazy {
                         self.rust_steps(yes.steps.clone(), code, functions, sites, boundary);
                     }
-                    writeln!(code, "v{}.clone()\n}} else {{", yes.result).unwrap();
+                    writeln!(code, "{}\n}} else {{", self.rust_result(yes, structured)).unwrap();
                     if *lazy {
                         self.rust_steps(no.steps.clone(), code, functions, sites, boundary);
                     }
-                    write!(code, "v{}.clone()\n}}", no.result).unwrap();
+                    write!(code, "{}\n}}", self.rust_result(no, structured)).unwrap();
                 }
                 ScalarOp::Logical { rhs, and } => {
                     writeln!(code, "if v{src}.boolean() == {and} {{").unwrap();
                     self.rust_steps(rhs.steps.clone(), code, functions, sites, boundary);
-                    write!(code, "v{}.clone()\n}} else {{ v{src}.clone() }}", rhs.result).unwrap();
+                    write!(code, "{}\n}} else {{ {} }}", self.rust_result(rhs, structured), self.rust_value(src)).unwrap();
                 }
                 ScalarOp::Chain(links) => {
                     writeln!(code, "'chain{i}: {{").unwrap();
@@ -4331,10 +4474,14 @@ impl Plan {
                         self.rust_steps(link.steps.clone(), code, functions, sites, boundary);
                         previous = link.result;
                     }
-                    write!(code, "v{previous}.clone()\n}}").unwrap();
+                    write!(code, "{}\n}}", self.rust_value(previous)).unwrap();
                 }
             }
-            code.push_str(";\n");
+            code.push_str(if borrowed && kind.is_copy() {
+                ");\n"
+            } else {
+                ";\n"
+            });
             if matches!(
                 step.op,
                 ScalarOp::Host(..)
@@ -4462,6 +4609,7 @@ impl Plan {
             .push_str("#![allow(dead_code, unused_imports, unused_labels, unused_mut, unused_parens, unused_variables)]\n");
         artifact.checked_stdio();
         artifact.array_view();
+        artifact.include_shared(structured);
         for (index, step) in self.steps.iter().enumerate() {
             if let ScalarOp::ArrayCall(call, _) = &step.op {
                 call.rust(&mut artifact, index);
@@ -4564,6 +4712,18 @@ impl Plan {
                 "\n}\n",
                 include_str!("scalars/dense_runtime.rs"),
                 r#"
+macro_rules! copies {
+    ($($name:ident $case:ident),*) => {
+        impl Scalar {
+            $(#[inline(always)]
+            fn $name(&self) -> Self {
+                let Self::$case(value) = self else { unreachable!("checked number") };
+                Self::$case(*value)
+            })*
+        }
+    };
+}
+copies!(copy_int Int, copy_real Real, copy_f32 F32, copy_bool Bool);
 pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
     use super::array_view::{ViewError, element_count};
     element_count(shape).map_err(|error| match error {
@@ -4686,6 +4846,8 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         } else {
             writeln!(code, "Ok((output, warnings))\n}}\n{functions}").unwrap();
         }
+        let constants = share_constants(code, structured);
+        code.push_str(&constants);
         if let Some(packages) = packages {
             native_effects::driver(&mut artifact, self, sites, packages, replay_only);
             return Ok(artifact);

@@ -133,7 +133,7 @@ pub(super) fn include_json(
         artifact.include(
             "scalar_byte_chunks",
             &[
-                "\nmod bytes {\nuse std::sync::Arc;\n",
+                "\nmod bytes {\nuse crate::shared::Arc;\n",
                 include_str!("bytes/runtime.rs"),
                 "\n}\n",
             ],

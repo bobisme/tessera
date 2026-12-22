@@ -6,7 +6,8 @@ use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
 use crate::random::RandomError;
-use std::{cmp::Ordering, ffi::OsStr, fmt, sync::Arc};
+use crate::shared::Arc;
+use std::{cmp::Ordering, ffi::OsStr, fmt};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,11 +83,36 @@ impl PartialEq for IoFailure {
 
 /// The module path identifies the resolved package instance, including the
 /// locked checkout for Git packages; the snapshot distinguishes overlays.
+///
+/// Every variant value carries its identity, so copying one must stay cheap.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Nominal {
+pub(crate) struct Nominal(Arc<NominalInfo>);
+
+impl std::ops::Deref for Nominal {
+    type Target = NominalInfo;
+
+    fn deref(&self) -> &NominalInfo {
+        &self.0
+    }
+}
+
+impl Nominal {
+    pub(crate) fn mark_secret(&mut self) {
+        Arc::make_mut(&mut self.0).secret = true;
+    }
+}
+
+impl From<NominalInfo> for Nominal {
+    fn from(info: NominalInfo) -> Self {
+        Self(info.into())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NominalInfo {
     pub module: std::path::PathBuf,
     pub name: String,
-    pub snapshot: Arc<[u8; 32]>,
+    pub snapshot: [u8; 32],
     pub opaque: bool,
     pub secret: bool,
     pub arity: usize,
@@ -388,7 +414,7 @@ impl fmt::Display for Kind {
             Self::NetHandle => f.write_str("NetHandle"),
             Self::Branded(role, brand, payload) => write!(f, "{role:?}[{brand}, {payload}]"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
-            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
+            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (&**k, v))),
         }
     }
 }
@@ -431,7 +457,7 @@ pub(crate) enum Scalar {
     Path(Arc<OsStr>),
     NetHandle((u64, u64)),
     Tuple(Arc<[Scalar]>),
-    Record(Arc<[(String, Scalar)]>),
+    Record(Arc<[(Arc<str>, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
     Branded(Opaque<()>, Arc<Scalar>),
     AppendBuffer(super::json::Buffer),
@@ -501,6 +527,15 @@ impl Scalar {
             Self::Option(Some(item)) | Self::Result(Ok(item) | Err(item)) if index == 0 => item,
             _ => unreachable!("checked product or variant field"),
         }
+    }
+
+    pub(crate) fn record(fields: Vec<(String, Self)>) -> Self {
+        Self::Record(
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.into(), value))
+                .collect(),
+        )
     }
 
     pub(super) fn ok(value: Self) -> Self {
@@ -597,7 +632,7 @@ impl fmt::Display for Scalar {
             Self::NetHandle(_) => f.write_str("<network handle>"),
             Self::Branded(..) => f.write_str("<scoped origin value>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
-            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
+            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (&**k, v))),
             Self::Transition { stop, state } => {
                 write!(f, "{}({state})", if *stop { "Stop" } else { "Continue" })
             }

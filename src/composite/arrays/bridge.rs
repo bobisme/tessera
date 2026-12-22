@@ -242,7 +242,7 @@ impl ArrayCall {
                 })
             },
             |items| Scalar::Tuple(items.into()),
-            |fields| Scalar::Record(fields.into()),
+            |fields| Scalar::record(fields),
         )
         .unwrap())
     }

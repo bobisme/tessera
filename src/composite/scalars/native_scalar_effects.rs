@@ -1,3 +1,4 @@
+use crate::shared::Arc;
 use super::{
     FailureClass, IoError, IoFailure, NativeFailure, Scalar, Site,
     table_storage::{Key, Table},
@@ -5,7 +6,7 @@ use super::{
 use crate::modules::{Bindings, ReadOutput, ScopedFile};
 use std::{
     ffi::{OsStr, OsString},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 pub(super) fn modeled(result: Result<Scalar, IoError>, site: Site) -> Scalar {

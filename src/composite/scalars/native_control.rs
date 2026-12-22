@@ -17,12 +17,15 @@ impl Plan {
     ) {
         let step = &self.steps[i];
         let src = step.src;
+        let structured = sites.structured;
+        let borrowed = self.rust_borrows(i, structured);
+        let kind = &self.slots[i + 1];
         match &step.op {
             ScalarOp::Sum(op) => match op {
                 Sum::None => code.push_str("Scalar::Option(None)"),
-                Sum::Some => write!(code, "Scalar::Option(Some(v{src}.clone().into()))").unwrap(),
-                Sum::Ok => write!(code, "Scalar::ok(v{src}.clone())").unwrap(),
-                Sum::Err => write!(code, "Scalar::Result(Err(v{src}.clone().into()))").unwrap(),
+                Sum::Some => write!(code, "Scalar::Option(Some({}.into()))", self.rust_value(src)).unwrap(),
+                Sum::Ok => write!(code, "Scalar::ok({})", self.rust_value(src)).unwrap(),
+                Sum::Err => write!(code, "Scalar::Result(Err({}.into()))", self.rust_value(src)).unwrap(),
                 Sum::GetOr(id) => write!(code,
                     "{{ let Scalar::Option(value) = &v{src} else {{ unreachable!() }}; value.as_deref().unwrap_or(&v{id}).clone() }}"
                 ).unwrap(),
@@ -30,14 +33,15 @@ impl Plan {
                 Sum::Propagate => {
                     let label = boundary.expect("typed propagation has a result boundary");
                     write!(code,
-                        "match &v{src} {{ Scalar::Result(Ok(value)) => value.as_ref().clone(), Scalar::Result(Err(_)) => break 'result{label} v{src}.clone(), _ => unreachable!() }}"
+                        "match &v{src} {{ Scalar::Result(Ok(value)) => {}, Scalar::Result(Err(_)) => break 'result{label} v{src}.clone(), _ => unreachable!() }}",
+                        super::rust_copy("value.as_ref()".into(), borrowed, kind)
                     ).unwrap();
                 }
             },
             ScalarOp::Boundary(body) => {
                 writeln!(code, "'result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
-                write!(code, "v{}.clone()\n}}", body.result).unwrap();
+                write!(code, "{}\n}}", self.rust_result(body, structured)).unwrap();
             }
             ScalarOp::Contract { predicate, result } => {
                 let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
@@ -61,18 +65,19 @@ impl Plan {
                 let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
                 writeln!(code, "ordered::with_file(host, &v{src}, {site}, |host, file_{scope}| {{\nlet result = 'result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
-                write!(code, "v{}.clone()\n}};\nOk(result)\n}})?", body.result).unwrap();
+                write!(code, "{}\n}};\nOk(result)\n}})?", self.rust_result(body, structured)).unwrap();
             }
             ScalarOp::MapErr { input, mapper } => {
                 writeln!(code, "if let Scalar::Result(Err(error)) = &v{src} {{ let v{input} = error.as_ref().clone();").unwrap();
                 writeln!(code, "let mapped = 'result{i}: {{").unwrap();
                 self.rust_steps(mapper.steps.clone(), code, functions, sites, Some(i));
-                write!(code, "v{}.clone()\n}};\nScalar::Result(Err(mapped.into()))\n}} else {{ v{src}.clone() }}", mapper.result).unwrap();
+                write!(code, "{}\n}};\nScalar::Result(Err(mapped.into()))\n}} else {{ v{src}.clone() }}", self.rust_result(mapper, structured)).unwrap();
             }
             ScalarOp::Map { item, body, .. } => {
-                writeln!(code, "{{ let items = value_ops::linear_items(&v{src}); let mut output = Vec::with_capacity(items.len());\nfor item in items {{ let v{item} = item.clone();\noutput.push('result{i}: {{").unwrap();
+                let bind = if structured { "item.clone()" } else { "item" };
+                writeln!(code, "{{ let items = value_ops::linear_items(&v{src}); let mut output = Vec::with_capacity(items.len());\nfor item in items {{ let v{item} = {bind};\noutput.push('result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
-                write!(code, "v{}.clone()\n}});\n}}\nScalar::Seq(output.into())\n}}", body.result).unwrap();
+                write!(code, "{}\n}});\n}}\nScalar::Seq(output.into())\n}}", self.rust_result(body, structured)).unwrap();
             }
             ScalarOp::TryFold { seed, arguments: [state, item], body } => {
                 let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
@@ -81,16 +86,18 @@ impl Plan {
                     &self.slots[*seed],
                     &format!("{site}.fail(FailureClass::Postcondition, e)"),
                 );
-                writeln!(code, "'fold{i}: {{ let mut state = v{seed}.clone();\nfor item in value_ops::linear_items(&v{src}) {{ let v{state} = state; let v{item} = item.clone();").unwrap();
+                let bind = if structured { "item.clone()" } else { "item" };
+                writeln!(code, "'fold{i}: {{ let mut state = v{seed}.clone();\nfor item in value_ops::linear_items(&v{src}) {{ let v{state} = state; let v{item} = {bind};").unwrap();
                 writeln!(code, "let result = 'result{i}: {{").unwrap();
                 self.rust_steps(body.steps.clone(), code, functions, sites, Some(i));
-                writeln!(code, "v{}.clone()\n}};", body.result).unwrap();
-                write!(code, "match &result {{
-                    Scalar::Result(Ok(next)) => {{
+                writeln!(code, "{}\n}};", self.rust_result(body, structured)).unwrap();
+                write!(code, "match result {{
+                    Scalar::Result(Ok(result)) => {{
+                        let next = result.as_ref();
                         {check}
-                        state = next.as_ref().clone();
+                        state = Arc::unwrap_or_clone(result);
                     }}
-                    Scalar::Result(Err(_)) => break 'fold{i} result,
+                    error @ Scalar::Result(Err(_)) => break 'fold{i} error,
                     _ => unreachable!(),
                 }}
                 }}
@@ -102,7 +109,7 @@ impl Plan {
                 origins::Op::Scope { body, .. } => {
                     code.push_str("{\n");
                     self.rust_steps(body.steps.clone(), code, functions, sites, boundary);
-                    write!(code, "v{}.clone()\n}}", body.result).unwrap();
+                    write!(code, "{}\n}}", self.rust_result(body, structured)).unwrap();
                 }
                 origins::Op::Mint(..) => write!(code, "origin_runtime::mint(&v{src})").unwrap(),
                 origins::Op::Payload(_) => write!(code, "origin_runtime::payload(&v{src}).clone()").unwrap(),
@@ -174,7 +181,7 @@ impl Plan {
             } else {
                 "iterate count"
             };
-            writeln!(code, "let Scalar::Int(count) = v{src} else {{ unreachable!() }};\nlet count = u64::try_from(count).map_err(|_| {site}.fail(FailureClass::Precondition, \"{count} must be nonnegative\"))?;").unwrap();
+            writeln!(code, "let Scalar::Int(count) = v{src}.clone() else {{ unreachable!() }};\nlet count = u64::try_from(count).map_err(|_| {site}.fail(FailureClass::Precondition, \"{count} must be nonnegative\"))?;").unwrap();
         } else {
             writeln!(code, "let Scalar::Int(count) = v{src}.length() else {{ unreachable!() }}; let count = count as u64;").unwrap();
         }
@@ -194,7 +201,12 @@ impl Plan {
         }
         if let Some(item) = repeat.item {
             if segmented {
-                writeln!(code, "let v{item} = item.clone();").unwrap();
+                let bind = if sites.structured {
+                    "item.clone()"
+                } else {
+                    "item"
+                };
+                writeln!(code, "let v{item} = {bind};").unwrap();
             } else {
                 writeln!(code, "let v{item} = value_ops::major_item(&v{src}, index as usize).expect(\"in-bounds loop item\");").unwrap();
             }
@@ -202,29 +214,39 @@ impl Plan {
         self.rust_steps(repeat.body.steps.clone(), code, functions, sites, boundary);
         let result = repeat.body.result;
         if let Some(seed) = repeat.seed {
+            writeln!(
+                code,
+                "let result = {};",
+                self.rust_result(&repeat.body, sites.structured)
+            )
+            .unwrap();
             let actual = if while_loop {
-                writeln!(code, "let Scalar::Transition {{ stop, state: next }} = &v{result} else {{ unreachable!() }};\nlet next = next.as_ref();").unwrap();
+                writeln!(code, "let Scalar::Transition {{ stop, state: result }} = result else {{ unreachable!() }};\nlet next = result.as_ref();").unwrap();
                 let Kind::Transition(actual) = &self.slots[result] else {
                     unreachable!()
                 };
                 actual
             } else {
-                writeln!(code, "let next = &v{result};").unwrap();
+                code.push_str("let next = &result;\n");
                 &self.slots[result]
             };
             if &self.slots[seed] != actual {
                 let failure = format!("{site}.fail(FailureClass::Precondition, e)");
                 code.push_str(&super::rust_check("next", &self.slots[seed], &failure));
             }
-            code.push_str("state = next.clone();\n");
+            code.push_str(if while_loop {
+                "state = Arc::unwrap_or_clone(result);\n"
+            } else {
+                "state = result;\n"
+            });
         }
         if scan {
             code.push_str("prefixes.push(state.clone());\n");
         }
         if fuel {
-            writeln!(code, "if *stop {{ break 'fuel{i} Scalar::ok(state); }}").unwrap();
+            writeln!(code, "if stop {{ break 'fuel{i} Scalar::ok(state); }}").unwrap();
         } else if while_loop {
-            code.push_str("if *stop { break; }\n");
+            code.push_str("if stop { break; }\n");
         }
         code.push_str("}\n");
         if segmented {
@@ -304,8 +326,8 @@ impl Plan {
                 function.push_str(", mut host: &mut crate::modules::Bindings<'_>");
             }
             for id in captures {
-                write!(code, ", v{id}.clone()").unwrap();
-                write!(function, ", v{id}: Scalar").unwrap();
+                write!(code, ", &v{id}").unwrap();
+                write!(function, ", v{id}: &Scalar").unwrap();
             }
             code.push_str(")?");
             function.push_str(") -> Result<Scalar, NativeFailure> { Ok(");
@@ -326,7 +348,8 @@ impl Plan {
                 writeln!(body_code, "if v{}.boolean() {{", guard.result).unwrap();
             }
             self.rust_steps(body.steps.clone(), body_code, functions, sites, boundary);
-            writeln!(body_code, "break 'match{i} v{}.clone();\n}}", body.result).unwrap();
+            let result = self.rust_result(body, sites.structured);
+            writeln!(body_code, "break 'match{i} {result};\n}}").unwrap();
             if arm.guarded {
                 body_code.push_str("}\n");
             }

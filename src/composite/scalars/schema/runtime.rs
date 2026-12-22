@@ -4,7 +4,7 @@ use super::json::{
     quote,
 };
 use super::runtime::Scalar;
-use std::sync::Arc;
+use crate::shared::Arc;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: usize = 65_536;
@@ -116,7 +116,7 @@ fn read(row: &Scalar, input: &Value, ordered: bool) -> Result<Scalar, String> {
                         let Some([Value::String(field), value]) = entry.items() else {
                             return Err("expected [field name, value]".into());
                         };
-                        if field.as_ref() != name {
+                        if field != name {
                             return Err(format!("expected field '{name}' in declaration order"));
                         }
                         read_field(name, witness, value, ordered)
@@ -133,7 +133,7 @@ fn read(row: &Scalar, input: &Value, ordered: bool) -> Result<Scalar, String> {
                     .iter()
                     .map(|(name, witness)| {
                         let value = entries
-                            .get(name.as_str())
+                            .get(&**name)
                             .ok_or_else(|| format!("missing field '{name}'"))?;
                         read_field(name, witness, value, ordered)
                     })
@@ -168,10 +168,10 @@ fn read_field(
     witness: &Scalar,
     value: &Value,
     ordered: bool,
-) -> Result<(String, Scalar), String> {
+) -> Result<(Arc<str>, Scalar), String> {
     let value =
         read(witness, value, ordered).map_err(|error| format!("field '{name}': {error}"))?;
-    Ok((name.to_owned(), value))
+    Ok((name.into(), value))
 }
 
 fn same_layout(left: &Scalar, right: &Scalar) -> bool {

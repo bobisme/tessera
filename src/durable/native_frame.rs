@@ -123,7 +123,7 @@ fn save(value: &Scalar) -> Result<Value, NativeFailure> {
         Scalar::Record(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| Ok((name.clone(), save(value)?)))
+                .map(|(name, value)| Ok((name.to_string(), save(value)?)))
                 .collect::<Result<_, NativeFailure>>()?,
         ),
         _ => return Err(invalid("native value has no durable codec")),
@@ -193,7 +193,7 @@ fn thaw(value: &Value, kind: &Kind) -> Option<Scalar> {
         Kind::Record(fields) => Scalar::Record(
             fields
                 .iter()
-                .map(|(name, kind)| Some((name.clone(), thaw(value.get(name)?, kind)?)))
+                .map(|(name, kind)| Some((name.as_str().into(), thaw(value.get(name)?, kind)?)))
                 .collect::<Option<_>>()?,
         ),
         _ => return None,

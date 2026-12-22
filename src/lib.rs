@@ -51,6 +51,12 @@ pub mod preview;
 mod products;
 mod quantile;
 pub mod random;
+/// The reference count for language values. Native builds without tasks define
+/// it as `Rc`: their values never leave one thread, and atomic counts were a
+/// third of the run time of a real program (bn-2yuy).
+mod shared {
+    pub(crate) use std::sync::Arc;
+}
 pub mod replay;
 pub mod simulation;
 pub mod source;

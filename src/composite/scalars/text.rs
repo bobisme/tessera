@@ -486,7 +486,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 .map(|(name, kind)| {
                     let field = fields.get(name).ok_or_else(expected)?;
                     input(kind, field)
-                        .map(|value| (name.clone(), value))
+                        .map(|value| (name.as_str().into(), value))
                         .map_err(|error| format!("field {name}: {error}"))
                 })
                 .collect::<Result<_, _>>()

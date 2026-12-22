@@ -288,7 +288,7 @@ fn payloads(kind: &Kind, limit: usize) -> Option<Samples> {
             Scalar::Record(
                 fields
                     .iter()
-                    .map(|(name, _)| name.clone())
+                    .map(|(name, _)| name.as_str().into())
                     .zip(case)
                     .collect(),
             )
@@ -306,7 +306,7 @@ fn as_json(value: &Scalar) -> Value {
         Scalar::Record(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| (name.clone(), as_json(value)))
+                .map(|(name, value)| (name.to_string(), as_json(value)))
                 .collect(),
         ),
         Scalar::Result(Ok(value)) => json!({"ok": as_json(value)}),
@@ -777,7 +777,7 @@ fn differing_field<'a>(first: &'a Scalar, second: &Scalar) -> Option<&'a str> {
             .is_some_and(|(_, other)| other != value)
     });
     let name = &changes.next()?.0;
-    changes.next().is_none().then_some(name.as_str())
+    changes.next().is_none().then_some(&**name)
 }
 
 struct Account<'a> {
@@ -804,7 +804,7 @@ impl Account<'_> {
                     };
                     &fields
                         .iter()
-                        .find(|(field, _)| field == name)
+                        .find(|(field, _)| **field == *name)
                         .expect("checked account field")
                         .1
                 }

@@ -1,4 +1,5 @@
-use std::{collections::HashMap, sync::Arc};
+use crate::shared::Arc;
+use std::collections::HashMap;
 
 pub(super) const FREQUENCY_OVERFLOW: &str = "frequency count overflow";
 
@@ -16,7 +17,7 @@ pub(super) enum Key {
     String(Arc<str>),
     Bytes(Arc<[u8]>),
     Tuple(Vec<Key>),
-    Record(Vec<(String, Key)>),
+    Record(Vec<(Arc<str>, Key)>),
 }
 
 /// The hash index is only for lookup; iteration always follows `entries`.

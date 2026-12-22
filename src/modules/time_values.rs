@@ -1,5 +1,6 @@
 //! Time value representations shared with the standalone scalar runtime.
-use std::{fmt, sync::Arc};
+use crate::shared::Arc;
+use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Duration(pub(super) i64);

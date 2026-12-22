@@ -1,5 +1,6 @@
 // Standalone launcher JSON arguments use the same token lexer as std.json.
-use std::{collections::BTreeMap, sync::Arc};
+use crate::shared::Arc;
+use std::collections::BTreeMap;
 
 pub(crate) enum Value {
     Null,
@@ -174,7 +175,7 @@ macro_rules! typed_arguments {
             use super::super::super::runtime::{Kind, Scalar, dense_volume, input, pack};
             use super::super::super::table_storage::{Key, Table};
             use super::{Reader, Value};
-            use std::sync::Arc;
+            use crate::shared::Arc;
 
             pub(crate) struct ArgumentError {
                 pub(crate) message: String,
@@ -288,7 +289,7 @@ macro_rules! typed_arguments {
                             .map(|(name, kind)| {
                                 let item = fields.get(name.as_str()).ok_or_else(expected)?;
                                 scalar(kind, item)
-                                    .map(|value| (name.clone(), value))
+                                    .map(|value| (name.as_str().into(), value))
                                     .map_err(|e| format!("field {name}: {e}"))
                             })
                             .collect::<Result<_, _>>()

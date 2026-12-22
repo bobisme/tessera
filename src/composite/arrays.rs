@@ -2094,15 +2094,20 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             return;
         }
         let result = if embedded.is_some() {
-            scalars::rust_product(&self.result_layout, "Value", |&id| {
-                if self.slots[id].is_empty() {
-                    format!("Value::{variant}(*v{id}.get(0).expect(\"rank-zero tensor\"))")
-                } else {
-                    format!(
-                        "Value::Dense {{ shape: v{id}.shape.clone().into(), cells: v{id}.values().map(Value::{variant}).collect() }}"
-                    )
-                }
-            })
+            scalars::rust_product(
+                &self.result_layout,
+                "Value",
+                |key| format!("{key:?}.into()"),
+                |&id| {
+                    if self.slots[id].is_empty() {
+                        format!("Value::{variant}(*v{id}.get(0).expect(\"rank-zero tensor\"))")
+                    } else {
+                        format!(
+                            "Value::Dense {{ shape: v{id}.shape.clone().into(), cells: v{id}.values().map(Value::{variant}).collect() }}"
+                        )
+                    }
+                },
+            )
         } else {
             let formatted = crate::products::render_outputs(
                 &self.outputs,

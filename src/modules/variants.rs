@@ -1,6 +1,6 @@
 use super::resolve::ReferenceError;
 use super::{Definition, Fragment, Project, Reference, Resolved, Target, resolve::location};
-use crate::composite::scalars::{self, Kind, Nominal};
+use crate::composite::scalars::{self, Kind, Nominal, NominalInfo};
 use crate::{products, source};
 use serde::Serialize;
 use std::{
@@ -312,14 +312,15 @@ impl Project {
 
     pub(super) fn nominal(&self, target: &Target) -> Nominal {
         let variant = self.definition(target).unwrap().variant.as_ref().unwrap();
-        Nominal {
+        NominalInfo {
             module: target.module.clone(),
             name: target.definition.clone().unwrap(),
-            snapshot: (*self.files[&target.module].snapshot.as_bytes()).into(),
+            snapshot: *self.files[&target.module].snapshot.as_bytes(),
             opaque: variant.opaque,
             secret: false,
             arity: variant.parameters.len(),
         }
+        .into()
     }
 
     pub(super) fn classified_nominals(
@@ -357,7 +358,7 @@ impl Project {
             }
         }
         for name in classified {
-            types.get_mut(name).unwrap().secret = true;
+            types.get_mut(name).unwrap().mark_secret();
         }
         Ok(types)
     }

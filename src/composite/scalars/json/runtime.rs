@@ -2,7 +2,7 @@
 
 use super::runtime::{Nominal, Scalar};
 use super::table_storage::Key;
-use std::sync::Arc;
+use crate::shared::Arc;
 
 pub(super) use buffer::Buffer;
 

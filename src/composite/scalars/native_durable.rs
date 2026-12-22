@@ -133,7 +133,9 @@ impl Plan {
             writeln!(code, "{name:?} => resume_{index}(state.slots),").unwrap();
         }
         code.push_str("_ => Err(Site::new(\"resume\").fail(FailureClass::Diagnostic, \"unknown durable suspension\")),\n}\n}\n");
-        writeln!(code, "{functions}\n}}").unwrap();
+        code.push_str(&functions);
+        let constants = super::share_constants(code, false);
+        writeln!(code, "{constants}\n}}").unwrap();
 
         artifact.include(
             "durable_continuation_codec",

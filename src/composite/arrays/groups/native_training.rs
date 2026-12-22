@@ -102,6 +102,7 @@ impl GroupedGradient<'_, '_> {
             .push_str("#![allow(dead_code, unused_imports, unused_macros, unused_variables)]\n");
         artifact.checked_stdio();
         artifact.array_view();
+        artifact.include_shared(true);
         artifact.include(
             "training_json_io",
             &[
