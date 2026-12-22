@@ -278,8 +278,9 @@ sequence, supply the row shape in the input type (`Seq (Vec Int 3)`) or in
 the result type (`Matrix Int _ 3`). `Matrix Int 0 _` does not describe a
 complete empty matrix shape.
 
-`filter(mask, xs)` or `xs → filter(mask)` keeps elements whose corresponding
-Boolean mask element is true. Mask and input lengths must agree. Filtering
+`filter(keep, xs)` or `xs → filter(keep)` keeps the elements for which the
+function `keep` returns true. `filter(mask, xs)` takes a Boolean mask instead,
+and keeps the elements whose corresponding mask element is true. Mask and input lengths must agree. Filtering
 a `Seq` returns a `Seq`; filtering a dense vector returns a dense vector with
 a fresh dynamic length. Each `_` extent is independent.
 

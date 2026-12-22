@@ -3096,6 +3096,9 @@ impl<'a> Parser<'a> {
                 );
             }
             if let Some(op) = TextOp::named(name) {
+                if matches!(op, TextOp::Filter) && matches!(args[0].0, Operand::Function(_)) {
+                    return self.filter_by(args, site, start);
+                }
                 let mut operands = args
                     .into_iter()
                     .map(|(arg, span)| self.scalar_value(arg, &span)?.slot(span.line))
@@ -3119,6 +3122,31 @@ impl<'a> Parser<'a> {
             primitive(name).expect("resolved primitive"),
             site,
         )
+    }
+
+    /// `filter(keep, xs)` calls `keep` on each item to make the mask.
+    fn filter_by(
+        &mut self,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let [(keep, at), (items, items_at)]: [Actual; 2] =
+            args.try_into().ok().expect("filter takes two arguments");
+        let items = self.scalar_value(items, &items_at)?;
+        let mut item = Operand::Slot(0);
+        let body = self.lazy_block(|p| {
+            item = p.scalar(items, ScalarOp::MapItem, at.clone())?;
+            p.invoke_sum_callback(keep, &[item], start, at.clone())
+        })?;
+        let map = ScalarOp::Map {
+            item: item.slot(at.line)?,
+            body,
+            parallel: false,
+        };
+        let mask = self.scalar(items, map, at)?.slot(site.line)?;
+        let filter = ScalarOp::Text(TextOp::Filter, [Some(mask), None]);
+        self.scalar(items, filter, site)
     }
 
     fn task_call(

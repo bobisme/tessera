@@ -255,7 +255,7 @@ impl TextOp {
                 Self::RuneIds => "runeIds expects a String alphabet".into(),
                 Self::SplitLiteral => "unicodeSplitLiteral expects a String separator".into(),
                 Self::Normalize => "unicodeNormalize expects an Int form".into(),
-                Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
+                Self::Filter => "filter expects a function that returns a Bool, or a mask with one Bool per item".into(),
                 Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
                 Self::Index | Self::Slice => format!(
                     "{} expects Int offsets; divide whole numbers with quotient(a, b), since ÷ returns a Real",
