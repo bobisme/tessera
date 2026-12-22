@@ -5,9 +5,12 @@ use super::{
     Type, ValueId, Verified,
 };
 use cranelift_codegen::{
+    Context,
+    control::ControlPlane,
+    cursor::{Cursor, FuncCursor},
     ir::{
-        AbiParam, Block, BlockArg, InstBuilder, MemFlags, StackSlotData, StackSlotKind, TrapCode,
-        Value,
+        AbiParam, Block, BlockArg, Function, InstBuilder, InstructionData, MemFlags, Opcode,
+        StackSlotData, StackSlotKind, TrapCode, Value,
         condcodes::{FloatCC, IntCC},
         immediates::{Ieee32, Ieee64},
         types::{F32, F64, I8, I32, I64},
@@ -16,9 +19,11 @@ use cranelift_codegen::{
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{DataDescription, FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{
+    DataDescription, FuncId, Linkage, Module, ModuleReloc, ModuleResult, default_libcall_names,
+};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -215,12 +220,70 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
         }
         lowering.builder.seal_all_blocks();
         lowering.builder.finalize();
-        object
-            .define_function(symbols[index], &mut context)
+        define(&mut object, symbols[index], &mut context)
             .map_err(|error| codegen(format_args!("{}: {error}", FunctionId(index))))?;
         object.clear_context(&mut context);
     }
     object.finish().emit().map_err(codegen)
+}
+
+/// `ObjectModule::define_function`, with one step between optimization and
+/// register allocation.
+fn define(object: &mut ObjectModule, id: FuncId, context: &mut Context) -> ModuleResult<()> {
+    let plane = &mut ControlPlane::default();
+    context.verify_if(object.isa())?;
+    context.optimize(object.isa(), plane)?;
+    recompute_stack_addresses(&mut context.func);
+    context.verify_if(object.isa())?;
+    let func = &context.func;
+    let code = object
+        .isa()
+        .compile_function(func, &context.domtree, false, plane)?
+        .apply_params(&func.params);
+    let relocs: Vec<_> = code
+        .buffer
+        .relocs()
+        .iter()
+        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
+        .collect();
+    let alignment = u64::from(code.buffer.alignment);
+    object.define_function_bytes(id, alignment, code.buffer.data(), &relocs)
+}
+
+/// Compute the address of a call buffer where it is used. The optimizer keeps
+/// one copy for the whole function, which is spilled and then loaded around
+/// every call. In a frame over 4 KiB that load may follow a store to the slot
+/// 4 KiB below, and the processor then waits for the store: 100 ns for each
+/// row of `examples/csv-totals.tes` (bn-2f6o).
+fn recompute_stack_addresses(func: &mut Function) {
+    let mut cursor = FuncCursor::new(func);
+    while cursor.next_block().is_some() {
+        let mut near = BTreeMap::new();
+        while let Some(inst) = cursor.next_inst() {
+            for at in 0..cursor.func.dfg.inst_args(inst).len() {
+                let address = cursor.func.dfg.inst_args(inst)[at];
+                let Some(from) = cursor.func.dfg.value_def(address).inst() else {
+                    continue;
+                };
+                let InstructionData::StackLoad {
+                    opcode: Opcode::StackAddr,
+                    stack_slot,
+                    offset,
+                } = cursor.func.dfg.insts[from]
+                else {
+                    continue;
+                };
+                let copy = *near
+                    .entry(address)
+                    .or_insert_with(|| cursor.ins().stack_addr(I64, stack_slot, offset));
+                cursor.func.dfg.inst_args_mut(inst)[at] = copy;
+            }
+            // A register that holds it does not survive a call.
+            if cursor.func.dfg.insts[inst].opcode().is_call() {
+                near.clear();
+            }
+        }
+    }
 }
 
 /// The C library function bound by the reference `f64::exp`.
@@ -658,13 +721,25 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 let status = self.builder.ins().iconst(I32, 0);
                 self.builder.ins().return_(&[status]);
             }
-            Terminator::Fail { site, lane } => self.fail(*site, lane.as_slice()),
-            Terminator::FailPair { site, lanes } => self.fail(*site, lanes),
+            Terminator::Fail { .. } | Terminator::FailPair { .. } => {
+                let (site, lanes) = term.failure().expect("a failure");
+                self.record(site, lanes);
+                self.fail();
+            }
+            Terminator::Unwind {
+                site,
+                lanes,
+                cleanup,
+            } => {
+                self.record(*site, lanes);
+                self.builder.ins().jump(self.blocks[cleanup.target.1], &[]);
+            }
+            Terminator::Resume => self.fail(),
         }
     }
 
     /// Write `[site, lane count, lanes...]`; an absent lane is a zero word.
-    fn fail(&mut self, site: SiteId, lanes: &[ValueId]) {
+    fn record(&mut self, site: SiteId, lanes: &[ValueId]) {
         let mut words = vec![
             self.builder.ins().iconst(I64, site.0 as i64),
             self.builder.ins().iconst(I64, lanes.len() as i64),
@@ -678,6 +753,9 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 .ins()
                 .store(MemFlags::new(), value, self.failure, 8 * index as i32);
         }
+    }
+
+    fn fail(&mut self) {
         let status = self.builder.ins().iconst(I32, 1);
         self.builder.ins().return_(&[status]);
     }

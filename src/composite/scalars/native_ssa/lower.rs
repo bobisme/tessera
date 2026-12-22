@@ -731,13 +731,14 @@ impl<'a> Lowering<'a> {
         continue_on: bool,
         metadata: &Metadata,
     ) -> Result<ValueId, Error> {
-        let join = self.begin_join(builder, vec![Type::BOOL], None, metadata)?;
-        // Every way out passes the owners as they were.
-        let floor = self.hold(join.owners);
+        let join = builder.block(&[Type::BOOL], metadata.clone())?;
+        // Every way out leaves the owners as they were.
+        let owners = self.collection_owners.len();
+        let floor = self.hold(owners);
         for part in parts {
             let entry = builder.block(&[], Metadata::default())?;
             let next = Edge::new(entry, []);
-            let stop = self.join_edge(&join, vec![condition]);
+            let stop = Edge::new(join, [condition]);
             let (yes, no) = if continue_on {
                 (next, stop)
             } else {
@@ -750,13 +751,13 @@ impl<'a> Lowering<'a> {
             )?;
             *block = self.region_steps(builder, entry, part.steps.clone())?;
             condition = self.value(part.result);
-            self.end_scope(*block, join.owners, &[]);
+            self.end_scope(*block, owners, &[]);
         }
         self.unhold(floor);
-        let stop = self.join_edge(&join, vec![condition]);
+        let stop = Edge::new(join, [condition]);
         builder.terminate(*block, Terminator::Jump(stop), metadata.clone())?;
-        *block = join.block;
-        Ok(self.finish_join(builder, join)?[0])
+        *block = join;
+        Ok(builder.params(join)?[0])
     }
 }
 

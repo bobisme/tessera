@@ -154,6 +154,7 @@ impl Runner<'_, '_> {
         let mut values = vec![None; body.value_types.len()];
         let mut current = BlockId(id, 0);
         let mut incoming = args.to_vec();
+        let mut recorded = None;
         loop {
             // A terminator is always one step, even in an otherwise empty block.
             tick(&mut self.steps_left)?;
@@ -208,18 +209,29 @@ impl Runner<'_, '_> {
                         .map(|&value| value_at(&values, value))
                         .collect());
                 }
-                Terminator::Fail { site, lane } => {
-                    return Err(EvalError::Failed {
-                        site: *site,
-                        lane: lane.map(|value| integer(value_at(&values, value))),
-                    });
+                term @ (Terminator::Fail { .. }
+                | Terminator::FailPair { .. }
+                | Terminator::Unwind { .. }) => {
+                    let (site, lanes) = term.failure().expect("a failure");
+                    let lane = |at: usize| integer(value_at(&values, lanes[at]));
+                    let error = match lanes.len() {
+                        0 => EvalError::Failed { site, lane: None },
+                        1 => EvalError::Failed {
+                            site,
+                            lane: Some(lane(0)),
+                        },
+                        _ => EvalError::FailedPair {
+                            site,
+                            lanes: [lane(0), lane(1)],
+                        },
+                    };
+                    let Terminator::Unwind { cleanup, .. } = term else {
+                        return Err(error);
+                    };
+                    recorded = Some(error);
+                    cleanup
                 }
-                Terminator::FailPair { site, lanes } => {
-                    return Err(EvalError::FailedPair {
-                        site: *site,
-                        lanes: lanes.map(|value| integer(value_at(&values, value))),
-                    });
-                }
+                Terminator::Resume => return Err(recorded.expect("verified cleanup")),
             };
             // Snapshot every argument before replacing any destination parameter.
             incoming.extend(edge.args.iter().map(|&value| value_at(&values, value)));

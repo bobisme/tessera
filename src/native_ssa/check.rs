@@ -286,10 +286,17 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             Terminator::Return(values) => {
                 self.arguments("return", values, &self.signature().results)?;
             }
-            Terminator::Fail { site, lane } => {
-                self.failure(*site, lane.as_slice())?;
+            Terminator::Fail { .. } | Terminator::FailPair { .. } | Terminator::Unwind { .. } => {
+                let (site, lanes) = term.failure().expect("a failure");
+                if lanes.len() > 2 {
+                    return Err(self.error(Problem::InvalidCleanup));
+                }
+                self.failure(site, lanes)?;
             }
-            Terminator::FailPair { site, lanes } => self.failure(*site, lanes)?,
+            Terminator::Resume if !self.signature().can_fail => {
+                return Err(self.error(Problem::UndeclaredFailure));
+            }
+            Terminator::Resume => {}
         }
         for edge in term.edges() {
             self.edge_shape(edge)?;

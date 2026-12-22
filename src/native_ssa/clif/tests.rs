@@ -565,3 +565,57 @@ fn loop_records_the_reference_block_trace() {
     c.push('}');
     run_object(&emit(verified, &[]).unwrap(), &[id], &c);
 }
+
+/// No address of a call buffer is held across a call or a block.
+#[test]
+fn stack_addresses_are_computed_where_they_are_used() {
+    let mut func = Function::new();
+    let mut context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut func, &mut context);
+    let mut signature = cranelift_codegen::ir::Signature::new(CallConv::SystemV);
+    signature.params.push(AbiParam::new(I64));
+    let signature = builder.import_signature(signature);
+    let slot = StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3);
+    let slot = builder.create_sized_stack_slot(slot);
+    let blocks = [(); 2].map(|()| builder.create_block());
+    builder.switch_to_block(blocks[0]);
+    let callee = builder.ins().iconst(I64, 1);
+    let address = builder.ins().stack_addr(I64, slot, 0);
+    for block in blocks {
+        if block != blocks[0] {
+            builder.switch_to_block(block);
+        }
+        for _ in 0..2 {
+            builder.ins().store(MemFlags::new(), callee, address, 0);
+            builder.ins().call_indirect(signature, callee, &[address]);
+        }
+        if block == blocks[0] {
+            builder.ins().jump(blocks[1], &[]);
+        }
+    }
+    builder.ins().return_(&[]);
+    builder.seal_all_blocks();
+    builder.finalize();
+
+    recompute_stack_addresses(&mut func);
+    let (mut calls, mut uses) = (0, 0);
+    for block in blocks {
+        let mut fresh = Vec::new();
+        for inst in func.layout.block_insts(block) {
+            let used = func.dfg.inst_args(inst).iter();
+            for value in used.filter(|&&value| value != callee) {
+                assert!(fresh.contains(value), "{}", func.display());
+                uses += 1;
+            }
+            match func.dfg.insts[inst].opcode() {
+                Opcode::StackAddr => fresh = func.dfg.inst_results(inst).to_vec(),
+                opcode if opcode.is_call() => {
+                    fresh.clear();
+                    calls += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((calls, uses), (4, 8));
+}

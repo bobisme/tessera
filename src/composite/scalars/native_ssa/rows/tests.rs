@@ -653,9 +653,7 @@ fn verifier_rejects_borrowed_leaked_and_doubly_released_rows() {
                     assert!(
                         matches!(
                             kind,
-                            StorageProblem::LeakedOwner(_)
-                                | StorageProblem::OwnerNotCarried(_)
-                                | StorageProblem::JoinOwners(_)
+                            StorageProblem::LeakedOwner(_) | StorageProblem::JoinOwners(_)
                         ),
                         "{kind:?}"
                     );

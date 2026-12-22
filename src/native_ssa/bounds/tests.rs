@@ -356,6 +356,38 @@ fn length_guard_proves_every_prefix_and_keeps_the_cancellation_failure() {
     }
 }
 
+/// Cleanup insertion turns a failure into an entry to shared releases. The
+/// failing block still leaves the loop.
+#[test]
+fn a_failure_that_unwinds_is_still_an_exit() {
+    let (mut module, id) = prefix();
+    let blocks = &mut module.functions[id.0].body.as_mut().unwrap().blocks;
+    let resume = BlockId(id, blocks.len());
+    let mut last = None;
+    for block in blocks.iter_mut() {
+        let exit = block.exit.as_mut().unwrap();
+        if let Some((site, lanes)) = exit.term.failure() {
+            exit.term = Terminator::Unwind {
+                site,
+                lanes: lanes.to_vec(),
+                cleanup: Edge::new(resume, []),
+            };
+            last = Some(block.clone());
+        }
+    }
+    let mut shared = last.unwrap();
+    shared.exit.as_mut().unwrap().term = Terminator::Resume;
+    blocks.push(shared);
+    let guard = Guard::Length {
+        parameter: 0,
+        low: 0,
+        high: 3,
+    };
+    let (guarded, entry) = add_entry(module.verify().unwrap(), id, &[guard], 100_000).unwrap();
+    let candidate = eliminate_entry(guarded.verify().unwrap(), entry, Limits::default());
+    assert_eq!(candidate.report.removed.len(), 1);
+}
+
 #[test]
 fn malformed_induction_and_unsafe_seed_leave_the_prefix_check_in_place() {
     let (original, id) = prefix();

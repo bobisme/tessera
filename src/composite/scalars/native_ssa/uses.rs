@@ -47,6 +47,12 @@ pub(super) struct Uses {
     end: BTreeMap<(usize, usize), Point>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pretend that nothing is read again, to test what a missed read does.
+    pub(super) static MISS_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 struct Walk<'a> {
     plan: &'a Plan,
     shape: &'a dyn Fn(usize) -> &'a Shape,
@@ -102,6 +108,10 @@ impl Uses {
 
     /// Whether an evaluation that has reached `point` may still read a lane.
     pub(super) fn read_after(&self, slot: usize, lane: usize, point: Point) -> bool {
+        #[cfg(test)]
+        if MISS_READS.get() {
+            return false;
+        }
         self.reads[slot].iter().any(|read| {
             read.at.time > point.time
                 && read.lanes[lane]

@@ -1,6 +1,9 @@
-//! Ownership across conditional regions. A join carries every live owner as a
-//! block parameter, because a loop inside one arm rebinds them. Owners that an
-//! arm acquired either leave as a result lane or end with the arm.
+//! Ownership across conditional regions. A join passes an owner as a block
+//! parameter only if its edges disagree about it, because some arm updated or
+//! took it. Every other owner dominates the join and keeps its name. The arms
+//! decide, so a join records its edges and writes them when it is finished.
+//! Owners that an arm acquired either leave as a result lane or end with the
+//! arm.
 //!
 //! In the general value profile an update or a join also takes an older owner
 //! that nothing reads again. An update leaves its result in the owner's place;
@@ -40,8 +43,17 @@ pub(super) struct Ownership<'a> {
     /// Owners below this position belong to an enclosing region that needs
     /// them unchanged, such as the next iteration of a loop.
     floor: usize,
-    /// For each open join, the carried positions whose owner some arm took.
-    taken: BTreeMap<BlockId, BTreeSet<usize>>,
+    /// The edges of each join that is not finished yet.
+    open: BTreeMap<BlockId, Vec<Arrival>>,
+}
+
+/// An edge into a join, not written until the join has its parameters.
+struct Arrival {
+    end: BlockId,
+    /// What this path calls each owner that was live before the conditional.
+    owners: Vec<ValueId>,
+    values: Vec<ValueId>,
+    metadata: Metadata,
 }
 
 impl<'a> Lowering<'a> {
@@ -215,16 +227,16 @@ impl<'a> Lowering<'a> {
     }
 
     pub(super) fn begin_join(
-        &self,
+        &mut self,
         builder: &mut Builder<'_>,
         types: Vec<Type>,
         copy: Option<sequence::Publication>,
         metadata: &Metadata,
     ) -> Result<Join, Error> {
-        let mut params: Vec<_> = self.collection_owners.iter().map(|&(ty, _)| ty).collect();
-        params.extend(&types);
+        let block = builder.block(&[], metadata.clone())?;
+        self.ownership.open.insert(block, Vec::new());
         Ok(Join {
-            block: builder.block(&params, metadata.clone())?,
+            block,
             owners: self.collection_owners.len(),
             before: self
                 .collection_owners
@@ -234,15 +246,6 @@ impl<'a> Lowering<'a> {
             types,
             copy,
         })
-    }
-
-    pub(super) fn join_edge(&self, join: &Join, values: Vec<ValueId>) -> Edge {
-        let mut args: Vec<_> = self.collection_owners[..join.owners]
-            .iter()
-            .map(|&(_, owner)| owner)
-            .collect();
-        args.extend(values);
-        Edge::new(join.block, args)
     }
 
     /// Release owners acquired after the first `keep` at the end of `block`,
@@ -271,31 +274,20 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<(), Error> {
         if let Some(copy) = join.copy {
-            // Without `Uses`, arms agree on destruction order only if an owner
-            // moves after the owner in the previous lane was acquired.
-            let ordered = self.ownership.uses.is_none();
-            let mut last = join.owners.checked_sub(1);
             let mut moved = BTreeSet::new();
             for (value, ty) in span_lanes(&mut values, &join.types, copy) {
                 let owner = self
                     .collection_owners
                     .iter()
                     .position(|&(_, owner)| owner == *value);
-                let moves = if ordered {
-                    owner > last
-                } else {
-                    owner.is_some_and(|owner| {
-                        !moved.contains(value)
-                            && (owner >= join.owners
-                                || self.takes(builder, *value, &[], at).is_some())
-                    })
-                };
+                let moves = owner.is_some_and(|owner| {
+                    !moved.contains(value)
+                        && (owner >= join.owners || self.takes(builder, *value, &[], at).is_some())
+                });
                 if !moves {
                     *value = copy.emit(builder, &mut end, *value, *ty, metadata)?;
-                    last = Some(usize::MAX);
                     continue;
                 }
-                last = owner;
                 moved.insert(*value);
                 if let Some(owner) = owner.filter(|&owner| owner < join.owners) {
                     let empty = builder.emit(end, Op::EmptyOwner(*ty), metadata.clone())?[0];
@@ -304,27 +296,58 @@ impl<'a> Lowering<'a> {
             }
         }
         self.end_scope(end, join.owners, &values);
-        let taken: Vec<_> = (0..join.owners)
-            .filter(|&at| self.identity(self.collection_owners[at].1) != join.before[at])
-            .collect();
-        let open = &mut self.ownership.taken;
-        open.entry(join.block).or_default().extend(taken);
-        let edge = self.join_edge(join, values);
-        builder.terminate(end, Terminator::Jump(edge), metadata.clone())
+        let Some(open) = self.ownership.open.get_mut(&join.block) else {
+            // The back edge of a loop. The body held every older owner, and
+            // the storage verifier refuses a header whose edges disagree.
+            let edge = Edge::new(join.block, values);
+            return builder.terminate(end, Terminator::Jump(edge), metadata.clone());
+        };
+        open.push(Arrival {
+            end,
+            owners: self.collection_owners.iter().map(|&(_, v)| v).collect(),
+            values,
+            metadata: metadata.clone(),
+        });
+        Ok(())
     }
 
-    /// Continue after a join whose arms have all restored the prior owners.
+    /// Write the edges of a join and continue after it.
     pub(super) fn finish_join(
         &mut self,
-        builder: &Builder<'_>,
+        builder: &mut Builder<'_>,
         join: Join,
     ) -> Result<Vec<ValueId>, Error> {
-        let (carried, values) = builder.params(join.block)?.split_at(join.owners);
-        // No slot names what an arm left in place of an owner it took.
-        for at in self.ownership.taken.remove(&join.block).unwrap_or_default() {
-            self.collection_owners[at].1 = carried[at];
+        let edges = self.ownership.open.remove(&join.block);
+        let edges = edges.expect("a join finishes once");
+        let mut owners = edges[0].owners.clone();
+        let carried: Vec<_> = (0..join.owners)
+            .filter(|&at| edges.iter().any(|edge| edge.owners[at] != owners[at]))
+            .collect();
+        let mut types: Vec<_> = carried
+            .iter()
+            .map(|&at| self.collection_owners[at].0)
+            .collect();
+        types.extend(&join.types);
+        builder.set_params(join.block, &types)?;
+        let (params, values) = builder.params(join.block)?.split_at(carried.len());
+        let (params, values) = (params.to_vec(), values.to_vec());
+        for (&at, &param) in carried.iter().zip(&params) {
+            owners[at] = param;
         }
-        self.rebind_collection_owners(carried.iter().copied());
+        for (at, &owner) in owners.iter().enumerate() {
+            // No slot names what an arm left in place of an owner it took.
+            let took = |edge: &Arrival| self.identity(edge.owners[at]) != join.before[at];
+            if edges.iter().any(took) {
+                self.collection_owners[at].1 = owner;
+            }
+        }
+        self.rebind_collection_owners(owners);
+        for edge in edges {
+            let mut args: Vec<_> = carried.iter().map(|&at| edge.owners[at]).collect();
+            args.extend(edge.values);
+            let jump = Terminator::Jump(Edge::new(join.block, args));
+            builder.terminate(edge.end, jump, edge.metadata)?;
+        }
         if let Some(copy) = join.copy {
             self.collection_owners.extend(
                 values
@@ -334,7 +357,7 @@ impl<'a> Lowering<'a> {
                     .map(|(&value, &ty)| (ty, value)),
             );
         }
-        Ok(values.to_vec())
+        Ok(values)
     }
 
     /// Return the result with one independent owner per span lane. Copy a

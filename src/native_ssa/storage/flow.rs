@@ -66,6 +66,23 @@ impl State {
             .ok_or_else(|| error(at, StorageProblem::NotOwner(value)))
     }
 
+    /// The owners alone, without borrowed views or facts about them.
+    fn owners_only(&self) -> Self {
+        let handles = self.owners.keys().map(|owner| {
+            let handle = Handle {
+                length: None,
+                ..self.handles[owner]
+            };
+            (*owner, handle)
+        });
+        Self {
+            handles: handles.collect(),
+            owners: self.owners.clone(),
+            order: self.order.clone(),
+            bounds: BTreeSet::new(),
+        }
+    }
+
     fn consume(&mut self, root: ValueId) {
         self.owners.remove(&root);
         self.handles.retain(|_, handle| handle.root != root);
@@ -138,6 +155,8 @@ struct Flow<'a> {
     body: &'a Body,
     contracts: &'a [Option<&'a Contract>],
     definitions: Vec<Option<&'a Op>>,
+    /// The values that index a load or store; no other needs a bound.
+    indexes: BTreeSet<ValueId>,
 }
 
 pub(super) fn check(
@@ -155,8 +174,12 @@ pub(super) fn walk(
     mut cleanup: Option<&mut cleanup::Schedule<'_>>,
 ) -> Result<(), StorageError> {
     let mut definitions = vec![None; body.value_types.len()];
+    let mut indexes = BTreeSet::new();
     for block in &body.blocks {
         for instruction in &block.instructions {
+            if let Op::Load(_, index) | Op::Store(_, index, _) = instruction.op {
+                indexes.insert(index);
+            }
             for result in &instruction.results {
                 definitions[result.1] = Some(&instruction.op);
             }
@@ -166,6 +189,7 @@ pub(super) fn walk(
         body,
         contracts,
         definitions,
+        indexes,
     };
     let contract = contracts[function.0];
     let mut entry = State {
@@ -199,6 +223,12 @@ pub(super) fn walk(
     for (position, block) in order.into_iter().enumerate() {
         rank[block] = position;
     }
+    let mut predecessors = vec![0; body.blocks.len()];
+    for block in &body.blocks {
+        for target in block.exit.as_ref().unwrap().term.successors() {
+            predecessors[target.1] += 1;
+        }
+    }
     let mut states = vec![None; body.blocks.len()];
     states[0] = Some(entry);
     let mut work = VecDeque::from([0]);
@@ -207,10 +237,13 @@ pub(super) fn walk(
         queued[index] = false;
         let block = &body.blocks[index];
         let id = BlockId(function, index);
-        let mut state = states[index]
-            .as_ref()
-            .expect("queued block has a state")
-            .clone();
+        // Only a block that several edges enter has to remember its state.
+        let state = if predecessors[index] > 1 {
+            states[index].clone()
+        } else {
+            states[index].take()
+        };
+        let mut state = state.expect("queued block has a state");
         for (i, instruction) in block.instructions.iter().enumerate() {
             flow.instruction(&mut state, instruction, Location::instruction(id, i))?;
         }
@@ -220,11 +253,12 @@ pub(super) fn walk(
             flow.transfer_results(&mut state, values, contract, at)?;
         }
         if let Some(schedule) = cleanup.as_deref_mut() {
-            let terminal = matches!(
-                terminator,
-                Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. }
-            );
-            schedule.end_block(at, &state.owners, state.order.as_deref().unwrap(), terminal)?;
+            let order = state.order.as_deref().unwrap();
+            schedule.end_block(at, &state.owners, order, terminator)?;
+            if cleanup::terminal(terminator) {
+                // Every owner still live here has its release scheduled.
+                continue;
+            }
             for root in schedule.released(id) {
                 state.consume(root);
             }
@@ -243,9 +277,13 @@ pub(super) fn walk(
             Ok(())
         };
         match terminator {
-            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. } => {
-                state.clean_exit(at)?
-            }
+            Terminator::Return(_)
+            | Terminator::Fail { .. }
+            | Terminator::FailPair { .. }
+            | Terminator::Resume => state.clean_exit(at)?,
+            // Cleanup only releases owners, so nothing else has to agree
+            // between the failures that share a block.
+            Terminator::Unwind { cleanup, .. } => enqueue(cleanup.target, state.owners_only())?,
             Terminator::TryCall {
                 callee,
                 args,
@@ -272,8 +310,17 @@ pub(super) fn walk(
                 enqueue(*success, state)?;
             }
             Terminator::Jump(_) | Terminator::Branch(..) => {
+                let mut state = Some(state);
+                let last = terminator.edges().count() - 1;
                 for (arm, edge) in terminator.edges().enumerate() {
-                    let mut incoming = state.clone();
+                    let mut incoming = if flow.only_fails(edge.target) {
+                        state.as_ref().map(State::owners_only)
+                    } else if arm == last {
+                        state.take()
+                    } else {
+                        state.clone()
+                    }
+                    .expect("the last edge takes the state");
                     if let Terminator::Branch(cond, ..) = *terminator {
                         flow.guard(&mut incoming, cond, arm == 0);
                     }
@@ -288,6 +335,13 @@ pub(super) fn walk(
 }
 
 impl Flow<'_> {
+    /// Whether a block does nothing but fail, so that it can read no buffer.
+    fn only_fails(&self, block: BlockId) -> bool {
+        let block = &self.body.blocks[block.1];
+        let term = &block.exit.as_ref().expect("verified terminator").term;
+        block.params.is_empty() && block.instructions.is_empty() && term.failure().is_some()
+    }
+
     fn constant(&self, value: ValueId) -> Option<i64> {
         match self.definitions[value.1] {
             Some(Op::Const(Constant::I64(value))) => Some(*value),
@@ -332,13 +386,17 @@ impl Flow<'_> {
             (Compare::Ge, true) | (Compare::Lt, false) => (b, a, false),
             (Compare::Eq | Compare::Ne, _) => return,
         };
-        if self
-            .constant(left)
-            .is_some_and(|i| i >= if strict { -1 } else { 0 })
+        if self.indexes.contains(&right)
+            && self
+                .constant(left)
+                .is_some_and(|i| i >= if strict { -1 } else { 0 })
         {
             state.bounds.insert(Bound::Nonnegative(right));
         }
-        if strict && let Some(&Op::Len(buffer)) = self.definitions[right.1] {
+        if strict
+            && self.indexes.contains(&left)
+            && let Some(&Op::Len(buffer)) = self.definitions[right.1]
+        {
             state.bounds.insert(Bound::BelowLength {
                 buffer,
                 index: left,
@@ -616,23 +674,16 @@ impl Flow<'_> {
                 if owner == Owner::Scratch {
                     return Err(error(at, StorageProblem::ScratchBackedge(root)));
                 }
-                if !moved.contains(&root) {
-                    return Err(error(at, StorageProblem::OwnerNotCarried(root)));
-                }
             }
         }
-        // Owners moved by one edge take the order of its parameters, so that
-        // paths which acquired them in different orders can meet. Order only
-        // schedules releases, and each owner is independent of the others.
+        // Owners moved by one edge come last, in the order of its parameters,
+        // so that paths which acquired them in different orders can meet. An
+        // owner that no path moves was acquired before the paths parted. Order
+        // only schedules releases, and owners are independent of each other.
         let order = state.order.take().map(|mut order| {
-            let mut next = params
-                .iter()
-                .filter(|&param| renames.values().any(|renamed| renamed == param));
-            for root in &mut order {
-                if renames.contains_key(root) {
-                    *root = *next.next().expect("one parameter for each moved owner");
-                }
-            }
+            order.retain(|root| !renames.contains_key(root));
+            let renamed: BTreeSet<_> = renames.values().copied().collect();
+            order.extend(params.iter().filter(|param| renamed.contains(param)));
             order
         });
         // Immutable views follow the owner whose text, bytes or rows they read. The

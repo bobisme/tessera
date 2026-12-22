@@ -6,7 +6,7 @@ use crate::composite::scalars::native_ssa::continuations::{
     plan::{self, Group, OwnerAction, Program},
 };
 use crate::native_ssa::{
-    Signature, SiteId, Terminator, Type,
+    Signature, SiteId, Type,
     launcher::{append_count, append_text, json, object, wire},
     storage::{Param, ResultMode},
 };
@@ -83,13 +83,8 @@ impl TaskLauncher {
                 || contract.results != results
                 || !function.body.as_ref().is_some_and(|body| {
                     body.blocks.iter().all(|block| {
-                        !matches!(
-                            block.exit.as_ref().map(|exit| &exit.term),
-                            Some(
-                                Terminator::Fail { lane: Some(_), .. }
-                                    | Terminator::FailPair { .. }
-                            )
-                        )
+                        let failure = block.exit.as_ref().and_then(|exit| exit.term.failure());
+                        failure.is_none_or(|(_, lanes)| lanes.is_empty())
                     })
                 })
             {

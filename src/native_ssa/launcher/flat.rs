@@ -1,9 +1,11 @@
 //! Package the existing storage-verified flat collection profile.
-use super::{Launcher, append_count, append_text, json, provider_wire, unsupported, wire};
+use super::{
+    Launcher, append_count, append_text, json, metadata_too_large, provider_wire, unsupported, wire,
+};
 use crate::{
     ExecutionFailure,
     modules::Linked,
-    native_ssa::{FunctionId, SiteId, Terminator, Type, Verified, rows, sequence, storage, text},
+    native_ssa::{FunctionId, SiteId, Type, Verified, rows, sequence, storage, text},
 };
 
 #[path = "../../../runtime/native_cpu/launcher_flat_wire.rs"]
@@ -218,11 +220,8 @@ impl Launcher {
             .filter_map(|function| function.body.as_ref())
         {
             let mismatched = body.blocks.iter().find_map(|block| {
-                let (site, lanes) = match block.exit.as_ref().unwrap().term {
-                    Terminator::Fail { site, lane } => (site, usize::from(lane.is_some())),
-                    Terminator::FailPair { site, .. } => (site, 2),
-                    _ => return None,
-                };
+                let (site, lanes) = block.exit.as_ref().unwrap().term.failure()?;
+                let lanes = lanes.len();
                 let agree = matches!(
                     (details[site.0], lanes),
                     (Detail::Static, 0)
@@ -244,7 +243,7 @@ impl Launcher {
             }
         }
         if bytes.len() > wire::MAX_METADATA_BYTES {
-            return Err(unsupported("launcher metadata exceeds its size limit"));
+            return Err(metadata_too_large());
         }
         let Some(flat) = metadata::Metadata::decode(&bytes) else {
             return Err(unsupported(
@@ -289,7 +288,7 @@ impl Launcher {
             bytes.extend_from_slice(payload);
             bytes.append(&mut launcher.bytes);
             if bytes.len() > wire::MAX_METADATA_BYTES {
-                return Err(unsupported("launcher metadata exceeds its size limit"));
+                return Err(metadata_too_large());
             }
             launcher.bytes = bytes;
         }

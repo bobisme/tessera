@@ -211,10 +211,8 @@ impl Launcher {
                 ));
             }
             if body.blocks.iter().any(|block| {
-                matches!(
-                    block.exit.as_ref().map(|exit| &exit.term),
-                    Some(Terminator::Fail { lane: Some(_), .. } | Terminator::FailPair { .. }),
-                )
+                let failure = block.exit.as_ref().and_then(|exit| exit.term.failure());
+                failure.is_some_and(|(_, lanes)| !lanes.is_empty())
             }) {
                 return Err(unsupported(
                     "the scalar launcher does not admit dynamic failure lanes",
@@ -232,7 +230,7 @@ impl Launcher {
             append_text(&mut bytes, &json(failure)?)?;
         }
         if bytes.len() > wire::MAX_METADATA_BYTES {
-            return Err(unsupported("launcher metadata exceeds its size limit"));
+            return Err(metadata_too_large());
         }
         Ok(Self {
             entry,
@@ -249,7 +247,7 @@ impl Launcher {
 
     pub(crate) fn array(functions: usize, bytes: Vec<u8>) -> Result<Self, ExecutionFailure> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
-            return Err(unsupported("launcher metadata exceeds its size limit"));
+            return Err(metadata_too_large());
         }
         Ok(Self {
             entry: FunctionId(0),
@@ -319,6 +317,13 @@ pub(crate) fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
     }
 }
 
+fn metadata_too_large() -> ExecutionFailure {
+    unsupported(&format!(
+        "this program is too large for the native backends: the diagnostics of its possible failures take more than {} bytes. Every call is expanded in place, so calling large functions from fewer places helps. The default backend has no such limit",
+        wire::MAX_METADATA_BYTES
+    ))
+}
+
 pub(crate) fn append_count(bytes: &mut Vec<u8>, count: usize) -> Result<(), ExecutionFailure> {
     let count =
         u32::try_from(count).map_err(|_| unsupported("launcher metadata count is out of range"))?;
@@ -328,7 +333,7 @@ pub(crate) fn append_count(bytes: &mut Vec<u8>, count: usize) -> Result<(), Exec
 
 pub(crate) fn append_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), ExecutionFailure> {
     if text.len() > wire::MAX_METADATA_BYTES.saturating_sub(bytes.len() + 4) {
-        return Err(unsupported("launcher metadata exceeds its size limit"));
+        return Err(metadata_too_large());
     }
     append_count(bytes, text.len())?;
     bytes.extend_from_slice(text.as_bytes());

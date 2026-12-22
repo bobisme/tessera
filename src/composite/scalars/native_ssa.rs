@@ -6,7 +6,7 @@ use crate::modules::Linked;
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
     Type,
-    storage::{Contract, Contracts, Param, ResultMode},
+    storage::{Contract, Contracts, Param, ResultMode, StorageProblem, cleanup},
 };
 use crate::products::Layout;
 use crate::{ExecutionFailure, SourceSpan};
@@ -1022,6 +1022,10 @@ impl Plan {
                 Ok(())
             })
             .map_err(invalid_ssa)?;
+        let body = module.functions[entry.0].body.as_ref();
+        if let Some(refusal) = body.and_then(|body| cleanup::too_large(body.blocks.len())) {
+            return Err(signature_error(refusal));
+        }
         if with_arrays || aggregates || with_text || !calls.is_empty() {
             contracts.insert(
                 entry,
@@ -1031,29 +1035,33 @@ impl Plan {
                 },
             );
             if !releases.is_empty() {
-                module = crate::native_ssa::storage::cleanup::insert(
+                module = cleanup::insert(
                     module.verify().map_err(invalid_ssa)?,
                     &contracts,
                     &releases,
                     &scope_ends,
                 )
                 .map_err(|error| match error {
-                    // The verifier decides which owner flows are admitted.
-                    crate::native_ssa::storage::cleanup::LowerError::Storage(error)
-                        if with_sequence =>
+                    cleanup::LowerError::Storage(error)
+                        if error.kind == StorageProblem::TooManyLiveOwners =>
                     {
+                        signature_error(cleanup::TOO_MANY_LIVE.into())
+                    }
+                    // The verifier decides which owner flows are admitted.
+                    cleanup::LowerError::Storage(error) if with_sequence => {
                         signature_error(format!(
                             "native collection ownership is outside the admitted storage profile: {error}"
                         ))
                     }
                     error => text::storage_failure(error),
                 })?;
+            } else {
+                module
+                    .verify()
+                    .map_err(invalid_ssa)?
+                    .verify_storage(&contracts)
+                    .map_err(text::invalid_storage)?;
             }
-            module
-                .verify()
-                .map_err(invalid_ssa)?
-                .verify_storage(&contracts)
-                .map_err(text::invalid_storage)?;
         }
         Ok((module, entry, contracts))
     }

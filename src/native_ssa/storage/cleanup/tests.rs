@@ -301,3 +301,279 @@ fn generated_normal_and_failed_exits_release_real_scratch() {
         run_fixture(&format!("LLVM {level:?}"));
     }
 }
+
+/// Acquire an owner and maybe fail, acquire a second and maybe fail, maybe
+/// fail again with the same two, and return.
+fn three_failures() -> (Module, Contracts, FunctionId, [FunctionId; 2], ScopeEnds) {
+    let (mut module, mut contracts, releases, ends) = fixture();
+    let take = module
+        .functions
+        .iter()
+        .position(|f| f.name == "take_outer_v1");
+    let take = FunctionId(take.unwrap());
+    let site = module
+        .add_failure_site(FailureSite {
+            class: crate::FailureClass::Bounds,
+            operation: "test".into(),
+            message: Some("test".into()),
+            origin: None,
+        })
+        .unwrap();
+    let id = module
+        .declare(
+            "shared",
+            Signature {
+                params: vec![Type::BOOL],
+                results: vec![],
+                effects: [Effect::Host, Effect::ReadMemory, Effect::WriteMemory].into(),
+                can_fail: true,
+            },
+        )
+        .unwrap();
+    contracts.insert(
+        id,
+        Contract {
+            params: vec![Param::Scalar],
+            results: vec![],
+        },
+    );
+    module
+        .define(id, plain(), |b| {
+            let mut at = b.entry();
+            let bad = b.params(at)?[0];
+            for owned in [true, true, false] {
+                if owned {
+                    b.emit(at, Op::Call(take, vec![]), plain())?;
+                }
+                let [fail, next] = [b.block(&[], plain())?, b.block(&[], plain())?];
+                end(
+                    b,
+                    at,
+                    Terminator::Branch(bad, Edge::new(fail, []), Edge::new(next, [])),
+                )?;
+                end(b, fail, Terminator::Fail { site, lane: None })?;
+                at = next;
+            }
+            end(b, at, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    (module, contracts, id, releases, ends)
+}
+
+#[test]
+fn failures_share_the_cleanup_of_their_common_owners() {
+    let (module, contracts, id, releases, ends) = three_failures();
+    let lowered = insert(module.verify().unwrap(), &contracts, &releases, &ends).unwrap();
+    let blocks = &lowered.functions[id.0].body.as_ref().unwrap().blocks;
+    let calls = blocks.iter().flat_map(|block| &block.instructions);
+    let calls = calls.filter(|i| matches!(i.op, Op::Call(callee, _) if callee == releases[0]));
+    // Two at the normal exit and two shared, where separate ones need five.
+    assert_eq!(calls.count(), 4);
+}
+
+/// A module with shared cleanup, broken by hand in one way at a time.
+struct Broken {
+    module: Module,
+    contracts: Contracts,
+    id: FunctionId,
+}
+
+impl Broken {
+    fn change(&self, change: impl FnOnce(&mut Module, FunctionId)) -> Module {
+        let mut module = self.module.clone();
+        change(&mut module, self.id);
+        module
+    }
+
+    /// The structural verifier's verdict.
+    fn structure(&self, change: impl FnOnce(&mut Vec<Block>)) -> Problem {
+        let module = self.change(|module, id| change(blocks(module, id)));
+        module.verify().unwrap_err().kind
+    }
+
+    /// The ownership verifier's verdict on a module of valid structure.
+    fn storage(&self, change: impl FnOnce(&mut Vec<Block>)) -> StorageProblem {
+        let module = self.change(|module, id| change(blocks(module, id)));
+        let verified = module.verify().unwrap();
+        verified.verify_storage(&self.contracts).unwrap_err().kind
+    }
+}
+
+fn blocks(module: &mut Module, id: FunctionId) -> &mut Vec<Block> {
+    &mut module.functions[id.0].body.as_mut().unwrap().blocks
+}
+
+fn term(block: &mut Block) -> &mut Terminator {
+    &mut block.exit.as_mut().unwrap().term
+}
+
+#[test]
+fn every_rule_for_shared_cleanup_is_enforced() {
+    let (module, contracts, id, releases, ends) = three_failures();
+    let module = insert(module.verify().unwrap(), &contracts, &releases, &ends).unwrap();
+    let body = module.functions[id.0].body.as_ref().unwrap();
+    let find = |wanted: &dyn Fn(&Terminator) -> bool| -> Vec<usize> {
+        let found = |block: &Block| wanted(&block.exit.as_ref().unwrap().term);
+        let all = body.blocks.iter().enumerate();
+        all.filter(|(_, block)| found(block))
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let failures = find(&|term| matches!(term, Terminator::Unwind { .. }));
+    let entry = |at: usize| match &body.blocks[at].exit.as_ref().unwrap().term {
+        Terminator::Unwind { cleanup, .. } => cleanup.target,
+        _ => unreachable!(),
+    };
+    let [early, late, again] = failures[..] else {
+        panic!("{failures:?}")
+    };
+    // `two` releases the second owner and goes to `one`, which releases the
+    // first and goes to `resume`.
+    let (one, two) = (entry(early), entry(late));
+    assert_eq!(entry(again), two);
+    let [resume] = find(&|term| matches!(term, Terminator::Resume))[..] else {
+        panic!()
+    };
+    let [normal] = find(&|term| matches!(term, Terminator::Return(_)))[..] else {
+        panic!()
+    };
+    let to = |target: BlockId| Terminator::Jump(Edge::new(target, []));
+    let enter =
+        |blocks: &mut Vec<Block>, from: usize, target: BlockId| match term(&mut blocks[from]) {
+            Terminator::Unwind { cleanup, .. } => cleanup.target = target,
+            _ => unreachable!(),
+        };
+    let broken = Broken {
+        module: module.clone(),
+        contracts,
+        id,
+    };
+    let bad = body.blocks[0].params[0];
+    let invalid = Problem::InvalidCleanup;
+
+    // Structure. Only a failure, or another cleanup block, enters cleanup.
+    assert_eq!(
+        broken.structure(|b| *term(&mut b[normal]) = to(one)),
+        invalid
+    );
+    // Only cleanup resumes, so a record always precedes it.
+    assert_eq!(
+        broken.structure(|b| *term(&mut b[normal]) = Terminator::Resume),
+        invalid
+    );
+    // Cleanup neither returns, starts another failure, nor branches.
+    let edge = || Edge::new(BlockId(id, resume), []);
+    for exit in [
+        Terminator::Return(vec![]),
+        Terminator::Fail {
+            site: SiteId(0),
+            lane: None,
+        },
+        Terminator::Unwind {
+            site: SiteId(0),
+            lanes: vec![],
+            cleanup: edge(),
+        },
+        Terminator::Branch(bad, edge(), edge()),
+    ] {
+        let kind = broken.structure(|b| {
+            *term(&mut b[one.1]) = exit;
+            enter(b, again, BlockId(id, resume));
+        });
+        assert_eq!(kind, invalid);
+    }
+    // It ends: no block leads back to an earlier one or to itself.
+    for target in [one, two] {
+        let kind = broken.structure(|b| {
+            *term(&mut b[one.1]) = to(target);
+            // Keep `resume` reachable.
+            enter(b, again, BlockId(id, resume));
+        });
+        assert_eq!(kind, invalid);
+    }
+    // It takes no parameters, and does nothing but call helpers for effect.
+    let passes = broken.change(|module, id| {
+        let body = module.functions[id.0].body.as_mut().unwrap();
+        let value = ValueId(id, body.value_types.len());
+        body.value_types.push(Type::BOOL);
+        body.blocks[one.1].params.push(value);
+        for block in &mut body.blocks {
+            if let Terminator::Unwind { cleanup: edge, .. } | Terminator::Jump(edge) = term(block)
+                && edge.target == one
+            {
+                edge.args.push(bad);
+            }
+        }
+    });
+    assert_eq!(passes.verify().unwrap_err().kind, invalid);
+    let take = module
+        .functions
+        .iter()
+        .position(|f| f.name == "take_outer_v1");
+    let take = FunctionId(take.unwrap());
+    let results = &module.functions[take.0].signature.results;
+    for (op, types) in [
+        (Op::Const(Constant::I64(0)), &vec![Type::I64]),
+        (Op::Call(take, vec![]), results),
+    ] {
+        let computes = broken.change(|module, id| {
+            let body = module.functions[id.0].body.as_mut().unwrap();
+            let first = body.value_types.len();
+            body.value_types.extend(types);
+            let results = (first..body.value_types.len()).map(|at| ValueId(id, at));
+            body.blocks[one.1].instructions.push(Instruction {
+                op,
+                results: results.collect(),
+                metadata: plain(),
+            });
+        });
+        assert_eq!(computes.verify().unwrap_err().kind, invalid);
+    }
+
+    // The failure itself: known site, at most two lanes, all of them Int.
+    let lanes = |blocks: &mut Vec<Block>, new: Vec<ValueId>| match term(&mut blocks[early]) {
+        Terminator::Unwind { lanes, .. } => *lanes = new,
+        _ => unreachable!(),
+    };
+    assert_eq!(broken.structure(|b| lanes(b, vec![bad; 3])), invalid);
+    assert!(matches!(
+        broken.structure(|b| lanes(b, vec![bad])),
+        Problem::Type { .. }
+    ));
+
+    let kind = broken.structure(|b| match term(&mut b[early]) {
+        Terminator::Unwind { site, .. } => *site = SiteId(99),
+        _ => unreachable!(),
+    });
+    assert_eq!(kind, Problem::MissingSite(SiteId(99)));
+    let infallible = broken.change(|module, id| module.functions[id.0].signature.can_fail = false);
+    assert_eq!(
+        infallible.verify().unwrap_err().kind,
+        Problem::UndeclaredFailure
+    );
+
+    // Dominance. A failure cannot release what it has not acquired.
+    assert!(matches!(
+        broken.structure(|b| enter(b, early, two)),
+        Problem::DoesNotDominate(_)
+    ));
+
+    // Ownership. All ways into a block agree on what is live.
+    let kind = broken.storage(|b| enter(b, again, one));
+    assert!(matches!(kind, StorageProblem::JoinOwners(_)), "{kind:?}");
+    // Nothing is left at the end, and nothing is released twice.
+    let kind = broken.storage(|b| b[one.1].instructions.clear());
+    assert!(matches!(kind, StorageProblem::LeakedOwner(_)), "{kind:?}");
+    let kind = broken.storage(|b| {
+        let release = b[two.1].instructions[0].clone();
+        b[two.1].instructions.push(release);
+    });
+    assert!(matches!(kind, StorageProblem::DeadBuffer(_)), "{kind:?}");
+}
+
+#[test]
+fn only_oversized_functions_are_too_large() {
+    assert_eq!(too_large(MAX_BLOCKS), None);
+    let refusal = too_large(MAX_BLOCKS + 1).unwrap();
+    assert!(refusal.contains("needs 200001 blocks") && refusal.contains("limit is 200000"));
+}

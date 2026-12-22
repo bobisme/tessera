@@ -140,11 +140,13 @@ impl Lowering<'_> {
             _ => None,
         };
         let carried = self.collection_owners.len();
+        // A text accumulator is a state lane that the loop also owns.
         let seed: Vec<_> = spec
             .state
             .iter()
-            .filter(|_| text_state.is_none())
-            .map(|&(_, seed)| self.value(seed))
+            .map(|&(_, seed)| {
+                text_state.map_or_else(|| self.value(seed), |at| self.collection_owners[at].1)
+            })
             .collect();
         let end = self.counted_loop(
             builder,
@@ -156,9 +158,7 @@ impl Lowering<'_> {
             |this, builder, work, lane, state| {
                 this.bind_item(builder, work, &source, lane, invalid, metadata)?;
                 if let Some((slot, _)) = spec.state {
-                    let state =
-                        text_state.map_or_else(|| state[0], |at| this.collection_owners[at].1);
-                    this.define(builder, slot, vec![state]);
+                    this.define(builder, slot, vec![state[0]]);
                 }
                 *work = this.region_steps(builder, *work, spec.body.steps.clone())?;
                 if let Some((Cell::Row(row), owner, site)) = output {
@@ -185,7 +185,7 @@ impl Lowering<'_> {
                 if let Some(at) = text_state {
                     let next = this.value(spec.body.result);
                     this.advance_text_state(builder, work, at, carried, next, metadata)?;
-                    return Ok(vec![]);
+                    return Ok(vec![this.collection_owners[at].1]);
                 }
                 Ok(spec
                     .state
@@ -194,8 +194,7 @@ impl Lowering<'_> {
                     .collect())
             },
         )?;
-        let owner = output.map(|(_, owner, _)| owner).or(text_state);
-        Ok(owner.map_or_else(|| end[0], |owner| self.collection_owners[owner].1))
+        Ok(output.map_or_else(|| end[0], |(_, owner, _)| self.collection_owners[owner].1))
     }
 
     /// The number of logical items in the span of `slot`.
@@ -373,8 +372,9 @@ impl Lowering<'_> {
 
     /// Run `body` once per item of `extent`, in order,
     /// carrying every live collection owner and the scalar `state` words.
-    /// Owners are rebound to the loop header. Owners that the body acquires
-    /// end with the iteration.
+    /// Pass `state` from one iteration to the next. An owner among it moves;
+    /// every other owner dominates the loop, whose body leaves it in place.
+    /// Owners that the body acquires end with the iteration.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn counted_loop(
         &mut self,
@@ -395,12 +395,9 @@ impl Lowering<'_> {
         let zero = constant(builder, *block, 0, metadata)?;
         let unit = constant(builder, *block, 1, metadata)?;
         let owner_count = self.collection_owners.len();
-        let mut types: Vec<_> = self.collection_owners.iter().map(|&(ty, _)| ty).collect();
-        types.push(Type::I64);
-        types.extend(state.iter().map(|&value| builder.ty(value)));
-        let mut enter: Vec<_> = self.collection_owners.iter().map(|&(_, v)| v).collect();
-        enter.push(zero);
+        let mut enter = vec![zero];
         enter.extend(&state);
+        let types: Vec<_> = enter.iter().map(|&value| builder.ty(value)).collect();
         let header = builder.block(&types, metadata.clone())?;
         let mut work = builder.block(&[], metadata.clone())?;
         let done = builder.block(&[], metadata.clone())?;
@@ -410,9 +407,16 @@ impl Lowering<'_> {
             metadata.clone(),
         )?;
         let params = builder.params(header)?.to_vec();
-        let (carried, scalars) = params.split_at(owner_count);
-        self.rebind_collection_owners(carried.iter().copied());
-        let lane = scalars[0];
+        let (lane, current) = (params[0], &params[1..]);
+        let owners: Vec<_> = self
+            .collection_owners
+            .iter()
+            .map(|&(ty, owner)| {
+                let at = state.iter().position(|&value| value == owner);
+                (ty, at.map_or(owner, |at| current[at]))
+            })
+            .collect();
+        self.rebind_collection_owners(owners.iter().map(|&(_, owner)| owner));
         let len = match extent {
             Extent::Items(slot, cell) => self.item_count(builder, header, slot, cell, metadata)?,
             Extent::Owner(owner) => one(
@@ -441,13 +445,12 @@ impl Lowering<'_> {
         )?;
         guard(builder, &mut work, negative, invalid, metadata)?;
         let floor = self.hold(owner_count);
-        let next = body(self, builder, &mut work, lane, &scalars[1..])?;
+        let next = body(self, builder, &mut work, lane, current)?;
         self.unhold(floor);
         self.end_scope(work, owner_count, &[]);
         // A valid i64 span has a length below i64::MAX, so lane + 1 fits.
         let advance = one(builder, work, Op::WrapAdd(lane, unit), metadata)?;
-        let mut back: Vec<_> = self.collection_owners.iter().map(|&(_, v)| v).collect();
-        back.push(advance);
+        let mut back = vec![advance];
         back.extend(next);
         builder.terminate(
             work,
@@ -455,14 +458,14 @@ impl Lowering<'_> {
             metadata.clone(),
         )?;
         // Header parameters dominate the single exit.
-        self.rebind_collection_owners(carried.iter().copied());
+        self.restore_collection_owners(&owners);
         *block = done;
-        Ok(scalars[1..].to_vec())
+        Ok(current.to_vec())
     }
 
     /// Lower `range` and pass the sequence in `slot` to `consume` on every
     /// path. A lazy selection is consumed in each arm instead of joining
-    /// buffer values; the join carries live owners and one Int word.
+    /// buffer values; the join carries one Int word.
     fn tail_sequence(
         &mut self,
         builder: &mut Builder<'_>,
@@ -490,9 +493,7 @@ impl Lowering<'_> {
         *block = self.region_steps(builder, *block, range.start..arms[0].steps.start)?;
         let condition = self.value(condition);
         let owners = self.collection_owners.clone();
-        let mut types: Vec<_> = owners.iter().map(|&(ty, _)| ty).collect();
-        types.push(Type::I64);
-        let join = builder.block(&types, metadata.clone())?;
+        let join = self.begin_join(builder, vec![Type::I64], None, metadata)?;
         let yes = builder.block(&[], metadata.clone())?;
         let no = builder.block(&[], metadata.clone())?;
         builder.terminate(
@@ -510,19 +511,10 @@ impl Lowering<'_> {
                 metadata,
                 consume,
             )?;
-            let mut values: Vec<_> = self.collection_owners.iter().map(|&(_, v)| v).collect();
-            values.extend(words);
-            builder.terminate(
-                entry,
-                Terminator::Jump(Edge::new(join, values)),
-                metadata.clone(),
-            )?;
+            self.enter_join(builder, entry, &join, words, None, metadata)?;
         }
-        let params = builder.params(join)?.to_vec();
-        let (carried, words) = params.split_at(owners.len());
-        self.rebind_collection_owners(carried.iter().copied());
-        *block = join;
-        Ok(words.to_vec())
+        *block = join.block;
+        self.finish_join(builder, join)
     }
 
     /// Copy the flat sequence in `source` into `output` starting at `at`.

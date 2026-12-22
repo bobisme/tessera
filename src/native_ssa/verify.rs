@@ -196,6 +196,7 @@ pub(super) fn verify_body(module: &Module, function: FunctionId, body: &Body) ->
     }
 
     let order = reverse_postorder(body, function)?;
+    cleanup_blocks(body, function, &predecessors, &order)?;
     let dominance = Dominance::compute(&order, &predecessors);
     let definitions = &definitions;
     let dominance = &dominance;
@@ -229,6 +230,56 @@ pub(super) fn verify_body(module: &Module, function: FunctionId, body: &Body) ->
         }
         let exit = block.exit.as_ref().expect("terminators were checked");
         checked_use(Location::block(id), block.instructions.len()).terminator(&exit.term)?;
+    }
+    Ok(())
+}
+
+/// Cleanup runs between recording a failure and returning it. It may only call
+/// helpers without results, and nothing but a failure may enter it. It always
+/// ends, in `Resume`.
+fn cleanup_blocks(
+    body: &Body,
+    function: FunctionId,
+    predecessors: &[Vec<usize>],
+    order: &[usize],
+) -> Result<(), Error> {
+    // In reverse postorder, only the edges of a loop lead back.
+    let mut rank = vec![0; order.len()];
+    for (at, &block) in order.iter().enumerate() {
+        rank[block] = at;
+    }
+    let term = |block: usize| &body.blocks[block].exit.as_ref().expect("checked exit").term;
+    let mut cleanup = vec![false; body.blocks.len()];
+    let mut ready: Vec<_> = (0..body.blocks.len())
+        .filter(|&block| matches!(term(block), Terminator::Unwind { .. }))
+        .collect();
+    while let Some(block) = ready.pop() {
+        for target in term(block).successors() {
+            if !std::mem::replace(&mut cleanup[target.1], true) {
+                ready.push(target.1);
+            }
+        }
+    }
+    for (index, block) in body.blocks.iter().enumerate() {
+        let valid = if cleanup[index] {
+            let ends = match term(index) {
+                Terminator::Jump(next) => rank[next.target.1] > rank[index],
+                Terminator::Resume => true,
+                _ => false,
+            };
+            ends && block.params.is_empty()
+                && block.instructions.iter().all(|instruction| {
+                    matches!(instruction.op, Op::Call(..)) && instruction.results.is_empty()
+                })
+                && predecessors[index]
+                    .iter()
+                    .all(|&from| cleanup[from] || matches!(term(from), Terminator::Unwind { .. }))
+        } else {
+            !matches!(term(index), Terminator::Resume)
+        };
+        if !valid {
+            return Err(Location::block(BlockId(function, index)).error(Problem::InvalidCleanup));
+        }
     }
     Ok(())
 }
@@ -269,28 +320,10 @@ impl Dominance {
         for (index, &block) in order.iter().enumerate() {
             rank[block] = index;
         }
-        // Iterate immediate dominators in reverse postorder. Unlike sets of
-        // dominators at each block this uses linear space, even for deep CFGs.
         let entry = order[0];
-        let mut parent = vec![None; count];
-        parent[entry] = Some(entry);
-        loop {
-            let mut changed = false;
-            for &block in &order[1..] {
-                let idom = predecessors[block]
-                    .iter()
-                    .copied()
-                    .filter(|&pred| parent[pred].is_some())
-                    .reduce(|a, b| intersect(a, b, &rank, &parent));
-                if parent[block] != idom {
-                    parent[block] = idom;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        let parent = immediate_dominators(order, predecessors, &rank, true)
+            .or_else(|| immediate_dominators(order, predecessors, &rank, false))
+            .expect("iteration without shortcuts converges");
 
         let mut children = vec![Vec::new(); count];
         for (block, parent) in parent.into_iter().enumerate() {
@@ -321,13 +354,156 @@ impl Dominance {
     }
 }
 
-fn intersect(mut a: usize, mut b: usize, rank: &[usize], parent: &[Option<usize>]) -> usize {
-    while a != b {
-        if rank[a] > rank[b] {
-            a = parent[a].expect("predecessor with a computed dominator");
-        } else {
-            b = parent[b].expect("predecessor with a computed dominator");
+/// Iterate immediate dominators in reverse postorder. Unlike sets of dominators
+/// at each block this uses linear space, even for deep CFGs.
+///
+/// Thousands of failures can enter one cleanup block, so walking up the tree
+/// from each would be quadratic. `Tree` skips ahead instead. Its shortcuts hold
+/// only while parents are final, as they are after one pass over a reducible
+/// CFG. If a second pass changes anything, return None to start over without.
+fn immediate_dominators(
+    order: &[usize],
+    predecessors: &[Vec<usize>],
+    rank: &[usize],
+    shortcuts: bool,
+) -> Option<Vec<Option<usize>>> {
+    let count = order.len();
+    let entry = order[0];
+    let mut tree = Tree {
+        rank,
+        parent: vec![None; count],
+        skip: vec![entry; count],
+        depth: vec![0; count],
+    };
+    tree.parent[entry] = Some(entry);
+    for pass in 0.. {
+        let mut changed = false;
+        for &block in &order[1..] {
+            let idom = predecessors[block]
+                .iter()
+                .copied()
+                .filter(|&pred| tree.parent[pred].is_some())
+                .reduce(|a, b| tree.intersect(a, b))
+                .expect("a reachable block has an earlier predecessor");
+            if tree.parent[block] != Some(idom) {
+                if shortcuts && pass > 0 {
+                    return None;
+                }
+                tree.attach(block, idom, shortcuts);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
-    a
+    Some(tree.parent)
+}
+
+/// A dominator tree in which each block also links to a distant ancestor, so
+/// that a search upward takes logarithmic steps.
+struct Tree<'a> {
+    rank: &'a [usize],
+    parent: Vec<Option<usize>>,
+    skip: Vec<usize>,
+    depth: Vec<usize>,
+}
+
+impl Tree<'_> {
+    fn attach(&mut self, block: usize, parent: usize, shortcuts: bool) {
+        self.parent[block] = Some(parent);
+        let (near, far) = (self.skip[parent], self.skip[self.skip[parent]]);
+        let equal = self.depth[parent] - self.depth[near] == self.depth[near] - self.depth[far];
+        self.skip[block] = if shortcuts && equal { far } else { parent };
+        self.depth[block] = self.depth[parent] + 1;
+    }
+
+    /// The nearest common ancestor. An ancestor always ranks lower, so a skip
+    /// that stays at or above the other side's rank cannot pass it.
+    fn intersect(&self, mut a: usize, mut b: usize) -> usize {
+        while a != b {
+            if self.rank[a] < self.rank[b] {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let skip = self.skip[a];
+            a = if self.rank[skip] >= self.rank[b] {
+                skip
+            } else {
+                self.parent[a].expect("predecessor with a computed dominator")
+            };
+        }
+        a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compare with the definition: `a` dominates `b` if removing `a` leaves
+    /// `b` unreachable. Random graphs include irreducible ones.
+    #[test]
+    fn dominators_match_their_definition() {
+        let mut seed = 1_u64;
+        let mut next = |bound: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % bound
+        };
+        let mut irreducible = 0;
+        for _ in 0..400 {
+            let count = 2 + next(24);
+            let mut successors = vec![Vec::new(); count];
+            for block in 1..count {
+                successors[next(block)].push(block);
+            }
+            for _ in 0..next(count) {
+                successors[next(count)].push(1 + next(count - 1));
+            }
+            let reach = |without: Option<usize>| {
+                let mut seen = vec![false; count];
+                let mut ready: Vec<_> = (without != Some(0)).then_some(0).into_iter().collect();
+                while let Some(block) = ready.pop() {
+                    if !std::mem::replace(&mut seen[block], true) {
+                        let next = successors[block].iter().copied();
+                        ready.extend(next.filter(|&to| Some(to) != without));
+                    }
+                }
+                seen
+            };
+            let mut order = Vec::new();
+            let mut seen = vec![false; count];
+            let mut stack = vec![(0, false)];
+            while let Some((block, done)) = stack.pop() {
+                if done {
+                    order.push(block);
+                } else if !std::mem::replace(&mut seen[block], true) {
+                    stack.push((block, true));
+                    stack.extend(successors[block].iter().map(|&to| (to, false)));
+                }
+            }
+            order.reverse();
+            let mut predecessors = vec![Vec::new(); count];
+            for (block, next) in successors.iter().enumerate() {
+                next.iter().for_each(|&to| predecessors[to].push(block));
+            }
+            let mut rank = vec![0; count];
+            for (at, &block) in order.iter().enumerate() {
+                rank[block] = at;
+            }
+            let fast = immediate_dominators(&order, &predecessors, &rank, true);
+            irreducible += usize::from(fast.is_none());
+            let dominance = Dominance::compute(&order, &predecessors);
+            for a in 0..count {
+                let reached = reach(Some(a));
+                for (b, reached) in reached.into_iter().enumerate() {
+                    assert_eq!(
+                        dominance.contains(a, b),
+                        a == b || !reached,
+                        "{successors:?}"
+                    );
+                }
+            }
+        }
+        assert!(irreducible > 0, "the fallback was never needed");
+    }
 }

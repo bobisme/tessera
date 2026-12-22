@@ -233,6 +233,92 @@ main(n) : Int → Int ←
     );
 }
 
+/// Lower an entry and count its instructions, or return the refusal.
+fn lowered(source: &str) -> Result<usize, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    fs::write(&entry, format!("{HEAD}{source}")).unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    linked
+        .with_native_values(|checked, entry| {
+            let module = checked.ssa();
+            let body = module.functions[entry.0].body.as_ref().unwrap();
+            let blocks = body.blocks.iter();
+            blocks
+                .map(|block| 1 + block.params.len() + block.instructions.len())
+                .sum()
+        })
+        .map_err(|failure| failure.message.to_string())
+}
+
+/// If the search for last uses missed a read, an update would take an owner
+/// that is still needed. Whatever path leads to the read, its name must then
+/// be dead, so that the build is refused rather than wrong.
+#[test]
+fn a_missed_read_refuses_the_build() {
+    let mut accepted = Vec::new();
+    for body in [
+        // Taken in one arm, read after the join.
+        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then seq.append(a, one(2)) else none()\n  length(b) + length(a)\n",
+        // Taken in the other arm, whose join is nested in another.
+        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then (if n > 2 then none() else seq.append(a, one(2))) else none()\n  length(b) + sum(a)\n",
+        // Taken in one arm of a match, read in a later step.
+        "pick(n) : Int → Option Int ← if n > 1 then Some(n) else None\nmain(n) : Int → Int ←\n  a ← one(n)\n  b ← match pick(n)\n    Some(x) → seq.append(a, one(x))\n    None → none()\n  length(b) + sum(a)\n",
+        // Moved out as the result of an arm.
+        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← if n > 1 then a else none()\n  c ← seq.append(b, one(3))\n  length(c) + sum(a)\n",
+        // Taken by a loop's seed, read after the loop.
+        "main(n) : Int → Int ←\n  a ← one(n)\n  b ← iterate(s ↦ seq.append(s, one(length(s))), n, a)\n  length(b) + sum(a)\n",
+        // Taken inside a loop, read by the same iteration.
+        "main(n) : Int → Int ←\n  iterate(s ↦ (seq.append(s.0, one(s.1)), s.1 + length(s.0)), n, (none(), 0)).1\n",
+        // A table, through an arm.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, 1)])\n  t ← if n > 1 then c.mapInsert(2, 2, m) else m\n  length(c.mapEntries(t)) + length(c.mapEntries(m))\n",
+    ] {
+        if let Err(refusal) = lowered(body) {
+            panic!("{body}\n{refusal}");
+        }
+        super::uses::MISS_READS.set(true);
+        let result = lowered(body);
+        super::uses::MISS_READS.set(false);
+        match result {
+            Ok(_) => accepted.push(body),
+            Err(refusal) => assert!(refusal.contains("ownership"), "{body}\n{refusal}"),
+        }
+    }
+    assert!(accepted.is_empty(), "{}", accepted.join("\n"));
+}
+
+/// Neither joins nor failures multiply with the owners that live across them.
+#[test]
+fn code_size_adds_owners_and_branches() {
+    let size = |branches: usize, owners: usize| {
+        let mut body = String::from("main(n) : Int → Int ←\n  a0 ← n\n");
+        for owner in 0..owners {
+            writeln!(body, "  k{owner} ← one(n)").unwrap();
+        }
+        for at in 0..branches {
+            let next = at + 1;
+            writeln!(
+                body,
+                "  a{next} ← if a{at} > {at} then a{at} - 1 else a{at} + 2"
+            )
+            .unwrap();
+        }
+        write!(body, "  a{branches}").unwrap();
+        for owner in 0..owners {
+            write!(body, " + sum(k{owner})").unwrap();
+        }
+        lowered(&body).unwrap()
+    };
+    let [small, branches, owners, both] =
+        [(5, 5), (65, 5), (5, 35), (65, 35)].map(|(b, o)| size(b, o));
+    // With 60 more branches and 30 more owners, one word for each pair would
+    // add at least 1,800.
+    assert!(
+        both + small <= branches + owners + 60,
+        "{small} {branches} {owners} {both}"
+    );
+}
+
 /// Each push copies its chunk once, and growth by about a quarter moves each
 /// byte less than seven times more, wherever the builder is kept.
 #[test]

@@ -271,7 +271,7 @@ impl FunctionEmitter<'_, '_> {
     }
 
     /// Write `[site, lane count, lanes...]`; an absent lane is a zero word.
-    fn fail(&mut self, block: usize, site: SiteId, lanes: &[ValueId]) {
+    fn record(&mut self, block: usize, site: SiteId, lanes: &[ValueId]) {
         let first = lanes
             .first()
             .map_or_else(|| "0".to_string(), |&lane| Name(lane).to_string());
@@ -288,7 +288,6 @@ impl FunctionEmitter<'_, '_> {
         for (index, (name, word)) in words.into_iter().enumerate() {
             self.write_word("%failure", index, &format!("%fail{block}.{name}"), &word);
         }
-        self.ir.push_str("  ret i32 1\n");
     }
 
     fn unpack(&mut self, base: &str, values: &[ValueId], suffix: &str) {
@@ -761,8 +760,16 @@ impl FunctionEmitter<'_, '_> {
                 self.pack("%results", &format!("return{block}"), values);
                 self.ir.push_str("  ret i32 0\n");
             }
-            Terminator::Fail { site, lane } => self.fail(block, *site, lane.as_slice()),
-            Terminator::FailPair { site, lanes } => self.fail(block, *site, lanes),
+            Terminator::Fail { .. } | Terminator::FailPair { .. } => {
+                let (site, lanes) = term.failure().expect("a failure");
+                self.record(block, site, lanes);
+                self.ir.push_str("  ret i32 1\n");
+            }
+            Terminator::Unwind { site, lanes, .. } => {
+                self.record(block, *site, lanes);
+                writeln!(self.ir, "  br label %{}", edge_name(block, 0)).unwrap()
+            }
+            Terminator::Resume => self.ir.push_str("  ret i32 1\n"),
         }
         // Each edge has its own LLVM predecessor even when both arms target
         // the same SSA block or the source terminator follows a split block.

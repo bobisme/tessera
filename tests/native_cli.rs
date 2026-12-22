@@ -457,6 +457,7 @@ on_each_backend! {
     bytes_programs,
     byte_builders,
     error_sets,
+    failure_lanes,
     text_programs,
     refusals,
 }
@@ -583,6 +584,73 @@ fn general_values(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     values::verify(packaged.root(), backend, path, &build);
+}
+
+/// Diagnostics whose two numbers were read from collections and strings that
+/// cleanup then releases, under a checking allocator. A lane is always an Int
+/// that was copied out, never a view of an owner, and the failure is recorded
+/// before the first release.
+fn failure_lanes(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "range-from-owner",
+            "main(ks, xs) : Seq Int × Seq Int → Int ←
+  ends ← map(k ↦ k × 3, ks)
+  held ← map(x ↦ f\"held {x}\", xs)
+  length(slice(ends[0], ends[1], xs)) + length(held)
+",
+            &[
+                "[[0,1],[1,2,3,4]]",
+                "[[2,1],[1,2,3]]",
+                "[[1,100],[1,2]]",
+                "[[-1,1],[1]]",
+                "[[],[1]]",
+            ],
+        ),
+        (
+            "range-of-text",
+            "main(s, t) : String × String → String ←
+  held ← f\"{s}{t}{s}\"
+  other ← f\"[{held}]\"
+  part ← slice(length(held), length(t), other)
+  f\"{part}{held}\"
+",
+            &[r#"["","é"]"#, r#"["ab","é"]"#, r#"["😀","zzzz"]"#],
+        ),
+        (
+            "lengths-of-owners",
+            "main(a, b) : Seq Int × Seq Int → Seq Int ←
+  p ← map(x ↦ x + 1, a)
+  q ← filter(map(x ↦ x > 0, b), b)
+  names ← map(x ↦ f\"n{x}\", a)
+  r ← p + q
+  if length(names[0]) > 9 then p else r
+",
+            &["[[1,2],[3,4]]", "[[1,2,3],[3,-4]]", "[[],[1]]"],
+        ),
+        (
+            "keys-of-owners",
+            "main(a, b) : Seq Int × Seq Int → Seq String ←
+  names ← map(x ↦ f\"n{x}\", a)
+  keys ← filter(map(x ↦ x > 0, b), b)
+  sortBy(keys, names)
+",
+            &["[[1,2],[4,3]]", "[[1,2,3],[4,-3]]"],
+        ),
+        (
+            "mask-of-owners",
+            "main(a, b) : Seq Int × Seq Int → Seq String ←
+  names ← map(x ↦ f\"n{x}\", a)
+  filter(map(x ↦ x > 0, b), names)
+",
+            &["[[1,2],[4,3]]", "[[1,2,3],[4,-3]]"],
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|&case| (case, false)).collect();
+    flat::compare(packaged.root(), backend, path, &build, &cases);
 }
 
 fn value_equality(packaged: &Packaged, backend: &str, path: &Path) {

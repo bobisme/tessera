@@ -89,10 +89,8 @@ impl Pattern<'_> {
     }
 
     fn exits(&self, block: usize) -> bool {
-        matches!(
-            self.term(block),
-            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. }
-        )
+        let term = self.term(block);
+        matches!(term, Terminator::Return(_)) || term.failure().is_some()
     }
 
     fn recognize(&self, head: usize, work: &mut usize) -> Option<(ValueId, Prefix)> {

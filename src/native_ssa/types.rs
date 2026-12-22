@@ -298,16 +298,39 @@ pub(crate) enum Terminator {
         site: SiteId,
         lanes: [ValueId; 2],
     },
+    /// Record a failure and release owners before returning it. The edge
+    /// enters a chain of cleanup blocks that failures share; it ends in
+    /// `Resume`. Only cleanup insertion creates these two.
+    Unwind {
+        site: SiteId,
+        lanes: Vec<ValueId>,
+        cleanup: Edge,
+    },
+    /// Return the failure that `Unwind` recorded.
+    Resume,
 }
 
 impl Terminator {
+    /// The site and lanes of a failure that starts here.
+    pub(crate) fn failure(&self) -> Option<(SiteId, &[ValueId])> {
+        match self {
+            Self::Fail { site, lane } => Some((*site, lane.as_slice())),
+            Self::FailPair { site, lanes } => Some((*site, lanes)),
+            Self::Unwind { site, lanes, .. } => Some((*site, lanes)),
+            _ => None,
+        }
+    }
+
     pub(super) fn edges(&self) -> impl DoubleEndedIterator<Item = &Edge> {
         let edges = match self {
             Self::Jump(edge) => [Some(edge), None],
             Self::Branch(_, yes, no) => [Some(yes), Some(no)],
-            Self::TryCall { .. } | Self::Return(_) | Self::Fail { .. } | Self::FailPair { .. } => {
-                [None, None]
-            }
+            Self::Unwind { cleanup, .. } => [Some(cleanup), None],
+            Self::TryCall { .. }
+            | Self::Return(_)
+            | Self::Fail { .. }
+            | Self::FailPair { .. }
+            | Self::Resume => [None, None],
         };
         edges.into_iter().flatten()
     }
@@ -411,6 +434,9 @@ pub(crate) enum Problem {
     MissingSite(SiteId),
     MissingTerminator,
     AfterTerminator,
+    /// A cleanup block that does more than release, or that ordinary control
+    /// can enter or leave.
+    InvalidCleanup,
     Unreachable,
     Arity {
         role: &'static str,
@@ -460,6 +486,7 @@ impl fmt::Display for Error {
             Problem::MissingBlock(id) => write!(f, "unknown block {id} in {}", id.0),
             Problem::MissingEntry => f.write_str("missing entry block"),
             Problem::EntryPredecessor => f.write_str("branch to entry block"),
+            Problem::InvalidCleanup => f.write_str("invalid failure cleanup block"),
             Problem::MissingValue(id) => write!(f, "unknown value {id} in {}", id.0),
             Problem::DuplicateValue(id) => write!(f, "{id} has more than one definition"),
             Problem::UndefinedValue(id) => write!(f, "{id} has no definition"),

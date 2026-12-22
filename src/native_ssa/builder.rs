@@ -116,6 +116,14 @@ impl Builder<'_> {
         Ok(id)
     }
 
+    /// Give parameters to a block that was created without any.
+    pub(crate) fn set_params(&mut self, block: BlockId, params: &[Type]) -> Result<(), Error> {
+        check::types(params.iter().copied(), Location::block(block))?;
+        assert!(self.get_block(block)?.params.is_empty());
+        self.body.blocks[block.1].params = self.values(params);
+        Ok(())
+    }
+
     pub(crate) fn emit(
         &mut self,
         block: BlockId,

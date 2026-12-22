@@ -235,26 +235,53 @@ fn sequence_copy_and_checked_exits_have_bounded_owners() {
         dir.path(),
         "main(items, i) : Seq Int × Int → Seq Int ←\n  staged ← map(x ↦ x + 1, items)\n  if staged[i] = 0 then staged else items\n",
     );
-    linked.with_native_sequence(|checked, entry| {
-        let module = checked.ssa();
-        let failure_site = |class, operation| module.failure_sites.iter().position(|site| {
-            site.class == class && site.operation == operation
-        }).unwrap();
-        let bounds = failure_site(FailureClass::Bounds, "index");
-        let copy = failure_site(FailureClass::HostAbort, "sequence result");
-        let mut altered = (*module).clone();
-        let release = FunctionId(altered.functions.iter().position(|f| f.name == "nc_seq_i64_release_v1").unwrap());
-        let block = altered.functions[entry.0].body.as_mut().unwrap().blocks.iter_mut().find(|block| {
-            matches!(block.exit.as_ref().unwrap().term, Terminator::Fail { site, .. } if site.0 == bounds)
-        }).unwrap();
-        let before = block.instructions.len();
-        block.instructions.retain(|inst| !matches!(inst.op, Op::Call(id, _) if id == release));
-        assert_eq!(block.instructions.len() + 1, before);
-        assert!(matches!(
-            altered.verify().unwrap().verify_storage(checked.contracts()).unwrap_err().kind,
-            StorageProblem::LeakedOwner(_)
-        ));
-        let code = format!(r#"
+    linked
+        .with_native_sequence(|checked, entry| {
+            let module = checked.ssa();
+            let failure_site = |class, operation| {
+                module
+                    .failure_sites
+                    .iter()
+                    .position(|site| site.class == class && site.operation == operation)
+                    .unwrap()
+            };
+            let bounds = failure_site(FailureClass::Bounds, "index");
+            let copy = failure_site(FailureClass::HostAbort, "sequence result");
+            let mut altered = (*module).clone();
+            let release = FunctionId(
+                altered
+                    .functions
+                    .iter()
+                    .position(|f| f.name == "nc_seq_i64_release_v1")
+                    .unwrap(),
+            );
+            let blocks = &mut altered.functions[entry.0].body.as_mut().unwrap().blocks;
+            let cleanup = blocks
+                .iter()
+                .find_map(|block| match &block.exit.as_ref().unwrap().term {
+                    Terminator::Unwind { site, cleanup, .. } if site.0 == bounds => {
+                        Some(cleanup.target)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let block = &mut blocks[cleanup.1];
+            let before = block.instructions.len();
+            block
+                .instructions
+                .retain(|inst| !matches!(inst.op, Op::Call(id, _) if id == release));
+            assert_eq!(block.instructions.len() + 1, before);
+            assert!(matches!(
+                altered
+                    .verify()
+                    .unwrap()
+                    .verify_storage(checked.contracts())
+                    .unwrap_err()
+                    .kind,
+                StorageProblem::LeakedOwner(_)
+            ));
+            let code = format!(
+                r#"
 use sequence_i64_v1::{{accounting, nc_seq_i64_release_v1}};
 fn main() {{
     let mut input = vec![4_i64, 8];
@@ -292,9 +319,11 @@ fn main() {{
     unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
     assert_eq!(accounting::counts(), (4,4,0));
     assert_eq!(accounting::release_calls(), 5);
-}}"#);
-        execute_fixture(dir.path(), module, entry, &code);
-    }).unwrap();
+}}"#
+            );
+            execute_fixture(dir.path(), module, entry, &code);
+        })
+        .unwrap();
 }
 
 #[test]

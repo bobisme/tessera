@@ -329,7 +329,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<(), Error> {
         let source = self.plan.steps[index].src;
         let metadata = &self.steps[index].metadata;
-        let mut owners = self.collection_owners.clone();
+        let owners = self.collection_owners.clone();
         for (which, (arm, [bindings, body])) in branch
             .arms
             .iter()
@@ -356,7 +356,7 @@ impl<'a> Lowering<'a> {
                 emit.pattern(&arm.pattern, self.shape(source), self.values(source), miss)?;
                 (emit.block, Some(miss))
             };
-            // A rejected guard passes the owners on as they were.
+            // A rejected guard leaves the owners as they were.
             let floor = self.hold(owners.len());
             let bound = self.region_steps(builder, entry, bindings.steps.clone())?;
             self.unhold(floor);
@@ -364,32 +364,16 @@ impl<'a> Lowering<'a> {
             self.end_scope(bound, owners.len(), &[]);
             let selected = if arm.guarded {
                 let selected = builder.block(&[], metadata.clone())?;
-                // A loop in the guard moves the live owners, so the next arm
-                // takes them as parameters from both ways of missing.
-                let (next, args) = if let Some(missed) = miss
-                    && owners.is_empty()
-                {
-                    (missed, vec![])
-                } else {
-                    let types: Vec<_> = owners.iter().map(|&(ty, _)| ty).collect();
-                    let next = builder.block(&types, metadata.clone())?;
-                    if let Some(missed) = miss {
-                        let before: Vec<_> = owners.iter().map(|&(_, owner)| owner).collect();
-                        builder.terminate(
-                            missed,
-                            Terminator::Jump(Edge::new(next, before)),
-                            metadata.clone(),
-                        )?;
-                    }
-                    let after = self.collection_owners.iter().map(|&(_, owner)| owner);
-                    (next, after.collect())
+                let next = match miss {
+                    Some(missed) => missed,
+                    None => builder.block(&[], metadata.clone())?,
                 };
                 builder.terminate(
                     bound,
                     Terminator::Branch(
                         self.value(bindings.result),
                         Edge::new(selected, []),
-                        Edge::new(next, args),
+                        Edge::new(next, []),
                     ),
                     metadata.clone(),
                 )?;
@@ -404,14 +388,6 @@ impl<'a> Lowering<'a> {
             self.restore_collection_owners(&owners);
             if let Some(miss) = miss {
                 current = miss;
-                let params = builder.params(miss)?.to_vec();
-                if !params.is_empty() {
-                    for (owner, param) in owners.iter_mut().zip(params) {
-                        self.rename(owner.1, param);
-                        owner.1 = param;
-                    }
-                    self.restore_collection_owners(&owners);
-                }
             }
         }
         Ok(())

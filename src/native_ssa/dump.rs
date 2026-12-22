@@ -257,6 +257,17 @@ fn term(f: &mut fmt::Formatter<'_>, term: &Terminator) -> fmt::Result {
             site,
             lanes: [first, second],
         } => write!(f, "fail {site}, lanes=({first}, {second})"),
+        Terminator::Unwind {
+            site,
+            lanes,
+            cleanup,
+        } => {
+            write!(f, "unwind {site}, lanes=(")?;
+            list(f, lanes)?;
+            f.write_str("), cleanup ")?;
+            edge(f, cleanup)
+        }
+        Terminator::Resume => f.write_str("resume"),
     }
 }
 

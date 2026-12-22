@@ -227,7 +227,11 @@ impl Model<'_> {
                 }
                 send(success.1, state);
             }
-            Terminator::Return(_) | Terminator::Fail { .. } | Terminator::FailPair { .. } => {}
+            Terminator::Unwind { cleanup, .. } => edge(cleanup, state),
+            Terminator::Return(_)
+            | Terminator::Fail { .. }
+            | Terminator::FailPair { .. }
+            | Terminator::Resume => {}
         }
     }
 

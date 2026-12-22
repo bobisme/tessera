@@ -73,11 +73,15 @@ pub(crate) enum StorageProblem {
     LeakedOwner(ValueId),
     EscapingView(ValueId),
     ScratchBackedge(ValueId),
-    OwnerNotCarried(ValueId),
     JoinOwners(BlockId),
-    UnprovenBounds { buffer: ValueId, index: ValueId },
+    UnprovenBounds {
+        buffer: ValueId,
+        index: ValueId,
+    },
     AmbiguousView(ValueId),
     CleanupOrder(BlockId),
+    /// Too much cleanup to verify and compile in reasonable time.
+    TooManyLiveOwners,
     MissingRelease(ValueId),
 }
 
@@ -117,9 +121,6 @@ impl std::fmt::Display for StorageError {
             StorageProblem::LeakedOwner(v) => write!(f, "{v}: live owner would be lost"),
             StorageProblem::EscapingView(v) => write!(f, "{v}: borrow or scratch would escape"),
             StorageProblem::ScratchBackedge(v) => write!(f, "{v}: scratch live on a loop backedge"),
-            StorageProblem::OwnerNotCarried(v) => {
-                write!(f, "{v}: loop must carry owner as a block parameter")
-            }
             StorageProblem::JoinOwners(b) => {
                 write!(f, "{b}: incoming edges disagree on live owners")
             }
@@ -129,6 +130,7 @@ impl std::fmt::Display for StorageError {
             StorageProblem::AmbiguousView(v) => {
                 write!(f, "{v}: selected views have different roots")
             }
+            StorageProblem::TooManyLiveOwners => f.write_str(cleanup::TOO_MANY_LIVE),
             StorageProblem::CleanupOrder(b) => {
                 write!(f, "{b}: incoming edges disagree on destruction order")
             }

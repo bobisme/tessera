@@ -969,3 +969,64 @@ fn text_and_bytes_view_each_other_until_their_owner_ends() {
         ));
     }
 }
+
+#[test]
+fn an_older_owner_dominates_a_loop_that_leaves_it_alone() {
+    // What the loop body does with the older owner, and with one of its own.
+    for (releases, acquires, expected) in [
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let mut f = Fixture::default();
+        let alloc = f.alloc(Owner::Unique);
+        let release = f.release(Owner::Unique);
+        let id = f.declare(
+            "loop",
+            vec![Type::BOOL],
+            vec![],
+            vec![Param::Scalar],
+            vec![],
+            false,
+        );
+        f.module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let cond = b.params(entry)?[0];
+                let len = one(b, entry, Op::Const(Constant::I64(2)))?;
+                let owner = one(b, entry, Op::Call(alloc, vec![len]))?;
+                let [header, body, done] = [
+                    b.block(&[], plain())?,
+                    b.block(&[], plain())?,
+                    b.block(&[], plain())?,
+                ];
+                end(b, entry, Terminator::Jump(Edge::new(header, [])))?;
+                one(b, header, Op::Len(owner))?;
+                end(
+                    b,
+                    header,
+                    Terminator::Branch(cond, Edge::new(body, []), Edge::new(done, [])),
+                )?;
+                if releases {
+                    b.emit(body, Op::Call(release, vec![owner]), plain())?;
+                }
+                if acquires {
+                    one(b, body, Op::Call(alloc, vec![len]))?;
+                }
+                end(b, body, Terminator::Jump(Edge::new(header, [])))?;
+                b.emit(done, Op::Call(release, vec![owner]), plain())?;
+                end(b, done, Terminator::Return(vec![]))
+            })
+            .unwrap();
+        match f.verify() {
+            Ok(_) => assert!(expected),
+            Err(error) => {
+                assert!(!expected, "{error:?}");
+                assert!(
+                    matches!(error.kind, StorageProblem::JoinOwners(_)),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+}

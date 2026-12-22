@@ -60,6 +60,11 @@ pub(super) fn remap(
             Terminator::Return(results) => results.iter_mut().for_each(&value),
             Terminator::Fail { lane, .. } => lane.iter_mut().for_each(&value),
             Terminator::FailPair { lanes, .. } => lanes.iter_mut().for_each(&value),
+            Terminator::Unwind { lanes, cleanup, .. } => {
+                lanes.iter_mut().for_each(&value);
+                edge(cleanup);
+            }
+            Terminator::Resume => {}
         }
     }
 }

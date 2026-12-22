@@ -34,10 +34,18 @@ Apply these constraints to the native compiler trial. See the
 
 * A join takes exactly the selected predecessor's owned argument. Transfer
   consumes the source. Release any other live local obligations on that edge.
-  The untaken branch never acquires or releases a value. A loop carries the
-  live owner as a block parameter. Each backedge transfers the next owner
-  once; exit transfers or releases the final one. Reject a backedge carrying
-  a loan to iteration scratch.
+  The untaken branch never acquires or releases a value.
+* Pass an owner to a join as a block parameter only if some arm updated or
+  took it. Every edge then moves it, so its old name is dead after the join.
+  An owner that no arm touched dominates the join and keeps its name. A loop
+  passes only its own state, because its body may not take an older owner.
+  Each backedge transfers the next state once; exit transfers or releases the
+  final one. Reject a backedge whose live owners differ from those at entry,
+  or that carries a loan to iteration scratch.
+* Failures share their cleanup. `unwind` writes the diagnostic and enters a
+  chain of blocks that release one owner each, newest first, and end in
+  `resume`. Failures whose live owners start alike meet in the same blocks, so
+  code grows with failures plus owners, not with their product (`bn-2f6o`).
 * On partial construction, track the initialized prefix and registered
   obligations. Destroy ordinary initialized members in reverse construction
   order only where that preserves reference behavior. Release backing once.
