@@ -1,3 +1,5 @@
+pub use self.prefix (leading as take)
+
 ## Join strict sequences or byte chunks in outer then inner order.
 pub concat(parts) ← concatSeq(parts)
 
@@ -77,3 +79,51 @@ pub scanAfter(step, seed, items) ← scan(step, seed, items)
 pub scanWithSeed(step, seed, items) ← append(singleton(seed), scan(step, seed, items))
 
 singleton(item) ← map(ignored ↦ item, [0])
+
+## Whether some item passes. Stops at the first one that does.
+pub any(predicate, items) ←
+  foldWhile((_, item) ↦ if predicate(item) then Stop(true) else Continue(false), false, items)
+
+## Whether every item passes. Stops at the first one that does not.
+pub all(predicate, items) ←
+  foldWhile((_, item) ↦ if predicate(item) then Continue(true) else Stop(false), true, items)
+
+## Whether an item equals `value`.
+pub contains(value, items) ← any(item ↦ item = value, items)
+
+## The first item, or None if there are none.
+pub first(items) ← get(0, items)
+
+## The last item, or None if there are none.
+pub last(items) ← get(length(items) - 1, items)
+
+## All but the first `count` items. Empty if there are no more than that.
+pub drop(count, items) ← slice(within(count, items), length(items), items)
+
+within(count, items) ← match ()
+  _ if count < 0 → 0
+  _ if count > length(items) → length(items)
+  _ → count
+
+## How many items pass before the first that does not.
+pub countWhile(predicate, items) ←
+  foldWhile((count, item) ↦ if predicate(item) then Continue(count + 1) else Stop(count), 0, items)
+
+## The items before the first that does not pass.
+pub takeWhile(predicate, items) ← slice(0, countWhile(predicate, items), items)
+
+## The items from the first that does not pass.
+pub dropWhile(predicate, items) ← slice(countWhile(predicate, items), length(items), items)
+
+## The whole numbers from `start` up to but not including `end`.
+pub range(start: Int, end: Int) → Seq Int ←
+  map(offset ↦ start + offset, offsets(if end > start then end - start else 0))
+
+# Doubling copies each offset about twice; adding them one by one would copy
+# the whole list each time. 63 steps are enough for any length.
+offsets(count: Int) → Seq Int ←
+  slice(0, count, iterate(known ↦ doubled(known, count), 63, [0]))
+
+doubled(known: Seq Int, count: Int) → Seq Int ←
+  size ← length(known)
+  if size ≥ count then known else append(known, map(offset ↦ offset + size, known))

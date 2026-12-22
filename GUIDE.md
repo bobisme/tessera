@@ -3088,6 +3088,12 @@ failure.
 | `windows(width, xs)` | Returns `Ok` with each full window, advancing one item at a time. A width greater than the input length produces `Ok([])`. |
 | `chunks(width, xs)` | Returns `Ok` with disjoint chunks, keeping any final short chunk. |
 | `scanAfter(step, seed, xs)` / `scanWithSeed(step, seed, xs)` | Emits successive fold states. `scanAfter` excludes the seed; `scanWithSeed` includes it first. |
+| `any(test, xs)` / `all(test, xs)` | Whether some or every item passes. Stops as soon as the answer is known. On empty input `any` is false and `all` is true. |
+| `contains(value, xs)` | Whether an item equals `value`. For many lookups, build a set. |
+| `first(xs)` / `last(xs)` | `Some(item)`, or `None` for empty input. |
+| `take(count, xs)` / `drop(count, xs)` | The first `count` items, or the others. A count beyond either end is moved to that end. |
+| `takeWhile(test, xs)` / `dropWhile(test, xs)` | The items before, or from, the first that does not pass. `countWhile` returns how many there are. |
+| `range(start, end)` | The Ints from `start` up to but not including `end`. |
 | `concat(parts)` | Joins `Seq (Seq T)` or `Seq Bytes` in outer then inner order, dropping empty parts. |
 | `append(left, right)` | Joins two sequences, left before right. |
 
@@ -4147,6 +4153,10 @@ normalization data.
 | `lower(text)` | Apply full default Unicode lowercase mapping in context, without locale tailoring or normalization. |
 | `trim(text)` | Remove leading and trailing Unicode `White_Space`. Interior whitespace, the BOM and zero-width space are preserved. |
 | `find(text, needle)` | Return the first exact match as `Some` with a source-relative, half-open `ByteSpan`, or `None`. The empty needle matches at `0..0`. |
+| `startsWith(text, prefix)` / `endsWith(text, suffix)` / `contains(text, needle)` | Whether the text begins with, ends with or contains the other exactly. |
+| `removePrefix(text, prefix)` / `removeSuffix(text, suffix)` | The text without it, or unchanged if it is not there. |
+| `cut(text, separator)` / `cutLast(text, separator)` | `Some((before, after))` around the first or last match, or `None`. |
+| `span(test, text)` | The longest start whose runes all pass, and the rest. |
 | `split(text, separator)` | Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
 | `replace(capacity, text, needle, replacement)` | Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
 | `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
@@ -4157,7 +4167,10 @@ normalization data.
 Whole-number arithmetic on Reals is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even
 number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
-`modulo(a, b)` has the sign of `b`, like `%` in Python.
+`modulo(a, b)` has the sign of `b`, like `%` in Python. `abs`, `sign`, `min`,
+`max` and `clamp(x, low, high)` work on single numbers. `abs`, `sign` and
+`seq.take` share a name with a built-in array operation, so write `math.abs(x)`
+after `use std.math as math`.
 
 Exact matches compare scalars without case folding or normalization, and
 can start or end inside an extended grapheme cluster. `length` and the

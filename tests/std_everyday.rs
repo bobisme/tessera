@@ -1,0 +1,151 @@
+//! The small text, sequence and number functions that ports of real code had
+//! to write themselves (bn-vzas6), in the interpreter and a native build.
+use std::{fs, process::Command};
+
+fn run(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(output.status.success(), "{text}");
+    text.trim().into()
+}
+
+/// Every expression reads `xs`, which is `[4, 9, 2]`. All share one program.
+fn assert_all(imports: &str, cases: &[(&str, &str)]) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = format!("{imports}\n");
+    let mut calls = vec![];
+    for (i, (body, _)) in cases.iter().enumerate() {
+        source +=
+            &format!("case{i}(xs: Seq Int) → String ←\n  found ← {body}\n  f\"{{found}}\"\n\n");
+        calls.push(format!("case{i}(xs)"));
+    }
+    source += &format!("main(xs: Seq Int) → Seq String ← [{}]\n", calls.join(", "));
+    fs::write(dir.path().join("main.tes"), &source).unwrap();
+    fs::write(dir.path().join("input"), "[[4, 9, 2]]").unwrap();
+    let tessera = |args: &[&str]| {
+        run(Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(dir.path())
+            .args(args))
+    };
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(_, found)| format!("{found:?}"))
+        .collect();
+    let expected = format!("⟨result: [{}]⟩", expected.join(", "));
+    assert_eq!(tessera(&["run", "main.tes", "input"]), expected);
+    tessera(&["build", "main.tes", "-o", "program"]);
+    let input = fs::File::open(dir.path().join("input")).unwrap();
+    let native = run(Command::new(dir.path().join("program")).stdin(input));
+    assert_eq!(native, expected);
+}
+
+#[test]
+fn text() {
+    assert_all(
+        "use std.text as text",
+        &[
+            (r#"text.startsWith("HTTPie/2", "HTTPie/")"#, "true"),
+            (r#"text.startsWith("HTTP", "HTTPie/")"#, "false"),
+            (r#"text.startsWith("é", "")"#, "true"),
+            (r#"text.endsWith("naïve é", " é")"#, "true"),
+            (r#"text.endsWith("e", "é")"#, "false"),
+            (r#"text.contains("a, b", ", ")"#, "true"),
+            (r#"text.contains("", "x")"#, "false"),
+            (r#"text.removePrefix("éa.é", "é")"#, "a.é"),
+            (r#"text.removeSuffix("ab.é", ".é")"#, "ab"),
+            (r#"text.removeSuffix("ab", "abc")"#, "ab"),
+            (
+                r#"getOr(text.cut("é=b=c", "="), ("", ""))"#,
+                r#"("é", "b=c")"#,
+            ),
+            (
+                r#"getOr(text.cutLast("é=b=c", "="), ("", ""))"#,
+                r#"("é=b", "c")"#,
+            ),
+            (
+                r#"getOr(text.cutLast("ab=", "="), ("", "none"))"#,
+                r#"("ab", "")"#,
+            ),
+            (
+                r#"getOr(text.cutLast("ab", "="), ("", "none"))"#,
+                r#"("", "none")"#,
+            ),
+            (
+                r#"getOr(text.cut("ab", ""), ("", "none"))"#,
+                r#"("", "ab")"#,
+            ),
+            (
+                r#"getOr(text.cutLast("ab", ""), ("", "none"))"#,
+                r#"("ab", "")"#,
+            ),
+            (r#"text.span(r ↦ r ≠ ';', "é&;x")"#, r#"("é&", ";x")"#),
+            (r#"text.span(r ↦ true, "ab")"#, r#"("ab", "")"#),
+        ],
+    );
+}
+
+#[test]
+fn sequences() {
+    assert_all(
+        "use std.seq as seq",
+        &[
+            ("seq.any(x ↦ x > 8, xs)", "true"),
+            ("seq.any(x ↦ x > 9, xs)", "false"),
+            ("seq.all(x ↦ x > 1, xs)", "true"),
+            ("seq.all(x ↦ x > 2, xs)", "false"),
+            ("seq.all(x ↦ x > 2, slice(0, 0, xs))", "true"),
+            ("seq.contains(9, xs)", "true"),
+            ("seq.contains(\"b\", [\"a\"])", "false"),
+            (
+                "getOr(seq.first(xs), 0) * 10 + getOr(seq.last(xs), 0)",
+                "42",
+            ),
+            ("getOr(seq.last(slice(0, 0, xs)), 7)", "7"),
+            ("seq.take(2, xs)", "[4, 9]"),
+            ("seq.take(5, xs)", "[4, 9, 2]"),
+            ("seq.take(-1, xs)", "[]"),
+            ("seq.drop(2, xs)", "[2]"),
+            ("seq.drop(5, xs)", "[]"),
+            ("seq.drop(-1, xs)", "[4, 9, 2]"),
+            ("seq.takeWhile(x ↦ x > 2, xs)", "[4, 9]"),
+            ("seq.dropWhile(x ↦ x > 2, xs)", "[2]"),
+            ("seq.countWhile(x ↦ x > 0, xs)", "3"),
+            ("seq.range(2, 5)", "[2, 3, 4]"),
+            ("seq.range(5, 2)", "[]"),
+        ],
+    );
+}
+
+#[test]
+fn numbers() {
+    assert_all(
+        "use std.math as math",
+        &[
+            ("math.abs(xs[0] - 9)", "5"),
+            ("math.abs(-2.5)", "2.5"),
+            ("1.0 ÷ (math.abs(-0.0) + 0.5)", "2"),
+            ("math.sign(xs[2] - 9) * 10 + math.sign(0)", "-10"),
+            ("math.sign(0.25)", "1"),
+            ("math.min(xs[0], xs[2]) * 10 + math.max(xs[0], xs[2])", "24"),
+            ("math.max(1.5, 2.5)", "2.5"),
+            ("math.clamp(xs[1], 0, 5)", "5"),
+            ("math.clamp(-1.5, 0.0, 1.0)", "0"),
+            ("math.clamp(xs[0], 0, 5)", "4"),
+        ],
+    );
+}
+
+#[test]
+fn a_long_range_takes_linear_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "use std.seq as seq\nmain(n: Int) → Int ← length(seq.range(0, n))\n";
+    fs::write(dir.path().join("main.tes"), source).unwrap();
+    fs::write(dir.path().join("input"), "300000").unwrap();
+    let started = std::time::Instant::now();
+    let found = run(Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(dir.path())
+        .args(["run", "main.tes", "input"]));
+    assert_eq!(found, "⟨result: 300000⟩");
+    // Copying the list at each step would move 45 billion items.
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}

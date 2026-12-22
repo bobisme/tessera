@@ -1,2 +1,3 @@
 pub use self.numeric (root as sqrt, square)
 pub use self.whole (floor, ceiling, truncate, round, remainder, modulo)
+pub use self.order (magnitude as abs, signOf as sign, min, max, clamp)

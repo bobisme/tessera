@@ -1,0 +1,5 @@
+## The first `count` items, or all of them if there are fewer.
+pub leading(count, items) ← match ()
+  _ if count < 0 → slice(0, 0, items)
+  _ if count > length(items) → items
+  _ → slice(0, count, items)

@@ -897,7 +897,7 @@ impl Project {
             for (site, binding) in entries.entries {
                 if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
                     return Err(format!(
-                        "{}: import '{}' from {} conflicts with an edition {} prelude name; use 'as' to rename",
+                        "{}: import '{}' from {} conflicts with an edition {} prelude name; remove the import to use the built-in one, or rename this one with 'as'",
                         location(file, &site),
                         site.text,
                         binding.target.module.display(),

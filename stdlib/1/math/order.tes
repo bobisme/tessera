@@ -1,0 +1,17 @@
+## The distance of one number from zero. Fails for the smallest Int.
+pub magnitude(x) ← if x > 0 then x else 0 - x
+
+## -1, 0 or 1, as an Int.
+pub signOf(x) ← match ()
+  _ if x > 0 → 1
+  _ if x < 0 → -1
+  _ → 0
+
+## The smaller of two values.
+pub min(a, b) ← if b < a then b else a
+
+## The larger of two values.
+pub max(a, b) ← if b > a then b else a
+
+## The value nearest to `x` from `low` to `high`. If they are reversed, `high`.
+pub clamp(x, low, high) ← min(max(x, low), high)

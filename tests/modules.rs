@@ -763,9 +763,9 @@ fn std_roots_and_conflicting_import_bindings_are_rejected() {
     let pkg = package(dir.path(), "app", "");
     let file = pkg.join("src/main.tes");
     for (import, expected) in [
-        ("use std.array (sum)", "prelude name; use 'as'"),
-        ("use std.array (length as sum)", "prelude name; use 'as'"),
-        ("use std.array (*)", "prelude name; use 'as'"),
+        ("use std.array (sum)", "prelude name; remove the import"),
+        ("use std.array (length as sum)", "prelude name; remove the import"),
+        ("use std.array (*)", "prelude name; remove the import"),
         (
             "use std.array (sum as measure, length as measure)",
             "duplicate binding 'measure'",
