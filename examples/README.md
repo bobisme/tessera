@@ -18,6 +18,7 @@ the [guide](../GUIDE.md).
 | [analyze.tes](analyze.tes) | Several outputs in one record sharing `positive`, `mean` and an indexed sum. | `tessera run examples/analyze.tes examples/stats.txt` |
 | [ingest-events.tes](ingest-events.tes) | Filter and join device readings, then group and compute per-site running totals in a standalone CPU binary. | [Build and run with sample input](../GUIDE.md#project-filter-join-and-aggregate-tables) |
 | [ingestion-report.tes](ingestion-report.tes) | Stream mixed revision events through validation, migration, join and reduction in one CPU binary. | [Run the fixtures](../GUIDE.md#deploy-a-streaming-ingestion-report) |
+| [csv-totals.tes](csv-totals.tes) | Total one column of a CSV file with `std.csv`, one 64 KiB chunk at a time. | `tessera run examples/csv-totals.tes --fs-root=examples --read=runs.csv` |
 | [record-update.tes](record-update.tes) | Change a price while preserving the other fields in two different records. | `echo 10 \| tessera run examples/record-update.tes` |
 | [prefixes.tes](prefixes.tes) | Four selections from one input; what the compiler infers about each. See [What can the compiler infer?](../GUIDE.md#what-can-the-compiler-infer) | `tessera run examples/prefixes.tes examples/prefixes.txt` |
 

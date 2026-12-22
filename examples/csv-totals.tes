@@ -1,0 +1,42 @@
+use std.csv as csv
+use std.fs as fs
+use std.text as text
+
+# Total the `ms` column of runs.csv, one 64 KiB chunk at a time.
+type Totals ← ⟨rows: Int ∥ ms: Real⟩
+type Progress ← ⟨totals: Totals ∥ reader: csv.Reader⟩
+type ReadError ← Read(IOError)
+type TableError ← Table(csv.Error)
+type Error ← ErrorSet (ReadError, TableError)
+
+addRow(totals, row) : Totals × csv.Row → Result Totals csv.Error ←
+  field ← csv.get(row, "ms")?
+  ms ← mapErr(ignored ↦ csv.reject(row, "ms", "expected a number"), text.parseReal(field))?
+  Ok(⟨rows: totals.rows + 1 ∥ ms: totals.ms + ms⟩)
+
+feed(progress, chunk) : Progress × Bytes → Result Progress Error ←
+  fed ← mapErr(Table, csv.feed(addRow, progress.totals, progress.reader, chunk))?
+  Ok(⟨totals: fed.value ∥ reader: fed.reader⟩)
+
+advance(file, state) ←
+  match state
+    Err(error) → Stop(Err(error))
+    Ok(progress) →
+      match fs.readUpTo(65536, file)
+        Err(error) → Stop(Err(Read(error)))
+        Ok(chunk) → if length(chunk) = 0 then Stop(state) else Continue(feed(progress, chunk))
+
+start() : () → Result Progress Error ←
+  reader ← mapErr(Table, csv.start(csv.defaults(), ["ms"]))?
+  Ok(⟨totals: ⟨rows: 0 ∥ ms: 0.0⟩ ∥ reader: reader⟩)
+
+# The reader stops at 1 GiB, well before the loop limit.
+readChunks(file) ←
+  match loopFuel(state ↦ advance(file, state), 1000000, start())
+    Ok(state) → Ok(state)
+    Err(state) → Ok(state)
+
+main() : () → Result Totals Error ←
+  state ← mapErr(Read, fs.withFile("runs.csv", ReadOnly, readChunks))?
+  progress ← state?
+  mapErr(Table, csv.finish(addRow, progress.totals, progress.reader))

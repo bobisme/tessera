@@ -1,0 +1,35 @@
+use std.csv as csv
+use std.seq as seq
+
+type Case ← ⟨field: Int ∥ row: Int ∥ total: Int ∥ required: Seq String ∥ input: Bytes ∥ offsets: Seq Int⟩
+type Progress ← ⟨rows: Seq (Seq String) ∥ reader: csv.Reader⟩
+
+noRows() : () → Seq (Seq String) ← []
+
+one(fields) : Seq String → Seq (Seq String) ← [fields]
+
+keep(rows, row) : Seq (Seq String) × csv.Row → Result (Seq (Seq String)) csv.Error ←
+  if row.fields[0] = "reject" then Err(csv.reject(row, row.header[0], "rejected")) else Ok(seq.append(rows, one(row.fields)))
+
+advance(progress, chunk) : Progress × Bytes → Result Progress csv.Error ←
+  fed ← csv.feed(keep, progress.rows, progress.reader, chunk)?
+  Ok(⟨rows: fed.value ∥ reader: fed.reader⟩)
+
+readChunks(case, chunks) : Case × Seq Bytes → Result (Seq (Seq String)) csv.Error ←
+  reader ← csv.start(⟨field: case.field ∥ row: case.row ∥ total: case.total⟩, case.required)?
+  done ← tryFold(advance, ⟨rows: noRows() ∥ reader: reader⟩, chunks)?
+  csv.finish(keep, done.rows, done.reader)
+
+halves(at, input) : Int × Bytes → Seq Bytes ←
+  [slice(0,at,input),slice(at,length(input),input)]
+
+# Read the input whole, then count the divisions that give another result: every
+# split into two chunks, and one byte at a time.
+readCase(case) : Case → (Result (Seq (Seq String)) csv.Error, Int) ←
+  input ← case.input
+  whole ← readChunks(case, [input])
+  split ← map(at ↦ if readChunks(case, halves(at, input)) = whole then 0 else 1, case.offsets)
+  bytes ← readChunks(case, map(at ↦ slice(at, at + 1, input), case.offsets))
+  (whole, sum(split) + (if bytes = whole then 0 else 1))
+
+main(cases) : Seq Case → Seq (Result (Seq (Seq String)) csv.Error, Int) ← map(readCase, cases)

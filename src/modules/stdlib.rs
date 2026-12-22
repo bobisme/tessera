@@ -40,6 +40,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
         "collections.tes" => Some(include_str!("../../stdlib/1/collections.tes")),
         "crypto.tes" => Some(include_str!("../../stdlib/1/crypto.tes")),
+        "csv.tes" => Some(include_str!("../../stdlib/1/csv.tes")),
         "linalg.tes" => Some(include_str!("../../stdlib/1/linalg.tes")),
         "machine.tes" => Some(include_str!("../../stdlib/1/machine.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
@@ -94,9 +95,10 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
 }
 
 /// These toolchain combinators are specialized and checked at each call.
-/// Explicit signatures cannot yet describe a higher-order parameter.
+/// Explicit signatures cannot yet describe a higher-order parameter (bn-3b7e).
 pub(super) fn inferred_scalar_callback(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
+        Some("csv.tes") => matches!(name, "feed" | "finish" | "read"),
         Some("segmented.tes") => matches!(name, "mapValues" | "reduce" | "scanAfter"),
         Some("machine.tes") => matches!(name, "scanMachineBatch" | "scanMachineEdits"),
         _ => false,

@@ -201,6 +201,39 @@ Tessera has no NaN or infinite values, so there is no special case for them.
 sequence of the same length. Different lengths fail when the program runs. To mix a
 `Seq` with an array, convert it with `stack`.
 
+### Reading CSV
+
+`std.csv` reads a CSV file one chunk at a time. `feed` calls your function with
+each complete row; `finish` reads the last row and returns the final value.
+
+```text
+use std.csv as csv
+
+count(rows, row) : Int × csv.Row → Result Int csv.Error ← Ok(rows + 1)
+
+rowsIn(input) : Bytes → Result Int csv.Error ←
+  csv.read(count, 0, csv.defaults(), ["name"], input)
+```
+
+`read` handles a file already in memory. To keep memory bounded for a large file,
+use `start`, `feed` and `finish`, as in [csv-totals.tes](examples/csv-totals.tes).
+The result does not depend on where chunks end.
+
+- The first row is the header. `csv.get(row, "ms")` finds a field by column name.
+  A duplicate column, or a missing one listed as required, is an error.
+- Quoting follows RFC 4180: a field containing a comma, quote or newline is
+  quoted, and a quote inside it is doubled. A quote inside an unquoted field is an
+  error. Lines end with LF or CRLF, and the last line ending is optional.
+- Every row must have as many fields as the header. A blank line counts as one
+  empty field, so it is an error unless the file has a single column.
+- `Limits` bounds the bytes in a field, a row and the whole input.
+- An error gives the row, the column if known, the byte offset and a code. The
+  header is row 0. `csv.reject(row, "ms", "expected a number")` makes one for a
+  value your program cannot use.
+
+`std.csv` runs in the interpreter. Native builds do not support it yet
+(`bn-15e3`).
+
 ### Sequences and collection literals
 
 `Seq T` is an ordered, dynamically sized collection. The length is not

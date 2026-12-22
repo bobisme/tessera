@@ -1,0 +1,4 @@
+bench,ms,note
+sort,12.5,first run
+sort,11.75,"warm cache, pinned"
+parse,3.25,"printed ""ok"""
