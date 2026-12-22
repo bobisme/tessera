@@ -74,9 +74,6 @@ pub(super) enum Shape {
     Error,
     /// A stream or byte sequence held by the invocation. It has no equality.
     Handle,
-    /// The bytes appended to a `std.bytes` builder so far. They have no
-    /// equality here, because the interpreter's compares the chunks.
-    Fragments,
     Product(Vec<Self>),
     Tagged(Vec<(Case, Self)>),
 }
@@ -105,7 +102,6 @@ pub(super) enum Lane {
     Rows { table: bool, item: usize },
     Error,
     Handle,
-    Fragments,
 }
 
 impl Shape {
@@ -156,14 +152,9 @@ impl Shape {
                     let fields = ctor
                         .payload_kinds(kind, &types.names)
                         .map_err(|_| "cannot specialize linked variant payload")?;
-                    let fragments = values && super::byte_values::is_fragments(id);
-                    let field = |kind: &Kind| match kind {
-                        Kind::Bytes if fragments => Ok(Self::Fragments),
-                        kind => payload(kind),
-                    };
                     cases.push((
                         Case::Named(id.clone(), ctor.case.clone()),
-                        Self::Product(fields.iter().map(field).collect::<Result<_, _>>()?),
+                        Self::Product(fields.iter().map(payload).collect::<Result<_, _>>()?),
                     ));
                     if cases.len() > 256 {
                         return Err("aggregate layout has too many alternatives");
@@ -219,7 +210,7 @@ impl Shape {
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) | Self::Rows { .. } | Self::Error | Self::Handle | Self::Fragments => 1,
+            Self::Leaf(_) | Self::Rows { .. } | Self::Error | Self::Handle => 1,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
@@ -287,7 +278,6 @@ impl Shape {
             }
             Self::Error => lane(Type::I64, Lane::Error),
             Self::Handle => lane(Type::I64, Lane::Handle),
-            Self::Fragments => lane(Type::BYTES, Lane::Fragments),
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
             Self::Tagged(cases) => {
                 lane(Type::I64, Lane::Value);

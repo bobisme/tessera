@@ -18,6 +18,18 @@ struct Storage {
 }
 
 impl Storage {
+    /// The chunks of a `std.bytes` builder. JSON builders hold other items.
+    fn chunks(&self) -> Option<impl Iterator<Item = &[u8]>> {
+        fn chunk(item: &Scalar) -> Option<&[u8]> {
+            match item {
+                Scalar::Bytes(chunk) => Some(chunk),
+                _ => None,
+            }
+        }
+        let bytes = self.keys.is_empty() && self.items.iter().all(|item| chunk(item).is_some());
+        bytes.then(|| self.items.iter().filter_map(chunk))
+    }
+
     fn prefix(&self, len: usize) -> Self {
         Self {
             items: self.items[..len].to_vec(),
@@ -70,8 +82,15 @@ impl Buffer {
 
 impl PartialEq for Buffer {
     fn eq(&self, other: &Self) -> bool {
-        self.len == other.len
-            && (Arc::ptr_eq(&self.storage, &other.storage) || self.snapshot() == other.snapshot())
+        if self.len == other.len && Arc::ptr_eq(&self.storage, &other.storage) {
+            return true;
+        }
+        let (left, right) = (self.snapshot(), other.snapshot());
+        match (left.chunks(), right.chunks()) {
+            // How bytes were divided into chunks is not part of the value.
+            (Some(left), Some(right)) => left.flatten().eq(right.flatten()),
+            _ => left == right,
+        }
     }
 }
 
@@ -129,6 +148,23 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn byte_chunks_compare_by_content() {
+        let build = |chunks: &[&str]| {
+            chunks.iter().fold(Buffer::default(), |buffer, chunk| {
+                let chunk = Scalar::Bytes(chunk.as_bytes().into());
+                buffer.push(chunk, None).unwrap()
+            })
+        };
+        assert_eq!(build(&["ab", "c"]), build(&["a", "bc"]));
+        assert_eq!(build(&["abc"]), build(&["a", "b", "c"]));
+        assert_ne!(build(&["ab", "c"]), build(&["ab", "d"]));
+        assert_ne!(build(&["ab"]), build(&["ab", "c"]));
+        // Other items keep their boundaries.
+        let one = Buffer::default().push(Scalar::Int(1), None).unwrap();
+        assert_ne!(one, one.push(Scalar::Int(1), None).unwrap());
     }
 
     #[test]

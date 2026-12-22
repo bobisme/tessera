@@ -84,6 +84,28 @@ main(s, b, n) : String × Bytes × Int → Result ({t}, {t}, Option ({t}), Keep,
 
 /// Programs whose failures or storage the template does not reach.
 const PROGRAMS: &[(&str, &str, &[&str])] = &[
+    // Equal contents and capacities, however they were appended.
+    (
+        "builder-equality",
+        "main(room, a, b) : (Int, Int) × Seq String × Seq String → Result (Bool, Bool, Bool, Bool) bytes.Error ←
+  left ← tryFold(add, bytes.builder(room.0)?, a)?
+  right ← tryFold(add, bytes.builder(room.1)?, b)?
+  next ← add(left, \"!\")?
+  Ok((left = right, Some(left) = Some(right), left ≠ next, bytes.finish(left) = bytes.finish(right)))
+
+add(kept, part) : bytes.Builder × String → Result bytes.Builder bytes.Error ← bytes.append(kept, encodeUtf8(part))
+",
+        &[
+            "[[9,9],[],[]]",
+            "[[9,8],[],[]]",
+            "[[9,9],[\"ab\",\"c\"],[\"a\",\"bc\"]]",
+            "[[9,8],[\"ab\",\"c\"],[\"a\",\"bc\"]]",
+            "[[9,9],[\"\",\"abc\"],[\"a\",\"\",\"b\",\"c\"]]",
+            "[[9,9],[\"ab\",\"c\"],[\"a\",\"bd\"]]",
+            "[[9,9],[\"ab\"],[\"a\",\"b\",\"c\"]]",
+            "[[9,9],[\"\"],[]]",
+        ],
+    ),
     // The old builder is read again, so an append must not change it.
     (
         "builder",
@@ -323,7 +345,6 @@ step(b, size, state, at) ←
         format!("⟨result: {}⟩\n", 3000 * (1 << 15))
     );
     older_package(root, backend, tools, "flat-bytes", BEFORE);
-    builder_equality(root, backend, tools, build);
 }
 
 /// Each round decodes a new text in two chunks, and fails to decode a part.
@@ -346,21 +367,6 @@ halves(raw) : Bytes → Result Int bytes.Error ←
   two ← bytes.utf8Feed(one.next, slice(1001, length(raw), raw))?
   Ok(length(one.text) + length(two.text))
 ";
-
-/// The interpreter compares the chunks of two builders, not their bytes.
-fn builder_equality(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
-    let source = root.join("builder-equality.tes");
-    let body = "main(n) : Int → Bool ← bytes.builder(n) = bytes.builder(3)\n";
-    fs::write(&source, format!("{HEADER}{body}")).unwrap();
-    let binary = root.join(format!("{backend}-builder-equality"));
-    let refused = build(backend, &source, &binary, tools).output().unwrap();
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        stderr.contains("byte builders are not compared"),
-        "{stderr}"
-    );
-    assert!(!refused.status.success() && !binary.exists());
-}
 
 const MISSING: &str = "does not advertise operations between String and Bytes";
 const EFFECTS: &str = "native-effects";

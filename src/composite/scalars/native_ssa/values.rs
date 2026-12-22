@@ -286,9 +286,6 @@ pub(super) fn operation<'a>(
                         _ if lane == Lane::Handle => {
                             return Err(refuse("streams and Seq Bytes values are not compared"));
                         }
-                        _ if lane == Lane::Fragments => {
-                            return Err(refuse("byte builders are not compared"));
-                        }
                         _ if lane == Lane::Error => {
                             let (callee, failure) =
                                 effects::compare_errors(origin, name, module, contracts)?;

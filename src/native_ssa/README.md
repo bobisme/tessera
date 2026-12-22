@@ -407,8 +407,8 @@ may join a character carried from the last chunk. Offsets into a String count
 characters and offsets into Bytes count bytes. A byte builder
 holds one owner with the bytes of every chunk so far, and an append extends it
 in place when nothing reads the old builder again, and needs a package with
-`bytes-extend`. The interpreter compares two builders chunk by chunk, which
-one owner cannot reproduce, so comparing them is refused. A package must
+`bytes-extend`. Two builders are equal if their capacities and their bytes
+are, however the bytes were appended. A package must
 advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 
