@@ -208,3 +208,86 @@ fn only_written_operators_are_mutated() {
         "{report}"
     );
 }
+
+#[test]
+fn alternatives() {
+    for (body, input, expected) in [
+        (
+            "f(x: String) → Int ← match x\n  \"true\" | \"false\" | \"null\" → 1\n  _ → 2\nmain(x: Int) → Int ← f(\"null\") * 100 + f(\"true\") * 10 + f(\"no\")",
+            "0",
+            "112",
+        ),
+        (
+            "f(x: Int) → Int ← match x\n  1 | 3 | 5..9 → 1\n  _ if x > 90 → 3\n  _ → 2\nmain(x: Int) → Int ← f(1) * 1000 + f(7) * 100 + f(x) * 10 + f(99)",
+            "4",
+            "1123",
+        ),
+        // At any depth, with names bound outside the alternatives.
+        (
+            "f(x: Option (Int, String)) → Int ← match x\n  Some((n, \"a\" | \"b\")) → n\n  None | Some((0 | 1, _)) → 50\n  Some(_) → 60\nmain(x: Int) → Int ← f(Some((x, \"b\"))) * 1000000 + f(Some((x, \"c\"))) * 10000 + f(Some((1, \"c\"))) * 100 + f(None())",
+            "4",
+            "4605050",
+        ),
+        (
+            "type Shape ← Circle(Int) | Square(Int) | Dot\nf(xs: Seq Shape) → Int ← match xs\n  [] | [Dot] → 1\n  [Circle(_) | Square(1..5), ..rest] → 10 + f2(rest)\n  _ → 3\nf2(xs: Seq Shape) → Int ← length(xs)\nmain(x: Int) → Int ← f([Square(x), Dot]) * 10000 + f([Square(9)]) * 100 + f([Dot])",
+            "4",
+            "110301",
+        ),
+        // Parentheses group, and every case is covered without a last `_`.
+        (
+            "type Color ← Red | Green | Blue\nf(x: Color, y: Bool) → Int ← match (x, y)\n  ((Red | Green), true) → 1\n  (Blue, _) | (_, false) → 2\nmain(x: Int) → Int ← f(Green, x > 1) * 100 + f(Red, false) * 10 + f(Blue, true)",
+            "4",
+            "122",
+        ),
+    ] {
+        assert_result(&format!("{body}\n"), input, expected);
+    }
+}
+
+#[test]
+fn mistakes_in_alternatives_are_explained() {
+    for (parameter, arms, expected) in [
+        (
+            "Option Int",
+            &["Some(n) | None → 1"][..],
+            "cannot bind names; use '_' or write an arm for each",
+        ),
+        (
+            "Int",
+            &["1 | 2 | 1 → 1", "_ → 2"],
+            "an alternative of this arm can never match",
+        ),
+        (
+            "Int",
+            &["1..5 → 1", "2 | 7 → 1", "_ → 2"],
+            "an alternative of this arm can never match",
+        ),
+        (
+            "(Int, String)",
+            &["(_, \"a\" | \"b\" | \"a\") → 1", "_ → 2"],
+            "an alternative of this arm can never match",
+        ),
+        (
+            "Int",
+            &["1 | 2 → 1", "2 | 1 → 3", "_ → 2"],
+            "unreachable match arm",
+        ),
+        ("Bool", &["true | \"a\" → 1", "_ → 2"], "String"),
+        (
+            "Option Int",
+            &["None | Some(0) → 1", "Some(1..9) → 2"],
+            "non-exhaustive match; missing Some(",
+        ),
+        ("Int", &["1 | → 1", "_ → 2"], "expected a name, found '→'"),
+    ] {
+        let message = refused_arms(parameter, arms);
+        assert!(message.contains(expected), "{arms:?}: {message}");
+    }
+}
+
+#[test]
+fn a_number_in_a_function_without_types_is_explained() {
+    let message = refused("up(xs) ← xs + 1\n");
+    let expected = "line 1: the number 1 needs a function with declared types";
+    assert!(message.contains(expected), "{message}");
+}

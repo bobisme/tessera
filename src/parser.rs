@@ -2047,6 +2047,14 @@ impl<'a> Parser<'a> {
     fn name(&mut self) -> Result<&'a str, String> {
         let (name, line) = self.current();
         if !identifier(name) {
+            if self.pos > 0
+                && self.scalars.is_none()
+                && name.starts_with(|c: char| c.is_ascii_digit())
+            {
+                return Err(format!(
+                    "line {line}: the number {name} needs a function with declared types, such as f(xs: Seq Int) → Int"
+                ));
+            }
             return Err(format!("line {line}: expected a name, found '{name}'"));
         }
         self.pos += 1;

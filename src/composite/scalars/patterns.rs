@@ -16,12 +16,13 @@ pub(crate) enum Pattern {
     Record(Vec<(String, Self)>),
     Case(Constructor, Vec<Self>),
     Sum(SumCase, Vec<Self>),
-    // The parser turns the next three into steps of the arm's guard. They
+    // The parser turns the rest into steps of the arm's guard. They
     // appear only in `Arm::complete`.
     Text(String),
     Rune(char, char),
     /// The first items, and whether more may follow.
     List(Vec<Self>, bool),
+    Or(Vec<Self>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +132,7 @@ impl Pattern {
     /// Whether some part needs a step of the guard to test it.
     pub(crate) fn tested_by_guard(&self) -> bool {
         match self {
-            Self::Text(_) | Self::Rune(..) | Self::List(..) => true,
+            Self::Text(_) | Self::Rune(..) | Self::List(..) | Self::Or(_) => true,
             Self::Tuple(items) | Self::Case(_, items) | Self::Sum(_, items) => {
                 items.iter().any(Self::tested_by_guard)
             }
@@ -150,6 +151,13 @@ impl Pattern {
         }
         Some(match (self, other) {
             (Self::Any, p) | (p, Self::Any) => p.clone(),
+            (Self::Or(items), p) | (p, Self::Or(items)) => {
+                let shared: Vec<_> = items.iter().filter_map(|item| item.intersect(p)).collect();
+                if shared.is_empty() {
+                    return None;
+                }
+                Self::Or(shared)
+            }
             (Self::Unit, Self::Unit) => Self::Unit,
             (Self::Bool(a), Self::Bool(b)) if a == b => Self::Bool(*a),
             (Self::Int(a, b), Self::Int(c, d)) if a <= d && c <= b => {
@@ -235,7 +243,7 @@ impl Pattern {
                 };
                 format!("matches!({value}, {pattern}){}", test_fields(value, fields))
             }
-            Self::Text(_) | Self::Rune(..) | Self::List(..) => {
+            Self::Text(_) | Self::Rune(..) | Self::List(..) | Self::Or(_) => {
                 unreachable!("the arm's guard tests this pattern")
             }
         }
@@ -248,7 +256,7 @@ impl Pattern {
                     || items.iter().any(|p| p.uses_removed_case(delta))
             }
             Self::Tuple(items) => items.iter().any(|p| p.uses_removed_case(delta)),
-            Self::Sum(_, items) | Self::List(items, _) => {
+            Self::Sum(_, items) | Self::List(items, _) | Self::Or(items) => {
                 items.iter().any(|p| p.uses_removed_case(delta))
             }
             Self::Record(fields) => fields.iter().any(|(_, p)| p.uses_removed_case(delta)),
@@ -264,6 +272,7 @@ impl Pattern {
             | (Self::Int(..), Kind::Int(_))
             | (Self::Text(_), Kind::String)
             | (Self::Rune(..), Kind::Rune) => return Ok(()),
+            (Self::Or(items), ty) => return items.iter().try_for_each(|p| p.validate(ty, types)),
             (Self::List(items, _), ty) if ty.linear_element().is_some() => {
                 let item = ty.linear_element().expect("a list type");
                 return items.iter().try_for_each(|p| p.validate(item, types));
@@ -305,6 +314,53 @@ impl Pattern {
             .into_iter()
             .zip(&kinds)
             .try_for_each(|(p, k)| p.validate(k, types))
+    }
+
+    fn children(&self) -> Vec<&Self> {
+        match self {
+            Self::Tuple(items)
+            | Self::Case(_, items)
+            | Self::Sum(_, items)
+            | Self::List(items, _) => items.iter().collect(),
+            Self::Record(fields) => fields.iter().map(|(_, p)| p).collect(),
+            _ => vec![],
+        }
+    }
+
+    fn with_child(&self, index: usize, child: Self) -> Self {
+        let mut whole = self.clone();
+        match &mut whole {
+            Self::Tuple(items)
+            | Self::Case(_, items)
+            | Self::Sum(_, items)
+            | Self::List(items, _) => items[index] = child,
+            Self::Record(fields) => fields[index].1 = child,
+            _ => unreachable!("only patterns with parts have children"),
+        }
+        whole
+    }
+
+    /// This pattern narrowed to each alternative inside it, with the same
+    /// pattern narrowed to the alternatives written before that one.
+    fn alternatives(&self) -> Vec<(Self, Option<Self>)> {
+        if let Self::Or(items) = self {
+            return items
+                .iter()
+                .enumerate()
+                .flat_map(|(i, item)| {
+                    let before = (i > 0).then(|| Self::Or(items[..i].to_vec()));
+                    std::iter::once((item.clone(), before)).chain(item.alternatives())
+                })
+                .collect();
+        }
+        let mut all = vec![];
+        for (i, child) in self.children().into_iter().enumerate() {
+            for (narrow, before) in child.alternatives() {
+                let before = before.map(|before| self.with_child(i, before));
+                all.push((self.with_child(i, narrow), before));
+            }
+        }
+        all
     }
 
     pub(super) fn matches(&self, value: &Scalar) -> bool {
@@ -642,6 +698,32 @@ impl Space<'_> {
         let Some((first, tail)) = query.split_first() else {
             return Ok(Some(vec![]));
         };
+        if let Pattern::Or(items) = first {
+            for item in items {
+                let query: Vec<_> = std::iter::once(item).chain(tail.iter().copied()).collect();
+                if let Some(found) = self.witness(kinds, rows, &query, budget, depth + 1)? {
+                    return Ok(Some(found));
+                }
+            }
+            return Ok(None);
+        }
+        if rows.iter().any(|row| matches!(row[0], Pattern::Or(_))) {
+            let mut split = vec![];
+            for row in rows {
+                let Pattern::Or(items) = row[0] else {
+                    split.push(row.clone());
+                    continue;
+                };
+                for item in items {
+                    split.push(
+                        std::iter::once(item)
+                            .chain(row[1..].iter().copied())
+                            .collect(),
+                    );
+                }
+            }
+            return self.witness(kinds, &split, query, budget, depth + 1);
+        }
         let qualify_case = matches!(kinds[0], Kind::ErrorSet(_));
         let heads = self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first]));
         let whole = heads.len() == 1 && matches!(heads[0].0, Head::Int(_) | Head::Rune(_));
@@ -695,6 +777,18 @@ impl Space<'_> {
                 .is_none()
             {
                 return Err(at_arm("unreachable match arm".into()));
+            }
+            for (narrow, before) in &arm.written().alternatives() {
+                let mut rows = rows.clone();
+                rows.extend(before.iter().map(|before| vec![before]));
+                if self
+                    .witness(kinds, &rows, &[narrow], &mut budget, 0)
+                    .map_err(at_arm)?
+                    .is_none()
+                {
+                    let error = "an alternative of this arm can never match";
+                    return Err(at_arm(error.into()));
+                }
             }
             if !arm.given_guard {
                 rows.push(vec![arm.written()]);

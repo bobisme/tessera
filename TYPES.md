@@ -845,6 +845,18 @@ the middle. A list pattern works on a `Seq` or a `Vec`, except that `..rest`
 needs a `Seq`. Text is compared exactly, without Unicode normalization, and a
 pattern cannot be an f-string.
 
+Write `|` between patterns that share an arm. It works at any depth:
+
+```tessera
+literal(word: String, depth: Int) → Bool ← match (word, depth)
+  ("true" | "false" | "null", 0 | 1) → true
+  _ → false
+```
+
+Joined patterns cannot bind names, so write `_` there or give each its own
+arm. One that can never match, because an earlier pattern covers it, is an
+error.
+
 Nested patterns are checked together. Every value of the subject's
 type must be covered by an unguarded arm, and a preceding set of unguarded
 arms must not make a later arm unreachable. An uncovered value is reported

@@ -26,6 +26,8 @@ enum Node<'a> {
     Text(String),
     Rune(char, char),
     List(Vec<Tree<'a>>, Rest<'a>),
+    /// Two or more patterns, any of which may match. They bind no names.
+    Or(Vec<Tree<'a>>),
 }
 
 #[derive(Clone, Copy)]
@@ -74,6 +76,7 @@ impl<'a> Tree<'a> {
                 self.children().iter().any(|(_, child)| child.refutable())
             }
             Node::List(items, rest) => !items.is_empty() || matches!(rest, Rest::None),
+            Node::Or(items) => items.iter().all(Self::refutable),
             _ => true,
         }
     }
@@ -98,6 +101,7 @@ impl<'a> Tree<'a> {
             Node::Text(text) => Pattern::Text(text.clone()),
             Node::Rune(lo, hi) => Pattern::Rune(*lo, *hi),
             Node::List(items, rest) => Pattern::List(all(items), !matches!(rest, Rest::None)),
+            Node::Or(items) => Pattern::Or(all(items)),
         }
     }
 }
@@ -350,6 +354,23 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(test);
             }
+            Node::Or(items) => {
+                let mut test = None;
+                for item in items {
+                    test = match test {
+                        None => self.test_pattern(value, item)?,
+                        Some(test) => {
+                            let rhs = self.lazy_block(|p| {
+                                Ok(p.test_pattern(value, item)?
+                                    .expect("a refutable pattern has a test"))
+                            })?;
+                            let either = ScalarOp::Logical { rhs, and: false };
+                            Some(self.scalar(test, either, item.span.clone())?)
+                        }
+                    };
+                }
+                return Ok(test);
+            }
             _ => return self.test_shape(value, tree).map(Some),
         };
         if lo == hi {
@@ -414,7 +435,10 @@ impl<'a> Parser<'a> {
         tree: &'t Tree<'a>,
         pending: &mut Vec<(Operand, &'t Tree<'a>)>,
     ) -> Result<(), String> {
-        if matches!(tree.node, Node::Text(_) | Node::Rune(..) | Node::List(..)) {
+        if matches!(
+            tree.node,
+            Node::Text(_) | Node::Rune(..) | Node::List(..) | Node::Or(_)
+        ) {
             pending.push((value, tree));
             return Ok(());
         }
@@ -441,7 +465,7 @@ impl<'a> Parser<'a> {
                 self.options.remove(name);
                 self.names.insert(name, value);
             }
-            (Node::Text(_) | Node::Rune(..) | Node::List(..), Some(pending)) => {
+            (Node::Text(_) | Node::Rune(..) | Node::List(..) | Node::Or(_), Some(pending)) => {
                 pending.push((value, tree));
             }
             (Node::List(items, rest), None) => {
@@ -502,7 +526,27 @@ impl<'a> Parser<'a> {
     ) -> Result<Tree<'a>, String> {
         let span = self.token_span(self.pos);
         let node = self.pattern_node(bindings, depth)?;
-        Ok(Tree { node, span })
+        let first = Tree { node, span };
+        if self.current().0 != "|" {
+            return Ok(first);
+        }
+        let span = first.span.clone();
+        let mut items = vec![first];
+        while self.eat("|") {
+            let span = self.token_span(self.pos);
+            let node = self.pattern_node(bindings, depth)?;
+            items.push(Tree { node, span });
+        }
+        if let Some(item) = items.iter().find(|item| item.binds()) {
+            return Err(format!(
+                "line {}: patterns joined by '|' cannot bind names; use '_' or write an arm for each",
+                item.span.line
+            ));
+        }
+        Ok(Tree {
+            node: Node::Or(items),
+            span,
+        })
     }
 
     fn pattern_binder(&mut self, bindings: &mut HashSet<&'a str>) -> Result<&'a str, String> {
@@ -588,9 +632,9 @@ impl<'a> Parser<'a> {
                 })
                 .unwrap_or(false);
             if !tuple {
-                let inner = self.pattern_node(bindings, depth + 1)?;
+                let inner = self.match_pattern(bindings, depth + 1)?;
                 self.expect(")")?;
-                return Ok(inner);
+                return Ok(inner.node);
             }
             let mut items = Vec::new();
             while !self.eat(")") {
