@@ -34,6 +34,9 @@ pub fn find(repository: &Path) -> Result<PathBuf, String> {
             Err(format!("TESSERA_LLVM_HELPER: no file {}", path.display()))
         };
     }
+    // The ancestors of a relative path stop at the working directory.
+    let repository =
+        &fs::canonicalize(repository).map_err(|e| format!("find {}: {e}", repository.display()))?;
     let mut digest = Sha256::new();
     for name in SOURCES {
         let path = repository.join("runtime/native_llvm").join(name);
