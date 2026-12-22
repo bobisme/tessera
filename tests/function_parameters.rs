@@ -307,3 +307,48 @@ fn generic_functions_work_across_modules() {
     let (ok, text) = tessera(&["run", "p.tes", "in"], dir.path());
     assert_eq!((ok, &*text), (true, "⟨result: [true, false]⟩\n"));
 }
+
+/// The state holds a long list whose items have a known length. Checking all of
+/// it at each step took over a second in a native build.
+#[test]
+fn a_declared_step_does_not_visit_the_whole_state() {
+    let start = "⟨n: 0 ∥ m: map(x ↦ [x], xs)⟩";
+    let dir = tempfile::tempdir().unwrap();
+    let count = 40_000;
+    let input = serde_json::to_string(&[(0..count).collect::<Vec<i64>>()]).unwrap();
+    fs::write(dir.path().join("in"), input).unwrap();
+    for (name, source) in [
+        (
+            "fold",
+            format!(
+                "run(f: (Type s × Type a → Type s), seed: Type s, xs: Seq (Type a)) → Type s ← fold(f, seed, xs)\nmain(xs: Seq Int) → Int ← run((s, x) ↦ ⟨n: s.n + x ∥ m: s.m⟩, {start}, xs).n\n"
+            ),
+        ),
+        (
+            "tryFold",
+            format!(
+                "go(xs) ← tryFold((s, x) ↦ if x < 0 then Err(x) else Ok(⟨n: s.n + x ∥ m: s.m⟩), {start}, xs)\nmain(xs: Seq Int) → Int ← match go(xs)\n  Ok(s) → s.n\n  Err(x) → x\n"
+            ),
+        ),
+    ] {
+        fs::write(dir.path().join("p.tes"), &source).unwrap();
+        let (ok, text) = tessera(&["build", "p.tes", "-o", name], dir.path());
+        assert!(ok, "{text}");
+        let expected = format!("⟨result: {}⟩\n", count * (count - 1) / 2);
+        for program in [env!("CARGO_BIN_EXE_tessera").into(), dir.path().join(name)] {
+            let started = std::time::Instant::now();
+            let mut command = Command::new(&program);
+            command.current_dir(dir.path());
+            if program.ends_with(name) {
+                command.stdin(fs::File::open(dir.path().join("in")).unwrap());
+            } else {
+                command.args(["run", "p.tes", "in"]);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
+            // Linear work takes well under 0.5 s; quadratic work takes over 7 s.
+            let elapsed = started.elapsed();
+            assert!(elapsed.as_secs() < 5, "{name} {program:?} took {elapsed:?}");
+        }
+    }
+}

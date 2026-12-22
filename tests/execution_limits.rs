@@ -210,8 +210,8 @@ fn resumption_keeps_iteration_charges_and_cancels_a_parked_child() {
             .map(|(value, _)| value);
         (result, provider.chosen)
     };
-    let work = 128;
-    let memory = 923;
+    let work = 140;
+    let memory = 977;
     let (result, chosen) = execute(ExecutionLimits {
         work: Some(work),
         memory: Some(memory),
@@ -315,21 +315,21 @@ fn limits_select_unfused_segment_dispatch_including_empty_segments() {
         .unwrap();
     assert!(success(explained).contains("fused checked Int add"));
     let first_exhaustion = exhausted(
-        run(fixture, input, &["--max-work=41"]),
+        run(fixture, input, &["--max-work=53"]),
         "work_steps",
-        41,
-        42,
+        53,
+        54,
     );
     assert_eq!(
         exhausted(
-            run(fixture, input, &["--max-work=41", "--strict-opt"]),
+            run(fixture, input, &["--max-work=53", "--strict-opt"]),
             "work_steps",
-            41,
-            42,
+            53,
+            54,
         ),
         first_exhaustion,
     );
-    for flags in [&["--max-work=42"][..], &["--max-work=42", "--strict-opt"]] {
+    for flags in [&["--max-work=54"][..], &["--max-work=54", "--strict-opt"]] {
         assert_eq!(
             success(run(fixture, input, flags)),
             "⟨checked: Ok([9, 0, 6])⟩",

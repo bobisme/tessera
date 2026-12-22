@@ -560,6 +560,23 @@ fn rust_check(value: &str, kind: &Kind, failure: &str) -> String {
     format!("check_value({value}, {kind}).map_err(|e| {failure})?;")
 }
 
+/// Check a value whose type is known to be `actual`. An equal type has nothing
+/// left to check, and a check in a loop would visit every item each time.
+fn check_from(actual: &Kind, value: &Scalar, expected: &Kind) -> Result<(), String> {
+    if actual == expected {
+        return Ok(());
+    }
+    collections::check_value(value, expected)
+}
+
+/// Generated code for `check_from`.
+fn rust_check_from(actual: &Kind, value: &str, kind: &Kind, failure: &str) -> String {
+    if actual == kind {
+        return String::new();
+    }
+    rust_check(value, kind, failure)
+}
+
 /// Generated code for a copy of the value at `place`, or for `place` itself
 /// when a reference is enough.
 fn rust_copy(place: String, borrow: bool, kind: &Kind) -> String {
@@ -3274,7 +3291,7 @@ impl Plan {
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
             ScalarOp::Ascribe(..) => {
-                collections::check_value(&values[step.src], &self.slots[i + 1])
+                check_from(&self.slots[step.src], &values[step.src], &self.slots[i + 1])
                     .map(|()| values[step.src].clone())
             }
             ScalarOp::ToSeq => {
@@ -3284,7 +3301,7 @@ impl Plan {
             ScalarOp::Construct(ctor, args) => args
                 .iter()
                 .zip(&ctor.checked_payload)
-                .try_for_each(|(&id, expected)| collections::check_value(&values[id], expected))
+                .try_for_each(|(&id, expected)| check_from(&self.slots[id], &values[id], expected))
                 .map(|()| {
                     Scalar::Variant(
                         ctor.nominal.clone(),
@@ -4797,7 +4814,7 @@ impl Plan {
                     let cells = rust_cells(&args.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>());
                     code.push('{');
                     for (id, expected) in args.iter().zip(&ctor.checked_payload) {
-                        code.push_str(&rust_check(&format!("&v{id}"), expected, &format!("{site}.fail(FailureClass::{class:?}, e)")));
+                        code.push_str(&rust_check_from(&self.slots[*id], &format!("&v{id}"), expected, &format!("{site}.fail(FailureClass::{class:?}, e)")));
                     }
                     if args.is_empty() {
                         let value = format!("Scalar::Variant({}.clone(), {:?}.into(), [].into())", ctor.nominal.rust_ref(), ctor.case);
@@ -4808,7 +4825,7 @@ impl Plan {
                         write!(code, "Scalar::Variant({}.clone(), {case}.clone(), {cells}.into())}}", ctor.nominal.rust_ref()).unwrap();
                     }
                 }
-                ScalarOp::Ascribe(..) => write!(code, "{{{}{}}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)")), rust_copy(format!("(&v{src})"), borrowed, kind)).unwrap(),
+                ScalarOp::Ascribe(..) => write!(code, "{{{}{}}}", rust_check_from(&self.slots[src], &format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)")), rust_copy(format!("(&v{src})"), borrowed, kind)).unwrap(),
                 ScalarOp::ToSeq => write!(code, "{{let value = to_seq(&v{src}, {}); {}value}}", kind.rust_ref(), rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
                 ScalarOp::MatchProject(field) => {
                     let index = field.native_index(&self.slots[src]);

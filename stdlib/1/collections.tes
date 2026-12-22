@@ -20,10 +20,10 @@ pub mapMerge(left, right) ← mapFromEntries(append(mapEntries(left), mapEntries
 pub multimapFromEntries(entries) ← groupEntries(entries)
 
 ## Call keyOf once per item in source order, then group by first key appearance.
-pub groupBy(keyOf, items) ← multimapFromEntries(map(item ↦ (keyOf(item), item), items))
+pub groupBy(keyOf: (Type item → Type key), items: Seq (Type item)) → Map (Type key) (Seq (Type item)) ← multimapFromEntries(map(item ↦ (keyOf(item), item), items))
 
 ## Group first, then fold each group from seed in first-key-appearance order.
-pub aggregateBy(keyOf, step, seed, items) ←
+pub aggregateBy(keyOf: (Type item → Type key), step: (Type state × Type item → Type state), seed: Type state, items: Seq (Type item)) → Map (Type key) (Type state) ←
   grouped ← groupBy(keyOf, items)
   mapFromEntries(map(entry ↦ aggregateGroup(step, seed, entry), mapEntries(grouped)))
 

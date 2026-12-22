@@ -36,7 +36,7 @@ noNames() → Seq String ← []
 ## Read one chunk, calling `step(value, row)` for each row it completes.
 ## `step` returns `Ok(next)` or an error made with `reject`. The result holds
 ## the new value and the reader for the next chunk. Chunks can end anywhere.
-pub feed(step, value, reader, chunk) ←
+pub feed(step: (Type a × Row → Result (Type a) Error), value: Type a, reader: Reader, chunk: Bytes) → Result ⟨value: Type a ∥ reader: Reader⟩ Error ←
   match reader
     CsvReader(state) → feedState(step, value, state, chunk)
 
@@ -79,7 +79,7 @@ readText(step, value, state, added) ←
   Ok(⟨value: read.value ∥ state: held⟩)
 
 ## End the input. The last row does not need a newline. Returns the final value.
-pub finish(step, value, reader) ←
+pub finish(step: (Type a × Row → Result (Type a) Error), value: Type a, reader: Reader) → Result (Type a) Error ←
   match reader
     CsvReader(state) → finishState(step, value, state)
 
@@ -95,7 +95,7 @@ finishState(step, value, state) ←
       if length(read.state.header) = 0 then Err(problem(read.state, state.received, MissingHeader)) else Ok(read.value)
 
 ## Read a complete file held in memory.
-pub read(step, value, limits, required, input) ←
+pub read(step: (Type a × Row → Result (Type a) Error), value: Type a, limits: Limits, required: Seq String, input: Bytes) → Result (Type a) Error ←
   reader ← start(limits, required)?
   fed ← feed(step, value, reader, input)?
   finish(step, fed.value, fed.reader)

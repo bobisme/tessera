@@ -220,6 +220,14 @@ impl Kind {
         }
     }
 
+    /// The type of a successful value, or this type if it cannot fail.
+    pub(super) fn ok_or_self(&self) -> &Self {
+        match self {
+            Self::Result(ok, _) => ok,
+            kind => kind,
+        }
+    }
+
     pub(super) fn needs_interpreter(&self) -> bool {
         matches!(
             self,

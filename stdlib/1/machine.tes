@@ -1,3 +1,4 @@
+pub use super.segmented (Segments)
 use super.segmented (count, fromNested, offsets, values)
 use super.seq (append, mapIndexed)
 
@@ -34,7 +35,7 @@ visit(step, previous, event) ←
 
 ## Scan independent histories with a pure step and one initial state per segment.
 ## A count mismatch reports (expected, actual) before running any transitions.
-pub scanMachineBatch(step, initials, histories) ←
+pub scanMachineBatch(step: (Type state × Type event → Result (Option ⟨state: Type state ∥ commands: Type commands⟩) (Type error)), initials: Seq (Type state), histories: Segments[Type event]) → Result (Segments[⟨state: Type state ∥ outcome: Result (Option (Type commands)) (Type error)⟩]) ⟨expected: Int ∥ actual: Int⟩ ←
   expected ← count(histories)
   actual ← length(initials)
   if expected ≠ actual then Err(⟨expected: expected ∥ actual: actual⟩) else Ok(scanBatch(step, initials, offsets(histories), values(histories)))
@@ -49,7 +50,7 @@ scanJob(step, job, events) ← match job
 ## Scan the original, then branch each (keep, replacement) edit from it.
 ## Output segment zero is the original; following segments are edits in order.
 ## An invalid prefix reports (edit index, keep, original length) before any scans.
-pub scanMachineEdits(step, initial, original, edits) ←
+pub scanMachineEdits(step: (Type state × Type event → Result (Option ⟨state: Type state ∥ commands: Type commands⟩) (Type error)), initial: Type state, original: Seq (Type event), edits: Seq (Int, Seq (Type event))) → Result (Segments[⟨state: Type state ∥ outcome: Result (Option (Type commands)) (Type error)⟩]) ⟨index: Int ∥ keep: Int ∥ originalLength: Int⟩ ←
   size ← length(original)
   valid ← foldWhile((index, edit) ↦ validateEdit(index, size, edit), 0, edits)
   if valid = length(edits) then Ok(scanEdits(step, initial, original, edits)) else invalidEdit(valid, size, edits[valid])

@@ -2,7 +2,7 @@
 //! statement indices belong to this plan only; a durable schema must assign
 //! logical identities and validate types and resources independently.
 use super::super::{
-    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, collections, origins,
+    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, check_from, origins,
     repetition::{Advance, Cursor},
     resources,
     sums::linear_items,
@@ -537,9 +537,10 @@ impl Plan {
                 output.push(abrupt_value(result)?);
                 Ok((Scalar::Unit, false))
             }
-            ScalarOp::TryFold { seed, .. } => match abrupt_value(result)? {
+            ScalarOp::TryFold { seed, body, .. } => match abrupt_value(result)? {
                 Scalar::Result(Ok(state)) => {
-                    collections::check_value(&state, &self.slots[*seed])
+                    let actual = self.slots[body.result].ok_or_self();
+                    check_from(actual, &state, &self.slots[*seed])
                         .map_err(|error| loop_failure(step, FailureClass::Postcondition, error))?;
                     Ok((state.as_ref().clone(), false))
                 }

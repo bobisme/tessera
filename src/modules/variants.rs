@@ -201,9 +201,6 @@ impl Project {
         let names = self.nominal_names();
         for def in &self.files[file].module.definitions {
             if def.public && !def.is_type_declaration() && def.signature.is_empty() {
-                if super::stdlib::inferred_scalar_callback(file, &def.name.text) {
-                    continue;
-                }
                 let target = Target {
                     module: file.to_owned(),
                     definition: Some(def.name.text.clone()),

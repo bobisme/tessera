@@ -84,7 +84,8 @@ impl Plan {
             }
             ScalarOp::TryFold { seed, arguments: [state, item], body } => {
                 let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
-                let check = super::rust_check(
+                let check = super::rust_check_from(
+                    self.slots[body.result].ok_or_self(),
                     "next",
                     &self.slots[*seed],
                     &format!("{site}.fail(FailureClass::Postcondition, e)"),

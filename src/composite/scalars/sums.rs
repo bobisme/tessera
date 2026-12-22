@@ -1,4 +1,4 @@
-use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, collections};
+use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp};
 use crate::observe::coverage::ScalarEvent;
 use crate::{ExecutionFailure, FailureClass};
 use std::sync::Arc;
@@ -325,7 +325,8 @@ impl Plan {
             let result = self.eval_boundary::<RECORD>(body, run, record)?;
             match result {
                 Scalar::Result(Ok(next)) => {
-                    collections::check_value(&next, &self.slots[*seed]).map_err(|error| {
+                    let actual = self.slots[body.result].ok_or_self();
+                    super::check_from(actual, &next, &self.slots[*seed]).map_err(|error| {
                         let mut failure =
                             ExecutionFailure::new(FailureClass::Postcondition, "tryFold", error);
                         failure.declaration = step.origin.clone().map(Box::new);

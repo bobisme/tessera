@@ -123,17 +123,6 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     }
 }
 
-/// These toolchain combinators are specialized and checked at each call.
-/// Explicit signatures cannot yet describe a higher-order parameter (bn-3b7e).
-pub(super) fn inferred_scalar_callback(file: &Path, name: &str) -> bool {
-    match file.strip_prefix(root()).ok().and_then(Path::to_str) {
-        Some("csv.tes") => matches!(name, "feed" | "finish" | "read"),
-        Some("segmented.tes") => matches!(name, "mapValues" | "reduce" | "scanAfter"),
-        Some("machine.tes") => matches!(name, "scanMachineBatch" | "scanMachineEdits"),
-        _ => false,
-    }
-}
-
 /// Only toolchain-owned declarations can introduce these intrinsics.
 pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
     match (file.strip_prefix(root()).ok()?.to_str()?, name) {

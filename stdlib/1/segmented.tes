@@ -40,13 +40,13 @@ pub get(index, segments) : Int × Segments[Type item] → Option (Seq (Type item
 getValid(index, positions, items) ← slice(positions[index], positions[index+1], items)
 
 ## Map each value in flat order, keeping the same boundaries.
-pub mapValues(mapper, segments) ← match segments
+pub mapValues(mapper: (Type a → Type b), segments: Segments[Type a]) → Segments[Type b] ← match segments
   SegmentStorage(positions, items) → SegmentStorage(positions, map(mapper, items))
 
 ## Fold from seed once per segment. An empty segment produces seed.
-pub reduce(step, seed, segments) ← match segments
+pub reduce(step: (Type state × Type item → Type state), seed: Type state, segments: Segments[Type item]) → Seq (Type state) ← match segments
   SegmentStorage(positions, items) → reduceSegments(step, seed, positions, items)
 
 ## Scan after each item, restarting from seed at every boundary.
-pub scanAfter(step, seed, segments) ← match segments
+pub scanAfter(step: (Type state × Type item → Type state), seed: Type state, segments: Segments[Type item]) → Segments[Type state] ← match segments
   SegmentStorage(positions, items) → SegmentStorage(positions, scanSegments(step, seed, positions, items))
