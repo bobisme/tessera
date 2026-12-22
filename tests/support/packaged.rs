@@ -228,3 +228,9 @@ pub fn each<T: Sync>(items: &[T], check: impl Fn(&T) + Sync) {
         }
     });
 }
+
+/// LLVM if its helper has been built, else Cranelift.
+#[allow(dead_code)]
+pub fn optimized() -> &'static str {
+    distribution::llvm_helper::backends().pop().unwrap()
+}

@@ -14,7 +14,7 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, call, diagnostic, each, limited, text};
+use packaged::{Packaged, call, diagnostic, each, limited, optimized, text};
 
 const MAX: &str = "9223372036854775807";
 
@@ -408,7 +408,7 @@ fn allocations_do_not_grow_with_the_items() {
     for (index, source) in programs.into_iter().enumerate() {
         let name = format!("allocations-{index}");
         let program = packaged.program(&name, source);
-        let (built, binary) = packaged.build(&program, "llvm");
+        let (built, binary) = packaged.build(&program, optimized());
         assert!(built.status.success(), "{built:?}");
         let count = |rows: i64| {
             let mut command = limited(&binary);
@@ -469,7 +469,7 @@ fn lifted_bodies_finish_their_blocks() {
     each(&programs, |(name, result, body)| {
         let source = format!("{views}f(x,k) : Matrix Real m 4 × Vec Real 4 → {result} ← {body}\n");
         let program = packaged.program(name, &source);
-        let (built, binary) = packaged.build(&program, "llvm");
+        let (built, binary) = packaged.build(&program, optimized());
         assert!(built.status.success(), "{built:?}");
         let mut command = limited(&binary);
         command.env("TESSERA_NATIVE_REUSE_STATS", "1");
