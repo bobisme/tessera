@@ -327,6 +327,7 @@ step(b, size, state, at) ←
         format!("⟨result: {}⟩\n", 3000 * (1 << 15))
     );
     older_package(root, backend, tools);
+    builder_equality(root, backend, tools, build);
 }
 
 /// Each round decodes a new text in two chunks, and fails to decode a part.
@@ -349,6 +350,21 @@ halves(raw) : Bytes → Result Int bytes.Error ←
   two ← bytes.utf8Feed(one.next, slice(1001, length(raw), raw))?
   Ok(length(one.text) + length(two.text))
 ";
+
+/// The interpreter compares the chunks of two builders, not their bytes.
+fn builder_equality(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>) {
+    let source = root.join("builder-equality.tes");
+    let body = "main(n) : Int → Bool ← bytes.builder(n) = bytes.builder(3)\n";
+    fs::write(&source, format!("{HEADER}{body}")).unwrap();
+    let binary = root.join(format!("{backend}-builder-equality"));
+    let refused = build(backend, &source, &binary, tools).output().unwrap();
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("byte builders are not compared"),
+        "{stderr}"
+    );
+    assert!(!refused.status.success() && !binary.exists());
+}
 
 /// A package from before these operations refuses them before a link.
 fn older_package(root: &Path, backend: &str, tools: &Path) {

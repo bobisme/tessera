@@ -3,7 +3,7 @@
 use super::{sequence, *};
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, TextOp},
+    composite::scalars::{ByteOp, Nominal, TextOp},
     native_ssa::{bytes::Helper, text::Helper as TextHelper},
 };
 
@@ -43,6 +43,13 @@ pub(super) enum Operation {
     /// The text of a successful decode, or the fallback.
     Or(usize),
     ErrorOffset(SiteId),
+}
+
+/// The private storage of a `std.bytes` builder.
+pub(super) fn is_fragments(id: &Nominal) -> bool {
+    id.name == "Fragments"
+        && id.module.starts_with("tessera-std:")
+        && id.module.ends_with("bytes.tes")
 }
 
 pub(super) fn operation(
