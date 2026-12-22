@@ -42,23 +42,33 @@ impl NativeArray<'_> {
                 last_use[*slot] = Some(index);
             } else if let StepAction::Reshape { source, axes } = action {
                 last_use[*source] = Some(index);
-                for axis in axes {
-                    match axis {
-                        ViewAxis::Slot(slot, _) => last_use[*slot] = Some(index),
-                        ViewAxis::Product(factors) => {
-                            for factor in factors {
-                                if let ViewFactor::Slot(slot, _) = factor {
-                                    last_use[*slot] = Some(index);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+                for slot in axes.iter().flat_map(map::axis_slots) {
+                    last_use[slot] = Some(index);
                 }
             } else if let StepAction::Slice { source, .. } | StepAction::Take { source, .. } =
                 action
             {
                 last_use[*source] = Some(index);
+            }
+        }
+        for (index, action) in self.steps.iter().enumerate() {
+            match action {
+                // Zero items and a lifted body observe these slots at any
+                // point up to the end of the map.
+                StepAction::Each(each) => {
+                    let extents = each.empty.iter().flatten().filter_map(|axis| match axis {
+                        map::EmptyAxis::Extent(calls::Extent::Axis(slot, _)) => Some(slot),
+                        _ => None,
+                    });
+                    let lifted = each.lifted.iter().flat_map(|lifted| &lifted.uses);
+                    for &slot in extents.chain(lifted).chain([&each.source]) {
+                        last_use[slot] = last_use[slot].max(Some(each.end));
+                    }
+                }
+                StepAction::Stack { result, .. } => {
+                    last_use[*result] = last_use[*result].max(Some(index));
+                }
+                _ => {}
             }
         }
         for &(_, slot) in &self.fields {
@@ -102,6 +112,7 @@ impl NativeArray<'_> {
                 }
                 StepAction::Layout(_) => Err("whole-buffer-kernel"),
                 StepAction::Result { .. } => Err("reverse-pass"),
+                StepAction::Each(_) | StepAction::Stack { .. } => Err("map-boundary"),
             }
         };
         let mut barrier = |start, before, reason| {
@@ -234,6 +245,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Embedding => "embedding",
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::Exp { .. } => "unary-exp",
-        Kernel::Abs => "unary-abs",
+        Kernel::Abs { .. } => "unary-abs",
     }
 }

@@ -13,211 +13,11 @@
 #[path = "support/differential.rs"]
 #[allow(dead_code)]
 mod differential;
-#[path = "../examples/native-runtime-distribution.rs"]
-#[allow(dead_code)]
-mod distribution;
+#[path = "support/packaged.rs"]
+mod packaged;
 
-use serde_json::Value;
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
-};
-
-const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
-const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
-const NATIVE: [&str; 2] = ["cranelift", "llvm"];
-
-fn call(command: &mut Command, input: &str) -> Output {
-    let mut child = command
-        .env("CUDA_VISIBLE_DEVICES", "")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
-        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
-    }
-    child.wait_with_output().unwrap()
-}
-
-fn diagnostic(output: &Output) -> Value {
-    serde_json::from_slice(&output.stderr)
-        .unwrap_or_else(|error| panic!("no JSON diagnostic: {error}\n{output:?}"))
-}
-
-struct Packaged {
-    dir: tempfile::TempDir,
-}
-
-struct Program<'a> {
-    name: &'a str,
-    source: PathBuf,
-    /// The entry to build when the source has no `main`.
-    only: Option<&'a str>,
-}
-
-impl Program<'_> {
-    fn select(&self, command: &mut Command) {
-        if let Some(entry) = self.only {
-            command.args(["--only", entry]);
-        }
-    }
-}
-
-impl Packaged {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = dir.path().join("runtime");
-        fs::create_dir(&runtime).unwrap();
-        let core =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
-        let requirement = distribution::build_shared(&runtime, &core, "cc").unwrap();
-        fs::write(dir.path().join("requirement.json"), requirement).unwrap();
-        Self { dir }
-    }
-
-    fn build(&self, program: &Program<'_>, backend: &str) -> (Output, PathBuf) {
-        let root = self.dir.path();
-        let binary = root.join(format!("{}-{backend}", program.name));
-        let mut command = Command::new(TESSERA);
-        command.arg("build").arg(&program.source).arg("--json");
-        program.select(&mut command);
-        command.args(["--backend", backend, "-o"]).arg(&binary);
-        if backend != "rust" {
-            command.arg("--runtime-dir").arg(root.join("runtime"));
-            command
-                .arg("--runtime-requirement")
-                .arg(root.join("requirement.json"));
-        }
-        (call(&mut command, ""), binary)
-    }
-
-    /// Build the program once per backend and compare every input. Returns
-    /// the interpreter's JSON run of each input.
-    fn compare(&self, program: &Program<'_>, cases: &[(&str, &str)]) -> Vec<Output> {
-        let name = program.name;
-        let binaries = ["rust", NATIVE[0], NATIVE[1]].map(|backend| {
-            let (built, binary) = self.build(program, backend);
-            assert!(built.status.success(), "{name} {backend}: {built:?}");
-            (backend, binary)
-        });
-        let compare = |&(dims, input): &(&str, &str), json: bool| {
-            let options = |command: &mut Command| {
-                if !dims.is_empty() {
-                    command.args(["--dims", dims]);
-                }
-                if json {
-                    command.arg("--json");
-                }
-            };
-            let mut reference = Command::new(TESSERA);
-            reference.arg("run").arg(&program.source).arg("-");
-            program.select(&mut reference);
-            options(&mut reference);
-            let expected = call(&mut reference, input);
-            for (backend, binary) in &binaries {
-                let stock = *backend == "rust";
-                // Stock text omits the file (bn-3fa3), and stock builds fail
-                // on an Err from an entry other than main (bn-3h4r).
-                let returned = text(&expected.stdout).starts_with("⟨result: Err(");
-                if stock && (!json || program.only.is_some() && returned) {
-                    continue;
-                }
-                let mut command = Command::new(binary);
-                options(&mut command);
-                if !stock && Path::new(HEAP_CHECK).exists() {
-                    command.env("LD_PRELOAD", HEAP_CHECK);
-                    let tunables = "glibc.malloc.check=3:glibc.malloc.perturb=165";
-                    command.env("GLIBC_TUNABLES", tunables);
-                }
-                let actual = call(&mut command, input);
-                let context = format!("{name} {backend} dims={dims:?} {input:?} json={json}");
-                assert_eq!(
-                    (actual.status.code(), text(&actual.stdout)),
-                    (expected.status.code(), text(&expected.stdout)),
-                    "{context}: {}",
-                    text(&actual.stderr)
-                );
-                if stock && !expected.status.success() {
-                    // Stock Rust orders the fields differently.
-                    assert_eq!(diagnostic(&actual), diagnostic(&expected), "{context}");
-                } else {
-                    assert_eq!(text(&actual.stderr), text(&expected.stderr), "{context}");
-                }
-            }
-            expected
-        };
-        // Text output differs from JSON only in how a failure prints, so one
-        // success is enough to compare in both modes.
-        let mut printed = false;
-        cases
-            .iter()
-            .map(|case| {
-                let expected = compare(case, true);
-                if !expected.status.success() || !printed {
-                    compare(case, false);
-                    printed |= expected.status.success();
-                }
-                expected
-            })
-            .collect()
-    }
-
-    /// Every native backend must refuse with this operation and message, and
-    /// leave no executable, while the interpreter runs the program.
-    fn refuses(&self, program: &Program<'_>, input: (&str, &str), expected: (&str, &str)) {
-        let name = program.name;
-        let mut reference = Command::new(TESSERA);
-        reference.arg("run").arg(&program.source).arg("-");
-        if !input.0.is_empty() {
-            reference.args(["--dims", input.0]);
-        }
-        let reference = call(&mut reference, input.1);
-        assert!(reference.status.success(), "{name}: {reference:?}");
-        for backend in NATIVE {
-            let (built, binary) = self.build(program, backend);
-            assert_eq!(built.status.code(), Some(1), "{name} {backend}: {built:?}");
-            assert!(built.stdout.is_empty() && !binary.exists(), "{name}");
-            let failure = diagnostic(&built);
-            assert_eq!(failure["class"], "unsupported_target", "{name}: {failure}");
-            assert_eq!(failure["operation"], expected.0, "{name}: {failure}");
-            let message = failure["message"].as_str().unwrap();
-            assert!(message.contains(expected.1), "{name}: {message}");
-        }
-    }
-
-    fn program<'a>(&self, name: &'a str, text: &str) -> Program<'a> {
-        let source = self.dir.path().join(format!("{name}.tes"));
-        fs::write(&source, text).unwrap();
-        Program {
-            name,
-            source,
-            only: None,
-        }
-    }
-}
-
-fn text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes).unwrap()
-}
-
-/// Programs are independent, and most of their time is one stock build.
-fn each<T: Sync>(items: &[T], check: impl Fn(&T) + Sync) {
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    check(item);
-                }
-            });
-        }
-    });
-}
+use packaged::{Packaged, Program, diagnostic, each};
+use std::path::Path;
 
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
@@ -238,6 +38,8 @@ fn generated_array_cases_match_in_packaged_builds() {
                 .unwrap(),
             source,
             only: None,
+            stock: true,
+            fusion: false,
         };
         let outcomes = packaged.compare(&built, &inputs);
         assert_eq!(outcomes.len(), cases.len());
@@ -280,6 +82,23 @@ f(x) : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ off
   ⟨strided: a().flat ∥ compacted: b().copied ∥ offset: c().flat⟩
 ",
         &[("", "0 1 2 3 4 5 6 7 8 9 10 11")],
+    ),
+    (
+        "captured-row-maps",
+        include_str!("fixtures/native-coverage/map-rows.tes"),
+        &[
+            ("", "1 2 3 4 10 20"),
+            ("", "10 20"),
+            ("", "1 2 3 9223372036854775807 10 20"),
+        ],
+    ),
+    (
+        "nested-row-map",
+        "inc(x) ← x + 1
+row(x) ← map(inc,x)
+f(x) : Matrix Int m 2 → Matrix Int m 2 ← mapRows(row,x)
+",
+        &[("m=2", "1 2 3 4"), ("m=0", ""), ("", "1 2 3 9223372036854775807")],
     ),
     (
         "matmul",
@@ -505,24 +324,8 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// Ranked maps are bn-3pvq, dense values inside a program bn-lsy2, and
-/// `fromRunes` bn-2mgn.
+/// Dense values inside a program are bn-lsy2, and `fromRunes` is bn-2mgn.
 const REFUSED: &[Refusal] = &[
-    (
-        "captured-row-maps",
-        include_str!("fixtures/native-coverage/map-rows.tes"),
-        ("", "1 2 3 4 10 20"),
-        ("mapRows", RANKED),
-    ),
-    (
-        "nested-row-map",
-        "inc(x) ← x + 1
-row(x) ← map(inc,x)
-f(x) : Matrix Int m 2 → Matrix Int m 2 ← mapRows(row,x)
-",
-        ("m=2", "1 2 3 4"),
-        ("mapRows", RANKED),
-    ),
     (
         "collection-values",
         include_str!("fixtures/collection-values.tes"),
@@ -609,7 +412,6 @@ bump(r) ← ⟨r ∥ price: r.price + 1⟩
         ("fromRunes", OUTSIDE),
     ),
 ];
-const RANKED: &str = "outside the native array subset";
 const DENSE: &str = "native collections require admitted flat Int, Rune or String layouts";
 const OUTSIDE: &str = "operation is outside the native scalar subset";
 
@@ -641,6 +443,8 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
             name,
             source: Path::new(env!("CARGO_MANIFEST_DIR")).join(NESTED),
             only: Some(name),
+            stock: true,
+            fusion: false,
         };
         let outcomes = packaged.compare(&program, cases);
         assert!(outcomes.iter().any(|run| run.status.success()), "{name}");

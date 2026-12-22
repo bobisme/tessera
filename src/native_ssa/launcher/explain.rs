@@ -106,6 +106,28 @@ fn explain_array(
                 stage.index, stage.operands[0]
             )
             .unwrap(),
+            Action::Each => {
+                let each = stage.each.as_ref().expect("decoded map stage");
+                let blocks = each.lifted.as_ref().map(|lifted| lifted.boundaries.len());
+                writeln!(
+                    out,
+                    "each source-slot={} body-stages={}..{} blocks={}",
+                    stage.index,
+                    index + 1,
+                    each.end,
+                    match blocks {
+                        Some(stages) => format!("lifted stages={stages} on-failure=ordered"),
+                        None => "none".into(),
+                    }
+                )
+                .unwrap()
+            }
+            Action::Stack => writeln!(
+                out,
+                "stack source-slot={} map-stage={}",
+                stage.index, stage.operands[0]
+            )
+            .unwrap(),
             Action::Layout => {
                 let layout = stage.layout.as_ref().expect("decoded layout stage");
                 writeln!(
@@ -155,6 +177,8 @@ fn explain_array(
                     Action::Input
                     | Action::Alias
                     | Action::Layout
+                    | Action::Each
+                    | Action::Stack
                     | Action::Result
                     | Action::Flatten
                     | Action::Reshape

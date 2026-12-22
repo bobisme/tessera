@@ -26,6 +26,7 @@ enum ScalarProfile {
 pub(crate) struct Launcher {
     entry: FunctionId,
     array_functions: Option<usize>,
+    array_maps: bool,
     text: bool,
     snapshots: bool,
     flat: bool,
@@ -236,6 +237,7 @@ impl Launcher {
             entry,
             bytes,
             array_functions: None,
+            array_maps: false,
             text,
             snapshots,
             flat: false,
@@ -245,13 +247,18 @@ impl Launcher {
         })
     }
 
-    pub(crate) fn array(functions: usize, bytes: Vec<u8>) -> Result<Self, ExecutionFailure> {
+    pub(crate) fn array(
+        functions: usize,
+        maps: bool,
+        bytes: Vec<u8>,
+    ) -> Result<Self, ExecutionFailure> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
             return Err(metadata_too_large());
         }
         Ok(Self {
             entry: FunctionId(0),
             array_functions: Some(functions),
+            array_maps: maps,
             bytes,
             text: false,
             snapshots: false,
@@ -260,6 +267,10 @@ impl Launcher {
             provider: None,
             error_set: false,
         })
+    }
+
+    pub(crate) fn uses_array_maps(&self) -> bool {
+        self.array_maps
     }
 
     pub(crate) fn uses_text(&self) -> bool {

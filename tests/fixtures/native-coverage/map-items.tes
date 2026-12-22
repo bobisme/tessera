@@ -1,0 +1,8 @@
+# Maps over the items of a vector and the rows of a matrix. Items run in
+# order, and each runs its whole body before the next one starts.
+row(k) ← r ↦ map(a ↦ a * 2 + sum(r), r) + k
+
+main(x,k) : Matrix Int m n × Vec Int n → ⟨rows: Matrix Int m n ∥ sums: Vec Int m ∥ total: Int⟩ ←
+  rows ← mapRows(row(k), x)
+  sums ← map(a ↦ abs(a) + 1, mapRows(r ↦ sum(r), rows))
+  ⟨rows: rows ∥ sums: sums ∥ total: sum(sums)⟩

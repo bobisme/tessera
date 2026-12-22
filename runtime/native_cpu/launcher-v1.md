@@ -320,6 +320,14 @@ helper origins. Matrix lanes distinguish product from accumulation failures
 through their site IDs; stock matrix diagnostics omit the cell number.
 Invalid status, lane or site values are infrastructure failures.
 
+The `array-maps` feature adds stage tags 21 (`Each`) and 22 (`Stack`). They delimit the body of `map` or
+`mapRows`. `Each` names its source slot and its closing stage, the result axes
+for a source without items, and optionally the same body lifted over a block of
+items. Intervals must nest. A lifted stage has blank diagnostics: if one fails,
+its block runs again through the ordinary stages, one item at a time. With
+`TESSERA_NATIVE_REUSE_STATS=1`, `native-array-maps blocks=N reruns=M` counts
+the lifted blocks and the maps that fell back.
+
 ## Execution profile
 
 `application [INPUT|-] [--dims m=2,n=3] [--json]` uses stock UTF-8

@@ -3,8 +3,8 @@
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
 use super::array_wire::{
-    Action, Array, Boundary, Cells, Check, Contract, Diagnostic, Extent, Fusion, Layout, Stage,
-    ViewAxis, ViewFactor, buffer_count,
+    Action, Array, Boundary, Cells, Check, Contract, Diagnostic, Each, EmptyAxis, Extent, Fusion,
+    Layout, Stage, ViewAxis, ViewFactor, buffer_count,
 };
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
@@ -207,6 +207,592 @@ pub(super) fn run(
     }?)
 }
 
+/// Buffers of finished items, for the next item of a map to use.
+struct Pool<T>(Vec<Vec<T>>);
+
+impl<T: Cell> Pool<T> {
+    /// A buffer of `len` cells whose contents are unspecified but initialized.
+    fn take(&mut self, len: usize, allocations: &mut usize) -> Result<Vec<T>, Failure<'static>> {
+        let fit = (0..self.0.len())
+            .filter(|&at| len != 0 && self.0[at].capacity() >= len)
+            .min_by_key(|&at| self.0[at].capacity());
+        if let Some(at) = fit {
+            let mut cells = self.0.swap_remove(at);
+            cells.resize(len, T::default());
+            return Ok(cells);
+        }
+        *allocations += usize::from(len != 0);
+        staging(len)
+    }
+
+    /// As `take`, with every cell zero.
+    fn zeroed(&mut self, len: usize, allocations: &mut usize) -> Result<Vec<T>, Failure<'static>> {
+        let reused = !self.0.is_empty();
+        let mut cells = self.take(len, allocations)?;
+        if reused {
+            cells.fill(T::default());
+        }
+        Ok(cells)
+    }
+
+    /// Keep the owned buffers of values that no slot will read again.
+    fn recycle<'a>(&mut self, values: impl Iterator<Item = Option<Value<'a, T>>>)
+    where
+        T: 'a,
+    {
+        self.0
+            .extend(values.flatten().filter_map(|value| match value.cells {
+                Cow::Owned(cells) if cells.capacity() != 0 => Some(cells),
+                _ => None,
+            }));
+    }
+}
+
+/// Stages whose boundaries are numbered from `first`.
+struct Schedule<'p> {
+    boundaries: &'p [Boundary<'static>],
+    first: usize,
+    fusions: &'p [Fusion],
+}
+
+/// The values computed so far. Slot `n` is the result of boundary `n - 1`; it
+/// is a range of the cells of one root.
+struct Run<'r, T: Cell> {
+    program: &'r Array<'static>,
+    inputs: &'r [Value<'r, T>],
+    env: Bindings,
+    reuse: Option<super::reuse::Plan>,
+    roots: Vec<Option<Value<'r, T>>>,
+    slots: Vec<usize>,
+    shapes: Vec<Vec<usize>>,
+    ranges: Vec<std::ops::Range<usize>>,
+    pool: Pool<T>,
+    /// How many maps are running, one inside another.
+    maps: usize,
+    /// Blocks of items that a lifted body finished, and maps that left it
+    /// because an item failed.
+    blocks: usize,
+    reruns: usize,
+    /// Cells computed so far, which sizes the blocks of a map.
+    produced: usize,
+    allocations: usize,
+    reuses: usize,
+}
+
+/// Aim for this many computed cells per block of items, so that a lifted body
+/// works in cache and its buffers stay small.
+const BLOCK_CELLS: usize = 16 * 1024;
+
+fn admit<'r, T: Cell>(
+    program: &Array<'static>,
+    inputs: &'r [Value<'r, T>],
+    index: usize,
+) -> Result<Value<'r, T>, Failure<'static>> {
+    let value = inputs.get(index).ok_or_else(protocol)?;
+    T::validate(value.cells.as_ref(), None)
+        .map_err(|error| tensor_failure(&program.input_error, error))?;
+    Ok(Value {
+        cells: Cow::Borrowed(value.cells.as_ref()),
+        shape: value.shape.clone(),
+        kind: Cells::Element,
+    })
+}
+
+fn views<'v, T: Cell>(
+    roots: &'v [Option<Value<'_, T>>],
+    slots: &[usize],
+    shapes: &[Vec<usize>],
+    ranges: &[std::ops::Range<usize>],
+    operands: &[usize],
+) -> Result<Vec<Value<'v, T>>, Failure<'static>> {
+    operands
+        .iter()
+        .map(|&slot| {
+            Some(Value {
+                cells: Cow::Borrowed(
+                    roots
+                        .get(*slots.get(slot)?)?
+                        .as_ref()?
+                        .cells
+                        .get(ranges.get(slot)?.clone())?,
+                ),
+                shape: shapes.get(slot)?.clone(),
+                kind: Cells::Element,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(protocol)
+}
+
+impl<'r, T: Cell> Run<'r, T> {
+    fn admit(&self, index: usize) -> Result<Value<'r, T>, Failure<'static>> {
+        admit(self.program, self.inputs, index)
+    }
+
+    fn push(&mut self, value: Value<'r, T>) {
+        self.produced += value.cells.len();
+        self.slots.push(self.roots.len());
+        self.shapes.push(value.shape.clone());
+        self.ranges.push(0..value.cells.len());
+        self.roots.push(Some(value));
+    }
+
+    /// Forget every slot from `slot` and recycle every root from `root`.
+    fn rewind(&mut self, slot: usize, root: usize) {
+        self.slots.truncate(slot);
+        self.shapes.truncate(slot);
+        self.ranges.truncate(slot);
+        self.pool.recycle(self.roots.drain(root..));
+    }
+
+    fn cells(&self, slot: usize) -> Result<&[T], Failure<'static>> {
+        let root = self.slots.get(slot).and_then(|&root| self.roots.get(root));
+        root.and_then(Option::as_ref)
+            .and_then(|root| root.cells.get(self.ranges.get(slot)?.clone()))
+            .ok_or_else(protocol)
+    }
+
+    /// Run a map: every stage of the body for the first item, then for the
+    /// second. The first failure is therefore the reference's.
+    fn each(
+        &mut self,
+        schedule: &Schedule<'_>,
+        index: usize,
+        stage: &Stage<'static>,
+        each: &Each<'static>,
+    ) -> Result<(), Failure<'static>> {
+        let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+        let refuse = |error| tensor_failure(site, error);
+        let [count, cell @ ..] = self
+            .shapes
+            .get(stage.index)
+            .ok_or_else(protocol)?
+            .as_slice()
+        else {
+            return Err(protocol());
+        };
+        let (count, cell) = (*count, cell.to_vec());
+        let source = *self.slots.get(stage.index).ok_or_else(protocol)?;
+        let range = self.ranges.get(stage.index).ok_or_else(protocol)?.clone();
+        let width = volume_checked(&cell).map_err(refuse)?;
+        if count.checked_mul(width) != Some(range.len()) {
+            return Err(protocol());
+        }
+        let stack = schedule
+            .boundaries
+            .get(each.end - schedule.first)
+            .and_then(|boundary| boundary.stage.as_ref())
+            .ok_or_else(protocol)?;
+        if count == 0 {
+            // No item runs, so no guard or stage of the body does either.
+            let axes = each.empty.as_ref().ok_or_else(|| {
+                refuse(TensorFailure::bounds(
+                    "cannot infer result axes of an empty map",
+                ))
+            })?;
+            let mut shape = vec![0];
+            for axis in axes {
+                shape.push(match axis {
+                    EmptyAxis::Extent(extent) => {
+                        extent.resolve(&self.shapes).ok_or_else(protocol)?
+                    }
+                    EmptyAxis::Entry(axis) => resolve(&[*axis], &self.env).map_err(refuse)?[0],
+                });
+            }
+            volume_checked(&shape).map_err(refuse)?;
+            self.hide(each.end + 1);
+            self.push(Value {
+                cells: Cow::Owned(vec![]),
+                shape,
+                kind: Cells::Element,
+            });
+            return Ok(());
+        }
+        let first_slot = index + 1;
+        let first_root = self.roots.len();
+        let mut stacked: Option<(Vec<T>, Vec<usize>, usize)> = None;
+        let mut lifted = each.lifted.as_ref();
+        let mut block = 1;
+        let mut item = 0;
+        self.maps += 1;
+        while item < count {
+            let items = block.min(count - item);
+            if items > 1
+                && let Some(body) = lifted
+            {
+                let (cells, _, step) = stacked.as_mut().ok_or_else(protocol)?;
+                let start = range.start + item * width;
+                let view = (
+                    source,
+                    start..start + items * width,
+                    [&[items], &cell[..]].concat(),
+                );
+                let out = &mut cells[item * *step..(item + items) * *step];
+                if self.block(each.end, body, view, out)? {
+                    item += items;
+                    self.blocks += 1;
+                    continue;
+                }
+                // Some item of this block fails. Only the ordered form knows
+                // which failure comes first.
+                lifted = None;
+                block = 1;
+                self.reruns += 1;
+            }
+            self.rewind(first_slot, first_root);
+            let before = self.produced;
+            let start = range.start + item * width;
+            self.slots.push(source);
+            self.shapes.push(cell.clone());
+            self.ranges.push(start..start + width);
+            self.execute(schedule, each.end)?;
+            if stacked.is_none() {
+                let mut shape = vec![count];
+                shape.extend(self.shapes.get(stack.index).ok_or_else(protocol)?);
+                let total = volume_checked(&shape).map_err(refuse)?;
+                let cells = self.pool.take(total, &mut self.allocations)?;
+                stacked = Some((cells, shape, total / count));
+                if lifted.is_some_and(|body| {
+                    // Item shapes are equal, so the first item decides.
+                    body.nested.iter().any(|&slot| {
+                        self.shapes
+                            .get(slot)
+                            .and_then(|shape| shape.first())
+                            .is_none_or(|&n| n == 0)
+                    })
+                }) {
+                    lifted = None;
+                }
+                if lifted.is_some() {
+                    let work = width.max(self.produced - before).max(1);
+                    block = (BLOCK_CELLS / work).max(1);
+                }
+            }
+            let (cells, _, step) = stacked.as_mut().expect("the first item sets it");
+            let result = self.cells(stack.index)?;
+            if result.len() != *step {
+                return Err(protocol());
+            }
+            cells[item * *step..(item + 1) * *step].copy_from_slice(result);
+            item += 1;
+        }
+        self.maps -= 1;
+        let (cells, shape, _) = stacked.ok_or_else(protocol)?;
+        if self.maps == 0 {
+            // No enclosing map will read this body or repeat it.
+            self.rewind(first_slot, first_root);
+            self.hide(each.end + 1);
+            self.pool.0.clear();
+        }
+        self.push(Value {
+            cells: Cow::Owned(cells),
+            shape,
+            kind: Cells::Element,
+        });
+        Ok(())
+    }
+
+    /// Number later slots as if the body's slots before `end` existed.
+    fn hide(&mut self, end: usize) {
+        self.slots.resize(end, usize::MAX);
+        self.shapes.resize(end, vec![]);
+        self.ranges.resize(end, 0..0);
+    }
+
+    /// Run a lifted body over some items and write their results to `out`.
+    /// Return false if any of them fails.
+    fn block(
+        &mut self,
+        end: usize,
+        body: &super::array_wire::Lifted<'static>,
+        (source, range, shape): (usize, std::ops::Range<usize>, Vec<usize>),
+        out: &mut [T],
+    ) -> Result<bool, Failure<'static>> {
+        let root = self.roots.len();
+        let base = end + 1;
+        if self.slots.len() != base {
+            return Err(protocol());
+        }
+        let items = shape[0];
+        self.slots.push(source);
+        self.shapes.push(shape);
+        self.ranges.push(range);
+        let schedule = Schedule {
+            boundaries: &body.boundaries,
+            first: base,
+            fusions: &[],
+        };
+        let done = match self.execute(&schedule, base + body.boundaries.len()) {
+            Ok(()) => true,
+            Err(failure) if failure.class == "host_abort" => return Err(failure),
+            Err(_) => false,
+        };
+        if done {
+            let result = self.cells(body.result)?;
+            if body.result < base {
+                // Every item has the first item's value.
+                if result.len() * items != out.len() {
+                    return Err(protocol());
+                }
+                if !result.is_empty() {
+                    for out in out.chunks_exact_mut(result.len()) {
+                        out.copy_from_slice(result);
+                    }
+                }
+            } else if result.len() == out.len() {
+                out.copy_from_slice(result);
+            } else {
+                return Err(protocol());
+            }
+        }
+        self.rewind(base, root);
+        Ok(done)
+    }
+
+    /// Run the stages up to boundary `end`, whose guards are checked but whose
+    /// stage does not run.
+    fn execute(&mut self, schedule: &Schedule<'_>, end: usize) -> Result<(), Failure<'static>> {
+        loop {
+            let index = self.slots.len() - 1;
+            let boundary = match schedule.boundaries.get(index - schedule.first) {
+                Some(boundary) => boundary,
+                None if index == end => return Ok(()),
+                None => return Err(protocol()),
+            };
+            let Self {
+                program,
+                inputs,
+                reuse,
+                roots,
+                slots,
+                shapes,
+                ranges,
+                pool,
+                produced,
+                allocations,
+                reuses,
+                ..
+            } = self;
+            for guard in &boundary.guards {
+                let left = guard.left.resolve(shapes).ok_or_else(protocol)?;
+                let right = guard.right.resolve(shapes).ok_or_else(protocol)?;
+                if left != right {
+                    let detail = format!("{}: {left} conflicts with {right}", guard.detail);
+                    return Err(describe(&guard.diagnostic, "bounds", &detail));
+                }
+            }
+            if index == end {
+                return Ok(());
+            }
+            let stage = boundary.stage.as_ref().ok_or_else(protocol)?;
+            if let Some(region) = schedule.fusions.iter().find(|region| region.start == index) {
+                let views = views(roots, slots, shapes, ranges, &region.operands)?;
+                let operands = views.iter().collect::<Vec<_>>();
+                if let Some(value) = fuse(
+                    program.vector,
+                    region,
+                    schedule.boundaries,
+                    &operands,
+                    pool,
+                    allocations,
+                )? {
+                    // Preserve original slot numbering; no observer of these
+                    // intermediate slots exists outside the fused region.
+                    slots.resize(region.end, usize::MAX);
+                    shapes.resize(region.end, Vec::new());
+                    ranges.resize(region.end, 0..0);
+                    self.push(value);
+                    continue;
+                }
+            }
+            if matches!(stage.action, Action::Alias) {
+                slots.push(*slots.get(stage.index).ok_or_else(protocol)?);
+                shapes.push(shapes.get(stage.index).ok_or_else(protocol)?.clone());
+                ranges.push(ranges.get(stage.index).ok_or_else(protocol)?.clone());
+                continue;
+            }
+            if matches!(stage.action, Action::Flatten) {
+                let root = *slots.get(stage.index).ok_or_else(protocol)?;
+                let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+                slots.push(root);
+                shapes.push(vec![range.len()]);
+                ranges.push(range);
+                continue;
+            }
+            if let Some(each) = &stage.each {
+                self.each(schedule, index, stage, each)?;
+                continue;
+            }
+            if let Some(layout) = &stage.layout {
+                let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+                for check in &layout.checks {
+                    if let Check::Equal(left, right) = *check {
+                        let len = |slot: usize| shapes.get(slot)?.first().copied();
+                        let m = len(left).ok_or_else(protocol)?;
+                        let n = len(right).ok_or_else(protocol)?;
+                        if m != n {
+                            return Err(unequal(site, m, n));
+                        }
+                    }
+                }
+                let bound = view_ops::bind_layout(layout, shapes, program.vector)
+                    .ok_or_else(protocol)?
+                    .map_err(|error| tensor_failure(site, error))?;
+                let mut args = vec![stage.index as u64];
+                let mut longest = 1;
+                for &slot in &stage.operands {
+                    let cells = slots
+                        .get(slot)
+                        .and_then(|&root| roots.get(root)?.as_ref())
+                        .and_then(|root| root.cells.get(ranges.get(slot)?.clone()))
+                        .ok_or_else(protocol)?;
+                    if shapes[slot].is_empty() {
+                        args.push(cells.first().ok_or_else(protocol)?.encode());
+                    } else {
+                        push_buffer(&mut args, cells.as_ptr(), cells.len())?;
+                    }
+                    longest = longest.max(cells.len());
+                }
+                // Every operand root stays in `roots`, so the kernel's read
+                // loans outlive the call and later stages can still use them.
+                let results = run_layout(stage, layout, bound, args, longest, pool, allocations)?;
+                *produced += results.iter().map(|value| value.cells.len()).sum::<usize>();
+                slots.push(roots.len());
+                shapes.push(results[0].shape.clone());
+                ranges.push(0..results[0].cells.len());
+                roots.extend(results.into_iter().map(Some));
+                continue;
+            }
+            if matches!(stage.action, Action::Result) {
+                // Results of one stage occupy consecutive roots; the decoder
+                // checked that the stage precedes this one and has this result.
+                let first = *slots.get(stage.index + 1).ok_or_else(protocol)?;
+                let root = first + stage.operands.first().ok_or_else(protocol)?;
+                let value = roots
+                    .get(root)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(protocol)?;
+                slots.push(root);
+                shapes.push(value.shape.clone());
+                ranges.push(0..value.cells.len());
+                continue;
+            }
+            if matches!(stage.action, Action::Reshape) {
+                let root = *slots.get(stage.index).ok_or_else(protocol)?;
+                let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+                let axes = stage.reshape.as_ref().ok_or_else(protocol)?;
+                let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+                let axes = view_ops::resolve_axes(axes, shapes)
+                    .ok_or_else(protocol)?
+                    .map_err(|error| tensor_failure(site, error))?;
+                let shape = view_ops::reshape_dimensions(range.len(), &axes)
+                    .map_err(|error| tensor_failure(site, error))?;
+                slots.push(root);
+                shapes.push(shape);
+                ranges.push(range);
+                continue;
+            }
+            if matches!(stage.action, Action::Take) {
+                // Same check, message and counts as the stock `take`.
+                let count = stage.count.ok_or_else(protocol)?;
+                let root = *slots.get(stage.index).ok_or_else(protocol)?;
+                let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+                let &[len] = shapes.get(stage.index).ok_or_else(protocol)?.as_slice() else {
+                    return Err(protocol());
+                };
+                if range.len() != len {
+                    return Err(protocol());
+                }
+                if len < count {
+                    let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+                    let mut failure = describe(site, "bounds", &len.to_string());
+                    failure.counts = Some(("elements", len, count));
+                    return Err(failure);
+                }
+                slots.push(root);
+                shapes.push(vec![count]);
+                ranges.push(range.start..range.start + count);
+                continue;
+            }
+            if matches!(stage.action, Action::Slice) {
+                let [axis, start, end] = stage.operands.as_slice() else {
+                    return Err(protocol());
+                };
+                let root = *slots.get(stage.index).ok_or_else(protocol)?;
+                let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
+                let source = roots
+                    .get(root)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(protocol)?;
+                let cells = source.cells.get(range.clone()).ok_or_else(protocol)?;
+                let shape = shapes.get(stage.index).ok_or_else(protocol)?;
+                let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+                let layout = view_ops::slice_layout(shape, *axis, *start, *end)
+                    .map_err(|error| tensor_failure(site, error))?;
+                if cells.len()
+                    != volume_checked(shape).map_err(|error| tensor_failure(site, error))?
+                {
+                    return Err(protocol());
+                }
+                if layout.contiguous() {
+                    let first = range
+                        .start
+                        .checked_add(layout.first())
+                        .ok_or_else(protocol)?;
+                    let last = first.checked_add(layout.len()).ok_or_else(protocol)?;
+                    if last > range.end {
+                        return Err(protocol());
+                    }
+                    slots.push(root);
+                    shapes.push(layout.shape);
+                    ranges.push(first..last);
+                } else {
+                    let mut output = pool.take(layout.len(), allocations)?;
+                    let width = layout.selected * layout.inner;
+                    for outer in 0..layout.leading {
+                        let from = (outer * layout.axis_extent + layout.start) * layout.inner;
+                        let to = outer * width;
+                        output[to..to + width]
+                            .copy_from_slice(cells.get(from..from + width).ok_or_else(protocol)?);
+                    }
+                    self.push(Value {
+                        cells: Cow::Owned(output),
+                        shape: layout.shape,
+                        kind: Cells::Element,
+                    });
+                }
+                continue;
+            }
+            let value = if matches!(stage.action, Action::Input) {
+                admit(program, inputs, stage.index)?
+            } else {
+                let scratch = reuse
+                    .as_ref()
+                    .and_then(|plan| plan.candidates.get(index).copied()?)
+                    .and_then(|slot| slots.get(slot).copied())
+                    .and_then(|root| roots.get_mut(root))
+                    .and_then(Option::take)
+                    .and_then(|value| match value.cells {
+                        Cow::Owned(cells) => Some(cells),
+                        Cow::Borrowed(_) => None,
+                    });
+                let views = views(roots, slots, shapes, ranges, &stage.operands)?;
+                let args = views.iter().collect::<Vec<_>>();
+                invoke(
+                    program.vector,
+                    stage,
+                    &args,
+                    scratch,
+                    pool,
+                    allocations,
+                    reuses,
+                )?
+            };
+            self.push(value);
+        }
+    }
+}
+
 fn evaluate<T: Cell>(
     program: &Array<'static>,
     raw: &str,
@@ -231,6 +817,7 @@ fn evaluate<T: Cell>(
             flat.push(cell);
         }
     }
+    let mut env = Bindings::new();
     let layouts = if program.vector {
         if let Some(expected) = program.vector_len
             && flat.len() != expected
@@ -258,7 +845,7 @@ fn evaluate<T: Cell>(
         vec![vec![flat.len()]]
     } else {
         let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let env = bind_checked(&axes, flat.len(), dims)
+        env = bind_checked(&axes, flat.len(), dims)
             .map_err(|error| tensor_failure(&program.shape_error, error))?;
         axes.iter()
             .map(|axes| resolve(axes, &env))
@@ -280,16 +867,6 @@ fn evaluate<T: Cell>(
             }
         })
         .collect::<Vec<_>>();
-    let admit = |index: usize| -> Result<Value<'_, T>, Failure<'static>> {
-        let value = inputs.get(index).ok_or_else(protocol)?;
-        T::validate(value.cells.as_ref(), None)
-            .map_err(|error| tensor_failure(&program.input_error, error))?;
-        Ok(Value {
-            cells: Cow::Borrowed(value.cells.as_ref()),
-            shape: value.shape.clone(),
-            kind: Cells::Element,
-        })
-    };
     let (reuse, refusal) =
         if std::env::var_os("TESSERA_NATIVE_REUSE").as_deref() == Some("1".as_ref()) {
             match super::reuse::plan(program) {
@@ -299,274 +876,44 @@ fn evaluate<T: Cell>(
         } else {
             (None, None)
         };
-    let mut allocations = 0usize;
-    let mut reuses = 0usize;
-    let mut roots = vec![Some(admit(0)?)];
+    let mut run = Run {
+        program,
+        inputs: &inputs,
+        env,
+        reuse,
+        roots: vec![],
+        slots: vec![],
+        shapes: vec![],
+        ranges: vec![],
+        pool: Pool(vec![]),
+        maps: 0,
+        blocks: 0,
+        reruns: 0,
+        produced: 0,
+        allocations: 0,
+        reuses: 0,
+    };
+    let first = run.admit(0)?;
+    run.push(first);
     // Preconditions follow input admission and precede every stage.
     check_requirements(program, &inputs[0].cells)?;
-    let mut slots = vec![0usize];
-    let mut shapes = vec![roots[0].as_ref().expect("admitted root").shape.clone()];
-    let mut ranges = vec![0..roots[0].as_ref().expect("admitted root").cells.len()];
-    let mut fusions = program.fusions.iter().peekable();
-    let mut skip_until = 0;
-    for (boundary_index, boundary) in program.boundaries.iter().enumerate() {
-        if boundary_index < skip_until {
-            continue;
-        }
-        for guard in &boundary.guards {
-            let left = guard.left.resolve(&shapes).ok_or_else(protocol)?;
-            let right = guard.right.resolve(&shapes).ok_or_else(protocol)?;
-            if left != right {
-                let detail = format!("{}: {left} conflicts with {right}", guard.detail);
-                return Err(describe(&guard.diagnostic, "bounds", &detail));
-            }
-        }
-        let Some(stage) = &boundary.stage else { break };
-        if fusions
-            .peek()
-            .is_some_and(|region| region.start == boundary_index)
-        {
-            let region = fusions.next().unwrap();
-            let views = region
-                .operands
-                .iter()
-                .map(|&slot| {
-                    Some(Value {
-                        cells: Cow::Borrowed(
-                            roots
-                                .get(*slots.get(slot)?)?
-                                .as_ref()?
-                                .cells
-                                .get(ranges.get(slot)?.clone())?,
-                        ),
-                        shape: shapes.get(slot)?.clone(),
-                        kind: Cells::Element,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(protocol)?;
-            let operands = views.iter().collect::<Vec<_>>();
-            if let Some(value) = fuse(
-                program.vector,
-                region,
-                &program.boundaries,
-                &operands,
-                &mut allocations,
-            )? {
-                // Preserve original slot numbering; no observer of these
-                // intermediate slots exists outside the fused region.
-                slots.resize(region.end, usize::MAX);
-                shapes.resize(region.end, Vec::new());
-                ranges.resize(region.end, 0..0);
-                slots.push(roots.len());
-                shapes.push(value.shape.clone());
-                ranges.push(0..value.cells.len());
-                roots.push(Some(value));
-                skip_until = region.end;
-                continue;
-            }
-        }
-        if matches!(stage.action, Action::Alias) {
-            slots.push(*slots.get(stage.index).ok_or_else(protocol)?);
-            shapes.push(shapes.get(stage.index).ok_or_else(protocol)?.clone());
-            ranges.push(ranges.get(stage.index).ok_or_else(protocol)?.clone());
-            continue;
-        }
-        if matches!(stage.action, Action::Flatten) {
-            let root = *slots.get(stage.index).ok_or_else(protocol)?;
-            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
-            slots.push(root);
-            shapes.push(vec![range.len()]);
-            ranges.push(range);
-            continue;
-        }
-        if let Some(layout) = &stage.layout {
-            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-            for check in &layout.checks {
-                if let Check::Equal(left, right) = *check {
-                    let len = |slot: usize| shapes.get(slot)?.first().copied();
-                    let m = len(left).ok_or_else(protocol)?;
-                    let n = len(right).ok_or_else(protocol)?;
-                    if m != n {
-                        return Err(unequal(site, m, n));
-                    }
-                }
-            }
-            let bound = view_ops::bind_layout(layout, &shapes, program.vector)
-                .ok_or_else(protocol)?
-                .map_err(|error| tensor_failure(site, error))?;
-            let mut args = vec![stage.index as u64];
-            let mut longest = 1;
-            for &slot in &stage.operands {
-                let cells = slots
-                    .get(slot)
-                    .and_then(|&root| roots.get(root)?.as_ref())
-                    .and_then(|root| root.cells.get(ranges.get(slot)?.clone()))
-                    .ok_or_else(protocol)?;
-                if shapes[slot].is_empty() {
-                    args.push(cells.first().ok_or_else(protocol)?.encode());
-                } else {
-                    push_buffer(&mut args, cells.as_ptr(), cells.len())?;
-                }
-                longest = longest.max(cells.len());
-            }
-            // Every operand root stays in `roots`, so the kernel's read
-            // loans outlive the call and later stages can still use them.
-            let results = run_layout(stage, layout, bound, args, longest, &mut allocations)?;
-            slots.push(roots.len());
-            shapes.push(results[0].shape.clone());
-            ranges.push(0..results[0].cells.len());
-            roots.extend(results.into_iter().map(Some));
-            continue;
-        }
-        if matches!(stage.action, Action::Result) {
-            // Results of one stage occupy consecutive roots; the decoder
-            // checked that the stage precedes this one and has this result.
-            let first = *slots.get(stage.index + 1).ok_or_else(protocol)?;
-            let root = first + stage.operands.first().ok_or_else(protocol)?;
-            let value = roots
-                .get(root)
-                .and_then(Option::as_ref)
-                .ok_or_else(protocol)?;
-            slots.push(root);
-            shapes.push(value.shape.clone());
-            ranges.push(0..value.cells.len());
-            continue;
-        }
-        if matches!(stage.action, Action::Reshape) {
-            let root = *slots.get(stage.index).ok_or_else(protocol)?;
-            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
-            let axes = stage.reshape.as_ref().ok_or_else(protocol)?;
-            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-            let axes = view_ops::resolve_axes(axes, &shapes)
-                .ok_or_else(protocol)?
-                .map_err(|error| tensor_failure(site, error))?;
-            let shape = view_ops::reshape_dimensions(range.len(), &axes)
-                .map_err(|error| tensor_failure(site, error))?;
-            slots.push(root);
-            shapes.push(shape);
-            ranges.push(range);
-            continue;
-        }
-        if matches!(stage.action, Action::Take) {
-            // Same check, message and counts as the stock `take`.
-            let count = stage.count.ok_or_else(protocol)?;
-            let root = *slots.get(stage.index).ok_or_else(protocol)?;
-            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
-            let &[len] = shapes.get(stage.index).ok_or_else(protocol)?.as_slice() else {
-                return Err(protocol());
-            };
-            if range.len() != len {
-                return Err(protocol());
-            }
-            if len < count {
-                let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-                let mut failure = describe(site, "bounds", &len.to_string());
-                failure.counts = Some(("elements", len, count));
-                return Err(failure);
-            }
-            slots.push(root);
-            shapes.push(vec![count]);
-            ranges.push(range.start..range.start + count);
-            continue;
-        }
-        if matches!(stage.action, Action::Slice) {
-            let [axis, start, end] = stage.operands.as_slice() else {
-                return Err(protocol());
-            };
-            let root = *slots.get(stage.index).ok_or_else(protocol)?;
-            let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
-            let source = roots
-                .get(root)
-                .and_then(Option::as_ref)
-                .ok_or_else(protocol)?;
-            let cells = source.cells.get(range.clone()).ok_or_else(protocol)?;
-            let shape = shapes.get(stage.index).ok_or_else(protocol)?;
-            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-            let layout = view_ops::slice_layout(shape, *axis, *start, *end)
-                .map_err(|error| tensor_failure(site, error))?;
-            if cells.len() != volume_checked(shape).map_err(|error| tensor_failure(site, error))? {
-                return Err(protocol());
-            }
-            if layout.contiguous() {
-                let first = range
-                    .start
-                    .checked_add(layout.first())
-                    .ok_or_else(protocol)?;
-                let last = first.checked_add(layout.len()).ok_or_else(protocol)?;
-                if last > range.end {
-                    return Err(protocol());
-                }
-                slots.push(root);
-                shapes.push(layout.shape);
-                ranges.push(first..last);
-            } else {
-                let mut output = staging::<T>(layout.len())?;
-                allocations += usize::from(!output.is_empty());
-                let width = layout.selected * layout.inner;
-                for outer in 0..layout.leading {
-                    let from = (outer * layout.axis_extent + layout.start) * layout.inner;
-                    let to = outer * width;
-                    output[to..to + width]
-                        .copy_from_slice(cells.get(from..from + width).ok_or_else(protocol)?);
-                }
-                slots.push(roots.len());
-                ranges.push(0..output.len());
-                shapes.push(layout.shape.clone());
-                roots.push(Some(Value {
-                    cells: Cow::Owned(output),
-                    shape: layout.shape,
-                    kind: Cells::Element,
-                }));
-            }
-            continue;
-        }
-        let value = if matches!(stage.action, Action::Input) {
-            admit(stage.index)?
-        } else {
-            let scratch = reuse
-                .as_ref()
-                .and_then(|plan| plan.candidates[boundary_index])
-                .and_then(|slot| slots.get(slot).copied())
-                .and_then(|root| roots.get_mut(root))
-                .and_then(Option::take)
-                .and_then(|value| match value.cells {
-                    Cow::Owned(cells) => Some(cells),
-                    Cow::Borrowed(_) => None,
-                });
-            let views = stage
-                .operands
-                .iter()
-                .map(|&slot| {
-                    Some(Value {
-                        cells: Cow::Borrowed(
-                            roots
-                                .get(*slots.get(slot)?)?
-                                .as_ref()?
-                                .cells
-                                .get(ranges.get(slot)?.clone())?,
-                        ),
-                        shape: shapes.get(slot)?.clone(),
-                        kind: Cells::Element,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(protocol)?;
-            let args = views.iter().collect::<Vec<_>>();
-            invoke(
-                program.vector,
-                stage,
-                &args,
-                scratch,
-                &mut allocations,
-                &mut reuses,
-            )?
-        };
-        slots.push(roots.len());
-        shapes.push(value.shape.clone());
-        ranges.push(0..value.cells.len());
-        roots.push(Some(value));
-    }
+    let schedule = Schedule {
+        boundaries: &program.boundaries,
+        first: 0,
+        fusions: &program.fusions,
+    };
+    run.execute(&schedule, program.boundaries.len() - 1)?;
+    let Run {
+        roots,
+        slots,
+        shapes,
+        ranges,
+        allocations,
+        reuses,
+        blocks,
+        reruns,
+        ..
+    } = run;
     // Every stage has succeeded. Check every promise, in declaration order,
     // before formatting any field.
     check_promises(program, &inputs[0].cells, |slot| {
@@ -643,6 +990,13 @@ fn evaluate<T: Cell>(
         eprintln!(
             "native-array-staging allocations={allocations} reuses={reuses} retained_bytes={retained}"
         );
+        if program
+            .boundaries
+            .iter()
+            .any(|boundary| matches!(&boundary.stage, Some(stage) if stage.each.is_some()))
+        {
+            eprintln!("native-array-maps blocks={blocks} reruns={reruns}");
+        }
     }
     Ok(rendered)
 }
@@ -773,6 +1127,7 @@ fn fuse<T: Cell>(
     region: &Fusion,
     boundaries: &[Boundary<'static>],
     operands: &[&Value<'_, T>],
+    pool: &mut Pool<T>,
     allocations: &mut usize,
 ) -> Result<Option<Value<'static, T>>, Failure<'static>> {
     let dense = operands
@@ -797,8 +1152,7 @@ fn fuse<T: Cell>(
     let mut output = Vec::new();
     let mut shape = Vec::new();
     if !region.reduce {
-        output = staging(count)?;
-        *allocations += usize::from(count != 0);
+        output = pool.take(count, allocations)?;
         push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         shape.clone_from(&dense.shape);
     }
@@ -880,14 +1234,14 @@ fn run_layout<T: Cell>(
     bound: view_ops::BoundLayout,
     mut args: Vec<u64>,
     longest: usize,
+    pool: &mut Pool<T>,
     allocations: &mut usize,
 ) -> Result<Vec<Value<'static, T>>, Failure<'static>> {
     let mut buffers = bound
         .buffers
         .into_iter()
         .map(|shape| {
-            let cells = staging::<T>(shape.iter().product())?;
-            *allocations += usize::from(!cells.is_empty());
+            let cells = pool.zeroed(shape.iter().product(), allocations)?;
             Ok((cells, shape))
         })
         .collect::<Result<Vec<_>, Failure<'static>>>()?;
@@ -950,6 +1304,7 @@ fn invoke<T: Cell>(
     stage: &Stage<'static>,
     operands: &[&Value<'_, T>],
     scratch: Option<Vec<T>>,
+    pool: &mut Pool<T>,
     allocations: &mut usize,
     reuses: &mut usize,
 ) -> Result<Value<'static, T>, Failure<'static>> {
@@ -1112,10 +1467,8 @@ fn invoke<T: Cell>(
             output = cells;
             *reuses += 1;
         } else {
-            output = staging(logical_limit)?;
-            *allocations += usize::from(logical_limit != 0);
+            output = pool.take(logical_limit, allocations)?;
         }
-        output.resize(logical_limit, T::default());
         if let (Action::Matmul, [left, right], [.., rows, columns]) =
             (&stage.action, operands, &result_shape[..])
         {

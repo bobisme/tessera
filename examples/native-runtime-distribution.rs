@@ -200,6 +200,7 @@ fn build_in(
             "scalar".into(),
             "text".into(),
             "snapshot".into(),
+            tessera::native_build::ARRAY_MAPS_FEATURE.into(),
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
             tessera::native_build::FLAT_STRUCTURED_FEATURE.into(),
             tessera::native_build::FLAT_TEXT_FEATURE.into(),

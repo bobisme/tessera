@@ -91,6 +91,7 @@ fn verified_reuse_on_real_array_launcher() {
                 reshape: None,
                 count: None,
                 layout: None,
+                each: None,
                 arithmetic: vec![],
                 shape_error: None,
             };
@@ -255,6 +256,7 @@ mod contracts;
 mod fields;
 mod flat;
 mod fusion;
+mod maps;
 mod values;
 mod vectors;
 mod views;

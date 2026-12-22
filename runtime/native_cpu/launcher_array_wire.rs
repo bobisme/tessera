@@ -3,6 +3,8 @@
 use super::wire::{Cursor, Kind};
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN02";
+/// Advertised by a launcher that decodes [`Action::Each`] and [`Action::Stack`].
+pub const MAPS_FEATURE: &str = "array-maps";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
 pub const FUSION: &[u8; 4] = b"FUSE";
 /// Optional trailing section: a flat named record of published slots in
@@ -47,6 +49,10 @@ pub enum Action {
     Layout = 19,
     /// Another result of an earlier `Layout` stage, already computed.
     Result = 20,
+    /// Run the stages up to `Stack` once per item of the source's first axis.
+    Each = 21,
+    /// Close a map, stacking one slot of every item.
+    Stack = 22,
 }
 
 impl Action {
@@ -70,6 +76,8 @@ impl Action {
             18 => Self::Embedding,
             19 => Self::Layout,
             20 => Self::Result,
+            21 => Self::Each,
+            22 => Self::Stack,
             _ => return None,
         })
     }
@@ -304,6 +312,7 @@ pub struct Stage<'a> {
     /// Required prefix length of a `Take` view.
     pub count: Option<usize>,
     pub layout: Option<Layout<'a>>,
+    pub each: Option<Each<'a>>,
     pub arithmetic: Vec<(usize, Diagnostic<'a>)>,
     pub shape_error: Option<Diagnostic<'a>>,
 }
@@ -320,6 +329,30 @@ pub enum ViewAxis {
 pub enum ViewFactor {
     Fixed(usize),
     Slot(usize, usize),
+}
+
+/// A cell axis of a map's result when there are no items.
+pub enum EmptyAxis<'a> {
+    Extent(Extent),
+    /// A dimension of the entry signature.
+    Entry(&'a str),
+}
+
+pub struct Each<'a> {
+    /// The boundary of the `Stack` stage.
+    pub end: usize,
+    pub empty: Option<Vec<EmptyAxis<'a>>>,
+    pub lifted: Option<Lifted<'a>>,
+}
+
+/// The same body over a block of items. Its first slot, `end + 1`, is the
+/// block. It may read the slots that the first item left behind.
+pub struct Lifted<'a> {
+    /// Slots mapped by nested maps, whose first axis must not be empty.
+    pub nested: Vec<usize>,
+    /// The block's result, or an ordered slot that every item shares.
+    pub result: usize,
+    pub boundaries: Vec<Boundary<'a>>,
 }
 
 pub struct Boundary<'a> {
@@ -367,6 +400,214 @@ pub struct Array<'a> {
     pub boundaries: Vec<Boundary<'a>>,
     pub fusions: Vec<Fusion>,
     pub contracts: Vec<Contract<'a>>,
+}
+
+impl<'a> Each<'a> {
+    fn decode(cursor: &mut Cursor<'a>, end: usize, element: Kind, vector: bool) -> Option<Self> {
+        let flag = |cursor: &mut Cursor<'a>| match cursor.byte()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let empty = if flag(cursor)? {
+            let rank = cursor.byte()?;
+            if rank > 7 {
+                return None;
+            }
+            let axes = (0..rank).map(|_| {
+                Some(if flag(cursor)? {
+                    EmptyAxis::Entry(cursor.text()?)
+                } else {
+                    EmptyAxis::Extent(Extent::decode(cursor)?)
+                })
+            });
+            Some(axes.collect::<Option<Vec<_>>>()?)
+        } else {
+            None
+        };
+        let lifted = if flag(cursor)? {
+            let nested = cursor.number()?;
+            if nested > cursor.0.len() {
+                return None;
+            }
+            let nested = (0..nested)
+                .map(|_| cursor.number().filter(|&slot| slot < end))
+                .collect::<Option<Vec<_>>>()?;
+            let result = cursor.number()?;
+            let count = cursor.number()?;
+            if count > cursor.0.len() || result > end.checked_add(1)?.checked_add(count)? {
+                return None;
+            }
+            let boundaries = (0..count)
+                .map(|_| {
+                    let stage = Stage::decode(cursor, element, vector)?;
+                    matches!(
+                        stage.action,
+                        Action::Pointwise
+                            | Action::Exp
+                            | Action::Matmul
+                            | Action::SumAxis
+                            | Action::SwapAxes
+                            | Action::Reshape
+                            | Action::Slice
+                    )
+                    .then_some(Boundary {
+                        guards: vec![],
+                        stage: Some(stage),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Lifted {
+                nested,
+                result,
+                boundaries,
+            })
+        } else {
+            None
+        };
+        Some(Self { end, empty, lifted })
+    }
+}
+
+impl<'a> Stage<'a> {
+    fn decode(cursor: &mut Cursor<'a>, element: Kind, vector: bool) -> Option<Self> {
+        let action = Action::decode(cursor.byte()?)?;
+        let index = cursor.number()?;
+        let operands = if matches!(action, Action::Layout) {
+            cursor.number()?
+        } else {
+            usize::from(cursor.byte()?)
+        };
+        if operands
+            > match action {
+                Action::Layout => cursor.0.len(),
+                Action::Slice => 3,
+                _ => 2,
+            }
+        {
+            return None;
+        }
+        if matches!(action, Action::Slice) && operands != 3
+            || matches!(
+                action,
+                Action::Exp | Action::Result | Action::Each | Action::Stack
+            ) && operands != 1
+            || matches!(action, Action::Embedding) && operands != 2
+            || matches!(action, Action::Reshape | Action::Flatten | Action::Take) && operands != 0
+        {
+            return None;
+        }
+        let operands = (0..operands)
+            .map(|_| cursor.number())
+            .collect::<Option<Vec<_>>>()?;
+        let axes = if matches!(action, Action::SumAxis) {
+            Some([usize::from(cursor.byte()?), 0])
+        } else if matches!(action, Action::SwapAxes) {
+            Some([usize::from(cursor.byte()?), usize::from(cursor.byte()?)])
+        } else {
+            None
+        };
+        let prefix = if matches!(action, Action::Take) {
+            Some(cursor.wide()?)
+        } else {
+            None
+        };
+        let reshape = if matches!(action, Action::Reshape) {
+            let rank = cursor.byte()?;
+            if rank > 8 {
+                return None;
+            }
+            let axes = (0..rank)
+                .map(|_| match cursor.byte()? {
+                    0 => Some(ViewAxis::Infer),
+                    1 => Some(ViewAxis::Fixed(cursor.wide()?)),
+                    2 => Some(ViewAxis::Slot(
+                        cursor.number()?,
+                        usize::from(cursor.byte()?),
+                    )),
+                    3 => {
+                        let count = cursor.byte()?;
+                        if count < 2 || count > 64 {
+                            return None;
+                        }
+                        let factors = (0..count)
+                            .map(|_| match cursor.byte()? {
+                                1 => Some(ViewFactor::Fixed(cursor.wide()?)),
+                                2 => Some(ViewFactor::Slot(
+                                    cursor.number()?,
+                                    usize::from(cursor.byte()?),
+                                )),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        Some(ViewAxis::Product(factors))
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if axes
+                .iter()
+                .filter(|axis| matches!(axis, ViewAxis::Infer))
+                .count()
+                > 1
+            {
+                return None;
+            }
+            Some(axes)
+        } else {
+            None
+        };
+        let layout = if matches!(action, Action::Layout) {
+            Some(Layout::decode(cursor)?)
+        } else {
+            None
+        };
+        let each = if matches!(action, Action::Each) {
+            Some(Each::decode(cursor, operands[0], element, vector)?)
+        } else {
+            None
+        };
+        let count = if layout.is_some() {
+            cursor.number()?
+        } else {
+            usize::from(cursor.byte()?)
+        };
+        if count > if layout.is_some() { cursor.0.len() } else { 2 } {
+            return None;
+        }
+        if let Some(layout) = &layout {
+            let checked = layout.checks.iter().all(|check| match check {
+                Check::Equal(a, b) => operands.contains(a) && operands.contains(b),
+                _ => true,
+            });
+            if layout.lanes.len() != count
+                || !checked
+                || !(vector && element == Kind::I64) && layout.cells != Cells::Element
+            {
+                return None;
+            }
+        }
+        let arithmetic = (0..count)
+            .map(|_| Some((cursor.number()?, Diagnostic::decode(cursor)?)))
+            .collect::<Option<Vec<_>>>()?;
+        let shape_error = match cursor.byte()? {
+            0 => None,
+            1 => Some(Diagnostic::decode(cursor)?),
+            _ => return None,
+        };
+        Some(Self {
+            action,
+            index,
+            operands,
+            axes,
+            reshape,
+            count: prefix,
+            layout,
+            each,
+            arithmetic,
+            shape_error,
+        })
+    }
 }
 
 impl<'a> Array<'a> {
@@ -436,134 +677,7 @@ impl<'a> Array<'a> {
             let stage = if index + 1 == count {
                 None
             } else {
-                let action = Action::decode(cursor.byte()?)?;
-                let index = cursor.number()?;
-                let operands = if matches!(action, Action::Layout) {
-                    cursor.number()?
-                } else {
-                    usize::from(cursor.byte()?)
-                };
-                if operands
-                    > match action {
-                        Action::Layout => cursor.0.len(),
-                        Action::Slice => 3,
-                        _ => 2,
-                    }
-                {
-                    return None;
-                }
-                if matches!(action, Action::Slice) && operands != 3
-                    || matches!(action, Action::Exp | Action::Result) && operands != 1
-                    || matches!(action, Action::Embedding) && operands != 2
-                    || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
-                        && operands != 0
-                {
-                    return None;
-                }
-                let operands = (0..operands)
-                    .map(|_| cursor.number())
-                    .collect::<Option<Vec<_>>>()?;
-                let axes = if matches!(action, Action::SumAxis) {
-                    Some([usize::from(cursor.byte()?), 0])
-                } else if matches!(action, Action::SwapAxes) {
-                    Some([usize::from(cursor.byte()?), usize::from(cursor.byte()?)])
-                } else {
-                    None
-                };
-                let prefix = if matches!(action, Action::Take) {
-                    Some(cursor.wide()?)
-                } else {
-                    None
-                };
-                let reshape = if matches!(action, Action::Reshape) {
-                    let rank = cursor.byte()?;
-                    if rank > 8 {
-                        return None;
-                    }
-                    let axes = (0..rank)
-                        .map(|_| match cursor.byte()? {
-                            0 => Some(ViewAxis::Infer),
-                            1 => Some(ViewAxis::Fixed(cursor.wide()?)),
-                            2 => Some(ViewAxis::Slot(
-                                cursor.number()?,
-                                usize::from(cursor.byte()?),
-                            )),
-                            3 => {
-                                let count = cursor.byte()?;
-                                if count < 2 || count > 64 {
-                                    return None;
-                                }
-                                let factors = (0..count)
-                                    .map(|_| match cursor.byte()? {
-                                        1 => Some(ViewFactor::Fixed(cursor.wide()?)),
-                                        2 => Some(ViewFactor::Slot(
-                                            cursor.number()?,
-                                            usize::from(cursor.byte()?),
-                                        )),
-                                        _ => None,
-                                    })
-                                    .collect::<Option<Vec<_>>>()?;
-                                Some(ViewAxis::Product(factors))
-                            }
-                            _ => None,
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    if axes
-                        .iter()
-                        .filter(|axis| matches!(axis, ViewAxis::Infer))
-                        .count()
-                        > 1
-                    {
-                        return None;
-                    }
-                    Some(axes)
-                } else {
-                    None
-                };
-                let layout = if matches!(action, Action::Layout) {
-                    Some(Layout::decode(&mut cursor)?)
-                } else {
-                    None
-                };
-                let count = if layout.is_some() {
-                    cursor.number()?
-                } else {
-                    usize::from(cursor.byte()?)
-                };
-                if count > if layout.is_some() { cursor.0.len() } else { 2 } {
-                    return None;
-                }
-                if let Some(layout) = &layout {
-                    let checked = layout.checks.iter().all(|check| match check {
-                        Check::Equal(a, b) => operands.contains(a) && operands.contains(b),
-                        _ => true,
-                    });
-                    if layout.lanes.len() != count
-                        || !checked
-                        || !(vector && element == Kind::I64) && layout.cells != Cells::Element
-                    {
-                        return None;
-                    }
-                }
-                let arithmetic = (0..count)
-                    .map(|_| Some((cursor.number()?, Diagnostic::decode(&mut cursor)?)))
-                    .collect::<Option<Vec<_>>>()?;
-                let shape_error = match cursor.byte()? {
-                    0 => None,
-                    1 => Some(Diagnostic::decode(&mut cursor)?),
-                    _ => return None,
-                };
-                Some(Stage {
-                    action,
-                    index,
-                    operands,
-                    axes,
-                    reshape,
-                    count: prefix,
-                    layout,
-                    arithmetic,
-                    shape_error,
-                })
+                Some(Stage::decode(&mut cursor, element, vector)?)
             };
             boundaries.push(Boundary {
                 guards: checks,
@@ -619,6 +733,7 @@ impl<'a> Array<'a> {
             }
         }
         tape_order(&boundaries, &fusions)?;
+        intervals(&boundaries)?;
         let mut fields = vec![(label, result)];
         if let Some(rest) = cursor.0.strip_prefix(FIELDS) {
             cursor.0 = rest;
@@ -707,6 +822,31 @@ impl<'a> Array<'a> {
             contracts,
         })
     }
+}
+
+/// Every map closes at the stage it names, inside the map around it.
+fn intervals(boundaries: &[Boundary<'_>]) -> Option<()> {
+    let mut open = Vec::new();
+    for (index, boundary) in boundaries.iter().enumerate() {
+        let Some(stage) = &boundary.stage else { break };
+        if let Some(each) = &stage.each {
+            let limit = open.last().map_or(boundaries.len() - 1, |&(_, end)| end);
+            if each.end <= index || each.end >= limit {
+                return None;
+            }
+            open.push((index, each.end));
+        } else if open.last().is_some_and(|&(_, end)| end == index)
+            != matches!(stage.action, Action::Stack)
+        {
+            return None;
+        } else if matches!(stage.action, Action::Stack) {
+            let (start, _) = open.pop()?;
+            if stage.operands[0] != start || stage.index > index {
+                return None;
+            }
+        }
+    }
+    open.is_empty().then_some(())
 }
 
 /// Check what a `Layout` stage may observe. Each operand, and each slot whose

@@ -39,7 +39,7 @@ jobs:
       - name: Compare suite programs as packaged executables
         run: |
           cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
-            -j4 --test native_suite_programs
+            -j4 --test native_suite_programs --test native_maps
       - name: Replay supported packaged CPU rows (partial inventory)
         shell: bash
         env:

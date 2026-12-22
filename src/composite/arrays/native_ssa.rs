@@ -15,6 +15,7 @@ mod fusion;
 mod gradient;
 mod kernel;
 mod launcher;
+mod map;
 mod reshape;
 pub(crate) mod retained;
 #[cfg(test)]
@@ -57,7 +58,9 @@ enum Kernel {
         rank: usize,
     },
     /// Checked magnitude of each element in logical order.
-    Abs,
+    Abs {
+        rank: usize,
+    },
 }
 
 struct Stage {
@@ -93,6 +96,13 @@ enum StepAction {
     /// Another gradient computed by the `Layout` stage of an earlier step.
     Result {
         stage: usize,
+        result: usize,
+    },
+    /// Run the steps up to `end` once per item of the source's first axis.
+    Each(map::Each),
+    /// Close the map that `start` opened, stacking this slot of every item.
+    Stack {
+        start: usize,
         result: usize,
     },
 }
@@ -233,6 +243,18 @@ impl<'a> NativeArray<'a> {
                 });
                 continue;
             }
+            if let MapInput { end, .. } = step.op {
+                let each = entry.each(plan, index, end)?;
+                entry.steps.push(StepAction::Each(each));
+                continue;
+            }
+            if let Map { input, result } = step.op {
+                entry.steps.push(StepAction::Stack {
+                    start: input - 1,
+                    result,
+                });
+                continue;
+            }
             if let Grad(loss) = step.op {
                 entry.reverse_layout(plan, index, loss)?;
                 continue;
@@ -347,6 +369,19 @@ impl<'a> NativeArray<'a> {
         operands: Vec<usize>,
         scalar_sum: bool,
     ) -> Result<(), ExecutionFailure> {
+        let stage = self.stage(index, operation, operands, scalar_sum, "")?;
+        self.steps.push(StepAction::Run(stage));
+        Ok(())
+    }
+
+    fn stage(
+        &mut self,
+        index: usize,
+        operation: Kernel,
+        operands: Vec<usize>,
+        scalar_sum: bool,
+        suffix: &str,
+    ) -> Result<Stage, ExecutionFailure> {
         let (name, ..) = self.site(index);
         let origin = self.origin(index);
         let (function, sites) = kernel::compile(
@@ -354,17 +389,27 @@ impl<'a> NativeArray<'a> {
             operation,
             self.element,
             scalar_sum,
-            &format!("slot{}_{name}", index + 1),
+            &format!("slot{}_{name}{suffix}", index + 1),
             name,
             origin,
         )
         .map_err(invalid_ssa)?;
-        self.steps.push(StepAction::Run(Stage {
+        Ok(Stage {
             function,
             kernel: operation,
             operands,
             sites,
-        }));
+        })
+    }
+
+    /// Items of a map run in the packaged launcher only.
+    fn refuse_maps(&self) -> Result<(), ExecutionFailure> {
+        if self.steps.iter().any(|s| matches!(s, StepAction::Each(_))) {
+            return Err(unsupported(
+                "run",
+                "the in-process kernel runner does not run maps",
+            ));
+        }
         Ok(())
     }
 
@@ -414,6 +459,7 @@ impl<'a> NativeArray<'a> {
         count: usize,
         dims: &str,
     ) -> Result<BoundArray<'_, 'a>, ExecutionFailure> {
+        self.refuse_maps()?;
         if !self.contracts.is_empty() {
             // Clauses are entry-boundary checks over published values. Only
             // the packaged launcher can see them; never run without them.
@@ -475,6 +521,7 @@ impl<'a> NativeArray<'a> {
         &self,
         inputs: &[DenseInput<'_>],
     ) -> Result<BoundArray<'_, 'a>, ExecutionFailure> {
+        self.refuse_maps()?;
         let binding = match self.source {
             Source::Ranked(plan) => {
                 bind::InputBinding::shaped(plan, inputs).map_err(|error| self.remap(error))?
@@ -644,7 +691,7 @@ impl<'a> NativeArray<'a> {
                 }
                 (shape, Some(count))
             }
-            Kernel::Exp { rank: 1.. } | Kernel::Abs => {
+            Kernel::Exp { rank: 1.. } | Kernel::Abs { rank: 1.. } => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
@@ -846,6 +893,7 @@ impl BoundArray<'_, '_> {
                     });
                     (roots[stage + 1] + result, shape.collect())
                 }
+                StepAction::Each(_) | StepAction::Stack { .. } => return Err(protocol_error()),
                 StepAction::Run(stage) => {
                     let call = entry.prepare(index, stage, &shapes)?;
                     let args = stage
@@ -928,7 +976,7 @@ impl Kernel {
             Self::SumAxis { .. } => "axis sum overflow",
             Self::Binary { .. } => "elementwise overflow or division by zero",
             Self::Exp { .. } => "exp overflow or invalid argument",
-            Self::Abs => "abs overflow or invalid argument",
+            Self::Abs { .. } => "abs overflow or invalid argument",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
         }
     }
@@ -1002,8 +1050,12 @@ fn ranked_kernel(
             },
             vec![step.src],
         ),
-        // The frontend rejects a scalar operand.
-        Unary("abs") if !plan.slots[step.src].is_empty() => (Kernel::Abs, vec![step.src]),
+        Unary("abs") => (
+            Kernel::Abs {
+                rank: plan.slots[index + 1].len(),
+            },
+            vec![step.src],
+        ),
         _ => return Err("outside the native array subset"),
     })
 }

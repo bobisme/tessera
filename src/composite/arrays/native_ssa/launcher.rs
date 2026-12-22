@@ -34,6 +34,7 @@ impl NativeArray<'_> {
         fusions: &[fusion::Region],
     ) -> Result<Launcher, ExecutionFailure> {
         let mut bytes = array_wire::MAGIC.to_vec();
+        let mut maps = false;
         bytes.push(tag(ssa::Type::Scalar(self.element))? as u8);
         let (inputs, label, shape_error, input_error) = match self.source {
             Source::Ranked(plan) => {
@@ -160,38 +161,7 @@ impl NativeArray<'_> {
                 }
                 if let StepAction::Reshape { source, axes } = next {
                     operation(&mut bytes, Action::Reshape, *source, &[])?;
-                    bytes.push(axes.len() as u8);
-                    for axis in axes {
-                        match axis {
-                            ViewAxis::Infer => bytes.push(0),
-                            ViewAxis::Fixed(value) => {
-                                bytes.push(1);
-                                bytes.extend_from_slice(&(*value as u64).to_le_bytes());
-                            }
-                            ViewAxis::Slot(slot, axis) => {
-                                bytes.push(2);
-                                append_count(&mut bytes, *slot)?;
-                                bytes.push(*axis as u8);
-                            }
-                            ViewAxis::Product(factors) => {
-                                bytes.push(3);
-                                bytes.push(factors.len() as u8);
-                                for factor in factors {
-                                    match factor {
-                                        ViewFactor::Fixed(value) => {
-                                            bytes.push(1);
-                                            bytes.extend_from_slice(&(*value as u64).to_le_bytes());
-                                        }
-                                        ViewFactor::Slot(slot, axis) => {
-                                            bytes.push(2);
-                                            append_count(&mut bytes, *slot)?;
-                                            bytes.push(*axis as u8);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    view_axes(&mut bytes, axes)?;
                     bytes.extend([0, 1]);
                     let failure =
                         self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
@@ -230,6 +200,20 @@ impl NativeArray<'_> {
                     template(&mut bytes, &failure, array_wire::DETAIL)?;
                     continue;
                 }
+                if let StepAction::Each(step) = next {
+                    maps = true;
+                    each(&mut bytes, step, self.element)?;
+                    bytes.extend([0, 1]);
+                    let failure =
+                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
+                    template(&mut bytes, &failure, array_wire::DETAIL)?;
+                    continue;
+                }
+                if let StepAction::Stack { start, result } = next {
+                    operation(&mut bytes, Action::Stack, *result, &[*start])?;
+                    bytes.extend([0, 0]);
+                    continue;
+                }
                 if let StepAction::Result { stage, result } = next {
                     operation(&mut bytes, Action::Result, *stage, &[*result])?;
                     bytes.extend([0, 0]);
@@ -241,6 +225,8 @@ impl NativeArray<'_> {
                     StepAction::Run(_)
                     | StepAction::Layout(_)
                     | StepAction::Result { .. }
+                    | StepAction::Each(_)
+                    | StepAction::Stack { .. }
                     | StepAction::Reshape { .. }
                     | StepAction::Slice { .. }
                     | StepAction::Take { .. } => unreachable!(),
@@ -249,30 +235,7 @@ impl NativeArray<'_> {
                 bytes.extend([0, 0]);
                 continue;
             };
-            let action = match stage.kernel {
-                Kernel::Positive => Action::Filter,
-                Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
-                Kernel::Sum => Action::Sum,
-                Kernel::SumAxis { .. } => Action::SumAxis,
-                Kernel::Matmul => Action::Matmul,
-                Kernel::Embedding => Action::Embedding,
-                Kernel::SwapAxes { .. } => Action::SwapAxes,
-                Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
-                // `Exp` names the shared elementwise unary layout.
-                Kernel::Abs => Action::Exp,
-                Kernel::Exp { rank } if rank != 0 => Action::Exp,
-                Kernel::Binary { .. }
-                | Kernel::Exp { .. }
-                | Kernel::Literal(_)
-                | Kernel::Length => Action::Scalar,
-            };
-            operation(&mut bytes, action, stage.function.0, &stage.operands)?;
-            if let Kernel::SwapAxes { axes, .. } = stage.kernel {
-                bytes.extend(axes.map(|axis| axis as u8));
-            }
-            if let Kernel::SumAxis { axis } = stage.kernel {
-                bytes.push(axis as u8);
-            }
+            let action = kernel(&mut bytes, stage, self.element)?;
             // An embedding stage has no arithmetic; its one site is the
             // bad-ID failure, which the launcher classifies by action.
             let sites = match stage.sites.token {
@@ -376,7 +339,7 @@ impl NativeArray<'_> {
                 }
             }
         }
-        Launcher::array(self.module.functions.len(), bytes)
+        Launcher::array(self.module.functions.len(), maps, bytes)
     }
 }
 
@@ -391,6 +354,149 @@ fn operation(
     bytes.push(operands.len() as u8);
     for &slot in operands {
         append_count(bytes, slot)?;
+    }
+    Ok(())
+}
+
+fn view_axes(bytes: &mut Vec<u8>, axes: &[ViewAxis]) -> Result<(), ExecutionFailure> {
+    bytes.push(axes.len() as u8);
+    for axis in axes {
+        match axis {
+            ViewAxis::Infer => bytes.push(0),
+            ViewAxis::Fixed(value) => {
+                bytes.push(1);
+                bytes.extend_from_slice(&(*value as u64).to_le_bytes());
+            }
+            ViewAxis::Slot(slot, axis) => {
+                bytes.push(2);
+                append_count(bytes, *slot)?;
+                bytes.push(*axis as u8);
+            }
+            ViewAxis::Product(factors) => {
+                bytes.push(3);
+                bytes.push(factors.len() as u8);
+                for factor in factors {
+                    match factor {
+                        ViewFactor::Fixed(value) => {
+                            bytes.push(1);
+                            bytes.extend_from_slice(&(*value as u64).to_le_bytes());
+                        }
+                        ViewFactor::Slot(slot, axis) => {
+                            bytes.push(2);
+                            append_count(bytes, *slot)?;
+                            bytes.push(*axis as u8);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Encode a kernel stage up to its arithmetic sites.
+fn kernel(
+    bytes: &mut Vec<u8>,
+    stage: &Stage,
+    element: ssa::Scalar,
+) -> Result<Action, ExecutionFailure> {
+    let action = match stage.kernel {
+        Kernel::Positive => Action::Filter,
+        Kernel::Length if element == ssa::Scalar::F32 => Action::LengthF32,
+        Kernel::Sum => Action::Sum,
+        Kernel::SumAxis { .. } => Action::SumAxis,
+        Kernel::Matmul => Action::Matmul,
+        Kernel::Embedding => Action::Embedding,
+        Kernel::SwapAxes { .. } => Action::SwapAxes,
+        Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
+        // `Exp` names the shared elementwise unary layout.
+        Kernel::Exp { rank } | Kernel::Abs { rank } if rank != 0 => Action::Exp,
+        Kernel::Binary { .. }
+        | Kernel::Exp { .. }
+        | Kernel::Abs { .. }
+        | Kernel::Literal(_)
+        | Kernel::Length => Action::Scalar,
+    };
+    operation(bytes, action, stage.function.0, &stage.operands)?;
+    if let Kernel::SwapAxes { axes, .. } = stage.kernel {
+        bytes.extend(axes.map(|axis| axis as u8));
+    }
+    if let Kernel::SumAxis { axis } = stage.kernel {
+        bytes.push(axis as u8);
+    }
+    Ok(action)
+}
+
+/// Encode a stage of a lifted body. Its failures only select the ordered form,
+/// so its diagnostics are blank.
+fn lifted_stage(
+    bytes: &mut Vec<u8>,
+    action: &StepAction,
+    element: ssa::Scalar,
+) -> Result<(), ExecutionFailure> {
+    const BLANK: [u8; 6 * 4] = [0; 6 * 4];
+    match action {
+        StepAction::Reshape { source, axes } => {
+            operation(bytes, Action::Reshape, *source, &[])?;
+            view_axes(bytes, axes)?;
+            bytes.push(0);
+        }
+        StepAction::Slice {
+            source,
+            axis,
+            start,
+            end,
+        } => {
+            operation(bytes, Action::Slice, *source, &[*axis, *start, *end])?;
+            bytes.push(0);
+        }
+        StepAction::Run(stage) => {
+            kernel(bytes, stage, element)?;
+            let sites = [stage.sites.arithmetic, stage.sites.accumulation];
+            bytes.push(sites.iter().flatten().count() as u8);
+            for site in sites.into_iter().flatten() {
+                append_count(bytes, site.0)?;
+                bytes.extend(BLANK);
+            }
+        }
+        _ => unreachable!("only kernels and views are lifted"),
+    }
+    bytes.push(1);
+    bytes.extend(BLANK);
+    Ok(())
+}
+
+/// Encode a map's end, the axes of a zero-item result and the lifted body.
+fn each(
+    bytes: &mut Vec<u8>,
+    each: &map::Each,
+    element: ssa::Scalar,
+) -> Result<(), ExecutionFailure> {
+    operation(bytes, Action::Each, each.source, &[each.end])?;
+    bytes.push(u8::from(each.empty.is_some()));
+    if let Some(axes) = &each.empty {
+        bytes.push(axes.len() as u8);
+        for axis in axes {
+            match axis {
+                map::EmptyAxis::Extent(axis) => {
+                    bytes.push(0);
+                    extent(bytes, *axis)?;
+                }
+                map::EmptyAxis::Entry(axis) => {
+                    bytes.push(1);
+                    append_text(bytes, axis)?;
+                }
+            }
+        }
+    }
+    bytes.push(u8::from(each.lifted.is_some()));
+    if let Some(lifted) = &each.lifted {
+        slots(bytes, &lifted.nested)?;
+        append_count(bytes, lifted.result)?;
+        append_count(bytes, lifted.stages.len())?;
+        for stage in &lifted.stages {
+            lifted_stage(bytes, stage, element)?;
+        }
     }
     Ok(())
 }

@@ -33,6 +33,8 @@ pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FE
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
+/// Advertised by a launcher that runs `map` and `mapRows` over dense arrays.
+pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MAPS_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
@@ -177,6 +179,11 @@ fn build_entry(
                 for (used, feature, message) in [
                     (launcher.uses_text(), "text", "text"),
                     (launcher.uses_snapshots(), "snapshot", "snapshots"),
+                    (
+                        launcher.uses_array_maps(),
+                        ARRAY_MAPS_FEATURE,
+                        "maps over arrays",
+                    ),
                     (
                         launcher.uses_flat(),
                         FLAT_COLLECTION_FEATURE,

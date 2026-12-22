@@ -561,6 +561,24 @@ The [view and gradient profile](../../notes/language/native-cpu-views.md)
 describes retained roots, materialization and reuse restrictions. It also
 covers the checked integer vector `take` prefix view, which emits no kernel.
 
+### Maps
+
+`map` and `mapRows` keep the plan's interval: an `Each` stage, the ordinary
+stages of the body, and a `Stack` stage. The launcher runs the whole body for
+one item before the next, so the first failing item, step and lane are the
+interpreter's, and every kernel, view and guard that works outside a map works
+inside one. A map inside a map is an interval inside an interval. With no
+items nothing in the interval runs, and the result's axes come from the plan.
+Private buffers of a finished item are used again by the next one.
+
+`native_ssa/map.rs` also lifts a body over a leading axis of items when each
+of its operations has such a form: arithmetic, `abs`, `exp`, sums, slices,
+axis swaps, reshapes, equal-batch matrix products and nested maps. After the
+first item the launcher runs the lifted body on blocks of about 16,384 cells.
+It reruns a block with a failure one item at a time, so a lifted stage never
+reports anything. Other bodies, such as `softmax` of a row, always run one
+item at a time. The in-process kernel runner refuses maps.
+
 ## Opt-in pointwise fusion
 
 `tessera build --backend cranelift|llvm --native-fusion` adds a fused

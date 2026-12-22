@@ -77,8 +77,10 @@ pub(super) fn compile(
             (params, vec![], true, true, false)
         }
         Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
-        Kernel::Exp { rank: 0 } => (vec![ty], vec![ty], false, false, true),
-        Kernel::Exp { .. } | Kernel::Abs => {
+        Kernel::Exp { rank: 0 } | Kernel::Abs { rank: 0 } => {
+            (vec![ty], vec![ty], false, false, true)
+        }
+        Kernel::Exp { .. } | Kernel::Abs { .. } => {
             (vec![buffer, buffer, Type::I64], vec![], true, true, true)
         }
         Kernel::Binary { dense, rank, .. } => {
@@ -210,7 +212,11 @@ pub(super) fn compile(
                 builder.map_all(&args, LoopBuilder::exp)?;
                 vec![]
             }
-            Kernel::Abs => {
+            Kernel::Abs { rank: 0 } => {
+                let lane = builder.int(0)?;
+                vec![builder.abs(args[0], element, sites.arithmetic.unwrap(), lane)?]
+            }
+            Kernel::Abs { .. } => {
                 builder.map_all(&args, |b, value, site, lane| {
                     b.abs(value, element, site, lane)
                 })?;

@@ -465,6 +465,7 @@ on_each_backend! {
     text_programs,
     vector_inputs,
     refusals,
+    array_maps,
 }
 
 fn on_backend(backend: &str, check: fn(&Packaged, &str, &Path)) {
@@ -682,6 +683,19 @@ fn nested_values(packaged: &Packaged, backend: &str, path: &Path) {
 
 fn nested_moves(packaged: &Packaged, backend: &str, path: &Path) {
     nested_matrix(packaged, backend, path, "move");
+}
+
+fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
+    let map = "f(x) : Matrix Int m n → Vec Int m ← mapRows(r ↦ sum(r), x)\n";
+    let nested = "f(x) : Matrix Int m n → Matrix Int m n ← mapRows(r ↦ map(a ↦ a + 1, r), x)\n";
+    let plain = "f(x) : Matrix Int m n → Vec Int m ← x → sumAxis 1\n";
+    let refused = "does not advertise maps over arrays";
+    let programs = [
+        ("map", map, "", refused),
+        ("nested", nested, "", refused),
+        ("plain", plain, "", ""),
+    ];
+    bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
 }
 
 fn moved_values(packaged: &Packaged, backend: &str, path: &Path) {

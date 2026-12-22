@@ -271,6 +271,7 @@ impl Launcher {
         let mut launcher = Self {
             entry,
             array_functions: None,
+            array_maps: false,
             text: false,
             snapshots: false,
             flat: true,
