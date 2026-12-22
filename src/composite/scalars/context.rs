@@ -100,7 +100,7 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
     slots[id] = kind.clone();
 }
 
-fn branch_results(op: &ScalarOp) -> Vec<usize> {
+pub(super) fn branch_results(op: &ScalarOp) -> Vec<usize> {
     match op {
         ScalarOp::Select { arms, .. } => arms.iter().map(|arm| arm.result).collect(),
         ScalarOp::Match(branch) => branch

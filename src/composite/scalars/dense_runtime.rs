@@ -42,6 +42,65 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
     }
 }
 
+/// Read the arrays in `value` as the sequences that `kind` has in their place.
+/// An array of plain cells shares its storage.
+pub(super) fn to_seq(value: &Scalar, kind: &Kind) -> Scalar {
+    let nested = |kind: &Kind| {
+        matches!(
+            kind,
+            Kind::Seq(_) | Kind::Option(_) | Kind::Result(..) | Kind::Tuple(_) | Kind::Record(_)
+        )
+    };
+    match (value, kind) {
+        (Scalar::Dense { shape, cells }, Kind::Seq(el)) => match &shape[1..] {
+            [] if nested(el) => Scalar::Seq(cells.iter().map(|cell| to_seq(cell, el)).collect()),
+            [] => Scalar::Seq(cells.clone()),
+            tail => {
+                let width = tail.iter().product::<usize>();
+                let row = |row| {
+                    let row = Scalar::Dense {
+                        shape: tail.into(),
+                        cells: cells[row * width..(row + 1) * width].into(),
+                    };
+                    to_seq(&row, el)
+                };
+                Scalar::Seq((0..shape[0]).map(row).collect())
+            }
+        },
+        (Scalar::Seq(items), Kind::Seq(el)) if nested(el) => {
+            Scalar::Seq(items.iter().map(|item| to_seq(item, el)).collect())
+        }
+        (Scalar::Option(Some(value)), Kind::Option(kind)) => {
+            Scalar::Option(Some(to_seq(value, kind).into()))
+        }
+        (Scalar::Result(Ok(value)), Kind::Result(kind, _)) => {
+            Scalar::Result(Ok(to_seq(value, kind).into()))
+        }
+        (Scalar::Result(Err(value)), Kind::Result(_, kind)) => {
+            Scalar::Result(Err(to_seq(value, kind).into()))
+        }
+        (Scalar::Transition { stop, state }, Kind::Transition(kind)) => Scalar::Transition {
+            stop: *stop,
+            state: to_seq(state, kind).into(),
+        },
+        (Scalar::Tuple(items), Kind::Tuple(kinds)) => Scalar::Tuple(
+            items
+                .iter()
+                .zip(kinds.iter())
+                .map(|(item, kind)| to_seq(item, kind))
+                .collect(),
+        ),
+        (Scalar::Record(fields), Kind::Record(kinds)) => Scalar::Record(
+            fields
+                .iter()
+                .zip(kinds.iter())
+                .map(|((label, item), (_, kind))| (label.clone(), to_seq(item, kind)))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
 pub(super) fn update_record<'a>(
     base: &Scalar,
     updates: impl IntoIterator<Item = (usize, &'a Scalar, &'a Kind)>,

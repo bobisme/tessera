@@ -16,7 +16,7 @@ use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 pub(crate) use runtime::{Nominal, NominalInfo};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::ops::Range;
@@ -324,6 +324,40 @@ impl Kind {
                 }
                 _ => false,
             }
+    }
+
+    /// Whether a value of kind `actual` has this kind once its arrays are read
+    /// as sequences. An array is a sequence whose length is known; the other
+    /// direction needs a check, so it stays explicit.
+    fn takes(&self, actual: &Self) -> bool {
+        self.accepts(actual)
+            || match (self, actual) {
+                (Self::Seq(item), Self::Dense(_, shape)) if !shape.is_empty() => {
+                    actual.element().is_some_and(|row| item.takes(&row))
+                }
+                (Self::Seq(a), Self::Seq(b))
+                | (Self::Option(a), Self::Option(b))
+                | (Self::Transition(a), Self::Transition(b)) => a.takes(b),
+                (Self::Result(a, b), Self::Result(c, d)) => a.takes(c) && b.takes(d),
+                (Self::Tuple(a), Self::Tuple(b)) => {
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.takes(b))
+                }
+                (Self::Record(a), Self::Record(b)) => {
+                    a.len() == b.len()
+                        && a.iter()
+                            .zip(b.iter())
+                            .all(|((k, a), (l, b))| k == l && a.takes(b))
+                }
+                _ => false,
+            }
+    }
+
+    /// The kind where two values meet, reading an array as a sequence if the
+    /// other value is one.
+    fn joined(&self, other: &Self) -> Option<Self> {
+        self.common(other)
+            .or_else(|| self.takes(other).then(|| self.clone()))
+            .or_else(|| other.takes(self).then(|| other.clone()))
     }
 
     fn mentions_sequence(&self) -> bool {
@@ -739,7 +773,7 @@ impl Binary {
             if a.contains_brand(None) || b.contains_brand(None) {
                 return Err("scoped origin values cannot be compared".into());
             }
-            let common = a.common(b).ok_or_else(|| {
+            let common = a.joined(b).ok_or_else(|| {
                 format!("equality (Eq) needs operands of the same kind, got {a} and {b}")
             })?;
             if common.has_unresolved_component() {
@@ -807,6 +841,9 @@ pub(crate) enum ScalarOp {
     Product(Layout<usize>, Vec<usize>),
     Construct(Constructor, Vec<usize>),
     Ascribe(String, Option<symbolic::Boundary>),
+    /// An ascription that reads an array as a sequence. Type inference turns an
+    /// `Ascribe` into this, so passes may treat `Ascribe` as the same value.
+    ToSeq,
     Field(String),
     RecordUpdate(Vec<(String, usize)>),
     MatchProject(patterns::Projection),
@@ -1156,7 +1193,7 @@ impl ScalarOp {
                 let expected = Kind::parse_at(ty, 0, names)
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
                 expected.check_table_keys()?;
-                if !expected.accepts(&slots[src]) {
+                if !expected.takes(&slots[src]) {
                     if slots[src].is_secret() {
                         return Err("type ascription cannot erase a Secret classification".into());
                     }
@@ -1164,6 +1201,7 @@ impl ScalarOp {
                 }
                 expected
             }
+            Self::ToSeq => unreachable!("introduced after type inference"),
             Self::Field(ref key) => {
                 let kind = &slots[src];
                 if matches!(kind, Kind::Secret(_)) {
@@ -1186,7 +1224,7 @@ impl ScalarOp {
                         .field(label)
                         .ok_or_else(|| format!("record update has no field {label}"))?;
                     let actual = &slots[*id];
-                    if !expected.accepts(actual) {
+                    if !expected.takes(actual) {
                         if expected.is_secret() || actual.is_secret() {
                             return Err(format!(
                                 "record update field {label} cannot change Secret classification"
@@ -1396,7 +1434,7 @@ impl ScalarOp {
             Self::Select { ref arms, .. } => {
                 slots[src].require_bool(self.name())?;
                 let [yes, no] = arms.each_ref().map(|arm| &slots[arm.result]);
-                yes.common(no).ok_or_else(|| {
+                yes.joined(no).ok_or_else(|| {
                     format!(
                         "{} needs a common arm type, got {yes} and {no}",
                         self.name()
@@ -1438,6 +1476,7 @@ impl ScalarOp {
             Self::Constant(..) | Self::Collection(_) | Self::Product(..) => "literal",
             Self::Construct(..) => "constructor",
             Self::Ascribe(..) => "type ascription",
+            Self::ToSeq => "array to Seq",
             Self::Field(_) => "projection",
             Self::RecordUpdate(_) => "record update",
             Self::MatchProject(_) => "pattern projection",
@@ -1488,6 +1527,39 @@ impl ScalarOp {
     }
 }
 
+/// The values that meet at a step, each with the kind it takes there.
+fn joined_operands<'a>(
+    step: &'a Step,
+    index: usize,
+    slots: &'a [Kind],
+) -> impl Iterator<Item = (Kind, usize)> + 'a {
+    let result = &slots[index + 1];
+    let operands: Vec<_> = match &step.op {
+        ScalarOp::ToSeq => vec![(result.clone(), step.src)],
+        ScalarOp::Select { .. } | ScalarOp::Match(_) => context::branch_results(&step.op)
+            .into_iter()
+            .map(|id| (result.clone(), id))
+            .collect(),
+        ScalarOp::Collection(items) => match result {
+            Kind::Seq(item) => items.iter().map(|&id| ((**item).clone(), id)).collect(),
+            _ => vec![],
+        },
+        ScalarOp::RecordUpdate(updates) => updates
+            .iter()
+            .filter_map(|(label, id)| Some((result.field(label)?.1.clone(), *id)))
+            .collect(),
+        &ScalarOp::Binary(Binary::Equal | Binary::Unequal, rhs) => slots[step.src]
+            .joined(&slots[rhs])
+            .map(|kind| vec![(kind.clone(), step.src), (kind, rhs)])
+            .unwrap_or_default(),
+        _ => vec![],
+    };
+    // Other differences, such as a wider error set, are not conversions.
+    operands
+        .into_iter()
+        .filter(|(kind, id)| kind.takes(&slots[*id]))
+}
+
 struct Step {
     src: usize,
     op: ScalarOp,
@@ -1523,6 +1595,8 @@ pub(crate) struct Plan {
     durable_output: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
     continuations: tasks::Lowering,
+    /// Steps where an array meets a sequence and is read as one.
+    array_reads: BTreeSet<usize>,
     data: data_plan::DataPlan,
     strict_optimization: bool,
     folds: folding::Folds,
@@ -2559,6 +2633,15 @@ impl Plan {
             }));
         }
         polymorphism::check(calls, &slots)?;
+        let mut array_reads = BTreeSet::new();
+        for (i, step) in steps.iter_mut().enumerate() {
+            if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {
+                step.op = ScalarOp::ToSeq;
+            }
+            if joined_operands(step, i, &slots).any(|(kind, id)| !kind.accepts(&slots[id])) {
+                array_reads.insert(i);
+            }
+        }
         let mut lints = Vec::new();
         for binding in bindings.into_iter().rev() {
             if matches!(slots[binding.slot], Kind::Result(..))
@@ -2599,6 +2682,7 @@ impl Plan {
                 .last()
                 .and_then(|(line, _)| graph.span(line + 1)),
             ordering: None,
+            array_reads,
             data: data_plan::DataPlan::default(),
             strict_optimization: false,
             folds,
@@ -3108,7 +3192,10 @@ impl Plan {
                 Progress::Finished(result.as_ref().err().and_then(Exit::failure_class)),
             ));
         }
-        let scalar = result?;
+        let mut scalar = result?;
+        if self.array_reads.contains(&i) {
+            scalar = collections::to_seq(&scalar, &self.slots[i + 1]);
+        }
         if RECORD && let Scalar::Bool(value) = scalar {
             record(ScalarEvent::Boolean(i, value));
         }
@@ -3141,6 +3228,10 @@ impl Plan {
             ScalarOp::Ascribe(..) => {
                 collections::check_value(&values[step.src], &self.slots[i + 1])
                     .map(|()| values[step.src].clone())
+            }
+            ScalarOp::ToSeq => {
+                let value = collections::to_seq(&values[step.src], &self.slots[i + 1]);
+                collections::check_value(&value, &self.slots[i + 1]).map(|()| value)
             }
             ScalarOp::Construct(ctor, args) => args
                 .iter()
@@ -3204,6 +3295,14 @@ impl Plan {
                 collections::mask(&values[step.src], &values[*rhs], |a, b| {
                     op.test_order(a.order(b))
                 })
+            }
+            ScalarOp::Binary(op, rhs) if self.array_reads.contains(&i) => {
+                let kind = self.slots[step.src]
+                    .joined(&self.slots[*rhs])
+                    .expect("checked comparison");
+                let [left, right] =
+                    [step.src, *rhs].map(|id| collections::to_seq(&values[id], &kind));
+                Ok(Scalar::Bool((left == right) == matches!(op, Binary::Equal)))
             }
             ScalarOp::Binary(op, rhs) => op.apply(
                 values[step.src].clone(),
@@ -3719,6 +3818,7 @@ impl ScalarOp {
             | ScalarOp::Construct(..)
             | ScalarOp::RecordUpdate(_)
             | ScalarOp::Ascribe(..)
+            | ScalarOp::ToSeq
             | ScalarOp::Text(
                 TextOp::Stack
                 | TextOp::Filter
@@ -4440,6 +4540,16 @@ impl Plan {
                 format!("Scalar::Bool(v{src}.as_{ty}() {symbol} v{rhs}.as_{ty}())"),
                 false,
             ),
+            None if equality && self.slots[src].common(&self.slots[rhs]).is_none() => {
+                let kind = self.slots[src]
+                    .joined(&self.slots[rhs])
+                    .expect("checked comparison")
+                    .rust_ref();
+                (
+                    format!("Scalar::Bool(to_seq(&v{src}, {kind}) {symbol} to_seq(&v{rhs}, {kind}))"),
+                    false,
+                )
+            }
             None if equality => (
                 format!("Scalar::Bool(*(&v{src} as &Scalar) {symbol} *(&v{rhs} as &Scalar))"),
                 false,
@@ -4645,6 +4755,7 @@ impl Plan {
                     }
                 }
                 ScalarOp::Ascribe(..) => write!(code, "{{{}{}}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)")), rust_copy(format!("(&v{src})"), borrowed, kind)).unwrap(),
+                ScalarOp::ToSeq => write!(code, "{{let value = to_seq(&v{src}, {}); {}value}}", kind.rust_ref(), rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
                 ScalarOp::MatchProject(field) => {
                     let index = field.native_index(&self.slots[src]);
                     code.push_str(&rust_copy(format!("v{src}.field({index})"), borrowed, kind));
@@ -4706,6 +4817,10 @@ impl Plan {
             } else {
                 ";\n"
             });
+            if self.array_reads.contains(&i) && *kind != Kind::Bool {
+                let v = i + 1;
+                writeln!(code, "let v{v} = to_seq(&v{v}, {});", kind.rust_ref()).unwrap();
+            }
             if matches!(
                 step.op,
                 ScalarOp::Host(..)

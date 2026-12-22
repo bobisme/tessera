@@ -22,7 +22,9 @@ impl<'a> Lowering<'a> {
         let shape = &prepared.shape;
         match &step.op {
             ScalarOp::Constant(Scalar::Unit, _) | ScalarOp::Sum(Sum::Discard) => Ok(vec![]),
-            ScalarOp::Ascribe(..) => self.widen(builder, *block, source, shape, metadata),
+            ScalarOp::Ascribe(..) | ScalarOp::ToSeq => {
+                self.widen(builder, *block, source, shape, metadata)
+            }
             ScalarOp::Product(layout, _) => {
                 let mut fields = Vec::new();
                 let _: Result<_, std::convert::Infallible> = layout.try_map(&mut |id| {

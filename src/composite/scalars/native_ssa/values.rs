@@ -167,6 +167,28 @@ fn extents(expected: &Kind, actual: &Kind) -> Option<Option<i64>> {
     }
 }
 
+/// Whether reading `source` as `result` keeps the storage it already has.
+pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
+    result.accepts(source)
+        || match (result, source) {
+            (Kind::Seq(item), Kind::Dense(cell, shape)) => {
+                shape.len() == 1 && (item == cell || item.integer() && cell.integer())
+            }
+            (Kind::Option(a), Kind::Option(b)) | (Kind::Transition(a), Kind::Transition(b)) => {
+                shares_cells(a, b)
+            }
+            (Kind::Result(a, b), Kind::Result(c, d)) => shares_cells(a, c) && shares_cells(b, d),
+            (Kind::Tuple(a), Kind::Tuple(b)) => {
+                a.iter().zip(b.iter()).all(|(a, b)| shares_cells(a, b))
+            }
+            (Kind::Record(a), Kind::Record(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|((_, a), (_, b))| shares_cells(a, b)),
+            _ => false,
+        }
+}
+
 const EXTENT: &str = "a fixed extent inside a nested value needs a run-time check";
 
 pub(super) fn operation<'a>(
@@ -276,7 +298,7 @@ pub(super) fn operation<'a>(
             if scalar_type(input).is_none() && !matches!(input, Kind::Rune | Kind::String) =>
         {
             let other = &plan.slots[rhs];
-            let Some(common) = input.common(other) else {
+            let Some(common) = input.joined(other) else {
                 return Ok(None);
             };
             let shape = shape_of(&common).map_err(refuse)?;

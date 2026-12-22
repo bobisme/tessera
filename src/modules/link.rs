@@ -1064,7 +1064,9 @@ impl Project {
         let repetition = self.reaches_repetition(reachable);
         Ok(has_scalar_signature(
             &self.with_expanded_signature(entry, main)?,
-            repetition || self.reaches_record_update(reachable),
+            repetition
+                || self.reaches_record_update(reachable)
+                || self.reaches_sequence_input(reachable),
         ) || self.uses_nominal_types(reachable, &self.nominal_names())?
             || self.uses_secret_types(reachable)?)
     }
@@ -1114,6 +1116,21 @@ impl Project {
                     .iter()
                     .any(|part| scalars::has_repetition(&part.text))
             })
+        })
+    }
+
+    /// Whether a reached definition takes a `Seq`, which the ranked array
+    /// backend does not have.
+    fn reaches_sequence_input(&self, reachable: &BTreeSet<Target>) -> bool {
+        reachable.iter().any(|target| {
+            self.definition(target)
+                .and_then(Definition::signature_parts)
+                .is_some_and(|(input, _)| {
+                    crate::source::scan(&input)
+                        .tokens
+                        .iter()
+                        .any(|token| &input[token.span.clone()] == "Seq")
+                })
         })
     }
 
@@ -1169,7 +1186,8 @@ impl Project {
                 _ => false,
             };
         let repetition = self.reaches_repetition(&reachable);
-        let record_update = self.reaches_record_update(&reachable);
+        let record_update =
+            self.reaches_record_update(&reachable) || self.reaches_sequence_input(&reachable);
         let mut signatures = reachable
             .iter()
             .map(|target| {

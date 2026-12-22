@@ -157,7 +157,7 @@ pub(super) fn literal_kind(
     }
     if let Some(Kind::Seq(el)) = hint {
         for &id in elements {
-            if !el.accepts(&slots[id]) {
+            if !el.takes(&slots[id]) {
                 return Err(format!("expected sequence element {el}, got {}", slots[id]));
             }
         }
@@ -223,7 +223,7 @@ fn common_element(a: &Kind, b: &Kind) -> Result<Kind, String> {
             let shape = a.iter().zip(b.iter()).map(|(x, y)| x.or(*y)).collect();
             Ok(Kind::Dense(el.into(), shape))
         }
-        (Kind::Dense(..), _) | (_, Kind::Dense(..)) => Err(ragged()),
+        (Kind::Dense(..), _) | (_, Kind::Dense(..)) => a.joined(b).ok_or_else(ragged),
         _ => a
             .common(b)
             .ok_or_else(|| format!("collection elements need one type, got {a} and {b}")),

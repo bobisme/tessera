@@ -330,7 +330,7 @@ impl Leaf {
     ) -> Result<Kind, String> {
         match (self, actual) {
             (Self::Concrete(expected), actual)
-                if expected == actual || !call.invariant && expected.accepts(actual) =>
+                if expected == actual || !call.invariant && expected.takes(actual) =>
             {
                 Ok(expected.clone())
             }
@@ -427,6 +427,10 @@ impl Leaf {
             (Self::Collection(head, args), actual) => {
                 let expected = match (head.as_str(), actual) {
                     ("Seq", Kind::Seq(arg)) => Kind::Seq(call.check(&args[0], arg, origin)?.into()),
+                    ("Seq", Kind::Dense(_, shape)) if !call.invariant && !shape.is_empty() => {
+                        let row = actual.element().expect("an array has elements");
+                        Kind::Seq(call.check(&args[0], &row, origin)?.into())
+                    }
                     ("Set", Kind::Set(arg)) => Kind::Set(call.check(&args[0], arg, origin)?.into()),
                     ("Option", Kind::Option(arg)) => {
                         Kind::Option(call.check(&args[0], arg, origin)?.into())

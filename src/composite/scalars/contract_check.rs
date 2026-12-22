@@ -521,6 +521,7 @@ impl Plan {
                 | ScalarOp::Collection(_)
                 | ScalarOp::Product(..)
                 | ScalarOp::Ascribe(..)
+                | ScalarOp::ToSeq
                 | ScalarOp::Field(_)
                 | ScalarOp::RecordUpdate(_)
                 | ScalarOp::MatchProject(_)

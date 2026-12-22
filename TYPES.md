@@ -266,6 +266,12 @@ update replaces, or an operation on sequences such as `seq.append`. So
 `seq.append(rows, [row])` and `if done then Stop([x]) else Continue(xs)` need no
 annotation. The table applies when none of these decides.
 
+A dense array can be used wherever a `Seq` is expected, because it is a list
+whose length is known. This covers arguments, results of helpers, branches of
+`if` and `match`, record fields, items of a list, and `=`. A matrix is read as
+the sequence of its rows. Reading a one-dimensional array this way copies
+nothing. The other direction is always explicit, because it checks the shape:
+
 `stack(xs)` or `xs → stack` packs a sequence of scalars or rows into a
 dense array. It checks that all rows have the same shape. For an empty
 sequence, supply the row shape in the input type (`Seq (Vec Int 3)`) or in

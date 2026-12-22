@@ -527,6 +527,14 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
+                if self.array_reads.contains(&index)
+                    && super::joined_operands(step, index, &self.slots)
+                        .any(|(kind, id)| !values::shares_cells(&kind, &self.slots[id]))
+                {
+                    return Err(refuse(
+                        "only a one-dimensional array can be read as a Seq without a copy",
+                    ));
+                }
                 // Outside the value profile, a nested value must be flattened.
                 let nested = with_sequence
                     && sequence::is_nested(&self.slots[index + 1])
@@ -1113,6 +1121,8 @@ impl Plan {
                 Operation::Aggregate
             }
             ScalarOp::Ascribe(..) if aggregates && kind.accepts(source) => Operation::Aggregate,
+            ScalarOp::ToSeq if aggregates => Operation::Aggregate,
+            ScalarOp::ToSeq => Operation::Alias,
             ScalarOp::Text(super::TextOp::IsOk, _) if aggregates => Operation::Aggregate,
             ScalarOp::Ascribe(..)
                 if (plain_type(kind).is_some() && scalar_type(source) == plain_type(kind))

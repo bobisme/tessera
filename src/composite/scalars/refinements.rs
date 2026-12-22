@@ -228,10 +228,11 @@ impl Plan {
     }
 
     // An ascription can fail, but on success it preserves the original value.
+    // An array read as a sequence keeps its length and items.
     fn unascribed(&self, mut slot: usize) -> usize {
         while let Some(step) = self.definition(slot) {
             match step.op {
-                ScalarOp::Ascribe(..) => slot = step.src,
+                ScalarOp::Ascribe(..) | ScalarOp::ToSeq => slot = step.src,
                 _ => break,
             }
         }

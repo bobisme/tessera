@@ -69,7 +69,7 @@ pub(super) fn check(plan: &Plan, linked: &LinkedTypes) -> Result<(), String> {
             let mut place = places[step.src].clone().expect("affine projection base");
             place.path.push(field);
             place
-        } else if matches!(step.op, ScalarOp::Ascribe(..))
+        } else if matches!(step.op, ScalarOp::Ascribe(..) | ScalarOp::ToSeq)
             && let Some(source) = &places[step.src]
         {
             source.clone()
@@ -314,6 +314,7 @@ impl Check<'_> {
                 | ScalarOp::Constant(..)
                 | ScalarOp::Sum(Sum::None)
                 | ScalarOp::Ascribe(..)
+                | ScalarOp::ToSeq
                 | ScalarOp::Field(_)
                 | ScalarOp::MatchProject(_)
                 | ScalarOp::MapErrInput

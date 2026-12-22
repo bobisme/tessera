@@ -429,6 +429,7 @@ fn reads<'a>(
         ScalarOp::Ascribe(..) if !plan.slots[index + 1].has_shape() => {
             vec![part(source, result, needed)]
         }
+        ScalarOp::ToSeq => vec![part(source, result, needed)],
         ScalarOp::Product(_, slots) => {
             let mut at = 0;
             let field = |&slot: &usize| {

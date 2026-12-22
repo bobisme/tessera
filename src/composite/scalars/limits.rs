@@ -279,6 +279,7 @@ impl Plan {
                 | ScalarOp::Product(..)
                 | ScalarOp::Construct(..)
                 | ScalarOp::Ascribe(..)
+                | ScalarOp::ToSeq
                 | ScalarOp::Field(_)
                 | ScalarOp::MatchProject(_)
                 | ScalarOp::Match(_)

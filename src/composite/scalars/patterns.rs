@@ -317,7 +317,7 @@ impl Match {
             }
             let ty = &slots[blocks[1].result];
             result = Some(match result {
-                Some(expected) => expected.common(ty).ok_or_else(|| {
+                Some(expected) => expected.joined(ty).ok_or_else(|| {
                     format!("match needs a common arm type, got {expected} and {ty}")
                 })?,
                 None => ty.clone(),
