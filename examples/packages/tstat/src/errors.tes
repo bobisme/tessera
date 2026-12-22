@@ -1,0 +1,27 @@
+use std.csv as csv
+pub use std.csv (Error as CsvError)
+
+## Describe a problem in a table, starting with where it is.
+pub describe(path, error) : String × CsvError → String ←
+  detail ← reason(error)
+  match error.column
+    None if error.row = 0 → f"{path}: {detail}"
+    None → f"{path}, row {error.row}: {detail}"
+    Some(column) if error.row = 0 → f"{path}: {detail}: {column}"
+    Some(column) → f"{path}, row {error.row}, column {column}: {detail}"
+
+reason(error) : CsvError → String ←
+  match error.code
+    csv.MissingHeader → "the file is empty"
+    csv.UnfinishedQuote → "a quoted field never ends"
+    csv.UnfinishedCharacter → "the file ends inside a character"
+    csv.InvalidUtf8 → invalidText(error.byteOffset)
+    csv.QuoteInField → "a quote is only allowed in a quoted field"
+    csv.TextAfterQuote → "text follows a closing quote"
+    csv.DuplicateColumn → "two columns have the same name"
+    csv.MissingColumn → "no such column"
+    csv.FieldCount(count) → f"expected {count.expected} fields, found {count.actual}"
+    csv.InvalidField(detail) → detail
+    _ → "a field, a row or the file is too long"
+
+invalidText(at) : Int → String ← f"invalid UTF-8 at byte {at}"

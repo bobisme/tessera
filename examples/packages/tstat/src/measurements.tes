@@ -1,0 +1,50 @@
+use std.csv as csv
+pub use std.csv (Error as CsvError, Reader as CsvReader)
+use std.seq as seq
+use std.text as text
+
+## One row's group and value.
+pub type Measurement ← ⟨group: String ∥ value: Real⟩
+
+## Measurements read so far, and the reader for the rest of the file.
+pub type Reading ← ⟨by: String ∥ value: String ∥ rows: Rows ∥ reader: CsvReader⟩
+
+# Workaround for bn-2aer: appending copies the whole sequence, so fill short blocks
+# and join them once at the end.
+pub type Rows ← ⟨blocks: Seq (Seq Measurement) ∥ last: Seq Measurement⟩
+
+## Begin reading a table grouped by column `by` with numbers in column `value`.
+pub start(by, value) : String × String → Result Reading CsvError ←
+  reader ← csv.start(csv.defaults(), [by,value])?
+  Ok(⟨by: by ∥ value: value ∥ rows: noRows() ∥ reader: reader⟩)
+
+noRows() : () → Rows ← ⟨blocks: [] ∥ last: []⟩
+
+## Read the next bytes of the file.
+pub feed(reading, chunk) : Reading × Bytes → Result Reading CsvError ←
+  fed ← csv.feed((rows, row) ↦ addRow(reading.by, reading.value, rows, row), reading.rows, reading.reader, chunk)?
+  Ok(⟨reading ∥ rows: fed.value ∥ reader: fed.reader⟩)
+
+## End the file and return its measurements in order.
+pub finish(reading) : Reading → Result (Seq Measurement) CsvError ←
+  rows ← csv.finish((rows, row) ↦ addRow(reading.by, reading.value, rows, row), reading.rows, reading.reader)?
+  Ok(concatBlocks(rows))
+
+concatBlocks(rows) : Rows → Seq Measurement ← seq.concat(seq.append(rows.blocks, block(rows.last)))
+
+block(items) : Seq Measurement → Seq (Seq Measurement) ← [items]
+
+addRow(by, value, rows, row) : String × String × Rows × csv.Row → Result Rows CsvError ←
+  group ← csv.get(row, by)?
+  field ← csv.get(row, value)?
+  number ← mapErr(ignored ↦ csv.reject(row, value, f"expected a number, found '{field}'"), text.parseReal(field))?
+  Ok(push(rows, ⟨group: group ∥ value: number⟩))
+
+one(item) : Measurement → Seq Measurement ← [item]
+
+push(rows, item) : Rows × Measurement → Rows ←
+  last ← seq.append(rows.last, one(item))
+  # A match, because an inline if cannot return a record literal (bn-2t61).
+  match length(last) < 256
+    true → ⟨rows ∥ last: last⟩
+    false → ⟨blocks: seq.append(rows.blocks, block(last)) ∥ last: []⟩

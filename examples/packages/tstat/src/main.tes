@@ -1,0 +1,59 @@
+use std.cli as cli
+use std.fs as fs
+use std.io as io
+use std.seq as seq
+use self.arguments (Command, Table, parse)
+use self.arguments as arguments
+use self.errors (describe)
+use self.measurements (Measurement, Reading, feed, finish, start)
+use self.report (changeTable, summaryTable)
+use self.summary (compare, summarize)
+
+main() : () → Result Unit String ←
+  given ← mapErr(ignored ↦ "cannot read the arguments", cli.args())?
+  words ← tryFold(addWord, noWords(), given)?
+  command ← parse(words)?
+  output ← perform(command)?
+  mapErr(ignored ↦ "cannot write the result", io.print(output))
+
+noWords() : () → Seq String ← []
+
+addWord(words, value) : Seq String × NativeString → Result (Seq String) String ←
+  word ← mapErr(ignored ↦ "an argument is not valid text", cli.decode(value))?
+  Ok(seq.append(words, [word]))
+
+perform(command) : Command → Result String String ←
+  match command
+    arguments.Summary(table) →
+      rows ← read(table)?
+      Ok(summaryTable(summarize(rows)))
+    arguments.Compare(before, after) →
+      old ← read(before)?
+      new ← read(after)?
+      Ok(changeTable(compare(old, new)))
+
+read(table) : Table → Result (Seq Measurement) String ←
+  path ← table.path
+  state ← mapErr(ignored ↦ f"{path}: cannot read the file", fs.withFile(path, ReadOnly, file ↦ readChunks(table, file)))?
+  reading ← state?
+  rows ← mapErr(error ↦ describe(path, error), finish(reading))?
+  if length(rows) = 0 then Err(f"{path}: no rows after the header") else Ok(rows)
+
+# std.csv stops at 1 GiB, well before this loop's limit.
+readChunks(table, file) ←
+  match loopFuel(state ↦ advance(table, file, state), 1000000, begin(table))
+    Ok(state) → Ok(state)
+    Err(state) → Ok(state)
+
+begin(table) : Table → Result Reading String ←
+  path ← table.path
+  mapErr(error ↦ describe(path, error), start(table.by, table.value))
+
+advance(table, file, state) ←
+  path ← table.path
+  match state
+    Err(error) → Stop(Err(error))
+    Ok(reading) →
+      match fs.readUpTo(65536, file)
+        Err(_) → Stop(Err(f"{path}: cannot read the file"))
+        Ok(chunk) → if length(chunk) = 0 then Stop(state) else Continue(mapErr(error ↦ describe(path, error), feed(reading, chunk)))
