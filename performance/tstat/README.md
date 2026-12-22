@@ -1,0 +1,45 @@
+# tstat against Rust
+
+[tstat.rs](tstat.rs) does the same job as
+[examples/packages/tstat](../../examples/packages/tstat) in straightforward Rust
+with only the standard library. It reads the file in the same 64 KiB chunks,
+checks the same CSV rules and limits, and prints the same tables. It is the
+baseline for `bn-2c08`.
+
+```sh
+rustc --edition 2024 -O performance/tstat/tstat.rs -o /tmp/tstat-rust
+tessera build examples/packages/tstat -o /tmp/tstat-native --native-effects \
+  --backend cranelift --runtime-dir DIR --runtime-requirement FILE
+python3 performance/tstat/run.py --rust /tmp/tstat-rust \
+  --tessera cranelift=/tmp/tstat-native
+```
+
+`run.py` generates four kinds of file, runs on one core and stops if the tables
+differ.
+
+## Results
+
+2026-12-22, commit 8eaa3b6f, Threadripper 9970X, summary command. Median CPU
+time of 11 runs, or 5 for `groups`. Other jobs were running, so treat
+differences below about 10% as noise.
+
+| File | Rows | Rust | Cranelift | Times Rust | Memory, Rust and Cranelift |
+|---|---|---|---|---|---|
+| plain: 50 groups | 400,000 | 0.044 s | 0.43 s | 9.8 | 5 MB, 40 MB |
+| quoted: quotes and a comma in the group | 400,000 | 0.057 s | 1.29 s | 23 | 5 MB, 45 MB |
+| wide: ten more columns | 400,000 | 0.114 s | 0.52 s | 4.6 | 5 MB, 40 MB |
+| groups: nearly every row its own | 20,000 | 0.015 s | 1.06 s | 69 | 5 MB, 15 MB |
+
+`groups` grows with the square of the number of groups, because the report is
+built by appending to a String in a loop (`bn-3h38`).
+
+## Known differences
+
+Two messages differ on purpose: the Rust version has the operating system's text
+for a file it cannot open, and its own text for a statistic that overflows. It
+also describes a file that ends inside a character as invalid UTF-8, or reports
+that before another error in the same row. In 4,032 generated and hand-written
+cases, 9 differed, all in one of these ways, and no table did.
+
+The Rust version is not tuned. It searches for newlines byte by byte and uses the
+standard hash map.
