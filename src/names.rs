@@ -688,7 +688,7 @@ impl LambdaScopes {
             let body = &tree.nodes[body].span;
             let (body_start, end) = (position(body.start), position(body.end));
             let mut scope = None;
-            for param in parameters {
+            for param in parameters.filter(|&id| tree.text(id) != "_") {
                 let token = &tree.nodes[param].span;
                 let (line, start) = position(token.start);
                 let param = Span {

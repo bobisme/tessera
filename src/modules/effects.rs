@@ -823,7 +823,10 @@ impl Analysis<'_> {
                 let invocation = self.cause(at, through.clone());
                 let previous = std::mem::replace(&mut self.syntax, source.clone());
                 let children = &source.nodes[id].children;
-                let parameters = if source.nodes[children[0]].kind == NodeKind::Name {
+                let parameters = if matches!(
+                    source.nodes[children[0]].kind,
+                    NodeKind::Name | NodeKind::Wildcard
+                ) {
                     vec![children[0]]
                 } else {
                     self.expressions(children[0]).collect()

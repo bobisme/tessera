@@ -29,11 +29,21 @@ stopAtBig(best, x) ← match best
   None → Continue(Some(x))
   Some(b) → if x > 5 then Stop(Some(x)) else Continue(Some(b))
 
+skipped(xs) : Seq Int → (Int, Int, Int, Int, Int) ←
+  places ← seq.mapIndexed((at, _) ↦ at, xs)
+  items ← seq.mapIndexed((_, x) ↦ x, xs)
+  ones ← map(_ ↦ 1, xs)
+  sevens ← seq.mapIndexed((_, _) ↦ 7, xs)
+  counted ← fold((n, _) ↦ n + fold((m, _) ↦ m + 1, 0, xs), 0, xs)
+  (total(places), total(items), total(ones), total(sevens), counted)
+
+total(xs) : Seq Int → Int ← fold((n, x) ↦ n + x, 0, xs)
+
 keep(best, x) ← if x > 100 then Err("huge") else Ok(Some(x))
 
 number(word) : String → Int ← getOr(text.parseInt(word), 0 - 1)
 
-main(xs, words) : Seq Int × Seq String → (Seq Int, Seq Int, Int, Int, (Int, Int), Int, Int, Int, Seq Int, Seq Int, Seq String) ←
+main(xs, words) : Seq Int × Seq String → (Seq Int, Seq Int, Int, Int, (Int, Int), Int, Int, Int, Seq Int, Seq Int, Seq String, (Int, Int, Int, Int, Int)) ←
   last ← fold(latest, (None(), 0), xs)
   (
     joined(xs),
@@ -46,5 +56,6 @@ main(xs, words) : Seq Int × Seq String → (Seq Int, Seq Int, Int, Int, (Int, I
     getOr(getOr(tryFold(keep, None(), xs), None()), 0),
     map(number, words),
     reverse(xs),
-    reverse(words)
+    reverse(words),
+    skipped(xs)
   )

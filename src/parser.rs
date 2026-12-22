@@ -765,7 +765,7 @@ impl<'a> Parser<'a> {
         let lambda = &self.lambda_code[&code];
         let mut seen = std::collections::HashSet::new();
         for (name, span) in &lambda.parameters {
-            if !seen.insert(name) {
+            if *name != "_" && !seen.insert(name) {
                 return Err(format!(
                     "line {}: duplicate lambda parameter {name}",
                     span.line
@@ -845,6 +845,9 @@ impl<'a> Parser<'a> {
         let parameters = code.parameters.clone();
         for ((param, declaration), (arg, _)) in parameters.iter().zip(args) {
             let arg = self.restrict_functions(arg, Restriction::Callback)?;
+            if *param == "_" {
+                continue;
+            }
             lambda.names.insert(param, arg);
             lambda.options.remove(param);
             if let Operand::Slot(slot) = arg {

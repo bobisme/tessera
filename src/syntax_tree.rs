@@ -92,13 +92,14 @@ impl<'a> Tree<'a> {
     pub(crate) fn lambdas(
         &self,
     ) -> impl Iterator<Item = (usize, impl Iterator<Item = NodeId> + '_, NodeId)> + '_ {
-        self.nodes.iter().filter_map(|node| {
+        self.nodes.iter().filter_map(move |node| {
             if node.kind != NodeKind::Lambda {
                 return None;
             }
             let head = node.children[0];
             let parameters = &self.nodes[head];
-            let children = if parameters.kind == NodeKind::Name {
+            let named = |kind| matches!(kind, NodeKind::Name | NodeKind::Wildcard);
+            let children = if named(parameters.kind) {
                 &node.children[..1]
             } else {
                 &parameters.children
@@ -106,7 +107,7 @@ impl<'a> Tree<'a> {
             let parameters = children
                 .iter()
                 .copied()
-                .filter(|&id| self.nodes[id].kind == NodeKind::Name);
+                .filter(move |&id| named(self.nodes[id].kind));
             Some((node.span.start, parameters, node.children[2]))
         })
     }
@@ -1248,9 +1249,9 @@ impl Parser<'_> {
         self.check_depth(depth)?;
         let mut lhs = if self.lambda_head() {
             let parameters = if self.peek() == "(" {
-                self.delimited(NodeKind::Parameters, |p| p.name())?
+                self.delimited(NodeKind::Parameters, |p| p.lambda_parameter())?
             } else {
-                self.name()?
+                self.lambda_parameter()?
             };
             let arrow = self.expect("↦")?;
             let body = self.expr(0, depth + 1)?;
@@ -1284,15 +1285,28 @@ impl Parser<'_> {
         Ok(lhs)
     }
 
+    /// `_` takes an argument that the body does not use.
+    fn lambda_parameter(&mut self) -> Parsed {
+        if self.peek() == "_" {
+            Ok(self.take(NodeKind::Wildcard))
+        } else {
+            self.name()
+        }
+    }
+
+    fn parameter_at(&self, index: usize) -> bool {
+        self.tokens[index].kind == Kind::Name || self.word(index) == "_"
+    }
+
     fn lambda_head(&self) -> bool {
         if self.peek_at(1) == "↦" {
-            return self.tokens[self.pos].kind == Kind::Name;
+            return self.parameter_at(self.pos);
         }
         if self.peek() != "(" {
             return false;
         }
         let mut index = self.pos + 1;
-        while index < self.end && self.tokens[index].kind == Kind::Name {
+        while index < self.end && self.parameter_at(index) {
             index += 1;
             if index < self.end && self.word(index) == "," {
                 index += 1;
