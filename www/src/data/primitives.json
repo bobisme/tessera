@@ -1,0 +1,3317 @@
+[
+ {
+  "name": "withFile",
+  "glyphs": [],
+  "signature": "(String or Path, ReadOnly, scoped File ↦ Result T IOError) → Result T IOError",
+  "laws": [
+   "Acquire one cursor and lend it only during the callback."
+  ],
+  "failures": [],
+  "effects": [
+   "fs.read"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "readUpTo",
+  "glyphs": [],
+  "signature": "(Int, scoped File) → Result Bytes IOError",
+  "laws": [
+   "Read at most count bytes, advancing the cursor by the bytes returned."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [
+   "fs.read"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "streamFile",
+  "glyphs": [],
+  "signature": "(Int, String or Path) → Stream Bytes IOError",
+  "laws": [
+   "Require a positive chunk size. Open on the first pull and close at end, on failure, or at the collection bound."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.withRows",
+  "glyphs": [],
+  "signature": "(Seq A, scoped Rows A ↦ T) → T",
+  "laws": [
+   "Introduce a fresh origin that cannot leave the callback."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.project",
+  "glyphs": [],
+  "signature": "(A ↦ B, Rows A) → Rows B",
+  "laws": [
+   "Keep the source origin and row order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.mask",
+  "glyphs": [],
+  "signature": "(A ↦ Bool, Rows A) → Mask",
+  "laws": [
+   "Produce one Boolean per row with the same origin."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.select",
+  "glyphs": [],
+  "signature": "(Mask, Rows A, scoped Rows A ↦ T) → T",
+  "laws": [
+   "Require one origin for mask and rows. The selection has a fresh origin."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.join",
+  "glyphs": [],
+  "signature": "(Rows (K, A), Rows (K, B), scoped Rows (K, A, B) ↦ T) → T",
+  "laws": [
+   "Inner join with all duplicates in left-then-right order; introduce a fresh origin."
+  ],
+  "failures": [
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.leftJoin",
+  "glyphs": [],
+  "signature": "(Rows (K, A), Rows (K, B), scoped Rows (K, A, Option B) ↦ T) → T",
+  "laws": [
+   "Left join with all duplicates in left-then-right order; introduce a fresh origin."
+  ],
+  "failures": [
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.zipAligned",
+  "glyphs": [],
+  "signature": "(Rows A, Rows B) → Seq (A, B)",
+  "laws": [
+   "Require one origin and pair rows in order."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.values",
+  "glyphs": [],
+  "signature": "Rows A → Seq A",
+  "laws": [
+   "Forget the row origin."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.withParameters",
+  "glyphs": [],
+  "signature": "(Seq P, scoped Parameters P ↦ T) → T",
+  "laws": [
+   "Introduce a fresh parameter origin for the callback."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.state",
+  "glyphs": [],
+  "signature": "(P ↦ S, Parameters P) → State S",
+  "laws": [
+   "Initialize one state value per parameter under the same origin."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.pairState",
+  "glyphs": [],
+  "signature": "(State S, Parameters P) → Seq (P, S)",
+  "laws": [
+   "Require one origin for state and parameters."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.restoreTenant",
+  "glyphs": [],
+  "signature": "(String, scoped Tenant ↦ T) → Result T IOError",
+  "laws": [
+   "Check all grant layers and validate a stored ID before opening a fresh tenant scope."
+  ],
+  "failures": [],
+  "effects": [
+   "tenant.restore"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "origin.tenantId",
+  "glyphs": [],
+  "signature": "Tenant → String",
+  "laws": [
+   "Return a storable identifier without authority."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "true",
+  "glyphs": [],
+  "signature": "() → Bool",
+  "laws": [
+   "Boolean true."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "false",
+  "glyphs": [],
+  "signature": "() → Bool",
+  "laws": [
+   "Boolean false."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "not",
+  "glyphs": [],
+  "signature": "Bool → Bool",
+  "laws": [
+   "Boolean negation; no truthiness."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "negate",
+  "glyphs": [
+   "-",
+   "−"
+  ],
+  "signature": "numeric → numeric",
+  "laws": [
+   "Signed minimum overflows."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "equality",
+  "glyphs": [
+   "=",
+   "==",
+   "≠",
+   "!="
+  ],
+  "signature": "(T, T) → Bool for equatable T",
+  "laws": [
+   "Compare whole compatible values, including dense shapes and ordered product fields. Maps and sets compare by contents. Use equalEach for an elementwise mask."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "order",
+  "glyphs": [
+   "<",
+   "≤",
+   "<=",
+   ">",
+   "≥",
+   ">="
+  ],
+  "signature": "(T, T) → Bool for ordered T; dense numeric operands → Array Bool",
+  "laws": [
+   "Order numbers, runes and strings or compare tuples lexicographically. Dense numeric comparisons are elementwise. A scalar comparison chain shares adjacent operands and stops on false."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "if",
+  "glyphs": [],
+  "signature": "(Bool, T, T) → T",
+  "laws": [
+   "Evaluate the condition, then exactly one arm."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "and",
+  "glyphs": [
+   "∧",
+   "&&"
+  ],
+  "signature": "(Bool, Bool) → Bool",
+  "laws": [
+   "Evaluate the right operand only if the left is true."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "or",
+  "glyphs": [
+   "∨",
+   "||"
+  ],
+  "signature": "(Bool, Bool) → Bool",
+  "laws": [
+   "Evaluate the right operand only if the left is false."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "where",
+  "glyphs": [],
+  "signature": "(Bool, T, T) → T",
+  "laws": [
+   "Evaluate mask, yes and no in source order before selecting."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "quotient",
+  "glyphs": [],
+  "signature": "(Int, Int) → Int",
+  "laws": [
+   "Truncate toward zero. Zero divisor and signed minimum divided by -1 fail."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "quotientResult",
+  "glyphs": [],
+  "signature": "(Int, Int) → Result Int String",
+  "laws": [
+   "Truncate toward zero, returning Err(\"DivisionByZero\") for zero or Err(\"Overflow\") for signed minimum divided by -1."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toByte",
+  "glyphs": [],
+  "signature": "numeric → Byte",
+  "laws": [
+   "Require an integer in 0..255."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toInt",
+  "glyphs": [],
+  "signature": "numeric → Int",
+  "laws": [
+   "Require an integral result within the specified or signed 64-bit range."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toReal",
+  "glyphs": [],
+  "signature": "numeric → Real",
+  "laws": [
+   "Convert to finite binary64 with rounding."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toF32",
+  "glyphs": [],
+  "signature": "numeric → F32",
+  "laws": [
+   "Round to binary32; reject nonfinite results."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "frequencies",
+  "glyphs": [
+   "⊕⧻"
+  ],
+  "signature": "Int[] → Counts; String → Map Rune Int; Seq K | Vec K _ → Map K Int",
+  "laws": [
+   "Counts sum to the input length. The CPU scalar interpreter counts runes in text or hashable sequence elements; ⊕⧻ is the integer pipeline form."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "keysByCount",
+  "glyphs": [
+   "⍏",
+   "⍖"
+  ],
+  "signature": "(asc | desc, Counts) → Int[]",
+  "laws": [
+   "Stable by count; ⍏ asc, ⍖ desc."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "take",
+  "glyphs": [
+   "↑"
+  ],
+  "signature": "(Nat, Int[]) → Int[]",
+  "laws": [
+   "Requires k ≤ length(xs)."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "selectRank",
+  "glyphs": [],
+  "signature": "(p/q, lower | upper, Int[]) → Int",
+  "laws": [
+   "Sorted index floor((p*n-1)/q) for lower, floor(p*n/q) for upper."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "product",
+  "glyphs": [
+   "∏"
+  ],
+  "signature": "Int[] → Int",
+  "laws": [
+   "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq Real on CPU."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "sum",
+  "glyphs": [],
+  "signature": "Array T → T",
+  "laws": [
+   "Logical-order fold on CPU; integer prefixes must fit. Also accepts Seq on CPU."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "length",
+  "glyphs": [],
+  "signature": "Int[] | Real[] | String | Bytes | Seq T | Map K V | Set K → Int; ranked Array T → T",
+  "laws": [
+   "Counts sequence elements, Unicode scalars for String, bytes for Bytes, or entries for Map and Set."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "encodeUtf8",
+  "glyphs": [],
+  "signature": "String → Bytes",
+  "laws": [
+   "Encode without normalization."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "decodeUtf8",
+  "glyphs": [],
+  "signature": "Bytes → Result String Utf8Error",
+  "laws": [
+   "Preserve decoded scalars or return the zero-based byte offset of the first invalid UTF-8 sequence."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "decodeUtf8Lossy",
+  "glyphs": [],
+  "signature": "Bytes → String",
+  "laws": [
+   "Replace malformed UTF-8 with U+FFFD."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "byteFind",
+  "glyphs": [],
+  "signature": "(Bytes, ViewData) → Option Int",
+  "laws": [
+   "Private std.bytes primitive: search an immutable byte range without materializing it."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "bytePushChunk",
+  "glyphs": [],
+  "signature": "(Bytes, Fragments) → Fragments",
+  "laws": [
+   "Private std.bytes primitive: append a reference to a snapshot."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "byteJoinChunks",
+  "glyphs": [],
+  "signature": "(Int, Fragments) → Bytes",
+  "laws": [
+   "Private std.bytes primitive: materialize a bounded byte snapshot in append order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "byteDecodeChunk",
+  "glyphs": [],
+  "signature": "(Bytes, Bytes) → Result (String, Bytes) Int",
+  "laws": [
+   "Private std.bytes primitive: validate a UTF-8 chunk with its preceding unfinished scalar."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonLook",
+  "glyphs": [],
+  "signature": "(Int, Limits, Bytes | String) → Result Look LexError",
+  "laws": [
+   "Private std.json primitive: skip JSON whitespace and peek one Unicode scalar."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonToken",
+  "glyphs": [],
+  "signature": "(Int, Limits, Bytes | String) → Result Token LexError",
+  "laws": [
+   "Private std.json primitive: read one bounded string, number or literal token."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonQuote",
+  "glyphs": [],
+  "signature": "(Int, String) → Option (String, Int)",
+  "laws": [
+   "Private std.json primitive: write one string token within a byte cap."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonByteLength",
+  "glyphs": [],
+  "signature": "String → Int",
+  "laws": [
+   "Private std.json primitive: UTF-8 byte length without copying."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonPush",
+  "glyphs": [],
+  "signature": "(T, Buffer | Seq T) → Buffer | Seq T",
+  "laws": [
+   "Private std.json primitive: append to a member buffer or a bounded stack."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonRemember",
+  "glyphs": [],
+  "signature": "(String, Buffer) → Option Buffer",
+  "laws": [
+   "Private std.json primitive: insert one decoded key if absent."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonFinish",
+  "glyphs": [],
+  "signature": "(T, Buffer) → Seq T; (String, Buffer) → String",
+  "laws": [
+   "Private std.json primitive: materialize buffered members or join output fragments."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "jsonEntry",
+  "glyphs": [],
+  "signature": "(Int, Map String T) → (String, T)",
+  "laws": [
+   "Private std.json primitive: read one map entry in insertion order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "sha256Hex",
+  "glyphs": [],
+  "signature": "Bytes → String",
+  "laws": [
+   "Compute the SHA-256 digest of the original bytes."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "toRunes",
+  "glyphs": [],
+  "signature": "String → Seq Rune",
+  "laws": [
+   "Enumerate Unicode scalars in order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "fromRunes",
+  "glyphs": [],
+  "signature": "Seq Rune → String",
+  "laws": [
+   "Join scalars without normalization."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "runeIds",
+  "glyphs": [],
+  "signature": "(String, String) → Result (Seq Int) Int",
+  "laws": [
+   "Encode each rune as its first zero-based index in alphabet, without normalization. An absent rune returns its zero-based offset in text."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "graphemes",
+  "glyphs": [],
+  "signature": "String → Seq String",
+  "laws": [
+   "Segment extended grapheme clusters without normalization."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeLower",
+  "glyphs": [],
+  "signature": "String → String",
+  "laws": [
+   "Backing primitive for std.text.lower: Unicode 18.0.0 default full lowercase mapping, without locale tailoring or normalization."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeWords",
+  "glyphs": [],
+  "signature": "String → Seq String",
+  "laws": [
+   "Backing primitive for std.text.words: split on Unicode 18.0.0 White_Space, retaining punctuation and spelling."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeTrim",
+  "glyphs": [],
+  "signature": "String → String",
+  "laws": [
+   "Private std.text primitive: trim Unicode 18.0.0 White_Space from both ends."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeNormalize",
+  "glyphs": [],
+  "signature": "(Int, String) → String",
+  "laws": [
+   "Private std.text primitive: apply one Unicode 18.0.0 normalization form."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeScalarOffsets",
+  "glyphs": [],
+  "signature": "String → Seq Int",
+  "laws": [
+   "Private std.text primitive: enumerate Unicode scalar boundaries in UTF-8 bytes."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeGraphemeOffsets",
+  "glyphs": [],
+  "signature": "String → Seq Int",
+  "laws": [
+   "Private std.text primitive: enumerate Unicode 18.0.0 extended grapheme boundaries in UTF-8 bytes."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeSliceBytes",
+  "glyphs": [],
+  "signature": "(Int, Int, String) → Option String",
+  "laws": [
+   "Private std.text primitive: check both byte endpoints before copying a substring."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "realFromDecimal",
+  "glyphs": [],
+  "signature": "String → Option Real",
+  "laws": [
+   "Private std.text primitive: the binary64 nearest to a checked decimal spelling, or None if it is not finite. The inverse of f\"{x}\"."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeSplitLiteral",
+  "glyphs": [],
+  "signature": "(String, String) → Seq String",
+  "laws": [
+   "Private std.text primitive: search and materialize pieces in one pass without copying a shrinking suffix."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "index",
+  "glyphs": [],
+  "signature": "String[Int] → Rune; Bytes[Int] → Byte; (Seq T)[Int] → T",
+  "laws": [
+   "Read a zero-based rune, byte, sequence element or leading-axis array element."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "slice",
+  "glyphs": [],
+  "signature": "(Int, Int, T) → T for String, Bytes or Seq",
+  "laws": [
+   "Use half-open rune, byte or sequence offsets."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "stack",
+  "glyphs": [],
+  "signature": "Seq T → Array scalar",
+  "laws": [
+   "Build a dense array after checking that all element shapes match."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "map",
+  "glyphs": [],
+  "signature": "(T → T | Array T, Vec T n) → Array T",
+  "laws": [
+   "Call a pure numeric function once per element, then stack its results. Use the interpreted overload for sequences and effectful callbacks."
+  ],
+  "failures": [
+   "bounds",
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapRows",
+  "glyphs": [],
+  "signature": "(Vec T n → T | Array T, Matrix T m n) → Array T",
+  "laws": [
+   "Call a pure numeric function once per row, then stack its results."
+  ],
+  "failures": [
+   "bounds",
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "filter",
+  "glyphs": [],
+  "signature": "(Seq Bool | Vec Bool _, Seq T | Vec T _) → Seq T | Vec T _",
+  "laws": [
+   "Keep elements at true mask positions. The mask and input must have the same length."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "fold",
+  "glyphs": [],
+  "signature": "((S, T) → S, S, Seq T | Array T) → S",
+  "laws": [
+   "Apply a state transition in order to each sequence element or leading-axis cell. Stop at the first failure."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "scan",
+  "glyphs": [],
+  "signature": "((S, T) → S, S, Seq T | Array T) → Seq S",
+  "laws": [
+   "Collect the successive states of a fold, excluding the seed."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "iterate",
+  "glyphs": [],
+  "signature": "(S → S, Int, S) → S",
+  "laws": [
+   "Apply the step the given nonnegative number of times, stopping at the first failure."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "foldWhile",
+  "glyphs": [],
+  "signature": "((S, T) → Transition S, S, Seq T | Array T) → S",
+  "laws": [
+   "Continue(state) advances to the next item; Stop(state) returns immediately."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "loopFuel",
+  "glyphs": [],
+  "signature": "(S → Transition S, Int, S) → Result S S",
+  "laws": [
+   "Call step at most fuel times. Stop(state) returns Ok(state); exhausting fuel returns Err(lastState)."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "loopDecreasing",
+  "glyphs": [],
+  "signature": "(Int → Transition Int, Int) → Int",
+  "laws": [
+   "Each Continue(next) requires 0 ≤ next < current. Stop(state) returns the result."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "for",
+  "glyphs": [],
+  "signature": "for item in Seq T | Array T, body: Unit",
+  "laws": [
+   "Bind the current item in the indented body and run it sequentially until exhausted or a step fails."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "equalEach",
+  "glyphs": [],
+  "signature": "Two broadcastable dense operands → Array Bool",
+  "laws": [
+   "Compare corresponding like-kind cells; one operand may be scalar. Use = for a single whole-value Boolean."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "distinct",
+  "glyphs": [],
+  "signature": "Seq K | Vec K _ → Seq K | Vec K _",
+  "laws": [
+   "Keep the first occurrence of each hashable key. Floating-point values and products containing them are not keys."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapFromEntries",
+  "glyphs": [],
+  "signature": "Seq (K, V) → Map K V",
+  "laws": [
+   "Use the last value and the first position for duplicate keys."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapInsert",
+  "glyphs": [],
+  "signature": "(K, V, Map K V) → Map K V",
+  "laws": [
+   "Replace a key's value in place or append a new entry. Return the changed map."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapRemove",
+  "glyphs": [],
+  "signature": "(K, Map K V) → Map K V",
+  "laws": [
+   "Remove a key if present. Reinsertion appends."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapGet",
+  "glyphs": [],
+  "signature": "(K, Map K V) → V",
+  "laws": [
+   "Look up a key; an absent key fails."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapEntries",
+  "glyphs": [],
+  "signature": "Map K V → Seq (K, V)",
+  "laws": [
+   "Return entries in insertion order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "setFromItems",
+  "glyphs": [],
+  "signature": "Seq K | Vec K _ → Set K",
+  "laws": [
+   "Keep one copy of each key in first-appearance order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "setInsert",
+  "glyphs": [],
+  "signature": "(K, Set K) → Set K",
+  "laws": [
+   "Append a key if absent; an existing key keeps its position."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "setRemove",
+  "glyphs": [],
+  "signature": "(K, Set K) → Set K",
+  "laws": [
+   "Remove a key if present. Reinsertion appends."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "setItems",
+  "glyphs": [],
+  "signature": "Set K → Seq K",
+  "laws": [
+   "Return keys in insertion order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "containsKey",
+  "glyphs": [],
+  "signature": "(K, Map K V | Set K) → Bool",
+  "laws": [
+   "Test exact key membership."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "serializeSorted",
+  "glyphs": [],
+  "signature": "Map K V | Set K → String",
+  "laws": [
+   "Encode map pairs or set keys in ascending key order, including nested maps and sets."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "sortBy",
+  "glyphs": [],
+  "signature": "(Seq K | Vec K _, Seq T | Vec T _) → Seq T | Vec T _",
+  "laws": [
+   "Stable ascending order by the explicit comparable key paired with each item."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "isOk",
+  "glyphs": [],
+  "signature": "Result T E → Bool",
+  "laws": [
+   "Test whether a result is Ok."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomKey",
+  "glyphs": [],
+  "signature": "Int → RandomKey",
+  "laws": [
+   "Construct a numerical key from a nonnegative seed."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomDerive",
+  "glyphs": [],
+  "signature": "(Int | String, RandomKey) → RandomKey",
+  "laws": [
+   "Append a typed label to a numerical key."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomSplit",
+  "glyphs": [],
+  "signature": "(Int, RandomKey) → Seq RandomKey",
+  "laws": [
+   "Derive children labeled with consecutive Int values starting at zero."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomInt",
+  "glyphs": [],
+  "signature": "(Int, (Int, Int), RandomKey) → Int",
+  "laws": [
+   "Draw an unbiased integer at an explicit logical index."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomUnitReal",
+  "glyphs": [],
+  "signature": "(Int, RandomKey) → Real",
+  "laws": [
+   "Draw a binary64 unit value at an explicit logical index."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomSaveKey",
+  "glyphs": [],
+  "signature": "RandomKey → String",
+  "laws": [
+   "Encode a versioned numerical key."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomRestoreKey",
+  "glyphs": [],
+  "signature": "String → RandomKey",
+  "laws": [
+   "Restore a versioned numerical key."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "randomSeedKey",
+  "glyphs": [],
+  "signature": "Result RandomKey RandomSeedError → RandomKey",
+  "laws": [
+   "Extract a key from a successful system seed request."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "ioTextOk",
+  "glyphs": [],
+  "signature": "String → Result String IOError",
+  "laws": [
+   "Wrap text as a successful I/O result."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "utf8Or",
+  "glyphs": [],
+  "signature": "(String, Result String Utf8Error) → String",
+  "laws": [
+   "Use decoded text or the supplied fallback. Both arguments are evaluated."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "utf8ErrorOffset",
+  "glyphs": [],
+  "signature": "Result String Utf8Error → Int",
+  "laws": [
+   "Get the first malformed byte offset; requires a failed decode."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "reverse",
+  "glyphs": [],
+  "signature": "Int[] → Int[]; Seq T → Seq T",
+  "laws": [
+   "Reversing twice is identity."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "positive",
+  "glyphs": [],
+  "signature": "Int[] → Int[]",
+  "laws": [
+   "Keep elements strictly greater than zero."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "sort",
+  "glyphs": [],
+  "signature": "Int[] → Int[]; Seq T → Seq T for ordered T",
+  "laws": [
+   "Nondecreasing permutation; idempotent."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "abs",
+  "glyphs": [],
+  "signature": "Array T → Array T",
+  "laws": [
+   "Signed minimum overflows."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "sign",
+  "glyphs": [],
+  "signature": "Array T → Array T",
+  "laws": [
+   "Elementwise sign."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "lagDiff",
+  "glyphs": [],
+  "signature": "(Nat, Int[]) → Int[]",
+  "laws": [
+   "x[i+k] minus x[i]; k positive."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "windowSum",
+  "glyphs": [],
+  "signature": "(Nat, Int[]) → Int[]",
+  "laws": [
+   "Ordered sum of each full window; k positive."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "rowSum",
+  "glyphs": [],
+  "signature": "(Nat, Int[]) → Int[]",
+  "laws": [
+   "Sum disjoint complete rows; k positive."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "scanSum",
+  "glyphs": [],
+  "signature": "Int[] → Int[]",
+  "laws": [
+   "Inclusive checked prefix sums."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "add",
+  "glyphs": [
+   "+"
+  ],
+  "signature": "(T, T) → T",
+  "laws": [
+   "Elementwise checked addition."
+  ],
+  "failures": [
+   "arithmetic",
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "subtract",
+  "glyphs": [
+   "-",
+   "−"
+  ],
+  "signature": "(T, T) → T",
+  "laws": [
+   "Left minus right."
+  ],
+  "failures": [
+   "arithmetic",
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "multiply",
+  "glyphs": [
+   "*",
+   "×",
+   "²"
+  ],
+  "signature": "(T, T) → T",
+  "laws": [
+   "Elementwise checked multiplication; ² repeats the operand."
+  ],
+  "failures": [
+   "arithmetic",
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "divide",
+  "glyphs": [
+   "/",
+   "÷"
+  ],
+  "signature": "(numeric, numeric) → floating",
+  "laws": [
+   "Real division; nonfinite results fail."
+  ],
+  "failures": [
+   "arithmetic",
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "indexed_sum",
+  "glyphs": [
+   "∑"
+  ],
+  "signature": "indexed Int → Int",
+  "laws": [
+   "Sum over the index domain."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "sqrt",
+  "glyphs": [],
+  "signature": "Array Float → Array Float",
+  "laws": [
+   "Principal square root; negatives fail. Also accepts one Real or F32."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "exp",
+  "glyphs": [],
+  "signature": "Array Real → Array Real",
+  "laws": [
+   "Elementwise natural exponential."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "transpose",
+  "glyphs": [],
+  "signature": "Array T → Array T",
+  "laws": [
+   "Applying twice is identity."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "swapAxes",
+  "glyphs": [],
+  "signature": "(Axis, Axis, Array T) → Array T",
+  "laws": [
+   "Applying twice is identity."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "sliceAxis",
+  "glyphs": [],
+  "signature": "(Axis, Nat, Nat, Array T) → Array T",
+  "laws": [
+   "Share storage for the half-open interval [start,end)."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "compact",
+  "glyphs": [],
+  "signature": "Array T → Array T",
+  "laws": [
+   "Copy exactly the logical elements in row-major order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "flatten",
+  "glyphs": [],
+  "signature": "Array T → Vec T",
+  "laws": [
+   "Preserve logical order."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "reshape",
+  "glyphs": [],
+  "signature": "(Shape, Array T) → Array T",
+  "laws": [
+   "Preserve element count and logical order."
+  ],
+  "failures": [
+   "bounds",
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "sumAxis",
+  "glyphs": [],
+  "signature": "(Axis, Array T) → Array T",
+  "laws": [
+   "Independent sums along the axis."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "matmul",
+  "glyphs": [
+   "@"
+  ],
+  "signature": "(Array T, Array T) → Array T",
+  "laws": [
+   "Contract the shared axis."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic",
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree",
+   "cublas"
+  ]
+ },
+ {
+  "name": "einsum",
+  "glyphs": [],
+  "signature": "Array T → Array T",
+  "laws": [
+   "Sum omitted labels."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "einsum",
+  "glyphs": [],
+  "signature": "(Array T, Array T) → Array T",
+  "laws": [
+   "Multiply then sum omitted labels; matrix patterns lower to matmul."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree",
+   "cublas"
+  ]
+ },
+ {
+  "name": "softmax",
+  "glyphs": [],
+  "signature": "(Axis, Array Float) → Array Float",
+  "laws": [
+   "Normalize exponentials along the axis."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "layerNorm",
+  "glyphs": [],
+  "signature": "(Axis, Array Float) → Array Float",
+  "laws": [
+   "Normalize each slice along the axis."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "causalSoftmax",
+  "glyphs": [],
+  "signature": "Array F32 → Array F32",
+  "laws": [
+   "Mask future positions."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "attention",
+  "glyphs": [],
+  "signature": "(Array Real, Array Real, Array Real) → Array Real",
+  "laws": [
+   "Scaled dot-product attention."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "embedding",
+  "glyphs": [],
+  "signature": "(Matrix F32, Vec F32) → Matrix F32",
+  "laws": [
+   "Gather weight rows by integer-valued IDs."
+  ],
+  "failures": [
+   "bounds"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "crossEntropy",
+  "glyphs": [],
+  "signature": "(Matrix F32, Vec F32) → Vec F32",
+  "laws": [
+   "Negative log probability of the labeled class."
+  ],
+  "failures": [
+   "bounds",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "grad",
+  "glyphs": [],
+  "signature": "(Float, Array Float) → Array Float",
+  "laws": [
+   "First derivative of scalar loss with respect to an input."
+  ],
+  "failures": [
+   "arithmetic",
+   "resource_limit"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "cuda",
+   "cuda-tree"
+  ]
+ },
+ {
+  "name": "pair",
+  "glyphs": [],
+  "signature": "(A, B) → Pair A B",
+  "laws": [
+   "Project by first or second."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "Some",
+  "glyphs": [
+   "some"
+  ],
+  "signature": "T → Option T",
+  "laws": [
+   "Wrap a present value."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "getOr",
+  "glyphs": [],
+  "signature": "(Option T, T) → T; (Result T E, T) → T",
+  "laws": [
+   "Return the payload when present, or the fallback for None or Err. Both arguments are evaluated."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "None",
+  "glyphs": [
+   "none"
+  ],
+  "signature": "() → Option T",
+  "laws": [
+   "Construct an absent value."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "Ok",
+  "glyphs": [],
+  "signature": "T → Result T E",
+  "laws": [
+   "Construct a successful result."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "Err",
+  "glyphs": [],
+  "signature": "E → Result T E",
+  "laws": [
+   "Construct a recoverable error."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "discard",
+  "glyphs": [],
+  "signature": "Result T E → Unit",
+  "laws": [
+   "Explicitly consume a result of either variant."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapErr",
+  "glyphs": [],
+  "signature": "((E → F), Result T E) → Result T F",
+  "laws": [
+   "Evaluate the mapper only for Err and wrap its value as the new error."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "map",
+  "glyphs": [],
+  "signature": "((T → U), Seq T | Vec T _) → Seq U",
+  "laws": [
+   "Invoke the mapper in logical order, preserving its effects and stopping on the first checked failure."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "parMap",
+  "glyphs": [],
+  "signature": "((T → U), Seq T | Vec T _) → Seq U",
+  "laws": [
+   "Invoke a pure mapper on CPU workers, preserving output order and earliest logical failure."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "parSum",
+  "glyphs": [],
+  "signature": "Seq Int | Vec Int _ → Int",
+  "laws": [
+   "Sum integers on CPU workers with validation of every original checked prefix."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "tryFold",
+  "glyphs": [],
+  "signature": "((S × T → Result S E), S, Seq T) → Result S E",
+  "laws": [
+   "Update state in order and stop at the first Err or checked failure."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "streamFrom",
+  "glyphs": [],
+  "signature": "(Seq T) → Stream T Never",
+  "laws": [
+   "Move through already evaluated items only when requested."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unfoldStream",
+  "glyphs": [],
+  "signature": "((S → Result (Option (T,S)) E), S) → Stream T E",
+  "laws": [
+   "Capture the callback now and invoke it once per pull."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "mapStream",
+  "glyphs": [
+   "precondition"
+  ],
+  "signature": "((T → Result U E), Stream T E) → Stream U E",
+  "laws": [
+   "Move the upstream continuation and invoke the mapper only after a yielded item."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "takeUpTo",
+  "glyphs": [
+   "precondition"
+  ],
+  "signature": "(Int, Stream T E) → Result (Seq T) E",
+  "laws": [
+   "Consume a stream with a nonnegative bound, without reading beyond it."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeWordFrequencies",
+  "glyphs": [
+   "precondition"
+  ],
+  "signature": "((Int, Int, Int), Stream Bytes IOError) → Result (Result (Map String Int) Bool) IOError",
+  "laws": [
+   "Private std.text consumer: count lowercase whitespace-delimited words in strict UTF-8, subject to byte, word and distinct-key limits."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "cancelStream",
+  "glyphs": [
+   "precondition"
+  ],
+  "signature": "(Stream T E) → Unit",
+  "laws": [
+   "Drop the continuation without pulling."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "scope",
+  "glyphs": [],
+  "signature": "(Unit → T) → T",
+  "laws": [
+   "Run the body and join all children before returning."
+  ],
+  "failures": [
+   "diagnostic",
+   "resource_limit"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "spawn",
+  "glyphs": [],
+  "signature": "(Unit → T, Seq String) → Task T",
+  "laws": [
+   "Queue a child with at most the caller's delegated rights."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "join",
+  "glyphs": [],
+  "signature": "Task T → Option T",
+  "laws": [
+   "Consume the owning ticket and observe the child outcome."
+  ],
+  "failures": [
+   "precondition",
+   "diagnostic"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "cancel",
+  "glyphs": [],
+  "signature": "Task T → Unit",
+  "laws": [
+   "Request cooperative cancellation; the owner can still join."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "yield",
+  "glyphs": [],
+  "signature": "() → Unit",
+  "laws": [
+   "Give the next runnable child a turn."
+  ],
+  "failures": [
+   "resource_limit"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "both",
+  "glyphs": [],
+  "signature": "(Unit → A, Unit → B, Seq String) → (A, B)",
+  "laws": [
+   "Start and join two children; preserve left and right result positions."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit",
+   "diagnostic"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "bothUntil",
+  "glyphs": [],
+  "signature": "(Unit → A, Unit → B, Seq String, Instant) → Option (A, B)",
+  "laws": [
+   "Join both children strictly before the monotonic deadline."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit",
+   "diagnostic",
+   "host_operation"
+  ],
+  "effects": [
+   "task.schedule",
+   "time.monotonic",
+   "time.timer"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "mapConcurrent",
+  "glyphs": [],
+  "signature": "(Int, A → B, Seq A, Seq String) → Seq B",
+  "laws": [
+   "Bound active children and collect their results in input order."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit",
+   "diagnostic"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "mapConcurrentUntil",
+  "glyphs": [],
+  "signature": "(Int, A → B, Seq A, Seq String, Instant) → Option (Seq B)",
+  "laws": [
+   "Map in input order; cancel unfinished children at the monotonic deadline."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit",
+   "diagnostic",
+   "host_operation"
+  ],
+  "effects": [
+   "task.schedule",
+   "time.monotonic",
+   "time.timer"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "channel",
+  "glyphs": [],
+  "signature": "(Int, T) → ⟨sender: Sender T ∥ receiver: Receiver T⟩",
+  "laws": [
+   "Allocate a bounded scope-owned FIFO with the sample's message type."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "send",
+  "glyphs": [],
+  "signature": "(Sender T, T) → Result Unit T",
+  "laws": [
+   "Wait for capacity; return the unsent value on close."
+  ],
+  "failures": [
+   "diagnostic",
+   "precondition",
+   "unsupported_target"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "receive",
+  "glyphs": [],
+  "signature": "Receiver T → Option T",
+  "laws": [
+   "Wait for a value or the end of a drained FIFO."
+  ],
+  "failures": [
+   "diagnostic",
+   "precondition",
+   "unsupported_target"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "closeSend",
+  "glyphs": [],
+  "signature": "Sender T → Unit",
+  "laws": [
+   "Close sends and let the receiver drain committed values."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "closeReceive",
+  "glyphs": [],
+  "signature": "Receiver T → Unit",
+  "laws": [
+   "Close reception, release queued values and wake waiting senders."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "fileChannel",
+  "glyphs": [],
+  "signature": "Int → ⟨sender: Sender OwnedFile ∥ receiver: Receiver OwnedFile⟩",
+  "laws": [
+   "Allocate a FIFO that transfers owned file handles."
+  ],
+  "failures": [
+   "precondition",
+   "resource_limit"
+  ],
+  "effects": [
+   "task.schedule"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "openFile",
+  "glyphs": [],
+  "signature": "String | Path → Result OwnedFile IOError",
+  "laws": [
+   "Open a read handle owned by the current task scope."
+  ],
+  "failures": [
+   "precondition",
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "task.schedule",
+   "fs.readFile"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "readFile",
+  "glyphs": [],
+  "signature": "OwnedFile × Int → Result Bytes IOError",
+  "laws": [
+   "Read from a handle still owned by the calling task."
+  ],
+  "failures": [
+   "precondition",
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "task.schedule",
+   "fs.readFile"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "joinUntil",
+  "glyphs": [],
+  "signature": "(Task T, Instant) → ⟨value: Option T ∥ timedOut: Bool ∥ tied: Bool⟩",
+  "laws": [
+   "When completion and deadline are ready together, join the child. On timeout cancel and join it."
+  ],
+  "failures": [
+   "precondition",
+   "missing_provider",
+   "host_operation",
+   "host_abort"
+  ],
+  "effects": [
+   "task.schedule",
+   "time.monotonic",
+   "time.timer"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "receiveUntil",
+  "glyphs": [],
+  "signature": "(Receiver T, Instant) → ⟨value: Option T ∥ timedOut: Bool ∥ tied: Bool⟩",
+  "laws": [
+   "When a receive and deadline are ready together, commit the receive."
+  ],
+  "failures": [
+   "precondition",
+   "missing_provider",
+   "host_operation",
+   "host_abort"
+  ],
+  "effects": [
+   "task.schedule",
+   "time.monotonic",
+   "time.timer"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "drainUntil",
+  "glyphs": [],
+  "signature": "(Receiver T, Instant) → ⟨value: Seq T ∥ timedOut: Bool ∥ tied: Bool⟩",
+  "laws": [
+   "Stop intake, drain queued ordinary values in order until the deadline, then close reception."
+  ],
+  "failures": [
+   "precondition",
+   "missing_provider",
+   "host_operation",
+   "host_abort"
+  ],
+  "effects": [
+   "task.schedule",
+   "time.monotonic",
+   "time.timer"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "nanoseconds",
+  "glyphs": [],
+  "signature": "Int → Duration",
+  "laws": [
+   "Construct signed nanoseconds."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "milliseconds",
+  "glyphs": [],
+  "signature": "Int → Duration",
+  "laws": [
+   "Convert using 1ms = 1,000,000ns."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "seconds",
+  "glyphs": [],
+  "signature": "Int → Duration",
+  "laws": [
+   "Convert using 1s = 1,000ms."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "asNanoseconds",
+  "glyphs": [],
+  "signature": "Duration → Int",
+  "laws": [
+   "Return the exact signed count."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "addDuration",
+  "glyphs": [],
+  "signature": "Duration × Duration → Duration",
+  "laws": [
+   "Checked duration addition."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "subtractDuration",
+  "glyphs": [],
+  "signature": "Duration × Duration → Duration",
+  "laws": [
+   "Checked duration subtraction."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "after",
+  "glyphs": [],
+  "signature": "Instant × Duration → Instant",
+  "laws": [
+   "Offset in the same monotonic domain."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "since",
+  "glyphs": [],
+  "signature": "Instant × Instant → Duration",
+  "laws": [
+   "Signed difference; reject different clock domains."
+  ],
+  "failures": [
+   "precondition",
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "reached",
+  "glyphs": [],
+  "signature": "Instant × Instant → Bool",
+  "laws": [
+   "True at or after the deadline in the same clock domain."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "fromUnixNanoseconds",
+  "glyphs": [],
+  "signature": "Int → Timestamp",
+  "laws": [
+   "Construct a timestamp relative to the Unix epoch."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "unixNanoseconds",
+  "glyphs": [],
+  "signature": "Timestamp → Int",
+  "laws": [
+   "Return the signed count relative to the Unix epoch."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "formatTimestamp",
+  "glyphs": [],
+  "signature": "Timestamp × String × String → String",
+  "laws": [
+   "Format with an explicit zone and the pinned fixed-offset-v1 rules."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "monotonicNow",
+  "glyphs": [],
+  "signature": "() → Instant",
+  "laws": [
+   "Read a monotonic clock in its own domain."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_operation",
+   "host_abort",
+   "arithmetic"
+  ],
+  "effects": [
+   "time.monotonic"
+  ],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "wallNow",
+  "glyphs": [],
+  "signature": "() → Timestamp",
+  "laws": [
+   "Read signed Unix nanoseconds from the bound wall clock."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_operation",
+   "arithmetic"
+  ],
+  "effects": [
+   "time.wall"
+  ],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "sleep",
+  "glyphs": [],
+  "signature": "Duration → Unit",
+  "laws": [
+   "Require a nonnegative duration and the timer grant."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_operation",
+   "precondition",
+   "arithmetic"
+  ],
+  "effects": [
+   "time.timer"
+  ],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "sleepUntil",
+  "glyphs": [],
+  "signature": "Instant → Unit",
+  "laws": [
+   "Wait until a deadline in the provider's monotonic domain."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_operation",
+   "precondition",
+   "host_abort",
+   "arithmetic"
+  ],
+  "effects": [
+   "time.timer"
+  ],
+  "targets": [
+   "cpu",
+   "interpreter"
+  ]
+ },
+ {
+  "name": "fromText",
+  "glyphs": [],
+  "signature": "String → Path",
+  "laws": [
+   "Encode text in the platform's native path representation."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "fromNative",
+  "glyphs": [],
+  "signature": "NativeString → Path",
+  "laws": [
+   "Retain the original native name."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "join",
+  "glyphs": [],
+  "signature": "Path × Path → Result Path IOError",
+  "laws": [
+   "Reject a rooted child or platform prefix."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "display",
+  "glyphs": [],
+  "signature": "Path → String",
+  "laws": [
+   "Display a path, replacing invalid text."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "decode",
+  "glyphs": [],
+  "signature": "NativeString → Result String IOError",
+  "laws": [
+   "Decode native text without replacement."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "args",
+  "glyphs": [],
+  "signature": "() → Result (Seq NativeString) IOError",
+  "laws": [
+   "Return application arguments without the executable."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "cli.args"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "get",
+  "glyphs": [],
+  "signature": "String → Result (Option NativeString) IOError",
+  "laws": [
+   "Distinguish an absent authorized name from denial."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "env.get"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "print",
+  "glyphs": [],
+  "signature": "String → Result Unit IOError",
+  "laws": [
+   "Write and flush a line to stdout."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "io.stdout"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "printError",
+  "glyphs": [],
+  "signature": "String → Result Unit IOError",
+  "laws": [
+   "Write and flush a line to stderr."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "io.stderr"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "tryPrint",
+  "glyphs": [],
+  "signature": "String → Result Unit IOError",
+  "laws": [
+   "Write and flush a line to stdout."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_abort"
+  ],
+  "effects": [
+   "io.stdout"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "printOrFail",
+  "glyphs": [],
+  "signature": "String → Unit",
+  "laws": [
+   "Write and flush a line to stdout; stop on error."
+  ],
+  "failures": [
+   "missing_provider",
+   "host_operation",
+   "host_abort"
+  ],
+  "effects": [
+   "io.stdout"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.resolve",
+  "glyphs": [],
+  "signature": "String × Int → Result (Seq String) IOError",
+  "laws": [
+   "Resolve a granted host and port to a bounded list of numeric endpoints."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.resolve"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.connect",
+  "glyphs": [],
+  "signature": "String → Result NetHandle IOError",
+  "laws": [
+   "Connect to an explicitly granted numeric TCP endpoint."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.connect"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.listen",
+  "glyphs": [],
+  "signature": "String → Result NetHandle IOError",
+  "laws": [
+   "Listen at an explicitly granted numeric TCP endpoint."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.listen"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.accept",
+  "glyphs": [],
+  "signature": "NetHandle → Result NetHandle IOError",
+  "laws": [
+   "Accept one bounded wait on this listener."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.listen"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.read",
+  "glyphs": [],
+  "signature": "NetHandle × Int → Result Bytes IOError",
+  "laws": [
+   "Read at most the requested byte count from the stream."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.stream"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.write",
+  "glyphs": [],
+  "signature": "NetHandle × Bytes → Result Unit IOError",
+  "laws": [
+   "Write all bytes in order or close on failure."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.stream"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.net.close",
+  "glyphs": [],
+  "signature": "NetHandle → Result Unit IOError",
+  "laws": [
+   "Close a run-owned socket or pending reply."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.stream"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.http.get",
+  "glyphs": [],
+  "signature": "String × Int → Result (⟨status: Int ∥ body: Bytes⟩) IOError",
+  "laws": [
+   "Bound HTTP reads and independently authorize every redirect."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.connect",
+   "net.resolve"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.http.receive",
+  "glyphs": [],
+  "signature": "NetHandle × Int → Result (⟨method: String ∥ target: String ∥ body: Bytes ∥ reply: NetHandle⟩) IOError",
+  "laws": [
+   "Consume an accepted connection to read a bounded HTTP request."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.stream"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ },
+ {
+  "name": "std.http.respond",
+  "glyphs": [],
+  "signature": "NetHandle × Int × Bytes → Result Unit IOError",
+  "laws": [
+   "Consume the reply handle and send one final response."
+  ],
+  "failures": [
+   "missing_provider"
+  ],
+  "effects": [
+   "net.stream"
+  ],
+  "targets": [
+   "interpreter"
+  ]
+ }
+]

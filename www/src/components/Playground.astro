@@ -1,0 +1,35 @@
+---
+import Example from "./Example.astro";
+import Trace from "./Trace.astro";
+---
+
+<div class="playground" data-playground>
+  <div class="playground-edit">
+    <div data-static><Example id="report" folded /></div>
+    <div data-live hidden>
+      <div class="buttons" data-presets>
+        <button type="button" data-preset="report">Summarize readings</button>
+        <button type="button" data-preset="glyph">The one-liner</button>
+        <button type="button" data-preset="shortcut">A shortcut that's wrong</button>
+        <button type="button" data-preset="hole">Fill a hole</button>
+        <button type="button" data-preset="fail">Find a failure</button>
+      </div>
+      <p class="playground-note" data-note></p>
+      <div class="editor">
+        <pre aria-hidden="true" data-paint></pre>
+        <textarea aria-label="Tessera program" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+      </div>
+      <label class="playground-input" data-input><span>Input</span><input type="text" spellcheck="false" autocomplete="off" /></label>
+      <div class="buttons" data-commands></div>
+    </div>
+  </div>
+  <div class="playground-out">
+    <p class="says" data-status role="status">Every step, for the input 5 -2 9 1 7.</p>
+    <div data-output><Trace id="report" /></div>
+  </div>
+</div>
+
+<script>
+  import { playground } from "../live/playground.mjs";
+  document.querySelectorAll<HTMLElement>("[data-playground]").forEach(playground);
+</script>

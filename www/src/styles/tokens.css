@@ -1,0 +1,39 @@
+/* Limestone, grout, ink, and four glazes. Every color on the site comes from
+   here, apart from syntax colors (code-themes.mjs, which needs hex). */
+:root {
+  --ground: oklch(0.955 0.011 86);
+  --slab: oklch(0.982 0.007 86);
+  --grout: oklch(0.86 0.018 84);
+  --ink: oklch(0.27 0.028 268);
+  --ink-soft: oklch(0.45 0.022 268);
+
+  --lapis: oklch(0.42 0.125 264);
+  --lapis-pale: oklch(0.78 0.062 258);
+  --terracotta: oklch(0.545 0.155 36);
+  --ochre: oklch(0.76 0.125 80);
+  --verdigris: oklch(0.52 0.075 180);
+  --on-glaze: oklch(0.98 0.008 86);
+
+  --serif: "Young Serif", Georgia, serif;
+  --sans: "Schibsted Grotesk Variable", "Helvetica Neue", sans-serif;
+  --mono: "JetBrains Mono", "Tessera Glyphs", monospace;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --ground: oklch(0.205 0.02 270);
+  --slab: oklch(0.24 0.022 270);
+  --grout: oklch(0.36 0.022 270);
+  --ink: oklch(0.93 0.014 86);
+  --ink-soft: oklch(0.76 0.016 86);
+
+  --lapis: oklch(0.79 0.095 264);
+  --lapis-pale: oklch(0.45 0.09 262);
+  --terracotta: oklch(0.75 0.13 38);
+  --ochre: oklch(0.82 0.115 82);
+  --verdigris: oklch(0.78 0.075 180);
+  --on-glaze: oklch(0.2 0.02 270);
+
+  color-scheme: dark;
+}

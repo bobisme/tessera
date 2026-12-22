@@ -1,0 +1,23 @@
+---
+import { features } from "./features";
+const { groups } = await features();
+---
+
+<div class="feature-groups">
+  {
+    groups.map((group) => (
+      <section>
+        <h3>{group.title}</h3>
+        <p>{group.about}</p>
+        <ul>
+          {group.items.map((item) => (
+            <li>
+              <a href={`/features/${item.id}/`}>{item.data.title}</a>
+              {item.data.summary}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+</div>

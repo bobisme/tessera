@@ -1,0 +1,44 @@
+---
+// The run that fails, as recorded. figures.mjs redraws it for other inputs.
+const rows = [
+  { ops: "1-7", depth: 0, name: "solve", state: "failed", at: 1, len: 3, says: "failed", group: true },
+  { ops: "1-1", depth: 1, name: "frequencies", state: "ok", at: 1, len: 1, says: "ok" },
+  { ops: "2-4", depth: 1, name: "most", state: "failed", at: 2, len: 2, says: "failed", group: true },
+  { ops: "2-2", depth: 2, name: "keysByCount desc", state: "ok", at: 2, len: 1, says: "ok" },
+  { ops: "3-3", depth: 2, name: "take 3", state: "failed", at: 3, len: 1, says: "bounds, line 3" },
+  { ops: "4-4", depth: 2, name: "product", state: "skipped", says: "not reached" },
+  { ops: "5-7", depth: 1, name: "least", state: "skipped", says: "not reached", group: true },
+  { ops: "5-5", depth: 2, name: "keysByCount asc", state: "skipped", says: "not reached" },
+  { ops: "6-6", depth: 2, name: "take 3", state: "skipped", says: "not reached" },
+  { ops: "7-7", depth: 2, name: "product", state: "skipped", says: "not reached" },
+];
+---
+
+<div class="recording" data-recording>
+  <div class="buttons" data-inputs hidden>
+    <button type="button" data-input="1 1 2" aria-pressed="true">Too few numbers</button>
+    <button type="button" data-input="9223372036854775807 2 3">Overflow</button>
+    <button type="button" data-input="5 5 2 3 3 3 1 7">A run that works</button>
+  </div>
+  <p class="says">Input: <span data-shown>1 1 2</span></p>
+  <div class="spans">
+    <div class="spans-head" aria-hidden="true"><b>Operation</b><span>{[1, 2, 3, 4, 5, 6, 7].map((n) => <i>{n}</i>)}</span><em>Outcome</em></div>
+    <ol>
+      {
+        rows.map((row) => (
+          <li class={`is-${row.state}`} data-ops={row.ops} data-group={row.group ? "" : undefined}>
+            <b style={`--depth:${row.depth}`}>{row.name}</b>
+            <span class="track"><i style={row.at ? `--at:${row.at};--len:${row.len}` : undefined} /></span>
+            <em>{row.says}</em>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+  <p class="says" data-says role="status">3 of 7 operations started. Recording complete, nothing dropped.</p>
+</div>
+
+<script>
+  import { recording } from "../live/figures.mjs";
+  document.querySelectorAll<HTMLElement>("[data-recording]").forEach(recording);
+</script>

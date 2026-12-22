@@ -1,0 +1,55 @@
+/* Starlight, in Tessera's colors. */
+:root,
+:root[data-theme="dark"] {
+  --sl-font: var(--sans);
+  --sl-font-mono: var(--mono);
+  --sl-content-width: 46rem;
+  --sl-text-base: 1.0625rem;
+  --sl-line-height: 1.65;
+
+  --sl-color-bg: var(--ground);
+  --sl-color-bg-nav: var(--ground);
+  --sl-color-bg-sidebar: var(--ground);
+  --sl-color-bg-inline-code: color-mix(in oklab, var(--grout) 45%, transparent);
+  --sl-color-text: var(--ink);
+  --sl-color-text-accent: var(--lapis);
+  --sl-color-text-invert: var(--on-glaze);
+  --sl-color-white: var(--ink);
+  --sl-color-black: var(--ground);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--ink);
+  --sl-color-gray-3: var(--ink-soft);
+  --sl-color-gray-4: var(--ink-soft);
+  --sl-color-gray-5: var(--grout);
+  --sl-color-gray-6: var(--slab);
+  --sl-color-gray-7: var(--slab);
+  --sl-color-hairline: var(--grout);
+  --sl-color-hairline-light: var(--grout);
+  --sl-color-hairline-shade: var(--grout);
+  --sl-color-accent: var(--lapis);
+  --sl-color-accent-low: color-mix(in oklab, var(--lapis) 14%, var(--ground));
+  --sl-color-accent-high: var(--lapis);
+}
+
+.sl-markdown-content :is(h2, h3, h4),
+.content-panel h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.sl-markdown-content h2 {
+  margin-top: 2.6em;
+}
+
+.sl-markdown-content h2 code,
+.sl-markdown-content h3 code {
+  padding: 0;
+  background: none;
+  font-size: 0.86em;
+}
+
+pre,
+code {
+  font-variant-ligatures: none;
+}

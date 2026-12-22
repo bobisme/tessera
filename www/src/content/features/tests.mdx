@@ -1,0 +1,22 @@
+---
+title: "Built-in tests"
+summary: "Write tables, named tests and properties next to the code, and run them with one command."
+group: "write"
+order: 6
+limits:
+  - "Mutation checks and coverage work on numeric programs. Tests that use text or variants run, but are left out of both."
+  - "Unit tests can’t read files or use the network. Use a simulation for that."
+docs:
+  - { label: "Test a program", href: "/docs/tests/" }
+  - { label: "Run native tests", href: "/docs/reference/guide/run-native-tests/" }
+---
+
+## Tables and properties
+
+A table lists inputs and expected results. A property holds for generated inputs, and a failing one is shrunk to a small example.
+
+<Example id="tests" />
+
+## Checking the tests
+
+`tessera test --mutate` changes the program in small ways and reports the changes no test noticed. `tessera coverage --diff main` reports which changed lines the tests ran.

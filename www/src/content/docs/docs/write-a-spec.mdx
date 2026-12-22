@@ -1,0 +1,49 @@
+---
+title: "Write a spec"
+description: "Write promises that rule out wrong answers."
+---
+
+import Example from "../../../components/Example.astro";
+
+An agent can keep every promise you wrote and still be wrong, if the promises were too weak. So write the spec first, and check the spec before asking for code.
+
+## 1. Start with a hole
+
+Write what you know, and leave `?` where the code would go:
+
+<Example id="spec-loose" />
+
+Tessera found an input with two different answers that both fit. Ask which one you meant. Here it's the one in order.
+
+## 2. Close the gap
+
+<Example id="spec-tight" />
+
+"Exactly one output per admitted input" means no wrong answer can keep all the promises.
+
+If you're not sure what to add, `tessera spec podium.tes --repair` proposes clauses.
+
+## 3. Get the code
+
+Hand the file to an agent, or let Tessera fill the hole:
+
+<Example id="synth" />
+
+## 4. Check the result
+
+`tessera check` compares code with its spec. This version takes three times before sorting, and one promise breaks:
+
+<Example id="spec-broken" />
+
+## Useful promises
+
+| Clause | Meaning |
+|---|---|
+| `requires input nonempty` | only allow inputs with at least one value |
+| `ensures result length = 3` | exactly three values |
+| `ensures result smallest-of input` | the smallest values, including repeats |
+| `ensures result nondecreasing` | in order |
+| `ensures result ∈ input` | one of the inputs |
+| `ensures count(input < result) ≤ length(input) ÷ 2` | at most half the values are below it |
+
+[Generate a program from a contract](/docs/reference/guide/generate-a-program-from-a-contract/) covers rankings and reports.

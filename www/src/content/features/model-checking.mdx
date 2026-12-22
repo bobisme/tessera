@@ -1,0 +1,34 @@
+---
+title: "Model checking for state machines"
+summary: "Try every event in every reachable state, and get the shortest sequence of events that breaks a rule."
+group: "trust"
+order: 5
+limits:
+  - "This checks your model of the system. It can’t tell you whether the real payment provider behaves the way you modeled it."
+  - "If events carry open-ended data, or the search hits its limits, the answer is \"unknown\"."
+docs:
+  - { label: "Model state machines with std.machine", href: "/docs/reference/guide/traverse-and-update-state-in-order/#model-state-machines-with-stdmachine" }
+  - { label: "std.machine", href: "/docs/reference/stdlib/machine/" }
+---
+
+The machine is an ordinary pure function. A state and an event go in, and the next state and any commands come out. This one models an order that should never ship twice.
+
+## Searching for a bad state
+
+<Machine />
+
+When a state can't be reached, that covers the whole model, not just the cases someone thought to test.
+
+## Rules that must always hold
+
+An invariant is a function from a state to true or false. `machine check` returns the shortest history that breaks it:
+
+<Example id="invariant-broken" />
+
+In the fixed version there isn't one, and the search was exhaustive:
+
+<Example id="invariant-holds" />
+
+## Runs that must finish
+
+`machine liveness` looks for a loop that never ends, given assumptions such as "the provider keeps answering".

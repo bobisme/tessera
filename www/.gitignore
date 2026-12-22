@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.astro/
+
+# Built from the repo's own Markdown and stdlib by `bun run sync`
+src/content/docs/docs/reference/
+
+# Built by `bun run wasm`
+public/wasm/
+src/data/wasm.json

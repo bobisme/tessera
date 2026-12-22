@@ -1,0 +1,48 @@
+---
+// Every built-in operation, from src/data/primitives.json (written by
+// `bun run record` from `tessera primitives --json`).
+import catalogue from "../data/primitives.json";
+
+const primitives = catalogue.toSorted((a, b) => a.name.localeCompare(b.name, "en"));
+---
+
+<div class="primitives not-content" data-primitives>
+  <label data-filter hidden><span>Filter</span><input type="search" placeholder="sort, ⍖, Matrix, fs.read…" /></label>
+  <p class="says" data-count role="status">{primitives.length} operations</p>
+  <ul>
+    {
+      primitives.map((p) => (
+        <li>
+          <p class="primitive-name">
+            <code>{p.name}</code>
+            {p.glyphs.map((g) => <code class="chip">{g}</code>)}
+          </p>
+          <p class="primitive-type"><code>{p.signature}</code></p>
+          {p.laws.map((law) => <p>{law}</p>)}
+          <p class="says">
+            {[
+              `runs on ${p.targets.join(", ")}`,
+              p.effects.length && `effects: ${p.effects.join(", ")}`,
+              p.failures.length && `can fail: ${p.failures.join(", ").replaceAll("_", " ")}`,
+            ].filter(Boolean).join(" · ")}
+          </p>
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-primitives]")) {
+    const label = root.querySelector<HTMLElement>("[data-filter]")!;
+    const count = root.querySelector("[data-count]")!;
+    const items = [...root.querySelectorAll("li")];
+    label.hidden = false;
+    label.querySelector("input")!.addEventListener("input", (event) => {
+      const words = (event.target as HTMLInputElement).value.toLowerCase().split(/\s+/).filter(Boolean);
+      for (const item of items) item.hidden = !words.every((word) => item.textContent!.toLowerCase().includes(word));
+      const left = items.filter((item) => !item.hidden).length;
+      count.textContent = `${left} ${left === 1 ? "operation" : "operations"}`;
+    });
+  }
+</script>

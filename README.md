@@ -8,7 +8,7 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 
 **Direction:** a general-purpose array language in which you can write that driver too, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
 
-[Run an example](#run-it) · [All examples](examples/README.md) · [Current language features](#current-language-features) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md)
+[Run an example](#run-it) · [All examples](examples/README.md) · [Current language features](#current-language-features) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md) · [Website source](www/README.md)
 
 ## What Tessera looks like
 

@@ -1,0 +1,42 @@
+---
+// The 50 frozen programs against handwritten Rust, from src/data/frozen.json
+// (scripts/bench.mjs).
+import d from "../data/frozen.json";
+
+const date = new Date(`${d.as_of}T00:00Z`).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+---
+
+<figure class="frozen">
+  <p class="says">Tessera time ÷ Rust time, one bar per program. Lower is better.</p>
+  <div class="frozen-plot">
+    <div class="frozen-line" style={`bottom:${d.one_at}%`}><span>1× Rust</span></div>
+    <div class="frozen-line is-two" style={`bottom:${d.two_at}%`}><span>2×</span></div>
+    <ol class="frozen-bars">
+      {d.cases.map((c) => <li class:list={{ "is-faster": c.ratio < 1 }} title={`${c.name}: ${c.ratio_text}×`} style={`height:${c.height}%`} />)}
+    </ol>
+  </div>
+  <p class="frozen-key"><span class="is-faster">faster than Rust</span><span>slower than Rust</span></p>
+  <details>
+    <summary>All 50 programs, with times</summary>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Program</th><th>Rust µs</th><th>Tessera µs</th><th>Ratio</th></tr></thead>
+        <tbody>
+          {
+            d.cases.map((c) => (
+              <tr>
+                <th>{c.name}</th>
+                <td>{c.rust_text}</td>
+                <td>{c.tessera_text}</td>
+                <td class:list={{ "is-faster": c.ratio < 1 }}>{c.ratio_text}×</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </details>
+  <figcaption>
+    Run on {date} at revision <a href={`https://github.com/bobisme/tessera/tree/${d.head}`}><code>{d.head}</code></a> on one core of an {d.cpu}. Each bar is the median of three runs. The machine was busy with other work, so treat ratios close to 1 as ties.
+  </figcaption>
+</figure>

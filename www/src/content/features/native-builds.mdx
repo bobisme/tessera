@@ -1,0 +1,27 @@
+---
+title: "Native builds"
+summary: "Compile a program to a standalone CPU executable or to NVIDIA GPU code."
+group: "run"
+order: 6
+limits:
+  - "Native builds cover part of the language. The capability matrix lists what each target accepts."
+  - "The default CPU build calls `rustc`, so a Rust toolchain has to be installed. Two compilers that don’t need it are opt-in, on x86-64 Linux."
+docs:
+  - { label: "GPU compilation", href: "/docs/reference/gpu/" }
+  - { label: "Capability matrix", href: "https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md" }
+  - { label: "Native CPU backends", href: "https://github.com/bobisme/tessera/blob/main/notes/language/native-backend-guide.md" }
+---
+
+## CPU executables
+
+```sh
+tessera build podium.tes -o podium
+echo '61 58 64 57 60' | ./podium
+# ⟨result: [57, 58, 60]⟩
+```
+
+The executable runs the optimized plan and keeps the same checked failures.
+
+## GPU code
+
+`--target cuda` writes PTX for supported array programs. That doesn't need the CUDA Toolkit, only the driver to run it. The [GPU guide](/docs/reference/gpu/) builds up to training a small Transformer.

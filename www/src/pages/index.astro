@@ -1,0 +1,115 @@
+---
+import Site from "../layouts/Site.astro";
+import Mosaic from "../components/Mosaic.astro";
+import Example from "../components/Example.astro";
+import Playground from "../components/Playground.astro";
+import FeatureGroups from "../components/FeatureGroups.astro";
+import d from "../data/frozen.json";
+---
+
+<Site description="A language for code that agents write and people don’t have to read. See what a program promises, what it can touch, what an edit changed and how each claim was checked.">
+  <div class="wrap">
+    <section class="hero">
+      <div>
+        <h1>A language for code that agents write and people don’t have to read.</h1>
+        <p class="lede">If nobody reads the code, people need another reason to trust it. Tessera shows what a program promises, what it can touch, what an edit changed, and how each claim was checked.</p>
+        <p class="actions"><a href="/docs/first-program/">Write a first program</a><a href="/playground/">Open the playground</a></p>
+      </div>
+      <Mosaic />
+    </section>
+
+    <section class="band">
+      <h2>Trust without reading the code</h2>
+      <p>Tessera answers four questions about a program. Most of these examples check one that finds the three fastest times.</p>
+
+      <div class="question">
+        <div>
+          <h3>What it promises</h3>
+          <p>A spec says what must be true of the result. <code>tessera spec</code> checks the promises themselves, because an agent can keep a weak promise and still be wrong. This one forgot to say the times come back in order.</p>
+          <p><a href="/features/contracts/">Contracts</a></p>
+        </div>
+        <Example id="spec-loose" />
+      </div>
+
+      <div class="question">
+        <div>
+          <h3>What it can touch</h3>
+          <p>Tessera works out what a program can reach: files, network, clock, output. This one says it only reads, but it also writes, so it’s refused before it runs.</p>
+          <p><a href="/features/effects/">Effect limits</a></p>
+        </div>
+        <Example id="effects-refused" />
+      </div>
+
+      <div class="question">
+        <div>
+          <h3>What changed</h3>
+          <p>A code diff only helps someone who reads code. This searches for an input where the old and new versions behave differently, and shows both answers. Here an agent took three times first and sorted them after.</p>
+          <p><a href="/features/comparing-edits/">Comparing edits</a></p>
+        </div>
+        <Example id="against" />
+      </div>
+
+      <div class="question">
+        <div>
+          <h3>How each claim was checked</h3>
+          <p>Proved, worked out from the code, tested and assumed are different things, so the report keeps them apart.</p>
+          <p><a href="/features/verification/">Formal verification with Lean</a></p>
+        </div>
+        <Example id="evidence" />
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>Try it here</h2>
+      <p>The real <code>tessera</code> command runs in this page. Edit the program or its input and it runs again.</p>
+      <Playground />
+    </section>
+
+    <section class="band">
+      <h2>Features</h2>
+      <FeatureGroups />
+    </section>
+
+    <section class="band">
+      <h2>Speed</h2>
+      <p>Tessera replaces slow calculations with faster ones that give the same answer, then compiles to native code. These are small single-core kernels against handwritten Rust.</p>
+      <dl class="figures">
+        <div><dt>short programs faster than Rust, from a list its authors have worked on</dt><dd>{d.faster} of 50</dd></div>
+        <div><dt>median time compared with Rust on that list</dt><dd>{d.median}×</dd></div>
+        <div><dt>wins on programs it hadn’t seen, where the median took 1.23× as long as Rust</dt><dd>10 of 48</dd></div>
+      </dl>
+      <p><a href="/benchmarks/">All the benchmarks, including the losses</a></p>
+    </section>
+
+    <section class="band">
+      <h2>Current status</h2>
+      <div class="status-lists">
+        <div class="is-done">
+          <h3>Works today</h3>
+          <ul>
+            <li>Interpreter, plus CPU and NVIDIA GPU builds for supported programs</li>
+            <li>Spec checks, synthesis and edit comparison for parts of the language</li>
+            <li>Effect limits, model checking, simulation and durable timers</li>
+            <li>Lean proofs for supported programs, in a mathematical model</li>
+          </ul>
+        </div>
+        <div class="is-doing">
+          <h3>In progress</h3>
+          <ul>
+            <li>Native compiler that doesn’t need <code>rustc</code> (opt-in for now)</li>
+            <li><code>check</code> accepting everything <code>run</code> does</li>
+            <li><code>tstat</code>, a benchmark tool and the first real program in Tessera</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Next</h3>
+          <ul>
+            <li>One review report a person can read</li>
+            <li>Typed text patterns, for reading fields out of a line</li>
+            <li>Simulating every possible schedule, within a budget</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+</Site>

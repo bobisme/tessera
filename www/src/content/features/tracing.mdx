@@ -1,0 +1,32 @@
+---
+title: "Checked failures and tracing"
+summary: "Get an error that names the line, and see which operations ran before it."
+group: "run"
+order: 2
+limits:
+  - "Recordings cover integer programs in the interpreter so far."
+  - "They show the order things ran in, not how long they took."
+docs:
+  - { label: "Record an integer run", href: "/docs/reference/guide/record-an-integer-run/" }
+  - { label: "Observability design", href: "https://github.com/bobisme/tessera/blob/main/notes/observability/README.md" }
+---
+
+## Failures that stop the run
+
+Too few values, or an integer overflow, stops the run. You never get a short list or a wrapped number without being told.
+
+<Example id="short-input" />
+
+## Finding a failure before it happens
+
+`check --find-failure` searches for an input that makes the program fail:
+
+<Example id="find-failure" />
+
+## Tracing without logging calls
+
+Tessera can record which operations ran, which one failed and which never started. The compiler already knows every operation in the program, so the source needs no logging or tracing calls.
+
+<Recording />
+
+Recordings hold no input values. Turn them on with `--trace-out`. The idea is inspired by [BoundaryML](https://boundaryml.com).

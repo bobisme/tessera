@@ -1,0 +1,25 @@
+---
+title: "Inspecting every value"
+summary: "See the type, shape and value after every step, without adding a print."
+group: "write"
+order: 2
+limits:
+  - "`inspect` runs the program exactly as written, so a slow calculation stays slow. `run` uses the faster plan."
+  - "Every value is printed in full, so keep the input small."
+docs:
+  - { label: "Run and inspect", href: "/docs/reference/guide/run-and-inspect/" }
+---
+
+A program is a short pipeline over whole arrays, so there is a value to look at after every step.
+
+## Three fastest times
+
+<Example id="inspect" />
+
+## The same thing, drawn
+
+This is `inspect` on a larger program, with one tile per value. Point at a number to see everywhere it goes, or at a step to see its inputs.
+
+<Example id="report" folded />
+
+<Trace id="report" />

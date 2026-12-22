@@ -1,0 +1,15 @@
+<div class="race" data-race hidden>
+  <div class="buttons" data-sizes>
+    <button type="button" data-n="1000">1,000 readings</button>
+    <button type="button" data-n="3000">3,000 readings</button>
+    <button type="button" data-n="10000">10,000 readings</button>
+  </div>
+  <div class="lane" data-lane="direct"><span>inspect, every pair</span><div><i></i></div><b>–</b></div>
+  <div class="lane is-planned" data-lane="planned"><span>run, planned</span><div><i></i></div><b>–</b></div>
+  <p class="says" data-says role="status">Pick a size to race them in your browser. Times include reading the program and its input.</p>
+</div>
+
+<script>
+  import { race } from "../live/figures.mjs";
+  document.querySelectorAll<HTMLElement>("[data-race]").forEach(race);
+</script>

@@ -1,0 +1,43 @@
+---
+title: "Formal verification with Lean"
+summary: "Prove that a program keeps every promise for every allowed input, with a proof that a separate checker accepts."
+group: "trust"
+order: 4
+limits:
+  - "Proofs cover integer selections, rankings and summary reports so far."
+  - "They are about a mathematical model of the program. The interpreter and the compilers that run it are tested, not proved."
+  - "Lean 4.36.0 has to be installed, and it doesn’t run in this page, so these outputs are recorded."
+docs:
+  - { label: "Check contract and optimization proofs", href: "/docs/reference/guide/check-a-program/#check-contract-and-optimization-proofs" }
+  - { label: "Certify a synthesized program", href: "/docs/reference/guide/generate-a-program-from-a-contract/#certify-a-synthesized-program" }
+  - { label: "Theorems and proof boundaries", href: "https://github.com/bobisme/tessera/blob/main/verification/README.md" }
+---
+
+## How each claim was checked
+
+Tessera's report keeps different kinds of evidence apart. From weakest to strongest:
+
+| Method | What it tells you |
+|---|---|
+| [Testing](/features/tests/) | It worked on these inputs. |
+| [Counterexample search](/features/comparing-edits/) | We searched for a failure, within limits. |
+| [Model checking](/features/model-checking/) | No state the model can reach breaks the rule. |
+| Formal proof | It holds for every allowed input, in a mathematical model of the program. |
+
+`tessera check` labels each promise with how it was established:
+
+<Example id="evidence" />
+
+## Proving a generated program
+
+Tessera writes the proof, and [Lean](https://lean-lang.org), a separate proof checker, checks it. Here it writes the program from its contract and proves it:
+
+<Example id="certify" />
+
+With `--certify --source`, you get code only if the proof is accepted. `--certificate` exports the proof as a Lean file for someone else to check.
+
+## Proving the faster version
+
+The plan Tessera runs keeps three values instead of sorting the whole list. `tessera certify` proves that the plan matches the program it came from, including when it fails:
+
+<Example id="certify-plan" />

@@ -1,0 +1,93 @@
+---
+import { render } from "astro:content";
+import Site from "../../layouts/Site.astro";
+import Example from "../../components/Example.astro";
+import Trace from "../../components/Trace.astro";
+import Race from "../../components/Race.astro";
+import Machine from "../../components/Machine.astro";
+import Recording from "../../components/Recording.astro";
+import { features } from "../../components/features";
+
+export async function getStaticPaths() {
+  const { all } = await features();
+  return all.map((feature, i) => ({ params: { feature: feature.id }, props: { feature, before: all[i - 1], after: all[i + 1] } }));
+}
+
+const { feature, before, after } = Astro.props;
+const { title, summary, limits, docs } = feature.data;
+const { Content, headings } = await render(feature);
+const { groups } = await features();
+const sections = [...headings.filter((h) => h.depth === 2), { slug: "limits", text: "Current limits" }];
+---
+
+<Site title={title} description={summary}>
+  <div class="with-side wrap">
+    <details class="side" data-side open>
+      <summary>All features</summary>
+      <nav aria-label="Features">
+        {
+          groups.map((group) => (
+            <Fragment>
+              <p>{group.title}</p>
+              <ul>
+                {group.items.map((item) => (
+                  <li>
+                    <a href={`/features/${item.id}/`} aria-current={item.id === feature.id ? "page" : undefined}>{item.data.title}</a>
+                    {item.id === feature.id && (
+                      <ul>{sections.map((s) => <li><a href={`#${s.slug}`} data-section>{s.text}</a></li>)}</ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Fragment>
+          ))
+        }
+      </nav>
+    </details>
+    <article class="article">
+      <h1>{title}</h1>
+      <p class="lede">{summary}</p>
+      <Content components={{ Example, Trace, Race, Machine, Recording }} />
+      <h2 id="limits">Current limits</h2>
+      <ul>{limits.map((limit) => <li>{limit}</li>)}</ul>
+      {
+        docs.length > 0 && (
+          <Fragment>
+            <h2 id="docs">In the docs</h2>
+            <ul>{docs.map((doc) => <li><a href={doc.href}>{doc.label}</a></li>)}</ul>
+          </Fragment>
+        )
+      }
+      <nav class="next" aria-label="Previous and next feature">
+        {before ? <a href={`/features/${before.id}/`}>← {before.data.title}</a> : <span />}
+        {after && <a href={`/features/${after.id}/`}>{after.data.title} →</a>}
+      </nav>
+    </article>
+  </div>
+</Site>
+
+<script>
+  // On a phone the list starts closed; on a wide screen it is always open and
+  // marks the section being read.
+  const side = document.querySelector<HTMLDetailsElement>("[data-side]")!;
+  const narrow = matchMedia("(max-width: 60rem)");
+  const fold = () => (side.open = !narrow.matches);
+  narrow.addEventListener("change", fold);
+  fold();
+
+  const links = [...side.querySelectorAll<HTMLAnchorElement>("[data-section]")];
+  const targets = links.map((link) => document.getElementById(link.hash.slice(1))!);
+  let pending = false;
+  function update() {
+    pending = false;
+    const line = Math.min(160, innerHeight / 4);
+    let at = targets.findLastIndex((target) => target.getBoundingClientRect().top <= line);
+    if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) at = targets.length - 1;
+    links.forEach((link, i) => (i === at ? link.setAttribute("aria-current", "location") : link.removeAttribute("aria-current")));
+  }
+  addEventListener("scroll", () => {
+    if (!pending) requestAnimationFrame(update);
+    pending = true;
+  }, { passive: true });
+  update();
+</script>

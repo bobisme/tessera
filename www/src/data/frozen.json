@@ -1,0 +1,517 @@
+{
+ "as_of": "2026-12-21",
+ "head": "2bfe1acd",
+ "cpu": "AMD Ryzen Threadripper 9970X",
+ "one_at": 50,
+ "two_at": 100,
+ "faster": 31,
+ "within_two": 50,
+ "median": "0.94",
+ "faster_by_run": [
+  29,
+  30,
+  32
+ ],
+ "cases": [
+  {
+   "name": "query_concentration",
+   "rust": 1.8955,
+   "tessera": 0.3013,
+   "ratio": 0.159,
+   "height": 7.95,
+   "ratio_text": "0.16",
+   "rust_text": "1.895",
+   "tessera_text": "0.301"
+  },
+  {
+   "name": "anomaly_excursion",
+   "rust": 4.599,
+   "tessera": 1.1584,
+   "ratio": 0.252,
+   "height": 12.6,
+   "ratio_text": "0.25",
+   "rust_text": "4.599",
+   "tessera_text": "1.158"
+  },
+  {
+   "name": "distance_nearest",
+   "rust": 13.0165,
+   "tessera": 4.1495,
+   "ratio": 0.319,
+   "height": 15.95,
+   "ratio_text": "0.32",
+   "rust_text": "13.017",
+   "tessera_text": "4.149"
+  },
+  {
+   "name": "cash_peak",
+   "rust": 2.8743,
+   "tessera": 0.9253,
+   "ratio": 0.323,
+   "height": 16.15,
+   "ratio_text": "0.32",
+   "rust_text": "2.874",
+   "tessera_text": "0.925"
+  },
+  {
+   "name": "anomaly_jumps",
+   "rust": 3.4494,
+   "tessera": 1.1102,
+   "ratio": 0.343,
+   "height": 17.15,
+   "ratio_text": "0.34",
+   "rust_text": "3.449",
+   "tessera_text": "1.110"
+  },
+  {
+   "name": "cash_deficit",
+   "rust": 2.6708,
+   "tessera": 0.8782,
+   "ratio": 0.392,
+   "height": 19.6,
+   "ratio_text": "0.39",
+   "rust_text": "2.671",
+   "tessera_text": "0.878"
+  },
+  {
+   "name": "sparse_peaks",
+   "rust": 2.6897,
+   "tessera": 1.1421,
+   "ratio": 0.44,
+   "height": 22,
+   "ratio_text": "0.44",
+   "rust_text": "2.690",
+   "tessera_text": "1.142"
+  },
+  {
+   "name": "anomaly_balance",
+   "rust": 1.7068,
+   "tessera": 0.8352,
+   "ratio": 0.489,
+   "height": 24.45,
+   "ratio_text": "0.49",
+   "rust_text": "1.707",
+   "tessera_text": "0.835"
+  },
+  {
+   "name": "log_errors",
+   "rust": 3.141,
+   "tessera": 1.4732,
+   "ratio": 0.521,
+   "height": 26.05,
+   "ratio_text": "0.52",
+   "rust_text": "3.141",
+   "tessera_text": "1.473"
+  },
+  {
+   "name": "rolling_peak",
+   "rust": 1.9687,
+   "tessera": 1.0344,
+   "ratio": 0.525,
+   "height": 26.25,
+   "ratio_text": "0.53",
+   "rust_text": "1.969",
+   "tessera_text": "1.034"
+  },
+  {
+   "name": "query_distinct",
+   "rust": 1.7572,
+   "tessera": 0.9152,
+   "ratio": 0.53,
+   "height": 26.5,
+   "ratio_text": "0.53",
+   "rust_text": "1.757",
+   "tessera_text": "0.915"
+  },
+  {
+   "name": "rolling_spikes",
+   "rust": 3.6299,
+   "tessera": 1.7124,
+   "ratio": 0.534,
+   "height": 26.7,
+   "ratio_text": "0.53",
+   "rust_text": "3.630",
+   "tessera_text": "1.712"
+  },
+  {
+   "name": "rolling_volatility",
+   "rust": 1.1429,
+   "tessera": 0.6776,
+   "ratio": 0.589,
+   "height": 29.45,
+   "ratio_text": "0.59",
+   "rust_text": "1.143",
+   "tessera_text": "0.678"
+  },
+  {
+   "name": "cash_week",
+   "rust": 1.3731,
+   "tessera": 0.8227,
+   "ratio": 0.591,
+   "height": 29.55,
+   "ratio_text": "0.59",
+   "rust_text": "1.373",
+   "tessera_text": "0.823"
+  },
+  {
+   "name": "rolling_risk",
+   "rust": 1.1471,
+   "tessera": 0.7028,
+   "ratio": 0.613,
+   "height": 30.65,
+   "ratio_text": "0.61",
+   "rust_text": "1.147",
+   "tessera_text": "0.703"
+  },
+  {
+   "name": "anomaly_positive",
+   "rust": 2.761,
+   "tessera": 2.0125,
+   "ratio": 0.727,
+   "height": 36.35,
+   "ratio_text": "0.73",
+   "rust_text": "2.761",
+   "tessera_text": "2.013"
+  },
+  {
+   "name": "puzzle_window",
+   "rust": 0.2376,
+   "tessera": 0.1782,
+   "ratio": 0.75,
+   "height": 37.5,
+   "ratio_text": "0.75",
+   "rust_text": "0.238",
+   "tessera_text": "0.178"
+  },
+  {
+   "name": "log_bursts",
+   "rust": 2.9946,
+   "tessera": 2.2935,
+   "ratio": 0.766,
+   "height": 38.3,
+   "ratio_text": "0.77",
+   "rust_text": "2.995",
+   "tessera_text": "2.293"
+  },
+  {
+   "name": "log_rare",
+   "rust": 2.291,
+   "tessera": 1.774,
+   "ratio": 0.771,
+   "height": 38.55,
+   "ratio_text": "0.77",
+   "rust_text": "2.291",
+   "tessera_text": "1.774"
+  },
+  {
+   "name": "log_common",
+   "rust": 2.299,
+   "tessera": 1.7871,
+   "ratio": 0.772,
+   "height": 38.6,
+   "ratio_text": "0.77",
+   "rust_text": "2.299",
+   "tessera_text": "1.787"
+  },
+  {
+   "name": "puzzle_depth",
+   "rust": 0.2348,
+   "tessera": 0.1816,
+   "ratio": 0.779,
+   "height": 38.95,
+   "ratio_text": "0.78",
+   "rust_text": "0.235",
+   "tessera_text": "0.182"
+  },
+  {
+   "name": "cash_turnover",
+   "rust": 0.2331,
+   "tessera": 0.1872,
+   "ratio": 0.803,
+   "height": 40.15,
+   "ratio_text": "0.80",
+   "rust_text": "0.233",
+   "tessera_text": "0.187"
+  },
+  {
+   "name": "query_limit",
+   "rust": 1.4922,
+   "tessera": 1.1946,
+   "ratio": 0.804,
+   "height": 40.2,
+   "ratio_text": "0.80",
+   "rust_text": "1.492",
+   "tessera_text": "1.195"
+  },
+  {
+   "name": "signal_roughness",
+   "rust": 0.2813,
+   "tessera": 0.2645,
+   "ratio": 0.912,
+   "height": 45.6,
+   "ratio_text": "0.91",
+   "rust_text": "0.281",
+   "tessera_text": "0.265"
+  },
+  {
+   "name": "puzzle_checksum",
+   "rust": 2.237,
+   "tessera": 2.105,
+   "ratio": 0.939,
+   "height": 46.95,
+   "ratio_text": "0.94",
+   "rust_text": "2.237",
+   "tessera_text": "2.105"
+  },
+  {
+   "name": "anomaly_energy",
+   "rust": 0.2352,
+   "tessera": 0.2232,
+   "ratio": 0.949,
+   "height": 47.45,
+   "ratio_text": "0.95",
+   "rust_text": "0.235",
+   "tessera_text": "0.223"
+  },
+  {
+   "name": "signal_asymmetry",
+   "rust": 0.3061,
+   "tessera": 0.2999,
+   "ratio": 0.977,
+   "height": 48.85,
+   "ratio_text": "0.98",
+   "rust_text": "0.306",
+   "tessera_text": "0.300"
+  },
+  {
+   "name": "signal_echo",
+   "rust": 0.2604,
+   "tessera": 0.2578,
+   "ratio": 0.978,
+   "height": 48.9,
+   "ratio_text": "0.98",
+   "rust_text": "0.260",
+   "tessera_text": "0.258"
+  },
+  {
+   "name": "distance_sign",
+   "rust": 0.3558,
+   "tessera": 0.3499,
+   "ratio": 0.983,
+   "height": 49.15,
+   "ratio_text": "0.98",
+   "rust_text": "0.356",
+   "tessera_text": "0.350"
+  },
+  {
+   "name": "puzzle_similarity",
+   "rust": 0.2109,
+   "tessera": 0.2107,
+   "ratio": 0.983,
+   "height": 49.15,
+   "ratio_text": "0.98",
+   "rust_text": "0.211",
+   "tessera_text": "0.211"
+  },
+  {
+   "name": "signal_zero_cross",
+   "rust": 0.4996,
+   "tessera": 0.4871,
+   "ratio": 0.995,
+   "height": 49.75,
+   "ratio_text": "0.99",
+   "rust_text": "0.500",
+   "tessera_text": "0.487"
+  },
+  {
+   "name": "cash_gains",
+   "rust": 0.2331,
+   "tessera": 0.2368,
+   "ratio": 1.016,
+   "height": 50.8,
+   "ratio_text": "1.02",
+   "rust_text": "0.233",
+   "tessera_text": "0.237"
+  },
+  {
+   "name": "rolling_up",
+   "rust": 0.2342,
+   "tessera": 0.2381,
+   "ratio": 1.021,
+   "height": 51.05,
+   "ratio_text": "1.02",
+   "rust_text": "0.234",
+   "tessera_text": "0.238"
+  },
+  {
+   "name": "query_tail",
+   "rust": 0.2026,
+   "tessera": 0.2135,
+   "ratio": 1.022,
+   "height": 51.1,
+   "ratio_text": "1.02",
+   "rust_text": "0.203",
+   "tessera_text": "0.213"
+  },
+  {
+   "name": "sparse_mass",
+   "rust": 0.1269,
+   "tessera": 0.132,
+   "ratio": 1.027,
+   "height": 51.35,
+   "ratio_text": "1.03",
+   "rust_text": "0.127",
+   "tessera_text": "0.132"
+  },
+  {
+   "name": "image_contrast",
+   "rust": 0.8308,
+   "tessera": 0.8674,
+   "ratio": 1.044,
+   "height": 52.2,
+   "ratio_text": "1.04",
+   "rust_text": "0.831",
+   "tessera_text": "0.867"
+  },
+  {
+   "name": "image_laplacian",
+   "rust": 0.3854,
+   "tessera": 0.4053,
+   "ratio": 1.045,
+   "height": 52.25,
+   "ratio_text": "1.04",
+   "rust_text": "0.385",
+   "tessera_text": "0.405"
+  },
+  {
+   "name": "image_vertical",
+   "rust": 0.2741,
+   "tessera": 0.2865,
+   "ratio": 1.049,
+   "height": 52.45,
+   "ratio_text": "1.05",
+   "rust_text": "0.274",
+   "tessera_text": "0.286"
+  },
+  {
+   "name": "sparse_pair_energy",
+   "rust": 0.1624,
+   "tessera": 0.1707,
+   "ratio": 1.052,
+   "height": 52.6,
+   "ratio_text": "1.05",
+   "rust_text": "0.162",
+   "tessera_text": "0.171"
+  },
+  {
+   "name": "signal_curvature",
+   "rust": 0.3168,
+   "tessera": 0.3323,
+   "ratio": 1.069,
+   "height": 53.45,
+   "ratio_text": "1.07",
+   "rust_text": "0.317",
+   "tessera_text": "0.332"
+  },
+  {
+   "name": "sparse_imbalance",
+   "rust": 0.3102,
+   "tessera": 0.3546,
+   "ratio": 1.118,
+   "height": 55.9,
+   "ratio_text": "1.12",
+   "rust_text": "0.310",
+   "tessera_text": "0.355"
+  },
+  {
+   "name": "query_group",
+   "rust": 0.7492,
+   "tessera": 0.8647,
+   "ratio": 1.154,
+   "height": 57.7,
+   "ratio_text": "1.15",
+   "rust_text": "0.749",
+   "tessera_text": "0.865"
+  },
+  {
+   "name": "log_distinct",
+   "rust": 0.1712,
+   "tessera": 0.1978,
+   "ratio": 1.164,
+   "height": 58.2,
+   "ratio_text": "1.16",
+   "rust_text": "0.171",
+   "tessera_text": "0.198"
+  },
+  {
+   "name": "distance_magnitude",
+   "rust": 0.1851,
+   "tessera": 0.2176,
+   "ratio": 1.177,
+   "height": 58.85,
+   "ratio_text": "1.18",
+   "rust_text": "0.185",
+   "tessera_text": "0.218"
+  },
+  {
+   "name": "image_dark",
+   "rust": 0.4535,
+   "tessera": 0.5246,
+   "ratio": 1.184,
+   "height": 59.2,
+   "ratio_text": "1.18",
+   "rust_text": "0.454",
+   "tessera_text": "0.525"
+  },
+  {
+   "name": "distance_positive",
+   "rust": 0.221,
+   "tessera": 0.2705,
+   "ratio": 1.224,
+   "height": 61.2,
+   "ratio_text": "1.22",
+   "rust_text": "0.221",
+   "tessera_text": "0.271"
+  },
+  {
+   "name": "image_light",
+   "rust": 0.317,
+   "tessera": 0.4202,
+   "ratio": 1.252,
+   "height": 62.6,
+   "ratio_text": "1.25",
+   "rust_text": "0.317",
+   "tessera_text": "0.420"
+  },
+  {
+   "name": "sparse_support",
+   "rust": 0.1918,
+   "tessera": 0.2409,
+   "ratio": 1.256,
+   "height": 62.8,
+   "ratio_text": "1.26",
+   "rust_text": "0.192",
+   "tessera_text": "0.241"
+  },
+  {
+   "name": "puzzle_calories",
+   "rust": 0.4587,
+   "tessera": 0.5836,
+   "ratio": 1.272,
+   "height": 63.6,
+   "ratio_text": "1.27",
+   "rust_text": "0.459",
+   "tessera_text": "0.584"
+  },
+  {
+   "name": "distance_all",
+   "rust": 0.1301,
+   "tessera": 0.1726,
+   "ratio": 1.275,
+   "height": 63.75,
+   "ratio_text": "1.27",
+   "rust_text": "0.130",
+   "tessera_text": "0.173"
+  }
+ ]
+}

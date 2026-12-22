@@ -1,0 +1,38 @@
+---
+title: "Test a program"
+description: "Tables, properties, coverage and mutation checks."
+---
+
+import Example from "../../../components/Example.astro";
+
+Tests live in the same file as the code, or under `tests/` in a package.
+
+<Example id="tests" />
+
+## Tables
+
+`test average` lists inputs and expected results, one per line. The quoted label is optional, and shows up in the output.
+
+## Named tests
+
+```tessera
+test "total of a singleton"
+  assert total([2]) = 2
+```
+
+## Properties
+
+A property describes something that holds for every input. Tessera generates inputs, aiming for 100 that fit the `requires` lines, and shrinks a failing one. Use `--seed` to repeat a run.
+
+## Other checks
+
+| Command | What it does |
+|---|---|
+| `tessera test --spec` | generates tests from a spec |
+| `tessera test --mutate` | changes the program and reports changes no test noticed |
+| `tessera test --coverage` | shows which lines ran |
+| `tessera coverage --diff main --fail-under 90` | checks only the lines that changed |
+| `tessera test --sim FILE` | runs `sim` scenarios. See [Simulation](/features/simulation/). |
+| `tessera test --ci` | writes a report for CI |
+
+[Run native tests](/docs/reference/guide/run-native-tests/) has the details.

@@ -1,0 +1,93 @@
+---
+title: "Syntax"
+description: "Tessera's syntax on one page."
+---
+
+import Example from "../../../components/Example.astro";
+
+## Definitions
+
+A definition is a name, its inputs, `←` and a body. A longer body goes on indented lines, and the last line is the result.
+
+```tessera
+double(x) ← x × 2
+
+variance(xs) ←
+  mean ← sum xs ÷ length xs   # a local name
+  sum ((xs - mean)²) ÷ length xs
+```
+
+`#` starts a comment. `##` documents the definition below it.
+
+A type signature goes between the inputs and the body:
+
+```tessera
+multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b
+```
+
+## Pipelines and calls
+
+These three mean the same thing:
+
+```tessera
+xs → sort → take 3
+take(3, sort(xs))
+take 3 (sort xs)
+```
+
+## Named results
+
+`⟨…⟩` returns several values with names. Put them on separate lines, or separate them with `∥`:
+
+<Example id="day1" />
+
+Read a field with a dot, as in `report.most`.
+
+## Symbols
+
+| Symbol | Meaning |
+|---|---|
+| `←` | define |
+| `→` | pass to the next step, or a function's result type |
+| `↦` | an inline function, as in `x ↦ x + 1` |
+| `⇒` | expected result in a test |
+| `×` `÷` `²` | multiply, divide, square |
+| `≤` `≥` `≠` | compare. `<=`, `>=` and `!=` also work. |
+| `∑` `∏` | sum and product |
+| `⍖` `⍏` | rank by count, most or least frequent first |
+| `↑3` | take three |
+| `?` | a hole for Tessera to fill, or pass an error up |
+
+[Every operation](/docs/primitives/) lists its symbols and its failures.
+
+## Types and matching
+
+<Example id="variants" />
+
+A `match` must cover every case.
+
+## Contracts, effects and tests
+
+These sit next to the code they describe:
+
+```tessera
+pub podium(times)
+  spec
+    requires times length ≥ 3
+    ensures result length = 3
+  ← times → sort → take 3
+
+test podium
+  "five times": [61, 58, 64, 57, 60] ⇒ [57, 58, 60]
+```
+
+See [Contracts](/features/contracts/), [Effect limits](/features/effects/) and [Tests](/docs/tests/).
+
+## Imports
+
+```tessera
+use std.stats (mean, variance as spread)
+use std.task as task
+```
+
+`pub` makes a definition available to other files. Everything else is private to its file.

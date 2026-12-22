@@ -1,0 +1,30 @@
+---
+title: "Comparing edits"
+summary: "Search for an input where the old and new versions of a program give different answers."
+group: "trust"
+order: 3
+limits:
+  - "Finding no difference within the search limits is not a proof that two versions match."
+  - "Works on programs that take a list of integers."
+docs:
+  - { label: "Review an agent’s edit", href: "/docs/review-an-edit/" }
+  - { label: "Find a behavior change", href: "/docs/reference/guide/check-a-program/#find-a-behavior-change" }
+---
+
+A code diff only helps someone who reads code. `check --against` compares what two versions do.
+
+## An edit that breaks the answer
+
+An agent took three times first and sorted them after:
+
+<Example id="against" />
+
+The answer is a short input, with both results side by side.
+
+## A cleanup that looks right
+
+This edit ranks once instead of twice, and reverses the ranking to get the least frequent numbers. It's shorter and faster, but reversing also reverses the ties:
+
+<Example id="against-ties" />
+
+All four numbers appear once, so both rankings should start with 2, 3 and 5.

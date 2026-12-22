@@ -1,0 +1,65 @@
+---
+import Site from "../layouts/Site.astro";
+import Frozen from "../components/Frozen.astro";
+import d from "../data/frozen.json";
+
+const unseen = [
+  ["Windows and lags", "1.27", 0, 16],
+  ["Windows with abs", "1.24", 0, 8],
+  ["Pair differences near the integer limit", "1.22", 2, 6],
+  ["Pair sums near zero", "1.24", 0, 8],
+  ["Alternating pair products", "0.48", 8, 0],
+] as const;
+const matrices = [
+  ["8 × 8 × 8", "0.159", "0.819", "5.16"],
+  ["32 × 32 × 32", "4.13", "4.42", "1.07"],
+  ["48 × 127 × 64", "49.9", "27.8", "0.56"],
+  ["128 × 128 × 128", "148", "133", "0.88"],
+  ["192 × 128 × 256", "444", "360", "0.82"],
+  ["65 × 97 × 79", "59.7", "73.2", "1.23"],
+  ["80 × 95 × 112", "61.9", "46.5", "0.75"],
+] as const;
+---
+
+<Site title="Benchmarks" description="Tessera against handwritten Rust on small single-core kernels, wins and losses.">
+  <div class="wrap article">
+    <header class="page-head">
+      <h1>Benchmarks against Rust</h1>
+      <p class="lede">The goal is to match or beat hand-optimized Rust on the same hardware. These are small single-core kernels, not applications, and Tessera loses some of them.</p>
+    </header>
+
+    <h2 id="fifty">Fifty short programs</h2>
+    <p>Each program is paired with a Rust expression written before the compiler work, on 4,096 integers, including output formatting. Tessera compiles each one to native code.</p>
+    <dl class="figures">
+      <div><dt>programs faster than Rust</dt><dd>{d.faster} of 50</dd></div>
+      <div><dt>programs within twice Rust’s time</dt><dd>{d.within_two} of 50</dd></div>
+      <div><dt>median time compared with Rust</dt><dd>{d.median}×</dd></div>
+    </dl>
+    <Frozen />
+    <p>Read this as a regression suite, not a general result. The optimizer never sees the list, but its authors used the losses to decide what to build. The Rust side assumes bounded input and has had no independent expert review.</p>
+
+    <h2 id="unseen">Programs it hadn’t seen</h2>
+    <p>A second trial draws new programs and inputs after the optimizer is frozen, and compares the interpreter’s chosen plans with Rust specialized for each family. Tessera won 10 of 48 and lost 38. The median case took 1.23× as long.</p>
+    <div class="scroll">
+      <table class="numbers">
+        <thead><tr><th>Family</th><th>Time vs Rust</th><th>Wins</th><th>Losses</th></tr></thead>
+        <tbody>
+          {unseen.map(([name, ratio, wins, losses]) => <tr><th>{name}</th><td class:list={{ "is-faster": +ratio < 1 }}>{ratio}×</td><td>{wins}</td><td>{losses}</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+    <p>Wins need a ratio below 0.95 and losses above 1.05. From the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; it hasn’t been rerun since.</p>
+
+    <h2 id="matrices">Matrix products</h2>
+    <p>One compiled <code>sum (a @ b)</code> over seven shapes, against a handwritten Rust loop with no explicit SIMD or blocking. Times are in microseconds.</p>
+    <div class="scroll">
+      <table class="numbers">
+        <thead><tr><th>Shape m × k × n</th><th>Rust</th><th>Tessera</th><th>Time vs Rust</th></tr></thead>
+        <tbody>
+          {matrices.map(([shape, rust, tessera, ratio]) => <tr><th>{shape}</th><td>{rust}</td><td>{tessera}</td><td class:list={{ "is-faster": +ratio < 1 }}>{ratio}×</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+    <p>Run on December 21, 2026 at revision <code>2bfe1acd</code>, medians of three runs. Several shapes are slower than in the <a href="https://github.com/bobisme/tessera/blob/main/performance/arrays/README.md">December 19 run</a>, while the Rust times held steady. The cause hasn’t been tracked down.</p>
+  </div>
+</Site>

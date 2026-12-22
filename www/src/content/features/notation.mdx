@@ -1,0 +1,35 @@
+---
+title: "Compact notation"
+summary: "Write common array operations as single symbols, when the pattern is clearer that way."
+group: "write"
+order: 5
+limits:
+  - "Only some operations have a symbol. The rest use their names."
+docs:
+  - { label: "Two ways to write Day 1", href: "/docs/reference/guide/two-ways-to-write-day-1/" }
+  - { label: "Operations", href: "/docs/primitives/" }
+  - { label: "Syntax", href: "/docs/syntax/" }
+---
+
+## The same program twice
+
+This multiplies the three most frequent numbers, and the three least frequent:
+
+<Example id="day1" />
+
+In symbols it's one line:
+
+<Example id="glyphs" />
+
+Both make the same graph, so everything else in Tessera treats them the same way.
+
+## Reading the symbols
+
+Each side reads right to left.
+
+| Symbol | Meaning | Value of `most` so far |
+|---|---|---|
+| `⊕⧻` | count each number | `5×2 2×1 3×3 1×1 7×1` |
+| `⍖` | most frequent first | `3 5 2 1 7` |
+| `↑3` | take three | `3 5 2` |
+| `∏` | multiply | `30` |

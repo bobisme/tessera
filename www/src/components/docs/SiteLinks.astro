@@ -1,0 +1,5 @@
+---
+import { LINKS } from "../links";
+---
+
+<nav class="docs-links" aria-label="Site">{LINKS.map((link) => <a href={link.href}>{link.label}</a>)}</nav>

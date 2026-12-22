@@ -1,0 +1,48 @@
+---
+// A program from src/examples/examples.mjs with its command and recorded
+// output. The Run button runs it again here and replaces the output.
+import { Code } from "astro:components";
+import tessera from "../../grammars/tessera.json";
+import { light, dark } from "../styles/code-themes.mjs";
+import { examples } from "../examples/examples.mjs";
+import outputs from "../examples/outputs.json";
+
+interface Props {
+  id: string;
+  /** Start with the output folded away. Long outputs do this by default. */
+  folded?: boolean;
+}
+const { id } = Astro.props;
+const example = (examples as Record<string, any>)[id];
+if (!example) throw new Error(`no example called ${id}`);
+const output = (outputs as Record<string, string>)[id];
+const shown = example.show === undefined ? Object.keys(example.files)[0] : example.show;
+const folded = Astro.props.folded ?? output.split("\n").length > 14;
+const runs = !example.lean && example.live !== false;
+const input = example.args === "serve" ? undefined : example.stdin;
+const quote = input?.includes("'") ? '"' : "'";
+---
+
+<figure class="example not-content" data-example={id}>
+  {
+    shown && (
+      <Fragment>
+        <p class="example-file">{shown}</p>
+        <Code code={example.files[shown].trimEnd()} lang={tessera as any} themes={{ light, dark } as any} defaultColor={false} />
+      </Fragment>
+    )
+  }
+  <div class="example-run">
+    <code class="example-command"><span class="prompt" aria-hidden="true">$ </span>{input && `echo ${quote}${input}${quote} | `}tessera{example.args.split(" ").map((arg: string) => <Fragment> <span class="arg">{arg}</span></Fragment>)}</code>
+    {runs && <button type="button" data-go hidden>Run</button>}
+  </div>
+  <details open={!folded}>
+    <summary>Output{example.keep || example.pick ? ", trimmed" : ""}<span data-status role="status">{example.lean ? "recorded with Lean 4.36.0" : ""}</span></summary>
+    <pre class="out" data-output tabindex="0">{output}</pre>
+  </details>
+</figure>
+
+<script>
+  import { example } from "../live/figures.mjs";
+  document.querySelectorAll<HTMLElement>("[data-example]").forEach(example);
+</script>

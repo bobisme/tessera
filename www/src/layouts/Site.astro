@@ -1,0 +1,68 @@
+---
+import "../styles/fonts.css";
+import "../styles/tokens.css";
+import "../styles/components.css";
+import "../styles/site.css";
+import Logo from "../components/Logo.astro";
+import { LINKS } from "../components/links";
+
+interface Props {
+  title?: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+const here = (href: string) => (Astro.url.pathname.startsWith(href) ? (Astro.url.pathname === href ? "page" : "true") : undefined);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title ? `${title} | Tessera` : "Tessera"}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title ?? "Tessera"} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      // Shares its setting with the docs, which keep theirs in the same place.
+      {
+        const saved = localStorage.getItem("starlight-theme");
+        document.documentElement.dataset.theme = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      }
+    </script>
+    <noscript><style>[data-theme-toggle] { display: none; }</style></noscript>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header wrap">
+      <a href="/" class="site-title"><Logo /><span>Tessera</span></a>
+      <nav aria-label="Site">{LINKS.map((link) => <a href={link.href} aria-current={here(link.href)}>{link.label}</a>)}</nav>
+      <button type="button" data-theme-toggle>Dark</button>
+    </header>
+    <main id="main"><slot /></main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <span>Tessera is a research prototype.</span>
+        <nav aria-label="Footer">{LINKS.map((link) => <a href={link.href}>{link.label}</a>)}</nav>
+      </div>
+    </footer>
+    <script>
+      const root = document.documentElement;
+      const toggle = document.querySelector<HTMLButtonElement>("[data-theme-toggle]")!;
+      const label = () => {
+        const next = root.dataset.theme === "dark" ? "Light" : "Dark";
+        toggle.textContent = next;
+        toggle.setAttribute("aria-label", `Switch to the ${next.toLowerCase()} theme`);
+      };
+      toggle.addEventListener("click", () => {
+        root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+        localStorage.setItem("starlight-theme", root.dataset.theme);
+        label();
+      });
+      label();
+    </script>
+  </body>
+</html>

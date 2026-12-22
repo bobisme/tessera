@@ -1,0 +1,28 @@
+---
+title: "What works today"
+description: "What Tessera supports, and what it doesn't yet."
+---
+
+Tessera is a research prototype. Syntax, commands and file formats can change without notice.
+
+## What each part covers
+
+| Part | Covers | Doesn't cover yet |
+|---|---|---|
+| Interpreter | everything in these docs, unless a page says otherwise | |
+| Specs, synthesis and comparing edits | lists of integers: selections, rankings and reports | text, variants, files |
+| Lean proofs | the same programs, in a mathematical model | the interpreter and compilers themselves |
+| Model checking | state machines with a fixed set of events | events that carry open-ended data |
+| CPU builds | reports, arrays and selected applications | the rest of the language |
+| GPU builds | numeric array programs on NVIDIA | everything else |
+| Durable workflows | timers, on Linux | most other effects |
+
+The [capability matrix](https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md) has the full list by target.
+
+## What has been tested, and what has been proved
+
+Proofs are about a model of the program. The interpreter, the translation to Lean and the native compilers are tested against each other, not proved. A search that finds no counterexample leaves the question open.
+
+## Speed
+
+See the [benchmarks](/benchmarks/). Tessera is faster than handwritten Rust on some small programs and slower on others.

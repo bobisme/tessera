@@ -1,0 +1,38 @@
+---
+title: "Review an agent's edit"
+description: "Check what an edit changed without reading the code."
+---
+
+import Example from "../../../components/Example.astro";
+
+Say an agent changed `podium.tes` and saved it as `edited.tes`. These checks tell you whether to accept it.
+
+## 1. Did the answers change?
+
+<Example id="against" />
+
+Tessera prints an input where the two versions disagree. If the change was meant to alter that answer, good. If not, send the counterexample back to the agent.
+
+Finding no difference means the search came up empty within its limits. It isn't a proof.
+
+## 2. Did the promises change?
+
+A weaker spec is easier to keep. Check that the edited file still allows only one answer:
+
+```sh
+tessera spec edited.tes
+```
+
+## 3. Can it touch anything new?
+
+<Example id="effects-listed" />
+
+Compare the list with the one from the old version. Something new, like `fs.write` or a network call, needs a reason.
+
+## 4. Do the tests still pass?
+
+```sh
+tessera test edited.tes
+```
+
+Tests can be edited too, so look at which ones changed. `tessera test --mutate` shows whether they would notice a bug.

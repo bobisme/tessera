@@ -1,0 +1,33 @@
+---
+title: "Effect limits"
+summary: "See every file, stream, clock and network call a program can make, and refuse the ones you didn’t allow."
+group: "trust"
+order: 2
+limits:
+  - "Effects say what kind of thing a program can do. They don’t yet say which file or which host; the grant at run time does that."
+  - "A program with no matching grant fails at the first call that needs it, not before it starts."
+docs:
+  - { label: "Inspect possible effects", href: "/docs/reference/guide/inspect-possible-effects/" }
+---
+
+## Listing what a program can reach
+
+Tessera follows every call, through helpers and callbacks, and lists the effects a function might have. An `effects` block sets the limit.
+
+<Example id="effects-listed" />
+
+## Refusing the rest
+
+This program says it only reads, but it also writes. It's refused before it runs, with the path to the call:
+
+<Example id="effects-refused" />
+
+## Granting access when it runs
+
+Editing the `effects` block isn't enough to get in. Whoever runs the program grants access separately, and without a grant the read fails:
+
+<Example id="effects" />
+
+With one, it can read that file and nothing else:
+
+<Example id="effects-granted" />

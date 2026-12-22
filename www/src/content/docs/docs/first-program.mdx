@@ -1,0 +1,52 @@
+---
+title: "Your first program"
+description: "Write, inspect, check and compile a small Tessera program."
+---
+
+import Example from "../../../components/Example.astro";
+
+This program finds the three fastest times in a race. Save it as `podium.tes`:
+
+<Example id="run" />
+
+`←` gives a name to what follows, and `→` passes a value to the next step. So `podium` takes `times`, sorts them and keeps the first three. The `-` tells Tessera to read numbers from standard input. You can also name a file.
+
+Most examples have a **Run** button, which runs the real command in your browser.
+
+## Look at every step
+
+`inspect` prints the type and value after each step:
+
+<Example id="inspect" />
+
+`%1` is the result of the first step, and the second step reads it.
+
+## Give it bad input
+
+Two times aren't enough for a podium. Tessera stops and says so:
+
+<Example id="short-input" />
+
+It never returns a shorter list than you asked for.
+
+## Say what it should do
+
+A `spec` states what must be true. Here is the same program with its promises written down:
+
+<Example id="evidence" />
+
+`inferred on return` means Tessera worked out from the code that the promise always holds. The [next guide](/docs/write-a-spec/) is about writing good ones.
+
+## Compile it
+
+```sh
+tessera build podium.tes -o podium
+echo '61 58 64 57 60' | ./podium
+# ⟨result: [57, 58, 60]⟩
+```
+
+## Next
+
+- [Syntax on one page](/docs/syntax/)
+- [Write a spec](/docs/write-a-spec/)
+- [Playground](/playground/)

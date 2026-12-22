@@ -1,0 +1,29 @@
+@import "@fontsource/young-serif/400.css";
+@import "@fontsource-variable/schibsted-grotesk/index.css";
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("jetbrains-mono/fonts/webfonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("jetbrains-mono/fonts/webfonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* JetBrains Mono has no ⍖ ⍏ ⧻. These are single glyphs cut from Noto. */
+@font-face {
+  font-family: "Tessera Glyphs";
+  src: url("/fonts/glyphs-rank.woff2") format("woff2");
+  unicode-range: U+2356, U+234F;
+}
+
+@font-face {
+  font-family: "Tessera Glyphs";
+  src: url("/fonts/glyphs-count.woff2") format("woff2");
+  unicode-range: U+29FB;
+}

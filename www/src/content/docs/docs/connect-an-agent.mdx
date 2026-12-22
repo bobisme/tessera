@@ -1,0 +1,46 @@
+---
+title: "Connect an agent"
+description: "Use Tessera's checks from an agent, by command or by protocol."
+---
+
+import Example from "../../../components/Example.astro";
+
+An agent with a terminal can use the ordinary commands. Most accept `--json`, and exit with a nonzero status when a check fails.
+
+## Commands worth telling it about
+
+Paste something like this into your agent's instructions:
+
+```txt wrap
+- Write the spec before the code. Run `tessera spec FILE` until it says "Complete".
+- After every edit, run `tessera check FILE --no-lean` and `tessera test FILE`.
+- Before replacing a working version, run `tessera check NEW --against OLD --no-lean`.
+- When a result looks wrong, run `tessera inspect FILE INPUT` and read each step.
+- Look up an operation with `tessera primitives NAME`.
+- Run `tessera fmt FILE` when you finish.
+```
+
+## Keep a session open
+
+`tessera serve` answers JSON-RPC 2.0 requests on standard input and output. Each message starts with a `Content-Length` header and a blank line, as in the Language Server Protocol.
+
+<Example id="serve" />
+
+Opening or editing a program makes a new numbered revision, and old ones stay available. So an agent can try something, compare it and go back.
+
+| Method | What it does |
+|---|---|
+| `tessera/open` | open a program |
+| `tessera/edit` | make a changed copy |
+| `tessera/run` | run a revision. Add `inspect: true` for every step. |
+| `tessera/spec` | check whether a spec allows only one answer |
+| `tessera/synthesize` | write a program from a spec |
+| `tessera/check` | check a revision against its promises |
+| `tessera/comparePlans` | compare two revisions |
+| `tessera/primitives` | look up operations |
+
+A failure has a `class`, such as `bounds` or `arithmetic`, so an agent doesn't have to parse the message. The [session protocol](https://github.com/bobisme/tessera/blob/main/verification/session.md) documents every method.
+
+## Editors
+
+Point your editor's language client at `tessera lsp` for `*.tes` files.

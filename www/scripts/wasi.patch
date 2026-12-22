@@ -1,0 +1,81 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index a261513..da5b819 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -913,3 +913,17 @@ mod tests {
+         );
+     }
+ }
++
++// Browser build only: serde has no OsString support on WASI.
++pub(crate) fn os_text<S: serde::Serializer>(
++    text: &std::ffi::OsStr,
++    out: S,
++) -> Result<S::Ok, S::Error> {
++    out.serialize_str(&text.to_string_lossy())
++}
++pub(crate) fn os_texts<S: serde::Serializer>(
++    texts: &std::collections::BTreeSet<std::ffi::OsString>,
++    out: S,
++) -> Result<S::Ok, S::Error> {
++    out.collect_seq(texts.iter().map(|text| text.to_string_lossy()))
++}
+diff --git a/src/modules/provider.rs b/src/modules/provider.rs
+index d1df9c6..cc14f3b 100644
+--- a/src/modules/provider.rs
++++ b/src/modules/provider.rs
+@@ -489,9 +489,9 @@ impl From<ExecutionFailure> for ProviderError {
+ #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+ #[serde(default, deny_unknown_fields)]
+ pub struct EffectGrants {
+-    #[serde(deserialize_with = "native_keys")]
++    #[serde(deserialize_with = "native_keys", serialize_with = "crate::os_texts")]
+     reads: BTreeSet<OsString>,
+-    #[serde(deserialize_with = "native_keys")]
++    #[serde(deserialize_with = "native_keys", serialize_with = "crate::os_texts")]
+     writes: BTreeSet<OsString>,
+     stdin: bool,
+     stdout: bool,
+diff --git a/src/simulation.rs b/src/simulation.rs
+index 3ba9992..d090b8f 100644
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -199,7 +199,7 @@ impl TaskId {
+ #[serde(tag = "kind", content = "resource", rename_all = "snake_case")]
+ pub enum Operation {
+     ReadText(String),
+-    ReadNative(OsString),
++    ReadNative(#[serde(serialize_with = "crate::os_text")] OsString),
+     OpenFile(String),
+     ReadFile,
+     WriteText(String),
+@@ -211,7 +211,7 @@ pub enum Operation {
+     SyncFile(String),
+     SyncDirectory,
+     CloseHandle(String),
+-    ReplaceFileAtomic(OsString),
++    ReplaceFileAtomic(#[serde(serialize_with = "crate::os_text")] OsString),
+     Stdout,
+     Stderr,
+     Stdin,
+@@ -242,6 +242,7 @@ pub struct FaultRule {
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+ pub struct ReplacementFault {
+     pub task: TaskId,
++    #[serde(serialize_with = "crate::os_text")]
+     pub destination: OsString,
+     pub occurrence: NonZeroUsize,
+     pub writes: Vec<WriteStep>,
+diff --git a/src/testing/coverage/diff.rs b/src/testing/coverage/diff.rs
+index 8a31cdc..91f40ce 100644
+--- a/src/testing/coverage/diff.rs
++++ b/src/testing/coverage/diff.rs
+@@ -6,7 +6,7 @@ use std::{
+     collections::{BTreeMap, BTreeSet},
+     ffi::OsStr,
+     fs,
+-    os::unix::ffi::OsStrExt,
++    os::wasi::ffi::OsStrExt,
+     path::{Path, PathBuf},
+     process::Command,
+ };

@@ -1,0 +1,14 @@
+---
+import Site from "../layouts/Site.astro";
+import Playground from "../components/Playground.astro";
+---
+
+<Site title="Playground" description="Edit and run Tessera programs in your browser.">
+  <div class="wrap">
+    <header class="page-head">
+      <h1>Playground</h1>
+      <p class="lede">This is the real <code>tessera</code> command, compiled to WebAssembly. Your programs stay in this page.</p>
+    </header>
+    <Playground />
+  </div>
+</Site>

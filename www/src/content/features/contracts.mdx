@@ -1,0 +1,38 @@
+---
+title: "Contracts"
+summary: "Say what must be true of the result, and find out whether that is enough to rule out wrong answers."
+group: "trust"
+order: 1
+limits:
+  - "Completeness checks cover integer selections, rankings and reports. Other specs get runtime checks only."
+  - "A contract covers successful returns. A program can still stop with a checked failure."
+docs:
+  - { label: "Write a spec", href: "/docs/write-a-spec/" }
+  - { label: "Check a program", href: "/docs/reference/guide/check-a-program/" }
+---
+
+`requires` says what inputs are allowed. `ensures` says what a successful result promises. Both are enforced when the program runs, and Tessera works out from the code which promises always hold.
+
+## Checking the promises themselves
+
+A program can keep every promise and still be wrong, if the promises are too weak. `tessera spec` looks at the contract alone, before any code exists. This one is meant to find the three fastest times, in order:
+
+<Example id="spec-loose" />
+
+Both outputs keep every promise, so the contract doesn't say what the author meant. One more line settles it:
+
+<Example id="spec-tight" />
+
+## A median that isn't one yet
+
+The same check catches subtler gaps. This contract describes the middle of a list, and for an even number of values there are two:
+
+<Example id="spec-median" />
+
+`tessera spec --repair` proposes a clause for each answer, so you can pick the one you meant.
+
+## Checking code against its contract
+
+When the code breaks a promise, the report shows an input that proves it. Here the first three times are taken before sorting:
+
+<Example id="spec-broken" />

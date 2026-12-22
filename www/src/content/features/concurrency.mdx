@@ -1,0 +1,19 @@
+---
+title: "Structured concurrency"
+summary: "Run tasks together, with results in input order and no async to thread through callers."
+group: "run"
+order: 3
+limits:
+  - "Concurrent programs run in the interpreter. Native builds support only some of them."
+docs:
+  - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
+  - { label: "std.task", href: "/docs/reference/stdlib/task/" }
+---
+
+## Tasks that belong to a call
+
+Tasks can't outlive the call that started them. Results come back in input order, and the first checked failure cancels the others.
+
+<Example id="tasks" />
+
+`both` runs two tasks, and `mapConcurrent` runs at most two of its three at a time. `main` needs no special marking for calling them.

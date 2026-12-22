@@ -1,0 +1,16 @@
+---
+// `tessera inspect` output from outputs.json, drawn as tiles.
+import outputs from "../examples/outputs.json";
+import { parseTrace, traceHtml } from "../live/trace.mjs";
+
+const { id } = Astro.props;
+const trace = parseTrace((outputs as Record<string, string>)[id]);
+if (!trace) throw new Error(`can't draw the trace for ${id}`);
+---
+
+<div class="trace" data-trace set:html={traceHtml(trace)} />
+
+<script>
+  import { linkTrace } from "../live/trace.mjs";
+  document.querySelectorAll<HTMLElement>("[data-trace]").forEach(linkTrace);
+</script>

@@ -1,0 +1,29 @@
+---
+title: "Automatic algorithm rewrites"
+summary: "Write the clear version, and let Tessera run a faster one that gives the same answer."
+group: "run"
+order: 1
+limits:
+  - "Rewrites cover selections, rankings, pair sums and sliding windows. Other code runs as written."
+  - "Most rewrites are tested against the original. Some also have a Lean proof."
+docs:
+  - { label: "Inspect an optimization", href: "/docs/reference/guide/inspect-an-optimization/" }
+  - { label: "Derive a sliding calculation", href: "/docs/reference/guide/derive-a-sliding-calculation/" }
+  - { label: "Benchmarks", href: "/benchmarks/" }
+---
+
+## From every pair to one pass
+
+This adds up a difference for every pair of readings, so ten thousand readings mean a hundred million pairs. `inspect` does exactly that, because its job is to show what the program says. `run` uses the plan, which needs one pass and three totals.
+
+<Race />
+
+<Example id="plan-spread" />
+
+If a total might overflow, `run` goes back to the slow loop, so failures stay the same.
+
+## Three values instead of a full sort
+
+Only the first three values are used, so the plan never sorts the rest:
+
+<Example id="plan" />

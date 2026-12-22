@@ -1,0 +1,70 @@
+---
+// The order model. States and edges carry data attributes that figures.mjs
+// lights from the checker's own answer.
+import { Code } from "astro:components";
+import tessera from "../../grammars/tessera.json";
+import { light, dark } from "../styles/code-themes.mjs";
+import { ORDER } from "../examples/examples.mjs";
+
+const states = [
+  { id: "Pending()", x: 5, y: 50 },
+  { id: "Authorized(false)", x: 213, y: 50 },
+  { id: "Authorized(true)", x: 421, y: 50 },
+  { id: "Shipping(false)", x: 629, y: 50 },
+  { id: "Shipped()", x: 837, y: 50 },
+  { id: "Cancelled()", x: 5, y: 210 },
+  { id: "Shipping(true)", x: 837, y: 210 },
+  { id: "DuplicateShipment()", x: 629, y: 210, lines: ["Duplicate", "Shipment"], bad: true },
+].map((s) => ({ ...s, lines: s.lines ?? s.id.replace("()", "").split(/(?=\()/) }));
+
+const right = (x: number) => ({ line: `M${x} 79H${x + 101}`, head: `M${x + 93} 73l8 6l-8 6`, tx: x + 52, ty: 69, anchor: "middle" });
+const down = (x: number, tx: number, anchor: string) => ({ line: `M${x} 108V207`, head: `M${x - 6} 199l6 8l6 -8`, tx, ty: 164, anchor });
+const edges = [
+  { id: "Pending()>Authorized(false)", event: "Authorize", ...right(109) },
+  { id: "Authorized(false)>Authorized(true)", event: "Confirm", ...right(317) },
+  { id: "Authorized(true)>Shipping(false)", event: "RequestShip", ...right(525) },
+  { id: "Shipping(false)>Shipped()", event: "Dispatched", ...right(733) },
+  { id: "Pending()>Cancelled()", event: "Cancel", ...down(57, 69, "start") },
+  { id: "Shipped()>Shipping(true)", event: "RequestShip", bug: true, ...down(889, 877, "end") },
+  { id: "Shipping(true)>DuplicateShipment()", event: "Dispatched", line: "M837 239H736", head: "M744 233l-8 6l8 6", tx: 785, ty: 229, anchor: "middle" },
+];
+---
+
+<div class="machine" data-machine>
+  <div class="buttons" data-steps hidden>
+    <button type="button" data-step="step">Search the version with the bug</button>
+    <button type="button" data-step="stepFixed">Search the fixed version</button>
+  </div>
+  <div class="machine-plot">
+    <svg viewBox="0 0 946 280" role="img" aria-label="An order goes from Pending to Authorized, is confirmed, then Shipping, then Shipped. It can be cancelled while pending. In the version with the bug, a second ship request leads from Shipped back to Shipping and on to DuplicateShipment.">
+      {
+        edges.map((e) => (
+          <g data-edge={e.id} class:list={{ "is-bug": e.bug }}>
+            <path d={e.line} />
+            <path d={e.head} />
+            <text x={e.tx} y={e.ty} text-anchor={e.anchor as any}>{e.event}</text>
+          </g>
+        ))
+      }
+      {
+        states.map((s) => (
+          <g data-state={s.id} class:list={{ "is-bad": s.bad }}>
+            <rect x={s.x} y={s.y} width="104" height="58" />
+            {s.lines.map((line, i) => <text x={s.x + 52} y={s.y + (s.lines.length === 1 ? 34 : 24 + i * 20)} text-anchor="middle">{line}</text>)}
+          </g>
+        ))
+      }
+    </svg>
+  </div>
+  <ol class="machine-path" data-path></ol>
+  <p class="says" data-says role="status">In the version with the bug, a second ship request after delivery sends the order again. The shortest way there takes six events.</p>
+  <details>
+    <summary>The whole model, order.tes</summary>
+    <Code code={ORDER.trimEnd()} lang={tessera as any} themes={{ light, dark } as any} defaultColor={false} />
+  </details>
+</div>
+
+<script>
+  import { machine } from "../live/figures.mjs";
+  document.querySelectorAll<HTMLElement>("[data-machine]").forEach(machine);
+</script>

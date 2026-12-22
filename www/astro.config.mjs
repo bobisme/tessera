@@ -1,0 +1,63 @@
+import { defineConfig } from "astro/config";
+import starlight from "@astrojs/starlight";
+import tessera from "./grammars/tessera.json" with { type: "json" };
+import { light, dark } from "./src/styles/code-themes.mjs";
+
+const generated = (label, slug, collapsed = true) => ({
+  label,
+  collapsed,
+  items: [{ autogenerate: { directory: `docs/reference/${slug}` } }],
+});
+
+export default defineConfig({
+  // Used for canonical links and the sitemap. Set SITE to build for another address.
+  site: process.env.SITE ?? "https://tessera.bob.cx",
+  trailingSlash: "always",
+  integrations: [
+    starlight({
+      title: "Tessera",
+      description: "A language for code that agents write and people don't have to read.",
+      favicon: "/favicon.svg",
+      customCss: ["./src/styles/fonts.css", "./src/styles/tokens.css", "./src/styles/components.css", "./src/styles/docs.css"],
+      components: {
+        SiteTitle: "./src/components/docs/SiteTitle.astro",
+        SocialIcons: "./src/components/docs/SiteLinks.astro",
+      },
+      expressiveCode: {
+        themes: [dark, light],
+        defaultProps: { frame: "none" },
+        shiki: { langs: [tessera], langAlias: { tes: "tessera" } },
+        styleOverrides: {
+          borderRadius: "2px",
+          borderColor: "var(--grout)",
+          codeFontFamily: "var(--mono)",
+          codeFontSize: "0.875rem",
+          uiFontFamily: "var(--mono)",
+          frames: { shadowColor: "transparent" },
+        },
+      },
+      sidebar: [
+        {
+          label: "Start here",
+          items: ["docs", "docs/install", "docs/first-program", "docs/syntax"],
+        },
+        {
+          label: "Working with agents",
+          items: ["docs/write-a-spec", "docs/review-an-edit", "docs/tests", "docs/connect-an-agent"],
+        },
+        {
+          label: "Reference",
+          items: [
+            "docs/primitives",
+            generated("Standard library", "stdlib"),
+            generated("Command guide", "guide"),
+            generated("Types", "types"),
+            generated("Arrays", "arrays"),
+            generated("GPU", "gpu"),
+          ],
+        },
+        { label: "Project", items: ["docs/status"] },
+      ],
+    }),
+  ],
+});

@@ -1,0 +1,26 @@
+---
+title: "Durable workflows"
+summary: "Write a process that waits for days as ordinary code, and have it survive a restart."
+group: "run"
+order: 5
+limits:
+  - "Standalone workflows can wait on timers. Other effects are more limited."
+  - "The buttons here run the check. Surviving a real restart takes a native Linux build, which keeps its state in a SQLite journal."
+docs:
+  - { label: "Check durable continuations", href: "/docs/reference/guide/inspect-possible-effects/#check-durable-continuations" }
+  - { label: "Deploy a durable timer workflow", href: "/docs/reference/guide/inspect-possible-effects/#deploy-a-durable-timer-workflow" }
+---
+
+## Saving only what's needed
+
+A workflow can sleep for days, so its state has to outlive the process. Tessera works out which values are still needed after each wait, and saves only those.
+
+<Example id="durable" />
+
+After the first wait, `total` needs both fields of `retained`. After the second, only `total` and `request` are left to use.
+
+## Things that can't be saved
+
+Hold a network connection open across a wait and the check refuses. It names where the connection was opened, where the workflow sleeps and where it's used next:
+
+<Example id="durable-refused" />

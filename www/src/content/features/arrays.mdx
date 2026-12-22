@@ -1,0 +1,33 @@
+---
+title: "Array shapes and gradients"
+summary: "Name the dimensions in a type, and get a mismatch as an error before anything runs."
+group: "write"
+order: 4
+limits:
+  - "Shapes are checked before the program runs when they are known, and at run time when they aren’t."
+  - "Gradients work on numeric array programs with a single number as the objective."
+docs:
+  - { label: "Shape-polymorphic arrays", href: "/docs/reference/arrays/" }
+  - { label: "Reverse-mode differentiation", href: "/docs/reference/arrays/reverse-mode-differentiation/" }
+  - { label: "Transformer attention", href: "/docs/reference/arrays/transformer-attention/" }
+---
+
+## Dimensions with names
+
+Two inputs that share `k` must agree on it, and one compiled product accepts any sizes:
+
+<Example id="matmul" />
+
+## Naming the axes of a product
+
+`einsum` spells out which axes are kept and which are summed. `tessera type` shows the shape of every step without any data:
+
+<Example id="einsum" />
+
+## Automatic differentiation
+
+`grad(loss, w)` has the same shape as `w`. `inspect` shows the derivatives next to the values they came from:
+
+<Example id="gradient" />
+
+Softmax, layer normalization and attention are built in. The [examples](https://github.com/bobisme/tessera/blob/main/examples/README.md) go up to a small Transformer that trains on Shakespeare.
