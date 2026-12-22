@@ -1,0 +1,5 @@
+type T ← A | B
+f(s: Set T) → Int ← length(s)
+g(s: Map T Int) → Int ← length(s)
+test "x"
+  assert f(setFromItems([A,B])) = 2

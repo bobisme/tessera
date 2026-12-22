@@ -1,0 +1,6 @@
+type Key ← Num(Int) | Moment(Int)
+type P ← ⟨x: Int⟩
+days(day: (Int → Key)) → Seq Key ← map(day, [0,1])
+f() → Seq Key ← days(Moment)
+test "body"
+  assert f() = [Moment(0),Moment(1)]

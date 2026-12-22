@@ -1,0 +1,79 @@
+use std.math as math
+use std.seq as seq
+use std.text as text
+
+## Rewrite the list that begins at `start` as Markdown. Returns the docstring with
+## `marker` in place of the list, and the list. Without `sectionEnd` the section ends
+## before the last character of the docstring.
+pub processListBlock(docstring: String, start: Int, sectionEnd: Option Int, leadingSpaces: Int, marker: String) → (String, String) ←
+  size ← length(docstring)
+  end ← getOr(sectionEnd, math.max(0, size - 1))
+  section ← slice(start, math.max(start, end), docstring)
+  # A blank line ends the list. The character before it stays in the docstring.
+  block ← match text.cut(slice(start, size, docstring), "\n\n")
+    Some((list, _)) → slice(0, math.max(0, length(list) - 1), list)
+    None → section
+  marked ← text.replaceAll(section, block, marker)
+  lines ← map(line ↦ listLine(text.removePrefix(line, spaces(leadingSpaces))), text.splitOn(block, "\n"))
+  (f"{slice(0, start, docstring)}{marked}{slice(end, size, docstring)}", text.joinWith("\n", separated(lines)))
+
+spaces(count: Int) → String ← text.padStart("", count, ' ')
+
+# Remove four spaces, and turn `name: about` after them into a list item.
+listLine(line: String) → String ←
+  (name, rest) ← text.span(inName, text.removePrefix(line, spaces(4)))
+  match text.cutLast(name, ":")
+    Some((item, about)) if item ≠ "" and text.startsWith(line, spaces(4)) → f"- __{item}__:{about}{rest}"
+    _ → text.removePrefix(line, spaces(4))
+
+inName(rune: Rune) → Bool ← not(isSpace(rune) or rune = '\\' or rune = '(')
+
+isSpace(rune: Rune) → Bool ← text.trim(fromRunes([rune])) = ""
+
+type Reading ← ⟨lines: Seq String ∥ indent: Int ∥ inText: Bool⟩
+
+# Put an empty line between a list item and text that is indented less, and
+# between that text and the next item.
+separated(lines: Seq String) → Seq String ←
+  fold(addLine, ⟨lines: [] ∥ indent: 0 ∥ inText: false⟩, lines).lines
+
+addLine(state: Reading, line: String) → Reading ←
+  (indent, content) ← text.span(isSpace, line)
+  start ← length(indent)
+  match ()
+    _ if content = "" → ⟨lines: seq.append(state.lines, [line]) ∥ indent: 0 ∥ inText: false⟩
+    _ if content[0] = '-' → ⟨lines: seq.append(state.lines, [if state.inText then f"\n{line}" else line]) ∥ indent: start + 1 ∥ inText: false⟩
+    _ if start < state.indent → ⟨lines: seq.append(state.lines, [f"\n{line}"]) ∥ indent: start ∥ inText: true⟩
+    _ → ⟨state ∥ lines: seq.append(state.lines, [line])⟩
+
+# The upstream tests call process_docstring on whole docstrings and compare the
+# HTML. These are the lists in them, without the part that cuts out sections.
+listIn(lines: Seq String) → String ←
+  list ← text.joinWith("\n", lines)
+  start ← length("Title\n    # Section\n")
+  sectionEnd ← start + length(list) + 1
+  processListBlock(f"Title\n    # Section\n{list}\n\n    # Next\n", start, Some(sectionEnd), 4, "$Section$").1
+
+test "arguments as last block"
+  head ← "Base class for recurrent layers.\n\n    # Arguments\n"
+  list ← "        return_sequences: Boolean. Whether to return the last output\n            in the output sequence, or the full sequence.\n        return_state: Boolean. Whether to return the last state\n            in addition to the output.\n    "
+  (docstring, block) ← processListBlock(f"{head}{list}", length(head), None(), 4, "$Arguments$")
+  assert docstring = "Base class for recurrent layers.\n\n    # Arguments\n$Arguments$ "
+  assert block = "- __return_sequences__: Boolean. Whether to return the last output\n    in the output sequence, or the full sequence.\n- __return_state__: Boolean. Whether to return the last state\n    in addition to the output.\n   "
+
+test "arguments, with nested lists"
+  assert listIn(["        cell: A RNN cell instance. A RNN cell is a class that has:","            - a `state_size` attribute. This can be a single integer","                (`state_size[0]`) should be the same as","                the size of the cell output.","            It is also possible for `cell` to be a list of RNN cell instances,","            implementing an efficient stacked RNN.","        return_sequences: Boolean. Whether to return the last output","            in the output sequence, or the full sequence."]) = "- __cell__: A RNN cell instance. A RNN cell is a class that has:\n    - a `state_size` attribute. This can be a single integer\n        (`state_size[0]`) should be the same as\n        the size of the cell output.\n\n    It is also possible for `cell` to be a list of RNN cell instances,\n    implementing an efficient stacked RNN.\n\n- __return_sequences__: Boolean. Whether to return the last output\n    in the output sequence, or the full sequence"
+
+test "output shape"
+  assert listIn(["        - if `return_state`: a list of tensors. The first tensor is","            the output. The remaining tensors are the last states,","            each with shape `(batch_size, units)`.","        - else, 2D tensor with shape `(batch_size, units)`."]) = "- if `return_state`: a list of tensors. The first tensor is\n    the output. The remaining tensors are the last states,\n    each with shape `(batch_size, units)`.\n- else, 2D tensor with shape `(batch_size, units)`"
+
+test "initial state of RNNs"
+  assert listIn(["    Note: that","        One: You can specify the initial state of RNN layers symbolically by","            calling them with the keyword argument `initial_state`.","        Two: The value of `initial_state` should be a tensor or list of","            tensors representing","            the initial state of the RNN layer.","        You can specify the initial state of RNN layers numerically by:","        One: calling `reset_states`","            - With the keyword argument `states`.","                - The value of","            `states` should be a numpy array or","            list of numpy arrays representing","        the initial state of the RNN layer."]) = "Note: that\n- __One__: You can specify the initial state of RNN layers symbolically by\n    calling them with the keyword argument `initial_state`.\n- __Two__: The value of `initial_state` should be a tensor or list of\n    tensors representing\n    the initial state of the RNN layer.\n\nYou can specify the initial state of RNN layers numerically by:\n\n- __One__: calling `reset_states`\n    - With the keyword argument `states`.\n        - The value of\n\n    `states` should be a numpy array or\n    list of numpy arrays representing\n\nthe initial state of the RNN layer"
+
+test "external constants"
+  assert listIn(["        You can pass \"external\" constants to the cell using the `constants`","        keyword: argument of `RNN.__call__` (as well as `RNN.call`) method.","        This: requires that the `cell.call` method accepts the same keyword argument","        `constants`. Such constants can be used to condition the cell","        a.k.a. an attention mechanism."]) = "You can pass \"external\" constants to the cell using the `constants`\n- __keyword__: argument of `RNN.__call__` (as well as `RNN.call`) method.\n- __This__: requires that the `cell.call` method accepts the same keyword argument\n\n`constants`. Such constants can be used to condition the cell\na.k.a. an attention mechanism"
+
+test "own input keras-9"
+  assert processListBlock("T\n        a: b\n    x\n", 2, None(), 4, "$M$") = ("T\n$M$\n", "- __a__: b\n\nx")
+  assert processListBlock("    a:b:c d:e\n     z:y", 0, Some(22), 0, "M").1 = "- __a:b__:c d:e\n z:y"
+  assert processListBlock("    f(x): y\n    - q\n   t\n\nrest", 0, Some(10), 0, "M") = ("    f(x): y\n    - q\n   t\n\nrest", "f(x): y\n- q\n   ")

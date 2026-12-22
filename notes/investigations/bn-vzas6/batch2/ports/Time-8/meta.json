@@ -1,0 +1,29 @@
+{
+  "id": "Time-8",
+  "project": "Time",
+  "url": "https://github.com/JodaOrg/joda-time/issues/42",
+  "function": "DateTimeZone.forOffsetHoursMinutes(int, int)",
+  "summary": "Makes a fixed time zone from an offset in hours and minutes, with an identifier such as -02:15.",
+  "cases": 22,
+  "differences": [
+    "A zone is a record of its identifier and offset. The original also keeps a cache of zones, which only saves memory.",
+    "Errors are returned as Err with the same text instead of thrown.",
+    "The error \"Offset is too large\" is gone: it cannot happen once hours and minutes are in range.",
+    "The upstream tests compare with DateTimeZone.forID; these compare with the identifier and offset."
+  ],
+  "workarounds": [
+    {
+      "wanted": "utc ← ⟨id: \"UTC\" ∥ offset: 0⟩",
+      "wrote": "utc() → Zone ← ⟨id: \"UTC\" ∥ offset: 0⟩",
+      "why": "There are no top-level constants, so every use needs ().",
+      "cost": "small"
+    },
+    {
+      "wanted": "f\"{hours:02}:{minutes:02}\"",
+      "wrote": "padded(value: Int, width: Int) → String ← padStart(f\"{value}\", width, '0')",
+      "why": "An f-string has no format after a colon, and std.text has no function that pads a number with zeros.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

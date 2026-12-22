@@ -1,0 +1,6 @@
+use std.seq as seq
+adder(k) ← (x, y) ↦ x + y + k
+test "x"
+  g ← adder(1)
+  assert g(2, 3) = 6
+type Obj ← None1 | Fn

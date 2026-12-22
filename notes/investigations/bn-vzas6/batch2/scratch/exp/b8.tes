@@ -1,0 +1,7 @@
+pub type Dtype ← (A(Int)
+  | B)
+f(d: Dtype) → Int ← match d
+  A(n) → n
+  B → 0
+test "x"
+  assert f(A(2)) = 2

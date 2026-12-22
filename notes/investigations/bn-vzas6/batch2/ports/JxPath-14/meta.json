@@ -1,0 +1,37 @@
+{
+  "id": "JxPath-14",
+  "project": "JxPath",
+  "url": "https://issues.apache.org/jira/browse/JXPATH-102",
+  "function": "CoreFunction.functionFloor, functionCeiling, functionRound",
+  "summary": "The XPath functions floor, ceiling and round, which return NaN and the infinities unchanged.",
+  "cases": 15,
+  "differences": [
+    "Takes the value of the argument instead of an expression and a context to evaluate it in. The check of the argument count is left to the type checker. Node pointers and contexts are left out, as they are cursors over a document.",
+    "A double is a variant of a finite Real, two infinities and NaN, because a Real is always finite.",
+    "Zero has no sign after a round trip through Int: ceiling(-0.5) is 0, where Java returns -0.0. The two compare as equal.",
+    "Text is read with text.parseReal. Java's Double.parseDouble also accepts '.5', '5.', a trailing d or f, and hexadecimal floats, which are NaN here. Text for a number too large for a double, such as '1e999', is NaN here and infinite in Java.",
+    "text.trim removes all Unicode white space, where Java removes characters up to U+0020.",
+    "The upstream tests evaluate XPath text such as floor(-2 div 0). These pass the value of the argument, here NegativeInfinity."
+  ],
+  "workarounds": [
+    {
+      "wanted": "Number(Real) with NaN and infinities, so that the three functions need no special cases",
+      "wrote": "type Double ← Finite(Real) | Infinity | NegativeInfinity | NaN, with a function `rounded` that unwraps it and three cases in parseDouble",
+      "why": "A Real cannot be NaN or infinite, by design.",
+      "cost": "large"
+    },
+    {
+      "wanted": "math.floor(v) and math.ceiling(v) with a Real result, for any v",
+      "wrote": "floor and ceiling of our own that first test hasNoFraction(v), then convert the Int back with toReal",
+      "why": "GUIDE.md: floor and ceiling return an Int and fail outside 64 bits. There is no version that returns a Real.",
+      "cost": "large"
+    },
+    {
+      "wanted": "a library function that rounds halves up",
+      "wrote": "below ← floor(v), then if v - below ≥ 0.5 then below + 1 else below",
+      "why": "math.round sends halves to the even number. There is no choice of rounding rule.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

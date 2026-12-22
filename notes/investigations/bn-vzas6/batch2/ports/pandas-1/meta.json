@@ -1,0 +1,15 @@
+{
+  "id": "pandas-1",
+  "project": "pandas",
+  "url": "https://github.com/pandas-dev/pandas/commit/e41ee47a90bb1d8a1fa28fcefcd45ed8ef5cb946",
+  "function": "is_string_dtype",
+  "summary": "Decides whether a dtype holds strings, leaving out period, interval and categorical dtypes even though their kind is 'O'.",
+  "cases": 10,
+  "differences": [
+    "Takes an optional dtype variant. The original also takes arrays, Python types and dtype names, and reads their dtype first with pandas_dtype, which is not ported.",
+    "None stands both for a missing dtype and for a value whose dtype cannot be read. The original returns False for both.",
+    "test_is_dtype_no_warning, which only checks that no warning is raised, is not ported."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

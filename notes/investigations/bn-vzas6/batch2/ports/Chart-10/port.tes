@@ -1,0 +1,34 @@
+use std.text as text
+
+## The attributes that show a tooltip for an area of an HTML image map.
+generateToolTipFragment(toolTipText: String) → String ←
+  f" title=\"{htmlEscape(toolTipText)}\" alt=\"\""
+
+## `input` with special characters written as HTML escapes.
+htmlEscape(input: String) → String ← text.joinWith("", map(escaped, text.toRunes(input)))
+
+escaped(rune: Rune) → String ←
+  match rune
+    '&' → "&amp;"
+    '"' → "&quot;"
+    '<' → "&lt;"
+    '>' → "&gt;"
+    '\'' → "&#39;"
+    '\\' → "&#092;"
+    _ → f"{rune}"
+
+test generateToolTipFragment
+  "abc" ⇒ " title=\"abc\" alt=\"\""
+  "Series \"A\", 100.0" ⇒ " title=\"Series &quot;A&quot;, 100.0\" alt=\"\""
+
+# From ImageMapUtilitiesTests, which upstream added after this fix.
+test htmlEscape
+  "" ⇒ ""
+  "abc" ⇒ "abc"
+  "&" ⇒ "&amp;"
+  "\"" ⇒ "&quot;"
+  "<" ⇒ "&lt;"
+  ">" ⇒ "&gt;"
+  "'" ⇒ "&#39;"
+  "\\abc" ⇒ "&#092;abc"
+  "abc\n" ⇒ "abc\n"

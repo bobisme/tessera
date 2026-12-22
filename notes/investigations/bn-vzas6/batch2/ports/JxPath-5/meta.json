@@ -1,0 +1,41 @@
+{
+  "id": "JxPath-5",
+  "project": "JxPath",
+  "url": "https://issues.apache.org/jira/browse/JXPATH-89",
+  "function": "NodePointer.compareNodePointers",
+  "summary": "Order two pointers in a tree by document order, treating pointers from different trees as equal.",
+  "cases": 3,
+  "differences": [
+    "A pointer is given as the sequence of pointers from the root to it, instead of an object linked to its parent. The depths are the lengths of the sequences, so they are not passed.",
+    "The virtual methods equals and compareChildNodePointers are passed as functions.",
+    "The original recurses towards the root and then compares on the way back. This folds from the root down, which gives the same answer.",
+    "The shortcut in compareTo for two pointers with the same parent object is not ported. It is a different method and Tessera has no object identity.",
+    "There are no upstream unit tests of the method, so there are three examples. Their child order is that of PropertyOwnerPointer, but returns -1 or 1 for different names where Java returns the difference between characters. Their equality compares single steps, where Java's PropertyPointer also compares the parents."
+  ],
+  "workarounds": [
+    {
+      "wanted": "byNameThenIndex(_: Step, a: Step, b: Step)",
+      "wrote": "byNameThenIndex(parent: Step, a: Step, b: Step)",
+      "why": "expected an identifier. A lambda accepts _ for an unused parameter, a definition does not.",
+      "cost": "small"
+    },
+    {
+      "wanted": "type Same[node] ← Type node × Type node → Bool, used in both signatures",
+      "wrote": "both function types in full in compareNodePointers and again in compareLevel",
+      "why": "Not tried: TYPES.md says that aliases take no type arguments.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "24:17: expected an identifier (edition 1)",
+      "cause": "Used _ as the name of a parameter in a definition.",
+      "helped": true
+    },
+    {
+      "error": "1:15: import 'sign' from tessera-std:/0.1.0/1/math/order.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "Imported sign by name. GUIDE.md says to write math.sign, because an array operation has the same name.",
+      "helped": true
+    }
+  ]
+}

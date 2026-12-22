@@ -1,0 +1,7 @@
+use std.seq as seq
+f(xs: Seq (Option Int)) → Seq Int ←
+  map(best ↦ match best
+    None → 0
+    Some(at) → at, xs)
+test "x"
+  assert f([None,Some(3)]) = [0,3]

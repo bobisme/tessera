@@ -1,0 +1,63 @@
+use std.math as math
+use std.text (padStart)
+
+## A time zone with a fixed offset from UTC, in milliseconds.
+type Zone ← ⟨id: String ∥ offset: Int⟩
+
+utc() → Zone ← ⟨id: "UTC" ∥ offset: 0⟩
+
+## The zone for an offset of whole hours and minutes. Negative hours make the
+## minutes negative too, whatever their sign.
+forOffsetHoursMinutes(hoursOffset: Int, minutesOffset: Int) → Result Zone String ←
+  match ()
+    _ if not(-23 ≤ hoursOffset ≤ 23) → Err(f"Hours out of range: {hoursOffset}")
+    _ if not(-59 ≤ minutesOffset ≤ 59) → Err(f"Minutes out of range: {minutesOffset}")
+    _ if hoursOffset > 0 and minutesOffset < 0 → Err(f"Positive hours must not have negative minutes: {minutesOffset}")
+    _ if hoursOffset < 0 → forOffsetMillis((hoursOffset × 60 - math.abs(minutesOffset)) × 60_000)
+    _ → forOffsetMillis((hoursOffset × 60 + minutesOffset) × 60_000)
+
+## The zone for an offset of less than a day, in milliseconds.
+forOffsetMillis(millisOffset: Int) → Result Zone String ←
+  match math.abs(millisOffset)
+    0 → Ok(utc())
+    1 .. 86_399_999 → Ok(⟨id: printOffset(millisOffset) ∥ offset: millisOffset⟩)
+    _ → Err(f"Millis out of range: {millisOffset}")
+
+## An offset as `+hh:mm`, with seconds and milliseconds only if they are needed.
+printOffset(offset: Int) → String ←
+  size ← math.abs(offset)
+  prefix ← if offset < 0 then "-" else "+"
+  minutes ← f"{prefix}{padded(quotient(size, 3_600_000), 2)}:{padded(math.remainder(quotient(size, 60_000), 60), 2)}"
+  seconds ← f"{minutes}:{padded(math.remainder(quotient(size, 1_000), 60), 2)}"
+  match (math.remainder(size, 60_000), math.remainder(size, 1_000))
+    (0, _) → minutes
+    (_, 0) → seconds
+    (_, millis) → f"{seconds}.{padded(millis, 3)}"
+
+padded(value: Int, width: Int) → String ← padStart(f"{value}", width, '0')
+
+test forOffsetHoursMinutes
+  (0, 0) ⇒ Ok(utc())
+  (23, 59) ⇒ Ok(⟨id: "+23:59" ∥ offset: 86_340_000⟩)
+  (2, 15) ⇒ Ok(⟨id: "+02:15" ∥ offset: 8_100_000⟩)
+  (2, 0) ⇒ Ok(⟨id: "+02:00" ∥ offset: 7_200_000⟩)
+  (2, -15) ⇒ Err("Positive hours must not have negative minutes: -15")
+  (0, 15) ⇒ Ok(⟨id: "+00:15" ∥ offset: 900_000⟩)
+  (0, 0) ⇒ Ok(utc())
+  (0, -15) ⇒ Ok(⟨id: "-00:15" ∥ offset: -900_000⟩)
+  (-2, 0) ⇒ Ok(⟨id: "-02:00" ∥ offset: -7_200_000⟩)
+  (-2, -15) ⇒ Ok(⟨id: "-02:15" ∥ offset: -8_100_000⟩)
+  (-2, 15) ⇒ Ok(⟨id: "-02:15" ∥ offset: -8_100_000⟩)
+  (-23, 59) ⇒ Ok(⟨id: "-23:59" ∥ offset: -86_340_000⟩)
+  (2, 60) ⇒ Err("Minutes out of range: 60")
+  (-2, 60) ⇒ Err("Minutes out of range: 60")
+  (24, 0) ⇒ Err("Hours out of range: 24")
+  (-24, 0) ⇒ Err("Hours out of range: -24")
+
+test forOffsetMillis
+  0 ⇒ Ok(utc())
+  86_399_999 ⇒ Ok(⟨id: "+23:59:59.999" ∥ offset: 86_399_999⟩)
+  10_800_000 ⇒ Ok(⟨id: "+03:00" ∥ offset: 10_800_000⟩)
+  -7_200_000 ⇒ Ok(⟨id: "-02:00" ∥ offset: -7_200_000⟩)
+  -86_399_999 ⇒ Ok(⟨id: "-23:59:59.999" ∥ offset: -86_399_999⟩)
+  17_117_045 ⇒ Ok(⟨id: "+04:45:17.045" ∥ offset: 17_117_045⟩)

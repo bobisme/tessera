@@ -3091,6 +3091,8 @@ failure.
 | `scanAfter(step, seed, xs)` / `scanWithSeed(step, seed, xs)` | Emits successive fold states. `scanAfter` excludes the seed; `scanWithSeed` includes it first. |
 | `any(test, xs)` / `all(test, xs)` | Whether some or every item passes. Stops as soon as the answer is known. On empty input `any` is false and `all` is true. |
 | `contains(value, xs)` | Whether an item equals `value`. For many lookups, build a set. |
+| `find(test, xs)` | `Some` of the first item that passes, or `None`. |
+| `min(xs)` / `max(xs)` | `Some` of the smallest or largest item, or `None` for empty input. For two numbers, use `std.math`. |
 | `first(xs)` / `last(xs)` | `Some(item)`, or `None` for empty input. |
 | `take(count, xs)` / `drop(count, xs)` | The first `count` items, or the others. A count beyond either end is moved to that end. |
 | `takeWhile(test, xs)` / `dropWhile(test, xs)` | The items before, or from, the first that does not pass. `countWhile` returns how many there are. |

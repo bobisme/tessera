@@ -1,0 +1,5 @@
+type R ← ⟨a: Int ∥ b: String⟩
+limit : Int ← 5
+f(x: Int) → Int ← x + limit
+test "x"
+  assert f(1) = 6

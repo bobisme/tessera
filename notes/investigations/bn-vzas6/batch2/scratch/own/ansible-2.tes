@@ -1,0 +1,59 @@
+## One dot-separated part of a prerelease or of build metadata.
+pub type Identifier ← Numeric(Int) | Alpha(String)
+
+## Compare as semantic versions do: numbers by value, text by code point, and
+## every number before any text.
+pub lessThan(a: Identifier, b: Identifier) → Bool ← sortKey(a) < sortKey(b)
+
+pub lessOrEqual(a: Identifier, b: Identifier) → Bool ← sortKey(a) ≤ sortKey(b)
+
+pub greaterThan(a: Identifier, b: Identifier) → Bool ← sortKey(a) > sortKey(b)
+
+pub greaterOrEqual(a: Identifier, b: Identifier) → Bool ← sortKey(a) ≥ sortKey(b)
+
+# Variants have no order of their own.
+sortKey(identifier: Identifier) → (Int, Int, String) ←
+  match identifier
+    Numeric(number) → (0, number, "")
+    Alpha(name) → (1, 0, name)
+
+# Where upstream compares with a plain 'a' or 1, this uses Alpha("a") or Numeric(1).
+test "alpha"
+  assert Alpha("a") = Alpha("a")
+  assert Alpha("a") = Alpha("a")
+  assert Alpha("a") ≠ Alpha("b")
+  assert Alpha("a") ≠ Numeric(1)
+  assert lessThan(Alpha("a"), Alpha("b"))
+  assert lessThan(Alpha("a"), Alpha("c"))
+  assert greaterThan(Alpha("a"), Numeric(1))
+  assert lessOrEqual(Alpha("a"), Alpha("a"))
+  assert lessOrEqual(Alpha("a"), Alpha("b"))
+  assert greaterOrEqual(Alpha("b"), Alpha("a"))
+  assert greaterOrEqual(Alpha("b"), Alpha("b"))
+
+test "alpha, equal"
+  assert Alpha("a") = Alpha("a")
+  assert not(Alpha("a") ≠ Alpha("a"))
+  assert not(lessThan(Alpha("a"), Alpha("a")))
+  assert lessOrEqual(Alpha("a"), Alpha("a"))
+  assert not(greaterThan(Alpha("a"), Alpha("a")))
+  assert greaterOrEqual(Alpha("a"), Alpha("a"))
+
+test "alpha, smaller first"
+  assert not(Alpha("a") = Alpha("b"))
+  assert Alpha("a") ≠ Alpha("b")
+  assert lessThan(Alpha("a"), Alpha("b"))
+  assert lessOrEqual(Alpha("a"), Alpha("b"))
+  assert not(greaterThan(Alpha("a"), Alpha("b")))
+  assert not(greaterOrEqual(Alpha("a"), Alpha("b")))
+
+test "alpha, larger first"
+  assert not(Alpha("b") = Alpha("a"))
+  assert Alpha("b") ≠ Alpha("a")
+
+test "own input ansible-2"
+  assert lessThan(Numeric(2), Numeric(10))
+  assert lessThan(Numeric(99), Alpha("0"))
+  assert not(greaterThan(Alpha("-"), Alpha("a")))
+  assert greaterOrEqual(Alpha("a"), Numeric(5))
+  assert lessThan(Alpha("Z"), Alpha("a"))

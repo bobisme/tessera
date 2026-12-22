@@ -1,0 +1,27 @@
+{
+  "id": "black-10",
+  "project": "black",
+  "url": "https://github.com/psf/black/blob/66aa676278948368dff251dffd58c850cb8b889e/blib2to3/pgen2/driver.py#L117",
+  "function": "Driver._partially_consume_prefix",
+  "summary": "Split the whitespace and comments before a token at the first line indented less than a given column.",
+  "cases": 4,
+  "differences": [
+    "A line counts as blank by Unicode White_Space. Python also strips U+001C to U+001F, so a line of only those and spaces counts as text here.",
+    "Upstream tests this only by formatting whole files. The cases are the prefixes and columns that the driver passes for the 4 sources in test_comment_indentation, worked out by reading."
+  ],
+  "workarounds": [
+    {
+      "wanted": "seq.dropWhileEnd(isBlank, inside)",
+      "wrote": "blank ← seq.countWhile(isBlank, reverse(inside)), then count ← length(inside) - blank",
+      "why": "std.seq has takeWhile, dropWhile and countWhile from the start only",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "None: the 4 tests passed, but the result was wrong for a blank line before the split",
+      "cause": "I missed that the original keeps blank lines with the line after them. I found it by reading the original again.",
+      "helped": false
+    }
+  ]
+}

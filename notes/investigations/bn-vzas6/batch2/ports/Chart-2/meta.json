@@ -1,0 +1,27 @@
+{
+  "id": "Chart-2",
+  "project": "Chart",
+  "url": "https://sourceforge.net/p/jfreechart/bugs/959",
+  "function": "DatasetUtilities.iterateDomainBounds(XYDataset, boolean) and iterateRangeBounds(XYDataset, boolean)",
+  "summary": "Finds the smallest and largest x-value or y-value in a dataset, optionally counting the interval around each value and skipping missing numbers.",
+  "cases": 9,
+  "differences": [
+    "The fix changed two functions in the same way, so both are here.",
+    "A missing number is None. Java uses NaN, and null for some datasets.",
+    "Tessera has no infinite numbers, so the original's behavior on infinite values has no counterpart.",
+    "The dataset is a variant with three kinds instead of an interface; a dataset class that implements other combinations has no counterpart.",
+    "Null datasets cannot be written.",
+    "iterateRangeBounds returns an Err where the constructor of Range throws, which only happens for bars whose lowest low is above their highest high, or that have no high. The text names the two numbers but leaves out the prefix \"Range(double, double): \".",
+    "In testIterateRangeBounds3, null and NaN are the same value here, so the last of its five checks is left out.",
+    "The upstream tests allow a small error; these compare exactly."
+  ],
+  "workarounds": [
+    {
+      "wanted": "present ← seq.somes(values); ⟨lower: seq.min(present) ∥ upper: seq.max(present)⟩",
+      "wrote": "bounds(values) ← fold(widen, None(), values), with widen(range, value) matching on both options",
+      "why": "The library has no function that keeps the values inside a sequence of options, and no smallest or largest item of a sequence. std.math has min and max for two numbers only.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

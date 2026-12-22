@@ -1,0 +1,43 @@
+{
+  "id": "black-9",
+  "project": "black",
+  "url": "https://github.com/psf/black/blob/d6db1c12a8e14833fe22da377cddc2bd1f43dc14/black.py#L725",
+  "function": "get_grammars",
+  "summary": "Choose which Python grammars to try for a set of target versions.",
+  "cases": 3,
+  "differences": [
+    "Target versions are a sequence, not a set. Duplicates and order do not change the result.",
+    "A grammar is a named case, not a parser table.",
+    "Upstream tests this only by formatting a Python 2 file. That gives the first case; the other two are ordinary examples with expected values read from the code."
+  ],
+  "workarounds": [
+    {
+      "wanted": "targetVersions: Set TargetVersion",
+      "wrote": "targetVersions: Seq TargetVersion",
+      "why": "TargetVersion@port.tes is not a hashable key",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:1:22: import 'containsKey' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "TYPES.md says these are also available through std.collections, so I imported them by name. The error names one import at a time, so it took one round per name.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:1:22: import 'setFromItems' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "TYPES.md says these are also available through std.collections, so I imported them by name. The error names one import at a time, so it took one round per name.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:6: helper 'getGrammars': TargetVersion@port.tes is not a hashable key",
+      "cause": "Set of a variant type.",
+      "helped": true
+    },
+    {
+      "error": "argument 1: element 1: TargetVersion@port.tes must be constructed inside a Tessera program",
+      "cause": "`run --only` cannot take a variant as input. I ran a scratch copy with a main() that builds it.",
+      "helped": true
+    }
+  ]
+}

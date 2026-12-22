@@ -1,0 +1,57 @@
+{
+  "id": "Gson-14",
+  "project": "Gson",
+  "url": "https://github.com/google/gson/issues/1074",
+  "function": "$Gson$Types.subtypeOf, $Gson$Types.supertypeOf",
+  "summary": "Build the wildcard types `? extends T` and `? super T`, reusing the bounds when T is already a wildcard.",
+  "cases": 4,
+  "differences": [
+    "Java types are a variant of our own instead of java.lang.reflect.Type. A class is its name and whether it is primitive.",
+    "Returns Err(IllegalArgument()) where the original throws IllegalArgumentException for a primitive bound.",
+    "A null bound cannot be written, so the NullPointerException has no counterpart.",
+    "The original canonicalizes a bound, for example from the class String[] to a generic array of String. Here a type has one representation, so there is no such step.",
+    "The upstream tests compare results directly. Here each result is a Result, so the inner call is unwrapped with getOr."
+  ],
+  "workarounds": [
+    {
+      "wanted": "GenericArray(Type) and ⟨upper: Type ∥ lower: Option Type⟩",
+      "wrote": "GenericArray(Seq JavaType) and ⟨upper: Seq JavaType ∥ lower: Seq JavaType⟩, matched as ([bound], []) and ([top], [bound])",
+      "why": "unguarded recursive type 'Bounds'; put a recursive payload behind Seq or in a Map value",
+      "cost": "large"
+    },
+    {
+      "wanted": "type Type ← Class(...) | ...",
+      "wrote": "type JavaType ← Class(...) | ...",
+      "why": "helper 'supertypeOf': unsupported or unknown scalar type 'Type'. The word is taken by type parameters, but the declaration itself is accepted.",
+      "cost": "small"
+    },
+    {
+      "wanted": "a type with five cases, one case per line",
+      "wrote": "the whole type on one line of about 270 characters",
+      "why": "expected at most one 'codec VERSION' line (edition 1)",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "4:19: expected at most one 'codec VERSION' line (edition 1)",
+      "cause": "Continued a variant declaration on a second line starting with |.",
+      "helped": false
+    },
+    {
+      "error": "24:48: unknown name 'IllegalArgument'",
+      "cause": "Declared `type TypeError ← IllegalArgument`. With a single case and no payload it needs (), otherwise it is not read as a case.",
+      "helped": false
+    },
+    {
+      "error": "unguarded recursive type 'Bounds'; put a recursive payload behind Seq or in a Map value",
+      "cause": "A type contained itself directly and through Option.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:13: helper 'supertypeOf': unsupported or unknown scalar type 'Type'",
+      "cause": "Named the variant Type, which is the keyword for type parameters.",
+      "helped": false
+    }
+  ]
+}

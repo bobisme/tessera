@@ -1,0 +1,52 @@
+use std.seq as seq
+
+## A stretch of time in milliseconds.
+type Period ← ⟨start: Int ∥ end: Int⟩
+
+## Where the extreme periods are in a sequence. None if it is empty. Of several
+## equal periods, the first counts.
+type Bounds ← ⟨minStart: Option Int ∥ maxStart: Option Int ∥ minMiddle: Option Int ∥ maxMiddle: Option Int ∥ minEnd: Option Int ∥ maxEnd: Option Int⟩
+
+noBounds() → Bounds ← ⟨minStart: None ∥ maxStart: None ∥ minMiddle: None ∥ maxMiddle: None ∥ minEnd: None ∥ maxEnd: None⟩
+
+## Take the period at `index` into account.
+updateBounds(periods: Seq Period, bounds: Bounds, index: Int) → Bounds ←
+  better ← (wins, best) ↦ if beats(periods, wins, index, best) then Some(index) else best
+  ⟨ minStart: better((a, b) ↦ a.start < b.start, bounds.minStart)
+    ∥ maxStart: better((a, b) ↦ a.start > b.start, bounds.maxStart)
+    ∥ minMiddle: better((a, b) ↦ middle(a) < middle(b), bounds.minMiddle)
+    ∥ maxMiddle: better((a, b) ↦ middle(a) > middle(b), bounds.maxMiddle)
+    ∥ minEnd: better((a, b) ↦ a.end < b.end, bounds.minEnd)
+    ∥ maxEnd: better((a, b) ↦ a.end > b.end, bounds.maxEnd) ⟩
+
+beats(periods: Seq Period, wins: (Period × Period → Bool), index: Int, best: Option Int) → Bool ←
+  match best
+    None → true
+    Some(at) → wins(periods[index], periods[at])
+
+middle(period: Period) → Int ← period.start + quotient(period.end - period.start, 2)
+
+added() → Seq Period ← [⟨start:100∥end:200⟩,⟨start:300∥end:400⟩,⟨start:0∥end:50⟩,⟨start:150∥end:200⟩]
+
+# The bounds after adding the first `count` periods one by one.
+after(count: Int) → Bounds ←
+  periods ← added()
+  fold((bounds, index) ↦ updateBounds(periods, bounds, index), noBounds(), seq.range(0, count))
+
+test "getMinStartIndex"
+  assert map(count ↦ after(count).minStart, [0,1,2,3]) = [None,Some(0),Some(0),Some(2)]
+
+test "getMaxStartIndex"
+  assert map(count ↦ after(count).maxStart, [0,1,2,3]) = [None,Some(0),Some(1),Some(1)]
+
+test "getMinMiddleIndex"
+  assert map(count ↦ after(count).minMiddle, [0,1,2,3]) = [None,Some(0),Some(0),Some(2)]
+
+test "getMaxMiddleIndex"
+  assert map(count ↦ after(count).maxMiddle, [0,1,2,3,4]) = [None,Some(0),Some(1),Some(1),Some(1)]
+
+test "getMinEndIndex"
+  assert map(count ↦ after(count).minEnd, [0,1,2,3]) = [None,Some(0),Some(0),Some(2)]
+
+test "getMaxEndIndex"
+  assert map(count ↦ after(count).maxEnd, [0,1,2,3]) = [None,Some(0),Some(1),Some(1)]

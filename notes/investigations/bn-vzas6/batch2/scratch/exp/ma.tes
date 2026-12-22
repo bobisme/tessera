@@ -1,0 +1,9 @@
+check(n: Int) → Result Unit String ← Ok(())
+f(n: Int) → Result Int String ← match n
+  0 → Ok(0)
+  _ →
+    check(n)?
+    check(n)?
+    Ok(n)
+test "x"
+  assert f(1) = Ok(1)

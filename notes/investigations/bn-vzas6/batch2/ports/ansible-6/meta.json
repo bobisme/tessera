@@ -1,0 +1,44 @@
+{
+  "id": "ansible-6",
+  "project": "ansible",
+  "url": "https://github.com/ansible/ansible/blob/4881af2e7e0506ada0225fd764e874e20569d5b2/lib/ansible/galaxy/collection.py#L199",
+  "function": "CollectionRequirement._meets_requirements",
+  "summary": "Decide whether a version meets a comma-separated list of requirements such as >=1.0.0,<2.0.0.",
+  "cases": 15,
+  "differences": [
+    "Warnings are returned with the answer instead of being displayed.",
+    "Comparing a number with a word returns Err(MixedParts), where Python 3 raises TypeError. An empty version or requirement returns Err(EmptyVersion), where Python raises AttributeError.",
+    "The collection name is an argument, because there is no object.",
+    "An empty parent name counts as a parent. Python treats it as none.",
+    "Only ASCII digits form a number. In Python, \\d and int also accept other Unicode digits.",
+    "Includes a port of LooseVersion from Python 3.8's distutils, as compareVersions.",
+    "Upstream tests this through CollectionRequirement. The cases apply the same versions and requirements to a filter in the test helper `kept`; error texts and latest_version are left out. The fix also changed from_path and _get_collection_info, which are not ported."
+  ],
+  "workarounds": [
+    {
+      "wanted": "regex.split(\"([0-9]+|[a-z]+|[.])\", version)",
+      "wrote": "type Kind ← Digit | Letter | Dot | Other, with kindOf and addRune, which folds over the runes and extends the last run or starts a new one",
+      "why": "No regular expressions, and no function that groups neighboring items by a key",
+      "cost": "large"
+    },
+    {
+      "wanted": "seq.tryAll(one ↦ meets(version, one), wanted)",
+      "wrote": "foldWhile((_, one) ↦ keepGoing(meets(version, one)), Ok(true), wanted), with a function keepGoing that returns Continue or Stop",
+      "why": "seq.all takes a predicate that returns Bool, not Result Bool e",
+      "cost": "large"
+    },
+    {
+      "wanted": "seq.find(test, xs)",
+      "wrote": "seq.first(filter(test, xs)), twice",
+      "why": "std.seq has no search by predicate",
+      "cost": "small"
+    },
+    {
+      "wanted": "Number(BigInt)",
+      "wrote": "Number(String) holding digits without leading zeros, compared as (length(x), x)",
+      "why": "Int is limited to 64 bits, and Python integers are not",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

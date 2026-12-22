@@ -1,0 +1,21 @@
+use std.seq as seq
+use std.text as text
+
+## Split a prefix before its first complete line that has text and is indented
+## by fewer than `column` spaces or tabs, or before the unfinished last line.
+## Blank lines just before the split belong to the second part.
+pub partiallyConsumePrefix(prefix: String, column: Int) → (String, String) ←
+  lines ← text.splitOn(prefix, "\n")
+  complete ← slice(0, length(lines) - 1, lines)
+  inside ← seq.takeWhile(line ↦ text.trim(line) = "" or indent(line) ≥ column, complete)
+  count ← length(seq.dropWhile(line ↦ indent(line) = length(line), reverse(inside)))
+  (text.joinWith("", map(line ↦ f"{line}\n", seq.take(count, lines))), text.joinWith("\n", seq.drop(count, lines)))
+
+indent(line: String) → Int ← length(text.span(rune ↦ rune = ' ' or rune = '\t', line).0)
+
+# What the driver passes for the four sources in upstream's test_comment_indentation.
+test partiallyConsumePrefix
+  "comment at the outer level, tabs": ("\t# comment\n\t", 2) ⇒ ("", "\t# comment\n\t")
+  "comment at the outer level, spaces": ("    # comment\n    ", 8) ⇒ ("", "    # comment\n    ")
+  "comment at the inner level, tabs": ("\t\t# comment\n\t", 2) ⇒ ("\t\t# comment\n", "\t")
+  "comment at the inner level, spaces": ("        # comment\n    ", 8) ⇒ ("        # comment\n", "    ")

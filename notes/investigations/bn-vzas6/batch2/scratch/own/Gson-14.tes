@@ -1,0 +1,51 @@
+## A Java type. A class name identifies the class; `primitive` is true for int, void and so on.
+## An owner has at most one item, an element exactly one: a variant can only contain itself through a Seq.
+pub type JavaType ← Class(⟨name: String ∥ primitive: Bool⟩) | Parameterized(⟨owner: Seq JavaType ∥ raw: String ∥ arguments: Seq JavaType⟩) | GenericArray(Seq JavaType) | Variable(⟨declaredBy: String ∥ name: String⟩) | Wildcard(⟨upper: Seq JavaType ∥ lower: Seq JavaType⟩)
+
+pub type TypeError ← IllegalArgument()
+
+## An unknown type that extends `bound`. For Object this is `?`.
+pub subtypeOf(bound: JavaType) → Result JavaType TypeError ← match bound
+  Wildcard(bounds) → wildcard(bounds.upper, [])
+  _ → wildcard([bound], [])
+
+## An unknown supertype of `bound`.
+pub supertypeOf(bound: JavaType) → Result JavaType TypeError ← match bound
+  Wildcard(bounds) → wildcard([object()], bounds.lower)
+  _ → wildcard([object()], [bound])
+
+# Java allows one upper bound and at most one lower bound, and with a lower
+# bound the upper one is Object. No bound can be primitive.
+wildcard(upper: Seq JavaType, lower: Seq JavaType) → Result JavaType TypeError ← match (upper, lower)
+  ([bound], []) if not(isPrimitive(bound)) → Ok(Wildcard(⟨upper: upper ∥ lower: lower⟩))
+  ([top], [bound]) if top = object() and not(isPrimitive(bound)) → Ok(Wildcard(⟨upper: upper ∥ lower: lower⟩))
+  _ → Err(IllegalArgument())
+
+isPrimitive(type: JavaType) → Bool ← match type
+  Class(class) → class.primitive
+  _ → false
+
+object() → JavaType ← class("java.lang.Object")
+
+class(name: String) → JavaType ← Class(⟨name: name ∥ primitive: false⟩)
+
+number() → JavaType ← class("java.lang.Number")
+
+test "testDoubleSupertype"
+  assert supertypeOf(number()) = supertypeOf(getOr(supertypeOf(number()), number()))
+
+test "testDoubleSubtype"
+  assert subtypeOf(number()) = subtypeOf(getOr(subtypeOf(number()), number()))
+
+test "testSuperSubtype"
+  assert subtypeOf(object()) = supertypeOf(getOr(subtypeOf(number()), number()))
+
+test "testSubSupertype"
+  assert subtypeOf(object()) = subtypeOf(getOr(supertypeOf(number()), number()))
+
+test "own input Gson-14"
+  int ← Class(⟨name: "int" ∥ primitive: true⟩)
+  assert subtypeOf(int) = Err(IllegalArgument())
+  assert supertypeOf(int) = Err(IllegalArgument())
+  assert supertypeOf(GenericArray([number()])) = Ok(Wildcard(⟨upper: [object()] ∥ lower: [GenericArray([number()])]⟩))
+  assert subtypeOf(Wildcard(⟨upper: [object()] ∥ lower: [number()]⟩)) = Ok(Wildcard(⟨upper: [object()] ∥ lower: []⟩))

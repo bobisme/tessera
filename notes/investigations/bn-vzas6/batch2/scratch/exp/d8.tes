@@ -1,0 +1,7 @@
+f(n: Option (Int → Int)) → Int ← match n
+  None → 0
+  Some(g) → g(2)
+test "x"
+  assert f(Some(x ↦ x + 1)) = 3
+test "y"
+  assert f(None) = 0

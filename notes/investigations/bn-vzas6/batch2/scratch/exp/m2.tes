@@ -1,0 +1,1 @@
+main(a: Matrix Real n k, b: Matrix Real n k) → Matrix Real n k ← a × b

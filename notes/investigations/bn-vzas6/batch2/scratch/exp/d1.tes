@@ -1,0 +1,5 @@
+type Type ← A(Int) | B
+type T2 ← C(Seq Type) | D
+f(d: Seq Type) → Result Type String ← Ok(d[0])
+test "x"
+  assert f([A(2)]) = Ok(A(2))

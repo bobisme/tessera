@@ -1,0 +1,16 @@
+use std.seq as seq
+type Range ← ⟨lower: Real ∥ upper: Real⟩
+bounds(values: Seq (Option Real)) → Option Range ←
+  present ← sort(map(v ↦ getOr(v, 0.0), filter(v ↦ v ≠ None, values)))
+  if length(present) = 0 then None else Some(⟨lower: present[0] ∥ upper: present[length(present)-1]⟩)
+bounds2(values: Seq (Option Real)) → Option Range ←
+  match sort(seq.concat(map(some, values)))
+    [] → None
+    [low, ..rest] → Some(⟨lower: low ∥ upper: getOr(seq.last(rest), low)⟩)
+some(v: Option Real) → Seq Real ← match v
+  Some(x) → [x]
+  None → []
+test "x"
+  assert bounds([None,Some(3.0),Some(-1.0),Some(2.0)]) = Some(⟨lower: -1.0 ∥ upper: 3.0⟩)
+  assert bounds([None]) = None
+  assert bounds2([None,Some(3.0),Some(-1.0),Some(2.0)]) = Some(⟨lower: -1.0 ∥ upper: 3.0⟩)

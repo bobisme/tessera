@@ -1,0 +1,7 @@
+use std.text as text
+use std.seq as seq
+f(line: String) → Int ← length(seq.dropWhile(r ↦ r = ' ', reverse(toRunes(line))))
+runs(version: String) → Seq String ←
+  text.splitOn(text.replaceAll(version, ".", " "), " ")
+test "x"
+  assert f("ab  ") = 2

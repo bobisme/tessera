@@ -1,0 +1,35 @@
+use std.math as math
+use std.seq as seq
+
+## For each row of predictions, whether its target class is among the `k`
+## largest. Ties go to the class that comes first.
+pub inTopK(predictions: Seq (Seq Real), targets: Seq Int, k: Int) → Seq Bool
+  spec
+    requires length(predictions) = length(targets)
+  ← map(((row, target)) ↦ seq.contains(target, topK(row, k)), seq.zipShortest(predictions, targets))
+
+# The classes with the `k` largest predictions, largest first.
+topK(row: Seq Real, k: Int) → Seq Int ← seq.take(k, sortBy(0 - row, seq.range(0, length(row))))
+
+# A class is in the top k if fewer than k classes rank above it. The upstream
+# test compares backends in the same way, on random and on tied predictions.
+countAbove(row: Seq Real, target: Int) → Int ←
+  above ← class ↦ row[class] > row[target] or (row[class] = row[target] and class < target)
+  length(filter(above, seq.range(0, length(row))))
+
+property "agrees with counting the classes that rank above"
+  for row: Seq Real, anyClass: Int, anyCount: Int
+    requires length(row) > 0
+    target ← math.modulo(anyClass, length(row))
+    k ← 1 + math.modulo(anyCount, length(row))
+    assert inTopK([row], [target], k) = [countAbove(row,target)<k]
+
+test "ordinary examples"
+  assert inTopK([[0.1,0.7,0.2],[0.5,0.3,0.2]], [2,2], 1) = [false,false]
+  assert inTopK([[0.1,0.7,0.2],[0.5,0.3,0.2]], [2,2], 2) = [true,false]
+  assert inTopK([[0.1,0.7,0.2],[0.5,0.3,0.2]], [2,2], 3) = [true,true]
+
+test "identical predictions"
+  tied ← [0.4,0.4,0.1,0.4]
+  assert map(k ↦ inTopK([tied], [0], k), [1,2]) = [[true],[true]]
+  assert map(k ↦ inTopK([tied], [3], k), [1,2,3]) = [[false],[false],[true]]

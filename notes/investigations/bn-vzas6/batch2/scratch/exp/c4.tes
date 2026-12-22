@@ -1,0 +1,5 @@
+use std.seq as seq
+size(m: Map (Type key) (Type value), v: Type value) → Int ← length(mapInsert(getOr(seq.first(map(((k, _)) ↦ k, mapEntries(m))), getOr(seq.first(map(((k, _)) ↦ k, mapEntries(m))), mapEntries(m)[0].0)), v, m))
+size2(m: Map (Type key) (Type value)) → Int ← length(m)
+test size2
+  "row": mapRemove(1, mapFromEntries([(1, "a")])) ⇒ 0

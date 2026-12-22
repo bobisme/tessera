@@ -1,0 +1,1 @@
+main(a: Matrix Real _ _) → Real ← sum(a)

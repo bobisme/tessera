@@ -1,0 +1,1028 @@
+{
+ "skips": [
+  {
+   "id": "black-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The fix falls back when ProcessPoolExecutor cannot start; the function runs an event loop and a process pool."
+  },
+  {
+   "id": "black-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured 118 lines: generate_ignored_nodes 19, fmt_on 8, contains_fmt_on_at_column 12, first_leaf_column 5, container_of 23, list_comments 34, make_comment 17. It also reads Node.prefix, which is recursive on the first child, but that is a walk down one path and not the main obstacle."
+  },
+  {
+   "id": "black-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The fix sets exists=True on a command-line path option. There is no function to port."
+  },
+  {
+   "id": "black-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured 107 lines: maybe_empty_lines 19 and its two helpers about 88, before the properties of Line."
+  },
+  {
+   "id": "black-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "bracket_split_build_line 38, normalize_prefix 16, Line.append 27 and should_explode 18 are already 99 lines, before BracketTracker."
+  },
+  {
+   "id": "black-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "normalize_invisible_parens 62 and maybe_make_parens_invisible_in_atom 26 are 88 lines, plus list_comments 34 and several predicates. The second is recursive, but only into children[1], and both edit a shared tree. Size holds without the recursion."
+  },
+  {
+   "id": "black-8",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Same function and helpers as black-5, with a shorter fix."
+  },
+  {
+   "id": "PySnooper-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The fix changes the encoding used to open and decode files."
+  },
+  {
+   "id": "PySnooper-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Stack frames, sys.settrace and thread-local state."
+  },
+  {
+   "id": "PySnooper-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The changed line opens the output file."
+  },
+  {
+   "id": "ansible-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Checks for files on disk, inside a function that also talks to servers."
+  },
+  {
+   "id": "ansible-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Weakest of the confirmed reasons. The function (58 lines) runs dpkg in one fallback branch; everything else, including the fixed line, is a pure decision on text. With the dpkg output as a parameter it could have been attempted. What would then cost effort is six regular expressions. No recursion."
+  },
+  {
+   "id": "ansible-4",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "The fixed part calls is_template with a Jinja Environment."
+  },
+  {
+   "id": "Gson-1",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured about 114 lines: getActualType 57, extractTypeForHierarchy 37, extractRealTypes 11, getIndex 9. RECURSION IS ALSO REQUIRED: getActualType rebuilds a type tree through type arguments, array components and bounds. Under the size limit it would have been a language skip."
+  },
+  {
+   "id": "Gson-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The fix is an adapter whose read consumes a JsonReader and whose write uses a JsonWriter."
+  },
+  {
+   "id": "Gson-3",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Chooses constructors by Class.isAssignableFrom over the Java collection classes. The function is also about 90 lines."
+  },
+  {
+   "id": "Gson-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Changes the state of a reader and a writer that the caller holds."
+  },
+  {
+   "id": "Gson-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "parse alone is over 120 lines, before its helpers and the calendar."
+  },
+  {
+   "id": "Gson-6",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Builds adapters by reflection. The fix itself is a null check."
+  },
+  {
+   "id": "Gson-7",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Consumes a token from a shared reader and updates its position."
+  },
+  {
+   "id": "Gson-9",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Writes to a shared writer."
+  },
+  {
+   "id": "Gson-10",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads an object field by reflection and writes it to a shared writer."
+  },
+  {
+   "id": "Gson-11",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Consumes a token from a shared reader."
+  },
+  {
+   "id": "Gson-12",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Pops the stack and changes the path of a reader that the caller continues to use. peek calls itself once after a push; that is not recursion over data."
+  },
+  {
+   "id": "Gson-13",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "peekNumber and isLiteral measure about 126 lines. It also refills a shared buffer."
+  },
+  {
+   "id": "Gson-15",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Checks one condition and then writes to a shared writer."
+  },
+  {
+   "id": "Gson-16",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured about 150 lines: resolve 82, getGenericSupertype 33, resolveTypeVariable 16, indexOf 8, declaringClassOf 6. RECURSION IS ALSO REQUIRED: resolve rebuilds a type tree while carrying the set of visited variables."
+  },
+  {
+   "id": "Gson-17",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Consumes a token from a shared reader. The date parser it needs is also missing."
+  },
+  {
+   "id": "Gson-18",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "getSupertype is short, but it returns resolve(getGenericSupertype(...)), so it needs everything in Gson-16, including the RECURSION."
+  },
+  {
+   "id": "JxPath-1",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Tests the node type of DOM and JDOM nodes, which the brief gives as an example. If nodes were modelled as records, as this author did for java.lang.Class, the obstacle would be size. No recursion."
+  },
+  {
+   "id": "JxPath-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Returns live iterators over an evaluation context."
+  },
+  {
+   "id": "JxPath-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Creates objects in the graph of the caller. The recursion through parent.createPath is secondary."
+  },
+  {
+   "id": "JxPath-4",
+   "authorReason": "library",
+   "reason": "language",
+   "why": "RECURSION IS THE REAL OBSTACLE. The fixed stringValue concatenates the text of all descendants, trimming unless an enclosing element has xml:space=\"preserve\". It reads only node kinds, attributes and children, so a variant for the tree is enough (the author modelled java.lang.reflect.Type that way in Gson-14), and the DOM version is about 41 lines. My version with such a variant is refused with \"recursive call cycle: stringValue\" (scratch/rec/jx4-recursive.tes)."
+  },
+  {
+   "id": "JxPath-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "The two equal methods, contains and findMatch are about 100 lines, and stringValue, doubleValue and booleanValue add about 80. Leaving out cursors, as in JxPath-7, brings it to roughly 120. contains calls the two-value equal, which does not go into nested collections, so no recursion."
+  },
+  {
+   "id": "JxPath-8",
+   "authorReason": "language",
+   "reason": "language",
+   "why": "Reproduced: \"recursive call cycle: compute\". The fixed compute calls containsMatch, which calls compute on each item."
+  },
+  {
+   "id": "JxPath-9",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Same functions as JxPath-6 after another fix. No recursion."
+  },
+  {
+   "id": "JxPath-10",
+   "authorReason": "language",
+   "reason": "language",
+   "why": "Reproduced. The fix passes whole node sets to the recursive compute of JxPath-8."
+  },
+  {
+   "id": "JxPath-11",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Looks up attributes of DOM and JDOM elements by namespace. No recursion."
+  },
+  {
+   "id": "JxPath-12",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "testNode on DOM nodes. With records for nodes it would be size: testNode and its four helpers measure about 106 lines. No recursion."
+  },
+  {
+   "id": "JxPath-13",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Weakly supported. NamespaceResolver itself is about 50 lines of map lookups along a chain of parents, and only the node lookups and createAttribute touch DOM. The recursion follows one parent link, so a sequence of scopes would replace it without loss, as in JxPath-5."
+  },
+  {
+   "id": "pandas-3",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "to_period and to_timestamp (28 and 27 lines) call the calendar conversions of the index. The fixed line only replaces an assert by a TypeError."
+  },
+  {
+   "id": "pandas-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "_join_multi is 77 lines, before the MultiIndex joins and drops it calls."
+  },
+  {
+   "id": "pandas-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Same function and same fix as pandas-4."
+  },
+  {
+   "id": "pandas-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "get_grouper is 218 lines."
+  },
+  {
+   "id": "pandas-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured 133 lines: get_indexer 51, _get_fill_indexer_searchsorted 32, _get_nearest_indexer 21, _get_fill_indexer 17, two tolerance helpers 12. get_indexer calls itself after converting types and these functions call each other, but always for one level, not over data."
+  },
+  {
+   "id": "pandas-8",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Block.replace is 91 lines before its helpers."
+  },
+  {
+   "id": "keras-1",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "TensorFlow and Theano graph updates."
+  },
+  {
+   "id": "keras-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "_clone_functional_model is 150 lines. It would also need Keras layers."
+  },
+  {
+   "id": "keras-4",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Calls the optimizer of TensorFlow; the fix names one of its arguments."
+  },
+  {
+   "id": "keras-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads an environment variable, downloads and unpacks files."
+  },
+  {
+   "id": "keras-7",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Runs a Keras model. The only pure part is removing the last axis of the result."
+  },
+  {
+   "id": "keras-8",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Network.from_config is 155 lines. It reprocesses a queue in a loop, without recursion."
+  },
+  {
+   "id": "Time-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "with is 52 lines in the source and the constructor more than 50."
+  },
+  {
+   "id": "Time-3",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Each method sets the instant with the add function of a chronology field; the fix skips an amount of 0."
+  },
+  {
+   "id": "Time-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Same functions as Time-2; the fix changes which constructor is called."
+  },
+  {
+   "id": "Time-6",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Needs the Gregorian and Julian calendars and the cutover between them."
+  },
+  {
+   "id": "Time-7",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Needs the date parser and a chronology."
+  },
+  {
+   "id": "Chart-1",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Collects legend items from the renderer and its plot."
+  },
+  {
+   "id": "Chart-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "createCopy 27, add 68, the bounds helpers about 54 and removeAgedItems 19 give about 168 lines."
+  },
+  {
+   "id": "Chart-4",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Works on the axes, renderers and annotations of a plot."
+  },
+  {
+   "id": "Chart-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "addOrUpdate 55, add 50 and indexOf 14 give 119 lines before the bounds helpers."
+  },
+  {
+   "id": "Chart-6",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Compares Java2D shapes. The list loop around it is trivial."
+  },
+  {
+   "id": "Chart-8",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Needs a calendar with time zones and locales."
+  },
+  {
+   "id": "Chart-9",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "createCopy by period is 39 lines and calls the createCopy and add of Chart-3."
+  }
+ ],
+ "ports": [
+  {
+   "id": "black-6",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared with the source for {3.3, 3.7}, {3.7, 3.8} and {2.7, 3.8}: same parsers in the same order.",
+   "workarounds": [
+    {
+     "wanted": "Set TargetVersion",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"is not a hashable key\", also for variants without payloads. TYPES.md lists the types that can be keys and variants are not among them."
+    },
+    {
+     "wanted": "python3 and python2 as constants",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    },
+    {
+     "wanted": "type Feature with its cases on several lines",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A type body must be on one line; this one is 159 characters. See Gson-14."
+    }
+   ]
+  },
+  {
+   "id": "black-9",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for {3.8, 2.7} and {3.3}. Small function, nothing left out.",
+   "workarounds": [
+    {
+     "wanted": "Set TargetVersion",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"is not a hashable key\", also for variants without payloads. TYPES.md lists the types that can be keys and variants are not among them."
+    }
+   ]
+  },
+  {
+   "id": "black-10",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for six prefixes, including blank lines before a comment, trailing blank lines and an unfinished last line. The rewrite by lines matches the character loop of the original.",
+   "workarounds": [
+    {
+     "wanted": "seq.dropWhileEnd(isBlank, inside)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No function works from the end. A slightly shorter form is length(seq.dropWhile(..., reverse(inside))), which also passes all tests, but it still needs reverse and a length."
+    }
+   ]
+  },
+  {
+   "id": "ansible-2",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for numbers against words, 2 against 10, and upper against lower case.",
+   "workarounds": [
+    {
+     "wanted": "Numeric(1) < Alpha(\"a\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Reproduced: \"ordering needs numbers, runes, strings or comparable tuples ...; use explicit sort keys\". Adds sortKey. The four comparison functions stand for four methods of the original and are not extra."
+    }
+   ]
+  },
+  {
+   "id": "ansible-5",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for three missing names of mixed case: same message and order.",
+   "workarounds": [
+    {
+     "wanted": "a value named spec",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"expected a pattern, got 'spec'\". The word is reserved and the documents given do not list reserved words."
+    },
+    {
+     "wanted": "argumentsTerms as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    }
+   ]
+  },
+  {
+   "id": "ansible-6",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for eight inputs, including 1.0.0rc1, leading zeros, numbers above 64 bits, a number against a word, and a failing requirement before one that would be an error.",
+   "workarounds": [
+    {
+     "wanted": "split the version into runs of digits, letters and dots",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No regular expressions and nothing that groups neighboring items. std.parse works on bytes, needs an upper bound for each repetition and would not be shorter. Adds a type and two functions."
+    },
+    {
+     "wanted": "seq.tryAll(one ↦ meets(version, one), wanted)",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "large",
+     "why": "The documented tryFold does it in one line without keepGoing: tryFold((passed, one) ↦ if passed then meets(version, one) else Ok(false), true, wanted). It returns the first Err, and after a false it evaluates nothing more. The whole port passes with it (scratch/exp/a6full.tes, a1.tes). Cost is that of the code as written."
+    },
+    {
+     "wanted": "seq.find(test, xs)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Missing. seq.first(filter(test, xs)) is clear, but checks every item."
+    },
+    {
+     "wanted": "Number(BigInt)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Integers are 64-bit only. Digits as text, compared by length and then by text, add no function."
+    }
+   ]
+  },
+  {
+   "id": "Chart-10",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for text with all six special characters. The fix is only the call to the escape function, which is included.",
+   "workarounds": []
+  },
+  {
+   "id": "Chart-2",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for bars with missing values, both flags and both functions. The original also returns null when no low is present, as the port does. Datasets are a variant instead of an interface, which is reported.",
+   "workarounds": [
+    {
+     "wanted": "the values inside a sequence of options, and seq.min and seq.max",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "Both are missing. Adds the function widen, so large by the definition. A cheaper form passes all tests: sort the values that are present and take the first and last (scratch/exp/c2full.tes). It needs a dummy value in getOr."
+    },
+    {
+     "wanted": "xyDataset1 as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    }
+   ]
+  },
+  {
+   "id": "Chart-7",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for four periods with ties, negative times and an odd length: all six indexes agree with the source.",
+   "workarounds": [
+    {
+     "wanted": "a match with arms as the body of a lambda",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "large",
+     "why": "The limit is real: \"unknown name\" for the parameter, reproduced. But no match is needed: if best = None or wins(periods[index], periods[getOr(best, index)]) then Some(index) else best. The whole port passes without the function beats (scratch/exp/c7full.tes). Cost is that of the code as written."
+    },
+    {
+     "wanted": "noBounds as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    },
+    {
+     "wanted": "type Bounds on several lines",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A type body must be on one line; this one is 149 characters."
+    }
+   ]
+  },
+  {
+   "id": "Collections-1",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for a map with other types, position 0 and a position beyond the end. The three fields of the original are replaced by Map, so the switch where the bug was is gone. That is reported and the behavior is kept.",
+   "workarounds": [
+    {
+     "wanted": "type FlatMapIterator[key, value]",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Transparent types take no parameters (reproduced). An opaque one works only with the entries as a sequence of pairs, since a parameter cannot be a map key; it then converts to a map and back (scratch/exp/co3.tes). That is not better than the separate argument."
+    },
+    {
+     "wanted": "mapFromEntries([]) as a generic argument",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Reproduced: \"mapFromEntries does not accept Seq Never\". Adds the function empty, so large by the definition, although it is one line in the tests. mapRemove(1, mapFromEntries([(1,\"10\")])) works in the row without a function (scratch/exp/co1.tes)."
+    },
+    {
+     "wanted": "the file as the formatter writes it",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "The code is what the author wanted. It is a defect of tessera fmt, which I reproduced: it removes the space in Map (Type key) (Type value) and check then refuses the file."
+    },
+    {
+     "wanted": "numbers as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    },
+    {
+     "wanted": "setValue(...)? in a test",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Tests refuse ?: \"postfix ? needs an enclosing Result return, got Unit\". The test uses getOr with an unrelated fallback."
+    }
+   ]
+  },
+  {
+   "id": "Gson-14",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for a primitive bound, an array and a wildcard with both bounds. The canonical form of types is left out and reported.",
+   "workarounds": [
+    {
+     "wanted": "GenericArray(Type) and lower: Option Type",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Reproduced: \"unguarded recursive type\", also through Option. Every place for one type becomes a sequence that could hold any number, and the check for exactly one moves into patterns."
+    },
+    {
+     "wanted": "a type named Type",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced for this port. It is inconsistent: f(d: Type) → Type is accepted, but Result Type TypeError is refused."
+    },
+    {
+     "wanted": "one case per line",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced with three layouts. None is accepted."
+    },
+    {
+     "wanted": "object as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    },
+    {
+     "wanted": "supertypeOf(...)? in a test",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Tests refuse ?, so four tests use getOr with an unrelated fallback."
+    }
+   ]
+  },
+  {
+   "id": "Gson-8",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for an enum, an annotation and an abstract class with several flags.",
+   "workarounds": [
+    {
+     "wanted": "modifiers & 0x200 ≠ 0",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"unexpected '&'\". Neither the operators, the library nor the list of primitives has bit operations. The two small functions correspond to Modifier.isInterface and isAbstract, so I do not count them as added."
+    }
+   ]
+  },
+  {
+   "id": "JxPath-14",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for 0.49999999999999994, -2.5, 1e300, a Boolean, blank text and null. The differences for text that Java accepts are reported.",
+   "workarounds": [
+    {
+     "wanted": "Real with NaN and infinities",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "TYPES.md: real operations give finite values. Adds the type Double, the function rounded and cases in parseDouble."
+    },
+    {
+     "wanted": "floor and ceiling with a Real result",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "math.floor returns an Int and fails outside 64 bits, and math.modulo accepts only Int (reproduced). Adds two functions and hasNoFraction."
+    },
+    {
+     "wanted": "a function that rounds halves up",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "math.round sends ties to the even number and has no option."
+    }
+   ]
+  },
+  {
+   "id": "JxPath-5",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for paths of different depth in both orders, equal paths, an empty path and different roots. The answers agree with the recursive original.",
+   "workarounds": [
+    {
+     "wanted": "_ as a parameter of a definition",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"expected an identifier\"."
+    },
+    {
+     "wanted": "type Same[node] ← Type node × Type node → Bool",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "I tried it: \"type parameters require a public opaque variant\"."
+    },
+    {
+     "wanted": "recursion towards the root, as in the original",
+     "recorded": false,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "The recursion follows one parent link. A path as a sequence and a fold is as clear. No cost here."
+    },
+    {
+     "wanted": "a fold that also gives the previous item",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No indexed fold and no pairs of neighbors, so the fold runs over seq.range and reads shared[i] and shared[i-1]."
+    }
+   ]
+  },
+  {
+   "id": "JxPath-7",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for collections on either side, text that is not a number, and an empty collection. Infinity counts as NaN, so \"-Infinity\" < 1 is false here and true in Java. That is reported.",
+   "workarounds": [
+    {
+     "wanted": "nine assertions in one test",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"test graph exceeds its node budget\". A limit of the test runner."
+    },
+    {
+     "wanted": "Number(Real) with NaN",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "No NaN by design. Option Real and one match add no function or type."
+    },
+    {
+     "wanted": "array as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    }
+   ]
+  },
+  {
+   "id": "keras-2",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for ties, k = 0 and k larger than the row. The order of ties is fixed here and not in NumPy, which is reported.",
+   "workarounds": [
+    {
+     "wanted": "argsort(-row)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No argsort and no descending sort, and unary minus is refused for a sequence (reproduced), so it is sortBy(0 - row, seq.range(0, length(row)))."
+    }
+   ]
+  },
+  {
+   "id": "keras-6",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for weights with a zero, weights per timestep, and a mask without weights, worked out by hand from the source.",
+   "workarounds": [
+    {
+     "wanted": "scores × m ÷ (meanAll(m) + epsilon())",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "large",
+     "why": "Direct arithmetic on nested sequences is refused, but the documented stack converts them and a matrix is accepted where a Seq (Seq Real) is expected: stack(scores) × stack(m) ÷ (meanAll(m) + epsilon()). The whole port passes without divide and times (scratch/exp/k6.tes). Rows of different length fail, as in the original. Cost is that of the code as written."
+    },
+    {
+     "wanted": "fn: Option (Type y × Type y → Scores)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"unsupported or unknown scalar type\". The None case is left out and reported."
+    },
+    {
+     "wanted": "a function that returns a function, with a signature",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "GUIDE.md says that it cannot be written. Without a signature it works (scratch/exp/d9.tes), and binding only fn gives callers the same thing."
+    },
+    {
+     "wanted": "epsilon as a constant",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    }
+   ]
+  },
+  {
+   "id": "keras-9",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for a list at the end without a section end, a name with several colons, and a section that ends before the list. A sectionEnd beyond the end of the text fails here, where Python shortens the slice; this is not reported.",
+   "workarounds": [
+    {
+     "wanted": "replace by a regular expression",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No regular expressions. Adds listLine and inName."
+    },
+    {
+     "wanted": "text.isSpace(rune)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "Missing. Adds a one-line function, so large by the definition. Inline it is text.trim(f\"{rune}\") = \"\" in two places, which passes the tests but is hard to read without a name (scratch/exp/k9inline.tes)."
+    },
+    {
+     "wanted": "text.repeat(\" \", count)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Missing. padStart on empty text does it."
+    },
+    {
+     "wanted": "slices that stop at the ends of the text",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "slice fails for reversed ends, so the port adds math.max twice. seq.take and seq.drop accept text and move the count to the ends; the port passes with them (scratch/exp/k9take.tes)."
+    }
+   ]
+  },
+  {
+   "id": "pandas-1",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for a missing dtype, a time zone dtype, and sparse, masked and byte string dtypes. Reading the dtype of an array is left out and reported; the excluded dtypes, which are the fix, are there.",
+   "workarounds": []
+  },
+  {
+   "id": "pandas-2",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for one-part keys, a new label on a Series, too many labels and a new row. The fixed _convert_key is ported exactly. Most of the file is a small model of a table, since _get_value and _set_value belong to pandas. Reported.",
+   "workarounds": [
+    {
+     "wanted": "Map (Seq Label) Int",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Sequences and variants cannot be map keys. Adds the type Cell, and every lookup becomes a filter over all cells."
+    },
+    {
+     "wanted": "seq.find(cell ↦ cell.at = labels, table.cells)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Missing, as in ansible-6. Written as a match on filter with the pattern [found, ..]."
+    }
+   ]
+  },
+  {
+   "id": "pandas-9",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for the ends of an interval, a number that is there, a list, and NaT in a number column. Intervals are always open on the left, as in the tests. The code says so, but the list of differences does not.",
+   "workarounds": [
+    {
+     "wanted": "days('M', Moment)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced in a table, a test and a function body: \"expected a name, found ')'\". The built-in map accepts a constructor."
+    },
+    {
+     "wanted": "type Key on several lines",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A type body must be on one line; this one is 199 characters."
+    },
+    {
+     "wanted": "intervals and numbers as constants",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    }
+   ]
+  },
+  {
+   "id": "Time-1",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for five pairs of fields, including an unsupported field first and equal units with different ranges. The check of the values by a real chronology is a parameter. Reported.",
+   "workarounds": [
+    {
+     "wanted": "validate(built)? on a line of its own",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"unexpected\" at the next line. It is allowed inside a for body but not in an ordinary body."
+    },
+    {
+     "wanted": "tryEach(checkOrder, pairs)?",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "The documented for does it: for pair in seq.zipShortest(types, seq.drop(1, types)), then checkOrder(pair.0, pair.1)? indented below. All 15 tests pass (scratch/exp/t1for2.tes). A for cannot take the pair apart itself."
+    },
+    {
+     "wanted": "days as a constant",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs (). Only test data here."
+    }
+   ]
+  },
+  {
+   "id": "Time-5",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for negative months, carries through every clock field, a type with only hours, and a day count that does not fit. The overflow difference for 200,000,000 years is reported.",
+   "workarounds": [
+    {
+     "wanted": "type Period ← Map Field Int",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: \"is not a hashable key\", also for variants without payloads. TYPES.md lists the types that can be keys and variants are not among them."
+    },
+    {
+     "wanted": "standard as a constant",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    }
+   ]
+  },
+  {
+   "id": "Time-8",
+   "faithful": true,
+   "notes": "Expected results worked out by hand from the source, then compared for -1:-59, two arguments out of range at once, exactly one day, and one millisecond below zero.",
+   "workarounds": [
+    {
+     "wanted": "utc as a constant",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Reproduced: a top-level name without () is a function and using it as data fails with \"expected data, got a function with missing arguments\". Every use needs ()."
+    },
+    {
+     "wanted": "f\"{hours:02}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Reproduced: \"an interpolation has no format after ':'; format the value first\". Adds the function padded, so large by the definition. padStart(f\"{hours}\", 2, '0') inline is clear and needs no function (scratch/exp/f1.tes), and the original also has a helper for it."
+    }
+   ]
+  }
+ ]
+}

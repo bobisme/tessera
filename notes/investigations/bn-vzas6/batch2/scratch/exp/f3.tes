@@ -1,0 +1,4 @@
+type It[key] ← It(⟨a: Type key⟩)
+f(x: Int) → Int ← x
+test "x"
+  assert f(1) = 1

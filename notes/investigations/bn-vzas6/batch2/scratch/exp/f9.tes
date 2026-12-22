@@ -1,0 +1,4 @@
+f(n: Int) → Result Int String ← Ok(n)
+test "q"
+  x ← f(1)?
+  assert x = 1

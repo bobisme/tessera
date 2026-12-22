@@ -1,0 +1,75 @@
+use std.math as math
+use std.text as text
+
+## What an XPath expression can evaluate to, apart from node sets.
+pub type Value ← Number(Double) | Text(String) | Boolean(Bool) | Null
+
+## A Java double. A Real is always finite.
+pub type Double ← Finite(Real) | Infinity | NegativeInfinity | NaN
+
+pub functionFloor(argument: Value) → Double ← rounded(floor, argument)
+
+pub functionCeiling(argument: Value) → Double ← rounded(ceiling, argument)
+
+pub functionRound(argument: Value) → Double ← rounded(round, argument)
+
+rounded(whole: (Real → Real), argument: Value) → Double ← match doubleValue(argument)
+  Finite(v) → Finite(whole(v))
+  special → special
+
+floor(v: Real) → Real ← if hasNoFraction(v) then v else toReal(math.floor(v))
+
+ceiling(v: Real) → Real ← if hasNoFraction(v) then v else toReal(math.ceiling(v))
+
+# Halves go up: 1.5 to 2 and -1.5 to -1. As Math.round returns a long, the
+# result stays within 64 bits.
+round(v: Real) → Real ←
+  below ← floor(v)
+  math.clamp(if v - below ≥ 0.5 then below + 1 else below, -9223372036854775808.0, 9223372036854775808.0)
+
+# From 2^52 on. math.floor returns an Int, so it fails on the largest of these.
+hasNoFraction(v: Real) → Bool ← math.abs(v) ≥ 4503599627370496.0
+
+# True is 0 and false is 1, as in the original.
+doubleValue(value: Value) → Double ← match value
+  Number(number) → number
+  Boolean(flag) → Finite(if flag then 0.0 else 1.0)
+  Text("") → Finite(0.0)
+  Text(string) → parseDouble(text.trim(string))
+  Null → Finite(0.0)
+
+parseDouble(string: String) → Double ← match string
+  "Infinity" | "+Infinity" → Infinity
+  "-Infinity" → NegativeInfinity
+  _ → match text.parseReal(string)
+    Ok(number) → Finite(number)
+    Err(_) → NaN
+
+number(value: Real) → Value ← Number(Finite(value))
+
+test "testCoreFunctions"
+  assert functionFloor(number(1.5)) = Finite(1.0)
+  assert functionFloor(number(-1.5)) = Finite(-2.0)
+  assert functionCeiling(number(1.5)) = Finite(2.0)
+  assert functionCeiling(number(-1.5)) = Finite(-1.0)
+  assert functionRound(number(1.5)) = Finite(2.0)
+  assert functionRound(number(-1.5)) = Finite(-1.0)
+  assert functionFloor(Text("NaN")) = NaN
+  assert functionFloor(Number(NegativeInfinity)) = NegativeInfinity
+  assert functionFloor(Number(Infinity)) = Infinity
+  assert functionCeiling(Text("NaN")) = NaN
+  assert functionCeiling(Number(NegativeInfinity)) = NegativeInfinity
+  assert functionCeiling(Number(Infinity)) = Infinity
+  assert functionRound(Text("NaN")) = NaN
+  assert functionRound(Number(NegativeInfinity)) = NegativeInfinity
+  assert functionRound(Number(Infinity)) = Infinity
+
+test "own input JxPath-14"
+  assert functionRound(number(0.49999999999999994)) = Finite(0.0)
+  assert functionRound(number(-2.5)) = Finite(-2.0)
+  assert functionRound(number(1e300)) = Finite(9223372036854775807.0)
+  assert functionFloor(number(1e300)) = Finite(1e300)
+  assert functionCeiling(Boolean(false)) = Finite(1.0)
+  assert functionFloor(Text(" 2.7 ")) = Finite(2.0)
+  assert functionFloor(Text(" ")) = NaN
+  assert functionFloor(Null) = Finite(0.0)

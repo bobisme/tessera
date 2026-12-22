@@ -1,0 +1,15 @@
+{
+  "id": "Chart-10",
+  "project": "Chart",
+  "url": "https://github.com/rjust/defects4j/blob/master/framework/projects/Chart/patches/10.src.patch",
+  "function": "StandardToolTipTagFragmentGenerator.generateToolTipFragment(String)",
+  "summary": "Writes a tooltip as HTML attributes, escaping the characters that are special in HTML.",
+  "cases": 11,
+  "differences": [
+    "Null text cannot be written, so the error for it is gone.",
+    "The original goes through UTF-16 units and the port through Unicode scalars. The result is the same for valid text.",
+    "Two cases come from the tests of this function. The other nine are for its helper htmlEscape and were added upstream after the fix."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

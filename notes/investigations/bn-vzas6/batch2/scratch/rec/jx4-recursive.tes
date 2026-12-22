@@ -1,0 +1,14 @@
+use std.text as text
+use std.collections as collections
+type Node ← Element(⟨attributes: Map String String ∥ children: Seq Node⟩) | TextNode(String) | Instruction(String) | Comment(String)
+stringValue(preserve: Bool, node: Node) → String ← match node
+  Comment(_) → ""
+  TextNode(data) → if preserve then data else text.trim(data)
+  Instruction(data) → if preserve then data else text.trim(data)
+  Element(e) →
+    inner ← match collections.mapLookup("xml:space", e.attributes)
+      None | Some("") → preserve
+      Some(value) → value = "preserve"
+    text.joinWith("", map(child ↦ stringValue(inner, child), e.children))
+test "x"
+  assert stringValue(false, TextNode(" a ")) = "a"

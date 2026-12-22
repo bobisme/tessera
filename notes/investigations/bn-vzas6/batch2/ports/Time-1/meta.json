@@ -1,0 +1,49 @@
+{
+  "id": "Time-1",
+  "project": "Time",
+  "url": "https://github.com/JodaOrg/joda-time/issues/93",
+  "function": "Partial(DateTimeFieldType[], int[], Chronology)",
+  "summary": "Builds a partial date from fields and values after checking that the fields go from largest to smallest without duplicates.",
+  "cases": 15,
+  "differences": [
+    "The chronology is not looked up: each field type carries its unit and range, and the chronology's check of the values is a function argument.",
+    "Null arrays and null field types cannot be written, so the three null errors and their tests are gone.",
+    "Errors are returned as Err with the same text instead of thrown.",
+    "Values are 64-bit Ints; in Java they are 32-bit.",
+    "The chronology is not stored in the result, so the test that passes a second chronology repeats the first test.",
+    "The upstream tests look for parts of a message; these compare the whole message.",
+    "The value check in the tests is a small stand-in for the ISO chronology, with its own error text."
+  ],
+  "workarounds": [
+    {
+      "wanted": "validate(built)?",
+      "wrote": "_ ← validate(built)?",
+      "why": "line 21: unexpected 'validate'. A call for its error alone cannot stand on a line of its own. This applies to two lines.",
+      "cost": "small"
+    },
+    {
+      "wanted": "tryEach(checkOrder, pairs)?",
+      "wrote": "_ ← tryFold((_, (last, next)) ↦ checkOrder(last, next), (), seq.zipShortest(types, seq.drop(1, types)))?",
+      "why": "std.seq has no function that runs a Result check on each item without a state, and none that pairs each item with the next.",
+      "cost": "small"
+    },
+    {
+      "wanted": "days ← ⟨name: \"days\" ∥ unitMillis: Some(86400000)⟩",
+      "wrote": "days() → DurationField ← ⟨name: \"days\" ∥ unitMillis: Some(86400000)⟩",
+      "why": "There are no top-level constants. Using one reports: expected data, got a function with missing arguments. Every use needs ().",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "partial: line 21: unexpected 'validate'",
+      "cause": "Two calls ending in ? stood on lines of their own, without a name for their value.",
+      "helped": false
+    },
+    {
+      "error": "line 115: unknown binding p",
+      "cause": "In the scratch program that runs the extra input, a lambda's body was a match with its arms on the following lines: r ↦ match r. The message does not say that a lambda cannot hold one.",
+      "helped": false
+    }
+  ]
+}

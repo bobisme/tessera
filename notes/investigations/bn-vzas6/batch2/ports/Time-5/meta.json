@@ -1,0 +1,30 @@
+{
+  "id": "Time-5",
+  "project": "Time",
+  "url": "https://github.com/JodaOrg/joda-time/issues/79",
+  "function": "Period.normalizedStandard(PeriodType)",
+  "summary": "Carries small units of a period into larger ones, for example 15 months into 1 year and 3 months, using only the fields that the result may have.",
+  "cases": 17,
+  "differences": [
+    "Joda multiplies the years by 12 in 32 bits, so 200,000,000 years overflow and it throws an ArithmeticException. The port returns 200,000,000 years.",
+    "Years and months are carried after the smaller units in both, but an error is a value here: TooLarge holds the number that does not fit, and MissingYearsOrMonths does not hold the period's text.",
+    "The input fields may be larger than 32 bits. Only the resulting fields are checked.",
+    "A null type cannot be written; the caller passes standard(). The four upstream tests that pass null, and so repeat an earlier test, are left out.",
+    "A period is a list of fields with values. The upstream tests also assert that the input period is unchanged, which always holds here."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type Period ← Map Field Int",
+      "wrote": "type Period ← Seq (Field, Int)",
+      "why": "Field is not a hashable key: variants cannot be map keys, even if no case has a payload.",
+      "cost": "small"
+    },
+    {
+      "wanted": "standard ← [Years, Months, Weeks, Days, Hours, Minutes, Seconds, Millis]",
+      "wrote": "standard() → PeriodType ← [Years, Months, Weeks, Days, Hours, Minutes, Seconds, Millis]",
+      "why": "There are no top-level constants, so every use needs ().",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

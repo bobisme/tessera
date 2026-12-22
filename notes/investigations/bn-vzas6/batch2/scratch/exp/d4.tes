@@ -1,0 +1,4 @@
+type TypeError ← IllegalArgument()
+f(n: Int) → Result Int TypeError ← if n > 0 then Ok(n) else Err(IllegalArgument)
+test "x"
+  assert f(0) = Err(IllegalArgument)

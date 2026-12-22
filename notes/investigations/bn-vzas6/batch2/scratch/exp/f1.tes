@@ -1,0 +1,5 @@
+use std.text as text
+size() → Int ← 3903045
+two(n: Int) → String ← f"{text.padStart(f"{n}", 2, '0')}:{text.padStart(f"{n}", 2, '0')}"
+test "x"
+  assert two(4) = "04:04"

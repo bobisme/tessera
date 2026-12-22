@@ -1,0 +1,3 @@
+f(a: Int) → Int ← a & 512
+test "x"
+  assert f(1) = 0

@@ -1,0 +1,61 @@
+use std.math as math
+use std.seq as seq
+use std.stats (mean)
+use std.test (assertNear)
+
+## One row of losses for each sample, one loss for each timestep.
+pub type Scores ← Seq (Seq Real)
+
+pub type Weights ← PerSample(Seq Real) | PerStep(Scores)
+
+# Keeps the loss finite if the mask is all zeros.
+epsilon() → Real ← 1e-7
+
+## The mean loss `fn(yTrue, yPred)`, with samples or timesteps weighted, and
+## without the timesteps where `mask` is 0. Bind `fn` alone to get a loss function.
+pub weightedMaskedObjective(fn: (Type y × Type y → Scores), yTrue: Type y, yPred: Type y, weights: Option Weights, mask: Option Scores) → Real ←
+  scores ← fn(yTrue, yPred)
+  # Divide by the share of timesteps kept, so that masked ones do not dilute the loss.
+  kept ← match mask
+    None → scores
+    Some(m) → stack(scores) × stack(m) ÷ (meanAll(m) + epsilon())
+  match weights
+    None → meanAll(kept)
+    Some(PerSample(w)) → mean(map(mean, kept) × w) ÷ nonzeroShare(w)
+    Some(PerStep(w)) → meanAll(stack(kept) × stack(w)) ÷ nonzeroShare(seq.concat(w))
+
+nonzeroShare(weights: Seq Real) → Real ← mean(map(w ↦ if w = 0 then 0.0 else 1.0, weights))
+
+meanAll(scores: Scores) → Real ← mean(seq.concat(scores))
+
+# Each timestep has a list of outputs, so these reduce the last axis.
+meanAbsoluteError(yTrue: Seq Scores, yPred: Seq Scores) → Scores ←
+  lossesBy(math.abs, yTrue, yPred)
+
+meanSquaredError(yTrue: Seq Scores, yPred: Seq Scores) → Scores ←
+  lossesBy(error ↦ error × error, yTrue, yPred)
+
+lossesBy(cost: (Real → Real), yTrue: Seq Scores, yPred: Seq Scores) → Scores ←
+  step ← ((a, b)) ↦ mean(map(cost, b - a))
+  map(((a, b)) ↦ map(step, seq.zipShortest(a, b)), seq.zipShortest(yTrue, yPred))
+
+test "masking"
+  y ← [[[1.0],[1.0]],[[1.0],[1.0]]]
+  # The model multiplies by one and turns masked steps into zeros.
+  predicted ← [[[1.0],[1.0]],[[0.0],[0.0]]]
+  assert weightedMaskedObjective(meanSquaredError, y, predicted, Some(PerSample([1.0,1.0])), Some([[1.0,1.0],[0.0,0.0]])) = 0
+
+test "masking is all zeros"
+  y ← [[[0.0],[0.0]]]
+  assert weightedMaskedObjective(meanSquaredError, y, y, Some(PerSample([1.0])), Some([[0.0,0.0]])) = 0
+
+test "loss masking"
+  x ← map(i ↦ map(j ↦ map(k ↦ toReal(8 × i + 2 × j + k), [0,1]), [0,1,2,3]), [0,1,2])
+  y ← map(rows ↦ map(row ↦ row × 2.0, rows), x)
+  mask ← [[1.0,1.0,1.0,1.0],[0.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0]]
+  weightedLoss ← weightedMaskedObjective(meanAbsoluteError)
+  # Upstream only checks that this can be computed. 129.5 is the sum of the losses kept.
+  assertNear(weightedLoss(x, y, Some(PerSample([1.0,1.0,1.0])), Some(mask)), 129.5 ÷ 11, 0.0, 0.000001)
+
+test "weighted masked objective"
+  assert weightedMaskedObjective(meanAbsoluteError, [[[1.0,2.0]]], [[[2.0,4.0]]], None(), None()) = 1.5

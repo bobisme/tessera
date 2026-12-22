@@ -1,0 +1,35 @@
+{
+  "id": "keras-9",
+  "project": "keras",
+  "url": "https://github.com/keras-team/keras/commit/0505393746d56ddacc34bb1c016dba79429c9ac9",
+  "function": "process_list_block",
+  "summary": "Rewrites an indented list in a docstring as a Markdown list and puts a marker in its place.",
+  "cases": 5,
+  "differences": [
+    "An unfinished section is None. The original passes -1, which Python reads as a position from the end; the result is the same.",
+    "Other negative positions, and a list that starts at position 0 with an empty line, are not supported as in Python's slices.",
+    "Whitespace is Unicode White_Space. Python's \\s also matches the control characters U+001C to U+001F.",
+    "The upstream tests run process_docstring on whole docstrings and compare HTML. The port runs four of the lists from them, one shortened, and compares the text."
+  ],
+  "workarounds": [
+    {
+      "wanted": "replace \"^    ([^\\s\\\\(]+):(.*)\" with \"- __$1__:$2\"",
+      "wrote": "listLine and inName, with text.span, text.cutLast and a guard",
+      "why": "There are no regular expressions.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.isSpace(rune)",
+      "wrote": "isSpace(rune) ← text.trim(fromRunes([rune])) = \"\"",
+      "why": "std.text has no test for a whitespace rune.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.repeat(\" \", count)",
+      "wrote": "text.padStart(\"\", count, ' ')",
+      "why": "std.text has no function that repeats text.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

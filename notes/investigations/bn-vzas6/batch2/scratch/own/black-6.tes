@@ -1,0 +1,52 @@
+use std.seq as seq
+
+pub type TargetVersion ← PY27 | PY33 | PY34 | PY35 | PY36 | PY37 | PY38
+
+pub type Feature ← UnicodeLiterals | FStrings | NumericUnderscores | TrailingCommaInCall | TrailingCommaInDef | AsyncIsValidIdentifier | AsyncIsReservedKeyword
+
+pub type Grammar ← PythonGrammar | NoPrintStatement | NoPrintStatementNoExecStatement
+
+pub type ParserConfig ← ⟨grammar: Grammar ∥ asyncIsReservedKeyword: Bool⟩
+
+## The features of one version. Each has exactly one of the two `Async` flags.
+pub versionToFeatures(version: TargetVersion) → Seq Feature ←
+  match version
+    PY27 → [AsyncIsValidIdentifier]
+    PY33 | PY34 → [UnicodeLiterals,AsyncIsValidIdentifier]
+    PY35 → [UnicodeLiterals,TrailingCommaInCall,AsyncIsValidIdentifier]
+    PY36 → [UnicodeLiterals,FStrings,NumericUnderscores,TrailingCommaInCall,TrailingCommaInDef,AsyncIsValidIdentifier]
+    PY37 | PY38 → [UnicodeLiterals,FStrings,NumericUnderscores,TrailingCommaInCall,TrailingCommaInDef,AsyncIsReservedKeyword]
+
+## Whether every target version has the feature.
+pub supportsFeature(targetVersions: Seq TargetVersion, feature: Feature) → Bool ←
+  seq.all(version ↦ seq.contains(feature, versionToFeatures(version)), targetVersions)
+
+## The parsers to try, in order. Without target versions, try all of them.
+pub getParserConfigs(targetVersions: Seq TargetVersion) → Seq ParserConfig ←
+  match ()
+    _ if length(targetVersions) = 0 → seq.append(python3(), python2())
+    _ if seq.all(version ↦ version = PY27, targetVersions) → python2()
+    _ → filter(config ↦ not(supportsFeature(targetVersions, ruledOutBy(config))), python3())
+
+# Try `async` as a keyword first.
+python3() → Seq ParserConfig ←
+  [⟨grammar:NoPrintStatementNoExecStatement∥asyncIsReservedKeyword:true⟩,⟨grammar:NoPrintStatementNoExecStatement∥asyncIsReservedKeyword:false⟩]
+
+# The first is Python 2.7 with the future print_function import.
+python2() → Seq ParserConfig ←
+  [⟨grammar:NoPrintStatement∥asyncIsReservedKeyword:false⟩,⟨grammar:PythonGrammar∥asyncIsReservedKeyword:false⟩]
+
+# If all versions have this feature, a Python 3 parser is of no use.
+ruledOutBy(config: ParserConfig) → Feature ←
+  if config.asyncIsReservedKeyword then AsyncIsValidIdentifier else AsyncIsReservedKeyword
+
+test getParserConfigs
+  "no versions": [] ⇒ seq.append(python3(), python2())
+  "Python 2 only": [PY27] ⇒ python2()
+  "Python 3.6": [PY36] ⇒ [⟨grammar:NoPrintStatementNoExecStatement∥asyncIsReservedKeyword:false⟩]
+  "Python 2 and 3.6": [PY27,PY36] ⇒ [⟨grammar:NoPrintStatementNoExecStatement∥asyncIsReservedKeyword:false⟩]
+
+test "own input black-6"
+  assert getParserConfigs([PY33,PY37]) = python3()
+  assert getParserConfigs([PY38,PY37]) = [⟨grammar:NoPrintStatementNoExecStatement∥asyncIsReservedKeyword:true⟩]
+  assert getParserConfigs([PY27,PY38]) = python3()

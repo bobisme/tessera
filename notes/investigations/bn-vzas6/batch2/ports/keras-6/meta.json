@@ -1,0 +1,83 @@
+{
+  "id": "keras-6",
+  "project": "keras",
+  "url": "https://github.com/keras-team/keras/commit/4b54657ab4806b0aaef8f8eeb973edb83c3d3483",
+  "function": "weighted_masked_objective",
+  "summary": "Turns a loss function into one that weights samples or timesteps and skips masked timesteps, without dividing by zero if all are masked.",
+  "cases": 4,
+  "differences": [
+    "Takes all arguments at once instead of returning a function. Binding only the first one gives the loss function.",
+    "There is no None loss function, for which the original returns None.",
+    "Scores always have two axes, samples and timesteps. The original takes any number; a loss with one value per sample is a row of length 1 here.",
+    "Weights of all zeros fail with a division by zero. The original returns NaN.",
+    "Uses 64-bit numbers. Keras uses 32-bit ones by default.",
+    "Upstream's test_loss_masking checks no value and test_masking trains a small model. The port checks a value worked out by hand, and passes that model's predictions directly. test_weighted_masked_objective only builds a graph, so the port uses a small example without weights or mask."
+  ],
+  "workarounds": [
+    {
+      "wanted": "scores × m ÷ (meanAll(m) + epsilon())",
+      "wrote": "divide(times(scores, m), meanAll(m) + epsilon()), with two helpers that map over the rows",
+      "why": "multiply needs numbers, got Seq (Seq Real) and Seq (Seq Real). Arithmetic works on a flat Seq only, and I found no working way to use a Matrix with std.stats.mean.",
+      "cost": "large"
+    },
+    {
+      "wanted": "weightedMaskedObjective(fn: Option (Type y × Type y → Scores))",
+      "wrote": "fn: (Type y × Type y → Scores), without the None case",
+      "why": "An Option cannot hold a function. A small trial with f: Option (Int → Int) gave: main: expected Vec ELEMENT LENGTH",
+      "cost": "small"
+    },
+    {
+      "wanted": "weightedMaskedObjective(fn) → (Type y × Type y × Option Weights × Option Scores → Real)",
+      "wrote": "one function with five parameters, used with only the first bound",
+      "why": "helper 'doubled': unsupported or unknown scalar type 'Int → Int' (from a small trial). The guide says that a function type cannot return another function yet.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "invalid extent '_'",
+      "cause": "In a trial program, main took a Matrix Real _ _. The message has no file or line, and the guide says that _ leaves an extent independent.",
+      "helped": false
+    },
+    {
+      "error": "multiply needs numbers, got Seq (Seq Real) and Seq (Seq Real)",
+      "cause": "In a trial program, I multiplied two nested sequences.",
+      "helped": true
+    },
+    {
+      "error": "map expects a sequence or vector, got Matrix Real _ _",
+      "cause": "In a trial program, I mapped over the rows of a Matrix.",
+      "helped": true
+    },
+    {
+      "error": "expected Real, got '[[[1,2],[3,4]],[[1,0],[1,1]]]'",
+      "cause": "In a trial program, main took two Matrix Real n k and JSON input. I did not find out what input it wants.",
+      "helped": false
+    },
+    {
+      "error": "tessera-std:/0.1.0/1/array/reductions.tes:line 5: length requires a vector",
+      "cause": "In a trial program, I took std.stats.mean of a Matrix. The message names only a library file, not my line.",
+      "helped": false
+    },
+    {
+      "error": "unknown binding sumAxis",
+      "cause": "In a trial program, I called sumAxis, which the guide mentions as a plan and not as a function.",
+      "helped": false
+    },
+    {
+      "error": "lambda expects 2 arguments, got 0; missing arguments",
+      "cause": "In a trial program, I put a function inside Some.",
+      "helped": false
+    },
+    {
+      "error": "main: expected Vec ELEMENT LENGTH",
+      "cause": "In a trial program, main had a parameter of type Option (Int → Int).",
+      "helped": false
+    },
+    {
+      "error": "helper 'doubled': unsupported or unknown scalar type 'Int → Int'",
+      "cause": "In a trial program, I declared a function that returns a function.",
+      "helped": true
+    }
+  ]
+}

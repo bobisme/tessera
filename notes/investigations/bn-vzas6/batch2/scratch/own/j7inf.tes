@@ -1,0 +1,73 @@
+use std.seq as seq
+use std.text as text
+
+## What an XPath expression can evaluate to. None is a number that is NaN.
+pub type Value ← Number(Option Real) | Text(String) | Boolean(Bool) | Null | Collection(Seq Value)
+
+pub greaterThan(left: Value, right: Value) → Bool ← compute(order ↦ order > 0, left, right)
+
+pub greaterThanOrEqual(left: Value, right: Value) → Bool ← compute(order ↦ order ≥ 0, left, right)
+
+pub lessThan(left: Value, right: Value) → Bool ← compute(order ↦ order < 0, left, right)
+
+pub lessThanOrEqual(left: Value, right: Value) → Bool ← compute(order ↦ order ≤ 0, left, right)
+
+# A collection passes if any of its items does. With a collection only on the
+# right, its items become the left operand, as in the original: 1 < [2] is false.
+compute(evaluateCompare: (Int → Bool), left: Value, right: Value) → Bool ←
+  matches ← (a, b) ↦ evaluateCompare(compare(a, b))
+  match (left, right)
+    (Collection(lefts), Collection(rights)) → seq.any(b ↦ seq.any(a ↦ matches(a, b), lefts), rights)
+    (Collection(lefts), _) → seq.any(a ↦ matches(a, right), lefts)
+    (_, Collection(rights)) → seq.any(b ↦ matches(b, left), rights)
+    _ → matches(left, right)
+
+# NaN is neither equal nor less, so it counts as greater.
+compare(left: Value, right: Value) → Int ← match (doubleValue(left), doubleValue(right))
+  (Some(l), Some(r)) if l = r → 0
+  (Some(l), Some(r)) if l < r → -1
+  _ → 1
+
+# True is 0 and false is 1, as in the original.
+doubleValue(value: Value) → Option Real ← match value
+  Number(number) → number
+  Boolean(flag) → Some(if flag then 0.0 else 1.0)
+  Text(string) → parseDouble(string)
+  Null → Some(0.0)
+  Collection(_) → None
+
+parseDouble(string: String) → Option Real ← match text.parseReal(text.trim(string))
+  _ if string = "" → Some(0.0)
+  Ok(number) → Some(number)
+  Err(_) → None
+
+number(value: Real) → Value ← Number(Some(value))
+
+# Upstream has one test here. All nine assertions exceed the node budget of a test.
+test "testInfoSetTypes: single comparisons"
+  assert lessThan(number(1), number(2)) = true
+  assert greaterThan(number(1), number(2)) = false
+  assert lessThanOrEqual(number(1), number(1)) = true
+  assert greaterThanOrEqual(number(1), number(2)) = false
+  assert greaterThan(Boolean(greaterThan(number(3), number(2))), number(1)) = false
+
+test "testInfoSetTypes: and"
+  assert (greaterThan(number(3), number(2)) and greaterThan(number(2), number(1))) = true
+  assert (greaterThan(number(3), number(2)) and lessThan(number(2), number(1))) = false
+
+test "testInfoSetTypes: or"
+  assert (lessThan(number(3), number(2)) or greaterThan(number(2), number(1))) = true
+  assert (lessThan(number(3), number(2)) or lessThan(number(2), number(1))) = false
+
+array() → Value ← Collection([number(0.25),number(0.5),number(0.75)])
+
+test "testNodeSetOperations"
+  assert greaterThan(array(), number(0)) = true
+  assert greaterThanOrEqual(array(), number(0)) = true
+  assert lessThan(array(), number(1)) = true
+  assert lessThanOrEqual(array(), number(1)) = true
+  assert greaterThan(array(), number(1)) = false
+  assert lessThan(array(), number(0)) = false
+
+test "inf"
+  assert lessThan(Text("-Infinity"), number(1)) = false

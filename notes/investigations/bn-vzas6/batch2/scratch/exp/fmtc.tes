@@ -1,0 +1,39 @@
+use std.seq as seq
+
+## How far a map iterator has come. `nextIndex` counts the entries returned so
+## far. `canRemove` is false before the first and after a removal.
+pub type Cursor ← ⟨nextIndex: Int ∥ canRemove: Bool⟩
+
+pub type IllegalState ← IllegalState(String)
+
+## Give the entry that `next` returned last another value. Returns the old value and the changed map.
+pub setValue(parent: Map (Type key)(Type value), cursor: Cursor, value: Type value) → Result (Type value, Map (Type key)(Type value)) IllegalState ←
+  match seq.get(cursor.nextIndex - 1, mapEntries(parent))
+    _ if not(cursor.canRemove) → Err(IllegalState("setValue() can only be called after next() and before remove()"))
+    Some((key, old)) → Ok((old, mapInsert(key, value, parent)))
+    None → Err(IllegalState("Invalid map index"))
+
+numbers() → Map Int String ← mapFromEntries([(1,"10"),(2,"20"),(3,"30")])
+
+empty() → Map Int String ← mapFromEntries([])
+
+after(count: Int) → Cursor ← ⟨nextIndex: count ∥ canRemove: true⟩
+
+# Upstream repeats these three for the entry set iterator and the map iterator,
+# which had separate copies of setValue.
+test setValue
+  "testEntryIteratorSetValue1, testMapIteratorSetValue1": numbers(), after(1), "NewValue" ⇒ Ok(("10", mapFromEntries([(1,"NewValue"),(2,"20"),(3,"30")])))
+  "testEntryIteratorSetValue2, testMapIteratorSetValue2": numbers(), after(2), "NewValue" ⇒ Ok(("20", mapFromEntries([(1,"10"),(2,"NewValue"),(3,"30")])))
+  "testEntryIteratorSetValue3, testMapIteratorSetValue3": numbers(), after(3), "NewValue" ⇒ Ok(("30", mapFromEntries([(1,"10"),(2,"20"),(3,"NewValue")])))
+  "testEmptyMapIterator": empty(), ⟨nextIndex: 0 ∥ canRemove: false⟩, "A" ⇒ Err(IllegalState("setValue() can only be called after next() and before remove()"))
+
+test "testMapIteratorSet"
+  changed ← setValue(numbers(), after(1), "A")
+  assert changed = Ok(("10", mapFromEntries([(1,"A"),(2,"20"),(3,"30")])))
+  next ← getOr(changed, ("", numbers())).1
+  assert setValue(next, after(1), "A") = Ok(("A", next))
+  assert setValue(next, after(1), "B") = Ok(("A", mapFromEntries([(1,"B"),(2,"20"),(3,"30")])))
+
+test "testMapIteratorSetRemoveSet"
+  removed ← mapFromEntries([(2,"20"),(3,"30")])
+  assert setValue(removed, ⟨nextIndex: 0 ∥ canRemove: false⟩, "A") = Err(IllegalState("setValue() can only be called after next() and before remove()"))

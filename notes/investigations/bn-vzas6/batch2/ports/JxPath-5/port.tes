@@ -1,0 +1,39 @@
+use std.math as math
+use std.seq as seq
+
+## Negative, zero or positive as `left` comes before, with or after `right` in document order.
+## A path lists the steps from the root to the node. `same` tells whether two pointers are equal,
+## and `compareChildren(parent, a, b)` orders two different children of `parent`.
+## Pointers from different trees compare as equal.
+pub compareNodePointers(same: (Type node × Type node → Bool), compareChildren: (Type node × Type node × Type node → Int), left: Seq (Type node), right: Seq (Type node)) → Int ←
+  shared ← seq.zipShortest(left, right)
+  order ← fold((r, i) ↦ compareLevel(same, compareChildren, shared, r, i), 0, seq.range(0, length(shared)))
+  if order ≠ 0 then order else math.sign(length(left) - length(right))
+
+# `r` is the order of the parents. Equal pointers are equal whatever their parents are.
+compareLevel(same: (Type node × Type node → Bool), compareChildren: (Type node × Type node × Type node → Int), shared: Seq (Type node, Type node), r: Int, i: Int) → Int ←
+  (a, b) ← shared[i]
+  match ()
+    _ if same(a, b) or i = 0 → 0
+    _ if r ≠ 0 → r
+    _ → compareChildren(shared[i-1].0, a, b)
+
+type Step ← ⟨name: String ∥ index: Int⟩
+
+# The order that PropertyOwnerPointer gives its children.
+byNameThenIndex(parent: Step, a: Step, b: Step) → Int ← match ()
+  _ if a.name < b.name → -1
+  _ if a.name > b.name → 1
+  _ → a.index - b.index
+
+compared(left: Seq Step, right: Seq Step) → Int ←
+  compareNodePointers((a, b) ↦ a = b, byNameThenIndex, left, right)
+
+step(name: String, index: Int) → Step ← ⟨name: name ∥ index: index⟩
+
+# There are no upstream unit tests of this method. The first example is the
+# comparison that VariableTest.testUnionOfVariableAndNode makes.
+test compared
+  "$var and /MAIN/A[1] are in different trees": [step("$var",0)], [step("/",0),step("MAIN",0),step("A",0)] ⇒ -1
+  "the second A comes after the first": [step("/",0),step("MAIN",0),step("A",1)], [step("/",0),step("MAIN",0),step("A",0)] ⇒ 1
+  "a child comes after its parent": [step("/",0),step("MAIN",0),step("A",0)], [step("/",0),step("MAIN",0)] ⇒ 1

@@ -1,0 +1,4 @@
+type Scores ← Seq (Seq Real)
+k(scores: Matrix Real _ _, m: Matrix Real _ _) → Matrix Real _ _ ← scores × m
+test "x"
+  assert k([[1.0,2.0],[3.0,4.0]], [[1.0,0.0],[0.0,2.0]]) = [[1.0,0.0],[0.0,8.0]]

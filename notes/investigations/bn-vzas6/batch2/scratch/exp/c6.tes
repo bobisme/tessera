@@ -1,0 +1,6 @@
+check(n: Int) → Result Unit String ← if n > 0 then Ok(()) else Err("no")
+f(n: Int) → Result Int String ←
+  check(n)?
+  Ok(n)
+test "a"
+  assert f(1) = Ok(1)

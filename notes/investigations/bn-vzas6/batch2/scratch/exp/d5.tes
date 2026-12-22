@@ -1,0 +1,4 @@
+use std.math as math
+fl(v: Real) → Real ← v - math.modulo(v, 1.0)
+test "x"
+  assert fl(1.5) = 1.0

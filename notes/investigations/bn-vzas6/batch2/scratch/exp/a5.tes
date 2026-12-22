@@ -1,0 +1,8 @@
+type R ← ⟨a: Int ∥ b: String⟩
+days ← ⟨a: 1 ∥ b: "x"⟩
+limit ← 5
+f(x: Int) → Int ← x + limit
+g(x: Int) → Int ← x + days.a
+test "x"
+  assert f(1) = 6
+  assert g(1) = 2

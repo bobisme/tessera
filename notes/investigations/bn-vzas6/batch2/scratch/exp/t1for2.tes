@@ -1,0 +1,112 @@
+use std.seq as seq
+use std.math as math
+
+## A unit of time in one chronology. `unitMillis` is None if the chronology does not support it.
+type DurationField ← ⟨name: String ∥ unitMillis: Option Int⟩
+
+## A field such as day of month: its unit (days) and the range it repeats in (months).
+type FieldType ← ⟨name: String ∥ unit: DurationField ∥ range: Option DurationField⟩
+
+type Partial ← ⟨types: Seq FieldType ∥ values: Seq Int⟩
+
+## Build a partial from fields ordered largest to smallest.
+## `validate` is the chronology's check of the values.
+partial(types: Seq FieldType, values: Seq Int, validate: (Partial → Result Unit String)) → Result Partial String ←
+  built ← ⟨types: types ∥ values: values⟩
+  match length(types)
+    count if count ≠ length(values) → Err("Values array must be the same length as the types array")
+    0 → Ok(built)
+    _ →
+      for pair in seq.zipShortest(types, seq.drop(1, types))
+        checkOrder(pair.0, pair.1)?
+      _ ← validate(built)?
+      Ok(built)
+
+## Whether `next` may directly follow `last`.
+checkOrder(last: FieldType, next: FieldType) → Result Unit String ←
+  match (last.unit.unitMillis, next.unit.unitMillis)
+    (Some(_), None) → outOfOrder(last, next)
+    (None, None) → Err(f"Types array must not contain duplicate unsupported: {last.name} and {next.name}")
+    (None, Some(_)) → Ok(())
+    (Some(a), Some(b)) if a < b → outOfOrder(last, next)
+    _ if last.unit = next.unit → checkRanges(last, next)
+    _ → Ok(())
+
+checkRanges(last: FieldType, next: FieldType) → Result Unit String ←
+  match (last.range, next.range)
+    (None, None) → duplicate(last, next)
+    (None, Some(_)) → Ok(())
+    (Some(_), None) → outOfOrder(last, next)
+    (Some(a), Some(b)) →
+      match compareFields(a, b)
+        -1 → outOfOrder(last, next)
+        0 → duplicate(last, next)
+        _ → Ok(())
+
+## -1, 0 or 1. An unsupported field on the left compares equal to every field.
+compareFields(a: DurationField, b: DurationField) → Int ←
+  match a.unitMillis
+    None → 0
+    Some(millis) → math.sign(millis - getOr(b.unitMillis, 0))
+
+outOfOrder(last: FieldType, next: FieldType) → Result Unit String ←
+  Err(f"Types array must be in order largest-smallest: {last.name} < {next.name}")
+
+duplicate(last: FieldType, next: FieldType) → Result Unit String ←
+  Err(f"Types array must not contain duplicate: {last.name} and {next.name}")
+
+# The fields that the tests use, as the ISO chronology defines them.
+eras() → DurationField ← ⟨name: "eras" ∥ unitMillis: None()⟩
+years() → DurationField ← ⟨name: "years" ∥ unitMillis: Some(31556952000)⟩
+months() → DurationField ← ⟨name: "months" ∥ unitMillis: Some(2629746000)⟩
+weeks() → DurationField ← ⟨name: "weeks" ∥ unitMillis: Some(604800000)⟩
+days() → DurationField ← ⟨name: "days" ∥ unitMillis: Some(86400000)⟩
+hours() → DurationField ← ⟨name: "hours" ∥ unitMillis: Some(3600000)⟩
+
+era() → FieldType ← ⟨name: "era" ∥ unit: eras() ∥ range: None()⟩
+year() → FieldType ← ⟨name: "year" ∥ unit: years() ∥ range: None()⟩
+yearOfEra() → FieldType ← ⟨name: "yearOfEra" ∥ unit: years() ∥ range: Some(eras())⟩
+monthOfYear() → FieldType ← ⟨name: "monthOfYear" ∥ unit: months() ∥ range: Some(years())⟩
+dayOfYear() → FieldType ← ⟨name: "dayOfYear" ∥ unit: days() ∥ range: Some(years())⟩
+dayOfMonth() → FieldType ← ⟨name: "dayOfMonth" ∥ unit: days() ∥ range: Some(months())⟩
+dayOfWeek() → FieldType ← ⟨name: "dayOfWeek" ∥ unit: days() ∥ range: Some(weeks())⟩
+clockhourOfDay() → FieldType ← ⟨name: "clockhourOfDay" ∥ unit: hours() ∥ range: Some(days())⟩
+hourOfDay() → FieldType ← ⟨name: "hourOfDay" ∥ unit: hours() ∥ range: Some(days())⟩
+
+# Stands in for the ISO chronology: every field in the tests but `year` starts at 0 or 1.
+validateIso(given: Partial) → Result Unit String ←
+  low ← type ↦ if type.name = "hourOfDay" then 0 else 1
+  valid ← ((type, value)) ↦ type.name = "year" or value ≥ low(type)
+  if seq.all(valid, seq.zipShortest(given.types, given.values)) then Ok(()) else Err("Value out of range")
+
+# What `partial` says about three fields that all have the value 1.
+problem(types: Seq FieldType) → Result Partial String ← partial(types, [1,1,1], validateIso)
+
+test "constructor 1"
+  types ← [year(),dayOfYear()]
+  assert partial(types, [2005,33], validateIso) = Ok(⟨types: types ∥ values: [2005,33]⟩)
+
+test "constructor 2"
+  assert partial([], [], validateIso) = Ok(⟨types: [] ∥ values: []⟩)
+
+test "different lengths"
+  assert partial([dayOfYear()], [0,0], validateIso) = Err("Values array must be the same length as the types array")
+
+test problem
+  "ex7 a": [dayOfMonth(),year(),monthOfYear()] ⇒ Err("Types array must be in order largest-smallest: dayOfMonth < year")
+  "ex7 b": [year(),dayOfMonth(),monthOfYear()] ⇒ Err("Types array must be in order largest-smallest: dayOfMonth < monthOfYear")
+  "ex7 c": [year(),era(),monthOfYear()] ⇒ Err("Types array must be in order largest-smallest: year < era")
+  "ex7 d": [year(),dayOfMonth(),era()] ⇒ Err("Types array must be in order largest-smallest: dayOfMonth < era")
+  "ex7 e": [year(),dayOfMonth(),dayOfYear()] ⇒ Err("Types array must be in order largest-smallest: dayOfMonth < dayOfYear")
+  "ex7 f": [yearOfEra(),year(),dayOfYear()] ⇒ Err("Types array must be in order largest-smallest: yearOfEra < year")
+  "ex8 a": [era(),year(),year()] ⇒ Err("Types array must not contain duplicate: year and year")
+  "ex8 b": [era(),era(),monthOfYear()] ⇒ Err("Types array must not contain duplicate unsupported: era and era")
+  "ex8 c": [dayOfYear(),dayOfMonth(),dayOfMonth()] ⇒ Err("Types array must not contain duplicate: dayOfMonth and dayOfMonth")
+  "ex8 d": [dayOfMonth(),clockhourOfDay(),hourOfDay()] ⇒ Err("Types array must not contain duplicate: clockhourOfDay and hourOfDay")
+
+test "values are validated after the order"
+  assert partial([dayOfMonth(),dayOfWeek()], [3,0], validateIso) = Err("Value out of range")
+
+test "constructor with a chronology"
+  types ← [year(),dayOfYear()]
+  assert partial(types, [2005,33], validateIso) = Ok(⟨types: types ∥ values: [2005,33]⟩)

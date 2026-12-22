@@ -1,0 +1,9 @@
+type Key ← Num(Int) | Moment(Int)
+days(kind: Rune, day: (Int → Key)) → Seq Key ← map(day, [0,1])
+test "call"
+  assert days('M', Moment) = [Moment(0),Moment(1)]
+test "bound"
+  day ← Moment
+  assert days('M', day) = [Moment(0),Moment(1)]
+test days
+  "row": 'M', Moment ⇒ [Moment(0),Moment(1)]

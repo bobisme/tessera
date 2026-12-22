@@ -1,0 +1,8 @@
+type Type ← A(Int) | B
+f(d: Type) → Result Int String ← Ok(1)
+g(d: Type) → Type ← d
+h(d: Type) → Option Type ← Some(d)
+test "x"
+  assert g(A(2)) = A(2)
+test "y"
+  assert h(A(2)) = Some(A(2))

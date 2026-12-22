@@ -1,0 +1,33 @@
+{
+  "id": "Gson-8",
+  "project": "Gson",
+  "url": "https://github.com/google/gson/issues/817",
+  "function": "UnsafeAllocator.assertInstantiable",
+  "summary": "Refuse a class whose modifiers mark it as an interface or as abstract, with a message that names it.",
+  "cases": 3,
+  "differences": [
+    "Takes a record with the name and modifiers that the original reads from java.lang.Class by reflection.",
+    "Returns Err(UnsupportedOperation(message)) instead of throwing, and Ok(()) instead of returning void.",
+    "The upstream tests go through UnsafeAllocator.newInstance and compare only the exception class. These rows call assertInstantiable with the modifiers Java reports for the same three classes and also compare the message."
+  ],
+  "workarounds": [
+    {
+      "wanted": "modifiers & 0x200 ≠ 0",
+      "wrote": "remainder(quotient(modifiers, 0x200), 2) = 1",
+      "why": "unexpected '&'. GUIDE.md, TYPES.md and stdlib/1 have no bitwise and.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 11: unexpected '&'",
+      "cause": "Tried a bitwise and, which the language does not have.",
+      "helped": false
+    },
+    {
+      "error": "port.tes:line 11: unexpected '&'",
+      "cause": "Tried again with a decimal mask, in case the hexadecimal literal was the problem.",
+      "helped": false
+    }
+  ]
+}

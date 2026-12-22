@@ -1,0 +1,3 @@
+f(_: Int, a: Int) → Int ← a
+test "a"
+  assert f(1, 2) = 2

@@ -1,0 +1,10 @@
+# tryAll via tryFold; stops at Err, and a false is never followed by another call
+meets(version: Int, one: Int) → Result Bool String ← if one = 99 then Err("bad") else Ok(version ≥ one)
+meetsAll(version: Int, wanted: Seq Int) → Result Bool String ←
+  tryFold((passed, one) ↦ if passed then meets(version, one) else Ok(false), true, wanted)
+test meetsAll
+  "all": (5, [1,2]) ⇒ Ok(true)
+  "none": (5, []) ⇒ Ok(true)
+  "fails": (5, [1,7,2]) ⇒ Ok(false)
+  "err": (5, [1,99,7]) ⇒ Err("bad")
+  "fail before err": (5, [7,99]) ⇒ Ok(false)

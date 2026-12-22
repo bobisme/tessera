@@ -1,0 +1,4 @@
+type T ← L(Real) | N(Option T)
+f(x: Int) → Int ← x
+test "x"
+  assert f(1) = 1

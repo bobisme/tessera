@@ -1,0 +1,52 @@
+{
+  "id": "pandas-2",
+  "project": "pandas",
+  "url": "https://github.com/pandas-dev/pandas/commit/55e8891f6d33be14e0db73ac06513129503f995c",
+  "function": "_AtIndexer._convert_key and _ScalarAccessIndexer.__setitem__",
+  "summary": "Turns the key of .at into one label per axis, so that a tuple key on a Series is one label, and sets or reads that cell.",
+  "cases": 8,
+  "differences": [
+    "setAt returns a new table. The original changes the Series or DataFrame in place.",
+    "A Series or DataFrame is a list of labelled cells. The tests' MultiIndex and index of tuples are the same in this model.",
+    "Callable keys are left out.",
+    "convertKey has no is_setter argument, which only chose between a list and a tuple.",
+    "Errors are values: ValueError is NotEnoughIndexers and KeyError is NoSuchLabel. getAt gives NoSuchLabel for a key with the wrong number of labels, where the original raises TypeError.",
+    "Setting a whole new row with a key that has no column gives NoSuchLabel. The original falls back to .loc, which adds the row.",
+    "The fallback to .loc for a DataFrame with repeated labels is left out, and so are the test lines that use .loc."
+  ],
+  "workarounds": [
+    {
+      "wanted": "cells: Map (Seq Label) Int, with collections.mapLookup and collections.mapInsert",
+      "wrote": "cells: Seq Cell with type Cell ← ⟨at: Seq Label ∥ value: Int⟩, filter to look up, and append to add",
+      "why": "Seq Label is not a hashable key. Neither sequences nor variants can be map keys.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "25:9: unknown name 'mapLookup'",
+      "cause": "I had not imported std.collections.",
+      "helped": false
+    },
+    {
+      "error": "setAt: Seq Label@.../port.tes is not a hashable key",
+      "cause": "A map cannot have a sequence of variants as its key.",
+      "helped": true
+    },
+    {
+      "error": "warning: declaration 'pair' shadows an edition 1 prelude name",
+      "cause": "My test helper had the name of a built-in function. This was a warning; I renamed it.",
+      "helped": true
+    },
+    {
+      "error": "(wrong result when run) setting column-less key 1 on a DataFrame added a cell labelled Slice",
+      "cause": "My port did not treat slice(None) as every label on its axis.",
+      "helped": false
+    },
+    {
+      "error": "covers: line 47: expected data, got a function with missing arguments; reported by tessera-std:/0.1.0/1/seq.tes:line 89",
+      "cause": "I wrote (wanted, label) ↦ for a callback that gets one pair. It needs ((wanted, label)) ↦.",
+      "helped": false
+    }
+  ]
+}

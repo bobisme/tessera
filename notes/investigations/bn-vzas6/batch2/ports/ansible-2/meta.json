@@ -1,0 +1,28 @@
+{
+  "id": "ansible-2",
+  "project": "ansible",
+  "url": "https://github.com/ansible/ansible/blob/5b9418c06ca6d51507468124250bb58046886be6/lib/ansible/utils/version.py#L42",
+  "function": "_Alpha and _Numeric comparisons (__lt__, __le__, __gt__, __ge__)",
+  "summary": "Order the identifiers of a semantic version: numbers by value, text by code point, numbers before text.",
+  "cases": 25,
+  "differences": [
+    "Both operands are identifiers. Comparing with a plain str or int, or raising ValueError for another type such as None, is ruled out by the types.",
+    "Numbers are limited to 64 bits.",
+    "The cases are the first 25 assertions of test_alpha that the types allow. The rest of test_alpha and test_numeric are left out by the limit of 25."
+  ],
+  "workarounds": [
+    {
+      "wanted": "Numeric(1) < Alpha(\"a\"), with no functions at all",
+      "wrote": "sortKey(identifier) → (Int, Int, String), and lessThan, lessOrEqual, greaterThan, greaterOrEqual that compare sort keys",
+      "why": "ordering needs numbers, runes, strings or comparable tuples of the same kind, got Identifier and Identifier; use explicit sort keys for records and variants",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "ordering needs numbers, runes, strings or comparable tuples of the same kind, got Identifier@order.tes and Identifier@order.tes; use explicit sort keys for records and variants",
+      "cause": "I expected this from TYPES.md, wrote the sort key first, and confirmed the error in a scratch file.",
+      "helped": true
+    }
+  ]
+}

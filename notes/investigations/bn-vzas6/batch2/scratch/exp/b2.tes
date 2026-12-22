@@ -1,0 +1,8 @@
+use std.seq as seq
+type Scores ← Seq (Seq Real)
+k(scores: Scores, m: Scores) → Scores ←
+  a ← stack(scores)
+  b ← stack(m)
+  a × b
+test "x"
+  assert k([[1.0,2.0],[3.0,4.0]], [[1.0,0.0],[0.0,2.0]]) = [[1.0,0.0],[0.0,8.0]]

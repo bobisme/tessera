@@ -1,0 +1,7 @@
+use std.stats (mean)
+use std.seq as seq
+type Scores ← Seq (Seq Real)
+meanAll(s: Scores) → Real ← mean(seq.concat(s))
+k(scores: Scores, m: Scores) → Scores ← stack(scores) × stack(m) ÷ (meanAll(m) + 1e-7)
+test "x"
+  assert k([[1.0,2.0],[3.0,4.0]], [[0.0,0.0],[0.0,0.0]]) = [[0.0,0.0],[0.0,0.0]]

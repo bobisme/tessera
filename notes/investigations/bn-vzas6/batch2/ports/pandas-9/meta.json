@@ -1,0 +1,36 @@
+{
+  "id": "pandas-9",
+  "project": "pandas",
+  "url": "https://github.com/pandas-dev/pandas/commit/ebb727e5cd8865a7f5d6cfb4b22d3278b6bf5e6b",
+  "function": "Categorical.__contains__ and CategoricalIndex.__contains__",
+  "summary": "Tells whether a value occurs in a categorical, matching a missing value only if the dtype of the categories can hold it.",
+  "cases": 25,
+  "differences": [
+    "Keys are one variant type. The original takes any Python object.",
+    "Looking up a list returns Err. The original raises TypeError.",
+    "Both original methods are one function, because they differ only in how they store the codes. The upstream tests run on both.",
+    "The date tests use three days instead of a hundred.",
+    "If a number lies in several overlapping interval categories, the port says whether any of them is used. The original loops over what IntervalIndex.get_loc returns, which can be a slice or a mask instead of positions.",
+    "Cases after the 25th are not ported: three more from test_contains_interval, and test_contains_list."
+  ],
+  "workarounds": [
+    {
+      "wanted": "days('M', Moment)",
+      "wrote": "days('M', n ↦ Moment(n))",
+      "why": "expected a name, found ')': a constructor cannot be passed to a function defined in the program, though the built-in map accepts one.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "line 55: expected a name, found ')'",
+      "cause": "I passed a constructor as a function argument in the test table. 15 rows failed with this message.",
+      "helped": false
+    },
+    {
+      "error": "warning: declaration 'Timestamp' shadows an edition 1 prelude name",
+      "cause": "I named a constructor Timestamp. This was a warning; I renamed it Moment.",
+      "helped": true
+    }
+  ]
+}

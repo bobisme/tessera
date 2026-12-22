@@ -1,0 +1,58 @@
+{
+  "id": "Collections-1",
+  "project": "Collections",
+  "url": "https://issues.apache.org/jira/browse/COLLECTIONS-217",
+  "function": "Flat3Map.FlatMapIterator.setValue, Flat3Map.EntrySetIterator.setValue",
+  "summary": "Replace the value of the entry that a map iterator returned last, and return the old value.",
+  "cases": 8,
+  "differences": [
+    "The original changes the map in place through the iterator. This takes the map and the position of the iterator, and returns the old value with the changed map.",
+    "Uses Map, which keeps insertion order, instead of the fields key1 to key3 and value1 to value3. So it is not limited to three entries.",
+    "Returns Err(IllegalState(message)) instead of throwing IllegalStateException.",
+    "All keys have one type and all values have one type. A null key or value would need an Option.",
+    "The original has two identical copies of the method. This has one, and each of the three table rows for setting a value stands for two upstream tests.",
+    "The upstream tests move the iterator with next() and remove(). These pass the position it would have. The shared iterator tests are ported only where they call setValue, with the three-entry map as the full map."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type FlatMapIterator[key, value] ← FlatMapIterator(⟨entries: ... ∥ nextIndex: Int ∥ canRemove: Bool⟩)",
+      "wrote": "a Cursor record without the map, and the map as a separate argument",
+      "why": "type parameters require a public opaque variant (edition 1)",
+      "cost": "small"
+    },
+    {
+      "wanted": "mapFromEntries([]) as an argument in a test row",
+      "wrote": "empty() → Map Int String ← mapFromEntries([]), and empty() in the row",
+      "why": "mapFromEntries does not accept Seq Never. The other rows and the other argument fix the types, but the generic parameter gives the literal no context.",
+      "cost": "large"
+    },
+    {
+      "wanted": "the file as `tessera fmt` writes it",
+      "wrote": "the signature of setValue with the space put back in Map (Type key) (Type value)",
+      "why": "fmt writes Map (Type key)(Type value), which check then refuses: helper 'setValue': expected a symbol after Type",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "6:26: type parameters require a public opaque variant (edition 1)",
+      "cause": "Declared a transparent variant with type parameters.",
+      "helped": true
+    },
+    {
+      "error": "1:22: import 'mapEntries' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "Imported the map functions from std.collections, although they are built in.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 26: mapFromEntries does not accept Seq Never",
+      "cause": "Passed an empty map literal to a generic parameter.",
+      "helped": false
+    },
+    {
+      "error": "10: helper 'setValue': expected a symbol after Type",
+      "cause": "`tessera fmt` removed the space between two parenthesized type arguments. The file passed before formatting.",
+      "helped": false
+    }
+  ]
+}

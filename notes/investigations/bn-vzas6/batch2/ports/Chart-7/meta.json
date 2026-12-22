@@ -1,0 +1,23 @@
+{
+  "id": "Chart-7",
+  "project": "Chart",
+  "url": "https://github.com/rjust/defects4j/blob/master/framework/projects/Chart/patches/7.src.patch",
+  "function": "TimePeriodValues.updateBounds(TimePeriod, int)",
+  "summary": "Keeps track of which period in a sequence starts, ends or has its middle earliest and latest as periods are added.",
+  "cases": 25,
+  "differences": [
+    "The six indexes are a record that is passed in and returned, instead of fields that change.",
+    "No period yet is None instead of -1.",
+    "The period is read from the sequence at the given index instead of being a second argument. Every caller in the original passes that same period.",
+    "The 25 upstream assertions are grouped into 6 tests, one for each upstream test method. Two of those methods, getMinEndIndex and getMaxEndIndex, never run upstream because their names lack the prefix \"test\"."
+  ],
+  "workarounds": [
+    {
+      "wanted": "better ← (wins, best) ↦ match best, with an arm for None and one for Some(at)",
+      "wrote": "a top-level function beats(periods, wins, index, best) → Bool that holds the match, called from the lambda",
+      "why": "A lambda cannot have a match with arms on the following lines as its body. A minimal program reports: 4:20: unknown name 'wins'.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

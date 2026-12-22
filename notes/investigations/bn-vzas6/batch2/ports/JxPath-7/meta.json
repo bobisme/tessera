@@ -1,0 +1,43 @@
+{
+  "id": "JxPath-7",
+  "project": "JxPath",
+  "url": "https://issues.apache.org/jira/browse/JXPATH-93",
+  "function": "CoreOperationRelationalExpression.compute (used by >, >=, < and <=)",
+  "summary": "Compare two XPath values as numbers, where a collection passes if any of its items does.",
+  "cases": 15,
+  "differences": [
+    "Values are a variant (number, text, boolean, null, collection) instead of any Java object. Node pointers and evaluation contexts are left out, because they are cursors over a document. The resets of those cursors are left out too.",
+    "The abstract method evaluateCompare is a function argument, and the four subclasses are four functions.",
+    "NaN is None, because a Real is always finite. There is no infinity: the text 'Infinity' or '1e999' counts as NaN here and as infinity in Java.",
+    "Text is read with text.parseReal. Java's Double.parseDouble also accepts '.5', '5.', a trailing d or f, and hexadecimal floats. Those count as NaN here.",
+    "text.trim removes all Unicode white space, where Java removes characters up to U+0020.",
+    "The original puts the left items in a HashSet before comparing. That only removes duplicates, so it is left out.",
+    "The upstream tests evaluate XPath text. These call the comparison with the values that the text denotes. Only the 15 assertions that use a relational operator without = are ported, and testInfoSetTypes is split in three."
+  ],
+  "workarounds": [
+    {
+      "wanted": "one test block with the nine assertions of testInfoSetTypes",
+      "wrote": "three test blocks",
+      "why": "test graph exceeds its node budget",
+      "cost": "small"
+    },
+    {
+      "wanted": "Number(Real), with NaN as a Real",
+      "wrote": "Number(Option Real), with None for NaN, and a match on two options in compare",
+      "why": "TYPES.md: real operations produce finite values, and Tessera has no NaN or infinite values.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 20: expected a pattern, got 'as'",
+      "cause": "Named a pattern variable `as`, which is a keyword.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 39: test graph exceeds its node budget",
+      "cause": "A test with nine assertions was too large. The message gives neither the budget nor the size, and does not say that splitting the test helps.",
+      "helped": false
+    }
+  ]
+}

@@ -94,6 +94,16 @@ pub contains(value, items) ← any(item ↦ item = value, items)
 ## The first item, or None if there are none.
 pub first(items) ← get(0, items)
 
+## The first item that passes, or None if none does. Stops there.
+pub find(predicate, items) ←
+  get(countWhile(item ↦ not(predicate(item)), items), items)
+
+## The smallest item, or None if there are none. Of equal items, the first.
+pub min(items) ← if length(items) = 0 then None() else Some(fold((low, item) ↦ if item < low then item else low, items[0], items))
+
+## The largest item, or None if there are none. Of equal items, the first.
+pub max(items) ← if length(items) = 0 then None() else Some(fold((high, item) ↦ if item > high then item else high, items[0], items))
+
 ## The last item, or None if there are none.
 pub last(items) ← get(length(items) - 1, items)
 

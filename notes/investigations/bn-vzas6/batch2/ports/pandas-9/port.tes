@@ -1,0 +1,70 @@
+use std.seq as seq
+
+## Anything that can be looked up. `NumpyDatetimeNaT` and `NumpyTimedeltaNaT` are
+## `np.datetime64("NaT")` and `np.timedelta64("NaT")`; times count nanoseconds.
+pub type Key ← Nan | NoneValue | NaT | NumpyDatetimeNaT | NumpyTimedeltaNaT | Number(Real) | Text(String) | Moment(Int) | Timedelta(Int) | PeriodOrdinal(Int) | Interval(Real, Real) | KeyList(Seq Key)
+
+## Values stored as positions in `categories`, or -1 for a missing value. `kind` is
+## the one-letter kind of the dtype of `categories`.
+pub type Categorical ← ⟨kind: Rune ∥ categories: Seq Key ∥ codes: Seq Int⟩
+
+## Whether `key` is in `cat`. A list cannot be looked up.
+pub contains(cat: Categorical, key: Key) → Result Bool String ←
+  match key
+    KeyList(_) → Err("unhashable type: 'list'")
+    _ if isValidNatForDtype(key, cat.kind) → Ok(seq.contains(-1, cat.codes))
+    _ → Ok(seq.any(code ↦ code ≥ 0 and matches(key, cat.categories[code]), cat.codes))
+
+# Whether `key` is a missing value that a dtype of this kind can hold.
+isValidNatForDtype(key: Key, kind: Rune) → Bool ← match (key, kind)
+  (Nan | NoneValue | NaT, _) → true
+  (NumpyDatetimeNaT, 'M') → true
+  (NumpyTimedeltaNaT, 'm') → true
+  _ → false
+
+# An interval category, open on the left, also holds the numbers inside it.
+matches(key: Key, category: Key) → Bool ← match (key, category)
+  (Number(x), Interval(left, right)) → left < x ≤ right
+  _ → key = category
+
+# list("aabbca") with categories list("cabdef").
+letters(extra: Seq Int) → Categorical ←
+  ⟨kind: 'O' ∥ categories: map(Text, ["c","a","b","d","e","f"]) ∥ codes: seq.append([1,1,2,2,0,1], extra)⟩
+
+# A missing value and three days, instead of upstream's hundred.
+days(kind: Rune, day: (Int → Key)) → Categorical ←
+  ⟨kind: kind ∥ categories: map(day, [0,1,2]) ∥ codes: [-1,0,1,2]⟩
+
+# IntervalIndex.from_breaks(range(3))
+intervals() → Categorical ←
+  ⟨kind: 'O' ∥ categories: [Interval(0.0,1.0),Interval(1.0,2.0)] ∥ codes: [0,1]⟩
+
+numbers() → Categorical ←
+  ⟨kind: 'i' ∥ categories: map(Number, [1.0,2.0,3.0]) ∥ codes: [0,1,2]⟩
+
+test contains
+  "a": letters([]), Text("a") ⇒ Ok(true)
+  "z": letters([]), Text("z") ⇒ Ok(false)
+  "e": letters([]), Text("e") ⇒ Ok(false)
+  "nan": letters([]), Nan ⇒ Ok(false)
+  "code 0": letters([]), Number(0.0) ⇒ Ok(false)
+  "code 1": letters([]), Number(1.0) ⇒ Ok(false)
+  "nan is there": letters([-1]), Nan ⇒ Ok(true)
+  "datetime nan": days('M', n ↦ Moment(n)), Nan ⇒ Ok(true)
+  "datetime None": days('M', n ↦ Moment(n)), NoneValue ⇒ Ok(true)
+  "datetime NaT": days('M', n ↦ Moment(n)), NaT ⇒ Ok(true)
+  "datetime datetime64": days('M', n ↦ Moment(n)), NumpyDatetimeNaT ⇒ Ok(true)
+  "datetime timedelta64": days('M', n ↦ Moment(n)), NumpyTimedeltaNaT ⇒ Ok(false)
+  "timedelta nan": days('m', n ↦ Timedelta(n)), Nan ⇒ Ok(true)
+  "timedelta None": days('m', n ↦ Timedelta(n)), NoneValue ⇒ Ok(true)
+  "timedelta NaT": days('m', n ↦ Timedelta(n)), NaT ⇒ Ok(true)
+  "timedelta datetime64": days('m', n ↦ Timedelta(n)), NumpyDatetimeNaT ⇒ Ok(false)
+  "timedelta timedelta64": days('m', n ↦ Timedelta(n)), NumpyTimedeltaNaT ⇒ Ok(true)
+  "period nan": days('O', n ↦ PeriodOrdinal(n)), Nan ⇒ Ok(true)
+  "period None": days('O', n ↦ PeriodOrdinal(n)), NoneValue ⇒ Ok(true)
+  "period NaT": days('O', n ↦ PeriodOrdinal(n)), NaT ⇒ Ok(true)
+  "period datetime64": days('O', n ↦ PeriodOrdinal(n)), NumpyDatetimeNaT ⇒ Ok(false)
+  "period timedelta64": days('O', n ↦ PeriodOrdinal(n)), NumpyTimedeltaNaT ⇒ Ok(false)
+  "Interval(0, 1)": intervals(), Interval(0.0, 1.0) ⇒ Ok(true)
+  "1.5": intervals(), Number(1.5) ⇒ Ok(true)
+  "Interval(0.5, 1.5)": intervals(), Interval(0.5, 1.5) ⇒ Ok(false)

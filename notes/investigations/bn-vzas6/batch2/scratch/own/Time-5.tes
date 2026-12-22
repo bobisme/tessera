@@ -1,0 +1,81 @@
+use std.seq as seq
+
+type Field ← Years | Months | Weeks | Days | Hours | Minutes | Seconds | Millis
+
+## The fields that a period can hold, largest first.
+type PeriodType ← Seq Field
+
+## A value for each field of the period's type, in order.
+type Period ← Seq (Field, Int)
+
+type Error ← TooLarge(Int) | MissingYearsOrMonths
+
+## Carry small units into larger ones: 12 months to a year, 7 days to a week,
+## 24 hours to a day. Days never become months.
+normalizedStandard(period: Period, type: PeriodType) → Result Period Error ←
+  (_, clock) ← split(total(period, inMillis), type, inMillis)?
+  (left, calendar) ← split(total(period, inMonths), type, inMonths)?
+  if left = 0 then Ok(seq.append(calendar, clock)) else Err(MissingYearsOrMonths)
+
+total(period: Period, size: (Field → Int)) → Int ←
+  sum(map(((field, value)) ↦ value × size(field), period))
+
+## Divide `amount` among the fields that have a size, largest first. Also returns what is left.
+split(amount: Int, fields: PeriodType, size: (Field → Int)) → Result (Int, Period) Error ←
+  tryFold(((left, done), field) ↦ give(left, done, field, size(field)), (amount, []), filter(field ↦ size(field) > 0, fields))
+
+give(left: Int, done: Period, field: Field, size: Int) → Result (Int, Period) Error ←
+  count ← quotient(left, size)
+  if - 2147483648 ≤ count ≤ 2147483647 then Ok((left - count × size, seq.append(done, [(field,count)]))) else Err(TooLarge(count))
+
+## 0 for a field that is not a number of months.
+inMonths(field: Field) → Int ← match field
+  Years → 12
+  Months → 1
+  _ → 0
+
+## 0 for a field whose length varies.
+inMillis(field: Field) → Int ← match field
+  Weeks → 604_800_000
+  Days → 86_400_000
+  Hours → 3_600_000
+  Minutes → 60_000
+  Seconds → 1_000
+  Millis → 1
+  Years | Months → 0
+
+standard() → PeriodType ← [Years,Months,Weeks,Days,Hours,Minutes,Seconds,Millis]
+dayTime() → PeriodType ← [Days,Hours,Minutes,Seconds,Millis]
+yearMonthDayTime() → PeriodType ← [Years,Months,Days,Hours,Minutes,Seconds,Millis]
+
+# A period with every field, from its eight values.
+period(values: Seq Int) → Period ← seq.zipShortest(standard(), values)
+
+normalized(values: Seq Int, type: PeriodType) → Result (Seq Int) Error ←
+  result ← normalizedStandard(period(values), type)?
+  Ok(map(((_, value)) ↦ value, result))
+
+test normalized
+  "yearMonth1": ([1,15,0,0,0,0,0,0], standard()) ⇒ Ok([2,3,0,0,0,0,0,0])
+  "yearMonth2": ([2147483647,15,0,0,0,0,0,0], standard()) ⇒ Err(TooLarge(2147483648))
+  "weekDay1": ([0,0,1,12,0,0,0,0], standard()) ⇒ Ok([0,0,2,5,0,0,0,0])
+  "weekDay2": ([0,0,2147483647,7,0,0,0,0], standard()) ⇒ Err(TooLarge(2147483648))
+  "yearMonthWeekDay": ([1,15,1,12,0,0,0,0], standard()) ⇒ Ok([2,3,2,5,0,0,0,0])
+  "yearMonthDay": ([1,15,0,36,0,0,0,0], standard()) ⇒ Ok([2,3,5,1,0,0,0,0])
+  "negative": ([0,0,0,0,2,-10,0,0], standard()) ⇒ Ok([0,0,0,0,1,50,0,0])
+  "fullNegative": ([0,0,0,0,1,-70,0,0], standard()) ⇒ Ok([0,0,0,0,0,-10,0,0])
+  "periodType_yearMonth3": ([1,15,3,4,0,0,0,0], dayTime()) ⇒ Err(MissingYearsOrMonths)
+  "periodType_weekDay3": ([0,0,1,12,0,0,0,0], dayTime()) ⇒ Ok([19,0,0,0,0])
+  "periodType_yearMonthWeekDay": ([1,15,1,12,0,0,0,0], yearMonthDayTime()) ⇒ Ok([2,3,19,0,0,0,0])
+  "periodType_yearMonthDay": ([1,15,0,36,27,0,0,0], yearMonthDayTime()) ⇒ Ok([2,3,37,3,0,0,0])
+  "periodType_months1": ([1,15,0,0,0,0,0,0], [Months]) ⇒ Ok([27])
+  "periodType_months2": ([-2,15,0,0,0,0,0,0], [Months]) ⇒ Ok([-9])
+  "periodType_months3": ([0,4,0,0,0,0,0,0], [Months]) ⇒ Ok([4])
+  "periodType_years": ([1,15,0,0,0,0,0,0], [Years]) ⇒ Err(MissingYearsOrMonths)
+  "periodType_monthsWeeks": ([2,4,6,0,0,0,0,0], [Months,Weeks,Days]) ⇒ Ok([28,6,0])
+
+test "own input Time-5"
+  assert normalized([0,-13,0,0,49,61,61,1001], standard()) = Ok([-1,-1,0,2,2,2,2,1])
+  assert normalized([0,0,0,1,1,0,0,0], [Hours]) = Ok([25])
+  assert normalized([0,0,0,0,0,0,0,5], [Hours]) = Ok([0])
+  assert normalized([0,1,2147483647,0,0,0,0,0], [Days]) = Err(TooLarge(15032385529))

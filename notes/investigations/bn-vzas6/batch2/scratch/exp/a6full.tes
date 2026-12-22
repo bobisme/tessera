@@ -1,0 +1,103 @@
+use std.math as math
+use std.seq as seq
+use std.text as text
+
+pub type Verdict ← ⟨meets: Bool ∥ warnings: Seq String⟩
+
+## Why two versions have no order: one is empty, or a number meets a word.
+pub type VersionError ← EmptyVersion | MixedParts
+
+## Whether a version meets every requirement in a list separated by commas. Each
+## starts with ==, =, !=, >, >=, < or <=, or means == if it has no operator.
+## A version or requirement of * always passes. `parent` is the collection that
+## asks: if the installed version is unknown, it gets a warning.
+pub meetsRequirements(collection: String, version: String, requirements: String, parent: Option String) → Result Verdict VersionError ←
+  wanted ← text.splitOn(requirements, ",")
+  match (version, parent)
+    ("*", Some(name)) → Ok(⟨meets: true ∥ warnings: map(one ↦ unknownVersion(collection, one, name), filter(one ↦ parseRequirement(one).1 ≠ "*", wanted))⟩)
+    ("*", None) → Ok(⟨meets: true ∥ warnings: []⟩)
+    _ → Ok(⟨meets: meetsAll(version, wanted)? ∥ warnings: []⟩)
+
+unknownVersion(collection: String, requirement: String, parent: String) → String ←
+  f"Failed to validate the collection requirement '{collection}:{requirement}' for {parent} when the existing install does not have a version set, the collection may not work."
+
+# Stops at the first requirement that fails, so a later one cannot be an error.
+meetsAll(version: String, wanted: Seq String) → Result Bool VersionError ←
+  tryFold((passed, one) ↦ if passed then meets(version, one) else Ok(false), true, wanted)
+
+meets(version: String, requirement: String) → Result Bool VersionError ←
+  match parseRequirement(requirement)
+    (_, "*") → Ok(true)
+    (operator, other) → Ok(holds(operator, compareVersions(version, other)?))
+
+parseRequirement(requirement: String) → (String, String) ←
+  match seq.first(filter(operator ↦ text.startsWith(requirement, operator), ["!=","==",">=","<=","=",">","<"]))
+    Some(operator) → (operator, text.removePrefix(requirement, operator))
+    None → ("==", requirement)
+
+holds(operator: String, order: Int) → Bool ←
+  match operator
+    "!=" → order ≠ 0
+    ">=" → order ≥ 0
+    ">" → order > 0
+    "<=" → order ≤ 0
+    "<" → order < 0
+    _ → order = 0
+
+# A number is its digits without leading zeros, so it can have any size.
+type Part ← Number(String) | Word(String)
+
+## -1, 0 or 1, by the first part that differs, as LooseVersion in Python does.
+pub compareVersions(a: String, b: String) → Result Int VersionError ←
+  left ← versionParts(a)
+  right ← versionParts(b)
+  match seq.first(filter(((x, y)) ↦ x ≠ y, seq.zipShortest(left, right)))
+    _ if a = "" or b = "" → Err(EmptyVersion)
+    Some((Number(x), Number(y))) → Ok(if (length(x), x) < (length(y), y) then - 1 else 1)
+    Some((Word(x), Word(y))) → Ok(if x < y then - 1 else 1)
+    Some(_) → Err(MixedParts)
+    None → Ok(math.sign(length(left) - length(right)))
+
+type Kind ← Digit | Letter | Dot | Other
+
+# "1.0rc-1" has the parts 1, 0, rc, - and 1.
+versionParts(version: String) → Seq Part ←
+  runs ← fold(addRune, [], toRunes(version))
+  map(((kind, run)) ↦ if kind = Digit then Number(text.span(rune ↦ rune = '0', run).1) else Word(run), filter(((kind, _)) ↦ kind ≠ Dot, runs))
+
+addRune(runs: Seq (Kind, String), rune: Rune) → Seq (Kind, String) ←
+  kind ← kindOf(rune)
+  match seq.last(runs)
+    Some((last, run)) if last = kind → seq.append(slice(0, length(runs) - 1, runs), [(kind,f"{run}{rune}")])
+    _ → seq.append(runs, [(kind,f"{rune}")])
+
+kindOf(rune: Rune) → Kind ←
+  match rune
+    '0' .. '9' → Digit
+    'a' .. 'z' → Letter
+    '.' → Dot
+    _ → Other
+
+# As add_requirement in the original: keep the versions that meet a requirement.
+kept(versions: Seq String, requirement: String, parent: Option String) → Seq String ←
+  filter(version ↦ meetsRequirements("namespace.name", version, requirement, parent) = Ok(⟨meets: true ∥ warnings: []⟩), versions)
+
+test kept
+  "from a name": (["2.0.0","2.0.1","2.0.2","2.0.3","2.0.4","2.0.5"], "!=2.0.2", None()) ⇒ ["2.0.0","2.0.1","2.0.3","2.0.4","2.0.5"]
+  "any": (["1.0.0","1.0.1"], "*", None()) ⇒ ["1.0.0","1.0.1"]
+  "between": (["1.0.0","1.0.5","1.1.0"], ">1.0.0,<1.1.0", None()) ⇒ ["1.0.5"]
+  "up to": (["1.0.0","1.0.5","1.1.0"], ">1.0.0,<=1.0.5", None()) ⇒ ["1.0.5"]
+  "at least": (["1.0.0","1.0.5","1.1.0"], ">=1.1.0", None()) ⇒ ["1.1.0"]
+  "other than": (["1.0.0","1.0.5","1.1.0"], "!=1.1.0", None()) ⇒ ["1.0.0","1.0.5"]
+  "exactly": (["1.0.0","1.0.5","1.1.0"], "==1.0.5", None()) ⇒ ["1.0.5"]
+  "no operator": (["1.0.0","1.0.5","1.1.0"], "1.0.5", None()) ⇒ ["1.0.5"]
+  "shorter": (["1.0.0","2.0.0","3.0.0"], ">=2", None()) ⇒ ["2.0.0","3.0.0"]
+  "wildcard for an unknown version": (["*"], "*", Some("namespace.name")) ⇒ ["*"]
+  "conflict": (["1.0.0","1.0.1"], "==1.0.2", None()) ⇒ []
+  "conflict with a parent": (["1.0.0","1.0.1"], "1.0.2", Some("namespace.collection2")) ⇒ []
+  "conflict when installed": (["1.0.0","1.0.1"], "1.0.2", None()) ⇒ []
+  "conflict when installed, with a parent": (["1.0.0","1.0.1"], "1.0.2", Some("namespace.collection2")) ⇒ []
+
+test "a requirement on an unknown installed version"
+  warning ← "Failed to validate the collection requirement 'namespace.name:1.0.0' for parent.collection when the existing install does not have a version set, the collection may not work."
+  assert meetsRequirements("namespace.name", "*", "1.0.0", Some("parent.collection")) = Ok(⟨meets: true ∥ warnings: [warning]⟩)

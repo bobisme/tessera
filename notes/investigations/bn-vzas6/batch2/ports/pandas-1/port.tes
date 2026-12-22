@@ -1,0 +1,31 @@
+## A dtype. NumPy, sparse and masked ones carry NumPy's one-letter kind.
+pub type Dtype ← Numpy(Rune) | Sparse(Rune) | Masked(Rune) | StringDtype | DatetimeTz | Period | Interval | Categorical
+
+kind(dtype: Dtype) → Rune ← match dtype
+  Numpy(letter) → letter
+  Sparse(letter) → letter
+  Masked(letter) → letter
+  DatetimeTz → 'M'
+  StringDtype | Period | Interval | Categorical → 'O'
+
+## Whether a dtype is the string dtype. Pass None if there is no dtype.
+pub isStringDtype(dtype: Option Dtype) → Bool ← match dtype
+  None → false
+  # These have kind 'O' but do not hold strings.
+  Some(Period | Interval | Categorical) → false
+  Some(other) →
+    match kind(other)
+      'O' | 'S' | 'U' → true
+      _ → false
+
+test isStringDtype
+  "int": Some(Numpy('i')) ⇒ false
+  "Series([1, 2])": Some(Numpy('i')) ⇒ false
+  "str": Some(Numpy('U')) ⇒ true
+  "object": Some(Numpy('O')) ⇒ true
+  "np.array(['a', 'b'])": Some(Numpy('U')) ⇒ true
+  "StringDtype()": Some(StringDtype) ⇒ true
+  "pd.array(['a', 'b'], dtype='string')": Some(StringDtype) ⇒ true
+  "CategoricalDtype()": Some(Categorical) ⇒ false
+  "PeriodDtype('D')": Some(Period) ⇒ false
+  "IntervalDtype()": Some(Interval) ⇒ false

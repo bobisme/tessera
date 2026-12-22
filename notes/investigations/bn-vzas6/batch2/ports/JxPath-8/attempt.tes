@@ -1,0 +1,46 @@
+use std.seq as seq
+use std.text as text
+
+## What an XPath expression can evaluate to. None is a number that is NaN.
+## A collection can hold collections, to any depth.
+pub type Value ← Number(Option Real) | Text(String) | Boolean(Bool) | Null | Collection(Seq Value)
+
+pub greaterThan(left: Value, right: Value) → Bool ← compute(order ↦ order > 0, left, right)
+
+pub lessThan(left: Value, right: Value) → Bool ← compute(order ↦ order < 0, left, right)
+
+# A collection passes if any of its items does, and an item can be a collection
+# itself. With a collection only on the right, the operands change places.
+compute(evaluateCompare: (Int → Bool), left: Value, right: Value) → Bool ← match (left, right)
+  (Collection(lefts), Collection(rights)) → seq.any(b ↦ seq.any(a ↦ compute(evaluateCompare, a, b), lefts), rights)
+  (Collection(lefts), _) → seq.any(a ↦ compute(evaluateCompare, a, right), lefts)
+  (_, Collection(rights)) → seq.any(b ↦ compute(evaluateCompare, b, left), rights)
+  _ → match (doubleValue(left), doubleValue(right))
+    (Some(l), Some(r)) → evaluateCompare(if l = r then 0 else if l < r then -1 else 1)
+    _ → false
+
+# True is 0 and false is 1, as in the original.
+doubleValue(value: Value) → Option Real ← match value
+  Number(number) → number
+  Boolean(flag) → Some(if flag then 0.0 else 1.0)
+  Text(string) → parseDouble(string)
+  Null → Some(0.0)
+  Collection(_) → None
+
+parseDouble(string: String) → Option Real ← match text.parseReal(text.trim(string))
+  _ if string = "" → Some(0.0)
+  Ok(number) → Some(number)
+  Err(_) → None
+
+nan() → Value ← Number(None)
+
+test "testNan"
+  assert greaterThan(nan(), nan()) = false
+  assert lessThan(nan(), nan()) = false
+  assert greaterThan(nan(), Number(Some(0.0))) = false
+  assert lessThan(nan(), Number(Some(0.0))) = false
+  assert greaterThan(nan(), Number(Some(1.0))) = false
+  assert lessThan(nan(), Number(Some(1.0))) = false
+
+test "a nested collection"
+  assert greaterThan(Collection([Collection([Number(Some(2.0))])]), Number(Some(1.0))) = true

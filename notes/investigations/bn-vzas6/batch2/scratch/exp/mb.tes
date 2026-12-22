@@ -1,0 +1,4 @@
+use std.seq as seq
+g(v: Real) → Real ← match ()
+  _ → v
+# 8: lessThan on -Infinity

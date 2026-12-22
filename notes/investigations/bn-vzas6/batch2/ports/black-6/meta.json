@@ -1,0 +1,45 @@
+{
+  "id": "black-6",
+  "project": "black",
+  "url": "https://github.com/psf/black/blob/f8617f975d56e81cfb4070ce65584f7b29a77e7a/black.py#L769",
+  "function": "get_parser_configs",
+  "summary": "Choose which Python grammars, and which treatment of `async`, to try for a set of target versions.",
+  "cases": 4,
+  "differences": [
+    "Target versions are a sequence, not a set. Duplicates and order do not change the result.",
+    "A grammar is a named case, not a parser table.",
+    "TokenizerConfig is one Boolean field of ParserConfig, always written out instead of defaulting to False.",
+    "Upstream tests this function only through lib2to3_parse. The 4 cases are the 4 version sets in test_lib2to3_parse, with expected values read from the code.",
+    "The same fix also changed generate_tokens, Driver and lib2to3_parse, which are not ported."
+  ],
+  "workarounds": [
+    {
+      "wanted": "targetVersions: Set TargetVersion, with containsKey(feature, versionToFeatures(version))",
+      "wrote": "targetVersions: Seq TargetVersion, with seq.contains(feature, versionToFeatures(version))",
+      "why": "TargetVersion@port.tes is not a hashable key: a variant, even without payloads, cannot be in a Set or be a Map key",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:1:22: import 'containsKey' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "TYPES.md says these are also available through std.collections, so I imported them by name. The error names one import at a time, so it took one round per name.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:1:22: import 'setFromItems' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "TYPES.md says these are also available through std.collections, so I imported them by name. The error names one import at a time, so it took one round per name.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:25: helper 'getParserConfigs': TargetVersion@port.tes is not a hashable key",
+      "cause": "Set of a variant type. The message does not say which types can be keys or suggest a Seq.",
+      "helped": true
+    },
+    {
+      "error": "argument 1: element 1: TargetVersion@port.tes must be constructed inside a Tessera program",
+      "cause": "`run --only` cannot take a variant as input. I ran a scratch copy with a main() that builds it.",
+      "helped": true
+    }
+  ]
+}

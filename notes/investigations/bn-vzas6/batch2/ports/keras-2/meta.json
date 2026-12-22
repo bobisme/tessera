@@ -1,0 +1,23 @@
+{
+  "id": "keras-2",
+  "project": "keras",
+  "url": "https://github.com/keras-team/keras/commit/c24d16af155e20976bdf61e468ba760408e676ff",
+  "function": "in_top_k (numpy backend)",
+  "summary": "Tells for each row of predictions whether the target class is among the k largest.",
+  "cases": 3,
+  "differences": [
+    "Ties go to the class that comes first. The original uses NumPy's default argsort, which does not promise an order for ties.",
+    "Different numbers of rows and targets fail a precondition. The original broadcasts if one of them is 1, and otherwise raises an error.",
+    "A negative k gives false everywhere. The original slices from the end, so it leaves out the last -k classes.",
+    "Predictions are 64-bit. The upstream tests use 32-bit ones.",
+    "Upstream's test compares backends on random and on tied predictions, with no fixed answers. It is a property here that compares with counting the classes that rank above, and two tests with fixed predictions were added."
+  ],
+  "workarounds": [],
+  "attempts": [
+    {
+      "error": "(no error) the property passed, but rejected 1501 of 1601 draws",
+      "cause": "I drew the target and k freely and required them to be in range. Close to the limit of 2,000 rejections, so I now draw any Int and take it modulo the row length.",
+      "helped": true
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+use std.math (remainder)
+
+## What assertInstantiable reads from a java.lang.Class.
+pub type Class ← ⟨name: String ∥ modifiers: Int⟩
+pub type UnsupportedOperation ← UnsupportedOperation(String)
+
+## Refuse a class that the unsafe allocator cannot make an instance of.
+pub assertInstantiable(c: Class) → Result Unit UnsupportedOperation ← match ()
+  _ if isInterface(c.modifiers) → Err(UnsupportedOperation(f"Interface can't be instantiated! Interface name: {c.name}"))
+  _ if isAbstract(c.modifiers) → Err(UnsupportedOperation(f"Abstract class can't be instantiated! Class name: {c.name}"))
+  _ → Ok(())
+
+# A bit test, spelled with arithmetic: there is no bitwise and.
+isInterface(modifiers: Int) → Bool ← remainder(quotient(modifiers, 0x200), 2) = 1
+isAbstract(modifiers: Int) → Bool ← remainder(quotient(modifiers, 0x400), 2) = 1
+
+# java.lang.reflect.Modifier: public 1, static 8, interface 512, abstract 1024.
+test assertInstantiable
+  "testInterfaceInstantiation": ⟨name: "UnsafeAllocatorInstantiationTest$Interface" ∥ modifiers: 1545⟩ ⇒ Err(UnsupportedOperation("Interface can't be instantiated! Interface name: UnsafeAllocatorInstantiationTest$Interface"))
+  "testAbstractClassInstantiation": ⟨name: "UnsafeAllocatorInstantiationTest$AbstractClass" ∥ modifiers: 1033⟩ ⇒ Err(UnsupportedOperation("Abstract class can't be instantiated! Class name: UnsafeAllocatorInstantiationTest$AbstractClass"))
+  "testConcreteClassInstantiation": ⟨name: "UnsafeAllocatorInstantiationTest$ConcreteClass" ∥ modifiers: 9⟩ ⇒ Ok(())

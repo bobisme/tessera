@@ -1,0 +1,44 @@
+## A Java type. A class name identifies the class; `primitive` is true for int, void and so on.
+## An owner has at most one item, an element exactly one: a variant can only contain itself through a Seq.
+pub type Type ← Class(⟨name: String ∥ primitive: Bool⟩) | Parameterized(⟨owner: Seq Type ∥ raw: String ∥ arguments: Seq Type⟩) | GenericArray(Seq Type) | Variable(⟨declaredBy: String ∥ name: String⟩) | Wildcard(⟨upper: Seq Type ∥ lower: Seq Type⟩)
+
+pub type TypeError ← IllegalArgument()
+
+## An unknown type that extends `bound`. For Object this is `?`.
+pub subtypeOf(bound: Type) → Result Type TypeError ← match bound
+  Wildcard(bounds) → wildcard(bounds.upper, [])
+  _ → wildcard([bound], [])
+
+## An unknown supertype of `bound`.
+pub supertypeOf(bound: Type) → Result Type TypeError ← match bound
+  Wildcard(bounds) → wildcard([object()], bounds.lower)
+  _ → wildcard([object()], [bound])
+
+# Java allows one upper bound and at most one lower bound, and with a lower
+# bound the upper one is Object. No bound can be primitive.
+wildcard(upper: Seq Type, lower: Seq Type) → Result Type TypeError ← match (upper, lower)
+  ([bound], []) if not(isPrimitive(bound)) → Ok(Wildcard(⟨upper: upper ∥ lower: lower⟩))
+  ([top], [bound]) if top = object() and not(isPrimitive(bound)) → Ok(Wildcard(⟨upper: upper ∥ lower: lower⟩))
+  _ → Err(IllegalArgument())
+
+isPrimitive(type: Type) → Bool ← match type
+  Class(class) → class.primitive
+  _ → false
+
+object() → Type ← class("java.lang.Object")
+
+class(name: String) → Type ← Class(⟨name: name ∥ primitive: false⟩)
+
+number() → Type ← class("java.lang.Number")
+
+test "testDoubleSupertype"
+  assert supertypeOf(number()) = supertypeOf(getOr(supertypeOf(number()), number()))
+
+test "testDoubleSubtype"
+  assert subtypeOf(number()) = subtypeOf(getOr(subtypeOf(number()), number()))
+
+test "testSuperSubtype"
+  assert subtypeOf(object()) = supertypeOf(getOr(subtypeOf(number()), number()))
+
+test "testSubSupertype"
+  assert subtypeOf(object()) = subtypeOf(getOr(supertypeOf(number()), number()))

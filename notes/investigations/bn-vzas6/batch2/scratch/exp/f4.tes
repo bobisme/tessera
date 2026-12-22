@@ -1,0 +1,4 @@
+type Same[node] ← Type node × Type node → Bool
+f(x: Int) → Int ← x
+test "x"
+  assert f(1) = 1

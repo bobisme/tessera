@@ -1,0 +1,10 @@
+use std.seq as seq
+type Period ← ⟨start: Int ∥ end: Int⟩
+type Bounds ← ⟨lo: Option Int ∥ hi: Option Int⟩
+updateBounds(periods: Seq Period, bounds: Bounds, index: Int) → Bounds ←
+  better ← (wins, best) ↦ if best = None or wins(periods[index], periods[getOr(best, index)]) then Some(index) else best
+  ⟨lo: better((a, b) ↦ a.start < b.start, bounds.lo) ∥ hi: better((a, b) ↦ a.start > b.start, bounds.hi)⟩
+run(ps: Seq Period) → Bounds ← fold((b, i) ↦ updateBounds(ps, b, i), ⟨lo: None ∥ hi: None⟩, seq.range(0, length(ps)))
+test "x"
+  assert run([⟨start:100∥end:200⟩,⟨start:300∥end:400⟩,⟨start:0∥end:50⟩]) = ⟨lo: Some(2) ∥ hi: Some(1)⟩
+  assert run([]) = ⟨lo: None ∥ hi: None⟩

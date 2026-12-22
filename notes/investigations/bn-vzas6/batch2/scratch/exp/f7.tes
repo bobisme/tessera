@@ -1,0 +1,4 @@
+use std.seq as seq
+f(s: Seq (Seq Int)) → Seq (Seq Int) ← s × s
+test "x"
+  assert f([[1],[2]]) = [[1],[4]]

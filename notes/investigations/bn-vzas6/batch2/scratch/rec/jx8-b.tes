@@ -1,0 +1,35 @@
+use std.seq as seq
+
+# JxPath-8/10 without recursion: a worklist of pairs, one level per round.
+type Value ← Number(Option Real) | Collection(Seq Value)
+
+compute(evaluateCompare: (Int → Bool), left: Value, right: Value) → Bool ←
+  match loopFuel(expandAll, 9223372036854775807, [(left,right)])
+    Ok(pairs) → seq.any(((l, r)) ↦ compareLeaves(evaluateCompare, l, r), pairs)
+    Err(_) → false
+
+expandAll(pairs: Seq (Value, Value)) → Transition (Seq (Value, Value)) ←
+  next ← seq.concat(map(expand, pairs))
+  if next = pairs then Stop(pairs) else Continue(next)
+
+expand(pair: (Value, Value)) → Seq (Value, Value) ← match pair
+  (Collection(lefts), Collection(rights)) → seq.concat(map(r ↦ map(l ↦ (l, r), lefts), rights))
+  (Collection(lefts), right) → map(l ↦ (l, right), lefts)
+  (left, Collection(rights)) → map(r ↦ (r, left), rights)
+  _ → [pair]
+
+compareLeaves(evaluateCompare: (Int → Bool), left: Value, right: Value) → Bool ← match (left, right)
+  (Number(Some(l)), Number(Some(r))) → evaluateCompare(if l = r then 0 else if l < r then -1 else 1)
+  _ → false
+
+n(x: Real) → Value ← Number(Some(x))
+gt(l: Value, r: Value) → Bool ← compute(o ↦ o > 0, l, r)
+
+test "nested"
+  assert gt(Collection([Collection([n(2.0)])]), n(1.0)) = true
+  assert gt(n(1.0), Collection([Collection([n(2.0)])])) = true
+  assert gt(n(3.0), Collection([Collection([n(2.0)])])) = false
+test "more"
+  assert gt(Collection([]), n(0.0)) = false
+  assert gt(Number(None), n(0.0)) = false
+  assert gt(Collection([n(1.0),Collection([n(5.0)])]), Collection([n(4.0)])) = true

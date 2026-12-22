@@ -1,0 +1,5 @@
+use std.text as text
+f(n: Int) → String ← f"{text.padStart(f"{n}", 2, '0')}:{text.padStart(text.formatInt(n), 2, '0')}"
+g(n: Int) → String ← f"{n:02}"
+test "a"
+  assert f(1) = "01:01"

@@ -1,0 +1,3 @@
+f(x: Int) → Bool ← Some((a, b) ↦ a + b) = None
+test "x"
+  assert f(1) = false

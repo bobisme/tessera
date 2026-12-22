@@ -1,0 +1,77 @@
+use std.seq as seq
+
+## A label on an axis. `Slice` is `slice(None)`, which selects a whole axis.
+pub type Label ← Number(Int) | Text(String) | Tuple(Seq Label) | Slice
+
+## The labels of a cell, one per axis, and its value.
+pub type Cell ← ⟨at: Seq Label ∥ value: Int⟩
+
+## A Series (one dimension) or a DataFrame (two). No two cells have the same labels.
+pub type Table ← ⟨ndim: Int ∥ cells: Seq Cell⟩
+
+pub type AtError ← NotEnoughIndexers | NoSuchLabel
+
+## One label per axis. In a Series, a key of several parts is a single tuple label.
+pub convertKey(ndim: Int, key: Seq Label) → Seq Label ←
+  if ndim = 1 and length(key) > 1 then [Tuple(key)] else key
+
+# `key` for the first axis, and all of every other axis.
+tuplify(ndim: Int, key: Label) → Seq Label ←
+  map(axis ↦ if axis = 0 then key else Slice, seq.range(0, ndim))
+
+## `table.at[key]`
+pub getAt(table: Table, key: Label) → Result Int AtError ←
+  parts ← match key
+    Tuple(labels) → labels
+    _ → [key]
+  labels ← convertKey(table.ndim, parts)
+  match filter(cell ↦ cell.at = labels, table.cells)
+    [found,..] → Ok(found.value)
+    [] → Err(NoSuchLabel)
+
+## `table.at[key] = value`. A `Slice` sets every cell along its axis. Other keys
+## that are not there yet add a cell.
+pub setAt(table: Table, key: Label, value: Int) → Result Table AtError ←
+  parts ← match key
+    Tuple(labels) → labels
+    _ → tuplify(table.ndim, key)
+  labels ← convertKey(table.ndim, parts)
+  selected ← map(cell ↦ covers(labels, cell.at), table.cells)
+  match ()
+    _ if length(labels) ≠ table.ndim → Err(NotEnoughIndexers)
+    _ if seq.contains(true, selected) → Ok(⟨table ∥ cells: map(cell ↦ if covers(labels, cell.at) then ⟨cell ∥ value: value⟩ else cell, table.cells)⟩)
+    _ if seq.contains(Slice, labels) → Err(NoSuchLabel)
+    _ → Ok(⟨table ∥ cells: seq.append(table.cells, [⟨at:labels∥value:value⟩])⟩)
+
+covers(labels: Seq Label, at: Seq Label) → Bool ←
+  seq.all(((wanted, label)) ↦ wanted = Slice or wanted = label, seq.zipShortest(labels, at))
+
+labelled(a: Int, b: Int) → Label ← Tuple([Number(a),Number(b)])
+
+inColumn(row: Label, column: String) → Label ← Tuple([row,Text(column)])
+
+# DataFrame({"a": [1, 2]}, index=...), whose two rows have the given labels.
+frame(first: Label, second: Label) → Table ←
+  ⟨ndim: 2 ∥ cells: [⟨at:[first,Text("a")]∥value:1⟩,⟨at:[second,Text("a")]∥value:2⟩]⟩
+
+# df["a"] of that frame.
+series(first: Label, second: Label) → Table ←
+  ⟨ndim: 1 ∥ cells: [⟨at:[first]∥value:1⟩,⟨at:[second]∥value:2⟩]⟩
+
+setThenGet(table: Table, key: Label, value: Int) → Result Int AtError ← getAt(setAt(table, key, value)?, key)
+
+test "at with tuple index, get"
+  assert getAt(frame(labelled(1, 2), labelled(3, 4)), inColumn(labelled(1, 2), "a")) = Ok(1)
+  assert getAt(series(labelled(1, 2), labelled(3, 4)), labelled(1, 2)) = Ok(1)
+
+test "at with tuple index, set"
+  assert setThenGet(frame(labelled(1, 2), labelled(3, 4)), inColumn(labelled(1, 2), "a"), 2) = Ok(2)
+  assert setThenGet(series(labelled(1, 2), labelled(3, 4)), labelled(1, 2), 3) = Ok(3)
+
+test "multiindex at, get"
+  assert getAt(frame(labelled(1, 3), labelled(2, 4)), inColumn(labelled(1, 3), "a")) = Ok(1)
+  assert getAt(series(labelled(1, 3), labelled(2, 4)), labelled(1, 3)) = Ok(1)
+
+test "multiindex at, set"
+  assert setThenGet(frame(labelled(1, 3), labelled(2, 4)), inColumn(labelled(1, 3), "a"), 3) = Ok(3)
+  assert setThenGet(series(labelled(1, 3), labelled(2, 4)), labelled(1, 3), 5) = Ok(5)

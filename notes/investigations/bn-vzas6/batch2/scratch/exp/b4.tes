@@ -1,0 +1,3 @@
+neg(row: Seq Real) → Seq Real ← -row
+test "x"
+  assert neg([1.0,2.0]) = [-1.0,-2.0]

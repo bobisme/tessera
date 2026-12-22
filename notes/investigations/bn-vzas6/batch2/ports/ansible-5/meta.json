@@ -1,0 +1,29 @@
+{
+  "id": "ansible-5",
+  "project": "ansible",
+  "url": "https://github.com/ansible/ansible/blob/3c3ffc09c203d1b2262f6a319cceadd727749761/lib/ansible/module_utils/common/validation.py#L169",
+  "function": "check_required_arguments",
+  "summary": "Report the required arguments of a module that were not given.",
+  "cases": 4,
+  "differences": [
+    "Returns Err with the message instead of raising TypeError, and Ok(()) instead of the list, which is always empty.",
+    "An argument spec is a record with only `required`. The original reads that key from a dictionary, with False as the default.",
+    "Parameter values are text. The original ignores them, whatever they are.",
+    "test_check_required_arguments_no_params is left out: the types rule out None for the parameters."
+  ],
+  "workarounds": [
+    {
+      "wanted": "Some(spec) → mapEntries(spec)",
+      "wrote": "Some(arguments) → mapEntries(arguments)",
+      "why": "`spec` is reserved, so it cannot name a value",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 10: expected a pattern, got 'spec'",
+      "cause": "`spec` is a reserved word. The message does not say so. As a parameter name it gives only \"expected an identifier (edition 1)\".",
+      "helped": false
+    }
+  ]
+}

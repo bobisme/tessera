@@ -1,0 +1,29 @@
+use std.text as text
+
+## What an argument spec says about one parameter. Other settings are left out.
+pub type Argument ← ⟨required: Bool⟩
+
+## The error names every required argument that has no parameter, sorted.
+pub checkRequiredArguments(argumentSpec: Option (Map String Argument), moduleParameters: Map String String) → Result Unit String ←
+  entries ← match argumentSpec
+    None → []
+    Some(arguments) → mapEntries(arguments)
+  missing ← filter(((name, argument)) ↦ argument.required and not(containsKey(name, moduleParameters)), entries)
+  names ← text.joinWith(", ", sort(map(((name, _)) ↦ name, missing)))
+  if length(missing) = 0 then Ok(()) else Err(f"missing required arguments: {names}")
+
+argumentsTerms() → Option (Map String Argument) ←
+  Some(mapFromEntries([("foo",⟨required:true⟩),("bar",⟨required:false⟩),("tomato",⟨required:false⟩)]))
+
+argumentsTermsMultiple() → Option (Map String Argument) ←
+  Some(mapFromEntries([("foo",⟨required:true⟩),("bar",⟨required:true⟩),("tomato",⟨required:false⟩)]))
+
+test checkRequiredArguments
+  "nothing missing": (argumentsTerms(), mapFromEntries([("foo","hello"),("bar","haha")])) ⇒ Ok(())
+  "one missing": (argumentsTerms(), mapFromEntries([("apples","woohoo")])) ⇒ Err("missing required arguments: foo")
+  "several missing": (argumentsTermsMultiple(), mapFromEntries([("apples","woohoo")])) ⇒ Err("missing required arguments: bar, foo")
+  "no spec": (None(), mapFromEntries([("foo","bar"),("baz","buzz")])) ⇒ Ok(())
+
+test "own input ansible-5"
+  spec1 ← Some(mapFromEntries([("zeta",⟨required:true⟩),("Alpha",⟨required:true⟩),("beta",⟨required:true⟩),("x",⟨required:false⟩)]))
+  assert checkRequiredArguments(spec1, mapFromEntries([("beta","1")])) = Err("missing required arguments: Alpha, zeta")

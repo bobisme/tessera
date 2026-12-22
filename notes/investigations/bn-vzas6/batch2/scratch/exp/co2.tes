@@ -1,0 +1,20 @@
+use std.seq as seq
+
+## A map iterator: the entries, how many `next` has returned, and whether the last can still be changed.
+pub opaque type FlatMapIterator[key, value] ← FlatMapIterator(⟨entries: Seq (Type key, Type value) ∥ nextIndex: Int ∥ canRemove: Bool⟩)
+
+pub type IllegalState ← IllegalState(String)
+
+pub setValue(iterator: FlatMapIterator[Type key, Type value], value: Type value) → Result (Type value, FlatMapIterator[Type key, Type value]) IllegalState ←
+  match iterator
+    FlatMapIterator(state) → match seq.get(state.nextIndex - 1, state.entries)
+      _ if not(state.canRemove) → Err(IllegalState("setValue() can only be called after next() and before remove()"))
+      Some((key, old)) → Ok((old, FlatMapIterator(⟨state ∥ entries: seq.mapIndexed((i, entry) ↦ if i = state.nextIndex - 1 then (key, value) else entry, state.entries)⟩)))
+      None → Err(IllegalState("Invalid map index"))
+
+at(count: Int, ok: Bool) → FlatMapIterator[Int, String] ← FlatMapIterator(⟨entries: [(1,"10"),(2,"20")] ∥ nextIndex: count ∥ canRemove: ok⟩)
+
+test "set"
+  assert setValue(at(2, true), "x") = Ok(("20", FlatMapIterator(⟨entries: [(1,"10"),(2,"x")] ∥ nextIndex: 2 ∥ canRemove: true⟩)))
+  assert setValue(at(0, true), "x") = Err(IllegalState("Invalid map index"))
+  assert setValue(at(0, false), "x") = Err(IllegalState("setValue() can only be called after next() and before remove()"))

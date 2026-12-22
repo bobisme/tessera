@@ -1,0 +1,6 @@
+type T ← L(Real) | N(Map String T)
+sz(t: T) → Int ← match t
+  L(_) → 0
+  N(m) → length(m)
+test "x"
+  assert sz(N(mapFromEntries([("a", L(1.0))]))) = 1

@@ -1,0 +1,131 @@
+use std.math as math
+use std.seq as seq
+
+type Range ← ⟨lower: Real ∥ upper: Real⟩
+
+## A measured value and the interval around it. None is a missing number.
+type Reading ← ⟨value: Option Real ∥ start: Option Real ∥ end: Option Real⟩
+
+type Point ← ⟨x: Option Real ∥ y: Option Real⟩
+type IntervalPoint ← ⟨x: Reading ∥ y: Reading⟩
+
+## One trading period. `y` is the closing price.
+type Bar ← ⟨x: Option Real ∥ y: Option Real ∥ low: Option Real ∥ high: Option Real⟩
+
+## Each dataset is a sequence of series.
+type Dataset ← Points(Seq (Seq Point)) | Intervals(Seq (Seq IntervalPoint)) | Bars(Seq (Seq Bar))
+
+## The range of the x-values, or None if there are none. With `includeInterval`,
+## the ends of each x-interval count too.
+iterateDomainBounds(dataset: Dataset, includeInterval: Bool) → Option Range ←
+  match dataset
+    Points(series) → bounds(map(point ↦ point.x, seq.concat(series)))
+    Bars(series) → bounds(map(bar ↦ bar.x, seq.concat(series)))
+    Intervals(series) → bounds(numbers(map(point ↦ point.x, seq.concat(series)), includeInterval))
+
+## The range of the y-values, or None if there are none. With `includeInterval`,
+## y-intervals count too, and bars give the range from the lowest low to the highest high.
+iterateRangeBounds(dataset: Dataset, includeInterval: Bool) → Result (Option Range) String ←
+  match dataset
+    Points(series) → Ok(bounds(map(point ↦ point.y, seq.concat(series))))
+    Bars(series) if includeInterval → barBounds(seq.concat(series))
+    Bars(series) → Ok(bounds(map(bar ↦ bar.y, seq.concat(series))))
+    Intervals(series) → Ok(bounds(numbers(map(point ↦ point.y, seq.concat(series)), includeInterval)))
+
+numbers(readings: Seq Reading, includeInterval: Bool) → Seq (Option Real) ←
+  if includeInterval then seq.concat(map(r ↦ [r.value,r.start,r.end], readings)) else map(r ↦ r.value, readings)
+
+barBounds(bars: Seq Bar) → Result (Option Range) String ←
+  match (bounds(map(bar ↦ bar.low, bars)), bounds(map(bar ↦ bar.high, bars)))
+    (None, _) → Ok(None)
+    (Some(lows), Some(highs)) if lows.lower ≤ highs.upper → Ok(Some(⟨lower: lows.lower ∥ upper: highs.upper⟩))
+    (Some(lows), Some(highs)) → Err(f"require lower ({lows.lower}) <= upper ({highs.upper})")
+    (Some(lows), None) → Err(f"require lower ({lows.lower}) <= upper (-Infinity)")
+
+## The smallest range that holds every number.
+bounds(values: Seq (Option Real)) → Option Range ← fold(widen, None(), values)
+
+widen(range: Option Range, value: Option Real) → Option Range ←
+  match (range, value)
+    (_, None) → range
+    (None, Some(x)) → Some(⟨lower: x ∥ upper: x⟩)
+    (Some(r), Some(x)) → Some(⟨lower: math.min(r.lower, x) ∥ upper: math.max(r.upper, x)⟩)
+
+point(x: Real, y: Option Real) → Point ← ⟨x: Some(x) ∥ y: y⟩
+
+xyDataset1() → Dataset ←
+  s1 ← [point(1.0,Some(100.0)),point(2.0,Some(101.0)),point(3.0,Some(102.0))]
+  s2 ← [point(1.0,Some(103.0)),point(2.0,None),point(3.0,Some(105.0))]
+  Points([s1,s2])
+
+# An item whose x-value has no interval, as YIntervalSeries.add(x, y, low, high) makes it.
+yInterval(x: Real, y: Real, low: Real, high: Real) → IntervalPoint ←
+  ⟨x: ⟨value: Some(x) ∥ start: Some(x) ∥ end: Some(x)⟩ ∥ y: ⟨value: Some(y) ∥ start: Some(low) ∥ end: Some(high)⟩⟩
+
+xReading(value: Option Real, start: Option Real, end: Option Real) → IntervalPoint ←
+  ⟨x: ⟨value: value ∥ start: start ∥ end: end⟩ ∥ y: ⟨value: Some(1.5) ∥ start: None ∥ end: None⟩⟩
+
+yReading(value: Option Real, start: Option Real, end: Option Real) → IntervalPoint ←
+  ⟨x: ⟨value: Some(1.0) ∥ start: None ∥ end: None⟩ ∥ y: ⟨value: value ∥ start: start ∥ end: end⟩⟩
+
+span(lower: Real, upper: Real) → Option Range ← Some(⟨lower: lower ∥ upper: upper⟩)
+
+test "iterateDomainBounds"
+  assert iterateDomainBounds(xyDataset1(), true) = span(1.0, 3.0)
+
+test "iterateDomainBounds_NaN"
+  xs ← [Some(1.0),Some(2.0),None,Some(3.0)]
+  assert iterateDomainBounds(Points([map(x↦⟨x:x∥y:Some(9.0)⟩,xs)]), true) = span(1.0, 3.0)
+
+test "iterateDomainBounds_NaN2"
+  dataset ← Intervals([[xReading(None,Some(0.9),Some(1.1)),xReading(Some(2.0),None,None),xReading(Some(3.0),Some(2.9),Some(3.1))]])
+  assert iterateDomainBounds(dataset, false) = span(2.0, 3.0)
+  assert iterateDomainBounds(dataset, true) = span(0.9, 3.1)
+
+test "iterateRangeBounds"
+  assert iterateRangeBounds(xyDataset1(), true) = Ok(span(100.0, 105.0))
+
+test "iterateRangeBounds2"
+  dataset ← Points([[point(1.0,Some(1.1)),point(2.0,None),point(3.0,Some(3.3))]])
+  assert iterateRangeBounds(dataset, true) = Ok(span(1.1, 3.3))
+
+test "iterateRangeBounds3"
+  assert iterateRangeBounds(Points([]), true) = Ok(None)
+  assert iterateRangeBounds(Points([[]]), true) = Ok(None)
+  assert iterateRangeBounds(Points([[point(1.0,Some(1.23))]]), true) = Ok(span(1.23, 1.23))
+  assert iterateRangeBounds(Points([[point(1.0,Some(1.23)),point(2.0,None)]]), true) = Ok(span(1.23, 1.23))
+
+test "iterateRangeBounds4"
+  assert iterateRangeBounds(Intervals([]), true) = Ok(None)
+  assert iterateRangeBounds(Intervals([[]]), true) = Ok(None)
+  one ← yInterval(1.0, 2.0, 1.5, 2.5)
+  assert iterateRangeBounds(Intervals([[one]]), true) = Ok(span(1.5, 2.5))
+  two ← [one,yInterval(2.0,2.0,1.4,2.1)]
+  assert iterateRangeBounds(Intervals([two]), true) = Ok(span(1.4, 2.5))
+  assert iterateRangeBounds(Intervals([two,[]]), true) = Ok(span(1.4, 2.5))
+  assert iterateRangeBounds(Intervals([two,[yInterval(1.0,2.0,1.9,2.6)]]), true) = Ok(span(1.4, 2.6))
+
+test "bug2849731_2"
+  first ← xReading(Some(1.0), None, None)
+  second ← xReading(Some(1.0), Some(1.5), None)
+  third ← xReading(Some(1.0), None, Some(0.5))
+  assert iterateDomainBounds(Intervals([[first]]), true) = span(1.0, 1.0)
+  assert iterateDomainBounds(Intervals([[first,second]]), true) = span(1.0, 1.5)
+  assert iterateDomainBounds(Intervals([[first,second,third]]), true) = span(0.5, 1.5)
+
+test "bug2849731_3"
+  first ← yReading(Some(1.5), None, None)
+  second ← yReading(None, None, Some(2.5))
+  third ← yReading(None, Some(3.5), None)
+  assert iterateRangeBounds(Intervals([[first]]), true) = Ok(span(1.5, 1.5))
+  assert iterateRangeBounds(Intervals([[first,second]]), true) = Ok(span(1.5, 2.5))
+  assert iterateRangeBounds(Intervals([[first,second,third]]), true) = Ok(span(1.5, 3.5))
+
+test "own input Chart-2"
+  bar1 ← ⟨x: Some(4.0) ∥ y: Some(7.0) ∥ low: Some(5.0) ∥ high: Some(9.0)⟩
+  bar2 ← ⟨x: Some(2.0) ∥ y: None ∥ low: Some(6.0) ∥ high: Some(12.0)⟩
+  bar3 ← ⟨x: None ∥ y: Some(8.0) ∥ low: None ∥ high: Some(20.0)⟩
+  assert iterateRangeBounds(Bars([[bar1],[bar2]]), true) = Ok(span(5.0, 12.0))
+  assert iterateRangeBounds(Bars([[bar1,bar2,bar3]]), false) = Ok(span(7.0, 8.0))
+  assert iterateRangeBounds(Bars([[bar3]]), true) = Ok(None)
+  assert iterateDomainBounds(Bars([[bar1,bar2,bar3]]), true) = span(2.0, 4.0)

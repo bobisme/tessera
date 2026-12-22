@@ -1,0 +1,30 @@
+use std.seq as seq
+use std.text as text
+use std.collections as collections
+type Node ← Element(⟨attributes: Map String String ∥ children: Seq Node⟩) | TextNode(String) | Instruction(String) | Comment(String)
+
+## Nodes still to visit, each with whether to keep its white space, and the text so far.
+type Walk ← ⟨pending: Seq (Bool, Node) ∥ pieces: Seq String⟩
+
+stringValue(node: Node) → String ←
+  match loopFuel(visit, 9223372036854775807, ⟨pending: [(false,node)] ∥ pieces: []⟩)
+    Ok(walk) → text.joinWith("", walk.pieces)
+    Err(_) → ""
+
+visit(walk: Walk) → Transition Walk ←
+  match walk.pending
+    [] → Stop(walk)
+    [(_, Comment(_)), ..rest] → Continue(⟨walk ∥ pending: rest⟩)
+    [(preserve, TextNode(data)), ..rest] → Continue(⟨pending: rest ∥ pieces: seq.append(walk.pieces, [kept(preserve, data)])⟩)
+    [(preserve, Instruction(data)), ..rest] → Continue(⟨pending: rest ∥ pieces: seq.append(walk.pieces, [kept(preserve, data)])⟩)
+    [(preserve, Element(e)), ..rest] →
+      inner ← match collections.mapLookup("xml:space", e.attributes)
+        None | Some("") → preserve
+        Some(value) → value = "preserve"
+      Continue(⟨walk ∥ pending: seq.append(map(child ↦ (inner, child), e.children), rest)⟩)
+
+kept(preserve: Bool, data: String) → String ← if preserve then data else text.trim(data)
+
+el(space: String, children: Seq Node) → Node ← Element(⟨attributes: mapFromEntries([("xml:space",space)]) ∥ children: children⟩)
+test "x"
+  assert stringValue(el("", [TextNode(" a "),el("preserve", [TextNode(" b "),Comment("no")]),Instruction(" c ")])) = "a b c"

@@ -1,0 +1,4 @@
+use std.seq as seq
+g(p: Seq (Seq Real), q: Seq (Seq Real)) → Seq (Seq Real) ← stack(p) × stack(q)
+test "ragged"
+  assert g([[1.0],[2.0,3.0]], [[1.0],[2.0,3.0]]) = [[1.0],[4.0,9.0]]

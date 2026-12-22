@@ -1,0 +1,4 @@
+use std.seq as seq
+f(xs: Seq (Int, Int)) → Bool ← seq.all((a, b) ↦ a = b, xs)
+test "x"
+  assert f([(1,1)])

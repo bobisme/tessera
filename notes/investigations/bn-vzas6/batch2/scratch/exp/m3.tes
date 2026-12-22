@@ -1,0 +1,4 @@
+use std.stats (mean)
+f(a: Seq (Seq Real)) → Real ← mean(stack(a))
+test "x"
+  assert f([[1.0,2.0]]) = 1.5

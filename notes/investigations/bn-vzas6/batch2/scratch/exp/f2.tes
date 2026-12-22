@@ -1,0 +1,6 @@
+pub opaque type It[key, value] ← It(⟨entries: Seq (Type key, Type value) ∥ nextIndex: Int ∥ canRemove: Bool⟩)
+pub start(m: Map (Type key) (Type value)) → It[Type key, Type value] ← It(⟨entries: mapEntries(m) ∥ nextIndex: 0 ∥ canRemove: false⟩)
+pub next(it: It[Type key, Type value]) → Int ← match it
+  It(s) → s.nextIndex
+test "x"
+  assert next(start(mapFromEntries([(1,"a")]))) = 0
