@@ -36,6 +36,10 @@ jobs:
           cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
             -j4 --test native_conformance -- --nocapture 2>&1 |
             tee "$RUNNER_TEMP/native-conformance/test.log"
+      - name: Compare suite programs as packaged executables
+        run: |
+          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
+            -j4 --test native_suite_programs
       - name: Replay supported packaged CPU rows (partial inventory)
         shell: bash
         env:

@@ -1,0 +1,40 @@
+use std.collections as collections
+use std.seq as seq
+use std.text (words)
+
+# Joined text sequences, collections inside collections, and pipelines over
+# rows. The source stays readable after each join, so a join must copy it.
+type Row ← ⟨name: String ∥ cells: Seq Int⟩
+type Joined ← ⟨both: Seq String ∥ twice: Seq String ∥ left: Seq String⟩
+
+appended(xs, ys) : Seq String × Seq String → Joined ←
+  both ← seq.append(xs, ys)
+  ⟨both: both ∥ twice: seq.append(both, both) ∥ left: xs⟩
+
+joined(parts) : Seq (Seq String) → ⟨all: Seq String ∥ parts: Seq (Seq String)⟩ ←
+  ⟨all: seq.concat(parts) ∥ parts: parts⟩
+
+split(lines) : Seq String → Seq String ← seq.concat(map(words, lines))
+
+# Each item builds its own part. The first failing item decides the result.
+labelled(names, picks) : Seq String × Seq Int → Seq String ←
+  seq.concat(map(at ↦ label(names[at], quotient(6, at + 1)), picks))
+
+label(name, count) : String × Int → Seq String ← [name, f"{name}{count}"]
+
+mixed(xs, ys) : Seq String × Seq String → Seq String ← seq.interleave(xs, ys)
+
+windowed(xs, width) : Seq String × Int → Result (Seq (Seq String)) Int ← seq.windows(width, xs)
+
+scaled(rows, divisor) : Seq (Seq Int) × Int → Seq (Seq Int) ←
+  map(row ↦ map(cell ↦ quotient(cell, divisor), row), rows)
+
+total(row) : Row → ⟨name: String ∥ sum: Int⟩ ← ⟨name: row.name ∥ sum: sum(row.cells)⟩
+
+totals(rows) : Seq Row → Seq ⟨name: String ∥ sum: Int⟩ ←
+  sums ← map(total, rows)
+  sums → filter(map(row ↦ row.sum > 0, sums))
+
+grouped(xs) : Seq String → ⟨groups: Map Int (Seq String) ∥ rows: Seq (Int, Seq String)⟩ ←
+  groups ← collections.groupBy(x ↦ length x, xs)
+  ⟨groups: groups ∥ rows: collections.mapEntries(groups)⟩

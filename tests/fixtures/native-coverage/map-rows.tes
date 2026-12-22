@@ -1,0 +1,5 @@
+# Two closures from one lambda, mapped over the rows of a matrix.
+shift(k) ← row ↦ row + k + 1
+
+main(x,a,b) : Matrix Int m 2 × Vec Int 1 × Vec Int 1 → ⟨a: Matrix Int m 2 ∥ b: Matrix Int m 2⟩ ←
+  ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩
