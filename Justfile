@@ -1,6 +1,15 @@
 install:
   cargo install --locked --path .
 
+# Preview the website locally, reloading as you edit
+www-serve:
+  mise run www-setup
+  cd www && mise exec -- bun run dev
+
+# Check the website and deploy it to tessera.bob.cx
+www-deploy:
+  mise run www-deploy
+
 distributed-release:
   #!/usr/bin/env bash
   set -euo pipefail
