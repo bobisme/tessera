@@ -1,8 +1,8 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index a261513..da5b819 100644
+index 1b91e46..fb60f6b 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -913,3 +913,17 @@ mod tests {
+@@ -924,3 +924,17 @@ mod tests {
          );
      }
  }
@@ -36,6 +36,53 @@ index d1df9c6..cc14f3b 100644
      writes: BTreeSet<OsString>,
      stdin: bool,
      stdout: bool,
+diff --git a/src/native_runtime_package.rs b/src/native_runtime_package.rs
+index adf7e05..8d21148 100644
+--- a/src/native_runtime_package.rs
++++ b/src/native_runtime_package.rs
+@@ -109,18 +109,10 @@ fn single_filename(name: &str) -> bool {
+ 
+ /// A program is a position-independent executable that its owner may run.
+ fn tool_file(root: &Path, name: &str) -> Result<(u64, String), String> {
+-    use std::os::unix::fs::PermissionsExt;
+     if !single_filename(name) {
+         return Err(format!("tool file {name:?} must be a single filename"));
+     }
+     let found = elf_file(root, name, ET_DYN, "position-independent ELF executable")?;
+-    let mode = fs::metadata(root.join(name))
+-        .map_err(|e| format!("tool {name:?}: {e}"))?
+-        .permissions()
+-        .mode();
+-    if mode & 0o100 == 0 {
+-        return Err(format!("tool {name:?} is not executable"));
+-    }
+     Ok(found)
+ }
+ 
+diff --git a/src/native_ssa/llvm/toolchain.rs b/src/native_ssa/llvm/toolchain.rs
+index 6971b2d..deaa1d0 100644
+--- a/src/native_ssa/llvm/toolchain.rs
++++ b/src/native_ssa/llvm/toolchain.rs
+@@ -3,7 +3,6 @@ use std::{
+     ffi::OsStr,
+     fmt,
+     io::{self, Read},
+-    os::unix::process::ExitStatusExt,
+     path::{Path, PathBuf},
+     process::{Command, ExitStatus, Stdio},
+     sync::mpsc,
+@@ -50,10 +49,7 @@ impl fmt::Display for Error {
+                 write!(f, "could not run {}: {source}", program.display())
+             }
+             Self::Failed { status, stderr } => {
+-                match status.signal() {
+-                    Some(signal) => write!(f, "tessera-llvm was ended by signal {signal}")?,
+-                    None => write!(f, "tessera-llvm failed ({status})")?,
+-                }
++                write!(f, "tessera-llvm failed ({status})")?;
+                 if !stderr.is_empty() {
+                     write!(f, ": {stderr}")?;
+                 }
 diff --git a/src/simulation.rs b/src/simulation.rs
 index 3ba9992..d090b8f 100644
 --- a/src/simulation.rs

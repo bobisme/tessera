@@ -1,6 +1,6 @@
 ---
-title: "Variants and pattern matching"
-summary: "Describe the states a program can be in, and get an error if a case is missing."
+title: "Types and pattern matching"
+summary: "Describe the states a program can be in, and keep unchecked values out of the rest of the code."
 group: "write"
 order: 3
 limits:
@@ -8,6 +8,7 @@ limits:
   - "Native builds accept some of these programs. The interpreter runs all of them."
 docs:
   - { label: "Nominal variants", href: "/docs/reference/types/nominal-variants/" }
+  - { label: "Parameterized opaque variants", href: "/docs/reference/types/nominal-variants/#parameterized-opaque-variants" }
   - { label: "How inference works", href: "/docs/reference/types/how-inference-works/" }
 ---
 
@@ -22,3 +23,15 @@ Records, tuples, variants and pattern matching cover the parts of a program that
 Handle only some of the combinations and the program is refused, with one that was missed:
 
 <Example id="variants-missing" />
+
+## Opaque types
+
+An opaque type can only be built and opened by the file that defines it. Everyone else has to use the functions that file makes public. Here, `seats` is the only public way to get a `Seats` value, and it checks the number first:
+
+<Example id="opaque" />
+
+Code in another file can't skip the check by building one itself:
+
+<Example id="opaque-forged" />
+
+So `cost` never has to ask whether its seats are valid. To trust that rule, you review `seats.tes`, not every place an agent used it.

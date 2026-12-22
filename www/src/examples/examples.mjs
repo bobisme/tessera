@@ -13,6 +13,19 @@
 //           gets no Run button
 //   live    false when the browser can't run it
 
+const SEATS = `pub opaque type Seats ← Checked(Int)
+
+pub seats(n: Int) → Result Seats String ←
+  if n ≥ 1 and n ≤ 8 then Ok(Checked(n)) else Err(f"can't book {n} seats")
+
+pub cost(price: Int, booked: Seats) → Int ←
+  match booked
+    Checked(n) → price × n
+
+main(price: Int, n: Int) → Result Int String ←
+  booked ← seats(n)?
+  Ok(cost(price, booked))
+`;
 const PODIUM = `podium(times) ←
   times → sort → take 3
 `;
@@ -336,6 +349,18 @@ pub main(path) : String → Unit
   // Types, tasks and tests
   variants: { files: { "order.tes": VARIANTS('_ → Err("unexpected event")') }, args: "run order.tes" },
   "variants-missing": { files: { "order.tes": VARIANTS('(Shipped(_), _) → Err("closed")') }, args: "run order.tes", exit: 1 },
+  opaque: { files: { "seats.tes": SEATS }, args: "run seats.tes", stdin: "40 500", exit: 1 },
+  "opaque-forged": {
+    files: {
+      "booking.tes": `use seats (Checked, cost)
+
+main(price: Int) → Int ← cost(price, Checked(500))
+`,
+      "seats.tes": SEATS,
+    },
+    args: "check booking.tes --no-lean",
+    exit: 1,
+  },
   tasks: {
     files: {
       "tasks.tes": `use std.task as task

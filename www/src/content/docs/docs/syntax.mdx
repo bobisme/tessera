@@ -86,6 +86,16 @@ Read a field with a dot, as in `report.most`.
 
 A `match` must cover every case.
 
+Add `opaque` to keep a public type's cases private to its file. Other files can pass the type around, but only this file can build or match one:
+
+```tessera
+pub opaque type UserId ← Checked(Int)
+
+pub userId(n: Int) → Option UserId ← if n > 0 then Some(Checked(n)) else None
+```
+
+[Opaque types](/features/types/#opaque-types) has an example.
+
 ## Contracts, effects and tests
 
 These sit next to the code they describe:

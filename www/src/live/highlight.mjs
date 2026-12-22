@@ -4,7 +4,7 @@ const TOKENS = [
   ["comment", /#.*/y],
   ["string", /f?"(?:[^"\\\n]|\\.)*"?/y],
   ["number", /\b\d[\d_]*(?:\.\d+)?/y],
-  ["keyword", /\b(?:use|as|pub|type|spec|effects|requires|ensures|match|if|then|else|test|bench|property|assert|for|in|and|or|not)\b/y],
+  ["keyword", /\b(?:use|as|pub|opaque|type|spec|effects|requires|ensures|match|if|then|else|test|bench|property|assert|for|in|and|or|not)\b/y],
   ["number", /\b(?:true|false|asc|desc|upper|lower|Some|None|Ok|Err)\b/y],
   ["builtin", /\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|windowSum|lagDiff|scanSum|rowSum|abs|sign|sqrt|count|map|fold)\b|[∑∏↑⍖⍏⊕⧻]/y],
   ["string", /\b\p{Lu}[\p{L}\p{N}_]*/uy],

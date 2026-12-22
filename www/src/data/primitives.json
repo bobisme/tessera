@@ -667,6 +667,32 @@
   ]
  },
  {
+  "name": "bytePack",
+  "glyphs": [],
+  "signature": "Seq Byte → Bytes",
+  "laws": [
+   "Private std.bytes primitive: store a sequence of byte values as Bytes."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "byteUnpack",
+  "glyphs": [],
+  "signature": "Bytes → Seq Byte",
+  "laws": [
+   "Private std.bytes primitive: read Bytes as a sequence of byte values."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "byteDecodeChunk",
   "glyphs": [],
   "signature": "(Bytes, Bytes) → Result (String, Bytes) Int",
