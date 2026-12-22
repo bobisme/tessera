@@ -273,6 +273,11 @@ impl OrderedPlan<'_> {
     }
 
     /// Check all possible operations before reading launcher input or dispatching.
+    /// Whether the entry has parameters to read from the launcher's input.
+    pub fn takes_input(&self) -> bool {
+        self.scalar.takes_input()
+    }
+
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
             .preflight(bindings, &self.linked.package_grants)

@@ -2234,7 +2234,11 @@ fn launch_ordered(
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
     plan.check_disclosure(inspect)?;
     plan.preflight(&bindings)?;
-    let raw = if input == "-" {
+    let raw = if input == "-" && !plan.takes_input() {
+        // Reading would wait for input that is never used. Native builds of
+        // these programs do not read it either.
+        Ok(String::new())
+    } else if input == "-" {
         io::read_to_string(io::stdin().lock())
     } else {
         fs::read_to_string(input)
@@ -2361,7 +2365,14 @@ fn execute_source(
                     .check_scalar_disclosure(cmd == "inspect")
                     .map_err(|failure| linked.execution_failure(failure))?;
                 let file = arg.unwrap_or("-");
-                let raw = if file == "-" {
+                let raw = if file == "-"
+                    && !mixed.takes_input()
+                    && io::IsTerminal::is_terminal(&io::stdin())
+                {
+                    // Do not wait for input that the program does not take.
+                    // Piped input is still read, and rejected.
+                    Ok(String::new())
+                } else if file == "-" {
                     io::read_to_string(io::stdin())
                 } else {
                     fs::read_to_string(file)

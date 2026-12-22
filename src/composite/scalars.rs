@@ -4577,6 +4577,12 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             return Ok(artifact);
         }
         artifact.rust.push_str("}\n");
+        writeln!(
+            artifact.rust,
+            "const TAKES_INPUT: bool = {};",
+            self.takes_input()
+        )
+        .unwrap();
         artifact.include("scalar_driver", &[
             r#"
 pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {
@@ -4590,7 +4596,14 @@ fn main() -> std::process::ExitCode {
         if !args.is_empty() {
             return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
         }
-        let raw = std::io::read_to_string(std::io::stdin()).map_err(|error| {
+        // Reject piped input that the program does not take, but do not wait
+        // for a terminal to send some.
+        let read = if TAKES_INPUT || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            std::io::read_to_string(std::io::stdin())
+        } else {
+            Ok(String::new())
+        };
+        let raw = read.map_err(|error| {
             NativeFailure::new(FailureClass::Diagnostic, "", error.to_string())
                 .with_json_message(format!("input -: {error}"))
         })?;
@@ -4604,6 +4617,10 @@ fn main() -> std::process::ExitCode {
 "#,
         ]);
         Ok(artifact)
+    }
+
+    pub(crate) fn takes_input(&self) -> bool {
+        !self.inputs.is_empty()
     }
 
     fn rust_input(&self, code: &mut String, output_kinds: &[String]) {

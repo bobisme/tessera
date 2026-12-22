@@ -313,6 +313,11 @@ impl Program {
         self.scalars.is_some()
     }
 
+    /// Whether the entry has parameters to read from the launcher's input.
+    pub fn takes_input(&self) -> bool {
+        self.scalars.as_ref().is_none_or(scalars::Plan::takes_input)
+    }
+
     pub fn scalar_lints(&self) -> &[String] {
         self.scalars.as_ref().map_or(&[], scalars::Plan::lints)
     }
