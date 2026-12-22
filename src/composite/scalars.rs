@@ -594,6 +594,14 @@ pub(super) fn product_value<T, V>(
     }
 }
 
+/// Generated code for a fixed list of values. Shared storage made from an array
+/// needs one allocation, where a `Vec` needs two. A long array could overflow
+/// the stack.
+fn rust_cells(cells: &[String]) -> String {
+    let vec = if cells.len() > 64 { "vec!" } else { "" };
+    format!("{vec}[{}]", cells.join(", "))
+}
+
 pub(super) fn rust_product<T>(
     layout: &Layout<T>,
     value: &str,
@@ -603,13 +611,13 @@ pub(super) fn rust_product<T>(
     product_value(
         layout,
         &|id| Some(leaf(id)),
-        |items| format!("{value}::Tuple(vec![{}].into())", items.join(", ")),
+        |items| format!("{value}::Tuple({}.into())", rust_cells(&items)),
         |fields| {
             let fields = fields
                 .iter()
                 .map(|(key, value)| format!("({}, {value})", label(key)))
                 .collect::<Vec<_>>();
-            format!("{value}::Record(vec![{}].into())", fields.join(", "))
+            format!("{value}::Record({}.into())", rust_cells(&fields))
         },
     )
     .unwrap()
@@ -4262,6 +4270,81 @@ impl Plan {
                     }))
     }
 
+    fn number_literal(&self, id: usize) -> Option<String> {
+        match &self.steps[id.checked_sub(1)?].op {
+            ScalarOp::Constant(value @ (Scalar::Int(_) | Scalar::Real(_)), _) => {
+                Some(format!("Scalar::{value:?}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Generated code for a binary operation, and whether it returns a
+    /// `Result`. Operands of one number type skip the general routine.
+    fn rust_binary(
+        &self,
+        op: Binary,
+        src: usize,
+        rhs: usize,
+        kind: &Kind,
+        warn: &str,
+        line: usize,
+    ) -> (String, bool) {
+        let number = match (&self.slots[src], &self.slots[rhs]) {
+            (Kind::Int(_), Kind::Int(_)) => Some("int"),
+            (Kind::Real, Kind::Real) => Some("real"),
+            _ => None,
+        };
+        let symbol = match op {
+            Binary::Add => "+",
+            Binary::Sub => "-",
+            Binary::Mul => "*",
+            Binary::Equal => "==",
+            Binary::Unequal => "!=",
+            Binary::Less => "<",
+            Binary::LessEqual => "<=",
+            Binary::Greater => ">",
+            Binary::GreaterEqual => ">=",
+            Binary::Div | Binary::Quotient | Binary::QuotientResult => "",
+        };
+        let equality = matches!(op, Binary::Equal | Binary::Unequal);
+        match number {
+            Some(ty) if equality || op.is_order() => (
+                format!("Scalar::Bool(v{src}.as_{ty}() {symbol} v{rhs}.as_{ty}())"),
+                false,
+            ),
+            None if equality => (
+                format!("Scalar::Bool(*(&v{src} as &Scalar) {symbol} *(&v{rhs} as &Scalar))"),
+                false,
+            ),
+            None if op.is_order() => (
+                format!("Scalar::Bool(Binary::{op:?}.test_order(v{src}.order(&v{rhs})))"),
+                false,
+            ),
+            Some("int") if *kind == Kind::INT && (!symbol.is_empty() || op == Binary::Quotient) => {
+                (
+                    format!(
+                        "Binary::{op:?}.checked_int(v{src}.as_int(), v{rhs}.as_int()).map(Scalar::Int)"
+                    ),
+                    true,
+                )
+            }
+            Some("real") if *kind == Kind::Real && !symbol.is_empty() => (
+                format!("finite_real(v{src}.as_real() {symbol} v{rhs}.as_real())"),
+                true,
+            ),
+            _ => (
+                format!(
+                    "Binary::{op:?}.apply({}, {}, {}, |x| {warn}(warn({line}, x)))",
+                    self.rust_value(src),
+                    self.rust_value(rhs),
+                    kind.rust()
+                ),
+                true,
+            ),
+        }
+    }
+
     /// Generated code for an owned copy of a value.
     fn rust_value(&self, id: usize) -> String {
         rust_copy(format!("v{id}"), false, &self.slots[id])
@@ -4360,9 +4443,11 @@ impl Plan {
                     write!(code, "value_ops::mask(&v{src}, &v{rhs}, |a, b| Binary::{op:?}.test_order(a.order(b)), dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?").unwrap(),
                 ScalarOp::Binary(op, rhs) => {
                     let warn = if structured { "host.warn" } else { "warnings.push" };
-                    write!(
-                        code, "Binary::{op:?}.apply({}, {}, {}, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", self.rust_value(src), self.rust_value(*rhs), kind.rust()
-                    ).unwrap();
+                    let (expr, fallible) = self.rust_binary(*op, src, *rhs, kind, warn, line);
+                    code.push_str(&expr);
+                    if fallible {
+                        write!(code, ".map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?").unwrap();
+                    }
                 }
                 ScalarOp::Elementwise(op, rhs) => {
                     let warn = if structured { "host.warn" } else { "warnings.push" };
@@ -4377,10 +4462,16 @@ impl Plan {
                     code.push_str(&rust_product(layout, "Scalar", label, |&id| self.rust_value(id)));
                 }
                 ScalarOp::Collection(ids) => {
-                    let cells = ids.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>().join(", ");
-                    match kind {
-                        Kind::Dense(_, shape) => write!(code, "pack(&[{cells}], &{shape:?}, false, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap(),
-                        Kind::Seq(_) => write!(code, "{{let value = Scalar::Seq(vec![{cells}].into()); {}value}}", rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
+                    let cells = rust_cells(&ids.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>());
+                    let literal = ids.iter().map(|&id| self.number_literal(id)).collect::<Option<Vec<_>>>();
+                    match (kind, literal) {
+                        // Literal numbers give the same array every time.
+                        (Kind::Dense(_, shape), Some(literal)) if shape.len() == 1 => {
+                            let value = format!("pack(&{}, &{shape:?}, false, dense_volume).expect(\"checked literal\")", rust_cells(&literal));
+                            write!(code, "{}.clone()", rust_once("Scalar", &value)).unwrap();
+                        }
+                        (Kind::Dense(_, shape), _) => write!(code, "pack(&{cells}, &{shape:?}, false, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap(),
+                        (Kind::Seq(_), _) => write!(code, "{{let value = Scalar::Seq({cells}.into()); {}value}}", rust_check("&value", kind, &format!("{site}.fail(FailureClass::{class:?}, e)"))).unwrap(),
                         _ => unreachable!("checked collection type"),
                     }
                 }
@@ -4412,7 +4503,7 @@ impl Plan {
                     write!(code, "update_record(&v{src}, [{fields}]).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap();
                 }
                 ScalarOp::Construct(ctor, args) => {
-                    let cells = args.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>().join(", ");
+                    let cells = rust_cells(&args.iter().map(|&id| self.rust_value(id)).collect::<Vec<_>>());
                     code.push('{');
                     for (id, expected) in args.iter().zip(&ctor.checked_payload) {
                         code.push_str(&rust_check(&format!("&v{id}"), expected, &format!("{site}.fail(FailureClass::{class:?}, e)")));
@@ -4423,7 +4514,7 @@ impl Plan {
                         write!(code, "{}{clone}}}", rust_once("Scalar", &value)).unwrap();
                     } else {
                         let case = rust_once("Arc<str>", &format!("{:?}.into()", ctor.case));
-                        write!(code, "Scalar::Variant({}.clone(), {case}.clone(), vec![{cells}].into())}}", ctor.nominal.rust_ref()).unwrap();
+                        write!(code, "Scalar::Variant({}.clone(), {case}.clone(), {cells}.into())}}", ctor.nominal.rust_ref()).unwrap();
                     }
                 }
                 ScalarOp::Ascribe(..) => write!(code, "{{{}{}}}", rust_check(&format!("&v{src}"), kind, &format!("{site}.fail(FailureClass::{class:?}, e)")), rust_copy(format!("(&v{src})"), borrowed, kind)).unwrap(),
@@ -4718,17 +4809,22 @@ impl Plan {
                 include_str!("scalars/dense_runtime.rs"),
                 r#"
 macro_rules! copies {
-    ($($name:ident $case:ident),*) => {
+    ($($name:ident $get:ident $case:ident $ty:ty),*) => {
         impl Scalar {
             $(#[inline(always)]
             fn $name(&self) -> Self {
                 let Self::$case(value) = self else { unreachable!("checked number") };
                 Self::$case(*value)
+            }
+            #[inline(always)]
+            fn $get(&self) -> $ty {
+                let Self::$case(value) = self else { unreachable!("checked number") };
+                *value
             })*
         }
     };
 }
-copies!(copy_int Int, copy_real Real, copy_f32 F32, copy_bool Bool);
+copies!(copy_int as_int Int i64, copy_real as_real Real f64, copy_f32 as_f32 F32 f32, copy_bool as_bool Bool bool);
 pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
     use super::array_view::{ViewError, element_count};
     element_count(shape).map_err(|error| match error {
