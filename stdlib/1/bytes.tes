@@ -8,6 +8,13 @@ type ViewData ← ⟨source: Bytes ∥ at: Int ∥ end: Int⟩
 pub opaque type View ← ByteView(ViewData)
 pub opaque type Cursor ← ByteCursor(View, Int)
 
+## Store byte values as Bytes. Use `map(toByte, xs)` first for a `Seq Int`; it
+## fails if a value is not in 0..255.
+pub fromSeq(values: Seq Byte) → Bytes ← bytePack(values)
+
+## Read Bytes as a sequence, for `map` and `fold`. Indexing needs no conversion.
+pub toSeq(input: Bytes) → Seq Byte ← byteUnpack(input)
+
 ## Retain the source without copying its bytes.
 pub view(source) : Bytes → View ← makeView(source, 0, length(source))
 

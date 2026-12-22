@@ -109,3 +109,23 @@ fn decode_chunk(carry: &[u8], chunk: &[u8]) -> Result<(Arc<str>, Arc<[u8]>), usi
     };
     Ok((text, pending.into()))
 }
+
+/// `Bytes` with the values of a `Seq Byte`.
+pub(super) fn pack(values: &Scalar) -> Scalar {
+    let Scalar::Seq(values) = values else {
+        unreachable!("checked byte sequence")
+    };
+    let byte = |value: &Scalar| match value {
+        Scalar::Int(byte) => *byte as u8,
+        _ => unreachable!("checked byte"),
+    };
+    Scalar::Bytes(values.iter().map(byte).collect())
+}
+
+/// The values in `Bytes`, as a `Seq Byte`.
+pub(super) fn unpack(bytes: &Scalar) -> Scalar {
+    let Scalar::Bytes(bytes) = bytes else {
+        unreachable!("checked bytes")
+    };
+    Scalar::Seq(bytes.iter().map(|&byte| Scalar::Int(byte.into())).collect())
+}

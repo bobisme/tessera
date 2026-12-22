@@ -370,6 +370,8 @@ impl Kind {
         self.common(other)
             .or_else(|| self.takes(other).then(|| self.clone()))
             .or_else(|| other.takes(self).then(|| other.clone()))
+            .or_else(|| self.completed(other))
+            .or_else(|| other.completed(self))
     }
 
     /// This kind with what `actual` says about the parts that are not known,

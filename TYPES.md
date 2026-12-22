@@ -173,7 +173,8 @@ unequal. String ordering compares Unicode scalar sequences.
 Use `use std.text as text` for these and the
 [search, normalization, and builder APIs](GUIDE.md#search-edit-and-build-unicode-text-with-stdtext),
 or import individual operations. The UTF-8 operations and `toByte` are
-also available through `use std.bytes as bytes`.
+also available through `use std.bytes as bytes`. `bytes.fromSeq` stores a
+`Seq Byte` as `Bytes`, and `bytes.toSeq` reads it back.
 
 Offsets are zero-based. Negative or out-of-range indices and reversed
 slices fail. String indexing and slicing may scan; neither splits a scalar.

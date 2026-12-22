@@ -269,12 +269,16 @@ pub(super) fn emit_text(
             extras(),
             kind.rust()
         )),
+        ByteStorage(ByteOp::Pack) => format!("super::bytes::pack(&v{src})"),
+        ByteStorage(ByteOp::Unpack) => format!("super::bytes::unpack(&v{src})"),
         ByteStorage(op) => {
             let kernel = match op {
                 ByteOp::PushChunk => "push",
                 ByteOp::JoinChunks => "join",
                 ByteOp::DecodeChunk => "decode",
-                ByteOp::Find => unreachable!("unsupported byte primitive"),
+                ByteOp::Find | ByteOp::Pack | ByteOp::Unpack => {
+                    unreachable!("handled or unsupported byte primitive")
+                }
             };
             format!("super::bytes::{kernel}(&v{src}, &v{})", arg())
         }

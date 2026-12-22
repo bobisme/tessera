@@ -10,6 +10,8 @@ pub(crate) enum ByteOp {
     PushChunk,
     JoinChunks,
     DecodeChunk,
+    Pack,
+    Unpack,
 }
 
 impl ByteOp {
@@ -19,6 +21,8 @@ impl ByteOp {
             "bytePushChunk" => Self::PushChunk,
             "byteJoinChunks" => Self::JoinChunks,
             "byteDecodeChunk" => Self::DecodeChunk,
+            "bytePack" => Self::Pack,
+            "byteUnpack" => Self::Unpack,
             _ => return None,
         })
     }
@@ -29,11 +33,17 @@ impl ByteOp {
             Self::PushChunk => "bytePushChunk",
             Self::JoinChunks => "byteJoinChunks",
             Self::DecodeChunk => "byteDecodeChunk",
+            Self::Pack => "bytePack",
+            Self::Unpack => "byteUnpack",
         }
     }
 
     pub(super) fn arity(self) -> usize {
-        2
+        if matches!(self, Self::Pack | Self::Unpack) {
+            1
+        } else {
+            2
+        }
     }
 
     pub(super) fn kind<'a>(
@@ -49,6 +59,12 @@ impl ByteOp {
             }
             (Self::PushChunk, _, Some(Bytes)) if fragments => input.clone(),
             (Self::JoinChunks, _, Some(used)) if fragments && used.integer() => Bytes,
+            (Self::Pack, Seq(item), None)
+                if matches!(**item, Bottom | Int(Some((0..=255, 0..=255)))) =>
+            {
+                Bytes
+            }
+            (Self::Unpack, Bytes, None) => Kind::seq(Int(Some((0, 255)))),
             (Self::DecodeChunk, Bytes, Some(Bytes)) => {
                 Kind::result(Tuple([String, Bytes].into()), Kind::INT)
             }
@@ -73,6 +89,8 @@ impl ByteOp {
             (Self::PushChunk, fragments, Some(chunk)) => push(fragments, &chunk),
             (Self::JoinChunks, fragments, Some(used)) => join(fragments, &used),
             (Self::DecodeChunk, chunk, Some(carry)) => decode(chunk, &carry),
+            (Self::Pack, values, None) => pack(values),
+            (Self::Unpack, bytes, None) => unpack(bytes),
             _ => unreachable!("checked byte operands"),
         }
     }

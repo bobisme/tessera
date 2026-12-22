@@ -249,6 +249,19 @@ fn a_starting_state_can_hold_a_list_literal() {
             "[7]",
         ),
         ("main(xs: Seq Int) → Int ← length([]) + length(xs)", "2"),
+        // `[]` and a `Vec` meet as a `Seq`.
+        (
+            "main(xs: Seq Int) → Int ←\n  ys ← if length(xs) > 5 then [] else [xs[0], 1]\n  length(ys)",
+            "2",
+        ),
+        (
+            "main(xs: Seq Int) → Seq Int ← fold(seq.append, [], map(x ↦ [x, 1], xs))",
+            "[5, 1, 6, 1]",
+        ),
+        (
+            "main(xs: Seq Int) → Int ← if [] = [xs[0]] then 1 else 0",
+            "0",
+        ),
     ] {
         same_result(
             &format!("{append}{body}\n"),
