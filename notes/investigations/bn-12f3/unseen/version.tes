@@ -1,0 +1,131 @@
+use std.text as text
+
+## A release number, with an optional pre-release label such as `beta`.
+pub type Version ← ⟨major: Int ∥ minor: Int ∥ patch: Int ∥ pre: Option String⟩
+
+pub type VersionError ← WrongPartCount(Int) | BadNumber(String) | EmptyLabel
+
+pub type Part ← Major | Minor | Patch
+
+pub type Order ← Before | Same | After
+
+release(major, minor, patch) : Int × Int × Int → Version ←
+  ⟨major: major ∥ minor: minor ∥ patch: patch ∥ pre: None()⟩
+
+## Read `1.2.3` or `1.2.3-label`.
+pub parse(input) : String → Result Version VersionError ←
+  pieces ← split(input, "-")
+  numbers ← parseNumbers(pieces[0])?
+  if length(pieces) = 1 then Ok(numbers) else withLabel(numbers, slice(length(pieces[0]) + 1, length(input), input))
+
+withLabel(version, label) : Version × String → Result Version VersionError ←
+  match length(label)
+    0 → Err(EmptyLabel)
+    _ → Ok(⟨version ∥ pre: Some(label)⟩)
+
+parseNumbers(input) : String → Result Version VersionError ←
+  parts ← split(input, ".")
+  match length(parts)
+    3 →
+      major ← number(parts[0])?
+      minor ← number(parts[1])?
+      patch ← number(parts[2])?
+      Ok(release(major, minor, patch))
+    count → Err(WrongPartCount(count))
+
+# parseInt accepts a sign, which a version number may not have. Leading zeros are
+# rejected too, so that printing gives back what was read.
+number(digits) : String → Result Int VersionError ←
+  match text.parseInt(digits)
+    Ok(value) if f"{value}" = digits and value ≥ 0 → Ok(value)
+    _ → Err(BadNumber(digits))
+
+# The separators used here are never empty, the only case text.split rejects.
+split(input, separator) : String × String → Seq String ← getOr(text.split(input, separator), [input])
+
+pub show(version) : Version → String ←
+  numbers ← f"{version.major}.{version.minor}.{version.patch}"
+  match version.pre
+    Some(label) → f"{numbers}-{label}"
+    None → numbers
+
+pub describe(error) : VersionError → String ←
+  match error
+    WrongPartCount(count) → f"expected 3 numbers, found {count}"
+    BadNumber(digits) → f"'{digits}' is not a version number"
+    EmptyLabel → "nothing follows the dash"
+
+## Order two versions. A pre-release comes before its release.
+pub compare(a, b) : Version × Version → Order ←
+  left ← (a.major, a.minor, a.patch)
+  right ← (b.major, b.minor, b.patch)
+  match ()
+    _ if left < right → Before
+    _ if left > right → After
+    _ → compareLabels(a.pre, b.pre)
+
+compareLabels(a, b) : Option String × Option String → Order ←
+  match (a, b)
+    (None, None) → Same
+    (Some(_), None) → Before
+    (None, Some(_)) → After
+    (Some(left), Some(right)) → if left < right then Before else if left = right then Same else After
+
+## The later of two versions, or the first if they are equal.
+pub latest(a, b) : Version × Version → Version ←
+  match compare(a, b)
+    Before → b
+    _ → a
+
+## The next release after `version`. Bumping the patch of a pre-release finishes it.
+pub bump(version, part) : Version × Part → Version ←
+  match (part, version.pre)
+    (Major, _) → release(version.major + 1, 0, 0)
+    (Minor, _) → release(version.major, version.minor + 1, 0)
+    (Patch, Some(_)) → ⟨version ∥ pre: None()⟩
+    (Patch, None) → release(version.major, version.minor, version.patch + 1)
+
+read(input) : String → Version ← getOr(parse(input), release(0, 0, 0))
+
+test parse
+  "release": "1.2.3" ⇒ Ok(⟨major: 1 ∥ minor: 2 ∥ patch: 3 ∥ pre: None()⟩)
+  "pre-release": "1.0.0-beta" ⇒ Ok(⟨major: 1 ∥ minor: 0 ∥ patch: 0 ∥ pre: Some("beta")⟩)
+  "dash in the label": "1.0.0-rc-1" ⇒ Ok(⟨major: 1 ∥ minor: 0 ∥ patch: 0 ∥ pre: Some("rc-1")⟩)
+  "too short": "1.2" ⇒ Err(WrongPartCount(2))
+  "not a number": "1.x.3" ⇒ Err(BadNumber("x"))
+  "leading zero": "1.02.3" ⇒ Err(BadNumber("02"))
+  "empty label": "1.2.3-" ⇒ Err(EmptyLabel)
+
+test "errors are readable"
+  assert describe(WrongPartCount(4)) = "expected 3 numbers, found 4"
+  assert describe(BadNumber("x")) = "'x' is not a version number"
+
+test "numbers are compared as numbers"
+  assert compare(read("1.9.0"), read("1.10.0")) = Before
+  assert compare(read("2.0.0"), read("1.10.7")) = After
+  assert compare(read("1.2.3"), read("1.2.3")) = Same
+
+test "a pre-release comes before its release"
+  assert compare(read("1.0.0-beta"), read("1.0.0")) = Before
+  assert compare(read("1.0.0"), read("1.0.0-beta")) = After
+  assert compare(read("1.0.0-alpha"), read("1.0.0-beta")) = Before
+  assert show(latest(read("1.0.0-beta"), read("1.0.0"))) = "1.0.0"
+
+test "bumping resets the smaller parts"
+  assert show(bump(read("1.2.3"), Major)) = "2.0.0"
+  assert show(bump(read("1.2.3"), Minor)) = "1.3.0"
+  assert show(bump(read("1.2.3"), Patch)) = "1.2.4"
+  assert show(bump(read("1.2.3-rc"), Patch)) = "1.2.3"
+
+property "a printed version can be read back"
+  for major: Int, minor: Int, patch: Int, label: String
+    requires major ≥ 0 and minor ≥ 0 and patch ≥ 0 and length(label) > 0
+    version ← ⟨major: major ∥ minor: minor ∥ patch: patch ∥ pre: Some(label)⟩
+    assert parse(show(version)) = Ok(version)
+
+property "a bumped version is later"
+  for minor: Int, patch: Int
+    requires 0 ≤ minor < 1000 and 0 ≤ patch < 1000
+    version ← release(1, minor, patch)
+    assert compare(version, bump(version, Patch)) = Before
+    assert compare(bump(version, Patch), bump(version, Minor)) = Before

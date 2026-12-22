@@ -1,0 +1,118 @@
+use std.seq as seq
+
+## A half-open range of integers: `start` is included and `end` is not.
+pub type Interval ← ⟨start: Int ∥ end: Int⟩
+
+## Build an interval, rejecting one that ends before it starts.
+pub interval(start, end) : Int × Int → Result Interval String ←
+  match start ≤ end
+    true → Ok(⟨start: start ∥ end: end⟩)
+    false → Err(f"interval ends at {end}, before its start {start}")
+
+pub size(a) : Interval → Int ← a.end - a.start
+
+pub isEmpty(a) : Interval → Bool ← a.start ≥ a.end
+
+pub contains(a, point) : Interval × Int → Bool ← a.start ≤ point and point < a.end
+
+## Whether every point of `inner` is in `outer`. An empty interval is inside any other.
+pub covers(outer, inner) : Interval × Interval → Bool ←
+  isEmpty(inner) or (outer.start ≤ inner.start and inner.end ≤ outer.end)
+
+smaller(a, b) : Int × Int → Int ← if a < b then a else b
+
+larger(a, b) : Int × Int → Int ← if a > b then a else b
+
+## The points in both intervals, or None if they share none.
+pub intersection(a, b) : Interval × Interval → Option Interval ←
+  start ← larger(a.start, b.start)
+  end ← smaller(a.end, b.end)
+  match start < end
+    true → Some(⟨start: start ∥ end: end⟩)
+    false → None()
+
+pub overlaps(a, b) : Interval × Interval → Bool ←
+  match intersection(a, b)
+    Some(_) → true
+    None → false
+
+## Whether intervals are ordered by their start.
+pub isSorted(items) : Seq Interval → Bool ←
+  starts ← map(item ↦ item.start, items)
+  sort(starts) = starts
+
+noIntervals() : () → Seq Interval ← []
+
+one(item) : Interval → Seq Interval ← [item]
+
+## Join intervals that overlap or touch. The input must be sorted by start.
+pub merge(items) : Seq Interval → Seq Interval ← fold(mergeNext, noIntervals(), items)
+
+mergeNext(done, next) : Seq Interval × Interval → Seq Interval ←
+  count ← length(done)
+  match ()
+    _ if isEmpty(next) → done
+    _ if count = 0 → one(next)
+    _ if next.start > done[count - 1].end → seq.append(done, one(next))
+    _ →
+      last ← done[count - 1]
+      joined ← ⟨start: last.start ∥ end: larger(last.end, next.end)⟩
+      seq.append(slice(0, count - 1, done), one(joined))
+
+## How many distinct points a sorted sequence of intervals covers.
+pub covered(items) : Seq Interval → Int ← fold((total, item) ↦ total + size(item), 0, merge(items))
+
+## The uncovered stretches between the first and last interval of a sorted sequence.
+pub gaps(items) : Seq Interval → Seq Interval ←
+  merged ← merge(items)
+  match length(merged) < 2
+    true → noIntervals()
+    false → map(pair ↦ ⟨start: pair.0.end ∥ end: pair.1.start⟩, seq.zipShortest(merged, slice(1, length(merged), merged)))
+
+test "an interval cannot end before it starts"
+  assert interval(2, 5) = Ok(⟨start: 2 ∥ end: 5⟩)
+  assert interval(3, 3) = Ok(⟨start: 3 ∥ end: 3⟩)
+  assert interval(5, 2) = Err("interval ends at 2, before its start 5")
+
+test "the end is excluded"
+  a ← ⟨start: 2 ∥ end: 5⟩
+  assert contains(a, 2)
+  assert contains(a, 4)
+  assert not(contains(a, 5))
+  assert not(contains(a, 1))
+
+test "touching intervals do not overlap"
+  a ← ⟨start: 0 ∥ end: 5⟩
+  assert intersection(a, ⟨start: 3 ∥ end: 9⟩) = Some(⟨start: 3 ∥ end: 5⟩)
+  assert overlaps(a, ⟨start: 4 ∥ end: 9⟩)
+  assert not(overlaps(a, ⟨start: 5 ∥ end: 9⟩))
+
+test "one interval covers another"
+  outer ← ⟨start: 0 ∥ end: 10⟩
+  assert covers(outer, ⟨start: 0 ∥ end: 10⟩)
+  assert covers(outer, ⟨start: 20 ∥ end: 20⟩)
+  assert not(covers(outer, ⟨start: 5 ∥ end: 11⟩))
+
+test "merging joins overlapping and touching intervals"
+  items ← [⟨start: 1 ∥ end: 4⟩, ⟨start: 2 ∥ end: 3⟩, ⟨start: 4 ∥ end: 6⟩, ⟨start: 8 ∥ end: 9⟩]
+  assert merge(items) = [⟨start: 1 ∥ end: 6⟩, ⟨start: 8 ∥ end: 9⟩]
+  assert covered(items) = 6
+
+test "gaps lie between merged intervals"
+  items ← [⟨start: 0 ∥ end: 2⟩, ⟨start: 5 ∥ end: 7⟩, ⟨start: 6 ∥ end: 8⟩, ⟨start: 10 ∥ end: 11⟩]
+  assert gaps(items) = [⟨start: 2 ∥ end: 5⟩, ⟨start: 8 ∥ end: 10⟩]
+  assert length(gaps(slice(0, 1, items))) = 0
+
+property "intersection holds exactly the shared points"
+  for a: Interval, b: Interval, point: Int
+    shared ← match intersection(a, b)
+      Some(both) → contains(both, point)
+      None → false
+    assert shared = (contains(a, point) and contains(b, point))
+
+property "merging keeps order and is idempotent"
+  for items: Seq Interval
+    ordered ← sortBy(map(item ↦ item.start, items), items)
+    merged ← merge(ordered)
+    assert isSorted(merged)
+    assert merge(merged) = merged

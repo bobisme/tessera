@@ -449,6 +449,11 @@ impl Linked {
         self.compile_scalar(&source)
     }
 
+    /// Compile a function as an entry, so that it can be called directly.
+    pub(crate) fn function_plan(&self) -> Result<scalars::Plan, String> {
+        self.scalar_plan().map(|plan| plan.scalar)
+    }
+
     pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
         if self.hosts.is_empty() && !self.requires_linked_scalars() && !scalars::recognized(&source)

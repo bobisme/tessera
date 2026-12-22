@@ -2023,7 +2023,27 @@ The replacements are addition ↔ subtraction, multiplication → addition,
 division → multiplication, `=` ↔ `≠`, `<` ↔ `≤`, `>` ↔ `≥` and `and` ↔ `or`.
 A surviving comparison usually means that no test uses the exact boundary.
 Some survivors are harmless: in `if b < a then b else a`, `≤` gives the same
-answer. The report gives separate outcomes:
+answer.
+
+For each survivor, the command looks for an input that would show the change.
+It calls the typed functions that reach the operator with both versions, tries
+1,000 inputs for each, and then varies the inputs that came close:
+
+```text
+surviving src/arguments.tes:34:23 greater → greater_or_equal (6 affected cases)
+  no test covers parse: words = ["", "a"]
+    original: Err("usage: tstat summary FILE --by COLUMN --value COLUMN, or …")
+    changed:  fails: slice 0..2 is out of bounds
+```
+
+Check that the original answer is right, then add it as a test. If nothing is
+found, the report says how many inputs were tried and in how many the changed
+operator gave another value. When that is common, the change is probably
+harmless. When it never happened, the search says little. Neither is a proof.
+Functions without a signature, and inputs of opaque types, are searched only
+through callers.
+
+The report gives separate outcomes:
 
 | Outcome | Meaning |
 | --- | --- |

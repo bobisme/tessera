@@ -1,0 +1,137 @@
+use std.seq as seq
+
+## A score from 0 to 100 and how much it counts.
+pub type Score ← ⟨points: Real ∥ weight: Real⟩
+
+## The lowest whole score that earns a letter.
+pub type Cutoff ← ⟨letter: String ∥ atLeast: Int⟩
+
+## What a student needs to pass: an overall grade, and a minimum on every score.
+pub type Policy ← ⟨overall: Int ∥ each: Real⟩
+
+pub type Outcome ← Pass(Int) | BelowOverall(Int) | BelowMinimum(Real) | NoScores
+
+## Cutoffs run from the highest grade to the lowest.
+pub standardCutoffs() : () → Seq Cutoff ←
+  [⟨letter: "A" ∥ atLeast: 90⟩, ⟨letter: "B" ∥ atLeast: 80⟩, ⟨letter: "C" ∥ atLeast: 70⟩, ⟨letter: "D" ∥ atLeast: 60⟩]
+
+totalWeight(scores) : Seq Score → Real ← fold((all, score) ↦ all + score.weight, 0.0, scores)
+
+## The weighted average, or None if nothing has any weight.
+pub weightedAverage(scores) : Seq Score → Option Real ←
+  weight ← totalWeight(scores)
+  points ← fold((all, score) ↦ all + score.points × score.weight, 0.0, scores)
+  if weight > 0.0 then Some(points ÷ weight) else None()
+
+lowerIndex(scores, best, index) : Seq Score × Int × Int → Int ←
+  if scores[index].points < scores[best].points then index else best
+
+lowestIndex(scores) : Seq Score → Int ←
+  indexes ← seq.mapIndexed((index, ignored) ↦ index, scores)
+  fold((best, index) ↦ lowerIndex(scores, best, index), 0, indexes)
+
+## Leave out the lowest score, or the first of several equal ones. A single score is kept.
+pub dropLowest(scores) : Seq Score → Seq Score ←
+  lowest ← lowestIndex(scores)
+  if length(scores) < 2 then scores else seq.append(slice(0, lowest, scores), slice(lowest + 1, length(scores), scores))
+
+# There is no floor. Adding 2^52 + 2^51 rounds to a whole number, so correct the
+# result when it went up.
+floorOf(x) : Real → Int ←
+  nearest ← x + 6755399441055744.0 - 6755399441055744.0
+  toInt(if nearest > x then nearest - 1.0 else nearest)
+
+## Round to the nearest whole point, with halves going up.
+pub wholePoints(x) : Real → Int ←
+  below ← floorOf(x)
+  if x - toReal(below) ≥ 0.5 then below + 1 else below
+
+## The first letter whose cutoff the points reach, or F.
+pub letterFor(cutoffs, points) : Seq Cutoff × Int → String ←
+  reached ← filter(map(cutoff ↦ points ≥ cutoff.atLeast, cutoffs), cutoffs)
+  if length(reached) = 0 then "F" else reached[0].letter
+
+lowestPoints(scores) : Seq Score → Real ←
+  fold((low, score) ↦ if score.points < low then score.points else low, scores[0].points, scores)
+
+## Decide whether the scores pass. The minimum on each score is checked first.
+pub outcome(policy, scores) : Policy × Seq Score → Outcome ←
+  match weightedAverage(scores)
+    None → NoScores
+    Some(average) →
+      points ← wholePoints(average)
+      lowest ← lowestPoints(scores)
+      match ()
+        _ if lowest < policy.each → BelowMinimum(lowest)
+        _ if points < policy.overall → BelowOverall(points)
+        _ → Pass(points)
+
+graded(points) : Int → String ←
+  earned ← letterFor(standardCutoffs(), points)
+  f"{earned} ({points})"
+
+## One line for a report card.
+pub summary(policy, scores) : Policy × Seq Score → String ←
+  match outcome(policy, scores)
+    Pass(points) →
+      grade ← graded(points)
+      f"{grade}, pass"
+    BelowOverall(points) →
+      grade ← graded(points)
+      f"{grade}, fail: needs {policy.overall}"
+    BelowMinimum(lowest) → f"fail: a score of {lowest} is below {policy.each}"
+    NoScores → "no scores"
+
+equalWeights(points) : Seq Real → Seq Score ← map(value ↦ ⟨points: value ∥ weight: 1.0⟩, points)
+
+letter(points) : Int → String ← letterFor(standardCutoffs(), points)
+
+test "heavier scores count for more"
+  assert weightedAverage([⟨points: 80.0 ∥ weight: 3.0⟩, ⟨points: 100.0 ∥ weight: 1.0⟩]) = Some(85.0)
+  assert weightedAverage([⟨points: 80.0 ∥ weight: 0.0⟩]) = None()
+
+test "the lowest score is dropped once"
+  assert dropLowest(equalWeights([70.0, 50.0, 90.0])) = equalWeights([70.0, 90.0])
+  assert dropLowest(equalWeights([50.0, 50.0, 90.0])) = equalWeights([50.0, 90.0])
+  assert dropLowest(equalWeights([50.0])) = equalWeights([50.0])
+
+test wholePoints
+  "half": 89.5 ⇒ 90
+  "below half": 89.49 ⇒ 89
+  "even half": 88.5 ⇒ 89
+  "whole": 72.0 ⇒ 72
+  "zero": 0.0 ⇒ 0
+
+test letter
+  "perfect": 100 ⇒ "A"
+  "lowest A": 90 ⇒ "A"
+  "highest B": 89 ⇒ "B"
+  "lowest D": 60 ⇒ "D"
+  "failing": 59 ⇒ "F"
+
+test "passing needs the average and every minimum"
+  policy ← ⟨overall: 60 ∥ each: 40.0⟩
+  assert outcome(policy, equalWeights([60.0, 59.0])) = Pass(60)
+  assert outcome(policy, equalWeights([60.0, 58.0])) = BelowOverall(59)
+  assert outcome(policy, equalWeights([100.0, 39.0])) = BelowMinimum(39.0)
+  assert outcome(policy, equalWeights([100.0, 40.0])) = Pass(70)
+
+test "a report line explains the result"
+  policy ← ⟨overall: 60 ∥ each: 40.0⟩
+  assert summary(policy, equalWeights([90.0, 85.0])) = "B (88), pass"
+  assert summary(policy, equalWeights([50.0, 45.0])) = "F (48), fail: needs 60"
+  assert summary(policy, equalWeights([100.0, 20.0])) = "fail: a score of 20 is below 40"
+
+property "rounding moves by at most half a point"
+  for x: Real
+    requires 0.0 ≤ x ≤ 100.0
+    error ← toReal(wholePoints(x)) - x
+    assert -0.5 < error ≤ 0.5
+
+property "dropping the lowest score never lowers the average"
+  for a: Int, b: Int, c: Int
+    requires 0 ≤ a ≤ 100 and 0 ≤ b ≤ 100 and 0 ≤ c ≤ 100
+    scores ← equalWeights([toReal(a), toReal(b), toReal(c)])
+    before ← getOr(weightedAverage(scores), 0.0)
+    after ← getOr(weightedAverage(dropLowest(scores)), 0.0)
+    assert after ≥ before - 0.000001

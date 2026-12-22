@@ -15,7 +15,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod difference;
 mod mutation;
+pub use difference::{DifferingInput, Search};
 pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
 pub mod coverage;
 pub mod plans;

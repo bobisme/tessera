@@ -257,6 +257,68 @@ fn text_reports_give_the_line() {
 }
 
 #[test]
+fn a_surviving_change_comes_with_an_input_that_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("gaps.tes");
+    fs::write(
+        &file,
+        r#"
+long(word) : String → Bool ← length(word) > 3
+label(word) : String → String ← if long(word) then "long" else "short"
+size(n) : Int → Int ← if n < 0 then 0 - n else n
+trimmed(line) : Seq Int → Seq Int ←
+  last ← length(line) - 1
+  if last ≥ 0 and line[last] = 13 then slice(0, last, line) else line
+clean(line) : Seq Int → Result (Seq Int) String ←
+  if line[0] = 13 and length(line) > 1 then Err("starts with a return") else Ok(trimmed(line))
+
+test "typical"
+  assert label("abcde") = "long"
+  assert label("a") = "short"
+  assert size(-2) = 2
+  assert size(3) = 3
+  assert clean([1, 13]) = Ok([1])
+  assert clean([1, 2]) = Ok([1, 2])
+  assert not isOk(clean([13, 1]))
+"#,
+    )
+    .unwrap();
+    let (_, text) = run(&file, &["--mutate", "--json"]);
+    let report: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"));
+    let survivors: Vec<_> = report["mutants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|mutant| mutant["status"] == "surviving")
+        .map(|mutant| (mutant["site"]["line"].as_u64().unwrap(), &mutant["search"]))
+        .collect();
+    let lines: Vec<_> = survivors.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [2, 4, 7, 9], "{text}");
+    // Shown through the caller, not only in the function that has the operator.
+    let long = &survivors[0].1["difference"];
+    assert_eq!(long["function"], "label");
+    assert_eq!(long["input"], "word = \"aaa\"");
+    assert_eq!(long["original"], "\"short\"");
+    assert_eq!(long["changed"], "\"long\"");
+    // -0 is 0, so the change does nothing, although it was reached.
+    let size = survivors[1].1;
+    assert!(size.get("difference").is_none(), "{text}");
+    assert!(size["reached"].as_u64().unwrap() > 0);
+    // Only a single return shows this one.
+    let trimmed = &survivors[2].1["difference"];
+    assert_eq!(trimmed["input"], "line = [13]");
+    let (_, text) = run(&file, &["--mutate"]);
+    assert!(
+        text.contains("  no test covers label: word = \"aaa\"\n    original: \"short\"\n    changed:  \"long\"\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("no difference found through size: "),
+        "{text}"
+    );
+}
+
+#[test]
 fn mutation_changes_typed_code_and_runs_properties() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("typed.tes");

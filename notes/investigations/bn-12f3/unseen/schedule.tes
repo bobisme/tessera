@@ -1,0 +1,135 @@
+use std.text as text
+
+## Opening hours in minutes since midnight. When `closes` is earlier than `opens`,
+## the span runs past midnight. When they are equal, it is always open.
+pub type Hours ← ⟨opens: Int ∥ closes: Int⟩
+
+pub type TimeError ← BadFormat(String) | HourOutOfRange(Int) | MinuteOutOfRange(Int)
+
+minutesPerDay() : () → Int ← 1440
+
+## Read a 24-hour time written `HH:MM`.
+pub parseTime(input) : String → Result Int TimeError ←
+  parts ← getOr(text.split(input, ":"), [input])
+  match length(parts)
+    2 →
+      hour ← twoDigits(input, parts[0])?
+      minute ← twoDigits(input, parts[1])?
+      timeOf(hour, minute)
+    _ → Err(BadFormat(input))
+
+# parseInt also reads "+7", which is two characters but not two digits.
+twoDigits(input, digits) : String × String → Result Int TimeError ←
+  match text.parseInt(digits)
+    Ok(value) if length(digits) = 2 and digits[0] ≠ '+' and digits[0] ≠ '-' → Ok(value)
+    _ → Err(BadFormat(input))
+
+timeOf(hour, minute) : Int × Int → Result Int TimeError ←
+  match ()
+    _ if hour > 23 → Err(HourOutOfRange(hour))
+    _ if minute > 59 → Err(MinuteOutOfRange(minute))
+    _ → Ok(hour × 60 + minute)
+
+## Read a span written `HH:MM-HH:MM`.
+pub parseHours(input) : String → Result Hours TimeError ←
+  parts ← getOr(text.split(input, "-"), [input])
+  match length(parts)
+    2 →
+      opens ← parseTime(parts[0])?
+      closes ← parseTime(parts[1])?
+      Ok(⟨opens: opens ∥ closes: closes⟩)
+    _ → Err(BadFormat(input))
+
+## Wrap any number of minutes into a single day.
+pub wrapDay(minutes) : Int → Int ←
+  rest ← minutes - quotient(minutes, minutesPerDay()) × minutesPerDay()
+  if rest < 0 then rest + minutesPerDay() else rest
+
+pad(value) : Int → String ← if value < 10 then f"0{value}" else f"{value}"
+
+## Print a time as `HH:MM`, wrapping it into one day first.
+pub formatTime(minutes) : Int → String ←
+  time ← wrapDay(minutes)
+  hour ← quotient(time, 60)
+  hh ← pad(hour)
+  mm ← pad(time - hour × 60)
+  f"{hh}:{mm}"
+
+## Print a length of time, such as `2h 05m` or `45m`.
+pub formatDuration(minutes) : Int → String ←
+  hours ← quotient(minutes, 60)
+  rest ← minutes - hours × 60
+  padded ← pad(rest)
+  if hours = 0 then f"{rest}m" else f"{hours}h {padded}m"
+
+pub isOpen(hours, time) : Hours × Int → Bool ←
+  match ()
+    _ if hours.opens = hours.closes → true
+    _ if hours.opens < hours.closes → hours.opens ≤ time and time < hours.closes
+    _ → time ≥ hours.opens or time < hours.closes
+
+## How long each opening lasts.
+pub openMinutes(hours) : Hours → Int ←
+  if hours.opens = hours.closes then minutesPerDay() else wrapDay(hours.closes - hours.opens)
+
+## Minutes to wait until the next opening. Zero while open.
+pub minutesUntilOpen(hours, time) : Hours × Int → Int ←
+  if isOpen(hours, time) then 0 else wrapDay(hours.opens - time)
+
+pub status(hours, time) : Hours × Int → String ←
+  wait ← minutesUntilOpen(hours, time)
+  closing ← formatTime(hours.closes)
+  delay ← formatDuration(wait)
+  if wait = 0 then f"open until {closing}" else f"opens in {delay}"
+
+test parseTime
+  "midnight": "00:00" ⇒ Ok(0)
+  "last minute": "23:59" ⇒ Ok(1439)
+  "hour too large": "24:00" ⇒ Err(HourOutOfRange(24))
+  "minute too large": "12:60" ⇒ Err(MinuteOutOfRange(60))
+  "one digit": "9:30" ⇒ Err(BadFormat("9:30"))
+  "sign": "+9:30" ⇒ Err(BadFormat("+9:30"))
+  "no colon": "0930" ⇒ Err(BadFormat("0930"))
+
+test "hours are two times"
+  assert parseHours("09:00-17:30") = Ok(⟨opens: 540 ∥ closes: 1050⟩)
+  assert parseHours("09:00") = Err(BadFormat("09:00"))
+  assert parseHours("09:00-25:00") = Err(HourOutOfRange(25))
+
+test "times and durations are padded"
+  assert formatTime(545) = "09:05"
+  assert formatTime(1500) = "01:00"
+  assert formatTime(-30) = "23:30"
+  assert formatDuration(125) = "2h 05m"
+  assert formatDuration(45) = "45m"
+
+test "a shop is open from its opening time until just before closing"
+  shop ← ⟨opens: 540 ∥ closes: 1020⟩
+  assert isOpen(shop, 540)
+  assert isOpen(shop, 1019)
+  assert not(isOpen(shop, 1020))
+  assert not(isOpen(shop, 539))
+  assert minutesUntilOpen(shop, 500) = 40
+  assert minutesUntilOpen(shop, 1080) = 900
+
+test "a bar is open past midnight"
+  bar ← ⟨opens: 1200 ∥ closes: 120⟩
+  assert isOpen(bar, 1300)
+  assert isOpen(bar, 60)
+  assert not(isOpen(bar, 120))
+  assert openMinutes(bar) = 360
+  assert status(bar, 60) = "open until 02:00"
+  assert status(bar, 1110) = "opens in 1h 30m"
+
+property "a printed time can be read back"
+  for time: Int
+    requires 0 ≤ time < 1440
+    assert parseTime(formatTime(time)) = Ok(time)
+
+property "it is open after the wait"
+  for opens: Int, closes: Int, time: Int
+    hours ← ⟨opens: wrapDay(opens) ∥ closes: wrapDay(closes)⟩
+    now ← wrapDay(time)
+    wait ← minutesUntilOpen(hours, now)
+    assert 0 ≤ wait < 1440
+    assert isOpen(hours, wrapDay(now + wait))

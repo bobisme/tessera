@@ -1,6 +1,7 @@
 //! Mutation runs use the pure interpreters and never load proof receipts.
 use super::{
     Node, Program, RunFailure,
+    difference::{Entries, Search},
     property::BOUNDS,
     relative_message, relative_path,
     value_property::{REJECTION_LIMIT, rejected},
@@ -58,6 +59,9 @@ pub struct MutationResult {
     pub case: Option<TestCaseId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The search for an input that shows what the change does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<Search>,
 }
 
 #[derive(Default, Serialize)]
@@ -187,7 +191,7 @@ impl NativeSuite {
                 Err(detail) => return baseline(detail),
             };
             baseline_cases += 1;
-            for (step, original, span) in test.plan.operators() {
+            for (step, original, span) in test.plan.operators(false) {
                 if original.arithmetic() && native.is_some() {
                     continue;
                 }
@@ -206,9 +210,22 @@ impl NativeSuite {
             return Err("mutation testing requires at least one unit case, table row or property over typed values".into());
         }
 
+        let mut entries = None;
         let mutants: Vec<_> = sites
             .into_iter()
-            .map(|(site, candidate)| self.run_mutant(site, candidate, &mut value_tests))
+            .map(|(site, candidate)| {
+                let original = candidate.original;
+                let mut result = self.run_mutant(site, candidate, &mut value_tests);
+                if result.status == MutationStatus::Surviving {
+                    let replacement = original.replacement().expect("replaceable operator");
+                    result.search = Some(
+                        entries
+                            .get_or_insert_with(|| Entries::new(self))
+                            .search(&result.site, replacement),
+                    );
+                }
+                result
+            })
             .collect();
         let mut counts = MutationCounts::default();
         for mutant in &mutants {
@@ -233,7 +250,11 @@ impl NativeSuite {
 
     /// Where an operator is written, if this package owns it. Leaves out
     /// operators written in a test, such as in a lambda it passes.
-    fn mutation_site(&self, linked: &Linked, span: &crate::SourceSpan) -> Option<MutationSite> {
+    pub(super) fn mutation_site(
+        &self,
+        linked: &Linked,
+        span: &crate::SourceSpan,
+    ) -> Option<MutationSite> {
         let root = &self.project.workspace.root;
         let package = &self.project.workspace.packages[root];
         let span = linked.observation_span(span)?;
@@ -375,6 +396,7 @@ impl NativeSuite {
             status: Surviving,
             case: None,
             detail: None,
+            search: None,
         };
         let root = &self.project.workspace.root;
         let mut proved = true;

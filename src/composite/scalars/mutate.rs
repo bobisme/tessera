@@ -75,11 +75,20 @@ impl Operator {
     }
 }
 
+/// What some steps computed in one run: every true or false, and the last value
+/// of each step if the run succeeded.
+#[derive(Default, PartialEq)]
+pub(crate) struct Observed {
+    booleans: Vec<bool>,
+    last: Vec<Scalar>,
+}
+
 impl Plan {
     /// Replaceable operators inside the functions that a test calls. Leaves
     /// out the test's own operators and the ones in contracts, which say what
-    /// the code should do.
-    pub(crate) fn operators(&self) -> Vec<(usize, Operator, &SourceSpan)> {
+    /// the code should do. `entry` adds the operators of the entry itself,
+    /// for a plan whose entry is a function and not a test.
+    pub(crate) fn operators(&self, entry: bool) -> Vec<(usize, Operator, &SourceSpan)> {
         let contracts: Vec<_> = self
             .steps
             .iter()
@@ -92,7 +101,7 @@ impl Plan {
             .iter()
             .enumerate()
             .filter(|(i, step)| {
-                step.call.is_some() && !contracts.iter().any(|steps| steps.contains(i))
+                (entry || step.call.is_some()) && !contracts.iter().any(|steps| steps.contains(i))
             })
             .filter_map(|(i, step)| {
                 let operator = Operator::of(&step.op).filter(|op| op.replacement().is_some())?;
@@ -152,6 +161,50 @@ impl Plan {
                     matches!(self.steps[rhs].op, ScalarOp::Constant(Scalar::Int(0), _))
                 })
         })
+    }
+
+    /// Run in source order with a work budget, and note what the given steps
+    /// computed.
+    pub(crate) fn run_observed(
+        &self,
+        inputs: &[Scalar],
+        work: usize,
+        steps: &[usize],
+    ) -> (Result<Scalar, ExecutionFailure>, Observed) {
+        let mut observed = Observed::default();
+        let Layout::Leaf(id) = self.result_layout else {
+            return (
+                Err("a function must return a single value".into()),
+                observed,
+            );
+        };
+        let outcome = self.run_evaluation::<true, _>(
+            Input::Machine(inputs),
+            false,
+            None,
+            EvaluationMode {
+                reference: true,
+                limits: crate::ExecutionLimits {
+                    work: Some(work),
+                    ..Default::default()
+                },
+            },
+            |event| match event {
+                ScalarEvent::Boolean(step, value) if steps.contains(&step) => {
+                    observed.booleans.push(value);
+                }
+                _ => {}
+            },
+            |run| {
+                let last = steps.iter().map(|&i| run.values[i + 1].clone());
+                Ok((run.values[id].clone(), last.collect()))
+            },
+        );
+        let outcome = outcome.map(|(value, last)| {
+            observed.last = last;
+            value
+        });
+        (outcome, observed)
     }
 
     /// Run in source order with a work budget. This uses no facts worked out

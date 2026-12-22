@@ -1,0 +1,112 @@
+use std.seq as seq
+use std.text as text
+
+pub type Align ← Left | Right | Center
+
+## How to lay out one column of a table.
+pub type Column ← ⟨width: Int ∥ align: Align⟩
+
+type Lines ← ⟨done: Seq String ∥ current: String⟩
+
+one(line) : String → Seq String ← [line]
+
+## Split on spaces, ignoring repeated ones.
+pub words(input) : String → Seq String ←
+  pieces ← getOr(text.split(input, " "), [input])
+  filter(map(piece ↦ length(piece) > 0, pieces), pieces)
+
+## Break text into lines of at most `width` characters. A longer word gets its own line.
+pub wrap(input, width) : String × Int → Seq String ←
+  start ← ⟨done: [] ∥ current: ""⟩
+  lines ← fold((state, word) ↦ addWord(width, state, word), start, words(input))
+  if lines.current = "" then lines.done else seq.append(lines.done, one(lines.current))
+
+addWord(width, lines, word) : Int × Lines × String → Lines ←
+  match ()
+    _ if lines.current = "" → ⟨lines ∥ current: word⟩
+    _ if length(lines.current) + 1 + length(word) ≤ width → ⟨lines ∥ current: f"{lines.current} {word}"⟩
+    _ → ⟨done: seq.append(lines.done, one(lines.current)) ∥ current: word⟩
+
+## Join pieces with a separator between them.
+pub join(separator, pieces) : String × Seq String → String ←
+  match length(pieces)
+    0 → ""
+    count → fold((all, piece) ↦ f"{all}{separator}{piece}", pieces[0], slice(1, count, pieces))
+
+## Wrap text and join the lines.
+pub fill(input, width) : String × Int → String ← join("\n", wrap(input, width))
+
+spaces(count) : Int → String ←
+  if count ≤ 0 then "" else iterate(line ↦ f"{line} ", count, "")
+
+between(before, input, after) : String × String × String → String ← f"{before}{input}{after}"
+
+## Pad text with spaces to `width`. Longer text is unchanged.
+pub pad(input, width, align) : String × Int × Align → String ←
+  missing ← width - length(input)
+  match align
+    Left → between("", input, spaces(missing))
+    Right → between(spaces(missing), input, "")
+    Center →
+      before ← quotient(missing, 2)
+      between(spaces(before), input, spaces(missing - before))
+
+## Shorten text to `width` characters, ending it with `…` if anything was cut.
+pub truncate(input, width) : String × Int → String ←
+  match ()
+    _ if length(input) ≤ width → input
+    _ if width ≤ 0 → ""
+    _ →
+      kept ← slice(0, width - 1, input)
+      f"{kept}…"
+
+cell(column, input) : Column × String → String ←
+  pad(truncate(input, column.width), column.width, column.align)
+
+## Lay out one row, with two spaces between columns. Extra cells are dropped.
+pub row(columns, cells) : Seq Column × Seq String → String ←
+  join("  ", map(pair ↦ cell(pair.0, pair.1), seq.zipShortest(columns, cells)))
+
+## Lay out every row on its own line.
+pub table(columns, rows) : Seq Column × Seq (Seq String) → String ←
+  join("\n", map(cells ↦ row(columns, cells), rows))
+
+test "words fill each line"
+  assert wrap("the quick brown fox", 9) = ["the quick", "brown fox"]
+  assert wrap("the quick brown fox", 10) = ["the quick", "brown fox"]
+  assert wrap("the quick brown fox", 8) = ["the", "quick", "brown", "fox"]
+  assert fill("a b c", 3) = "a b\nc"
+
+test "a long word gets its own line"
+  assert wrap("an extraordinary day", 6) = ["an", "extraordinary", "day"]
+
+test "blank text has no lines"
+  assert length(wrap("", 10)) = 0
+  assert length(wrap("   ", 10)) = 0
+  assert words("  a   b ") = ["a", "b"]
+
+test "text is padded on the chosen side"
+  assert pad("ab", 5, Left) = "ab   "
+  assert pad("ab", 5, Right) = "   ab"
+  assert pad("ab", 5, Center) = " ab  "
+  assert pad("abcdef", 5, Right) = "abcdef"
+
+test truncate
+  "fits": ("hello", 5) ⇒ "hello"
+  "cut": ("hello", 4) ⇒ "hel…"
+  "one character": ("hello", 1) ⇒ "…"
+  "no room": ("hello", 0) ⇒ ""
+
+test "columns line up"
+  columns ← [⟨width: 6 ∥ align: Left⟩, ⟨width: 4 ∥ align: Right⟩]
+  assert row(columns, ["apple", "12"]) = "apple     12"
+  assert table(columns, [["apple", "12"], ["watermelon", "3"]]) = "apple     12\nwater…     3"
+
+property "wrapping keeps every word"
+  for input: String, width: Int
+    assert words(join(" ", wrap(input, width))) = words(input)
+
+property "a cell is exactly as wide as its column"
+  for input: String, width: Int, align: Align
+    requires 0 ≤ width ≤ 40
+    assert length(cell(⟨width: width ∥ align: align⟩, input)) = width

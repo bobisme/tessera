@@ -29,6 +29,9 @@ pub(crate) struct Domain<'a> {
     types: &'a LinkedTypes,
     words: Vec<Arc<str>>,
     ints: Vec<i64>,
+    /// Only a search uses these: adding them to properties would change what
+    /// a seed draws.
+    reals: Vec<f64>,
 }
 
 struct Source {
@@ -72,6 +75,7 @@ impl Plan {
             types,
             words: vec![],
             ints: vec![],
+            reals: vec![],
         };
         for kind in domain.kinds {
             domain.check(kind, &mut vec![])?;
@@ -93,6 +97,22 @@ impl Plan {
                     domain.ints.push(*value);
                 }
                 _ => {}
+            }
+        }
+        Ok(domain)
+    }
+
+    /// As `domain`, and also draws the Real constants of the program.
+    pub(crate) fn search_domain<'a>(
+        &'a self,
+        types: &'a LinkedTypes,
+    ) -> Result<Domain<'a>, String> {
+        let mut domain = self.domain(types)?;
+        for step in &self.steps {
+            if let ScalarOp::Constant(Scalar::Real(value), _) = step.op
+                && !domain.reals.contains(&value)
+            {
+                domain.reals.push(value);
             }
         }
         Ok(domain)
@@ -223,6 +243,10 @@ impl Domain<'_> {
         };
         match kind {
             Kind::Int(range) => Scalar::Int(self.int(source, *range)),
+            Kind::Real if !self.reals.is_empty() && source.below(4) == 0 => {
+                let value = source.pick(&self.reals);
+                Scalar::Real(if source.below(2) == 0 { value } else { -value })
+            }
             Kind::Real => Scalar::Real(real(source)),
             Kind::F32 => Scalar::F32((real(source) as f32).clamp(f32::MIN, f32::MAX)),
             Kind::Bool => Scalar::Bool(source.below(2) == 1),
@@ -305,6 +329,77 @@ impl Domain<'_> {
                 Scalar::Variant(id.clone(), case, items)
             }
             _ => unreachable!("checked property input"),
+        }
+    }
+
+    /// Change one to three small parts of an input.
+    pub(crate) fn vary(&self, seed: u64, draw: u32, inputs: &[Scalar]) -> Vec<Scalar> {
+        let mut source = Source {
+            key: Key::new(seed)
+                .derive(Label::Text("variations/1".into()))
+                .derive(Label::Int(draw.into())),
+            next: 0,
+            size: LONGEST,
+            words: vec![],
+        };
+        let mut inputs = inputs.to_vec();
+        for _ in 0..=source.below(3) {
+            let at = source.below(inputs.len());
+            inputs[at] = self.varied(&mut source, &self.kinds[at], &inputs[at], 0);
+        }
+        inputs
+    }
+
+    fn varied(&self, source: &mut Source, kind: &Kind, value: &Scalar, depth: usize) -> Scalar {
+        if depth > DEEPEST || source.below(8) == 0 {
+            return self.value(source, kind, depth);
+        }
+        let deeper = depth + 1;
+        match (kind, value) {
+            (Kind::Int(None), &Scalar::Int(x)) if source.below(2) == 0 => {
+                Scalar::Int(x.saturating_add(source.pick(&[-1, 1])))
+            }
+            (_, Scalar::String(text)) => {
+                let runes: Vec<_> = text.chars().collect();
+                let runes = edited(source, &runes, |source, _| source.pick(&RUNES));
+                Scalar::String(String::from_iter(runes).into())
+            }
+            (_, Scalar::Bytes(bytes)) => Scalar::Bytes(
+                edited(source, bytes, |source, _| {
+                    // Mostly ASCII, since most bytes in programs are text.
+                    let rune = source.pick(&RUNES);
+                    u8::try_from(rune).unwrap_or_else(|_| source.between(0, 256) as u8)
+                })
+                .into(),
+            ),
+            (Kind::Seq(item), Scalar::Seq(items)) => Scalar::Seq(
+                edited(source, items, |source, old| match old {
+                    Some(old) => self.varied(source, item, old, deeper),
+                    None => self.value(source, item, deeper),
+                })
+                .into(),
+            ),
+            (Kind::Option(item), Scalar::Option(Some(x))) => {
+                Scalar::Option(Some(self.varied(source, item, x, deeper).into()))
+            }
+            (Kind::Result(ok, _), Scalar::Result(Ok(x))) => {
+                Scalar::Result(Ok(self.varied(source, ok, x, deeper).into()))
+            }
+            (Kind::Result(_, error), Scalar::Result(Err(x))) => {
+                Scalar::Result(Err(self.varied(source, error, x, deeper).into()))
+            }
+            (Kind::Tuple(kinds), Scalar::Tuple(items)) if !items.is_empty() => {
+                let i = source.below(items.len());
+                let part = self.varied(source, &kinds[i], &items[i], deeper);
+                Scalar::Tuple(replaced(items, i, part).into())
+            }
+            (Kind::Record(kinds), Scalar::Record(fields)) if !fields.is_empty() => {
+                let i = source.below(fields.len());
+                let (name, old) = &fields[i];
+                let part = self.varied(source, &kinds[i].1, old, deeper);
+                Scalar::Record(replaced(fields, i, (name.clone(), part)).into())
+            }
+            _ => self.value(source, kind, depth),
         }
     }
 
@@ -588,4 +683,26 @@ fn cost(value: &Scalar) -> (usize, u128) {
         Scalar::Variant(_, _, items) => all(items.len(), items.iter().map(cost)),
         _ => (0, 0),
     }
+}
+
+/// Add, remove, repeat or change one item.
+fn edited<T: Clone>(
+    source: &mut Source,
+    items: &[T],
+    mut item: impl FnMut(&mut Source, Option<&T>) -> T,
+) -> Vec<T> {
+    let mut items = items.to_vec();
+    if items.is_empty() || source.below(2) == 0 {
+        let at = source.below(items.len() + 1);
+        let new = item(source, None);
+        items.insert(at, new);
+        return items;
+    }
+    let at = source.below(items.len());
+    match source.below(4) {
+        0 => drop(items.remove(at)),
+        1 => items.insert(at, items[at].clone()),
+        _ => items[at] = item(source, Some(&items[at])),
+    }
+    items
 }

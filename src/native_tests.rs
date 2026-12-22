@@ -297,6 +297,28 @@ fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
             if let Some(detail) = &mutant.detail {
                 println!("  {detail}");
             }
+            if let Some(search) = &mutant.search {
+                if let Some(found) = &search.difference {
+                    println!("  no test covers {}: {}", found.function, found.input);
+                    println!("    original: {}", found.original);
+                    println!("    changed:  {}", found.changed);
+                    if !found.not_through.is_empty() {
+                        println!(
+                            "    not seen through {}, which may need a rarer input or never pass this one",
+                            found.not_through.join(", ")
+                        );
+                    }
+                } else if search.functions.is_empty() {
+                    println!("  not searched: no typed function with drawable inputs reaches it");
+                } else {
+                    println!(
+                        "  no difference found through {}: {} inputs, and the changed operator gave another value in {}",
+                        search.functions.join(", "),
+                        search.inputs,
+                        search.reached
+                    );
+                }
+            }
         }
         println!(
             "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties excluded)",

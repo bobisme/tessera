@@ -1,0 +1,126 @@
+use std.collections as collections
+use std.seq as seq
+
+## Money is in cents. `overdraft` is how far below zero the balance may go.
+pub type Account ← ⟨balance: Int ∥ overdraft: Int⟩
+
+pub type Entry ← Deposit(String, Int) | Withdraw(String, Int) | Transfer(String, String, Int)
+
+pub type LedgerError ← UnknownAccount(String) | InvalidAmount(Int) | InsufficientFunds(String, Int) | SameAccount(String)
+
+## A fee of `flat` cents plus `basisPoints` hundredths of a percent, rounded down.
+pub type Fees ← ⟨flat: Int ∥ basisPoints: Int⟩
+
+pub type Ledger ← ⟨accounts: Map String Account ∥ fees: Fees ∥ collected: Int⟩
+
+pub open(accounts, fees) : Seq (String, Account) × Fees → Ledger ←
+  ⟨accounts: collections.mapFromEntries(accounts) ∥ fees: fees ∥ collected: 0⟩
+
+## The fee for moving `amount` cents to another account.
+pub feeFor(fees, amount) : Fees × Int → Int ← fees.flat + quotient(amount × fees.basisPoints, 10000)
+
+find(ledger, name) : Ledger × String → Result Account LedgerError ←
+  match collections.mapLookup(name, ledger.accounts)
+    Some(account) → Ok(account)
+    None → Err(UnknownAccount(name))
+
+pub balance(ledger, name) : Ledger × String → Result Int LedgerError ←
+  account ← find(ledger, name)?
+  Ok(account.balance)
+
+## How much can be taken from an account now.
+pub available(account) : Account → Int ← account.balance + account.overdraft
+
+checkAmount(amount) : Int → Result Int LedgerError ←
+  if amount > 0 then Ok(amount) else Err(InvalidAmount(amount))
+
+credit(ledger, name, amount) : Ledger × String × Int → Result Ledger LedgerError ←
+  account ← find(ledger, name)?
+  updated ← ⟨account ∥ balance: account.balance + amount⟩
+  Ok(⟨ledger ∥ accounts: collections.mapInsert(name, updated, ledger.accounts)⟩)
+
+debit(ledger, name, amount) : Ledger × String × Int → Result Ledger LedgerError ←
+  account ← find(ledger, name)?
+  short ← amount - available(account)
+  if short > 0 then Err(InsufficientFunds(name, short)) else credit(ledger, name, 0 - amount)
+
+## Apply one entry. The sender of a transfer also pays the fee.
+pub apply(ledger, entry) : Ledger × Entry → Result Ledger LedgerError ←
+  match entry
+    Deposit(name, amount) →
+      valid ← checkAmount(amount)?
+      credit(ledger, name, valid)
+    Withdraw(name, amount) →
+      valid ← checkAmount(amount)?
+      debit(ledger, name, valid)
+    Transfer(from, to, _) if from = to → Err(SameAccount(from))
+    Transfer(from, to, amount) →
+      valid ← checkAmount(amount)?
+      fee ← feeFor(ledger.fees, valid)
+      sent ← debit(ledger, from, valid + fee)?
+      received ← credit(sent, to, valid)?
+      Ok(⟨received ∥ collected: received.collected + fee⟩)
+
+## Apply entries in order, stopping at the first error.
+pub applyAll(ledger, entries) : Ledger × Seq Entry → Result Ledger LedgerError ← tryFold(apply, ledger, entries)
+
+## Money in all accounts, including collected fees.
+pub total(ledger) : Ledger → Int ←
+  fold((all, entry) ↦ all + entry.1.balance, ledger.collected, collections.mapEntries(ledger.accounts))
+
+## How an entry changes one account's balance, before fees.
+pub change(name, entry) : String × Entry → Int ←
+  match entry
+    Deposit(to, amount) → if to = name then amount else 0
+    Withdraw(from, amount) → if from = name then 0 - amount else 0
+    Transfer(from, to, amount) → (if to = name then amount else 0) - (if from = name then amount else 0)
+
+## One account's balance after each entry, starting from `opening` and ignoring fees.
+pub runningTotals(name, opening, entries) : String × Int × Seq Entry → Seq Int ←
+  scan((sofar, entry) ↦ sofar + change(name, entry), opening, entries)
+
+sample() : () → Ledger ←
+  open([("ann", ⟨balance: 10000 ∥ overdraft: 0⟩), ("bob", ⟨balance: 500 ∥ overdraft: 2000⟩)], ⟨flat: 25 ∥ basisPoints: 100⟩)
+
+balanceAfter(name, entries) : String × Seq Entry → Result Int LedgerError ←
+  ledger ← applyAll(sample(), entries)?
+  balance(ledger, name)
+
+test "deposits and withdrawals change the balance"
+  assert balanceAfter("ann", [Deposit("ann", 250), Withdraw("ann", 1000)]) = Ok(9250)
+  assert balanceAfter("bob", [Deposit("ann", 250)]) = Ok(500)
+
+test "an account can use its whole overdraft and no more"
+  assert balanceAfter("bob", [Withdraw("bob", 2500)]) = Ok(-2000)
+  assert balanceAfter("bob", [Withdraw("bob", 2501)]) = Err(InsufficientFunds("bob", 1))
+  assert balanceAfter("ann", [Withdraw("ann", 10001)]) = Err(InsufficientFunds("ann", 1))
+
+test "the sender pays the transfer fee"
+  assert feeFor(⟨flat: 25 ∥ basisPoints: 100⟩, 2050) = 45
+  assert balanceAfter("ann", [Transfer("ann", "bob", 2000)]) = Ok(7955)
+  assert balanceAfter("bob", [Transfer("ann", "bob", 2000)]) = Ok(2500)
+  assert balanceAfter("ann", [Transfer("ann", "bob", 10000)]) = Err(InsufficientFunds("ann", 125))
+
+test "bad entries are rejected"
+  assert balanceAfter("ann", [Deposit("ann", 0)]) = Err(InvalidAmount(0))
+  assert balanceAfter("ann", [Withdraw("ann", -5)]) = Err(InvalidAmount(-5))
+  assert balanceAfter("ann", [Deposit("cat", 5)]) = Err(UnknownAccount("cat"))
+  assert balanceAfter("ann", [Transfer("ann", "cat", 5)]) = Err(UnknownAccount("cat"))
+  assert balanceAfter("ann", [Transfer("ann", "ann", 5)]) = Err(SameAccount("ann"))
+
+test "running totals follow one account"
+  entries ← [Deposit("ann", 100), Transfer("ann", "bob", 30), Withdraw("bob", 10), Transfer("bob", "ann", 5)]
+  assert runningTotals("ann", 0, entries) = [100, 70, 70, 75]
+
+property "a transfer moves money without creating any"
+  for amount: Int
+    requires 0 < amount < 9000
+    before ← sample()
+    after ← getOr(apply(before, Transfer("ann", "bob", amount)), before)
+    assert total(after) = total(before)
+    assert after.collected = feeFor(before.fees, amount)
+
+property "withdrawing a deposit restores the balance"
+  for amount: Int
+    requires 0 < amount < 1000000
+    assert balanceAfter("bob", [Deposit("bob", amount), Withdraw("bob", amount)]) = Ok(500)
