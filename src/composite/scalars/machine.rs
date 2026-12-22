@@ -673,7 +673,7 @@ impl<'a> Analysis<'a> {
         let mut prior: Vec<PriorArm<'_>> = vec![];
         let mut choices = vec![];
         for (arm, [guard, body]) in branch.arms.iter().zip(branch.blocks.as_chunks::<2>().0) {
-            let Some(matched) = query.intersect(&arm.pattern) else {
+            let Some(matched) = query.intersect(arm.written()) else {
                 continue;
             };
             match space.possible(ty, &covered, &matched, &mut self.work) {
@@ -682,12 +682,12 @@ impl<'a> Analysis<'a> {
                 Err(_) => return Form::Unknown,
             }
             let at = self.site(&arm.site).or(site.clone());
-            let condition = arm.guarded.then(|| self.slot(guard.result, depth));
+            let condition = arm.given_guard.then(|| self.slot(guard.result, depth));
             let truth = condition.clone().and_then(boolean);
             if truth == Some(false) {
                 continue;
             }
-            let guard_unknown = arm.guarded && truth.is_none();
+            let guard_unknown = arm.given_guard && truth.is_none();
             let guard_uncertainty = condition
                 .as_ref()
                 .filter(|_| guard_unknown)
@@ -696,7 +696,7 @@ impl<'a> Analysis<'a> {
                 arms: at.clone().into_iter().collect(),
                 uncertain: vec![],
             };
-            match space.possible(ty, &[&arm.pattern], &query, &mut self.work) {
+            match space.possible(ty, &[arm.written()], &query, &mut self.work) {
                 Ok(true) => trace.uncertain.extend(at.clone()),
                 Ok(false) => {}
                 Err(_) => return Form::Unknown,
@@ -720,10 +720,10 @@ impl<'a> Analysis<'a> {
                 trace.uncertain.extend(earlier.site.iter().cloned());
                 // An unguarded arm strictly containing an earlier pattern is
                 // the usual ordered fallback, even when it names a case.
-                let fallback = if !arm.guarded {
+                let fallback = if !arm.given_guard {
                     match (
-                        space.possible(ty, &[&arm.pattern], earlier.pattern, &mut self.work),
-                        space.possible(ty, &[earlier.pattern], &arm.pattern, &mut self.work),
+                        space.possible(ty, &[arm.written()], earlier.pattern, &mut self.work),
+                        space.possible(ty, &[earlier.pattern], arm.written(), &mut self.work),
                     ) {
                         (Ok(false), Ok(true)) => true,
                         (Ok(_), Ok(_)) => false,
@@ -733,7 +733,7 @@ impl<'a> Analysis<'a> {
                     false
                 };
                 if !fallback && let (Some(at), Some(earlier_site)) = (&at, &earlier.site) {
-                    let code = if arm.guarded || earlier.guard.is_some() {
+                    let code = if arm.given_guard || earlier.guard.is_some() {
                         "guarded_overlap"
                     } else {
                         "pattern_overlap"
@@ -748,13 +748,13 @@ impl<'a> Analysis<'a> {
                 }
             }
             prior.push(PriorArm {
-                pattern: &arm.pattern,
+                pattern: arm.written(),
                 site: at,
                 guard: guard_uncertainty,
                 covered_before: covered.len(),
             });
             if !guard_unknown {
-                covered.push(&arm.pattern);
+                covered.push(arm.written());
             }
             choices.push((trace, self.slot(body.result, depth)));
         }

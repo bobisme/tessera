@@ -22,6 +22,7 @@ pub(crate) enum ScalarEvent {
     MatchSelected(usize, usize),
 }
 
+#[derive(Default)]
 pub(crate) struct StepShape {
     pub(crate) expression: Option<(&'static str, bool)>,
     pub(crate) branch: Option<(BranchKind, usize)>,
@@ -222,9 +223,12 @@ impl<'a> ScalarCoverage<'a> {
                 decision,
                 selected,
             } => {
-                self.branches[self.branch_start[step] + decision].arms[selected]
-                    .taken
-                    .add(1);
+                // Tests that a pattern needs have no rows of their own.
+                if self.expression_index[step].is_some() {
+                    self.branches[self.branch_start[step] + decision].arms[selected]
+                        .taken
+                        .add(1);
+                }
             }
             ScalarEvent::MatchSelected(..) => {}
         }

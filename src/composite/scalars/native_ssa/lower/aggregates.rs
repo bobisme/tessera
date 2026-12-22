@@ -454,6 +454,9 @@ impl Emit<'_, '_> {
                     Ok(())
                 }
             }
+            Pattern::Text(_) | Pattern::Rune(..) | Pattern::List(..) => {
+                unreachable!("the arm's guard tests this pattern")
+            }
         }
     }
 

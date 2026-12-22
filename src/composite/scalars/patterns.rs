@@ -16,6 +16,12 @@ pub(crate) enum Pattern {
     Record(Vec<(String, Self)>),
     Case(Constructor, Vec<Self>),
     Sum(SumCase, Vec<Self>),
+    // The parser turns the next three into steps of the arm's guard. They
+    // appear only in `Arm::complete`.
+    Text(String),
+    Rune(char, char),
+    /// The first items, and whether more may follow.
+    List(Vec<Self>, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +128,18 @@ impl Projection {
 }
 
 impl Pattern {
+    /// Whether some part needs a step of the guard to test it.
+    pub(crate) fn tested_by_guard(&self) -> bool {
+        match self {
+            Self::Text(_) | Self::Rune(..) | Self::List(..) => true,
+            Self::Tuple(items) | Self::Case(_, items) | Self::Sum(_, items) => {
+                items.iter().any(Self::tested_by_guard)
+            }
+            Self::Record(fields) => fields.iter().any(|(_, p)| p.tested_by_guard()),
+            Self::Any | Self::Bool(_) | Self::Int(..) | Self::Unit => false,
+        }
+    }
+
     /// Intersect two patterns on the same checked subject.
     pub(super) fn intersect(&self, other: &Self) -> Option<Self> {
         fn items(left: &[Pattern], right: &[Pattern]) -> Option<Vec<Pattern>> {
@@ -148,6 +166,23 @@ impl Pattern {
                 Self::Case(a.clone(), items(x, y)?)
             }
             (Self::Sum(a, x), Self::Sum(b, y)) if a == b => Self::Sum(*a, items(x, y)?),
+            (Self::Text(a), Self::Text(b)) if a == b => Self::Text(a.clone()),
+            (Self::Rune(a, b), Self::Rune(c, d)) if a <= d && c <= b => {
+                Self::Rune(*a.max(c), *b.min(d))
+            }
+            (Self::List(a, more), Self::List(b, extra)) => {
+                let ((short, open), (long, rest)) = if a.len() <= b.len() {
+                    ((a, *more), (b, *extra))
+                } else {
+                    ((b, *extra), (a, *more))
+                };
+                if short.len() < long.len() && !open {
+                    return None;
+                }
+                let mut shared = items(short, long)?;
+                shared.extend_from_slice(&long[short.len()..]);
+                Self::List(shared, rest && open)
+            }
             _ => return None,
         })
     }
@@ -200,6 +235,9 @@ impl Pattern {
                 };
                 format!("matches!({value}, {pattern}){}", test_fields(value, fields))
             }
+            Self::Text(_) | Self::Rune(..) | Self::List(..) => {
+                unreachable!("the arm's guard tests this pattern")
+            }
         }
     }
 
@@ -210,7 +248,9 @@ impl Pattern {
                     || items.iter().any(|p| p.uses_removed_case(delta))
             }
             Self::Tuple(items) => items.iter().any(|p| p.uses_removed_case(delta)),
-            Self::Sum(_, items) => items.iter().any(|p| p.uses_removed_case(delta)),
+            Self::Sum(_, items) | Self::List(items, _) => {
+                items.iter().any(|p| p.uses_removed_case(delta))
+            }
             Self::Record(fields) => fields.iter().any(|(_, p)| p.uses_removed_case(delta)),
             _ => false,
         }
@@ -221,7 +261,13 @@ impl Pattern {
             (Self::Any, _)
             | (Self::Unit, Kind::Unit)
             | (Self::Bool(_), Kind::Bool)
-            | (Self::Int(..), Kind::Int(_)) => return Ok(()),
+            | (Self::Int(..), Kind::Int(_))
+            | (Self::Text(_), Kind::String)
+            | (Self::Rune(..), Kind::Rune) => return Ok(()),
+            (Self::List(items, _), ty) if ty.linear_element().is_some() => {
+                let item = ty.linear_element().expect("a list type");
+                return items.iter().try_for_each(|p| p.validate(item, types));
+            }
             (Self::Tuple(items), Kind::Tuple(kinds)) => {
                 (items.iter().collect::<Vec<_>>(), kinds.to_vec())
             }
@@ -292,9 +338,23 @@ impl Pattern {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Arm {
+    /// What to test before running the guard's steps.
     pub pattern: Pattern,
+    /// The pattern as written, if steps of the guard test part of it.
+    pub complete: Option<Pattern>,
     pub site: crate::SourceSpan,
+    /// Whether the guard's result decides if the arm is taken.
     pub guarded: bool,
+    /// Whether the source has an `if`.
+    pub given_guard: bool,
+    /// Steps that test and bind the pattern, which the source does not show.
+    pub generated: Vec<std::ops::Range<usize>>,
+}
+
+impl Arm {
+    pub(super) fn written(&self) -> &Pattern {
+        self.complete.as_ref().unwrap_or(&self.pattern)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +362,8 @@ pub(crate) struct Match {
     pub arms: Vec<Arm>,
     // Each arm has a binding/guard region followed by its body region.
     pub blocks: Vec<Block>,
+    /// Whether this match tests part of another match's pattern.
+    pub generated: bool,
     pub owner: Option<PathBuf>,
 }
 
@@ -337,6 +399,10 @@ enum Head {
     Record(Vec<String>),
     Case(Nominal, String),
     Sum(SumCase),
+    Text(String),
+    Rune(char),
+    /// Lists of one length, or of at least that length.
+    List(usize, bool),
 }
 
 impl Head {
@@ -354,6 +420,15 @@ impl Head {
                 items.iter().collect()
             }
             (Self::Sum(a), Pattern::Sum(b, items)) if a == b => items.iter().collect(),
+            (Self::Text(a), Pattern::Text(b)) if a == b => vec![],
+            (Self::Rune(x), Pattern::Rune(lo, hi)) if (lo..=hi).contains(&x) => vec![],
+            (Self::List(length, open), Pattern::List(items, more))
+                if *more && items.len() <= *length || !open && items.len() == *length =>
+            {
+                let mut items: Vec<_> = items.iter().collect();
+                items.resize(arity, &Pattern::Any);
+                items
+            }
             _ => return None,
         })
     }
@@ -385,6 +460,12 @@ impl Head {
                     case
                 }
             }
+            Self::Text(text) => format!("{text:?}"),
+            // Runes that no arm names start at one that cannot be shown.
+            Self::Rune(c) if c.is_control() => "_".into(),
+            Self::Rune(c) => format!("{c:?}"),
+            Self::List(_, false) => format!("[{}]", fields.join(", ")),
+            Self::List(_, true) => format!("[{}, ..]", fields.join(", ")),
             Self::Sum(case) if fields.is_empty() => case.name().into(),
             Self::Sum(case) => format!("{}({})", case.name(), fields.join(", ")),
         }
@@ -450,6 +531,58 @@ impl Space<'_> {
                 points.dedup();
                 points.into_iter().map(|x| (Head::Int(x), vec![])).collect()
             }
+            Kind::String => {
+                let mut texts = BTreeSet::new();
+                for p in patterns {
+                    if let Pattern::Text(text) = p {
+                        texts.insert(text);
+                    }
+                }
+                texts
+                    .into_iter()
+                    .map(|text| Head::Text(text.clone()))
+                    .chain([Head::Other])
+                    .map(|head| (head, vec![]))
+                    .collect()
+            }
+            Kind::Rune => {
+                let mut points = BTreeSet::from(['\0']);
+                for p in patterns {
+                    if let Pattern::Rune(lo, hi) = p {
+                        points.insert(*lo);
+                        points.extend((*hi..=char::MAX).nth(1));
+                    }
+                }
+                points
+                    .into_iter()
+                    .map(|c| (Head::Rune(c), vec![]))
+                    .collect()
+            }
+            Kind::Seq(_) | Kind::Dense(..) if ty.linear_element().is_some() => {
+                let item = ty.linear_element().expect("a list type");
+                let longest = patterns
+                    .filter_map(|p| match p {
+                        Pattern::List(items, _) => Some(items.len()),
+                        _ => None,
+                    })
+                    .max();
+                // Without a list pattern the items do not matter.
+                let Some(longest) = longest else {
+                    return vec![(Head::Other, vec![])];
+                };
+                let fixed = match ty {
+                    Kind::Dense(_, dims) => dims[0],
+                    _ => None,
+                };
+                (0..=longest)
+                    .map(|length| (length, false))
+                    .chain([(longest + 1, true)])
+                    .filter(|&(length, open)| {
+                        fixed.is_none_or(|n| length == n && !open || open && n >= length)
+                    })
+                    .map(|(length, open)| (Head::List(length, open), vec![item.clone(); length]))
+                    .collect()
+            }
             Kind::Unit => vec![(Head::Unit, vec![])],
             Kind::Tuple(items) => vec![(Head::Tuple, items.to_vec())],
             Kind::Record(fields) => vec![(
@@ -510,7 +643,9 @@ impl Space<'_> {
             return Ok(Some(vec![]));
         };
         let qualify_case = matches!(kinds[0], Kind::ErrorSet(_));
-        for (head, fields) in self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first])) {
+        let heads = self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first]));
+        let whole = heads.len() == 1 && matches!(heads[0].0, Head::Int(_) | Head::Rune(_));
+        for (head, fields) in heads {
             let arity = fields.len();
             let Some(candidate) = head.specialize(first, arity) else {
                 continue;
@@ -533,6 +668,8 @@ impl Space<'_> {
                 .collect::<Vec<_>>();
             if let Some(mut witness) = self.witness(&kinds, &rows, &query, budget, depth + 1)? {
                 let rest = witness.split_off(arity);
+                // No arm tells the values of this part apart.
+                let head = if whole { Head::Other } else { head };
                 return Ok(Some(
                     std::iter::once(head.witness(&witness, qualify_case))
                         .chain(rest)
@@ -549,16 +686,18 @@ impl Space<'_> {
         let kinds = std::slice::from_ref(subject);
         for arm in arms {
             let at_arm = |e| format!("line {}: {e}", arm.site.line);
-            arm.pattern.validate(subject, self.types).map_err(at_arm)?;
+            arm.written()
+                .validate(subject, self.types)
+                .map_err(at_arm)?;
             if self
-                .witness(kinds, &rows, &[&arm.pattern], &mut budget, 0)
+                .witness(kinds, &rows, &[arm.written()], &mut budget, 0)
                 .map_err(at_arm)?
                 .is_none()
             {
                 return Err(at_arm("unreachable match arm".into()));
             }
-            if !arm.guarded {
-                rows.push(vec![&arm.pattern]);
+            if !arm.given_guard {
+                rows.push(vec![arm.written()]);
             }
         }
         if let Some(witness) = self
@@ -585,21 +724,21 @@ impl Space<'_> {
         let mut rows = Vec::new();
         let mut budget = 100_000;
         for arm in &branch.arms {
-            if arm.pattern.uses_removed_case(delta) {
+            if arm.written().uses_removed_case(delta) {
                 report(&arm.site, "match_removed_case");
                 continue;
             }
             if delta.still_visible
                 && !delta.removed.is_empty()
                 && matches!(
-                    self.witness(kinds, &rows, &[&arm.pattern], &mut budget, 0),
+                    self.witness(kinds, &rows, &[arm.written()], &mut budget, 0),
                     Ok(None)
                 )
             {
                 report(&arm.site, "match_unreachable_arm");
             }
-            if !arm.guarded {
-                rows.push(vec![&arm.pattern]);
+            if !arm.given_guard {
+                rows.push(vec![arm.written()]);
             }
         }
         if !delta.added.is_empty()

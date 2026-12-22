@@ -117,11 +117,14 @@ impl Plan {
                 _ => None,
             })
             .collect();
+        let generated = self.generated_steps();
         self.steps
             .iter()
             .enumerate()
             .filter(|(i, step)| {
-                (entry || step.call.is_some()) && !contracts.iter().any(|steps| steps.contains(i))
+                !generated[*i]
+                    && (entry || step.call.is_some())
+                    && !contracts.iter().any(|steps| steps.contains(i))
             })
             .filter_map(|(i, step)| {
                 let operator = Operator::of(&step.op).filter(|op| op.replacement().is_some())?;

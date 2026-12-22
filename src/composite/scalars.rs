@@ -2462,7 +2462,9 @@ impl Plan {
                         owner: branch.owner.as_deref(),
                         delta: None,
                     };
-                    space.check(&slots[src], &branch.arms, line)?;
+                    if !branch.generated {
+                        space.check(&slots[src], &branch.arms, line)?;
+                    }
                     for body in branch.blocks.iter().skip(1).step_by(2) {
                         match hints[i + 1] {
                             Some(Kind::F32) => {
@@ -2711,6 +2713,9 @@ impl Plan {
             let (ScalarOp::Match(branch), Some(site)) = (&step.op, &step.origin) else {
                 continue;
             };
+            if branch.generated {
+                continue;
+            }
             let space = patterns::Space {
                 types,
                 owner: branch.owner.as_deref(),
@@ -3085,8 +3090,25 @@ impl Plan {
         statements.into_iter().rev()
     }
 
+    /// Steps that test or bind a pattern. Reports about the source skip them.
+    fn generated_steps(&self) -> Vec<bool> {
+        let mut generated = vec![false; self.steps.len()];
+        for step in &self.steps {
+            if let ScalarOp::Match(branch) = &step.op {
+                for steps in branch.arms.iter().flat_map(|arm| &arm.generated) {
+                    generated[steps.clone()].fill(true);
+                }
+            }
+        }
+        generated
+    }
+
     pub(crate) fn coverage_steps(&self) -> impl Iterator<Item = StepShape> + '_ {
-        self.steps.iter().enumerate().map(|(i, step)| {
+        let generated = self.generated_steps();
+        self.steps.iter().enumerate().map(move |(i, step)| {
+            if generated[i] {
+                return StepShape::default();
+            }
             let expression =
                 (!matches!(step.op, ScalarOp::Argument(_) | ScalarOp::MatchProject(_)))
                     .then(|| (step.op.name(), self.slots[i + 1] == Kind::Bool));
@@ -4103,6 +4125,7 @@ impl Plan {
             |event| {
                 if let ScalarEvent::MatchSelected(step, arm) = event
                     && let ScalarOp::Match(branch) = &self.steps[step].op
+                    && !branch.generated
                 {
                     arm_site(&branch.arms[arm].site);
                 }

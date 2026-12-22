@@ -821,7 +821,25 @@ binders in one pattern are errors. Arm results must have a common type.
 
 Patterns include nominal constructors, `true` and `false`, `()`, tuples,
 ordered records, integer literals and inclusive integer ranges such as
-`0..255`. Nested patterns are checked together. Every value of the subject's
+`0..255`. They also include text such as `"--by"`, runes such as `'_'`,
+inclusive rune ranges such as `'a'..'z'`, and lists:
+
+```tessera
+command(name: String, files: Seq String) → String ←
+  match (name, files)
+    ("show", [path]) → path
+    ("compare", [before, after]) → f"{before} {after}"
+    ("join", [first, ..rest]) → fold((all, file) ↦ f"{all}+{file}", first, rest)
+    _ → "usage"
+```
+
+`[a, b]` matches a list of exactly two items, and `[]` an empty one. `..` at
+the end allows more items, and `..rest` names them. It cannot come first or in
+the middle. A list pattern works on a `Seq` or a `Vec`, except that `..rest`
+needs a `Seq`. Text is compared exactly, without Unicode normalization, and a
+pattern cannot be an f-string.
+
+Nested patterns are checked together. Every value of the subject's
 type must be covered by an unguarded arm, and a preceding set of unguarded
 arms must not make a later arm unreachable. An uncovered value is reported
 as a witness; `_` in a witness denotes an uninspected value. Outside an
@@ -829,6 +847,5 @@ opaque variant's defining module, use a binder or wildcard for that value.
 
 Put the subject and each arm header on their own lines. An arm body can
 follow `→` or be an indented suite. Parenthesize a guard pipeline so its
-arrows are distinguishable from the arm delimiter. Match execution uses the
-scalar interpreter, including the ordered interpreter for provider effects;
-native builds and proofs for match are unavailable.
+arrows are distinguishable from the arm delimiter. Match runs in the
+interpreter and in native builds; proofs for match are unavailable.
