@@ -133,7 +133,7 @@ test "independent"
     put(
         root,
         "unsupported.tes",
-        "property \"unknown generator\"\n  for x : Int\n    assert x = x\n",
+        "property \"unknown generator\"\n  for x : Vec Int n\n    assert x = x\n",
     );
     let report = ci(root, &["unsupported.tes"], 1);
     assert_eq!(report["test_status"], "unsupported");

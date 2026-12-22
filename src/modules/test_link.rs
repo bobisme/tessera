@@ -116,6 +116,14 @@ impl Project {
         &self,
         case: &TestCase,
     ) -> Result<(Linked, scalars::Plan), String> {
+        self.compile_scalars(case, false)
+    }
+
+    fn compile_scalars(
+        &self,
+        case: &TestCase,
+        requirements_only: bool,
+    ) -> Result<(Linked, scalars::Plan), String> {
         let test = self.native_declaration(case);
         let mut reachable = BTreeSet::new();
         for target in case
@@ -151,6 +159,7 @@ impl Project {
             definition: test_definition(test),
             case,
             test,
+            requirements_only,
         };
         let linked = self.lower_mode(start, reachable, false, false, false, Some(&entry))?;
         let plan = scalars::Plan::parse_integration(
@@ -164,11 +173,13 @@ impl Project {
 
     /// Compile a unit case for the interpreter that `run` uses, which handles
     /// text, variants, records and typed helpers. Unit cases stay pure.
+    /// A property takes its drawn values as arguments.
     pub(crate) fn compile_values(
         &self,
         case: &TestCase,
+        requirements_only: bool,
     ) -> Result<(Linked, scalars::Plan), String> {
-        let (linked, plan) = self.compile_integration(case)?;
+        let (linked, plan) = self.compile_scalars(case, requirements_only)?;
         if let Some(capability) = plan.replay_capabilities().next() {
             return Err(format!(
                 "{}: a unit test cannot use {}; move it to tests/integration",
@@ -267,6 +278,7 @@ pub(super) struct TestEntry<'a> {
     pub definition: Definition,
     case: &'a TestCase,
     test: &'a TestDeclaration,
+    requirements_only: bool,
 }
 
 impl TestEntry<'_> {
@@ -284,21 +296,53 @@ impl TestEntry<'_> {
     }
 
     pub fn push_body<'a>(&self, out: &mut Linked, name: impl Fn(&Target) -> &'a str + Copy) {
-        push_case(out, self.case, self.test, name, false, true);
+        let property = matches!(self.test.id, TestDeclarationId::Property(_));
+        if !self.requirements_only {
+            push_case(out, self.case, self.test, name, property, true);
+            return;
+        }
+        // Everything up to the first line that starts another statement.
+        let body = &self.test.body[1..];
+        let indent = body[0].start;
+        for part in body.iter().take_while(|part| {
+            part.start > indent || part.text.split_whitespace().next() == Some("requires")
+        }) {
+            out.push_indented_body(
+                &self.case.file,
+                part,
+                part.start,
+                &self.case.references,
+                name,
+            );
+        }
+        out.push(
+            &self.case.file,
+            &body[0],
+            &format!("{}assert true", " ".repeat(indent)),
+        );
     }
 }
 
+/// The generators of a property become typed parameters.
 fn test_definition(test: &TestDeclaration) -> Definition {
     let at = |text: &str| Fragment {
         text: text.into(),
         ..test.header.clone()
     };
+    let signature = if test.generators.is_empty() {
+        vec![at(": () → Unit")]
+    } else {
+        let types = test.generators.iter().enumerate().flat_map(|(i, g)| {
+            [at(if i == 0 { ":" } else { "×" }), g.ty.clone()]
+        });
+        types.chain([at("→ Unit")]).collect()
+    };
     Definition {
         public: false,
         name: at(&test.header.text),
-        parameters: Some(vec![]),
+        parameters: Some(test.generators.iter().map(|g| g.name.clone()).collect()),
         docs: vec![],
-        signature: vec![at(": () → Unit")],
+        signature,
         effects: None,
         no_suspend: None,
         spec: None,

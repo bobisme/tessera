@@ -1143,7 +1143,20 @@ impl Project {
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
         let names = self.nominal_names();
-        let nominal = self.uses_nominal_types(&reachable, &names)?;
+        let test_entry = test
+            .map(|test| self.with_linked_signature(&entry, &test.definition, &names))
+            .transpose()?;
+        // A property can draw a variant that its helpers never mention.
+        let nominal = self.uses_nominal_types(&reachable, &names)?
+            || match (test, &test_entry) {
+                (Some(test), Some(linked)) => {
+                    linked.signature
+                        != self
+                            .with_expanded_signature(&entry, &test.definition)?
+                            .signature
+                }
+                _ => false,
+            };
         let repetition = self.reaches_repetition(&reachable);
         let record_update = self.reaches_record_update(&reachable);
         let mut signatures = reachable
@@ -1158,8 +1171,8 @@ impl Project {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
-        if let Some(test) = test {
-            signatures.insert(start.clone(), test.definition.clone());
+        if let Some(definition) = test_entry {
+            signatures.insert(start.clone(), definition);
         }
         let main = &signatures[&start];
         if has_symbolic_signature(main) {

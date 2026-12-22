@@ -69,7 +69,7 @@ impl<'a> Generators<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Bounds {
     max_length: u32,
-    valid_trials: u32,
+    pub(super) valid_trials: u32,
     rejection_limit: u32,
     shrink_attempts: u32,
 }
@@ -90,6 +90,8 @@ pub(crate) const BOUNDS: Bounds = Bounds {
 pub(super) fn report_bounds(seed: u64) -> super::PropertyBounds {
     super::PropertyBounds {
         generator: VERSION,
+        value_generator: crate::composite::scalars::generate::VERSION,
+        value_rejection_limit: super::value_property::REJECTION_LIMIT,
         seed,
         max_length: BOUNDS.max_length,
         valid_trials: BOUNDS.valid_trials,

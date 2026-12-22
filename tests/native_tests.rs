@@ -628,7 +628,7 @@ fn a_work_budget_failure_does_not_spend_the_next_cases_budget() {
     source.push_str(
         "  assert true\n\
                      test \"runs with its own budget\"\n  assert true\n\
-                     property \"explicitly unsupported\"\n  for x : Int\n    assert x = x\n",
+                     property \"explicitly unsupported\"\n  for x : Vec Int n\n    assert x = x\n",
     );
     put(root, "budget.tes", &source);
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))

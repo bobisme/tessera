@@ -1786,10 +1786,9 @@ For a runnable example, see [native-tests.tes](examples/native-tests.tes).
 `std.test.expectFailure` checks a failure class and optionally the declaration
 where it arose. A failed assertion, compilation error or exhausted work budget
 fails that case and sets the exit status to 1. Each case has a fresh budget.
-Properties currently accept a `Vec Int n` followed by an `Int`. Use
-`tessera test PATH --seed 123` to repeat a run. The runner aims for 100
+Use `tessera test PATH --seed 123` to repeat a run. The runner aims for 100
 valid trials. Exhausting the rejection budget makes a run inconclusive
-and returns a nonzero exit status. Other generator shapes are unsupported.
+and returns a nonzero exit status.
 See [generation and replay](notes/language/systems.md#generation-and-evidence)
 for the bounds and how to save a counterexample with `--public`.
 Tests can use text, variants, records, options, results, sequences, maps and
@@ -1820,8 +1819,41 @@ Such cases run in the interpreter that `tessera run` uses; numeric cases
 keep the integer-vector evaluator. The interpreted cases have no work budget,
 cannot use `std.test.assertNear` or `std.test.expectFailure`, and are left out
 of mutation testing and coverage. A unit test cannot read files, print or use
-any other provider. Property inputs are still limited to the generators above.
+any other provider.
 Simulation is unavailable in this runner.
+
+A property can also draw text, numbers, booleans, bytes, records, tuples,
+options, results, sequences, sets, maps and variants, in any number and by any
+type name:
+
+```tessera
+quoted(field) : String → String ← f"\"{field}\""
+
+unquote(text) : String → String ←
+  if length(text) > 2 then slice(1, length(text) - 1, text) else text
+
+property "quoting can be undone"
+  for field: String
+    assert unquote(quoted(field)) = field
+```
+
+Inputs start small and grow. They favor empty values, limits, separators, quotes
+and Unicode that often break parsers, and constants that appear in the program,
+so a test of `--by` handling will try the word `--by`. A failure is reduced to a
+smaller input that fails in the same place, and the report shows it:
+
+```text
+FAIL src/lib::property "quoting can be undone"
+  fails for field = ""
+  src/lib.tes:8: assertion was false: left "\"\"", right ""
+  1 draws; 1 valid; 0 rejected
+```
+
+Up to 2,000 draws may miss `requires` before the run is inconclusive. A passing
+run is evidence from 100 trials, not a proof. A property cannot draw an opaque
+type: draw its parts and build it. `Vec` works only as `xs : Vec Int n, k : Int`,
+which keeps the older generator; use `Seq` elsewhere. `tessera case property`
+records only properties of that older kind.
 
 Ordinary checks, runs, and builds omit test declarations and never load
 external suites. Listing validates declaration structure and resolves module

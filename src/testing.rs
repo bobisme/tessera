@@ -22,6 +22,7 @@ pub mod plans;
 pub(crate) mod property;
 pub mod roundtrip;
 mod spec;
+mod value_property;
 pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};
 
 pub(crate) const MAX_NODES: usize = 16_384;
@@ -215,10 +216,13 @@ pub struct RunBounds {
 #[derive(Serialize)]
 pub struct PropertyBounds {
     pub generator: &'static str,
+    /// Used by properties over text, records and other typed values.
+    pub value_generator: &'static str,
     pub seed: u64,
     pub max_length: u32,
     pub valid_trials: u32,
     pub rejection_limit: u32,
+    pub value_rejection_limit: u32,
 }
 
 #[derive(Serialize)]
@@ -256,18 +260,16 @@ impl NativeSuite {
     /// that `run` uses. `refusal` says why the graph could not take it.
     fn run_values(&self, case: &TestCase, refusal: String, result: &mut CaseResult) {
         let root = &self.project.workspace.root;
-        let property = matches!(case.id.declaration, TestDeclarationId::Property(_));
-        let compiled = if property {
-            Err(refusal)
-        } else {
-            self.project.compile_values(case).map_err(|error| {
+        let compiled = self
+            .project
+            .compile_values(case, false)
+            .map_err(|error| {
                 if self.project.needs_values(case) {
                     error
                 } else {
                     refusal
                 }
-            })
-        };
+            });
         match compiled {
             Err(detail) => {
                 result.status = Status::Failed;
@@ -332,9 +334,18 @@ impl NativeSuite {
                 }
                 match compiled {
                     None => {
-                        result.status = Status::Unsupported;
-                        result.detail =
-                            Some("expected property generators 'xs : Vec Int n, k : Int'".into());
+                        if let Some(coverage) = &mut coverage {
+                            coverage.mark_loss();
+                        }
+                        self.run_value_property(case, None, seed, &mut result);
+                    }
+                    Some(Err(detail))
+                        if matches!(case.id.declaration, TestDeclarationId::Property(_)) =>
+                    {
+                        if let Some(coverage) = &mut coverage {
+                            coverage.mark_loss();
+                        }
+                        self.run_value_property(case, Some(detail), seed, &mut result);
                     }
                     Some(Err(detail)) => {
                         if let Some(coverage) = &mut coverage {

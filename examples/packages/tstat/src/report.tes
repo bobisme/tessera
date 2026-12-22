@@ -1,3 +1,4 @@
+use std.csv as csv
 use std.text as text
 pub use super.summary (Change, Summary)
 
@@ -62,3 +63,11 @@ test "a group can be missing from either file"
   assert changeLine(⟨group: "a" ∥ before: Some(2.0) ∥ after: Some(3.0)⟩) = "a,2,3,50,both"
   assert changeLine(⟨group: "a" ∥ before: Some(2.0) ∥ after: None()⟩) = "a,2,,,only before"
   assert changeLine(⟨group: "a" ∥ before: None() ∥ after: Some(3.0)⟩) = "a,,3,,only after"
+
+property "quoted fields can be read back"
+  for group: String, status: String
+    first ← quoted(group)
+    second ← quoted(status)
+    table ← encodeUtf8(f"group,status\n{first},{second}\n")
+    unchanged ← (count, row) ↦ if row.fields = [group,status] then Ok(count + 1) else Err(csv.reject(row, "group", "changed"))
+    assert csv.read(unchanged, 0, csv.defaults(), ["group","status"], table) = Ok(1)

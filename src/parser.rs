@@ -3402,7 +3402,11 @@ impl<'a> Parser<'a> {
                     self.graph.names.push((p.into(), header, slot.slot(line)?));
                 }
                 self.bind(param, slot);
-                self.named_body(entry)?;
+                if self.integration_calls_left.is_some() {
+                    self.integration_body()?;
+                } else {
+                    self.named_body(entry)?;
+                }
                 self.end()?;
                 return Ok(());
             }
@@ -3410,6 +3414,10 @@ impl<'a> Parser<'a> {
             return Err("entry must take one vector".into());
         }
         if self.integration_calls_left.is_some() {
+            if let Some(p) = param {
+                self.graph.names.push((p.into(), header, 0));
+                self.bind(param, Operand::Slot(0));
+            }
             self.integration_body()?;
             return self.end();
         }
@@ -3784,8 +3792,24 @@ impl<'a> Parser<'a> {
 
     fn integration_body(&mut self) -> Result<(), String> {
         let mut last_assertion = None;
+        // Only a property has inputs, so only a property has requirements.
+        let mut requirements = self.scalars.is_some_and(|inputs| inputs > 0);
         while !self.current().0.is_empty() {
             let span = self.token_span(self.pos);
+            if self.current().0 == "requires" {
+                if !requirements {
+                    return Err(format!(
+                        "line {}: requires must come first in a property",
+                        span.line
+                    ));
+                }
+                self.pos += 1;
+                let condition = self.pipeline()?;
+                let condition = self.scalar_value(condition, &span)?;
+                self.scalar(condition, ScalarOp::Unary(Unary::Require), span)?;
+                continue;
+            }
+            requirements = false;
             if self.eat("assert") {
                 let condition = self.pipeline()?;
                 let condition = self.scalar_value(condition, &span)?;

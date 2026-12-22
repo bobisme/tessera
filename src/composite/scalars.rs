@@ -35,6 +35,7 @@ mod durable;
 mod error_sets;
 mod flow;
 mod folding;
+pub(crate) mod generate;
 pub use folding::FoldBudget;
 mod json;
 pub(crate) use json::JsonOp;
@@ -632,6 +633,7 @@ impl Unary {
             Self::Neg => "negate",
             Self::Not => "not",
             Self::Assert => "assert",
+            Self::Require => REQUIRE,
             Self::ToInt => "toInt",
             Self::ToRange(..) => "toInt",
             Self::ToByte => "toByte",
@@ -642,7 +644,7 @@ impl Unary {
     }
 
     fn kind(self, arg: Kind) -> Result<Kind, String> {
-        if matches!(self, Self::Assert) {
+        if matches!(self, Self::Assert | Self::Require) {
             return arg.require_bool(self.name()).map(|()| Kind::Unit);
         }
         if matches!(self, Self::Not) {
@@ -656,7 +658,7 @@ impl Unary {
             return Err(format!("{} needs a number, got {arg}", self.name()));
         }
         Ok(match self {
-            Self::Not | Self::Assert => unreachable!(),
+            Self::Not | Self::Assert | Self::Require => unreachable!(),
             Self::Neg if arg.integer() => Kind::INT,
             Self::Neg => arg,
             Self::ToInt => Kind::INT,
@@ -3559,13 +3561,25 @@ impl Plan {
     }
 }
 
-/// Longest value shown when an assertion fails.
-const ASSERTION_VALUE_CHARS: usize = 400;
+/// The operation that fails when a drawn input misses a property's `requires`.
+pub(crate) const REQUIRE: &str = "requires";
+
+/// Longest value shown in a test report.
+const SHOWN_CHARS: usize = 400;
+
+/// Text for a value in a test report.
+pub(crate) fn shown(value: &Scalar) -> String {
+    let text = value.to_string();
+    match text.char_indices().nth(SHOWN_CHARS) {
+        Some((end, _)) => format!("{}… ({} characters)", &text[..end], text.chars().count()),
+        None => text,
+    }
+}
 
 impl ScalarOp {
     fn failure_class(&self) -> FailureClass {
         match self {
-            ScalarOp::Unary(Unary::Assert) => FailureClass::Diagnostic,
+            ScalarOp::Unary(Unary::Assert | Unary::Require) => FailureClass::Diagnostic,
             ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
             ScalarOp::Text(TextOp::ErrorOffset | TextOp::Random(_), _) => {
                 FailureClass::Precondition
@@ -3601,19 +3615,10 @@ impl Plan {
         if !op.is_comparison() {
             return "assertion was false".into();
         }
-        let show = |slot: usize| {
-            let text = values[slot].to_string();
-            match text.char_indices().nth(ASSERTION_VALUE_CHARS) {
-                Some((end, _)) => {
-                    format!("{}… ({} characters)", &text[..end], text.chars().count())
-                }
-                None => text,
-            }
-        };
         format!(
             "assertion was false: left {}, right {}",
-            show(condition.src),
-            show(rhs)
+            shown(&values[condition.src]),
+            shown(&values[rhs])
         )
     }
 

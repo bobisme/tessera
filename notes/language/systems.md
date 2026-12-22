@@ -875,6 +875,15 @@ counts only as a draw. A property failure or inconclusive run makes
 `tessera test` exit unsuccessfully. Explicitly test invalid inputs in a unit
 or table test.
 
+Other generator types, and bodies that need text or typed helpers, use
+`typed-values/1` and the ordered scalar interpreter (`generate.rs` and
+`value_property.rs`). Any number of inputs may be drawn from public, non-opaque
+value types. The first draw is the simplest input and sizes grow from there.
+Strings and integers mix edge cases with constants found in the linked program.
+The limits are 100 valid trials, 2,000 rejections and 5,000 reduction checks.
+Reduction keeps the failure class, operation and source location. The report
+prints the reduced input, since it is synthetic and Secret types cannot be drawn.
+
 Use these commands to record and replay a native property counterexample:
 
 ```sh

@@ -210,3 +210,141 @@ fn mutation_skips_text_cases() {
     assert_eq!(report["excluded_values"], 1);
     assert_eq!(report["counts"]["killed"], 1);
 }
+
+fn property(generators: &str, body: &str) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rule.tes");
+    fs::write(
+        &file,
+        format!("{HELPERS}\nproperty \"rule\"\n  for {generators}\n    {body}\n"),
+    )
+    .unwrap();
+    let (_, text) = run(&file, &["--json"]);
+    let report: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"));
+    let case = &report["cases"][0];
+    (
+        case["status"].as_str().unwrap().to_owned(),
+        case["detail"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+#[test]
+fn properties_draw_and_reduce_typed_values() {
+    for (generators, body, detail) in [
+        ("n : Int", "assert n < 10", "fails for n = 10"),
+        (
+            "s : String",
+            "assert length(s) < 3",
+            "fails for s = \"aaa\"",
+        ),
+        (
+            "words : Seq String",
+            "assert length(words) < 2",
+            "fails for words = [\"\", \"\"]",
+        ),
+        (
+            "shape : Shape",
+            "assert area(shape) = 0",
+            "fails for shape = Box(⟨w: 1 ∥ h: 1⟩)",
+        ),
+        (
+            "item : ⟨name: String ∥ size: Option Int⟩",
+            "assert item.size = None()",
+            "fails for item = ⟨name: \"\" ∥ size: Some(0)⟩",
+        ),
+        (
+            "pair : (Int, Bool), found : Result Int String",
+            "assert isOk(found)",
+            "fails for pair = (0, false), found = Err(\"\")",
+        ),
+        (
+            "counts : Map String Int",
+            "assert counts = counted([\"\"])",
+            "fails for counts = Map []",
+        ),
+        ("x : Real", "assert x < 2.5", "fails for x = 3"),
+    ] {
+        let found = property(generators, body);
+        assert_eq!(found, ("failed".into(), detail.into()), "{body}");
+    }
+}
+
+#[test]
+fn properties_try_the_words_in_the_program() {
+    let (status, detail) = property("word : String", "assert word ≠ \"--verbose\"");
+    assert_eq!(status, "failed");
+    assert_eq!(detail, "fails for word = \"--verbose\"");
+}
+
+#[test]
+fn requirements_reject_draws_and_survive_reduction() {
+    let (status, detail) = property(
+        "word : String, at : Int",
+        "requires 0 ≤ at < length(word)\n    assert at < 2",
+    );
+    assert_eq!(status, "failed");
+    assert_eq!(detail, "fails for word = \"aaa\", at = 2");
+
+    let (status, _) = property(
+        "word : String, at : Int",
+        "requires 0 ≤ at ≤ length(word)\n    assert length(slice(0, at, word)) = at",
+    );
+    assert_eq!(status, "passed");
+
+    // A failing requirement says nothing about the rule.
+    let found = property(
+        "words : Seq String",
+        "requires words[0] = \"a\"\n    assert false",
+    );
+    assert_eq!(
+        found,
+        (
+            "inconclusive".into(),
+            "property requirement could not be evaluated".into()
+        )
+    );
+
+    let (status, detail) = property("n : Int", "assert n = n\n    requires n > 0");
+    assert_eq!(status, "failed");
+    assert!(detail.contains("requires must come first"), "{detail}");
+}
+
+#[test]
+fn properties_explain_what_they_cannot_draw() {
+    let (status, detail) = property("xs : Vec Int n", "assert length(xs) = n");
+    assert_eq!(status, "unsupported");
+    assert!(detail.contains("use Seq"), "{detail}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("opaque.tes");
+    fs::write(
+        &file,
+        "use std.csv as csv\n\nproperty \"opaque\"\n  for reader : csv.Reader\n    assert true\n",
+    )
+    .unwrap();
+    let (_, text) = run(&file, &[]);
+    assert!(text.contains("Reader is opaque"), "{text}");
+}
+
+#[test]
+fn a_seed_repeats_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("seed.tes");
+    fs::write(
+        &file,
+        "property \"sum\"\n  for a : Int, b : Int\n    assert a + b = b + a\n",
+    )
+    .unwrap();
+    let first = run(&file, &["--seed", "7"]);
+    assert!(first.1.contains("integer overflow"), "{}", first.1);
+    assert_eq!(run(&file, &["--seed", "7"]), first);
+}
+
+#[test]
+fn csv_rules_hold() {
+    let rules = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/csv-rules.tes");
+    for seed in ["0", "1", "2"] {
+        let (passed, text) = run(&rules, &["--seed", seed]);
+        assert!(passed && text.contains("unit: 2 passed"), "{text}");
+    }
+}

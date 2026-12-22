@@ -96,7 +96,7 @@ impl NativeSuite {
             }
             let (linked, program) = match self.project.compile_native(case, None) {
                 Ok(compiled) => compiled,
-                Err(_) if self.project.compile_values(case).is_ok() => {
+                Err(_) if self.project.compile_values(case, false).is_ok() => {
                     excluded_values += 1;
                     continue;
                 }
