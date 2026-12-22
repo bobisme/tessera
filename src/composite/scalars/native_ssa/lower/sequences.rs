@@ -1,9 +1,9 @@
 //! Ordered Seq Int loops with static callback bodies and explicit owner moves.
 use super::{Builder, Lowering, guard, guard_with_lane, one};
-use crate::composite::scalars::ScalarOp;
 use crate::composite::scalars::native_ssa::sequence::{
     BUFFER, Cell, Flatten, Loop, Map, Operation, Producer, part_literal,
 };
+use crate::composite::scalars::{Kind, ScalarOp};
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, FunctionId, Math, Metadata, Op, SiteId, Terminator,
     Type, ValueId,
@@ -143,8 +143,12 @@ impl Lowering<'_> {
             if cell == Cell::Pair {
                 count = scaled(builder, block, count, 2, site, metadata)?;
             }
-            let owner = self.allocate(builder, block, allocate, site, count, metadata)?;
-            Some((cell, owner))
+            let owner = if let Cell::Row(row) = cell {
+                self.allocate_rows(builder, block, row, count, site, metadata)?
+            } else {
+                self.allocate(builder, block, allocate, site, count, metadata)?
+            };
+            Some((cell, owner, site))
         } else {
             None
         };
@@ -154,9 +158,18 @@ impl Lowering<'_> {
             item: spec.item,
             body: spec.body,
         };
+        let text_state = match spec.state {
+            Some((_, seed)) if self.plan.slots[seed] == Kind::String => {
+                let seed = self.value(seed);
+                Some(self.begin_text_state(builder, block, seed, metadata)?)
+            }
+            _ => None,
+        };
+        let carried = self.collection_owners.len();
         let seed: Vec<_> = spec
             .state
             .iter()
+            .filter(|_| text_state.is_none())
             .map(|&(_, seed)| self.value(seed))
             .collect();
         let end = self.counted_loop(
@@ -169,10 +182,22 @@ impl Lowering<'_> {
             |this, builder, work, lane, state| {
                 this.bind_item(builder, work, &source, lane, invalid, metadata)?;
                 if let Some((slot, _)) = spec.state {
-                    this.slots[slot] = Some(vec![state[0]]);
+                    let state =
+                        text_state.map_or_else(|| state[0], |at| this.collection_owners[at].1);
+                    this.slots[slot] = Some(vec![state]);
                 }
                 *work = this.region_steps(builder, *work, spec.body.steps.clone())?;
-                if let Some((cell, owner)) = output {
+                if let Some((Cell::Row(row), owner, site)) = output {
+                    this.write_row(
+                        builder,
+                        work,
+                        (owner, row),
+                        lane,
+                        spec.body.result,
+                        [site, invalid],
+                        metadata,
+                    )?;
+                } else if let Some((cell, owner, _)) = output {
                     this.store_item(
                         builder,
                         work,
@@ -183,6 +208,11 @@ impl Lowering<'_> {
                         metadata,
                     )?;
                 }
+                if let Some(at) = text_state {
+                    let next = this.value(spec.body.result);
+                    this.advance_text_state(builder, work, at, carried, next, metadata)?;
+                    return Ok(vec![]);
+                }
                 Ok(spec
                     .state
                     .iter()
@@ -190,7 +220,8 @@ impl Lowering<'_> {
                     .collect())
             },
         )?;
-        Ok(output.map_or_else(|| end[0], |(_, owner)| self.collection_owners[owner].1))
+        let owner = output.map(|(_, owner, _)| owner).or(text_state);
+        Ok(owner.map_or_else(|| end[0], |owner| self.collection_owners[owner].1))
     }
 
     /// The number of logical items in the span of `slot`.
@@ -242,6 +273,7 @@ impl Lowering<'_> {
                 }
                 item
             }
+            Cell::Row(row) => self.read_row(builder, work, input, row, lane, invalid, metadata)?,
         };
         self.slots[map.item] = Some(item);
         Ok(())
@@ -280,6 +312,7 @@ impl Lowering<'_> {
                 }
                 return Ok(());
             }
+            Cell::Row(_) => unreachable!("rows are written field by field"),
         };
         // The allocation succeeded with the input extent. Record its
         // exclusive upper bound separately for the storage checker.
@@ -332,7 +365,8 @@ impl Lowering<'_> {
 
     /// Run `body` once per item of `extent`, in order,
     /// carrying every live collection owner and the scalar `state` words.
-    /// Bodies must not allocate; owners are rebound to the loop header.
+    /// Owners are rebound to the loop header. Owners that the body acquires
+    /// end with the iteration.
     #[allow(clippy::too_many_arguments)]
     fn counted_loop(
         &mut self,
@@ -398,7 +432,7 @@ impl Lowering<'_> {
         )?;
         guard(builder, &mut work, negative, invalid, metadata)?;
         let next = body(self, builder, &mut work, lane, &scalars[1..])?;
-        debug_assert_eq!(self.collection_owners.len(), owner_count);
+        self.end_scope(work, owner_count, &[]);
         // A valid i64 span has a length below i64::MAX, so lane + 1 fits.
         let advance = one(builder, work, Op::WrapAdd(lane, unit), metadata)?;
         let mut back: Vec<_> = self.collection_owners.iter().map(|&(_, v)| v).collect();
@@ -883,7 +917,7 @@ fn in_bounds(
     guard(builder, block, outside, invalid, metadata)
 }
 
-fn guard_pair(
+pub(super) fn guard_pair(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     bad: ValueId,

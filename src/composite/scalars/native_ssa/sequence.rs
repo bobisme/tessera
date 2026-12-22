@@ -22,12 +22,12 @@ pub(super) fn is_flat(kind: &Kind) -> bool {
 }
 
 /// A Bool per word, zero or one. It never crosses the entry boundary.
-fn is_mask(kind: &Kind) -> bool {
+pub(super) fn is_mask(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(item) if **item == Kind::Bool)
 }
 
 pub(super) fn is_span(kind: &Kind, tables: bool) -> bool {
-    is_flat(kind) || is_mask(kind) || tables && tables::storage(kind).is_some()
+    is_flat(kind) || is_mask(kind) || tables && tables::is_pairs(kind)
 }
 
 pub(super) fn holds_mask(kind: &Kind) -> bool {
@@ -40,12 +40,12 @@ fn holds_span(kind: &Kind) -> bool {
     is_span(kind, true) || is_nested(kind) || parts(kind).into_iter().any(holds_span)
 }
 
-pub(super) fn holds_table(kind: &Kind) -> bool {
-    tables::storage(kind).is_some() || parts(kind).into_iter().any(holds_table)
+pub(super) fn holds_pairs(kind: &Kind) -> bool {
+    tables::is_pairs(kind) || parts(kind).into_iter().any(holds_pairs)
 }
 
 /// The fields of a by-value product, Option or Result.
-fn parts(kind: &Kind) -> Vec<&Kind> {
+pub(super) fn parts(kind: &Kind) -> Vec<&Kind> {
     match kind {
         Kind::Tuple(items) => items.iter().collect(),
         Kind::Record(fields) => fields.iter().map(|(_, kind)| kind).collect(),
@@ -61,6 +61,8 @@ pub(super) enum Cell {
     Int,
     Bool,
     Pair,
+    /// A row of `buffer<rows>`, reached only through runtime helpers.
+    Row(rows::Row),
 }
 
 impl Cell {
@@ -72,7 +74,7 @@ impl Cell {
         } else if tables::is_pairs(kind) {
             Some(Self::Pair)
         } else {
-            None
+            rows::row(kind).map(Self::Row)
         }
     }
 
@@ -81,12 +83,16 @@ impl Cell {
         match self {
             Self::Int => kind.integer(),
             Self::Bool => *kind == Kind::Bool,
+            Self::Row(row) => row.accepts(kind),
             Self::Pair => {
                 matches!(kind, Kind::Tuple(items) if items.len() == 2 && items.iter().all(Kind::integer))
             }
         }
     }
 }
+
+pub(super) const REFUSED: &str = "host allocator refused native collection storage";
+pub(super) const INVALID_CURSOR: &str = "invalid native Seq Int cursor";
 
 pub(super) const NESTED: &str = "nested Seq Int values are admitted only as the operand of concatSeq; shared element owners are not modeled";
 
@@ -234,7 +240,7 @@ fn invalid_cursor(
         origin,
         FailureClass::Diagnostic,
         step.op.name(),
-        Some("invalid native Seq Int cursor"),
+        Some(INVALID_CURSOR),
     )
 }
 
@@ -281,6 +287,7 @@ pub(super) fn operation<'a>(
     step: &'a Step,
     index: usize,
     origin: &Origin,
+    with_rows: bool,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -386,7 +393,7 @@ pub(super) fn operation<'a>(
             let state = repeat.state.expect("typed fold state");
             let item = repeat.item.expect("typed fold item");
             let emits = repeat.kind == Repetition::Scan;
-            if emits && !is_sequence(result) {
+            if emits && !matches!(Cell::of(result), Some(Cell::Int | Cell::Row(_))) {
                 return Ok(None);
             }
             (
@@ -398,18 +405,28 @@ pub(super) fn operation<'a>(
         }
         _ => return Ok(None),
     };
+    // Row loops carry every owner and end each iteration's temporaries, so
+    // the storage verifier alone decides which captures and bodies are sound.
     let captures_outer = arguments_inside(plan, body)
-        || captured(plan, body).any(|slot| !admitted_capture(plan, slot));
-    let scalar_body = output
-        .unwrap_or(Cell::Int)
-        .accepts(&plan.slots[body.result])
+        || !with_rows && captured(plan, body).any(|slot| !admitted_capture(plan, slot));
+    let returned = &plan.slots[body.result];
+    let text_state = state.is_some_and(|(state, seed)| {
+        with_rows
+            && matches!(plan.slots[state], Kind::String | Kind::Rune)
+            && plan.slots[seed] == plan.slots[state]
+            && *returned == plan.slots[state]
+    });
+    let scalar_body = (text_state && output.is_none()
+        || output.unwrap_or(Cell::Int).accepts(returned))
         && state.is_none_or(|(state, seed)| {
-            plan.slots[seed].integer() && plan.slots[state] == Kind::INT
+            text_state || plan.slots[seed].integer() && plan.slots[state] == Kind::INT
         })
-        && !spans_inside(plan, body.steps.clone());
+        && (with_rows || !spans_inside(plan, body.steps.clone()));
     if captures_outer || !scalar_body {
         let reason = if captures_outer {
             "native Seq Int callbacks may capture only primitive scalars and Seq Int values"
+        } else if with_rows {
+            "native collection callbacks must return Int, Bool, Rune, String or pairs of Int, Rune and String, and fold state must be unrefined Int, Rune or String"
         } else {
             "native Seq Int callbacks must return Int, Bool or (Int, Int) items without inner collections, and fold state must be unrefined Int"
         };
@@ -417,7 +434,14 @@ pub(super) fn operation<'a>(
     }
     let output = output
         .map(|cell| {
-            let (allocate, refused) = allocation(step, origin, module, contracts)?;
+            let (allocate, refused) = if let Cell::Row(_) = cell {
+                let allocate = rows::declare(rows::Helper::Allocate, module, contracts)?;
+                let class = FailureClass::HostAbort;
+                let site = site(module, origin, class, step.op.name(), Some(REFUSED))?;
+                (allocate, site)
+            } else {
+                allocation(step, origin, module, contracts)?
+            };
             Ok::<_, ExecutionFailure>((cell, allocate, refused))
         })
         .transpose()?;
@@ -647,6 +671,8 @@ pub(in crate::composite) fn failure(
 pub(super) struct Publication {
     copy: FunctionId,
     allocation: SiteId,
+    /// Copies for the other owned lanes of the rows profile.
+    rows: Option<(FunctionId, super::text::Publication)>,
 }
 
 impl Publication {
@@ -655,17 +681,35 @@ impl Publication {
         contracts: &mut Contracts,
         operation: &str,
         origin: Origin,
+        rows: Option<rows::Access>,
     ) -> Result<Self, ExecutionFailure> {
+        let copy_rows = rows
+            .map(|access| {
+                let copy = rows::declare(rows::Helper::Copy, module, contracts)?;
+                Ok::<_, ExecutionFailure>((copy, access.copy_text))
+            })
+            .transpose()?;
         Ok(Self {
+            rows: copy_rows,
             copy: declare(Helper::Copy, module, contracts)?,
             allocation: site(
                 module,
                 &origin,
                 FailureClass::HostAbort,
                 operation,
-                Some("host allocator refused native Seq Int result"),
+                Some(if rows.is_some() {
+                    "host allocator refused native collection result"
+                } else {
+                    "host allocator refused native Seq Int result"
+                }),
             )?,
         })
+    }
+
+    /// Whether a lane of this type needs an independent owner to leave its
+    /// scope. Text keeps its own rules outside the rows profile.
+    pub(super) fn copies(self, ty: Type) -> bool {
+        ty == BUFFER || self.rows.is_some() && matches!(ty, Type::ROWS | Type::TEXT)
     }
 
     pub(super) fn emit(
@@ -673,9 +717,15 @@ impl Publication {
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         input: ValueId,
+        ty: Type,
         metadata: &Metadata,
     ) -> Result<ValueId, crate::native_ssa::Error> {
-        let output = builder.emit(*block, Op::Call(self.copy, vec![input]), metadata.clone())?;
+        let copy = match (ty, self.rows) {
+            (Type::TEXT, Some((_, text))) => return text.emit(builder, block, input, metadata),
+            (Type::ROWS, Some((copy, _))) => copy,
+            _ => self.copy,
+        };
+        let output = builder.emit(*block, Op::Call(copy, vec![input]), metadata.clone())?;
         lower::guard(builder, block, output[1], self.allocation, metadata)?;
         Ok(output[0])
     }

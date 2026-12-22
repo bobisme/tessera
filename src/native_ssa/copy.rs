@@ -14,7 +14,7 @@ pub(super) fn remap(
     for instruction in &mut block.instructions {
         instruction.results.iter_mut().for_each(&value);
         match &mut instruction.op {
-            Op::Const(_) | Op::EmptyText | Op::EmptySpan => {}
+            Op::Const(_) | Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::Text(_) => {}
             Op::I64ToF64(a)
             | Op::CheckedExp(a)
             | Op::CheckedSqrt(a)

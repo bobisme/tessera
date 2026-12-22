@@ -1,0 +1,32 @@
+use std.collections as collections
+use std.seq as seq
+use std.text (lower, words)
+
+# Collections with String or Rune fields. Each owns copies of its elements, so
+# a published element outlives the text it was read from.
+type Summary ← ⟨words: Seq String ∥ first: Option String ∥ counts: Map String Int ∥ runes: Seq Rune ∥ longest: String⟩
+
+indexed(xs, index) : Seq String × Int → String ← xs[index]
+
+mapped(xs, same) : Seq String × String → Seq (String, Int) ←
+  map(w ↦ (if w = same then "=" else lower(w), quotient(6, length w)), xs)
+
+largest(xs, seed) : Seq String × String → String ←
+  fold((a, b) ↦ if a < b then b else a, seed, xs)
+
+parts(xs) : Seq String → (Seq String, Seq String) ← seq.partition(w ↦ w < "b", xs)
+
+# The first position and the last value of each key survive.
+updated(table, key, value) : Map String Int × String × Int → ⟨old: Option Int ∥ grown: Map String Int ∥ same: Bool⟩ ←
+  grown ← collections.mapInsert(key, value, table)
+  ⟨ old: collections.mapLookup(key, table) ∥ grown: grown ∥ same: grown = table ⟩
+
+found(table, key) : Map Int String × Int → String ← collections.mapGet(key, table)
+
+summary(text, index) : String × Int → Summary ←
+  found ← words(text)
+  ⟨ words: found
+    ∥ first: seq.get(index, found)
+    ∥ counts: collections.frequencies(words(lower(text)))
+    ∥ runes: toRunes(text)
+    ∥ longest: fold((a, b) ↦ if length b > length a then b else a, "", found) ⟩

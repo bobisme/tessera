@@ -272,7 +272,7 @@ fn zero(element: Scalar) -> Constant {
         Scalar::F32 => Constant::F32(0),
         Scalar::F64 => Constant::F64(0),
         Scalar::Bool => Constant::Bool(false),
-        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
+        Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
     }
 }
 
@@ -291,7 +291,9 @@ fn evaluate(
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
         // Opaque UTF-8 cannot be loaded or measured by a core instruction.
-        Op::EmptyText | Op::EmptySpan => Results::One(Value::Buffer(usize::MAX)),
+        Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::Text(_) => {
+            Results::One(Value::Buffer(usize::MAX))
+        }
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => checked_real(real(get(*value)).exp()),
         Op::CheckedSqrt(value) => checked_real(real(get(*value)).sqrt()),

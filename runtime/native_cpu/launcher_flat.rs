@@ -2,12 +2,13 @@
 //! collections. Kernel execution stays in the verified emitted object.
 use super::{
     Failure, Options, Rejection,
-    flat_wire::{Detail, Kind, Metadata, Output, Value as Field},
-    format_result, owned_text, parse, read_input, sequence_i64_v1, snapshot_unavailable,
-    table_i64_v1, tessera_launcher_entry_v1, wire,
+    flat_wire::{Container, Detail, Kind, Metadata, Output, RowField, Value as Field},
+    format_result, parse, read_input,
+    rows_v1::{Block, Cell},
+    sequence_i64_v1, snapshot_unavailable, tessera_launcher_entry_v1, utf8_v1, wire,
 };
 use serde_json::Value;
-use std::{collections::HashSet, fmt::Write as _, ptr, slice};
+use std::{alloc, collections::HashSet, fmt::Write as _, ptr, slice};
 
 pub(super) fn run(
     metadata: Metadata<'static>,
@@ -122,17 +123,109 @@ fn pair(value: &Value, expected: impl FnOnce() -> String) -> Result<&[Value], St
         .ok_or_else(expected)
 }
 
+/// Argument storage that a call borrows.
+#[allow(dead_code)] // Held only until the call returns.
+enum Input {
+    Words(Vec<i64>),
+    Rows(Block),
+}
+
+fn cell(field: RowField, value: &Value) -> Result<Cell<'_>, String> {
+    let cell = match field {
+        RowField::Int => value.as_i64().map(Cell::Word),
+        RowField::String => value.as_str().map(Cell::Text),
+        RowField::Rune => value.as_str().and_then(|text| {
+            let mut runes = text.chars();
+            let rune = runes.next().filter(|_| runes.next().is_none())?;
+            Some(Cell::Word(u32::from(rune).into()))
+        }),
+    };
+    cell.ok_or_else(|| format!("expected {}", field.stock_name()))
+}
+
+fn schema(key: RowField, value: Option<RowField>) -> u64 {
+    key as u64 | value.map_or(0, |value| (value as u64) << 2)
+}
+
+/// `None` when the value is not a JSON array.
+fn admit_rows(
+    container: Container,
+    key: RowField,
+    item: Option<RowField>,
+    value: &Value,
+) -> Option<Result<Block, String>> {
+    let Some(input) = value.as_array() else {
+        return match container {
+            Container::Map => Some(Err("expected a JSON array of map entries".into())),
+            Container::Set => Some(Err(format!("expected Seq {}", key.stock_name()))),
+            Container::Sequence => None,
+        };
+    };
+    let mut rows = Vec::with_capacity(input.len());
+    for (i, value) in input.iter().enumerate() {
+        let at = i + 1;
+        let row = match (container, item) {
+            (_, None) => cell(key, value)
+                .map(|key| [key, Cell::Word(0)])
+                .map_err(|why| format!("element {at}: {why}")),
+            (Container::Map, Some(item)) => pair(value, || {
+                format!("map entry {at} must be a [key, value] pair")
+            })
+            .and_then(|entry| {
+                Ok([
+                    cell(key, &entry[0]).map_err(|why| format!("map entry {at} key: {why}"))?,
+                    cell(item, &entry[1]).map_err(|why| format!("map entry {at} value: {why}"))?,
+                ])
+            }),
+            (_, Some(item)) => pair(value, || {
+                let (key, item) = (key.stock_name(), item.stock_name());
+                format!("element {at}: expected ({key}, {item})")
+            })
+            .and_then(|entry| {
+                Ok([
+                    cell(key, &entry[0]).map_err(|why| format!("element {at}: member 1: {why}"))?,
+                    cell(item, &entry[1])
+                        .map_err(|why| format!("element {at}: member 2: {why}"))?,
+                ])
+            }),
+        };
+        match row {
+            Ok(row) => rows.push(row),
+            Err(why) => return Some(Err(why)),
+        }
+    }
+    let (schema, count, rows) = (schema(key, item), rows.len(), rows.into_iter());
+    let block = if container == Container::Sequence {
+        Block::collect(schema, count, rows)
+    } else {
+        Block::table(schema, count, rows)
+    };
+    // Parsed input already ends the process when the allocator refuses it.
+    Some(Ok(block.unwrap_or_else(|| {
+        alloc::handle_alloc_error(alloc::Layout::new::<u64>())
+    })))
+}
+
 fn admit(
     kind: Kind,
     value: &Value,
     args: &mut Vec<u64>,
-    spans: &mut Vec<Vec<i64>>,
+    spans: &mut Vec<Input>,
 ) -> Result<(), String> {
     let expected = || format!("expected {}", kind.stock_name());
     match kind {
         Kind::Scalar(wire::Kind::String) => {
             let text = value.as_str().ok_or_else(expected)?;
             args.extend([text.as_ptr() as u64, text.len() as u64]);
+        }
+        Kind::Rune => args.push(match cell(RowField::Rune, value)? {
+            Cell::Word(rune) => rune as u64,
+            Cell::Text(_) => return Err(expected()),
+        }),
+        Kind::Rows(container, key, item) => {
+            let block = admit_rows(container, key, item, value).ok_or_else(expected)??;
+            args.extend(block.handle());
+            spans.push(Input::Rows(block));
         }
         Kind::Scalar(kind) => {
             if !value.is_number() && !value.is_boolean() {
@@ -141,28 +234,11 @@ fn admit(
             args.push(parse(kind, &value.to_string()).map_err(|_| expected())?);
         }
         _ => {
-            let input = value.as_array().ok_or_else(|| match kind {
-                Kind::Map => "expected a JSON array of map entries".into(),
-                Kind::Set => "expected Seq Int".into(),
-                _ => expected(),
-            })?;
+            let input = value.as_array().ok_or_else(expected)?;
             let mut words = Vec::new();
             for (i, item) in input.iter().enumerate() {
                 let at = i + 1;
                 match kind {
-                    Kind::Map => {
-                        let item = pair(item, || {
-                            format!("map entry {at} must be a [key, value] pair")
-                        })?;
-                        words.push(
-                            integer(&item[0])
-                                .map_err(|why| format!("map entry {at} key: {why}"))?,
-                        );
-                        words.push(
-                            integer(&item[1])
-                                .map_err(|why| format!("map entry {at} value: {why}"))?,
-                        );
-                    }
                     Kind::Pairs => {
                         let item = pair(item, || format!("element {at}: expected (Int, Int)"))?;
                         words.push(
@@ -177,13 +253,8 @@ fn admit(
                     _ => words.push(integer(item).map_err(|why| format!("element {at}: {why}"))?),
                 }
             }
-            match kind {
-                Kind::Map => table_i64_v1::canonicalize(&mut words, 2),
-                Kind::Set => table_i64_v1::canonicalize(&mut words, 1),
-                _ => {}
-            }
             args.extend([words.as_ptr() as u64, words.len() as u64]);
-            spans.push(words);
+            spans.push(Input::Words(words));
         }
     }
     Ok(())
@@ -262,7 +333,14 @@ impl Owner {
 
 fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     match kind {
-        Kind::Scalar(wire::Kind::String) => unsafe { owned_text(result) },
+        Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
+        Kind::Rune => format_rune(result[0]),
+        Kind::Rows(container, key, value) => format_rows(
+            container,
+            key,
+            value,
+            &rows_owner(container, key, value, result)?,
+        ),
         Kind::Scalar(kind) => format_result(kind, result[0]),
         Kind::OptionalInt => match result {
             [0, 0] => Some("None".into()),
@@ -273,17 +351,99 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     }
 }
 
-/// One leaf of a structured result: a scalar word, or a span owner unless
-/// its words were invalid.
+/// An independent UTF-8 owner returned by a successful kernel.
+struct TextOwner([u64; 2]);
+
+impl Drop for TextOwner {
+    fn drop(&mut self) {
+        unsafe { utf8_v1::nc_utf8_release_v1(self.0.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+    }
+}
+
+impl TextOwner {
+    fn admit([address, bytes]: [u64; 2]) -> Option<Self> {
+        let valid = (address == 0) == (bytes == 0)
+            && bytes <= isize::MAX as u64
+            && address.checked_add(bytes).is_some();
+        valid.then(|| Self([address, bytes]))
+    }
+
+    fn format(&self) -> Option<String> {
+        let [address, bytes] = self.0;
+        if bytes == 0 {
+            return Some("\"\"".into());
+        }
+        let bytes = unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) };
+        str::from_utf8(bytes).ok().map(|text| format!("{text:?}"))
+    }
+}
+
+fn rows_owner(
+    container: Container,
+    key: RowField,
+    value: Option<RowField>,
+    words: [u64; 2],
+) -> Option<Block> {
+    // The verified entry returns independent owners of this schema.
+    let table = container != Container::Sequence;
+    unsafe { Block::admit(schema(key, value), table, words) }
+}
+
+fn format_rune(word: u64) -> Option<String> {
+    let rune = char::from_u32(u32::try_from(word).ok()?)?;
+    Some(format!("{rune:?}"))
+}
+
+fn format_rows(
+    container: Container,
+    key: RowField,
+    value: Option<RowField>,
+    block: &Block,
+) -> Option<String> {
+    let format = |row, at, field| match (field, block.cell(row, at)?) {
+        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
+        (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
+        (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
+        _ => None,
+    };
+    let mut out = String::from(match container {
+        Container::Sequence => "[",
+        Container::Map => "Map [",
+        Container::Set => "Set [",
+    });
+    for row in 0..block.handle()[1] as usize {
+        if row > 0 {
+            out.push_str(", ");
+        }
+        let key = format(row, 0, key)?;
+        if let Some(value) = value {
+            write!(out, "({key}, {})", format(row, 1, value)?).unwrap();
+        } else {
+            out.push_str(&key);
+        }
+    }
+    out.push(']');
+    Some(out)
+}
+
+/// One leaf of a structured result: a scalar word, or an owner unless its
+/// words were invalid.
 enum Leaf {
     Word(u64),
     Span(Option<Owner>),
+    Text(Option<TextOwner>),
+    Rows(Option<Block>),
 }
 
 impl Leaf {
     fn format(&self, kind: Kind) -> Option<String> {
         match (self, kind) {
             (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
+            (Self::Word(word), Kind::Rune) => format_rune(*word),
+            (Self::Text(owner), Kind::STRING) => owner.as_ref()?.format(),
+            (Self::Rows(owner), Kind::Rows(container, key, value)) => {
+                format_rows(container, key, value, owner.as_ref()?)
+            }
             (Self::Span(owner), kind) => format_span(kind, owner.as_ref()?.words()),
             _ => None,
         }
@@ -294,6 +454,8 @@ impl Leaf {
         match self {
             Self::Word(word) => *word == 0,
             Self::Span(owner) => owner.as_ref().is_some_and(|owner| owner.words().is_empty()),
+            Self::Text(owner) => owner.as_ref().is_some_and(|owner| owner.0 == [0, 0]),
+            Self::Rows(owner) => owner.as_ref().is_some_and(|owner| owner.handle() == [0, 0]),
         }
     }
 }
@@ -309,11 +471,18 @@ fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
         let mut leaves = Vec::new();
         for kind in field.leaves() {
             let word = words.next()?;
-            leaves.push(if kind.is_span() {
+            leaves.push(if kind.words() == 2 {
                 let count = words.next()?;
                 // Two fields never share one owner.
                 let distinct = count == 0 || addresses.insert(word);
-                Leaf::Span(distinct.then(|| Owner::admit([word, count])).flatten())
+                let handle = distinct.then_some([word, count]);
+                match *kind {
+                    Kind::Rows(container, key, value) => Leaf::Rows(
+                        handle.and_then(|words| rows_owner(container, key, value, words)),
+                    ),
+                    Kind::STRING => Leaf::Text(handle.and_then(TextOwner::admit)),
+                    _ => Leaf::Span(handle.and_then(Owner::admit)),
+                }
             } else {
                 Leaf::Word(word)
             });
@@ -353,11 +522,7 @@ fn format_span(kind: Kind, words: &[i64]) -> Option<String> {
     if kind.pairs() && words.len() % 2 != 0 {
         return None;
     }
-    let mut out = match kind {
-        Kind::Map => String::from("Map ["),
-        Kind::Set => String::from("Set ["),
-        _ => String::from("["),
-    };
+    let mut out = String::from("[");
     for (i, entry) in words
         .chunks_exact(if kind.pairs() { 2 } else { 1 })
         .enumerate()

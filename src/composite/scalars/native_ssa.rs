@@ -18,6 +18,7 @@ pub(crate) mod continuations;
 pub(crate) mod effects;
 mod flat_launcher;
 mod lower;
+mod rows;
 mod sequence;
 mod tables;
 pub(crate) use sequence::Dynamic;
@@ -67,6 +68,8 @@ enum Operation<'a> {
     },
     Sequence(sequence::Operation<'a>),
     Table(tables::Operation),
+    Rows(rows::Operation<'a>),
+    Literal(&'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -219,6 +222,7 @@ impl Plan {
         let with_text = matches!(profile, Profile::Text);
         let with_tables = matches!(profile, Profile::Tables);
         let with_sequence = matches!(profile, Profile::Sequence | Profile::Tables);
+        let with_rows = with_tables && self.slots.iter().any(rows::held);
         let host = match profile {
             Profile::Effects(host) => Some(host),
             _ => None,
@@ -260,6 +264,7 @@ impl Plan {
         } else if with_sequence {
             aggregate::Leaves::Spans {
                 tables: with_tables,
+                rows: with_rows,
             }
         } else {
             aggregate::Leaves::Plain
@@ -267,10 +272,12 @@ impl Plan {
         let shape_of = |kind: &Kind| {
             if with_sequence && sequence::is_span(kind, with_tables) {
                 Ok(Shape::Leaf(sequence::BUFFER))
+            } else if with_rows && rows::row(kind).is_some() {
+                Ok(Shape::Leaf(Type::ROWS))
             } else {
                 if with_sequence && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_)) {
                     return Err(
-                        "native collections require admitted flat Int layouts; shared element owners are not modeled",
+                        "native collections require admitted flat Int, Rune or String layouts; shared element owners are not modeled",
                     );
                 }
                 let shape = Shape::of_profile(kind, types, leaves)?;
@@ -351,7 +358,10 @@ impl Plan {
                 .collect()
         };
         let mut result_types = aggregate::result_types(&results);
-        let publishes_sequence = with_sequence && result_types.contains(&sequence::BUFFER);
+        let publishes_sequence = with_sequence
+            && result_types
+                .iter()
+                .any(|&ty| ty == sequence::BUFFER || with_rows && matches!(ty, Type::Buffer(_)));
         let span_results = publishes_sequence.then(|| result_types.clone());
         let aggregate_publication =
             if aggregates && !with_tables && result_types.contains(&Type::TEXT) {
@@ -362,7 +372,11 @@ impl Plan {
             } else {
                 None
             };
-        if with_tables && result_types.contains(&Type::TEXT) && result_types != [Type::TEXT] {
+        if with_tables
+            && !with_rows
+            && result_types.contains(&Type::TEXT)
+            && result_types != [Type::TEXT]
+        {
             return Err(signature_error(
                 "native table text publication requires one String result".into(),
             ));
@@ -377,6 +391,8 @@ impl Plan {
                         crate::native_ssa::text::OWNED_TEXT
                     } else if with_sequence && ty == sequence::BUFFER {
                         sequence::OWNED
+                    } else if ty == Type::ROWS {
+                        rows::OWNED
                     } else {
                         ResultMode::Scalar
                     }
@@ -415,6 +431,9 @@ impl Plan {
             ))),
             reason: None,
         };
+        let access = with_rows
+            .then(|| rows::Access::new(&mut module, &mut contracts, &entry_metadata))
+            .transpose()?;
         // Checked host plans evaluate contracts. Inner clauses precede outer ones.
         let clauses: Vec<_> = self
             .steps
@@ -468,13 +487,26 @@ impl Plan {
                         .or_else(|| dense_type(&self.slots[index + 1]))
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
-                let table_op = if with_tables {
-                    tables::operation(self, step, index, &origin, &mut module, &mut contracts)?
+                let rows_op = if with_rows {
+                    rows::operation(self, step, index, &origin, &mut module, &mut contracts)?
                 } else {
                     None
                 };
-                let seq_op = if with_sequence && table_op.is_none() {
-                    sequence::operation(self, step, index, &origin, &mut module, &mut contracts)?
+                let table_op = if with_tables {
+                    tables::operation(self, step, &origin, &mut module, &mut contracts)?
+                } else {
+                    None
+                };
+                let seq_op = if with_sequence && table_op.is_none() && rows_op.is_none() {
+                    sequence::operation(
+                        self,
+                        step,
+                        index,
+                        &origin,
+                        with_rows,
+                        &mut module,
+                        &mut contracts,
+                    )?
                 } else {
                     None
                 };
@@ -488,22 +520,26 @@ impl Plan {
                 }
                 let mut join = None;
                 if with_sequence {
+                    let owned = |shape: &Shape| {
+                        shape.has_span() || with_rows && rows::owned(shape)
+                    };
                     let conditional =
                         matches!(step.op, ScalarOp::Select { .. } | ScalarOp::Match(_));
-                    if conditional && shape.has_span() {
+                    if conditional && owned(&shape) {
                         join = Some(sequence::Publication::new(
                             &mut module,
                             &mut contracts,
                             step.op.name(),
                             origin.clone(),
+                            access,
                         )?);
                     }
                     let exits = match &step.op {
-                        ScalarOp::Boundary(_) => shape.has_span(),
+                        ScalarOp::Boundary(_) => owned(&shape),
                         ScalarOp::Sum(super::Sum::Propagate | super::Sum::GetOr(_)) => {
                             publishes_sequence
-                                || shape.has_span()
-                                || shape_of(&self.slots[step.src]).map_err(refuse)?.has_span()
+                                || owned(&shape)
+                                || owned(&shape_of(&self.slots[step.src]).map_err(refuse)?)
                         }
                         _ => false,
                     };
@@ -513,7 +549,9 @@ impl Plan {
                         ));
                     }
                 }
-                let op = if let Some(op) = table_op {
+                let op = if let Some(op) = rows_op {
+                    Operation::Rows(op)
+                } else if let Some(op) = table_op {
                     Operation::Table(op)
                 } else if let Some(op) = seq_op {
                     Operation::Sequence(op)
@@ -601,7 +639,7 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    self.native_step(index, step, with_text, aggregates)
+                    self.native_step(index, step, with_text, aggregates, with_rows)
                         .map_err(refuse)?
                 };
                 let origin = module.add_origin(origin);
@@ -672,48 +710,28 @@ impl Plan {
         } else {
             Default::default()
         };
-        let publication = (aggregate_publication.is_some() || result_types == [Type::TEXT])
-            .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
-            .transpose()?;
+        let publication = (aggregate_publication.is_some()
+            || !with_rows && result_types == [Type::TEXT])
+        .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
+        .transpose()?;
         let sequence_publication = publishes_sequence
             .then(|| {
                 let origin = entry_metadata.origin.expect("entry origin");
                 let origin = module.origins[origin.0].clone();
-                sequence::Publication::new(&mut module, &mut contracts, "sequence result", origin)
+                sequence::Publication::new(
+                    &mut module,
+                    &mut contracts,
+                    "sequence result",
+                    origin,
+                    access,
+                )
             })
             .transpose()?;
         let fills_span = steps
             .iter()
             .any(|step| matches!(step.op, Operation::Sequence(op) if op.fills_span()));
-        let has_sequence_allocation = publishes_sequence
-            || fills_span
-            || steps.iter().any(|step| step.join.is_some())
-            || steps.iter().any(|step| {
-                matches!(
-                    step.op,
-                    Operation::Table(
-                        tables::Operation::Call {
-                            mode: tables::Call::Build {
-                                storage: sequence::BUFFER,
-                                ..
-                            } | tables::Call::Change { .. },
-                            ..
-                        } | tables::Operation::Frequencies { .. }
-                    )
-                )
-            });
-        let has_sorted_text = steps.iter().any(|step| {
-            matches!(
-                step.op,
-                Operation::Table(tables::Operation::Call {
-                    mode: tables::Call::Build {
-                        storage: Type::TEXT,
-                        ..
-                    },
-                    ..
-                })
-            )
-        });
+        let has_sequence_allocation =
+            publishes_sequence || fills_span || steps.iter().any(|step| step.join.is_some());
         let has_taken = input_modes
             .iter()
             .any(|mode| matches!(mode, Param::Take(_)));
@@ -721,14 +739,16 @@ impl Plan {
             matches!(step.op, Operation::Text(text::Operation::Call(call)) if call.allocation.is_some())
         });
         let mut releases: Vec<_> = publication.iter().map(|copy| copy.release).collect();
-        if has_sequence_allocation {
+        if let Some(access) = access {
+            releases.extend(access.releases(&mut module, &mut contracts)?);
+        } else if has_sequence_allocation {
             releases.push(sequence::declare(
                 sequence::Helper::Release,
                 &mut module,
                 &mut contracts,
             )?);
         }
-        if (has_taken || has_sorted_text || has_owned_text_operation) && publication.is_none() {
+        if (has_taken || has_owned_text_operation) && publication.is_none() && !with_rows {
             releases.push(
                 crate::native_ssa::text::Helper::Release
                     .declare(&mut module, &mut contracts)
@@ -817,6 +837,9 @@ impl Plan {
                     &calls,
                     builder.params(start)?,
                 );
+                if let Some(access) = access {
+                    lowering.enable_rows(access);
+                }
                 if let Some(collectors) = &collectors {
                     lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;
                 }
@@ -895,6 +918,7 @@ impl Plan {
         step: &'a Step,
         with_text: bool,
         aggregates: bool,
+        with_rows: bool,
     ) -> Result<Operation<'a>, &'static str> {
         let source = &self.slots[step.src];
         let kind = &self.slots[index + 1];
@@ -907,6 +931,10 @@ impl Plan {
             }
             ScalarOp::Argument(index) => Operation::Argument(*index),
             ScalarOp::Constant(Scalar::Int(value), _) => Operation::Constant(Constant::I64(*value)),
+            ScalarOp::Constant(Scalar::String(text), _) if with_rows => Operation::Literal(text),
+            ScalarOp::Constant(Scalar::Rune(rune), _) if with_rows => {
+                Operation::Constant(Constant::I64(u32::from(*rune).into()))
+            }
             ScalarOp::Constant(Scalar::Bool(value), _) => {
                 Operation::Constant(Constant::Bool(*value))
             }
@@ -943,7 +971,10 @@ impl Plan {
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
             ScalarOp::Binary(op, rhs) => {
                 let lhs = step.src;
-                let types = [source, &self.slots[*rhs]].map(scalar_type);
+                let types = [source, &self.slots[*rhs]].map(|kind| match kind {
+                    Kind::Rune if with_rows && *source == self.slots[*rhs] => Some(Type::I64),
+                    kind => scalar_type(kind),
+                });
                 if let Some(cmp) = comparison(*op) {
                     if types[0].is_none() || types[0] != types[1] {
                         return Err("comparison needs two native scalars of the same type");

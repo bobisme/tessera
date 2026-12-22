@@ -25,6 +25,24 @@ pub unsafe extern "C" fn nc_seq_i64_get_v1(args: *const u64, out: *mut u64, _: *
     0
 }
 
+/// `(first, second, present)` of pair `index` in a span of interleaved pairs.
+/// It keeps its first name, so packages without `flat-text` still serve it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_table_i64_pair_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, len, index] = unsafe { args.cast::<[u64; 3]>().read() };
+    let items: &[i64] = if len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(address as *const i64, len as usize) }
+    };
+    let pair = usize::try_from(index as i64)
+        .ok()
+        .and_then(|index| items.chunks_exact(2).nth(index));
+    let result = pair.map_or([0, 0, 0], |pair| [pair[0] as u64, pair[1] as u64, 1]);
+    unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 3) };
+    0
+}
+
 // An empty handle is a no-op owner, including on allocation refusal.
 unsafe fn allocate(len: u64) -> [u64; 3] {
     if len == 0 {
@@ -116,7 +134,7 @@ pub mod accounting {
         RELEASE_CALLS.get()
     }
 
-    pub(super) fn deny() -> bool {
+    pub fn deny() -> bool {
         match DENY_AFTER.get() {
             None => false,
             Some(0) => {
@@ -130,7 +148,7 @@ pub mod accounting {
         }
     }
 
-    pub(super) fn acquire(bytes: usize) {
+    pub fn acquire(bytes: usize) {
         let (allocations, frees, live) = STATE.get();
         let live = live
             .checked_add(bytes)
@@ -139,7 +157,7 @@ pub mod accounting {
         PEAK_BYTES.set(PEAK_BYTES.get().max(live));
     }
 
-    pub(super) fn release(bytes: usize) {
+    pub fn release(bytes: usize) {
         let (allocations, frees, live) = STATE.get();
         STATE.set((
             allocations,
@@ -149,7 +167,7 @@ pub mod accounting {
         ));
     }
 
-    pub(super) fn release_call() {
+    pub fn release_call() {
         RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     }
 }

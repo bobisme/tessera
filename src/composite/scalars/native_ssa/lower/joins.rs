@@ -1,7 +1,7 @@
 //! Ownership across conditional regions. A join carries every live owner as a
 //! block parameter, because a loop inside one arm rebinds them. Owners that an
 //! arm acquired either leave as a result lane or end with the arm.
-use super::{BUFFER, Builder, Lowering, sequence};
+use super::{Builder, Lowering, sequence};
 use crate::native_ssa::{BlockId, Edge, Error, Metadata, Terminator, Type, ValueId};
 
 pub(super) struct Join {
@@ -73,7 +73,7 @@ impl Lowering<'_> {
             // Arms must agree on destruction order, so an owner may move only
             // if it was acquired after the owner in the previous lane.
             let mut last = join.owners.checked_sub(1);
-            for (value, _) in span_lanes(&mut values, &join.types) {
+            for (value, ty) in span_lanes(&mut values, &join.types, copy) {
                 let owner = self
                     .collection_owners
                     .iter()
@@ -81,7 +81,7 @@ impl Lowering<'_> {
                 if owner > last {
                     last = owner;
                 } else {
-                    *value = copy.emit(builder, &mut end, *value, metadata)?;
+                    *value = copy.emit(builder, &mut end, *value, *ty, metadata)?;
                     last = Some(usize::MAX);
                 }
             }
@@ -99,13 +99,13 @@ impl Lowering<'_> {
     ) -> Result<Vec<ValueId>, Error> {
         let (carried, values) = builder.params(join.block)?.split_at(join.owners);
         self.rebind_collection_owners(carried.iter().copied());
-        if join.copy.is_some() {
+        if let Some(copy) = join.copy {
             self.collection_owners.extend(
                 values
                     .iter()
                     .zip(&join.types)
-                    .filter(|(_, ty)| **ty == BUFFER)
-                    .map(|(&value, _)| (BUFFER, value)),
+                    .filter(|(_, ty)| copy.copies(**ty))
+                    .map(|(&value, &ty)| (ty, value)),
             );
         }
         Ok(values.to_vec())
@@ -124,7 +124,7 @@ impl Lowering<'_> {
         metadata: &Metadata,
     ) -> Result<(), Error> {
         let mut moved = Vec::new();
-        for (value, _) in span_lanes(&mut values, types) {
+        for (value, ty) in span_lanes(&mut values, types, copy) {
             let owned = self
                 .collection_owners
                 .iter()
@@ -132,7 +132,7 @@ impl Lowering<'_> {
             if owned && !moved.contains(value) {
                 moved.push(*value);
             } else {
-                *value = copy.emit(builder, &mut block, *value, metadata)?;
+                *value = copy.emit(builder, &mut block, *value, *ty, metadata)?;
             }
         }
         builder.terminate(block, Terminator::Return(values), metadata.clone())
@@ -142,9 +142,10 @@ impl Lowering<'_> {
 fn span_lanes<'a>(
     values: &'a mut [ValueId],
     types: &'a [Type],
+    copy: sequence::Publication,
 ) -> impl Iterator<Item = (&'a mut ValueId, &'a Type)> {
     values
         .iter_mut()
         .zip(types)
-        .filter(|(_, ty)| **ty == BUFFER)
+        .filter(move |(_, ty)| copy.copies(**ty))
 }

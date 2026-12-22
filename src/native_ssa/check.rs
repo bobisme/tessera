@@ -2,7 +2,10 @@
 use super::*;
 
 pub(super) fn types(types: impl Iterator<Item = Type>, at: Location) -> Result<(), Error> {
-    if types.into_iter().any(|ty| ty == Type::Scalar(Scalar::Utf8)) {
+    if types
+        .into_iter()
+        .any(|ty| matches!(ty, Type::Scalar(Scalar::Utf8 | Scalar::Rows)))
+    {
         return Err(at.error(Problem::TextScalar));
     }
     Ok(())
@@ -106,7 +109,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
 
     fn element(&self, buffer: ValueId) -> Result<Type, Error> {
         match self.ty(buffer)? {
-            Type::TEXT => Err(self.error(Problem::TextScalar)),
+            Type::TEXT | Type::ROWS => Err(self.error(Problem::TextScalar)),
             Type::Buffer(element) => Ok(Type::Scalar(element)),
             _ => Err(self.error(Problem::ExpectedBuffer(buffer))),
         }
@@ -138,6 +141,8 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             }
             Op::EmptyText => vec![Type::TEXT],
             Op::EmptySpan => vec![super::sequence::BUFFER],
+            Op::EmptyRows => vec![Type::ROWS],
+            Op::Text(_) => vec![Type::TEXT],
             Op::Checked(_, lhs, rhs) => {
                 let ty = self.ty(*lhs)?;
                 if !ty.numeric() {
@@ -190,7 +195,9 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 vec![ty]
             }
             Op::Len(buffer) => {
-                self.element(*buffer)?;
+                if self.ty(*buffer)? != Type::ROWS {
+                    self.element(*buffer)?;
+                }
                 vec![Type::I64]
             }
             Op::Load(buffer, index) => {

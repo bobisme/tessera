@@ -1,7 +1,7 @@
 use super::aggregate::{Emit, Shape, result_types};
 use super::aggregate_calls::Call;
 use super::aggregate_publish;
-use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, sequence::BUFFER, text};
+use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
@@ -15,6 +15,7 @@ use std::ops::Range;
 mod aggregates;
 mod effects;
 mod joins;
+mod rows;
 mod sequences;
 mod table;
 
@@ -47,12 +48,12 @@ impl Publication<'_> {
                 builder.terminate(block, Terminator::Return(values), metadata.clone())
             }
             Self::Sequence(copy, types) => {
-                for (value, _) in values
+                for (value, ty) in values
                     .iter_mut()
                     .zip(types)
-                    .filter(|(_, ty)| **ty == BUFFER)
+                    .filter(|(_, ty)| copy.copies(**ty))
                 {
-                    *value = copy.emit(builder, &mut block, *value, metadata)?;
+                    *value = copy.emit(builder, &mut block, *value, *ty, metadata)?;
                 }
                 builder.terminate(block, Terminator::Return(values), metadata.clone())
             }
@@ -106,6 +107,8 @@ pub(super) struct Lowering<'a> {
     /// Live owners in acquisition order; loops and joins rebind them.
     collection_owners: Vec<(Type, ValueId)>,
     scope_ends: ScopeEnds,
+    /// Set in the profile of collections with String or Rune fields.
+    rows: Option<super::rows::Access>,
 }
 
 impl<'a> Lowering<'a> {
@@ -139,6 +142,7 @@ impl<'a> Lowering<'a> {
             snapshots: None,
             collection_owners: vec![],
             scope_ends: ScopeEnds::new(),
+            rows: None,
         }
     }
 
@@ -171,6 +175,7 @@ impl<'a> Lowering<'a> {
             snapshots: None,
             collection_owners: vec![],
             scope_ends: ScopeEnds::new(),
+            rows: None,
         }
     }
 
@@ -378,6 +383,11 @@ impl<'a> Lowering<'a> {
                     vec![]
                 }
                 Operation::Table(op) => self.table(builder, &mut block, index, op)?,
+                Operation::Rows(op) => self.rows(builder, &mut block, index, op)?,
+                Operation::Literal(text) => {
+                    let metadata = &self.steps[index].metadata;
+                    vec![one(builder, block, Op::Text(text.into()), metadata)?]
+                }
                 Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(op) => vec![self.sequence(builder, &mut block, index, op)?],
                 Operation::Text(text::Operation::Elided) => continue,
@@ -502,6 +512,8 @@ impl<'a> Lowering<'a> {
             | Operation::Aggregate
             | Operation::Sequence(_)
             | Operation::Table(_)
+            | Operation::Rows(_)
+            | Operation::Literal(_)
             | Operation::Effect(_)
             | Operation::Contract { .. }
             | Operation::Text(_) => {

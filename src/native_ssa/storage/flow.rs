@@ -6,8 +6,9 @@ struct Handle {
     root: ValueId,
     writable: bool,
     length: Option<i64>,
-    /// Immutable text backed by the caller for this entire function, or
-    /// compiler-created empty padding. It cannot depend on a local owner.
+    /// Immutable text or rows backed by the caller for this entire function,
+    /// static text or compiler-created empty padding. It cannot depend on a
+    /// local owner.
     stable_text: bool,
 }
 
@@ -180,7 +181,8 @@ pub(super) fn walk(
                         root: id,
                         writable: param == Param::Write,
                         length: None,
-                        stable_text: param == Param::Read && body.value_types[id.1] == Type::TEXT,
+                        stable_text: param == Param::Read
+                            && matches!(body.value_types[id.1], Type::TEXT | Type::ROWS),
                     },
                 );
                 if let Param::Take(owner) = param {
@@ -357,15 +359,15 @@ impl Flow<'_> {
             state.redefine(value, at)?;
         }
         match instruction.op {
-            Op::EmptyText | Op::EmptySpan => {
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::Text(_) => {
                 let result = instruction.results[0];
                 state.handles.insert(
                     result,
                     Handle {
                         root: result,
                         writable: false,
-                        length: Some(0),
-                        stable_text: matches!(instruction.op, Op::EmptyText),
+                        length: (!matches!(instruction.op, Op::Text(_))).then_some(0),
+                        stable_text: !matches!(instruction.op, Op::EmptySpan),
                     },
                 );
             }
@@ -584,9 +586,7 @@ impl Flow<'_> {
                 if !moved.insert(arg) {
                     return Err(error(at, StorageProblem::DuplicateTransfer(arg)));
                 }
-                if state.order.is_some() {
-                    renames.insert(arg, param);
-                }
+                renames.insert(arg, param);
                 handle.root = param;
             } else {
                 handle.writable = false;
@@ -613,11 +613,29 @@ impl Flow<'_> {
             }
             order
         });
+        // Immutable text views follow the owner whose storage they read. The
+        // storage is the same; only the name of its owner changes.
+        let views: Vec<_> = state
+            .handles
+            .iter()
+            .filter(|&(value, handle)| {
+                moved.contains(&handle.root)
+                    && *value != handle.root
+                    && self.body.value_types[value.1] == Type::TEXT
+            })
+            .map(|(&value, &handle)| (value, handle))
+            .collect();
         for &root in &moved {
             state.consume(root);
         }
         for &param in params {
             state.redefine(param, at)?;
+        }
+        for (value, mut handle) in views {
+            if !params.contains(&value) {
+                handle.root = renames[&handle.root];
+                state.handles.insert(value, handle);
+            }
         }
         for (param, handle, owner) in bindings {
             if let Some(owner) = owner {

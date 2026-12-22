@@ -2,28 +2,70 @@
 #![allow(dead_code)]
 
 use super::wire::{self, Cursor};
+use std::borrow::Cow;
 
 pub const MAGIC: &[u8; 8] = b"TSLAUNF1";
 pub const FEATURE: &str = "flat-collections";
 /// Structured layouts and two-lane diagnostics, which launchers that
 /// advertise only [`FEATURE`] cannot decode.
 pub const STRUCTURED_FEATURE: &str = "flat-structured";
+/// Rune, every table, and sequences with Rune or String fields. Launchers
+/// without this feature reject their tags, and String fields of a structured
+/// result.
+pub const TEXT_FEATURE: &str = "flat-text";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
 const OPTION: u8 = 12;
 const TUPLE: u8 = 13;
+const RUNE: u8 = 14;
+/// Set in the tag of [`Kind::Rows`] only.
+const ROWS: u8 = 0x40;
 const UNNAMED: u8 = 0;
 const RECORD: u8 = 1;
+
+/// One field of a row, numbered as in `rows_v1.rs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RowField {
+    Int = 1,
+    Rune = 2,
+    String = 3,
+}
+
+impl RowField {
+    fn decode(tag: u8) -> Option<Self> {
+        [Self::Int, Self::Rune, Self::String]
+            .into_iter()
+            .find(|field| *field as u8 == tag)
+    }
+
+    pub fn stock_name(self) -> &'static str {
+        match self {
+            Self::Int => "Int",
+            Self::Rune => "Rune",
+            Self::String => "String",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Container {
+    Sequence = 0,
+    Map = 1,
+    Set = 2,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Scalar(wire::Kind),
     Sequence,
     Pairs,
-    Map,
-    Set,
     OptionalInt,
+    Rune,
+    /// `buffer<rows>`: a table, or a sequence with a Rune or String field.
+    Rows(Container, RowField, Option<RowField>),
 }
 
 impl Kind {
@@ -34,9 +76,11 @@ impl Kind {
             Self::Scalar(kind) => kind as u8,
             Self::Sequence => 6,
             Self::Pairs => 7,
-            Self::Map => 8,
-            Self::Set => 9,
             Self::OptionalInt => 10,
+            Self::Rune => RUNE,
+            Self::Rows(container, key, value) => {
+                ROWS | (container as u8) << 4 | value.map_or(0, |v| v as u8) << 2 | key as u8
+            }
         }
     }
 
@@ -44,22 +88,48 @@ impl Kind {
         Some(match tag {
             6 => Self::Sequence,
             7 => Self::Pairs,
-            8 => Self::Map,
-            9 => Self::Set,
             10 => Self::OptionalInt,
+            RUNE => Self::Rune,
+            _ if tag & 0xc0 == ROWS => {
+                let key = RowField::decode(tag & 3)?;
+                let value = match tag >> 2 & 3 {
+                    0 => None,
+                    value => Some(RowField::decode(value)?),
+                };
+                let container = match (tag >> 4 & 3, value) {
+                    (0, _) => Container::Sequence,
+                    (1, Some(_)) => Container::Map,
+                    (2, None) => Container::Set,
+                    _ => return None,
+                };
+                // Int sequences are word spans.
+                let ints = key == RowField::Int && matches!(value, None | Some(RowField::Int));
+                if ints && container == Container::Sequence {
+                    return None;
+                }
+                Self::Rows(container, key, value)
+            }
             _ => Self::Scalar(wire::Kind::decode(tag)?),
         })
     }
 
-    pub fn stock_name(self) -> &'static str {
-        match self {
+    pub fn stock_name(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Self::Rows(container, key, value) => {
+                let key = key.stock_name();
+                return Cow::Owned(match (container, value.map(RowField::stock_name)) {
+                    (Container::Sequence, None) => format!("Seq {key}"),
+                    (Container::Sequence, Some(value)) => format!("Seq ({key}, {value})"),
+                    (Container::Map, value) => format!("Map {key} {}", value.unwrap_or_default()),
+                    (Container::Set, _) => format!("Set {key}"),
+                });
+            }
+            Self::Rune => "Rune",
             Self::Scalar(kind) => kind.stock_name(),
             Self::Sequence => "Seq Int",
             Self::Pairs => "Seq (Int, Int)",
-            Self::Map => "Map Int Int",
-            Self::Set => "Set Int",
             Self::OptionalInt => "Option Int",
-        }
+        })
     }
 
     pub fn requires_json(self) -> bool {
@@ -68,26 +138,32 @@ impl Kind {
 
     /// Whether a structured result may contain this value.
     pub fn is_leaf(self) -> bool {
-        !matches!(self, Self::OptionalInt | Self::Scalar(wire::Kind::String))
+        !matches!(self, Self::OptionalInt)
     }
 
     pub fn is_span(self) -> bool {
-        !matches!(self, Self::Scalar(_) | Self::OptionalInt)
+        !matches!(self, Self::Scalar(_) | Self::OptionalInt | Self::Rune)
+    }
+
+    /// Whether only a launcher with [`TEXT_FEATURE`] decodes this tag.
+    fn needs_text(self) -> bool {
+        matches!(self, Self::Rune | Self::Rows(..))
     }
 
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
+            Self::Rune => 1,
             _ => 2,
         }
     }
 
     pub fn pairs(self) -> bool {
-        matches!(self, Self::Pairs | Self::Map)
+        matches!(self, Self::Pairs)
     }
 }
 
-/// One published field. Its leaves are primitive scalars or flat spans.
+/// One published field. Its leaves are scalars, Strings or flat collections.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Leaf(Kind),
@@ -146,7 +222,7 @@ impl Value {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Output<'a> {
-    /// One leaf, String or Option Int, encoded by its tag alone.
+    /// One leaf or Option Int, encoded by its tag alone.
     Single(Kind),
     Unnamed(Value),
     /// Source-ordered fields of a named record.
@@ -326,6 +402,18 @@ impl<'a> Metadata<'a> {
         self.params
             .iter()
             .map(|&tag| Kind::decode(tag).expect("validated flat kind"))
+    }
+
+    /// Whether an older launcher would reject this metadata.
+    pub fn needs_text(&self) -> bool {
+        self.params().any(Kind::needs_text)
+            || match &self.result {
+                Output::Single(kind) => kind.needs_text(),
+                output => output
+                    .values()
+                    .flat_map(Value::leaves)
+                    .any(|&kind| kind.needs_text() || kind == Kind::STRING),
+            }
     }
 
     pub fn site(&self, index: usize) -> Option<Site<'a>> {

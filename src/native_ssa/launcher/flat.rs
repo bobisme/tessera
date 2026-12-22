@@ -3,20 +3,23 @@ use super::{Launcher, append_count, append_text, json, unsupported, wire};
 use crate::{
     ExecutionFailure,
     modules::Linked,
-    native_ssa::{FunctionId, SiteId, Terminator, Type, Verified, sequence, storage, text},
+    native_ssa::{FunctionId, SiteId, Terminator, Type, Verified, rows, sequence, storage, text},
 };
 
 #[path = "../../../runtime/native_cpu/launcher_flat_wire.rs"]
 pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
-pub(crate) use metadata::{FEATURE, Kind, MAX_FIELDS, Output, STRUCTURED_FEATURE, Value};
+pub(crate) use metadata::{
+    Container, FEATURE, Kind, MAX_FIELDS, Output, RowField, STRUCTURED_FEATURE, TEXT_FEATURE, Value,
+};
 
 pub(crate) fn admitted(
     module: Verified<'_>,
 ) -> Vec<(&'static str, &'static crate::native_ssa::Signature)> {
     let mut helpers = sequence::admitted(module);
     helpers.extend(text::admitted(module));
+    helpers.extend(rows::admitted(module));
     helpers
 }
 
@@ -27,6 +30,8 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
+        Kind::Rune => Type::I64,
+        Kind::Rows(..) => Type::ROWS,
         _ => sequence::BUFFER,
     }
 }
@@ -48,6 +53,10 @@ fn result_types(result: &Output<'_>) -> Vec<Type> {
 }
 
 impl Launcher {
+    pub(crate) fn uses_flat_text(&self) -> bool {
+        self.flat && metadata::Metadata::decode(&self.bytes).is_some_and(|flat| flat.needs_text())
+    }
+
     pub(crate) fn flat(
         verified: storage::StorageVerified<'_>,
         entry: FunctionId,
@@ -66,6 +75,7 @@ impl Launcher {
             .map(|&ty| match ty {
                 Type::TEXT => text::OWNED_TEXT,
                 sequence::BUFFER => sequence::OWNED,
+                Type::ROWS => rows::OWNED,
                 _ => storage::ResultMode::Scalar,
             })
             .collect();

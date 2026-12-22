@@ -164,9 +164,8 @@ new capture to `tessera inspect` on the same inputs. Source-level `plan`,
 implement proofs or the source-step work and termination checks.
 
 The `flat-collections` package feature selects the `TSLAUNF1` metadata
-profile for standalone `Seq Int`, `Map Int Int`, `Set Int`, and integer
-entry pairs. JSON admission retains sequence order and applies the production
-table's duplicate policy before passing read-only spans. The launcher
+profile for standalone `Seq Int` and integer entry pairs. JSON admission
+retains sequence order and passes read-only spans. The launcher
 formats a verified independent result before releasing it and recovers the
 signed index from checked-bounds failures. The profile acquires no provider
 context and cannot be combined with snapshots.
@@ -177,9 +176,9 @@ record field is a leaf, an `Option` of a leaf or a tuple of leaves; a leaf is
 a primitive scalar or one of the flat collections above. Result tag 11
 announces a layout after the parameter tags, naming the fields in source
 order. The decoder rejects unknown or nested tags, empty, duplicate or
-excess fields, String leaves, and any layout for a result that has its own
-tag. Each leaf takes one word, or two for a span; an `Option` puts a zero or
-one tag word first, and an absent payload is zero or an empty owner.
+excess fields, and any layout for a result that has its own tag. Each leaf
+takes one word, or two for a span; an `Option` puts a zero or one tag word
+first, and an absent payload is zero or an empty owner.
 
 The launcher takes ownership of every span and formats every field before it
 writes anything, then releases each span once. An unknown `Option` tag, a
@@ -188,6 +187,18 @@ infrastructure failure that publishes nothing. A checked failure returns no
 owners. The feature also adds slice and filter diagnostics, which need two
 integers: a kernel then writes lane count 2 and a fourth failure word. A
 build whose runtime package lacks the feature refuses these programs.
+
+The `flat-text` feature adds Rune values, String leaves of structured
+results, sequences with Rune or String fields, and every `Map` and `Set`
+(`rows_v1.rs`). A program that only builds a table inside also needs it. A
+collection tag packs its container and field kinds: bits 0–1 hold the key or
+element, bits 2–3 the value, bits 4–5 the container (sequence, map, set), and
+bit 6 marks the encoding. Admission copies the parsed strings into one block
+per argument, applies the interpreter's duplicate-key policy to a table and
+builds its index, with the interpreter's messages for a wrong element. A
+result block must describe the expected schema, carry an index if it is a map
+or set, and stay within its own arena, or nothing is published; a block that
+does not describe itself is not freed.
 
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
@@ -203,8 +214,11 @@ cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_unicode_lower_v1 \
   -Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1 \
   -Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1 \
-  -Wl,-u,nc_table_i64_build_v1,-u,nc_table_i64_change_v1,-u,nc_table_i64_query_v1,-u,nc_table_i64_pair_v1,-u,nc_table_i64_sorted_v1 \
-  -Wl,-u,nc_table_i64_equal_v1,-u,nc_table_i64_frequencies_v1 \
+  -Wl,-u,nc_table_i64_pair_v1 \
+  -Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1 \
+  -Wl,-u,nc_rows_set_text_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1 \
+  -Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1 \
+  -Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```

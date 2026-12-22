@@ -279,32 +279,72 @@ requires the `flat-collections` runtime-package feature, and
 
 ## Ordered integer tables
 
-`Linked::with_native_tables` admits `Map Int Int` and `Set Int` through the
-same private word ABI. A map's span contains interleaved key/value words; a
-set's span contains key words. The count is the number of `i64` words and
-must be even for pair spans.
+`Linked::with_native_tables` admits `Map Int Int` and `Set Int` as the indexed
+blocks described below. A `Seq (Int, Int)` stays a word span of interleaved
+pairs, so its word count must be even.
 Admitted table inputs already have unique keys in insertion order; constructor
 inputs (`Seq (Int, Int)` and `Seq Int`) may contain duplicates. `mapEntries`
-and `setItems` view that order, and `serializeSorted` explicitly orders by key.
-Map and set equality compare keys and map values regardless of insertion
-order. `frequencies` on `Seq Int` counts in first-appearance order and
-publishes an independent `Map Int Int`.
+and `setItems` copy that order into a word span, and `serializeSorted`
+explicitly orders by key. Map and set equality compare keys and map values
+regardless of insertion order. `frequencies` on `Seq Int` counts in
+first-appearance order and publishes an independent `Map Int Int`.
 
-The runtime uses production `Table` storage for lookup, updates, and sorting.
-It materializes that storage from the flat span for each helper invocation.
-Results transfer independent word spans (sequence release) or UTF-8 spans
-(text release). As with the sequence adapter, callers link only the exact
-runtime declarations and supply already-admitted input words.
+Results transfer independent blocks (rows release), word spans (sequence
+release) or UTF-8 spans (text release). As with the sequence adapter, callers
+link only the exact runtime declarations and supply already-admitted inputs.
 
 The packaged entry admits JSON arguments with production insertion order
-and duplicate-key handling. Its result can be a flat collection, primitive
-scalar or String from the table profile, an `Option` or tuple of flat
-collections and primitives, or a flat named record of those. Unsupported
-layouts and execution limits are rejected before invocation.
+and duplicate-key handling. Its result can be a flat collection, scalar or
+String from the table profile, an `Option` or tuple of those, or a flat named
+record. Unsupported layouts and execution limits are rejected before invocation.
 
-Neither profile admits collection elements that carry a shared owner, such as
-`Seq (Seq Int)` (other than the `concatSeq` operand above), `Seq String`,
-or `Map Int (Seq Int)`. A borrowed flat span
+## Tables, and sequences with String and Rune fields
+
+Every `Map` and `Set` of Int, Rune or String fields, and every `Seq` with at
+least one Rune or String field, is one `buffer<rows>` value: a block address
+and a row count, or two zeros when empty. The block holds a four-word header
+(schema, arena address, bytes used, capacity) and the rows, then for a table
+its hash index. An Int or Rune cell is one word; a String cell is an offset
+and a length into the arena. The block and its arena are one owner, released
+by `nc_rows_release_v1`, and rows hold no pointers. Sequences of Int alone
+keep their word spans, so mixed programs use both.
+
+The index is a power of two of word slots, at least twice the row count, each
+zero or a row number plus one, probed linearly. It shares the block's single
+allocation and owner, so the verifier needs no new rule for it, and the rows
+keep insertion order. Lookup, `containsKey` and each key of a table comparison
+take constant expected time. An insert, update or remove is persistent and
+copies the block, so it stays linear, as on the stock backend. Keys come from
+callers, so slots use SipHash under a random key chosen once per process: a
+caller cannot prepare colliding keys. Keys that did collide would still be
+told apart, with a lookup visiting every row at worst.
+
+The collection owns copies of its bytes. Storing an element copies it in;
+reading one borrows a text view of the collection. Retaining elements instead
+would need reference counts and a proof that they balance, which the storage
+verifier does not have. Copying lets it check these collections with the
+rules it already has for a single owner: a view cannot be published, cannot
+outlive its rows, and cannot be read across a write to them.
+
+Generated code never loads or stores a row. Every access is an exact runtime
+helper, registered in `native_ssa::rows`. Loops, joins and publication treat
+rows and text owners like spans: an arm transfers its own owner or copies a
+loan, and an owner that a loop body acquires ends with the iteration. String
+fold state is an owner that each iteration replaces. String literals are
+static data and are copied when published or stored.
+
+Admitted operations are literals, length, indexing, ordered `map`, `fold` and
+`scan` (Int, Rune or String state), slices, filters, `words`, `toRunes`,
+`frequencies` (also of a String), the table operations above, String
+comparison, and `serializeSorted`. Keys compare by exact scalar values, with
+no Unicode normalization; tables keep first positions and last values, and
+sort by UTF-8 bytes. A packaged build that uses any of these collections needs
+the `flat-text` runtime-package feature.
+
+Neither profile admits collection elements that are collections themselves,
+such as `Seq (Seq Int)` (other than the `concatSeq` operand above),
+`Seq (Seq String)` or `Map Int (Seq Int)`, or other field types, such as
+`Seq (String, Bool)`. A borrowed flat span
 must be copied before publication; an already independent owner can instead
 transfer. The storage verifier rejects both returning a loan and dropping a
 live owner on a checked exit. The test accounting measures only payload bytes

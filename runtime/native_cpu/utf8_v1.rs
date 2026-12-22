@@ -55,6 +55,17 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
     unsafe { write(out, result) }
 }
 
+/// Three-way comparison of the UTF-8 bytes, the interpreter's String order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_compare_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [left, left_bytes, right, right_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+    let result = unsafe { text(left, left_bytes).zip(text(right, right_bytes)) }
+        .map_or([0, INVALID_UTF8], |(left, right)| {
+            [left.cmp(right) as i64 as u64, VALID]
+        });
+    unsafe { write(out, result) }
+}
+
 fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
     let count = end.checked_sub(start)?;
     let mut boundaries = text.char_indices().map(|(i, _)| i).chain([text.len()]);

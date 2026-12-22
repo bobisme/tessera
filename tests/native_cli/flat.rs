@@ -158,6 +158,98 @@ const SEQUENCE_OPERATIONS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
+/// Every element is a copy that its collection owns; admission, order,
+/// duplicates and rendering match the interpreter.
+const TEXT_OPERATIONS: &[(&str, &str, &[&str])] = &[
+    (
+        "text-word-count",
+        "use std.text (lower, words)\nmain(text) : String → Map String Int ← frequencies(words(lower(text)))\n",
+        &[
+            r#"[""]"#,
+            r#"["b! A b!"]"#,
+            r#"["ΑΣ\u2003ας\u00a0ΑΣ e\u0301 \u00e9"]"#,
+            "[7]",
+        ],
+    ),
+    // Neither parameter nor result is a table, but the program builds one.
+    (
+        "text-distinct",
+        "use std.collections as c\nmain(xs) : Seq Int → Int ← length(c.setFromItems(xs))\n",
+        &["[[]]", "[[4,-1,4]]"],
+    ),
+    (
+        "text-map",
+        "use std.text (lower)\nmain(xs, s) : Seq String × String → Seq (String, Int) ← map(w ↦ (if w = s then \"=\" else lower(w), quotient(6, length(w))), xs)\n",
+        &[
+            r#"[[],""]"#,
+            r#"[["É","ab","😀 \"\\\n"],"ab"]"#,
+            r#"[["a","","b"],"a"]"#,
+            r#"[["a",3],"a"]"#,
+            r#"["a","a"]"#,
+        ],
+    ),
+    (
+        "text-fold",
+        "main(xs, s) : Seq String × String → String ← fold((a, b) ↦ if a < b then b else a, s, xs)\n",
+        &[r#"[[],"q"]"#, r#"[["é","","e\u0301","z"],"a"]"#],
+    ),
+    (
+        "text-index",
+        "main(xs, k) : Seq String × Int → String ← xs[k]\n",
+        &[
+            r#"[["","é"],0]"#,
+            r#"[["","é"],1]"#,
+            r#"[["é"],1]"#,
+            r#"[["é"],-1]"#,
+        ],
+    ),
+    (
+        "text-pairs",
+        "main(xs, r) : Seq (Rune, String) × Rune → Seq (Rune, String) ←\n  start ← if r = 'x' then 1 else 0\n  slice(start, length xs, xs)\n",
+        &[
+            r#"[[["é","a"],["\"","\t"]],"x"]"#,
+            r#"[[],"x"]"#,
+            r#"[[["ab","a"]],"x"]"#,
+            r#"[[["a",1]],"x"]"#,
+            r#"[[["a"]],"x"]"#,
+            r#"[[["a","b"]],"xy"]"#,
+        ],
+    ),
+    (
+        "text-table",
+        "main(m, s, n) : Map String Int × String × Int → ⟨get: Int ∥ grown: Map String Int ∥ shrunk: Map String Int ∥ same: Bool⟩ ←\n  grown ← mapInsert(s, n, m)\n  ⟨get: mapGet(s, m) ∥ grown: grown ∥ shrunk: mapRemove(s, grown) ∥ same: grown = m⟩\n",
+        &[
+            r#"[[["é",1],["",2],["é",3]],"é",9]"#,
+            r#"[[["é",1],["",2]],"",2]"#,
+            r#"[[["é",1]],"e\u0301",9]"#,
+            r#"[[["é",1],[2,2]],"é",9]"#,
+            r#"[[["é",1],["b","c"]],"é",9]"#,
+            r#"[[["é",1],["b"]],"é",9]"#,
+            r#"[{"é":1},"é",9]"#,
+        ],
+    ),
+    (
+        "text-values",
+        "main(m, xs) : Map Int String × Set String → ⟨v: Map Int String ∥ s: Set String ∥ e: Seq (Int, String) ∥ n: Int⟩ ← ⟨v: m ∥ s: setInsert(\"\", xs) ∥ e: mapEntries(m) ∥ n: length(xs)⟩\n",
+        &[
+            r#"[[],[]]"#,
+            r#"[[[2,"b"],[1,""],[2,"é"]],["q","é","q"]]"#,
+            r#"[[],["q",1]]"#,
+            r#"[[],"q"]"#,
+        ],
+    ),
+    (
+        "text-record",
+        "use std.seq as seq\nuse std.text (words)\nmain(s, xs, k) : String × Seq Int × Int → ⟨w: Seq String ∥ first: Option String ∥ p: (String, Seq Int) ∥ r: Seq Rune ∥ q: Int⟩ ←\n  w ← words(s)\n  ⟨w: w ∥ first: seq.get(k, w) ∥ p: (s, xs) ∥ r: toRunes(s) ∥ q: quotient(length w, xs[k])⟩\n",
+        &[
+            r#"["b \u3000é",[1,2],1]"#,
+            r#"["b",[1,2],1]"#,
+            r#"["b",[0],0]"#,
+            r#"["b",[0],4]"#,
+        ],
+    ),
+];
+
 pub(super) fn verify(
     root: &Path,
     backend: &str,
@@ -255,6 +347,14 @@ pub(super) fn verify(
             &["[[]]", "[[[7,23],[-3,4],[7,5]]]"],
         ),
         (
+            "text-sort",
+            "main(m, xs) : Map String String × Set Rune → ⟨m: String ∥ xs: String⟩ ← ⟨m: serializeSorted(m) ∥ xs: serializeSorted(xs)⟩\n",
+            &[
+                "[[],[]]",
+                r#"[[["é","\u0001\u007f"],["e\u0301","\"\\\n"],["","é"]],["b","é","\"","b"]]"#,
+            ],
+        ),
+        (
             "flat-unicode",
             "use std.text (lower)\nmain(table, text) : Map Int Int × String → Int ← length(lower(text)) + length(table)\n",
             &[r#"[[],""]"#, r#"[[[7,23]],"AΣ İ AΣA"]"#],
@@ -264,6 +364,7 @@ pub(super) fn verify(
     let compared = SEQUENCE_OPERATIONS
         .iter()
         .chain(TABLE_OPERATIONS)
+        .chain(TEXT_OPERATIONS)
         .map(|case| (case, true));
     for (&(name, source, inputs), compare_stock) in flat.chain(compared) {
         let source_path = root.join(format!("{name}.tes"));
@@ -322,7 +423,10 @@ pub(super) fn verify(
                         // Stock text locates some arithmetic failures with a
                         // `line N: ` prefix; the JSON check pins provenance.
                         let mut text = String::from_utf8(result.stderr).unwrap();
-                        if SEQUENCE_OPERATIONS.iter().any(|case| case.0 == name)
+                        if SEQUENCE_OPERATIONS
+                            .iter()
+                            .chain(TEXT_OPERATIONS)
+                            .any(|case| case.0 == name)
                             && let Some((line, rest)) =
                                 text.strip_prefix("line ").and_then(|t| t.split_once(": "))
                             && line.parse::<usize>().is_ok()
@@ -341,7 +445,7 @@ pub(super) fn verify(
         }
     }
 
-    // Nested collections, nested records, text fields and masks still refuse
+    // Nested collections, nested records and masks still refuse
     // before any artifact is published.
     for (name, source, fragment) in [
         (
@@ -360,9 +464,19 @@ pub(super) fn verify(
             "does not publish nested named records",
         ),
         (
-            "flat-text-field",
-            "main(xs) : Seq Int → ⟨a: Seq Int ∥ s: String⟩ ← ⟨a: xs ∥ s: \"x\"⟩\n",
-            "unsupported packaged flat collection boundary type String",
+            "text-nested",
+            "main(m) : Map String (Seq String) → Int ← length(m)\n",
+            "does not support input type Map String (Seq String)",
+        ),
+        (
+            "text-bool-field",
+            "main(xs) : Seq String → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
+            "unsupported packaged flat collection boundary type Seq (String, Bool)",
+        ),
+        (
+            "text-sequence-state",
+            "main(xs) : Seq String → Seq String ← fold((a, w) ↦ [w], xs, xs)\n",
+            "fold state must be unrefined Int, Rune or String",
         ),
         (
             "flat-mask-result",
@@ -411,6 +525,16 @@ pub(super) fn verify(
     features.retain(|feature| feature != "flat-structured");
     fs::write(&older, old.to_string()).unwrap();
     let mut old_manifest = manifest.clone();
+    // A package from after structured results but before text collections.
+    let without_text = root.join("without-text.json");
+    let mut before_text = requirement.clone();
+    let features = before_text["identity"]["features"].as_array_mut().unwrap();
+    assert!(features.iter().any(|feature| feature == "flat-text"));
+    features.retain(|feature| feature != "flat-text");
+    fs::write(&without_text, before_text.to_string()).unwrap();
+    let mut text_manifest = manifest.clone();
+    text_manifest["identity"]["features"] = before_text["identity"]["features"].clone();
+    let text_runtime = root.join(format!("{backend}-before-text-runtime"));
     old_manifest["identity"]["features"] = old["identity"]["features"].clone();
     let features = requirement["identity"]["features"].as_array_mut().unwrap();
     assert!(features.iter().any(|feature| feature == "flat-collections"));
@@ -419,7 +543,11 @@ pub(super) fn verify(
     fs::write(&missing, requirement.to_string()).unwrap();
     let stale = root.join(format!("{backend}-stale-runtime"));
     manifest["identity"]["features"] = requirement["identity"]["features"].clone();
-    for (directory, manifest) in [(&stale, &manifest), (&old_runtime, &old_manifest)] {
+    for (directory, manifest) in [
+        (&stale, &manifest),
+        (&old_runtime, &old_manifest),
+        (&text_runtime, &text_manifest),
+    ] {
         fs::create_dir(directory).unwrap();
         for component in manifest["components"].as_object().unwrap().values() {
             let file = component["file"].as_str().unwrap();
@@ -449,6 +577,7 @@ pub(super) fn verify(
             .unwrap()
     };
     let structured = "does not advertise structured flat results";
+    let text = "does not advertise flat text collections";
     for (name, directory, request, diagnostic) in [
         (
             "flat-get",
@@ -460,7 +589,17 @@ pub(super) fn verify(
         ("flat-partition", &old_runtime, &older, structured),
         // One Seq Int result, but its diagnostic needs two integers.
         ("flat-slice", &old_runtime, &older, structured),
+        ("text-word-count", &text_runtime, &without_text, text),
+        ("text-index", &text_runtime, &without_text, text),
+        ("text-distinct", &text_runtime, &without_text, text),
+        ("text-record", &text_runtime, &without_text, text),
         // A current requirement does not excuse the older package.
+        (
+            "text-index",
+            &text_runtime,
+            &current,
+            "runtime features mismatch",
+        ),
         (
             "flat-partition",
             &old_runtime,
@@ -477,6 +616,9 @@ pub(super) fn verify(
             "{failed:?}"
         );
     }
+    success(&compile("flat-partition", &text_runtime, &without_text));
+    fs::remove_dir_all(&scratch).unwrap();
+    fs::create_dir(&scratch).unwrap();
     success(&compile("flat-get", &old_runtime, &older));
     let run = call(&mut Command::new(&output), tools, "[[7,-3],1]");
     assert_eq!(run.stdout, "⟨result: Some(-3)⟩\n".as_bytes());

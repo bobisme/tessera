@@ -1,5 +1,5 @@
 use crate::{FailureClass, SourceSpan};
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, fmt, sync::Arc};
 
 macro_rules! arena_ids {
     ($($name:ident => $prefix:literal),+ $(,)?) => {$(
@@ -39,6 +39,9 @@ pub(crate) enum Scalar {
     Bool,
     /// Opaque UTF-8 byte storage; valid only as a buffer element marker.
     Utf8,
+    /// Opaque rows of String, Rune and Int fields with their own text arena;
+    /// valid only as a buffer element marker. The length is the row count.
+    Rows,
 }
 
 impl Scalar {
@@ -49,6 +52,7 @@ impl Scalar {
             Self::F64 => "f64",
             Self::Bool => "bool",
             Self::Utf8 => "utf8",
+            Self::Rows => "rows",
         }
     }
 }
@@ -65,6 +69,7 @@ impl Type {
     pub(crate) const F64: Self = Self::Scalar(Scalar::F64);
     pub(crate) const BOOL: Self = Self::Scalar(Scalar::Bool);
     pub(crate) const TEXT: Self = Self::Buffer(Scalar::Utf8);
+    pub(crate) const ROWS: Self = Self::Buffer(Scalar::Rows);
 
     pub(super) fn numeric(self) -> bool {
         matches!(self, Self::I64 | Self::F32 | Self::F64)
@@ -195,6 +200,10 @@ pub(crate) enum Op {
     EmptyText,
     /// Inert, non-owning padding for an inactive i64 span lane.
     EmptySpan,
+    /// Inert, non-owning padding for an inactive rows lane.
+    EmptyRows,
+    /// Immutable static text, valid for the whole program and never owned.
+    Text(Arc<str>),
     Checked(Math, ValueId, ValueId),
     /// Binary64 natural exponential through the C library's `exp`, the
     /// function bound by the reference `f64::exp`. Results are

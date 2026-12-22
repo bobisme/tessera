@@ -1,0 +1,410 @@
+//! Admit tables, and sequences with String or Rune fields. Each is one
+//! `buffer<rows>` owner that holds copies of its elements, and a table's index; see `runtime/native_cpu/rows_v1.rs`.
+use super::{
+    sequence::{self, REFUSED},
+    *,
+};
+use crate::{
+    FailureClass,
+    composite::scalars::{TextOp, tables::TableOp},
+    native_ssa::text::Helper as TextHelper,
+};
+
+pub(super) use crate::native_ssa::rows::{Field, Helper, OWNED};
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(super) mod tests;
+
+/// The fields of one row: an element, or a key and its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Row {
+    pub(super) key: Field,
+    pub(super) value: Option<Field>,
+}
+
+impl Row {
+    pub(super) fn schema(self) -> i64 {
+        self.key as i64 | self.value.map_or(0, |field| (field as i64) << 2)
+    }
+
+    pub(super) fn fields(self) -> impl Iterator<Item = Field> {
+        std::iter::once(self.key).chain(self.value)
+    }
+
+    /// Whether a callback result or literal item of this kind fills a row.
+    pub(super) fn accepts(self, kind: &Kind) -> bool {
+        match (self.value, kind) {
+            (None, kind) => fills(self.key, kind),
+            (Some(value), Kind::Tuple(items)) => matches!(items.as_ref(), [k, v]
+                if fills(self.key, k) && fills(value, v)),
+            _ => false,
+        }
+    }
+}
+
+fn fills(field: Field, kind: &Kind) -> bool {
+    self::field(kind) == Some(field) || field == Field::Int && kind.integer()
+}
+
+pub(super) fn field(kind: &Kind) -> Option<Field> {
+    match kind {
+        Kind::Rune => Some(Field::Rune),
+        Kind::String => Some(Field::String),
+        kind if *kind == Kind::INT => Some(Field::Int),
+        _ => None,
+    }
+}
+
+/// The row of a collection that needs this storage: every table, for its
+/// index, and a sequence unless all its fields are Int.
+pub(super) fn row(kind: &Kind) -> Option<Row> {
+    let pair = |key: &Kind, value: &Kind| {
+        Some(Row {
+            key: field(key)?,
+            value: Some(field(value)?),
+        })
+    };
+    let one = |key: &Kind| {
+        Some(Row {
+            key: field(key)?,
+            value: None,
+        })
+    };
+    match kind {
+        Kind::Seq(item) => match item.as_ref() {
+            Kind::Tuple(items) => match items.as_ref() {
+                [key, value] => pair(key, value),
+                _ => None,
+            },
+            item => one(item),
+        }
+        .filter(|row| row.fields().any(|field| field != Field::Int)),
+        Kind::Map(key, value) => pair(key, value),
+        Kind::Set(key) => one(key),
+        _ => None,
+    }
+}
+
+fn is_table(kind: &Kind) -> bool {
+    matches!(kind, Kind::Map(..) | Kind::Set(_)) && row(kind).is_some()
+}
+
+fn is_sequence(kind: &Kind) -> bool {
+    matches!(kind, Kind::Seq(_)) && row(kind).is_some()
+}
+
+pub(super) fn held(kind: &Kind) -> bool {
+    row(kind).is_some() || sequence::parts(kind).into_iter().any(held)
+}
+
+/// Whether any lane of a shape needs an owner in this profile.
+pub(super) fn owned(shape: &aggregate::Shape) -> bool {
+    shape
+        .types()
+        .into_iter()
+        .any(|ty| matches!(ty, Type::Buffer(_)))
+}
+
+/// Element access shared by every loop over rows.
+#[derive(Clone, Copy)]
+pub(super) struct Access {
+    pub(super) text: FunctionId,
+    pub(super) word: FunctionId,
+    pub(super) set_text: FunctionId,
+    pub(super) set_word: FunctionId,
+    pub(super) allocate: FunctionId,
+    pub(super) copy_text: text::Publication,
+}
+
+impl Access {
+    pub(super) fn new(
+        module: &mut Module,
+        contracts: &mut Contracts,
+        metadata: &Metadata,
+    ) -> Result<Self, ExecutionFailure> {
+        Ok(Self {
+            text: declare(Helper::Text, module, contracts)?,
+            word: declare(Helper::Word, module, contracts)?,
+            set_text: declare(Helper::SetText, module, contracts)?,
+            set_word: declare(Helper::SetWord, module, contracts)?,
+            allocate: declare(Helper::Allocate, module, contracts)?,
+            copy_text: text::Publication::new(module, contracts, metadata)?,
+        })
+    }
+
+    pub(super) fn releases(
+        self,
+        module: &mut Module,
+        contracts: &mut Contracts,
+    ) -> Result<[FunctionId; 3], ExecutionFailure> {
+        Ok([
+            sequence::declare(sequence::Helper::Release, module, contracts)?,
+            declare(Helper::Release, module, contracts)?,
+            self.copy_text.release,
+        ])
+    }
+}
+
+pub(super) fn declare(
+    helper: Helper,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<FunctionId, ExecutionFailure> {
+    helper.declare(module, contracts).map_err(invalid_ssa)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Operation<'a> {
+    /// The same rows under another collection type.
+    Alias,
+    Length,
+    Index {
+        offset: usize,
+        row: Row,
+        failure: SiteId,
+        invalid: SiteId,
+    },
+    Literal {
+        items: &'a [usize],
+        row: Row,
+        refused: SiteId,
+        invalid: SiteId,
+    },
+    /// One loan in, one independent owner out.
+    Build {
+        callee: FunctionId,
+        /// The schema of a table built from words, which do not carry one.
+        schema: Option<i64>,
+        result: Type,
+        refused: SiteId,
+    },
+    Slice {
+        callee: FunctionId,
+        range: [usize; 2],
+        bounds: SiteId,
+        refused: SiteId,
+    },
+    Filter {
+        callee: FunctionId,
+        mask: usize,
+        mismatch: SiteId,
+        refused: SiteId,
+    },
+    Change {
+        callee: FunctionId,
+        row: Row,
+        key: usize,
+        update: tables::Update,
+        refused: SiteId,
+    },
+    /// Whether the key is present, or its value with the site of its absence.
+    Find {
+        callee: FunctionId,
+        row: Row,
+        key: usize,
+        value: Option<SiteId>,
+    },
+    Equal {
+        callee: FunctionId,
+        rhs: usize,
+        negate: bool,
+    },
+    Compare {
+        callee: FunctionId,
+        rhs: usize,
+        op: Compare,
+        invalid: SiteId,
+    },
+}
+
+pub(super) fn operation<'a>(
+    plan: &'a Plan,
+    step: &'a Step,
+    index: usize,
+    origin: &Origin,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Operation<'a>>, ExecutionFailure> {
+    let input = &plan.slots[step.src];
+    let result = &plan.slots[index + 1];
+    let site = |module: &mut Module, class, message| {
+        sequence::site(module, origin, class, step.op.name(), message)
+    };
+    let refused = |module: &mut Module| site(module, FailureClass::HostAbort, Some(REFUSED));
+    let invalid = |module: &mut Module| {
+        let message = Some(sequence::INVALID_CURSOR);
+        site(module, FailureClass::Diagnostic, message)
+    };
+    let build = |helper, result, module: &mut Module, contracts: &mut Contracts| {
+        Ok::<_, ExecutionFailure>(Some(Operation::Build {
+            callee: declare(helper, module, contracts)?,
+            schema: None,
+            result,
+            refused: refused(module)?,
+        }))
+    };
+    let table = is_table(input);
+    Ok(match &step.op {
+        ScalarOp::Collection(items) if is_sequence(result) => {
+            let row = row(result).expect("admitted rows");
+            if !items.iter().all(|&item| row.accepts(&plan.slots[item])) {
+                return Ok(None);
+            }
+            Some(Operation::Literal {
+                items,
+                row,
+                refused: refused(module)?,
+                invalid: invalid(module)?,
+            })
+        }
+        &ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
+            if table && *input == plan.slots[rhs] =>
+        {
+            Some(Operation::Equal {
+                callee: declare(Helper::Equal, module, contracts)?,
+                rhs,
+                negate: matches!(op, Binary::Unequal),
+            })
+        }
+        &ScalarOp::Binary(op, rhs) if *input == Kind::String && plan.slots[rhs] == Kind::String => {
+            let Some(op) = comparison(op) else {
+                return Ok(None);
+            };
+            Some(Operation::Compare {
+                callee: TextHelper::Compare
+                    .declare(module, contracts)
+                    .map_err(invalid_ssa)?,
+                rhs,
+                op,
+                invalid: site(
+                    module,
+                    FailureClass::Precondition,
+                    Some("invalid UTF-8 runtime input"),
+                )?,
+            })
+        }
+        &ScalarOp::Text(op, args) => match (op, args) {
+            (TextOp::Words, _) if *input == Kind::String => {
+                build(Helper::Words, Type::ROWS, module, contracts)?
+            }
+            (TextOp::ToRunes, _) if *input == Kind::String => {
+                build(Helper::Runes, Type::ROWS, module, contracts)?
+            }
+            (TextOp::Table(TableOp::Frequencies), _) if *input == Kind::String => {
+                build(Helper::RuneFrequencies, Type::ROWS, module, contracts)?
+            }
+            (TextOp::Table(TableOp::Frequencies), _) if sequence::is_sequence(input) => {
+                build(Helper::IntFrequencies, Type::ROWS, module, contracts)?
+            }
+            (TextOp::Table(TableOp::MapFromEntries | TableOp::SetFromItems), _)
+                if tables::is_pairs(input) || sequence::is_sequence(input) =>
+            {
+                Some(Operation::Build {
+                    callee: declare(Helper::FromInts, module, contracts)?,
+                    schema: Some(row(result).expect("a table has rows").schema()),
+                    result: Type::ROWS,
+                    refused: refused(module)?,
+                })
+            }
+            _ => {
+                let Some(row) = row(input) else {
+                    return Ok(None);
+                };
+                match (op, args) {
+                    (TextOp::Length, _) => Some(Operation::Length),
+                    (TextOp::Index, [Some(offset), None]) if is_sequence(input) => {
+                        Some(Operation::Index {
+                            offset,
+                            row,
+                            failure: site(module, FailureClass::Bounds, None)?,
+                            invalid: invalid(module)?,
+                        })
+                    }
+                    (TextOp::Slice, [Some(start), Some(end)]) if is_sequence(input) => {
+                        Some(Operation::Slice {
+                            callee: declare(Helper::Slice, module, contracts)?,
+                            range: [start, end],
+                            bounds: site(module, FailureClass::Bounds, None)?,
+                            refused: refused(module)?,
+                        })
+                    }
+                    (TextOp::Filter, [Some(mask), None])
+                        if is_sequence(input) && sequence::is_mask(&plan.slots[mask]) =>
+                    {
+                        Some(Operation::Filter {
+                            callee: declare(Helper::Filter, module, contracts)?,
+                            mask,
+                            mismatch: site(module, step.op.failure_class(), None)?,
+                            refused: refused(module)?,
+                        })
+                    }
+                    (TextOp::Table(op), args) => match (op, args) {
+                        (TableOp::Frequencies, _) if row.value.is_none() && !table => {
+                            build(Helper::Frequencies, Type::ROWS, module, contracts)?
+                        }
+                        (TableOp::MapFromEntries | TableOp::SetFromItems, _)
+                            if is_table(result) =>
+                        {
+                            build(Helper::Table, Type::ROWS, module, contracts)?
+                        }
+                        // Int items are a word span; others are the same rows.
+                        (TableOp::MapEntries | TableOp::SetItems, _)
+                            if table && self::row(result).is_none() =>
+                        {
+                            build(Helper::ToInts, sequence::BUFFER, module, contracts)?
+                        }
+                        (TableOp::MapEntries | TableOp::SetItems, _) if table => {
+                            Some(Operation::Alias)
+                        }
+                        (TableOp::SerializeSorted, _) if table => {
+                            build(Helper::Sorted, Type::TEXT, module, contracts)?
+                        }
+                        (TableOp::ContainsKey, [Some(key), None]) if table => {
+                            Some(Operation::Find {
+                                callee: declare(Helper::Find, module, contracts)?,
+                                row,
+                                key,
+                                value: None,
+                            })
+                        }
+                        (TableOp::MapGet, [Some(key), None]) if table => Some(Operation::Find {
+                            callee: declare(Helper::Find, module, contracts)?,
+                            row,
+                            key,
+                            value: Some(site(
+                                module,
+                                FailureClass::Precondition,
+                                Some("map key is absent"),
+                            )?),
+                        }),
+                        (op, [Some(key), value]) if table => {
+                            let update = match (op, value) {
+                                (TableOp::MapInsert, Some(value)) => {
+                                    tables::Update::Insert(Some(value))
+                                }
+                                (TableOp::SetInsert, None) => tables::Update::Insert(None),
+                                (TableOp::MapRemove | TableOp::SetRemove, None) => {
+                                    tables::Update::Remove
+                                }
+                                (TableOp::StoreOptionalEntry, Some(value)) => {
+                                    tables::Update::Optional(value)
+                                }
+                                _ => return Ok(None),
+                            };
+                            Some(Operation::Change {
+                                callee: declare(Helper::Change, module, contracts)?,
+                                row,
+                                key,
+                                update,
+                                refused: refused(module)?,
+                            })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+        },
+        _ => None,
+    })
+}

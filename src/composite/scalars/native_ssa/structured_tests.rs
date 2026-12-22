@@ -93,7 +93,7 @@ fn compare(source: &str, tables: bool, layout: &[Leaf], cases: &[Value]) {
         admitted.extend(native_ssa::text::admitted(module));
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
         let mut fixture = String::from("#![allow(dead_code, unused_mut)]\n");
-        for name in ["sequence_i64_v1", "utf8_v1", "table_i64_v1"] {
+        for name in ["sequence_i64_v1", "utf8_v1"] {
             let path = runtime.join(format!("{name}.rs"));
             writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
         }
@@ -340,20 +340,5 @@ fn fields_fail_in_evaluation_order_not_publication_order() {
         false,
         &[Span, Int, Span, OptionSpan],
         &cases,
-    );
-}
-
-#[test]
-fn tables_share_the_structured_publication() {
-    compare(
-        "main(xs, k) : Seq Int × Int → ⟨m: Map Int Int ∥ s: Set Int ∥ e: Seq (Int, Int) ∥ o: Option (Map Int Int) ∥ n: Int⟩ ←\n  m ← frequencies(xs)\n  more ← mapInsert(k, 7, m)\n  ⟨m: m ∥ s: setFromItems(xs) ∥ e: mapEntries(more) ∥ o: if k > 0 then Some(more) else None() ∥ n: mapGet(2, m)⟩\n",
-        true,
-        &[Span, Span, Span, OptionSpan, Int],
-        &[
-            json!([[], 1]),
-            json!([[2, 5, 2], 0]),
-            json!([[1], 0]),
-            json!([[2, 5, 2, 1], 5]),
-        ],
     );
 }

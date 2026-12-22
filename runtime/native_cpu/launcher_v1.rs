@@ -23,12 +23,12 @@ mod modules;
 mod provider;
 #[path = "launcher_reuse.rs"]
 mod reuse;
+mod rows_v1;
 mod sequence_i64_v1;
 // The provider build retains the snapshot ABI symbols but refuses capture.
 #[cfg_attr(feature = "ordered-provider", allow(dead_code))]
 #[path = "launcher_snapshot.rs"]
 mod snapshot;
-mod table_i64_v1;
 #[path = "launcher_tasks.rs"]
 mod tasks;
 #[path = "utf8_v1.rs"]

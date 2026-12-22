@@ -448,9 +448,9 @@ pub(crate) fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
         Type::F32 => Ok(wire::Kind::F32),
         Type::F64 => Ok(wire::Kind::F64),
         Type::BOOL => Ok(wire::Kind::Bool),
-        Type::Buffer(_) | Type::Scalar(super::Scalar::Utf8) => Err(unsupported(
-            "the scalar launcher does not admit buffer input or output",
-        )),
+        Type::Buffer(_) | Type::Scalar(super::Scalar::Utf8 | super::Scalar::Rows) => Err(
+            unsupported("the scalar launcher does not admit buffer input or output"),
+        ),
     }
 }
 

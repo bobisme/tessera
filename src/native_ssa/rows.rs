@@ -1,0 +1,195 @@
+//! Exact private runtime declarations for `buffer<rows>`, the single owner of
+//! a table or a sequence with String or Rune fields: its rows, text and index.
+use super::{
+    Effect, FunctionId, Module, Signature, Type, Verified,
+    storage::{Contract, Contracts, Owner, Param, ResultMode},
+    text::OWNED_TEXT,
+};
+
+pub(crate) const OWNED: ResultMode = ResultMode::Allocate {
+    owner: Owner::Unique,
+    length: None,
+};
+
+/// One field of a row: the schema numbers of `runtime/native_cpu/rows_v1.rs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Field {
+    Int = 1,
+    Rune = 2,
+    String = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Helper {
+    Allocate,
+    Copy,
+    Release,
+    Text,
+    Word,
+    SetText,
+    SetWord,
+    Table,
+    Change,
+    Find,
+    Equal,
+    Frequencies,
+    RuneFrequencies,
+    Runes,
+    Words,
+    Slice,
+    Filter,
+    Sorted,
+    FromInts,
+    ToInts,
+    IntFrequencies,
+}
+
+impl Helper {
+    const ALL: [Self; 21] = [
+        Self::Allocate,
+        Self::Copy,
+        Self::Release,
+        Self::Text,
+        Self::Word,
+        Self::SetText,
+        Self::SetWord,
+        Self::Table,
+        Self::Change,
+        Self::Find,
+        Self::Equal,
+        Self::Frequencies,
+        Self::RuneFrequencies,
+        Self::Runes,
+        Self::Words,
+        Self::Slice,
+        Self::Filter,
+        Self::Sorted,
+        Self::FromInts,
+        Self::ToInts,
+        Self::IntFrequencies,
+    ];
+
+    fn spec(self) -> (&'static str, Signature, Contract) {
+        const LOAN: (Type, Param) = (Type::ROWS, Param::Read);
+        const STAGING: (Type, Param) = (Type::ROWS, Param::Write);
+        const TEXT: (Type, Param) = (Type::TEXT, Param::Read);
+        const INT: (Type, Param) = (Type::I64, Param::Scalar);
+        const NUMBER: (Type, ResultMode) = (Type::I64, ResultMode::Scalar);
+        const FLAG: (Type, ResultMode) = (Type::BOOL, ResultMode::Scalar);
+        const OWNER: (Type, ResultMode) = (Type::ROWS, OWNED);
+        const SPAN: (Type, Param) = (super::sequence::BUFFER, Param::Read);
+        const BUILD: &[Effect] = &[Effect::ReadMemory, Effect::Host];
+        const READ: &[Effect] = &[Effect::ReadMemory];
+        const WRITE: &[Effect] = &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host];
+        let (name, params, results, effects): (_, &[_], &[_], &[_]) = match self {
+            Self::Allocate => (
+                "nc_rows_alloc_v1",
+                &[INT, INT],
+                &[OWNER, FLAG],
+                &[Effect::Host],
+            ),
+            Self::Copy => ("nc_rows_copy_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::Release => (
+                "nc_rows_release_v1",
+                &[(Type::ROWS, Param::Release(Owner::Unique))],
+                &[],
+                &[Effect::Host],
+            ),
+            Self::Text => (
+                "nc_rows_text_v1",
+                &[LOAN, INT, INT],
+                &[(Type::TEXT, ResultMode::View(0)), FLAG],
+                READ,
+            ),
+            Self::Word => ("nc_rows_word_v1", &[LOAN, INT, INT], &[NUMBER, FLAG], READ),
+            Self::SetText => (
+                "nc_rows_set_text_v1",
+                &[STAGING, INT, INT, TEXT],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::SetWord => (
+                "nc_rows_set_word_v1",
+                &[STAGING, INT, INT, INT],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::Table => ("nc_rows_table_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::Change => (
+                "nc_rows_change_v1",
+                &[LOAN, INT, TEXT, INT, TEXT, INT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::Find => ("nc_rows_find_v1", &[LOAN, TEXT, INT], &[NUMBER, FLAG], READ),
+            Self::Equal => ("nc_rows_equal_v1", &[LOAN, LOAN], &[FLAG], BUILD),
+            Self::Frequencies => ("nc_rows_frequencies_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::RuneFrequencies => (
+                "nc_rows_rune_frequencies_v1",
+                &[TEXT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::Runes => ("nc_rows_runes_v1", &[TEXT], &[OWNER, FLAG], BUILD),
+            Self::Words => ("nc_rows_words_v1", &[TEXT], &[OWNER, FLAG], BUILD),
+            Self::Slice => ("nc_rows_slice_v1", &[LOAN, INT, INT], &[OWNER, FLAG], BUILD),
+            Self::Filter => ("nc_rows_filter_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
+            Self::FromInts => ("nc_rows_from_i64_v1", &[SPAN, INT], &[OWNER, FLAG], BUILD),
+            Self::ToInts => (
+                "nc_rows_to_i64_v1",
+                &[LOAN],
+                &[(super::sequence::BUFFER, super::sequence::OWNED), FLAG],
+                BUILD,
+            ),
+            Self::IntFrequencies => ("nc_rows_frequencies_i64_v1", &[SPAN], &[OWNER, FLAG], BUILD),
+            Self::Sorted => (
+                "nc_rows_sorted_v1",
+                &[LOAN],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+        };
+        let signature = Signature {
+            params: params.iter().map(|p| p.0).collect(),
+            results: results.iter().map(|r| r.0).collect(),
+            effects: effects.iter().copied().collect(),
+            can_fail: false,
+        };
+        let contract = Contract {
+            params: params.iter().map(|p| p.1).collect(),
+            results: results.iter().map(|r| r.1).collect(),
+        };
+        (name, signature, contract)
+    }
+
+    pub(crate) fn declare(
+        self,
+        module: &mut Module,
+        contracts: &mut Contracts,
+    ) -> Result<FunctionId, super::Error> {
+        let (name, signature, contract) = self.spec();
+        if let Some(index) = module.functions.iter().position(|f| f.name == name) {
+            // The fixed declaration was inserted earlier in this lowering.
+            return Ok(FunctionId(index));
+        }
+        let id = module.declare(name, signature)?;
+        contracts.insert(id, contract);
+        Ok(id)
+    }
+}
+
+/// Admit exact signatures from the fixed runtime registry.
+pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+    static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); Helper::ALL.len()]> =
+        std::sync::LazyLock::new(|| Helper::ALL.map(Helper::spec));
+    SPECS
+        .iter()
+        .filter_map(|(name, signature, _)| {
+            module
+                .functions
+                .iter()
+                .any(|f| f.body.is_none() && f.name == *name && f.signature == *signature)
+                .then_some((*name, signature))
+        })
+        .collect()
+}

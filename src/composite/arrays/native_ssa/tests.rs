@@ -74,7 +74,7 @@ fn evaluate(
         ssa::Scalar::I64 => Constant::I64(0),
         ssa::Scalar::F32 => Constant::F32(0),
         ssa::Scalar::F64 => Constant::F64(0),
-        ssa::Scalar::Bool | ssa::Scalar::Utf8 => unreachable!(),
+        ssa::Scalar::Bool | ssa::Scalar::Utf8 | ssa::Scalar::Rows => unreachable!(),
     };
     let private = memory.len();
     for shape in &call.buffers {

@@ -16,7 +16,7 @@ use cranelift_codegen::{
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{DataDescription, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::fmt;
 
@@ -187,6 +187,8 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 } else if let Op::CheckedHypot(lhs, rhs) = instruction.op {
                     let hypot = hypot.expect("declared C hypot import");
                     lowering.libm(&mut object, hypot, &[lhs, rhs], &instruction.results);
+                } else if let Op::Text(text) = &instruction.op {
+                    lowering.text(&mut object, text, instruction.results[0])?;
                 } else {
                     lowering.instruction(&instruction.op, &instruction.results);
                 }
@@ -254,7 +256,7 @@ fn scalar_type(scalar: Scalar) -> cranelift_codegen::ir::Type {
         Scalar::F32 => F32,
         Scalar::F64 => F64,
         Scalar::Bool => I8,
-        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
+        Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
     }
 }
 
@@ -360,7 +362,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
             Type::Scalar(ty) => Repr::Scalar(match ty {
                 Scalar::I64 => word,
                 Scalar::Bool => self.builder.ins().ireduce(I8, word),
-                Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
+                Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
                 Scalar::F32 => {
                     let low = self.builder.ins().ireduce(I32, word);
                     self.builder.ins().bitcast(F32, MemFlags::new(), low)
@@ -454,6 +456,26 @@ impl<'a, 'b> Lowering<'a, 'b> {
         self.values[results[1].1] = Some(Repr::Scalar(failed));
     }
 
+    /// Bind read-only bytes in this object as a text handle.
+    fn text(
+        &mut self,
+        object: &mut ObjectModule,
+        text: &str,
+        result: ValueId,
+    ) -> Result<(), Error> {
+        let mut data = DataDescription::new();
+        data.define(text.as_bytes().into());
+        let id = object
+            .declare_anonymous_data(false, false)
+            .map_err(codegen)?;
+        object.define_data(id, &data).map_err(codegen)?;
+        let bytes = object.declare_data_in_func(id, self.builder.func);
+        let address = self.builder.ins().symbol_value(I64, bytes);
+        let length = self.builder.ins().iconst(I64, text.len() as i64);
+        self.values[result.1] = Some(Repr::Buffer(address, length));
+        Ok(())
+    }
+
     fn try_call(&mut self, status: Value, result_slot: Value, success: super::BlockId) {
         let unpack = self.builder.create_block();
         let failure = self.builder.create_block();
@@ -479,7 +501,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let scalar = |id: ValueId| get(id.1).scalar();
         let mut flag = None;
         let value = match *op {
-            Op::EmptyText | Op::EmptySpan => {
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows => {
                 let zero = self.builder.ins().iconst(I64, 0);
                 self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
                 return;
@@ -562,7 +584,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.builder.switch_to_block(done);
                 failed
             }
-            Op::Call(..) | Op::CheckedExp(_) | Op::CheckedHypot(..) => {
+            Op::Call(..) | Op::CheckedExp(_) | Op::CheckedHypot(..) | Op::Text(_) => {
                 unreachable!("calls need object declarations")
             }
         };

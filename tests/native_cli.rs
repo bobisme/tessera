@@ -610,7 +610,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                     assert_eq!(text.matches("\nfn").count(), 1, "{text}");
                     assert!(!text.contains("frequencies") && !text.contains("unselected"));
                     let artifact = fs::read(&executable).unwrap();
-                    for absent in [&b"frequencies"[..], b"unselected", b"nc_table_i64", b"tessera_fn_1"] {
+                    for absent in [&b"frequencies"[..], b"unselected", b"nc_rows_f", b"tessera_fn_1"] {
                         assert!(
                             !artifact.windows(absent.len()).any(|w| w == absent),
                             "{}",

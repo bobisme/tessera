@@ -17,28 +17,16 @@ pub(crate) enum Helper {
     Allocate,
     Copy,
     Release,
-    TableBuild,
-    TableChange,
-    TableQuery,
-    TableEqual,
-    TableFrequencies,
-    TablePair,
-    TableSorted,
+    Pair,
 }
 
 impl Helper {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 5] = [
         Self::Get,
         Self::Allocate,
         Self::Copy,
         Self::Release,
-        Self::TableBuild,
-        Self::TableChange,
-        Self::TableQuery,
-        Self::TableEqual,
-        Self::TableFrequencies,
-        Self::TablePair,
-        Self::TableSorted,
+        Self::Pair,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -67,47 +55,11 @@ impl Helper {
                 &[],
                 &[Effect::Host],
             ),
-            Self::TableBuild => (
-                "nc_table_i64_build_v1",
-                &[LOAN, INT],
-                &[OWNER, FLAG],
-                &[Effect::ReadMemory, Effect::Host],
-            ),
-            Self::TableChange => (
-                "nc_table_i64_change_v1",
-                &[LOAN, INT, INT, INT, INT],
-                &[OWNER, FLAG],
-                &[Effect::ReadMemory, Effect::Host],
-            ),
-            Self::TableQuery => (
-                "nc_table_i64_query_v1",
-                &[LOAN, INT, INT],
-                &[NUMBER, FLAG],
-                &[Effect::ReadMemory, Effect::Host],
-            ),
-            Self::TableEqual => (
-                "nc_table_i64_equal_v1",
-                &[LOAN, INT, LOAN],
-                &[FLAG],
-                &[Effect::ReadMemory, Effect::Host],
-            ),
-            Self::TableFrequencies => (
-                "nc_table_i64_frequencies_v1",
-                &[LOAN],
-                &[OWNER, NUMBER],
-                &[Effect::ReadMemory, Effect::Host],
-            ),
-            Self::TablePair => (
+            Self::Pair => (
                 "nc_table_i64_pair_v1",
                 &[LOAN, INT],
                 &[NUMBER, NUMBER, FLAG],
                 &[Effect::ReadMemory],
-            ),
-            Self::TableSorted => (
-                "nc_table_i64_sorted_v1",
-                &[LOAN, INT],
-                &[(Type::TEXT, super::text::OWNED_TEXT), FLAG],
-                &[Effect::ReadMemory, Effect::Host],
             ),
         };
         let signature = Signature {

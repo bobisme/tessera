@@ -30,7 +30,8 @@ pub(crate) enum Param {
 pub(crate) enum ResultMode {
     Scalar,
     /// A read-only view tied to the root of the indicated read argument.
-    /// The helper supplies a validated dense subview.
+    /// The helper supplies a validated dense subview, or a text field of
+    /// borrowed rows.
     View(usize),
     /// One new independent obligation, with initialized dense storage.
     /// An external helper may guarantee an exact logical length.
@@ -259,10 +260,12 @@ fn check_contract(
             ResultMode::View(arg)
                 if !external
                     || contract.params.get(arg) != Some(&Param::Read)
-                    || signature.params.get(arg) != Some(ty) =>
+                    || !signature.params.get(arg).is_some_and(|source| {
+                        source == ty || (*source, *ty) == (Type::ROWS, Type::TEXT)
+                    }) =>
             {
                 return Err(invalid(
-                    "view must refer to a same-type read loan of an external helper",
+                    "view must refer to a same-type read loan of an external helper, or be text in a rows loan",
                 ));
             }
             ResultMode::Allocate { owner, length } => {

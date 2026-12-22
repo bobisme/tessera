@@ -47,6 +47,7 @@ pub(in crate::composite::scalars::native_ssa) fn emit_op(
             }
             if let Some(allocation) = call.allocation {
                 check_status(builder, block, status, ALLOCATION, allocation, metadata)?;
+                lowering.own_text(value);
             }
             if call.tagged {
                 let has_part = code_is(builder, *block, status, VALID, metadata)?;

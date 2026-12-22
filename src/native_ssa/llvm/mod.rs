@@ -81,6 +81,7 @@ pub(crate) fn emit(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut texts = Vec::new();
     for (function, symbol) in module.functions.iter().zip(&symbols) {
         if let Some(body) = &function.body {
             writeln!(
@@ -93,12 +94,25 @@ pub(crate) fn emit(
                 body,
                 module,
                 symbols: &symbols,
+                texts: &mut texts,
             }
             .emit();
             ir.push_str("}\n");
         } else {
             writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
         }
+    }
+    for (index, text) in texts.iter().enumerate() {
+        write!(
+            ir,
+            "\n@text.{index} = private unnamed_addr constant [{} x i8] c\"",
+            text.len()
+        )
+        .unwrap();
+        for byte in text.bytes() {
+            write!(ir, "\\{byte:02X}").unwrap();
+        }
+        ir.push_str("\"\n");
     }
     if uses_exp || uses_hypot {
         ir.push_str("\nattributes #0 = { nobuiltin }\n");
@@ -112,7 +126,7 @@ fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::F32 => "float",
         Scalar::F64 => "double",
         Scalar::Bool => "i1",
-        Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
+        Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
     }
 }
 
@@ -150,6 +164,8 @@ struct FunctionEmitter<'a, 'm> {
     body: &'m Body,
     module: Verified<'m>,
     symbols: &'a [String],
+    /// Static bytes, defined after every function as `@text.N`.
+    texts: &'a mut Vec<std::sync::Arc<str>>,
 }
 
 impl FunctionEmitter<'_, '_> {
@@ -306,7 +322,7 @@ impl FunctionEmitter<'_, '_> {
                         Type::BOOL => {
                             writeln!(self.ir, "  {value} = trunc i64 {value}.word to i1").unwrap()
                         }
-                        Type::I64 | Type::Scalar(Scalar::Utf8) => unreachable!(),
+                        Type::I64 | Type::Scalar(Scalar::Utf8 | Scalar::Rows) => unreachable!(),
                     }
                 }
             }
@@ -338,7 +354,7 @@ impl FunctionEmitter<'_, '_> {
                 }
                 Type::F64 => writeln!(self.ir, "  {name} = bitcast double {value} to i64").unwrap(),
                 Type::BOOL => writeln!(self.ir, "  {name} = zext i1 {value} to i64").unwrap(),
-                Type::Scalar(Scalar::Utf8) => unreachable!("opaque UTF-8 storage"),
+                Type::Scalar(Scalar::Utf8 | Scalar::Rows) => unreachable!("opaque storage"),
             }
             self.write_word(base, word, &format!("{name}.ptr"), &name);
             word += match ty {
@@ -360,7 +376,23 @@ impl FunctionEmitter<'_, '_> {
                 };
                 writeln!(self.ir, "  {} = {rhs}", Name(results[0])).unwrap();
             }
-            Op::EmptyText | Op::EmptySpan => writeln!(
+            Op::Text(text) => {
+                let result = Name(results[0]);
+                let global = self.texts.len();
+                writeln!(
+                    self.ir,
+                    "  {result}.addr = insertvalue {BUFFER} zeroinitializer, i64 ptrtoint (ptr @text.{global} to i64), 0"
+                )
+                .unwrap();
+                writeln!(
+                    self.ir,
+                    "  {result} = insertvalue {BUFFER} {result}.addr, i64 {}, 1",
+                    text.len()
+                )
+                .unwrap();
+                self.texts.push(text.clone());
+            }
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows => writeln!(
                 self.ir,
                 "  {} = insertvalue {BUFFER} zeroinitializer, i64 0, 0",
                 Name(results[0])
@@ -593,7 +625,7 @@ impl FunctionEmitter<'_, '_> {
         writeln!(self.ir, "{key}.access:").unwrap();
         let (storage, align) = match element {
             Scalar::Bool => ("i8", 1),
-            Scalar::Utf8 => unreachable!("opaque UTF-8 storage"),
+            Scalar::Utf8 | Scalar::Rows => unreachable!("opaque storage"),
             Scalar::F32 => ("float", 4),
             Scalar::I64 | Scalar::F64 => (scalar_type(element), 8),
         };

@@ -28,6 +28,8 @@ fn frequency_owner_is_released_after_lookup_and_on_each_checked_exit() {
             };
             let absent = site(FailureClass::Precondition, "mapGet");
             let allocation = site(FailureClass::HostAbort, "frequencies");
+            // Four header words, two rows of two words, and four index slots.
+            let block = 8 * (4 + 4 + 4);
             let code = format!(
                 r#"
 use sequence_i64_v1::accounting;
@@ -42,7 +44,7 @@ fn main() {{
     assert_eq!(failure, [{absent},0,0,94]);
     assert_eq!(accounting::counts(), (1,1,0));
     assert_eq!(accounting::release_calls(), 1);
-    assert_eq!(accounting::peak_bytes(), 32);
+    assert_eq!(accounting::peak_bytes(), {block});
 
     args[2] = i64::MAX as u64;
     accounting::deny_next();
@@ -58,7 +60,7 @@ fn main() {{
     assert_eq!(failure, [91,92,93,94]);
     assert_eq!(accounting::counts(), (2,2,0));
     assert_eq!(accounting::release_calls(), 3);
-    assert_eq!(accounting::peak_bytes(), 32);
+    assert_eq!(accounting::peak_bytes(), {block});
 }}"#
             );
             execute_fixture(dir.path(), module, entry, &code);
@@ -92,12 +94,12 @@ fn nested_shared_elements_are_rejected_before_emission() {
             "[[[1,[[2,3]]]]]",
         ),
         (
-            "main(items) : Seq String → String ← items[0]\n",
-            r#"[["borrowed"]]"#,
+            "main(items) : Seq (Seq String) → Seq String ← items[0]\n",
+            r#"[[["nested"]]]"#,
         ),
         (
-            "main(items) : Map Int String → String ← mapGet(1, items)\n",
-            r#"[[[1,"borrowed"]]]"#,
+            "main(items) : Map String (Seq String) → Seq String ← mapGet(\"a\", items)\n",
+            r#"[[["a",["nested"]]]]"#,
         ),
         (
             "main(items) : Seq Int → Seq Int ← map(ignored ↦ map(x ↦ x + 1, items), items)[0]\n",
@@ -136,9 +138,10 @@ fn nested_shared_elements_are_rejected_before_emission() {
 fn execute_fixture(root: &Path, module: Verified<'_>, entry: FunctionId, code: &str) {
     let mut admitted = native_ssa::sequence::admitted(module);
     admitted.extend(native_ssa::text::admitted(module));
+    admitted.extend(native_ssa::rows::admitted(module));
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
     let mut fixture = String::from("#![allow(dead_code)]\n");
-    for name in ["sequence_i64_v1", "utf8_v1", "table_i64_v1"] {
+    for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
         writeln!(
             fixture,
             "#[path={:?}] mod {name};",
@@ -175,42 +178,50 @@ fn reject_returned_loan(checked: StorageVerified<'_>, entry: FunctionId) {
 }
 
 #[test]
-fn borrowed_ordered_table_views_publish_independent_spans() {
+fn borrowed_ordered_tables_publish_independent_spans() {
     let dir = tempfile::tempdir().unwrap();
-    for (source, words) in [
+    for ty in ["Map Int Int", "Set Int", "Map String Int"] {
+        let linked = linked(dir.path(), &format!("main(items) : {ty} → {ty} ← items\n"));
+        linked.with_native_tables(reject_returned_loan).unwrap();
+    }
+    for (source, schema, rows, words) in [
         (
             "main(items) : Map Int Int → Seq (Int, Int) ← mapEntries(items)\n",
+            5,
+            "[[7, 23], [-3, 4]]",
             vec![7, 23, -3, 4],
         ),
         (
             "main(items) : Set Int → Seq Int ← setItems(items)\n",
+            1,
+            "[[7, 0], [-3, 0], [4, 0]]",
             vec![7, -3, 4],
         ),
     ] {
         let linked = linked(dir.path(), source);
         linked.with_native_tables(|checked, entry| {
-            reject_returned_loan(checked, entry);
             let code = format!(r#"
+use rows_v1::{{Block, Cell}};
 use sequence_i64_v1::{{accounting, nc_seq_i64_release_v1}};
 fn main() {{
     let expected: &[i64] = &{words:?};
     let bytes = std::mem::size_of_val(expected);
-    let mut input = expected.to_vec();
+    let rows = {rows};
+    let input = Block::table({schema}, rows.len(), rows.iter().map(|row| row.map(Cell::Word))).unwrap();
+    let block = accounting::counts().2;
     let mut out = [71,72,73];
     let mut failure = [91,92,93,94];
-    assert_eq!(invoke(&[input.as_ptr() as u64, input.len() as u64], &mut out, &mut failure), 0);
-    assert_ne!(out[0], input.as_ptr() as u64);
-    assert_eq!(out[1..], [input.len() as u64,73]);
+    assert_eq!(invoke(&input.handle(), &mut out, &mut failure), 0);
+    assert_eq!(out[1..], [expected.len() as u64,73]);
     assert_eq!(failure, [91,92,93,94]);
-    input.fill(i64::MIN);
     drop(input);
     assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const i64, out[1] as usize) }}, expected);
-    assert_eq!(accounting::counts(), (1, 0, bytes));
-    assert_eq!(accounting::peak_bytes(), bytes);
-    assert_eq!(accounting::release_calls(), 0);
-    unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
-    assert_eq!(accounting::counts(), (1, 1, 0));
+    assert_eq!(accounting::counts(), (2, 1, bytes));
+    assert_eq!(accounting::peak_bytes(), block + bytes);
     assert_eq!(accounting::release_calls(), 1);
+    unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
+    assert_eq!(accounting::counts(), (2, 2, 0));
+    assert_eq!(accounting::release_calls(), 2);
 }}"#);
             execute_fixture(dir.path(), checked.ssa(), entry, &code);
         }).unwrap();
@@ -302,17 +313,19 @@ fn sorted_text_cleanup_releases_the_intermediate_table() {
 use sequence_i64_v1::accounting as words;
 use utf8_v1::accounting as text;
 fn main() {{
-    let mut input = vec![7_i64,23,-3,4];
-    let args = [input.as_ptr() as u64,input.len() as u64];
+    let rows = [[7, 23], [-3, 4]];
+    let input = rows_v1::Block::table(5, 2, rows.iter().map(|row| row.map(rows_v1::Cell::Word))).unwrap();
+    let args = input.handle();
+    let block = words::counts().2;
     let mut out = [71,72,73];
     let mut failure = [91,92,93,94];
     text::deny_next();
     assert_eq!(invoke(&args, &mut out, &mut failure), 1);
     assert_eq!(out, [71,72,73]);
     assert_eq!(failure, [{sorted},0,0,94]);
-    assert_eq!(words::counts(), (1,1,0));
+    assert_eq!(words::counts(), (2,1,block));
     assert_eq!(words::release_calls(), 1);
-    assert_eq!(words::peak_bytes(), 32);
+    assert_eq!(words::peak_bytes(), 2 * block);
     assert_eq!(text::counts(), (0,0));
     assert_eq!(text::release_calls(), 1);
     assert_eq!(text::bytes(), (0,0));
@@ -320,15 +333,15 @@ fn main() {{
     failure = [91,92,93,94];
     assert_eq!(invoke(&args, &mut out, &mut failure), 0);
     assert_eq!(failure, [91,92,93,94]);
-    assert_eq!(words::counts(), (2,2,0));
+    assert_eq!(words::counts(), (3,2,block));
     assert_eq!(words::release_calls(), 2);
-    assert_eq!(words::peak_bytes(), 32);
+    assert_eq!(words::peak_bytes(), 2 * block);
     let json = b"[[-3,4],[7,99]]";
     assert_eq!(out[1..], [json.len() as u64,73]);
     assert_eq!(text::counts(), (1,0));
     assert_eq!(text::bytes(), (json.len(),json.len()));
-    input.fill(0);
     drop(input);
+    assert_eq!(words::counts(), (3,3,0));
     assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const u8, json.len()) }}, json);
     unsafe {{ utf8_v1::nc_utf8_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
     assert_eq!(text::counts(), (1,1));

@@ -190,6 +190,11 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::Const(Constant::Bool(value)) => write!(f, "const {value}"),
         Op::EmptyText => f.write_str("empty.text"),
         Op::EmptySpan => f.write_str("empty.span"),
+        Op::EmptyRows => f.write_str("empty.rows"),
+        Op::Text(text) => {
+            f.write_str("text ")?;
+            quoted(f, text)
+        }
         Op::Checked(math, lhs, rhs) => write!(f, "checked.{} {lhs}, {rhs}", math.name()),
         Op::CheckedExp(value) => write!(f, "checked.exp {value}"),
         Op::CheckedSqrt(value) => write!(f, "checked.sqrt {value}"),

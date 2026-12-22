@@ -1,5 +1,7 @@
 use super::*;
-use crate::native_ssa::launcher::flat::metadata::{Kind, Metadata, Output, Value};
+use crate::native_ssa::launcher::flat::metadata::{
+    Container, Kind, Metadata, Output, RowField, Value,
+};
 
 const SOURCE: &str = "use std.seq as seq\nmain(xs, k) : Seq Int × Int → ⟨a: Option (Seq Int) ∥ n: Int ∥ p: (Seq Int, Bool)⟩ ← ⟨a: seq.set(k, 9, xs) ∥ n: xs[k] ∥ p: (slice(0, k, xs), k > 1)⟩\n";
 
@@ -63,19 +65,49 @@ fn structured_layouts_are_strict_metadata() {
     let many: Vec<_> = (0..65).map(|n| format!("f{n}")).collect();
     let many: Vec<(&str, &[u8])> = many.iter().map(|name| (name.as_str(), &[1][..])).collect();
     assert!(accepted(&record(&many[..64]), layout.len()));
+    // Older launchers refuse these, so they need their own package feature.
+    assert!(!decoded.needs_text());
+    let words = Kind::Rows(Container::Sequence, RowField::String, None);
+    let counts = Kind::Rows(Container::Map, RowField::String, Some(RowField::Int));
+    for value in [
+        &[Kind::STRING.tag()][..],
+        &[12, Kind::STRING.tag()],
+        &[Kind::Rune.tag()],
+        &[words.tag()],
+        &[13, 2, 0, 0, 0, 1, counts.tag()],
+        &[Kind::Rows(Container::Map, RowField::Int, Some(RowField::Int)).tag()],
+        &[Kind::Rows(Container::Set, RowField::Int, None).tag()],
+    ] {
+        let bytes = with_layout(&bytes, 2, layout.len(), &record(&[("a", value)]));
+        let decoded = Metadata::decode(&bytes).unwrap();
+        assert!(decoded.needs_text(), "{value:?}");
+        let mut again = Vec::new();
+        decoded.result.encode_layout(&mut again);
+        assert_eq!(again, record(&[("a", value)]));
+    }
+    assert_eq!(words.stock_name(), "Seq String");
+    assert_eq!(counts.stock_name(), "Map String Int");
     for (why, malformed) in [
         ("unknown form", vec![2, sequence]),
         ("no fields", record(&[])),
         ("too many fields", record(&many)),
         ("empty name", record(&[("", &[sequence])])),
         ("duplicate name", record(&[("a", &[1]), ("a", &[1])])),
-        ("unknown leaf", record(&[("a", &[99])])),
+        ("unknown leaf", record(&[("a", &[199])])),
+        // Rows need a String or Rune field and the fields of their container.
+        // Tags of the tables that older launchers read as word spans.
+        ("word-span map", record(&[("a", &[8])])),
+        ("word-span set", record(&[("a", &[9])])),
+        ("flat Int rows", record(&[("a", &[0x41])])),
+        ("flat Int pair rows", record(&[("a", &[0x45])])),
+        ("rows without a key", record(&[("a", &[0x40])])),
+        ("map rows without a value", record(&[("a", &[0x53])])),
+        ("set rows with a value", record(&[("a", &[0x67])])),
+        ("unknown rows container", record(&[("a", &[0x73])])),
         ("zero leaf", record(&[("a", &[0])])),
-        ("text leaf", record(&[("a", &[Kind::STRING.tag()])])),
         ("tagged leaf", record(&[("a", &[Kind::OptionalInt.tag()])])),
         ("nested layout tag", record(&[("a", &[11])])),
         ("nested option", record(&[("a", &[12, 12, 1])])),
-        ("text option", record(&[("a", &[12, Kind::STRING.tag()])])),
         ("empty tuple", record(&[("a", &[13, 0, 0, 0, 0])])),
         ("nested tuple", record(&[("a", &[13, 1, 0, 0, 0, 13])])),
         ("oversized tuple", {
@@ -102,7 +134,7 @@ fn structured_layouts_are_strict_metadata() {
 fn malformed_kernel_results_publish_nothing_and_release_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "main(k) : Int → ⟨a: Option (Seq Int) ∥ m: Map Int Int ∥ b: Seq Int⟩ ←\n  xs ← [k, k + 1]\n  ⟨a: if k > 0 then Some(xs) else None() ∥ m: frequencies(xs) ∥ b: xs⟩\n";
+    let source = "main(k) : Int → ⟨a: Option (Seq Int) ∥ m: Seq (Int, Int) ∥ b: Seq Int⟩ ←\n  xs ← [k, k + 1]\n  ⟨a: if k > 0 then Some(xs) else None() ∥ m: map(x ↦ (x, x + 1), [k]) ∥ b: xs⟩\n";
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
@@ -149,7 +181,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     case 1: out[0] = 2; break;                    // unknown alternative
     case 2: out[0] = 0; break;                    // payload under None
     case 3: out[5] = out[1]; out[6] = 2; break;   // one owner, two fields
-    case 4: out[4] = 1; break;                    // half a map entry
+    case 4: out[4] = 1; break;                    // half a pair
     case 5: out[1] += 4; break;                   // misaligned span
     case 6: out[5] = 0; break;                    // null with items
     case 7: out[6] = 0; break;                    // address without items
@@ -184,7 +216,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
         run(0),
         (
             Some(0),
-            "⟨a: Some([1, 2]), m: Map [(1, 2)], b: [1]⟩\n".into(),
+            "⟨a: Some([1, 2]), m: [(1, 2)], b: [1]⟩\n".into(),
             "freed 1 1 1\n".into()
         )
     );
@@ -218,5 +250,137 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
         let (status, stdout, stderr) = run(mode);
         assert_eq!((status, stdout.as_str()), (Some(1), ""), "{mode}: {stderr}");
         assert!(stderr.contains(why), "{mode}: {stderr}");
+    }
+}
+
+/// The same for rows and String leaves, whose blocks describe themselves.
+#[test]
+fn malformed_rows_publish_nothing_and_release_what_they_describe() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "main(s) : String → ⟨a: Option (Seq String) ∥ m: Map String Int ∥ t: String⟩ ←\n  xs ← [s, \"é\"]\n  ⟨a: if s = \"\" then None() else Some(xs) ∥ m: frequencies(xs) ∥ t: s⟩\n";
+    let entry = root.join("main.tes");
+    fs::write(&entry, source).unwrap();
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let (assembly, id) = linked
+        .with_native_ssa_launcher(|_, entry, launcher| (launcher.assembly(), entry.0))
+        .unwrap();
+    fs::write(root.join("metadata.s"), assembly).unwrap();
+    fs::write(
+        root.join("kernel.c"),
+        format!(
+            r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static void *owners[5];
+static int freed[5];
+void __real_free(void *);
+void __wrap_free(void *p) {{
+    for (int i = 0; i < 5; i++) if (p && p == owners[i]) freed[i]++;
+    __real_free(p);
+}}
+__attribute__((destructor)) static void report(void) {{
+    fprintf(stderr, "freed %d%d%d%d%d\n", freed[0], freed[1], freed[2], freed[3], freed[4]);
+}}
+static uint64_t bytes(int i, const char *text) {{
+    char *p = malloc(strlen(text));
+    memcpy(p, text, strlen(text));
+    owners[i] = p;
+    return (uint64_t)p;
+}}
+/* [schema, arena, used, capacity], one row of (offset, length, count), and
+   for a table two index slots. */
+static uint64_t *block(int i, uint64_t schema, const char *text, int cells) {{
+    uint64_t *p = calloc(4 + cells, 8);
+    owners[i] = p;
+    p[0] = schema; p[1] = bytes(i + 1, text); p[2] = p[3] = strlen(text);
+    p[4] = 0; p[5] = strlen(text);
+    if (cells == 5) p[6] = 7, p[7] = 1;
+    return p;
+}}
+int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
+    int mode = args[1] ? *(const char *)args[0] : 0;
+    uint64_t *a = block(0, 3, "x\xc3\xa9", 2), *m = block(2, 23, "k", 5);
+    out[0] = 1; out[1] = (uint64_t)a; out[2] = 1;
+    out[3] = (uint64_t)m; out[4] = 1;
+    out[5] = bytes(4, "t"); out[6] = 1;
+    switch (mode) {{
+    case 'a': out[0] = 2; break;                  // unknown alternative
+    case 'b': out[0] = 0; break;                  // payload under None
+    case 'c': out[3] = out[1]; out[4] = 1; break; // one owner, two fields
+    case 'd': a[0] = 7; break;                    // the schema of another type
+    case 'e': a[5] = 4; break;                    // a field past the arena
+    case 'f': a[4] = UINT64_MAX; break;           // an offset that wraps
+    case 'g': a[2] = 9; break;                    // more bytes than capacity
+    case 'h': out[1] += 4; break;                 // misaligned block
+    case 'i': out[2] = 0; break;                  // address without rows
+    case 'j': out[2] = UINT64_MAX; break;         // impossible extent
+    case 'k': out[6] = 0; break;                  // address without bytes
+    case 'm': m[0] = 7; break;                    // a table without its index
+    case 'l': *(char *)out[5] = (char)0xff; break; // not UTF-8
+    }}
+    return 0;
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let launcher = distribution_launcher(root);
+    let executable = root.join("app");
+    checked(
+        Command::new("cc")
+            .current_dir(root)
+            .args(["-Wl,--wrap=free", "kernel.c", "metadata.s"])
+            .arg(&launcher)
+            .arg("-o")
+            .arg(&executable),
+    );
+    let run = |mode: &str| {
+        let output = invoke(
+            &mut Command::new(&executable),
+            serde_json::json!([mode]).to_string().as_bytes(),
+        );
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    assert_eq!(
+        run(""),
+        (
+            Some(0),
+            "⟨a: Some([\"xé\"]), m: Map [(\"k\", 7)], t: \"t\"⟩\n".into(),
+            "freed 11111\n".into()
+        )
+    );
+    for (mode, freed) in [
+        ("a", "11111"),
+        ("b", "11111"),
+        ("c", "11001"),
+        ("d", "00111"),
+        ("e", "11111"),
+        ("f", "11111"),
+        ("g", "00111"),
+        ("h", "00111"),
+        ("i", "00111"),
+        ("j", "00111"),
+        ("k", "11110"),
+        ("l", "11111"),
+        ("m", "11001"),
+    ] {
+        let (status, stdout, stderr) = run(mode);
+        assert_eq!((status, stdout.as_str()), (Some(1), ""), "{mode}: {stderr}");
+        assert!(
+            stderr.contains("invalid flat collection result"),
+            "{mode}: {stderr}"
+        );
+        assert!(
+            stderr.ends_with(&format!("freed {freed}\n")),
+            "{mode}: {stderr}"
+        );
     }
 }

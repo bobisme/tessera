@@ -5,7 +5,7 @@ use crate::native_ssa::{
     Verified,
     launcher::{
         Launcher,
-        flat::{Kind as WireKind, MAX_FIELDS, Output, Value},
+        flat::{Container, Kind as WireKind, MAX_FIELDS, Output, RowField, Value},
     },
 };
 
@@ -61,12 +61,31 @@ fn field(layout: &Layout<&Kind>) -> Result<Value, ExecutionFailure> {
     }
 }
 
+fn row_field(field: rows::Field) -> RowField {
+    match field {
+        rows::Field::Int => RowField::Int,
+        rows::Field::Rune => RowField::Rune,
+        rows::Field::String => RowField::String,
+    }
+}
+
 fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
+    if let Some(row) = rows::row(kind) {
+        let container = match kind {
+            Kind::Map(..) => Container::Map,
+            Kind::Set(_) => Container::Set,
+            _ => Container::Sequence,
+        };
+        return Ok(WireKind::Rows(
+            container,
+            row_field(row.key),
+            row.value.map(row_field),
+        ));
+    }
     Ok(match kind {
+        Kind::Rune => WireKind::Rune,
         Kind::Seq(_) if sequence::is_sequence(kind) => WireKind::Sequence,
         Kind::Seq(_) if tables::is_pairs(kind) => WireKind::Pairs,
-        Kind::Map(..) if tables::is_table(kind) => WireKind::Map,
-        Kind::Set(_) if tables::is_table(kind) => WireKind::Set,
         Kind::String => WireKind::STRING,
         kind => WireKind::Scalar(crate::native_ssa::launcher::tag(
             plain_type(kind).ok_or_else(|| {
@@ -80,10 +99,13 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
 }
 
 impl Plan {
-    pub(in crate::composite) fn has_native_flat_collections(&self) -> bool {
+    /// Whether the entry needs the flat profile. A program that only counts
+    /// split pieces keeps the text profile, which stores no collection.
+    pub(in crate::composite) fn has_native_flat_collections(&self, linked: &Linked) -> bool {
         self.slots
             .iter()
-            .any(|kind| sequence::is_sequence(kind) || sequence::holds_table(kind))
+            .any(|kind| sequence::is_sequence(kind) || sequence::holds_pairs(kind))
+            || self.slots.iter().any(rows::held) && self.lower_native_text(Some(linked)).is_err()
     }
 
     /// Describe the published words in rendering order.
@@ -148,7 +170,11 @@ impl Plan {
             .iter()
             .map(kind)
             .collect::<Result<Vec<_>, _>>()?;
-        let (module, entry, contracts) = if self.slots.iter().any(sequence::holds_table) {
+        let (module, entry, contracts) = if self
+            .slots
+            .iter()
+            .any(|kind| sequence::holds_pairs(kind) || rows::held(kind))
+        {
             self.lower_native_tables(linked)?
         } else {
             self.lower_native_sequence(linked)?

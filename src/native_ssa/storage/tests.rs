@@ -751,3 +751,148 @@ fn matching_guard_edges_must_prove_both_bounds_at_join() {
         StorageProblem::UnprovenBounds { buffer, index }
     );
 }
+
+/// Text read out of rows borrows from their owner, across the edge that
+/// moves the owner and no further.
+#[test]
+fn text_in_rows_lives_exactly_as_long_as_the_rows() {
+    let mut f = Fixture::default();
+    let allocate = f.declare(
+        "allocate",
+        vec![],
+        vec![Type::ROWS],
+        vec![],
+        vec![crate::native_ssa::rows::OWNED],
+        false,
+    );
+    let release = f.declare(
+        "release",
+        vec![Type::ROWS],
+        vec![],
+        vec![Param::Release(Owner::Unique)],
+        vec![],
+        false,
+    );
+    let text = f.declare(
+        "text",
+        vec![Type::ROWS],
+        vec![Type::TEXT],
+        vec![Param::Read],
+        vec![ResultMode::View(0)],
+        false,
+    );
+    let read = f.declare(
+        "read",
+        vec![Type::TEXT],
+        vec![],
+        vec![Param::Read],
+        vec![],
+        false,
+    );
+    let write = f.declare(
+        "write",
+        vec![Type::ROWS, Type::TEXT],
+        vec![],
+        vec![Param::Write, Param::Read],
+        vec![],
+        false,
+    );
+    let id = f.declare("move", vec![], vec![], vec![], vec![], false);
+    let mut view = None;
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let first = one(b, entry, Op::Call(allocate, vec![]))?;
+            let second = one(b, entry, Op::Call(allocate, vec![]))?;
+            let field = one(b, entry, Op::Call(text, vec![first]))?;
+            view = Some(field);
+            let next = b.block(&[Type::ROWS, Type::ROWS], plain())?;
+            end(b, entry, Terminator::Jump(Edge::new(next, [second, first])))?;
+            let [left, right] = *b.params(next)? else {
+                unreachable!()
+            };
+            b.emit(next, Op::Call(release, vec![left]), plain())?;
+            b.emit(next, Op::Call(read, vec![field]), plain())?;
+            b.emit(next, Op::Call(release, vec![right]), plain())?;
+            end(b, next, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let view = view.unwrap();
+
+    // The owner moved to the second parameter, so its release ends the view.
+    f.body(id).blocks[1].instructions.swap(1, 2);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::DeadBuffer(view)
+    );
+    f.body(id).blocks[1].instructions.swap(1, 2);
+    // Swapping which owner moves where must move the view with it.
+    let Terminator::Jump(edge) = &mut f.body(id).blocks[0].exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    edge.args.swap(0, 1);
+    assert_eq!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::DeadBuffer(view)
+    );
+    let Terminator::Jump(edge) = &mut f.body(id).blocks[0].exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    edge.args.swap(0, 1);
+    f.verify().unwrap();
+
+    // A write may move the arena, so the text cannot come from the same rows.
+    let owner = f.body(id).blocks[1].params[1];
+    let Op::Call(callee, args) = &mut f.body(id).blocks[1].instructions[1].op else {
+        unreachable!()
+    };
+    (*callee, *args) = (write, vec![owner, view]);
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::Aliasing(_)
+    ));
+}
+
+#[test]
+fn text_borrowed_from_rows_cannot_be_published() {
+    let mut f = Fixture::default();
+    let text = f.declare(
+        "text",
+        vec![Type::ROWS],
+        vec![Type::TEXT],
+        vec![Param::Read],
+        vec![ResultMode::View(0)],
+        false,
+    );
+    let id = f.declare(
+        "publish",
+        vec![Type::ROWS],
+        vec![Type::TEXT],
+        vec![Param::Read],
+        vec![ResultMode::Allocate {
+            owner: Owner::Unique,
+            length: None,
+        }],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let field = one(b, entry, Op::Call(text, vec![b.params(entry)?[0]]))?;
+            end(b, entry, Terminator::Return(vec![field]))
+        })
+        .unwrap();
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::EscapingView(_)
+    ));
+    // The converse view, rows inside text, has no meaning.
+    let signature = &mut f.module.functions[text.0].signature;
+    (signature.params, signature.results) = (vec![Type::TEXT], vec![Type::ROWS]);
+    f.module.functions[id.0].body = None;
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::InvalidContract(_)
+    ));
+}

@@ -74,6 +74,8 @@ pub(super) enum Leaves {
     /// Flat i64 spans inside tuples, records, Option and Result.
     Spans {
         tables: bool,
+        /// Collections with String or Rune fields, and Rune scalars.
+        rows: bool,
     },
 }
 
@@ -106,6 +108,7 @@ impl Shape {
             .ok_or("aggregate layout is too complex")?;
         budget.set(remaining);
         let effects = matches!(leaves, Leaves::Effects);
+        let rows = matches!(leaves, Leaves::Spans { rows: true, .. });
         let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves);
         // Variant payloads keep the plain profile: no span owner enters them.
         let payload_leaves = if effects { leaves } else { Leaves::Plain };
@@ -133,9 +136,11 @@ impl Shape {
         };
         Ok(match kind {
             Kind::Unit | Kind::Bottom => Self::Empty,
-            _ if matches!(leaves, Leaves::Spans { tables } if super::sequence::is_span(kind, tables)) => {
+            _ if matches!(leaves, Leaves::Spans { tables, .. } if super::sequence::is_span(kind, tables)) => {
                 Self::Leaf(super::sequence::BUFFER)
             }
+            _ if rows && super::rows::row(kind).is_some() => Self::Leaf(Type::ROWS),
+            Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
             Kind::Bytes | Kind::IoError if effects => Self::Leaf(Type::I64),
             _ if effects
@@ -305,11 +310,15 @@ impl Emit<'_, '_> {
                 let zero = match *ty {
                     Type::TEXT => return self.one(Op::EmptyText),
                     super::sequence::BUFFER => return self.one(Op::EmptySpan),
+                    Type::ROWS => return self.one(Op::EmptyRows),
                     Type::Scalar(crate::native_ssa::Scalar::I64) => Constant::I64(0),
                     Type::Scalar(crate::native_ssa::Scalar::F32) => Constant::F32(0),
                     Type::Scalar(crate::native_ssa::Scalar::F64) => Constant::F64(0),
                     Type::Scalar(crate::native_ssa::Scalar::Bool) => Constant::Bool(false),
-                    Type::Buffer(_) | Type::Scalar(crate::native_ssa::Scalar::Utf8) => {
+                    Type::Buffer(_)
+                    | Type::Scalar(
+                        crate::native_ssa::Scalar::Utf8 | crate::native_ssa::Scalar::Rows,
+                    ) => {
                         unreachable!("an owned lane cannot be padding")
                     }
                 };

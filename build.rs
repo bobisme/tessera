@@ -36,7 +36,7 @@ fn main() {
         "runtime/native_cpu/task_continuations_v1.rs",
         "runtime/native_cpu/scheduler_v1.rs",
         "runtime/native_cpu/sequence_i64_v1.rs",
-        "runtime/native_cpu/table_i64_v1.rs",
+        "runtime/native_cpu/rows_v1.rs",
         "runtime/native_cpu/launcher_array_wire.rs",
         "runtime/native_cpu/launcher_v1.rs",
         "runtime/native_cpu/launcher_snapshot.rs",

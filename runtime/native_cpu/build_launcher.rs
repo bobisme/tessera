@@ -14,9 +14,11 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1",
     "-Wl,-u,nc_unicode_lower_v1",
     "-Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1",
-    "-Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1",
-    "-Wl,-u,nc_table_i64_build_v1,-u,nc_table_i64_change_v1,-u,nc_table_i64_query_v1,-u,nc_table_i64_pair_v1,-u,nc_table_i64_sorted_v1",
-    "-Wl,-u,nc_table_i64_equal_v1,-u,nc_table_i64_frequencies_v1",
+    "-Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1,-u,nc_table_i64_pair_v1",
+    "-Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1",
+    "-Wl,-u,nc_rows_set_text_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1",
+    "-Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1",
+    "-Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] =
     &["-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1"];
