@@ -232,12 +232,14 @@ fn main() {{
         let ir = root.join("llvm.ll");
         let llvm_object = root.join("llvm.o");
         fs::write(&ir, llvm::emit(verified, &admitted).unwrap()).unwrap();
-        let clang = llvm::toolchain::Clang::discover().expect("clang-23 required");
+        let Some(helper) = llvm::toolchain::Helper::for_tests() else {
+            return;
+        };
         for level in [
             llvm::toolchain::Optimization::O0,
             llvm::toolchain::Optimization::O3,
         ] {
-            clang.compile_object(&ir, &llvm_object, level).unwrap();
+            helper.compile_object(&ir, &llvm_object, level).unwrap();
             run_object(root, &llvm_object);
         }
     }

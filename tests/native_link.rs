@@ -57,6 +57,7 @@ fn requirement() -> Requirement {
         },
         components: BTreeSet::from(["core".into()]),
         available_system_requirements: BTreeSet::from(["x86_64-linux-gnu-sysv".into()]),
+        tools: BTreeMap::new(),
     }
 }
 
@@ -135,6 +136,7 @@ fn manifest(runtime: &Path) {
                 BTreeSet::from(["x86_64-linux-gnu-sysv".into()]),
             )]),
             component_dependencies: BTreeMap::new(),
+            tools: BTreeMap::new(),
         },
     )
     .unwrap();

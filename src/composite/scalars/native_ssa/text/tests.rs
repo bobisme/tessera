@@ -182,15 +182,8 @@ pub(in crate::composite::scalars::native_ssa) fn run_fixture(
         fs::write(&object, native_ssa::clif::emit(verified, admitted).unwrap()).unwrap();
         execute();
     }
-    let clang = match llvm::toolchain::Clang::discover() {
-        Ok(clang) => clang,
-        Err(llvm::toolchain::Error::Launch { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            eprintln!("skipping LLVM fixture objects: clang-23 is unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
+    let Some(helper) = llvm::toolchain::Helper::for_tests() else {
+        return;
     };
     let ir = root.join("kernel.ll");
     fs::write(&ir, llvm::emit(verified, admitted).unwrap()).unwrap();
@@ -198,7 +191,7 @@ pub(in crate::composite::scalars::native_ssa) fn run_fixture(
         llvm::toolchain::Optimization::O0,
         llvm::toolchain::Optimization::O3,
     ] {
-        clang.compile_object(&ir, &object, level).unwrap();
+        helper.compile_object(&ir, &object, level).unwrap();
         execute();
     }
 }

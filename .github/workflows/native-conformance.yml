@@ -18,15 +18,34 @@ jobs:
       CUDA_VISIBLE_DEVICES: ""
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust and LLVM toolchains
+      - name: Install Rust and build tools
         run: |
           rustup toolchain install 1.100.1 --profile minimal
-          curl -fsSLo "$RUNNER_TEMP/llvm-apt-key.asc" https://apt.llvm.org/llvm-snapshot.gpg.key
-          sudo install -m 0644 "$RUNNER_TEMP/llvm-apt-key.asc" /usr/share/keyrings/llvm-apt-key.asc
-          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/llvm-apt-key.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' |
-            sudo tee /etc/apt/sources.list.d/tessera-llvm.list
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y clang-23 build-essential binutils
+          sudo apt-get install --no-install-recommends -y build-essential binutils zstd
+      # The key covers the pinned LLVM release and the helper's source. A miss
+      # downloads 1.2 GB; a hit needs neither the download nor clang.
+      - name: Find the LLVM helper
+        id: helper
+        run: echo "key=$(python3 runtime/native_llvm/build.py --key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: target/tessera-llvm/${{ steps.helper.outputs.key }}
+          key: tessera-llvm-clang-${{ steps.helper.outputs.key }}
+      - name: Build the LLVM helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 runtime/native_llvm/build.py --clang --attest
+      - name: Compare the helper's objects with clang's
+        shell: bash
+        run: |
+          clang="$PWD/target/tessera-llvm/${{ steps.helper.outputs.key }}/llvm/bin/clang-23"
+          TESSERA_LLVM_PARITY="$clang" cargo +1.100.1 test --locked --no-default-features \
+            --features native-cranelift -j4 --lib native_ssa
+      - name: Build and link with the helper and no clang
+        run: |
+          cargo +1.100.1 test --locked --no-default-features --features native-cranelift \
+            -j4 --test native_cli llvm
       - name: Run the four-way gate
         shell: bash
         run: |

@@ -319,7 +319,7 @@ mod emitted {
     #[test]
     #[cfg(feature = "durable-sqlite")]
     fn actual_emitted_kernels_commit_recover_and_refuse_failures() {
-        for backend in ["cranelift", "llvm"] {
+        for backend in distribution::llvm_helper::backends() {
             let temp = tempfile::tempdir().unwrap();
             let (_library, entry) = emit(temp.path(), backend);
             let database = temp.path().join("workflow.sqlite");
@@ -397,7 +397,7 @@ mod emitted {
         use tessera::journal::PostgresJournal;
 
         let cluster = postgres::Cluster::start();
-        for backend in ["cranelift", "llvm"] {
+        for backend in distribution::llvm_helper::backends() {
             let temp = tempfile::tempdir().unwrap();
             let (_library, entry) = emit(temp.path(), backend);
             let schema = format!("native_{backend}");

@@ -9,7 +9,8 @@ Those grants do not enable simulation, journals or recovery. Track provider
 coverage in `bn-ify7`, task ownership in `bn-3io6`, and workflow and optional
 storage qualification in `bn-3kk7`.
 
-On Linux x86-64 glibc with `cc`, `nm`, binutils and `clang-23`:
+On Linux x86-64 glibc with `cc`, `nm`, binutils and the
+[LLVM helper](native-backend-guide.md#build-the-llvm-helper):
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= \

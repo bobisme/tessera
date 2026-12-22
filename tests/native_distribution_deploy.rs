@@ -60,7 +60,7 @@ fn linker_choice() -> (&'static str, &'static str) {
 fn toolbin(root: &Path) -> PathBuf {
     let tools = root.join("tools");
     fs::create_dir(&tools).unwrap();
-    let mut names = vec!["cc", "ld", "clang-23"];
+    let mut names = vec!["cc", "ld"];
     if linker() != "absent" && Path::new("/usr/bin/ld.mold").exists() {
         names.push("ld.mold");
     }
@@ -232,11 +232,7 @@ fn traced_profile(
     for tool in ["as", "readelf"] {
         assert!(!ran(tool), "{backend}: unexpected {tool}: {log}");
     }
-    assert_eq!(
-        log.contains("execve(\"/tools/clang-23\""),
-        backend == "llvm",
-        "{backend}: {log}"
-    );
+    assert_eq!(ran("tessera-llvm"), backend == "llvm", "{backend}: {log}");
     let mut programs = BTreeSet::new();
     for line in log.lines() {
         if let Some((_, rest)) = line.split_once("execve(\"") {
@@ -376,7 +372,7 @@ fn execution_sandbox_with(
 }
 
 #[test]
-#[ignore = "release gate: requires bubblewrap, private namespaces, clang-23 and native-cranelift"]
+#[ignore = "release gate: requires bubblewrap, private namespaces, tessera-llvm and native-cranelift"]
 fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     assert!(
         cfg!(feature = "native-cranelift"),

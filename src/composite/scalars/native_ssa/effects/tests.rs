@@ -145,19 +145,14 @@ impl Objects {
             .unwrap();
             execute("Cranelift", &mut check);
         }
-        use llvm::toolchain::{Clang, Error, Optimization};
-        let clang = match Clang::discover() {
-            Ok(clang) => clang,
-            Err(Error::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("skipping LLVM effect replay: clang-23 is unavailable");
-                return;
-            }
-            Err(error) => panic!("{error}"),
+        use llvm::toolchain::{Helper, Optimization};
+        let Some(helper) = Helper::for_tests() else {
+            return;
         };
         let ir = path.join("kernel.ll");
         fs::write(&ir, llvm::emit(module, &admitted).unwrap()).unwrap();
         for level in [Optimization::O0, Optimization::O3] {
-            clang
+            helper
                 .compile_object(&ir, &path.join("kernel.o"), level)
                 .unwrap();
             execute(&format!("LLVM {level:?}"), &mut check);

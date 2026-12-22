@@ -31,6 +31,9 @@ pub struct Spec {
     pub component_requirements: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub component_dependencies: BTreeMap<String, BTreeSet<String>>,
+    /// Programs that a build runs from the package: name to staged filename.
+    #[serde(default)]
+    pub tools: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,6 +43,9 @@ pub struct Requirement {
     pub components: BTreeSet<String>,
     #[serde(default)]
     pub available_system_requirements: BTreeSet<String>,
+    /// The exact SHA-256 of each tool a build may run.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -60,7 +66,12 @@ struct Manifest {
     component_requirements: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     component_dependencies: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    tools: BTreeMap<String, Object>,
 }
+
+const ET_REL: u16 = 1;
+const ET_DYN: u16 = 3;
 
 fn label(value: &str, name: &str) -> Result<(), String> {
     if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
@@ -83,15 +94,38 @@ fn identity(identity: &Identity) -> Result<(), String> {
 }
 
 fn object_file(root: &Path, name: &str) -> Result<(u64, String), String> {
-    let mut parts = Path::new(name).components();
-    if !matches!(parts.next(), Some(Component::Normal(_)))
-        || parts.next().is_some()
-        || !name.ends_with(".o")
-    {
+    if !single_filename(name) || !name.ends_with(".o") {
         return Err(format!(
             "component file {name:?} must be a single .o filename"
         ));
     }
+    elf_file(root, name, ET_REL, "ELF relocatable object")
+}
+
+fn single_filename(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none()
+}
+
+/// A program is a position-independent executable that its owner may run.
+fn tool_file(root: &Path, name: &str) -> Result<(u64, String), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if !single_filename(name) {
+        return Err(format!("tool file {name:?} must be a single filename"));
+    }
+    let found = elf_file(root, name, ET_DYN, "position-independent ELF executable")?;
+    let mode = fs::metadata(root.join(name))
+        .map_err(|e| format!("tool {name:?}: {e}"))?
+        .permissions()
+        .mode();
+    if mode & 0o100 == 0 {
+        return Err(format!("tool {name:?} is not executable"));
+    }
+    Ok(found)
+}
+
+/// Size and SHA-256 of a regular x86-64 ELF file of one type.
+fn elf_file(root: &Path, name: &str, kind: u16, expected: &str) -> Result<(u64, String), String> {
     let path = root.join(name);
     let metadata = fs::symlink_metadata(&path)
         .map_err(|e| format!("component {name:?} missing or unreadable: {e}"))?;
@@ -129,11 +163,11 @@ fn object_file(root: &Path, name: &str) -> Result<(u64, String), String> {
         || header[4] != 2
         || header[5] != 1
         || header[6] != 1
-        || u16::from_le_bytes([header[16], header[17]]) != 1
+        || u16::from_le_bytes([header[16], header[17]]) != kind
         || u16::from_le_bytes([header[18], header[19]]) != 62
     {
         return Err(format!(
-            "component {name:?} is not a little-endian x86-64 ELF relocatable object"
+            "component {name:?} is not a little-endian x86-64 {expected}"
         ));
     }
     Ok((size, format!("{:x}", hasher.finalize())))
@@ -182,12 +216,27 @@ pub fn create(root: &Path, spec: Spec) -> Result<(), String> {
             },
         );
     }
+    let mut tools = BTreeMap::new();
+    for (name, file) in spec.tools {
+        label(&name, "tool name")?;
+        if !files.insert(file.clone()) {
+            return Err(format!("duplicate package file {file:?}"));
+        }
+        let (bytes, sha256) = tool_file(root, &file)?;
+        let object = Object {
+            file,
+            bytes,
+            sha256,
+        };
+        tools.insert(name, object);
+    }
     let manifest = Manifest {
         schema: 1,
         identity: spec.identity,
         components,
         component_requirements: spec.component_requirements,
         component_dependencies: spec.component_dependencies,
+        tools,
     };
     let content = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
     let path = root.join(MANIFEST);
@@ -207,9 +256,28 @@ pub fn verify(root: &Path, expected: &Requirement) -> Result<(), String> {
     verified_components(root, expected).map(|_| ())
 }
 
-/// Validate the complete package and return the selected component paths.
-/// The trusted installation must remain immutable until the caller is done.
-pub fn verified_components(root: &Path, expected: &Requirement) -> Result<Vec<PathBuf>, String> {
+/// Check one tool against the package and the requirement, and return its path.
+/// Tools are large, so only a build that runs one pays for reading it.
+#[allow(dead_code)] // Package writers include this module but run no tools.
+pub fn verified_tool(root: &Path, expected: &Requirement, name: &str) -> Result<PathBuf, String> {
+    let manifest = matching_manifest(root, expected)?;
+    let (Some(object), Some(pinned)) = (manifest.tools.get(name), expected.tools.get(name)) else {
+        return Err(format!(
+            "tool {name:?} is not in both the runtime package and its requirement"
+        ));
+    };
+    let (bytes, sha256) = tool_file(root, &object.file)?;
+    if &sha256 != pinned || bytes != object.bytes || sha256 != object.sha256 {
+        return Err(format!(
+            "tool {name:?} ({:?}) is not the one this package requires: size or SHA-256 differs",
+            object.file
+        ));
+    }
+    Ok(root.join(&object.file))
+}
+
+/// Read the manifest and require the exact identity.
+fn matching_manifest(root: &Path, expected: &Requirement) -> Result<Manifest, String> {
     identity(&expected.identity)?;
     let path = root.join(MANIFEST);
     let bytes = fs::read(&path).map_err(|e| {
@@ -256,6 +324,14 @@ pub fn verified_components(root: &Path, expected: &Requirement) -> Result<Vec<Pa
             manifest.identity.features, expected.identity.features
         ));
     }
+    Ok(manifest)
+}
+
+/// Validate every component and return the paths of the selected ones.
+/// The trusted installation must remain immutable until the caller is done.
+/// Tools are not read; see [`verified_tool`].
+pub fn verified_components(root: &Path, expected: &Requirement) -> Result<Vec<PathBuf>, String> {
+    let manifest = matching_manifest(root, expected)?;
     if manifest.components.is_empty() {
         return Err("runtime manifest has no components".into());
     }

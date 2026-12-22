@@ -37,7 +37,8 @@ Features `durable-sqlite` and `durable-postgres` independently enable the
 corresponding existing Tessera services. With neither feature, journal
 negotiation refuses and the virtual timer interface remains available.
 
-From the repository root, on x86-64 GNU/Linux with `cc`, `nm`, and `clang-23`:
+From the repository root, on x86-64 GNU/Linux with `cc`, `nm` and the
+[LLVM helper](../../notes/language/native-backend-guide.md#build-the-llvm-helper):
 
 ```sh
 cargo check --locked --manifest-path runtime/native_workflow/Cargo.toml --all-features

@@ -102,7 +102,7 @@ fn generated_expanded_helpers_execute_as_llvm_objects() {
             fixture.push_str("}\n");
         }
         fixture.push_str("return 0;\n}\n");
-        llvm::tests::with_clang(dir.path(), &module, &fixture);
+        llvm::tests::with_llvm(dir.path(), &module, &fixture);
     }).unwrap();
 }
 
@@ -353,7 +353,7 @@ main(xs, ys, mode, mask) : Matrix Int 1 3 × Vec Int 3 × Int × Vec Bool 1 → 
         assert!(decoder.decode(module, SiteId(usize::MAX), None).is_none());
         c.push_str("return 0;\n}\n");
         #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-        crate::native_ssa::llvm::tests::with_clang(&root, &module, &c);
+        crate::native_ssa::llvm::tests::with_llvm(&root, &module, &c);
         #[cfg(all(feature = "native-cranelift", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
         {
             let object = crate::native_ssa::clif::emit(module, &[]).unwrap();

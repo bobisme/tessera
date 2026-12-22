@@ -21,6 +21,10 @@ use std::{
 };
 
 const CORE: &str = "cpu-core-v1";
+/// The packaged program that compiles LLVM IR, and the feature of a package
+/// that has it. Only `--backend llvm` reads or runs it.
+pub const LLVM_HELPER: &str = "tessera-llvm";
+pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
@@ -279,9 +283,20 @@ fn build_entry(
         timings.runtime_validate = start.elapsed();
 
         let start = Instant::now();
-        let clang = match backend {
+        let helper = match backend {
             Backend::Llvm => {
-                Some(llvm::toolchain::Clang::discover().map_err(|e| backend.unavailable(e))?)
+                if !requirement.identity.features.contains(LLVM_HELPER_FEATURE) {
+                    return Err(backend.unavailable(format!(
+                        "the runtime package has no {LLVM_HELPER}; use a package that includes it, or --backend cranelift"
+                    )));
+                }
+                let program = runtime_package::verified_tool(
+                    options.runtime_directory,
+                    &requirement,
+                    LLVM_HELPER,
+                )
+                .map_err(|e| stage("runtime", &e))?;
+                Some(llvm::toolchain::Helper::new(program))
             }
             Backend::Cranelift => None,
         };
@@ -328,12 +343,12 @@ fn build_entry(
             _ => Vec::new(),
         };
         let start = Instant::now();
-        match clang {
-            Some(clang) => {
+        match helper {
+            Some(helper) => {
                 let ir = llvm::emit(module, &admitted).map_err(|e| stage("lower LLVM IR", &e))?;
                 let path = scratch.join("kernel.ll");
                 fs::write(&path, ir).map_err(|e| stage("stage LLVM IR", &e))?;
-                clang
+                helper
                     .compile_object(&path, &kernel, llvm::toolchain::Optimization::O3)
                     .map_err(|e| scratch_error("compile LLVM IR", &e))?;
             }

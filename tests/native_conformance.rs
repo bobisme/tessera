@@ -103,6 +103,14 @@ fn compare(reference: &Output, actual: &Output, label: &str) -> Option<String> {
     }
 }
 
+/// The stock backend and the packaged ones.
+fn backends() -> Vec<&'static str> {
+    ["rust"]
+        .into_iter()
+        .chain(distribution::llvm_helper::backends())
+        .collect()
+}
+
 fn build(source: &Path, output_path: &Path, backend: &str, runtime: &Path, requirement: &Path) {
     let mut command = Command::new(TESSERA);
     command.arg("build").arg(source).arg("-o").arg(output_path);
@@ -136,7 +144,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/backends/axis-failure-index.tes");
-    let executables: Vec<_> = ["rust", "cranelift", "llvm"]
+    let executables: Vec<_> = backends()
         .iter()
         .map(|backend| {
             let exe = root.join(backend);
@@ -196,7 +204,7 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
             .unwrap()
             .contains("logical index 1")
     );
-    for backend in ["rust", "cranelift", "llvm"] {
+    for backend in backends() {
         let exe = root.join(format!("transposed-{backend}"));
         build(&transposed, &exe, backend, &runtime, &requirement);
         let actual = invoke(&exe, &[], &case, true);
@@ -250,11 +258,12 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
         path
     };
     let packaged = |source: &Path, name: &str| {
-        ["rust", "cranelift", "llvm"].map(|backend| {
+        let build = |backend| {
             let exe = root.join(format!("{name}-{backend}"));
             build(source, &exe, backend, &runtime, &requirement);
             exe
-        })
+        };
+        backends().into_iter().map(build).collect::<Vec<_>>()
     };
     let agree = |source: &Path, executables: &[PathBuf], case: &Value| {
         let reference = invoke(
@@ -410,7 +419,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
         inventory_libraries(&result)
     };
     let plain = manifest.join("tests/fixtures/backends/sum-int.tes");
-    for backend in ["cranelift", "llvm"] {
+    for backend in distribution::llvm_helper::backends() {
         assert!(inventory(&fixture, "exp", backend).contains(&"libm.so.6".to_owned()));
         assert!(!inventory(&plain, "sum", backend).contains(&"libm.so.6".to_owned()));
     }
@@ -422,7 +431,7 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
             op,
             &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"),
         );
-        for backend in ["cranelift", "llvm"] {
+        for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{op}-{backend}"));
             let dump = root.join(format!("{op}-{backend}.ssa"));
             let mut command = Command::new(TESSERA);
@@ -517,7 +526,7 @@ fn named_records_publish_exp_and_take_fields_only_after_success() {
     for (name, text, cases) in programs {
         let source = root.join(format!("{name}.tes"));
         fs::write(&source, text).unwrap();
-        for backend in ["rust", "cranelift", "llvm"] {
+        for backend in backends() {
             let executable = root.join(format!("{name}-{backend}"));
             build(&source, &executable, backend, &runtime, &requirement);
             for (input, expected) in *cases {
@@ -680,6 +689,10 @@ fn assert_trace(output: &Output, trace: &Value, source: &Path, label: &str) {
 
 #[test]
 fn four_way_native_conformance() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(helper) = distribution::llvm_helper::for_tests(repository) else {
+        return;
+    };
     let mut discrepancies = Vec::new();
     let fixtures = fixtures();
     if let Some(path) = std::env::var_os("TESSERA_CONFORMANCE_FIXTURE_RECORD") {
@@ -693,8 +706,7 @@ fn four_way_native_conformance() {
         "as": version("as", &["--version"]),
         "ld": version("ld", &["--version"]),
         "readelf": version("readelf", &["--version"]),
-        "clang_23": version("clang-23", &["--version"]),
-        "target": version("clang-23", &["-dumpmachine"]),
+        "tessera_llvm": version(helper.to_str().unwrap(), &["--version"]),
         "cranelift": "0.122.0 (Cargo.lock)",
         "fixture_schema": fixtures["version"],
     });

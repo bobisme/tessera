@@ -52,15 +52,8 @@ fn fixture(
     fs::write(path.join("fixture.c"), c).unwrap();
     fs::write(path.join("clif.o"), clif::emit(module, &[]).unwrap()).unwrap();
     scalar_replay::run(path, "clif.o");
-    let clang = match llvm::toolchain::Clang::discover() {
-        Ok(clang) => clang,
-        Err(llvm::toolchain::Error::Launch { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            eprintln!("skipping LLVM execution: clang-23 unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
+    let Some(helper) = llvm::toolchain::Helper::for_tests() else {
+        return;
     };
     let ir = path.join("kernel.ll");
     fs::write(&ir, llvm::emit(module, &[]).unwrap()).unwrap();
@@ -68,7 +61,7 @@ fn fixture(
         llvm::toolchain::Optimization::O0,
         llvm::toolchain::Optimization::O3,
     ] {
-        clang
+        helper
             .compile_object(&ir, &path.join("llvm.o"), level)
             .unwrap();
         scalar_replay::run(path, "llvm.o");

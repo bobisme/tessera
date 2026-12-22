@@ -1143,16 +1143,11 @@ fn floating_matrix_products_keep_operand_precision_and_the_rust_diagnostic() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn emitted_matrix_kernel_obeys_the_private_word_and_failure_abi() {
-    use crate::native_ssa::llvm::toolchain::{Clang, Error as ToolError, Optimization};
+    use crate::native_ssa::llvm::toolchain::{Helper, Optimization};
     use std::{fs, process::Command};
 
-    let clang = match Clang::discover() {
-        Ok(clang) => clang,
-        Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipping matrix object test: clang-23 is unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
+    let Some(helper) = Helper::for_tests() else {
+        return;
     };
     let program = Program::parse(MATMUL).unwrap();
     let entry = program.native_array(None).unwrap();
@@ -1210,7 +1205,7 @@ int main(void) {{
     .unwrap();
 
     let execute = |platform: &str| {
-        let link = Command::new("clang-23")
+        let link = Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
             .arg(&fixture)
             .arg(&object)
@@ -1231,7 +1226,7 @@ int main(void) {{
         );
     };
     for (level, name) in [(Optimization::O0, "LLVM O0"), (Optimization::O3, "LLVM O3")] {
-        clang.compile_object(&ir, &object, level).unwrap();
+        helper.compile_object(&ir, &object, level).unwrap();
         execute(name);
     }
     #[cfg(feature = "native-cranelift")]

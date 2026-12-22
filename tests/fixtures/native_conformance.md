@@ -41,11 +41,13 @@ to the first failure, including the call span and missing-provider case.
 The explicit Cranelift and LLVM builds must refuse these same effectful
 sources and the separate `toByte` control without publishing an executable.
 
-Run on x86-64 GNU/Linux with Rust, C toolchain, clang 23 and the Cranelift
-feature installed. Both emitters are required; a missing clang is a failure:
+Run on x86-64 GNU/Linux with Rust, C toolchain, the
+[LLVM helper](../../notes/language/native-backend-guide.md#build-the-llvm-helper)
+and the Cranelift feature. `TESSERA_REQUIRE_LLVM=1` makes a missing helper a
+failure, as it always is in CI:
 
 ```sh
-CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= \
+TESSERA_REQUIRE_LLVM=1 CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= \
   TESSERA_CONFORMANCE_TOOL_RECORD="$PWD/native-conformance-tools.json" \
   TESSERA_CONFORMANCE_FIXTURE_RECORD="$PWD/native-conformance-fixtures.json" \
   taskset -c 0-5,7-37,39-63 cargo test --locked \
@@ -60,7 +62,7 @@ arguments, raw bytes (as arrays where necessary), generator seed, exact
 failure traces and refusal reasons.
 
 The [GitHub Actions job](../../.github/workflows/native-conformance.yml) uses
-Ubuntu 24.04, Rust 1.100.1, clang 23 and the locked Cargo dependencies. It
+Ubuntu 24.04, Rust 1.100.1, the pinned LLVM helper and the locked Cargo dependencies. It
 uploads expanded fixtures, exact local tool versions and the test log,
 including on test failure. The gate qualifies the admitted cases in that
 record; native ordered effects remain outside its admitted set.

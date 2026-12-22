@@ -29,7 +29,7 @@ def run(root):
     sp.run(["cc", "-O2", "performance/backends/measure.c", "-o", timer], check=True)
     tools = root / "tools"
     tools.mkdir()
-    for tool in ("cc", "ld", "as", "readelf", "clang-23"):
+    for tool in ("cc", "ld", "as", "readelf"):
         (tools / tool).symlink_to(shutil.which(tool))
     env = dict(os.environ, PATH=str(tools), CUDA_VISIBLE_DEVICES="")
     cases = list(workloads())

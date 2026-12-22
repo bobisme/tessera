@@ -244,7 +244,9 @@ pub fn older_package(
     fs::write(&request, requirement.to_string()).unwrap();
     let manifest = without(&runtime.join("runtime-manifest.json"));
     fs::create_dir(&older).unwrap();
-    for component in manifest["components"].as_object().unwrap().values() {
+    let helpers = manifest["tools"].as_object();
+    let components = manifest["components"].as_object().unwrap().iter();
+    for (_, component) in components.chain(helpers.into_iter().flatten()) {
         let file = component["file"].as_str().unwrap();
         fs::hard_link(runtime.join(file), older.join(file)).unwrap();
     }

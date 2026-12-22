@@ -36,7 +36,7 @@ def run(root):
     for linker in ("bfd", "mold"):
         directory = root / linker
         directory.mkdir()
-        for tool in ("as", "nm", "readelf", "clang-23", "ld", "ld.bfd", "ld.mold"):
+        for tool in ("as", "nm", "readelf", "ld", "ld.bfd", "ld.mold"):
             (directory / tool).symlink_to(shutil.which(tool))
         for tool in ("cc", "nm", "readelf"):
             driver = directory / tool

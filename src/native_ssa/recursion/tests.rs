@@ -317,7 +317,7 @@ fn depth_and_nested_failure_cross_both_machine_abis() {
         source.push_str("}\n");
     }
     source.push_str("}\n");
-    llvm::tests::with_clang(dir.path(), &lowered, &source);
+    llvm::tests::with_llvm(dir.path(), &lowered, &source);
     #[cfg(feature = "native-cranelift")]
     {
         std::fs::write(dir.path().join("fixture.c"), source).unwrap();

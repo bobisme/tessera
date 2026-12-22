@@ -40,8 +40,8 @@ gate. The runner does not check effect ordering.
 `native_cpu_coverage.py` executes the acceptance rows and the supplemental
 cases in `native_cpu_coverage.json` with the interpreter, production Rust,
 and the packaged Cranelift and LLVM emitters. Build the CLI and distribution
-stager from the same checkout on x86-64 GNU/Linux with `clang-23` and the
-system C toolchain:
+stager from the same checkout on x86-64 GNU/Linux with the system C
+toolchain and the [LLVM helper](../notes/language/native-backend-guide.md#build-the-llvm-helper):
 
 ```sh
 export CUDA_VISIBLE_DEVICES= CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
@@ -121,7 +121,7 @@ changes the count.
 
 `release_tests` in a suite mapping are run by name, including tests ignored by
 default. The deployment suite requires the isolated distribution test, which
-needs bubblewrap, strace, unprivileged namespaces, `clang-23` and a `TMPDIR`
+needs bubblewrap, strace, unprivileged namespaces, the LLVM helper and a `TMPDIR`
 outside tmpfs. A host without them blocks the suite.
 
 Unsupported required

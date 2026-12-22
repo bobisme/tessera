@@ -34,12 +34,52 @@ describes tested cases and limitations.
 
 Build the compiler and runtime distribution with a current stable Rust/Cargo
 toolchain, `cc`, `nm`, and the system linker and binutils. The Cranelift
-emitter requires the Cargo feature `native-cranelift`; LLVM emission requires
-`clang-23` on `PATH`. Application builds with either backend need only `cc` and
+emitter requires the Cargo feature `native-cranelift`; the LLVM emitter requires
+a runtime package that includes the [LLVM helper](#build-the-llvm-helper).
+Application builds with either backend need only `cc` and
 a linker: Tessera writes the metadata object and checks the linked file itself,
 so they run neither an assembler nor `readelf`. No CUDA toolkit is needed for
 this CPU workflow. Cargo may need network access to fetch dependencies when
 preparing the compiler; `--locked` uses the checked-in lockfile.
+
+## Build the LLVM helper
+
+`--backend llvm` writes LLVM IR and runs `tessera-llvm`, a small program linked
+to one pinned LLVM release, to compile it. The helper is part of the runtime
+package. Tessera runs that file and no other: it does not search `PATH`, and a
+helper that is missing, altered, killed or too slow fails the build. It never
+falls back to clang or to Cranelift.
+
+People who install a runtime package have the helper already. In a source
+checkout, build it once:
+
+```sh
+python3 runtime/native_llvm/build.py
+```
+
+This downloads an official LLVM release (1.2 GB) and some Ubuntu packages,
+checks their SHA-256 digests, and links the helper into
+`target/tessera-llvm/KEY/`. It needs Python 3, `tar` and `zstd`, but no LLVM or
+clang. The key covers the script and the helper's source, so the helper is
+rebuilt only when they change. A maw workspace uses the helper of the checkout
+that contains it. Set `TESSERA_LLVM_HELPER` to use a helper from elsewhere.
+
+You need this only to work on LLVM output. Without a helper:
+
+- `native-runtime-distribution` prints a note and writes a package without
+  LLVM. `--backend llvm` with that package explains what is missing.
+- Tests that need LLVM print `skipping LLVM` and the command above, then test
+  the other backends.
+- In CI, or with `TESSERA_REQUIRE_LLVM=1`, both are errors instead.
+
+The helper needs glibc 2.34 or later, no more than the executables do. It always verifies the module that
+Tessera wrote. Set `TESSERA_LLVM_VERIFY_EACH=1` on a build to verify it after
+every LLVM pass as well; this looks for bugs in LLVM, does not change the
+program and is much slower.
+
+To check the helper against clang, build with `--clang`, which keeps the clang
+of the same release. Set `TESSERA_LLVM_PARITY` to its path and run the library
+tests: each object that they compile must equal the one from clang.
 
 ## Prepare a fresh local distribution
 

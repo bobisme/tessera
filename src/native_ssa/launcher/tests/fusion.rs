@@ -7,7 +7,7 @@ struct Row {
     fused_staging: usize,
 }
 
-pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, clang: Option<&Clang>) {
+pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, helper: Option<&Helper>) {
     let stock = env::var_os("TESSERA_STOCK_EXE");
     let examples: &[(&str, usize, &[Row])] = &[
         (
@@ -102,7 +102,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, clang: Op
         let build = |fuse: bool| {
             let dir = fixture.join(if fuse { "fused" } else { "ordered" });
             fs::create_dir(&dir).unwrap();
-            application(&dir, launcher, &linked, clang, fuse)
+            application(&dir, launcher, &linked, helper, fuse)
         };
         let ordered = build(false);
         let fused = build(true);

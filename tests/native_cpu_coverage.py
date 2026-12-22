@@ -512,7 +512,7 @@ def main():
             "revision": revision,
             "dirty": bool(source_status) if source_status is not None else None,
             "executables": executables,
-            "toolchains": {tool: run([tool, "--version"]) for tool in ("rustc", "cc", "clang-23")},
+            "toolchains": {tool: run([tool, "--version"]) for tool in ("rustc", "cc")},
             "policy": "Required mismatches and missing evidence block parity. This report does not authorize rollout.",
             "gate": "blocked" if blockers else "partial" if args.row else "pass",
             "blockers": blockers,

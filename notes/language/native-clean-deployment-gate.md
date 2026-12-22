@@ -10,8 +10,9 @@ The deployment fixtures cover scalar/helper, scalar snapshots, UTF-8,
 filtered vector outputs and reduction, ranked transpose/matrix
 multiplication, flat sequences, and ordered stdout and stderr.
 
-On Linux x86-64 GNU with GCC, clang-23, `nm` (distribution assembly only), `readelf`, `strace`,
-bubblewrap and unprivileged user/network namespaces:
+On Linux x86-64 GNU with GCC, the [LLVM helper](native-backend-guide.md#build-the-llvm-helper),
+`nm` (distribution assembly only), `readelf`, `strace`, bubblewrap and
+unprivileged user/network namespaces:
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_NET_OFFLINE=true CUDA_VISIBLE_DEVICES= \
@@ -95,15 +96,15 @@ backends reported the loader
 `libc.so.6` and `libgcc_s.so.1` with GNU ld; mold leaves out the first. The
 traced Cranelift build ran `cc` twice, for its target and for the link, and
 through the second GCC's `collect2` and `ld` or `ld.mold`. LLVM additionally ran
-`clang-23`.
+`tessera-llvm` from the runtime package.
 These are observations for this host and distribution, not a fixed allowlist
 for every supported host.
 
 Distribution assembly uses the Rust toolchain and Cargo, the locked launcher
 dependencies, `cc`, assembler, linker, `nm`, and `strip` before isolation.
 Application builds need the matching Tessera executable, the trusted
-requirement and prebuilt runtime objects, the user's source, `cc` and a
-linker; LLVM additionally needs `clang-23`. The tested build also
+requirement and runtime package, the user's source, `cc` and a linker. The
+package includes the LLVM helper, so no build needs clang. The tested build also
 invoked GCC's `collect2`. Running an instrumented artifact needs its inspected
 ELF loader and libraries; capture-on additionally needs a writable directory for
 a fresh file. No source, Tessera executable, compiler, Cargo or CUDA device

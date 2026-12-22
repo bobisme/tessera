@@ -12,8 +12,8 @@ fn linked(dir: &Path, name: &str, source: &str) -> crate::modules::Linked {
 #[test]
 fn emitted_vector_layouts_match_the_interpreter() {
     let dir = tempfile::tempdir().unwrap();
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let launcher = distribution_launcher(dir.path());
@@ -69,7 +69,7 @@ fn emitted_vector_layouts_match_the_interpreter() {
     ] {
         let linked = linked(dir.path(), name, source);
         let reference = linked.composite_program().unwrap();
-        for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+        for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
             for xs in &inputs {
                 let text: Vec<_> = xs.iter().map(ToString::to_string).collect();
                 let mut command = Command::new(&executable);
@@ -164,8 +164,8 @@ fn orderings() -> Vec<Vec<i64>> {
 #[test]
 fn ordering_kernels_match_the_interpreter_around_every_boundary() {
     let dir = tempfile::tempdir().unwrap();
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let launcher = distribution_launcher(dir.path());
@@ -188,7 +188,7 @@ fn ordering_kernels_match_the_interpreter_around_every_boundary() {
         let source = format!("main(x) {body}\n");
         let linked = linked(dir.path(), name, &source);
         let reference = linked.composite_program().unwrap();
-        for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+        for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
             for xs in &inputs {
                 let text: Vec<_> = xs.iter().map(ToString::to_string).collect();
                 let mut command = Command::new(&executable);

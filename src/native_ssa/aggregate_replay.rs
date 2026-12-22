@@ -116,7 +116,7 @@ fn replay_object(source: &str, cases: &[Case<'_>], cleanup: bool) {
                 .filter(|f| f.body.is_none())
                 .map(|f| (f.name.as_str(), &f.signature))
                 .collect();
-            llvm::tests::with_clang_runtime(dir.path(), module, &admitted, &c);
+            llvm::tests::with_llvm_runtime(dir.path(), module, &admitted, &c);
             #[cfg(feature = "native-cranelift")]
             {
                 let object = super::clif::emit(module, &admitted).unwrap();

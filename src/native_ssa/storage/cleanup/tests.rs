@@ -2,7 +2,7 @@ use super::*;
 use crate::native_ssa::{
     llvm::{
         self,
-        toolchain::{Clang, Optimization},
+        toolchain::{Helper, Optimization},
     },
     tests::{end, one, plain},
 };
@@ -286,18 +286,11 @@ fn generated_normal_and_failed_exits_release_real_scratch() {
         fs::write(&object, bytes).unwrap();
         run_fixture("Cranelift");
     }
-    let clang = match Clang::discover() {
-        Ok(clang) => clang,
-        Err(llvm::toolchain::Error::Launch { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            eprintln!("skipping LLVM cleanup executable: clang-23 is unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
+    let Some(helper) = Helper::for_tests() else {
+        return;
     };
     for level in [Optimization::O0, Optimization::O3] {
-        clang.compile_object(&source, &object, level).unwrap();
+        helper.compile_object(&source, &object, level).unwrap();
         run_fixture(&format!("LLVM {level:?}"));
     }
 }

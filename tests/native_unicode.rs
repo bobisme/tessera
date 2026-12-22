@@ -113,7 +113,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
     .unwrap();
     let ordinary_source = root.join("ordinary.tes");
     fs::write(&ordinary_source, "main(x) : Int → Int ← x + 1\n").unwrap();
-    for backend in ["cranelift", "llvm"] {
+    for backend in distribution::llvm_helper::backends() {
         let exe = root.join(format!("ordinary-{backend}"));
         ok(&run(
             Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -174,7 +174,7 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
             "",
         ));
         let mut executables = Vec::new();
-        for backend in ["cranelift", "llvm"] {
+        for backend in distribution::llvm_helper::backends() {
             let exe = root.join(format!("{name}-{backend}"));
             ok(&run(
                 Command::new(tessera)

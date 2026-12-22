@@ -28,6 +28,7 @@ fn spec() -> Spec {
         components: BTreeMap::from([("driver".into(), "driver.o".into())]),
         component_requirements: BTreeMap::new(),
         component_dependencies: BTreeMap::new(),
+        tools: BTreeMap::new(),
     }
 }
 fn required() -> Requirement {
@@ -35,6 +36,7 @@ fn required() -> Requirement {
         identity: identity(),
         components: BTreeSet::from(["driver".into()]),
         available_system_requirements: BTreeSet::new(),
+        tools: BTreeMap::new(),
     }
 }
 fn elf() -> Vec<u8> {

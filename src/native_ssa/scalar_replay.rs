@@ -57,16 +57,12 @@ fn replay(source: &str, cases: &[Vec<Constant>]) {
         let clif_obj = clif::emit(module, &[]).unwrap();
         fs::write(dir.path().join("clif.o"), clif_obj).unwrap();
         run(dir.path(), "clif.o");
-        match llvm::toolchain::Clang::discover() {
-            Ok(clang) => {
+        if let Some(helper) = llvm::toolchain::Helper::for_tests() {
                 fs::write(dir.path().join("kernel.ll"), llvm::emit(module, &[]).unwrap()).unwrap();
                 for level in [llvm::toolchain::Optimization::O0, llvm::toolchain::Optimization::O3] {
-                    clang.compile_object(&dir.path().join("kernel.ll"), &dir.path().join("llvm.o"), level).unwrap();
+                    helper.compile_object(&dir.path().join("kernel.ll"), &dir.path().join("llvm.o"), level).unwrap();
                     run(dir.path(), "llvm.o");
                 }
-            }
-            Err(llvm::toolchain::Error::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => eprintln!("skipping LLVM replay: clang-23 unavailable"),
-            Err(error) => panic!("{error}"),
         }
     }).unwrap();
 }

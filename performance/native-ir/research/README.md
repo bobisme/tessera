@@ -2,7 +2,9 @@
 
 ## Rollout replay
 
-Use a clean x86-64 GNU/Linux checkout with cached dependencies and `clang-23`.
+Use a clean x86-64 GNU/Linux checkout with cached dependencies and the
+[LLVM helper](../../../notes/language/native-backend-guide.md#build-the-llvm-helper); revisions before it
+need `clang-23` instead.
 At `40355eb6` the inventory exits 1 with the incomplete coverage recorded
 in `coverage-40355eb6.json`. Keep this result separate from the timing runs.
 

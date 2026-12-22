@@ -93,18 +93,13 @@ fn with_objects(compiled: &Continuations, mut check: impl FnMut(&[runtime::Kerne
         fs::write(&object, crate::native_ssa::clif::emit(module, &[]).unwrap()).unwrap();
         execute("Cranelift");
     }
-    use llvm::toolchain::{Clang, Error, Optimization};
-    let clang = match Clang::discover() {
-        Ok(clang) => clang,
-        Err(Error::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipping LLVM task continuations: clang-23 is unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
+    use llvm::toolchain::{Helper, Optimization};
+    let Some(helper) = Helper::for_tests() else {
+        return;
     };
     let ir = dir.path().join("kernel.ll");
     fs::write(&ir, llvm::emit(module, &[]).unwrap()).unwrap();
-    clang
+    helper
         .compile_object(&ir, &object, Optimization::O3)
         .unwrap();
     execute("LLVM");

@@ -91,7 +91,7 @@ fn native_emitters_refuse_workflow_profiles_and_unbridged_effects() {
     let timers = source("tests/fixtures/durable/timers.tes");
     let axis = source("tests/fixtures/backends/axis-failure-index.tes");
 
-    for backend in ["cranelift", "llvm"] {
+    for backend in distribution::llvm_helper::backends() {
         let positive = root.join(format!("{backend}-pure"));
         let output = build(
             &pure,

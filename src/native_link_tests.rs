@@ -9,8 +9,10 @@ use std::{
 };
 
 #[test]
-#[ignore = "requires clang-23 for LLVM object emission"]
 fn links_an_actual_llvm_ssa_object() {
+    let Some(helper) = llvm::toolchain::Helper::for_tests() else {
+        return;
+    };
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let mut module = Module::default();
@@ -35,14 +37,13 @@ fn links_an_actual_llvm_ssa_object() {
         .unwrap();
     let ir = llvm::emit(module.verify().unwrap(), &[]).unwrap();
     fs::write(root.join("module.ll"), ir).unwrap();
-    let output = Command::new("clang-23")
-        .args(["-c", "-x", "ir"])
-        .arg(root.join("module.ll"))
-        .arg("-o")
-        .arg(root.join("module.o"))
-        .output()
+    helper
+        .compile_object(
+            &root.join("module.ll"),
+            &root.join("module.o"),
+            llvm::toolchain::Optimization::O3,
+        )
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
     fs::write(
         root.join("launcher.c"),
         r#"
@@ -80,6 +81,7 @@ int main(void) { uint64_t in=41,out=0,fail[3]={0}; return tessera_fn_0(&in,&out,
         identity,
         components: BTreeSet::from(["core".into()]),
         available_system_requirements: BTreeSet::new(),
+        tools: BTreeMap::new(),
     };
     let spec = runtime_package::Spec {
         identity: runtime_package::Identity {
@@ -91,6 +93,7 @@ int main(void) { uint64_t in=41,out=0,fail[3]={0}; return tessera_fn_0(&in,&out,
         components: BTreeMap::from([("core".into(), "core.o".into())]),
         component_requirements: BTreeMap::new(),
         component_dependencies: BTreeMap::new(),
+        tools: BTreeMap::new(),
     };
     runtime_package::create(&runtime, spec).unwrap();
     link(&LinkRequest {

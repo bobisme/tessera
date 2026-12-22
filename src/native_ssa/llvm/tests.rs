@@ -1,25 +1,20 @@
 use super::{
-    toolchain::{Clang, Error as ToolError, Optimization},
+    toolchain::{Error as ToolError, Helper, Optimization},
     *,
 };
 use crate::native_ssa::{
     eval::{Limits, Value, execute},
     tests::{end, nested_loops, one, plain},
 };
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
-fn clang() -> Option<Clang> {
-    match Clang::discover() {
-        Ok(clang) => Some(clang),
-        Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipping LLVM executable tests: clang-23 is unavailable");
-            None
-        }
-        Err(error) => panic!("{error}"),
-    }
-}
-
-pub(crate) fn with_clang(dir: &Path, module: &Module, source: &str) {
+pub(crate) fn with_llvm(dir: &Path, module: &Module, source: &str) {
     let verified = module.verify().unwrap();
     let admitted: Vec<_> = module
         .functions
@@ -31,26 +26,28 @@ pub(crate) fn with_clang(dir: &Path, module: &Module, source: &str) {
         assert!(emit(verified, &[]).is_err());
         assert!(emit(verified, &[("fixture_helper_v1", &Signature::default())]).is_err());
     }
-    with_clang_runtime(dir, verified, &admitted, source);
+    with_llvm_runtime(dir, verified, &admitted, source);
 }
 
-pub(in crate::native_ssa) fn with_clang_runtime(
+pub(in crate::native_ssa) fn with_llvm_runtime(
     dir: &Path,
     verified: Verified<'_>,
     admitted: &[(&str, &Signature)],
     source: &str,
 ) {
-    with_clang_libraries(dir, verified, admitted, source, &[]);
+    with_llvm_libraries(dir, verified, admitted, source, &[]);
 }
 
-fn with_clang_libraries(
+fn with_llvm_libraries(
     dir: &Path,
     verified: Verified<'_>,
     admitted: &[(&str, &Signature)],
     source: &str,
     libraries: &[&str],
 ) {
-    let Some(clang) = clang() else { return };
+    let Some(helper) = Helper::for_tests() else {
+        return;
+    };
     let ir = dir.join("kernels.ll");
     let object = dir.join("kernels.o");
     let fixture = dir.join("fixture.c");
@@ -60,8 +57,8 @@ fn with_clang_libraries(
     fs::write(&ir, text).unwrap();
     fs::write(&fixture, source).unwrap();
     for level in [Optimization::O0, Optimization::O3] {
-        clang.compile_object(&ir, &object, level).unwrap();
-        let link = Command::new("clang-23")
+        helper.compile_object(&ir, &object, level).unwrap();
+        let link = Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
             .arg(&fixture)
             .arg(&object)
@@ -223,7 +220,7 @@ fn checked_internal_calls_transport_lane_and_results_in_both_emitters() {
         let object = crate::native_ssa::clif::emit(verified, &[]).unwrap();
         crate::native_ssa::clif::tests::run_object(&object, &[outer], &main);
     }
-    with_clang(tempfile::tempdir().unwrap().path(), &module, &fixture);
+    with_llvm(tempfile::tempdir().unwrap().path(), &module, &fixture);
 
     let mut recursive = module;
     let entry = &mut recursive.functions[inner.0].body.as_mut().unwrap().blocks[1];
@@ -482,7 +479,7 @@ fn converts_signed_integers() {
     let source = format!(
         "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_0(const uint64_t *, uint64_t *, uint64_t *);\n{main}"
     );
-    with_clang(tempfile::tempdir().unwrap().path(), &module, &source);
+    with_llvm(tempfile::tempdir().unwrap().path(), &module, &source);
 }
 
 #[test]
@@ -492,7 +489,7 @@ fn checked_f32_to_i64_matches_the_reference_at_o0_and_o3() {
         "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n{main}",
         id.0
     );
-    with_clang_libraries(
+    with_llvm_libraries(
         tempfile::tempdir().unwrap().path(),
         module.verify().unwrap(),
         &[],
@@ -511,12 +508,16 @@ fn checked_exp_calls_the_c_library_at_o0_and_o3() {
     assert!(ir.contains("call double @exp(double %v0) #0"), "{ir}");
     assert!(ir.contains("attributes #0 = { nobuiltin }"), "{ir}");
     // Modules without exp keep their previous declarations.
-    assert!(!emit(nested_loops().verify().unwrap(), &[]).unwrap().contains("@exp"));
+    assert!(
+        !emit(nested_loops().verify().unwrap(), &[])
+            .unwrap()
+            .contains("@exp")
+    );
     let source = format!(
         "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n{main}",
         id.0
     );
-    with_clang_libraries(
+    with_llvm_libraries(
         tempfile::tempdir().unwrap().path(),
         verified,
         &[],
@@ -540,7 +541,7 @@ fn square_root_hypot_and_sign_bit_match_the_reference_at_o0_and_o3() {
         ));
     }
     source.push_str(&main);
-    with_clang_libraries(
+    with_llvm_libraries(
         tempfile::tempdir().unwrap().path(),
         verified,
         &[],
@@ -700,41 +701,54 @@ uint32_t fixture_helper_v1(const uint64_t *args, uint64_t *result, uint64_t *fai
 }
 "#,
     );
-    with_clang(tempfile::tempdir().unwrap().path(), &module, &source);
+    with_llvm(tempfile::tempdir().unwrap().path(), &module, &source);
 }
 
-fn fake_clang(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+fn script(dir: &Path, name: &str, body: &str) -> Helper {
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    path
+    Helper::new(path)
 }
 
 #[test]
-fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
+fn reports_a_helper_that_is_absent_fails_crashes_or_hangs() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    let error = Clang::probe(dir.join("missing")).unwrap_err();
+    let object = dir.join("out.o");
+    let run = |helper: Helper| {
+        let error = helper
+            .compile_object(&dir.join("in.ll"), &object, Optimization::O3)
+            .unwrap_err();
+        assert!(!object.exists());
+        error
+    };
+    let error = run(Helper::new(dir.join("missing")));
     assert!(matches!(error, ToolError::Launch { .. }));
     assert!(error.to_string().contains("missing"));
-    let old = fake_clang(dir, "old", "echo 'clang version 22.1.0'");
-    let error = Clang::probe(old).unwrap_err();
-    assert!(matches!(error, ToolError::Version { .. }));
-    assert!(error.to_string().contains("expected clang 23"));
-    let wrong = fake_clang(
-        dir,
-        "wrong",
-        "case $1 in --version) echo 'clang version 23.1.7';; *) echo aarch64-unknown-linux-gnu;; esac",
+    let error = run(script(dir, "fails", "echo 'bad module' >&2; exit 7"));
+    assert!(matches!(error, ToolError::Failed { .. }));
+    assert!(error.to_string().contains("exit status: 7"), "{error}");
+    assert!(error.to_string().contains("bad module"), "{error}");
+    let error = run(script(dir, "crashes", "kill -SEGV $$"));
+    assert_eq!(error.to_string(), "tessera-llvm was ended by signal 11");
+    let (cpu, wall) = (Duration::from_secs(9), Duration::from_millis(200));
+    let start = Instant::now();
+    let error = run(script(dir, "hangs", "exec /bin/sleep 60").limits(cpu, wall));
+    assert_eq!(
+        error.to_string(),
+        "tessera-llvm did not finish within 0.2 seconds"
     );
-    let error = Clang::probe(wrong).unwrap_err();
-    assert!(matches!(error, ToolError::Target { .. }));
-    assert!(error.to_string().contains("aarch64-unknown-linux-gnu"));
-    let broken = fake_clang(dir, "broken", "echo 'driver error' >&2; exit 7");
-    let error = Clang::probe(broken).unwrap_err();
-    assert!(matches!(error, ToolError::Command { .. }), "{error:?}");
-    assert!(error.to_string().contains("driver error"));
+    assert!(start.elapsed() < Duration::from_secs(30));
+}
 
-    let Some(clang) = clang() else { return };
+#[test]
+fn refuses_modules_that_are_malformed_invalid_or_for_another_target() {
+    let Some(helper) = Helper::for_tests() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let ir = dir.join("bad.ll");
     let object = dir.join("bad.o");
     for (input, expected) in [
@@ -744,11 +758,11 @@ fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
         ),
         (
             "target triple = \"aarch64-unknown-linux-gnu\"\ndefine void @f() { ret void }".into(),
-            "overriding the module target triple",
+            "the module is for target 'aarch64-unknown-linux-gnu'",
         ),
         (
             format!(
-                "target triple = \"{TARGET}\"\ndefine i64 @f(i1 %flag) {{
+                "target datalayout = \"{DATA_LAYOUT}\"\ntarget triple = \"{TARGET}\"\ndefine i64 @f(i1 %flag) {{
             entry: br i1 %flag, label %yes, label %join
             yes: %v = add i64 1, 2\n br label %join
             join: ret i64 %v
@@ -756,12 +770,16 @@ fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
             ),
             "does not dominate",
         ),
+        (
+            format!("target triple = \"{TARGET}\"\ndefine void @f() {{ ret void }}"),
+            "the module has data layout",
+        ),
     ] {
         fs::write(&ir, input).unwrap();
-        let error = clang
+        let error = helper
             .compile_object(&ir, &object, Optimization::O0)
             .unwrap_err();
-        assert!(matches!(error, ToolError::Command { .. }));
+        assert!(matches!(error, ToolError::Failed { .. }));
         assert!(error.to_string().contains(expected), "{error}");
         assert!(!object.exists());
     }

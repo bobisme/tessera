@@ -81,4 +81,4 @@ It links and runs a consumer inside a private network/filesystem namespace with
 the Rust/Cargo launcher and `nm` masked. Test emitter and launcher objects are independent
 C fixtures using the emitter's `tessera_fn_0` word-array convention.
 A separately ignored test emits and links a real
-LLVM SSA object using `clang-23`.
+LLVM SSA object using the [LLVM helper](native-backend-guide.md#build-the-llvm-helper).

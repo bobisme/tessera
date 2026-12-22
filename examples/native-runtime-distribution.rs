@@ -1,6 +1,9 @@
-//! Build the v1 core and native launcher once when assembling a distribution.
+//! Build the v1 core and native launcher once when assembling a distribution,
+//! and include the LLVM helper that `runtime/native_llvm/build.py` built.
 #[path = "../runtime/native_cpu/build_launcher.rs"]
 mod launcher_build;
+#[path = "../runtime/native_llvm/locate.rs"]
+pub(crate) mod llvm_helper;
 #[path = "../src/native_runtime_package.rs"]
 mod package;
 use package::{Identity, Requirement, Spec};
@@ -12,13 +15,16 @@ use std::{
     process::{Command, ExitCode},
 };
 use tessera::native_build::{
-    LAUNCHER_COMPONENT as LAUNCHER, PROVIDER_COMPONENT as PROVIDER, TASK_CONTINUATION_FEATURE,
+    LAUNCHER_COMPONENT as LAUNCHER, LLVM_HELPER, LLVM_HELPER_FEATURE,
+    PROVIDER_COMPONENT as PROVIDER, TASK_CONTINUATION_FEATURE,
     TASK_LAUNCHER_COMPONENT as TASK_LAUNCHER,
 };
 
 const LAUNCHER_FILE: &str = "launcher-v1.o";
 const PROVIDER_FILE: &str = "provider-launcher-v1.o";
 const TASK_LAUNCHER_FILE: &str = "task-launcher-v1.o";
+/// Licenses of the code inside the helper.
+const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
 
 fn executable(name: &str) -> Result<PathBuf, String> {
@@ -80,6 +86,14 @@ fn build_in(
         return Err(format!("unsupported distribution target {target}"));
     }
     let cc = executable(compiler)?;
+    let helper = match llvm_helper::find(&source.with_file_name("../..")) {
+        Ok(path) => Some(path),
+        Err(error) if llvm_helper::required() => return Err(error),
+        Err(error) => {
+            eprintln!("this package cannot build with --backend llvm: {error}");
+            None
+        }
+    };
     let triple = output(&cc, &["-dumpmachine"])?;
     let triple = String::from_utf8(triple).map_err(|e| e.to_string())?;
     if !matches!(
@@ -192,7 +206,19 @@ fn build_in(
         digest.update(flag.as_bytes());
         digest.update([0]);
     }
-    let identity = Identity {
+    if let Some(helper) = &helper {
+        let version = String::from_utf8_lossy(&output(helper, &["--version"])?).into_owned();
+        if !version.starts_with(llvm_helper::VERSION) {
+            return Err(format!(
+                "{} is {:?}, expected {:?}",
+                helper.display(),
+                version.trim(),
+                llvm_helper::VERSION
+            ));
+        }
+        digest.update(fs::read(helper).map_err(|e| format!("read {}: {e}", helper.display()))?);
+    }
+    let mut identity = Identity {
         target: target.into(),
         features: BTreeSet::from([
             "base".into(),
@@ -222,14 +248,18 @@ fn build_in(
             digest.finalize()
         ),
     };
-    let files = [
+    let mut files = vec![
         "cpu-core-v1.o",
         LAUNCHER_FILE,
         PROVIDER_FILE,
         TASK_LAUNCHER_FILE,
         "runtime-manifest.json",
     ];
-    for name in files {
+    if helper.is_some() {
+        identity.features.insert(LLVM_HELPER_FEATURE.into());
+        files.extend([LLVM_HELPER, LLVM_NOTICES_FILE]);
+    }
+    for name in &files {
         match fs::symlink_metadata(root.join(name)) {
             Ok(_) => {
                 return Err(format!(
@@ -297,6 +327,18 @@ fn build_in(
             .arg(&archive),
     )?;
     checked(Command::new(strip).args(STRIP_FLAGS).arg(&provider_object))?;
+    let mut tools = BTreeMap::new();
+    if let Some(helper) = &helper {
+        let staged = stage.join(LLVM_HELPER);
+        // Tests share one read-only file instead of copying 38 MB each.
+        if shared.is_none() || fs::hard_link(helper, &staged).is_err() {
+            fs::copy(helper, &staged).map_err(|e| format!("stage {LLVM_HELPER}: {e}"))?;
+        }
+        let notices = runtime_dir.join("../native_llvm/NOTICES.txt");
+        fs::copy(&notices, stage.join(LLVM_NOTICES_FILE))
+            .map_err(|e| format!("stage {}: {e}", notices.display()))?;
+        tools.insert(LLVM_HELPER.into(), LLVM_HELPER.into());
+    }
     let system = BTreeSet::from(["x86_64-linux-gnu-sysv".to_string()]);
     package::create(
         stage,
@@ -315,14 +357,22 @@ fn build_in(
                 (TASK_LAUNCHER.into(), system.clone()),
             ]),
             component_dependencies: BTreeMap::new(),
+            tools,
         },
     )?;
     let manifest = fs::read(stage.join("runtime-manifest.json")).map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
+    let mut tools = BTreeMap::new();
+    if helper.is_some() {
+        let sha256 = value["tools"][LLVM_HELPER]["sha256"].as_str();
+        let sha256 = sha256.ok_or("the manifest does not record the LLVM helper")?;
+        tools.insert(LLVM_HELPER.into(), sha256.into());
+    }
     let requirement = Requirement {
         identity: serde_json::from_value(value["identity"].clone()).map_err(|e| e.to_string())?,
         components: BTreeSet::from(["cpu-core-v1".into(), LAUNCHER.into()]),
         available_system_requirements: system,
+        tools,
     };
     package::verify(stage, &requirement)?;
     for file in files {

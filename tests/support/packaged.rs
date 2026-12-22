@@ -17,7 +17,6 @@ use std::{
 
 const TESSERA: &str = env!("CARGO_BIN_EXE_tessera");
 const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
-const NATIVE: [&str; 2] = ["cranelift", "llvm"];
 
 pub fn call(command: &mut Command, input: &str) -> Output {
     let mut child = command
@@ -107,7 +106,7 @@ impl Packaged {
         let stock = program.stock.then_some("rust");
         let binaries: Vec<_> = stock
             .into_iter()
-            .chain(NATIVE)
+            .chain(distribution::llvm_helper::backends())
             .map(|backend| {
                 let (built, binary) = self.build(program, backend);
                 assert!(built.status.success(), "{name} {backend}: {built:?}");
@@ -187,7 +186,7 @@ impl Packaged {
         }
         let reference = call(&mut reference, input.1);
         assert!(reference.status.success(), "{name}: {reference:?}");
-        for backend in NATIVE {
+        for backend in distribution::llvm_helper::backends() {
             let (built, binary) = self.build(program, backend);
             assert_eq!(built.status.code(), Some(1), "{name} {backend}: {built:?}");
             assert!(built.stdout.is_empty() && !binary.exists(), "{name}");

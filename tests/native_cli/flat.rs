@@ -480,7 +480,9 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
         (&text_runtime, &text_manifest),
     ] {
         fs::create_dir(directory).unwrap();
-        for component in manifest["components"].as_object().unwrap().values() {
+        let helpers = manifest["tools"].as_object();
+        let components = manifest["components"].as_object().unwrap().iter();
+        for (_, component) in components.chain(helpers.into_iter().flatten()) {
             let file = component["file"].as_str().unwrap();
             fs::hard_link(runtime.join(file), directory.join(file)).unwrap();
         }

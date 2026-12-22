@@ -39,6 +39,14 @@ The builder prints a JSON consumer requirement. The manifest includes:
   the default components. The compiler selects the provider launcher for
   `--native-effects` and the task launcher for `--native-tasks`.
 
+If a [LLVM helper](native-backend-guide.md#build-the-llvm-helper) has been
+built, the package also has the feature `llvm-helper-v1`, the program
+`tessera-llvm`, and `tessera-llvm-NOTICES.txt` with the licenses of the code
+inside it. The manifest lists the program under `tools` with its size and
+digest, and the requirement pins the same digest. A tool is not a component:
+nothing links it, and `verify` does not read it. Only `--backend llvm` does,
+once per build, just before it runs the program.
+
 The consumer must supply an independently trusted expected identity and its
 available system requirements. A requirement copied blindly from an
 untrusted manifest is not a compatibility or authenticity check. All

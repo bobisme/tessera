@@ -30,10 +30,9 @@ fn stage_host(
             let ir = llvm::emit(module, &admitted).map_err(|e| stage(&e))?;
             let path = scratch.join("kernel.ll");
             fs::write(&path, ir).map_err(|e| stage(&e))?;
-            llvm::toolchain::Clang::discover()
-                .and_then(|clang| {
-                    clang.compile_object(&path, &object, llvm::toolchain::Optimization::O3)
-                })
+            llvm::toolchain::Helper::for_tests()
+                .ok_or("no LLVM helper")?
+                .compile_object(&path, &object, llvm::toolchain::Optimization::O3)
                 .map_err(|e| stage(&e))?;
         }
         Backend::Cranelift => {
@@ -195,7 +194,7 @@ fn cranelift_task_ownership_probe() {
 
 #[test]
 fn llvm_task_ownership_probe() {
-    if Command::new("clang-23").arg("--version").output().is_ok() {
+    if llvm::toolchain::Helper::for_tests().is_some() {
         check_backend(Backend::Llvm);
     }
 }

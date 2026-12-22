@@ -207,12 +207,12 @@ fn static_scheduler_links_and_runs_both_emitted_objects() {
     for backend in [Backend::Cranelift, Backend::Llvm] {
         match backend {
             Backend::Llvm => {
-                let Ok(clang) = llvm::toolchain::Clang::discover() else {
+                let Some(helper) = llvm::toolchain::Helper::for_tests() else {
                     continue;
                 };
                 let path = dir.path().join("kernel.ll");
                 fs::write(&path, llvm::emit(module, &admitted).unwrap()).unwrap();
-                clang
+                helper
                     .compile_object(&path, &object, llvm::toolchain::Optimization::O3)
                     .unwrap();
             }

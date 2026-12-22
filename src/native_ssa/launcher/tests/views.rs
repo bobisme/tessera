@@ -51,7 +51,11 @@ fn explanations_show_view_actions_and_fusion_barriers() {
 fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
-    fs::write(&entry, "main(xs) ← (xs → take 2) + (xs → take 2 → take 1 → sum)\n").unwrap();
+    fs::write(
+        &entry,
+        "main(xs) ← (xs → take 2) + (xs → take 2 → take 1 → sum)\n",
+    )
+    .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     linked
         .with_native_launcher(false, false, |_, launcher, _| {
@@ -71,7 +75,11 @@ fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
                 .collect::<Vec<_>>();
             assert_eq!(
                 takes,
-                [(0, 2, " (from %0)"), (0, 2, " (from %0)"), (2, 1, " (from %2)")]
+                [
+                    (0, 2, " (from %0)"),
+                    (0, 2, " (from %0)"),
+                    (2, 1, " (from %2)")
+                ]
             );
             // The 8-byte prefix follows the action, source slot and a zero
             // operand count. A nonzero operand count or a truncated prefix
@@ -94,13 +102,13 @@ fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
             assert!(array_wire::Array::decode(&action_only).is_none());
         })
         .unwrap();
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let launcher = distribution_launcher(dir.path());
     let reference = linked.composite_program().unwrap();
-    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         for input in [&b"1 2 3"[..], b"1", b"", b"9223372036854775807 0 5"] {
             let mut command = Command::new(&executable);
             command.arg("--json");
@@ -152,8 +160,8 @@ fn take_metadata_is_strict_and_the_emitted_view_copies_nothing() {
 
 #[test]
 fn emitted_reshape_and_slice_views_match_interpreter() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -247,7 +255,7 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(" ");
-        for executable in application(&root, &launcher, &linked, clang.as_ref(), false) {
+        for executable in application(&root, &launcher, &linked, helper.as_ref(), false) {
             let mut command = Command::new(&executable);
             command.arg("--json");
             if !dims.is_empty() {
@@ -295,8 +303,8 @@ fn emitted_reshape_and_slice_views_match_interpreter() {
 
 #[test]
 fn fused_slice_reads_logical_values_without_reusing_shared_roots() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -314,7 +322,7 @@ fn fused_slice_reads_logical_values_without_reusing_shared_roots() {
         })
         .unwrap();
     let launcher = distribution_launcher(dir.path());
-    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), true) {
+    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), true) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=4"]);
         command.env("TESSERA_NATIVE_REUSE", "1");
@@ -330,8 +338,8 @@ fn fused_slice_reads_logical_values_without_reusing_shared_roots() {
 
 #[test]
 fn emitted_floating_slice_reshape_matches_reference() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -349,7 +357,7 @@ fn emitted_floating_slice_reshape_matches_reference() {
             reference.run_real_with_failure(&[1.0, -0.0, 3.5, 4.0, 5.0, 6.0], "m=2,n=3", false)
         }
         .unwrap();
-        for executable in application(&root, &launcher, &linked, clang.as_ref(), false) {
+        for executable in application(&root, &launcher, &linked, helper.as_ref(), false) {
             let mut command = Command::new(&executable);
             command.args(["--dims", "m=2,n=3"]);
             command.env("TESSERA_NATIVE_REUSE", "1");
@@ -365,8 +373,8 @@ fn emitted_floating_slice_reshape_matches_reference() {
 
 #[test]
 fn executable_flatten_views_keep_shared_roots_and_staging() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -391,7 +399,7 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
     for fused in [false, true] {
         let root = dir.path().join(if fused { "fused" } else { "ordered" });
         fs::create_dir(&root).unwrap();
-        for executable in application(&root, &launcher, &linked, clang.as_ref(), fused) {
+        for executable in application(&root, &launcher, &linked, helper.as_ref(), fused) {
             let mut command = Command::new(&executable);
             command.args(["--dims", "m=2,n=3"]);
             command.env("TESSERA_TEST_ARRAY_ALLOCATIONS", "1");
@@ -436,8 +444,8 @@ fn executable_flatten_views_keep_shared_roots_and_staging() {
 
 #[test]
 fn materialized_view_is_retained_when_reuse_is_requested() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -449,7 +457,7 @@ fn materialized_view_is_retained_when_reuse_is_requested() {
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
         command.env("TESSERA_NATIVE_REUSE", "1");
@@ -468,8 +476,8 @@ fn materialized_view_is_retained_when_reuse_is_requested() {
 
 #[test]
 fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -494,7 +502,7 @@ fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
     for fused in [false, true] {
         let root = dir.path().join(if fused { "fused" } else { "ordered" });
         fs::create_dir(&root).unwrap();
-        for executable in application(&root, &launcher, &linked, clang.as_ref(), fused) {
+        for executable in application(&root, &launcher, &linked, helper.as_ref(), fused) {
             let mut command = Command::new(&executable);
             command.args(["--dims", "m=2,n=2"]);
             command.env("TESSERA_NATIVE_REUSE", "1");
@@ -601,8 +609,8 @@ fn decoder_rejects_a_tape_that_reads_an_unretained_slot() {
 
 #[test]
 fn emitted_square_reverse_accumulates_shared_target() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -618,8 +626,8 @@ fn emitted_square_reverse_accumulates_shared_target() {
         let fused_root = root.join("fused");
         fs::create_dir(&ordered_root).unwrap();
         fs::create_dir(&fused_root).unwrap();
-        let ordered = application(&ordered_root, &launcher, &linked, clang.as_ref(), false);
-        let fused = application(&fused_root, &launcher, &linked, clang.as_ref(), true);
+        let ordered = application(&ordered_root, &launcher, &linked, helper.as_ref(), false);
+        let fused = application(&fused_root, &launcher, &linked, helper.as_ref(), true);
         assert!(!ordered.is_empty());
         for (ordered, fused) in ordered.iter().zip(&fused) {
             let mut a = Command::new(ordered);
@@ -674,8 +682,8 @@ fn emitted_square_reverse_accumulates_shared_target() {
 
 #[test]
 fn emitted_square_reverse_through_retained_view() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -687,7 +695,7 @@ fn emitted_square_reverse_through_retained_view() {
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
         command.env("TESSERA_NATIVE_REUSE", "1");
@@ -703,8 +711,8 @@ fn emitted_square_reverse_through_retained_view() {
 
 #[test]
 fn view_only_entry_returns_without_staging() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -716,7 +724,7 @@ fn view_only_entry_returns_without_staging() {
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let launcher = distribution_launcher(dir.path());
-    for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+    for executable in application(dir.path(), &launcher, &linked, helper.as_ref(), false) {
         let mut command = Command::new(&executable);
         command.args(["--dims", "m=2,n=2"]);
         command.env("TESSERA_NATIVE_REUSE", "1");

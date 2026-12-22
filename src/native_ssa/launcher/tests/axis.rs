@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -84,7 +84,7 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(" ");
-        for exe in application(&root, &launcher, &linked, clang.as_ref(), false) {
+        for exe in application(&root, &launcher, &linked, helper.as_ref(), false) {
             let output = invoke(
                 Command::new(exe).args(["--json", "--dims", dims]),
                 text.as_bytes(),
@@ -109,8 +109,8 @@ fn ordered_axis_reductions_match_interpreter_on_packaged_emitters() {
 
 #[test]
 fn floating_axis_sum_matches_reference_and_failure() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -126,7 +126,7 @@ fn floating_axis_sum_matches_reference_and_failure() {
         .unwrap();
         let linked = Project::load(&path).unwrap().link().unwrap();
         let program = linked.composite_program().unwrap();
-        let executables = application(&root, &launcher, &linked, clang.as_ref(), false);
+        let executables = application(&root, &launcher, &linked, helper.as_ref(), false);
         for input in ["1 -0 3.5 4", "3.4e38 1 3.4e38 2"] {
             let values = input
                 .split_whitespace()

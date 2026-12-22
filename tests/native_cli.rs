@@ -17,6 +17,8 @@ mod effects;
 mod files;
 #[path = "native_cli/flat.rs"]
 mod flat;
+#[path = "native_cli/llvm_helper.rs"]
+mod llvm_helper;
 #[path = "native_cli/moves.rs"]
 mod moves;
 #[path = "native_cli/nested.rs"]
@@ -69,7 +71,7 @@ fn test_linker() -> &'static str {
 }
 
 /// The driver and linkers that a native build may use, and nothing else.
-fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
+fn tool_path(root: &Path, name: &str) -> PathBuf {
     let directory = root.join(name);
     fs::create_dir(&directory).unwrap();
     for tool_name in ["cc", "ld"] {
@@ -78,13 +80,10 @@ fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
     if let Some(mold) = tool("ld.mold").filter(|_| test_linker() != "absent") {
         symlink(mold, directory.join("ld.mold")).unwrap();
     }
-    if clang {
-        symlink(tool("clang-23").unwrap(), directory.join("clang-23")).unwrap();
-    }
     let found = Command::new("/bin/sh")
         .args([
             "-c",
-            "! command -v rustc && ! command -v cargo && ! command -v nm && ! command -v as && ! command -v readelf",
+            "! command -v clang-23 && ! command -v rustc && ! command -v cargo && ! command -v nm && ! command -v as && ! command -v readelf",
         ])
         .env("PATH", &directory)
         .status()
@@ -123,7 +122,7 @@ fn success(result: &Output) {
 #[test]
 fn stock_text_build_uses_rustc_without_cargo() {
     let dir = tempfile::tempdir().unwrap();
-    let path = tool_path(dir.path(), "rustc-only", false);
+    let path = tool_path(dir.path(), "rustc-only");
     symlink(tool("readelf").unwrap(), path.join("readelf")).unwrap();
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
@@ -263,8 +262,9 @@ const REFUSED_PRODUCTS: &[(&str, &str, &str)] = &[
 /// Every test owns one, so tests run in any order and in parallel.
 struct Packaged {
     dir: tempfile::TempDir,
-    no_clang: PathBuf,
-    clang: Option<PathBuf>,
+    tools: PathBuf,
+    /// The runtime package includes the LLVM helper.
+    llvm: bool,
 }
 
 impl Packaged {
@@ -369,13 +369,9 @@ impl Packaged {
         let missing_text_requirement = root.join("no-text-requirement.json");
         fs::write(&missing_text_requirement, missing_text.to_string()).unwrap();
 
-        let no_clang = tool_path(root, "no-clang", false);
-        let clang = tool("clang-23").map(|_| tool_path(root, "llvm-tools", true));
-        Self {
-            dir,
-            no_clang,
-            clang,
-        }
+        let tools = tool_path(root, "tools");
+        let llvm = root.join("runtime/tessera-llvm").is_file();
+        Self { dir, tools, llvm }
     }
 
     fn root(&self) -> &Path {
@@ -385,8 +381,8 @@ impl Packaged {
     /// Tools for a backend, or `None` if this host or build cannot run it.
     fn tools(&self, backend: &str) -> Option<&Path> {
         match backend {
-            "cranelift" => cfg!(feature = "native-cranelift").then_some(self.no_clang.as_path()),
-            "llvm" => self.clang.as_deref(),
+            "cranelift" => cfg!(feature = "native-cranelift").then_some(self.tools.as_path()),
+            "llvm" => self.llvm.then_some(self.tools.as_path()),
             _ => unreachable!("{backend}"),
         }
     }
@@ -496,7 +492,7 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     };
     let without = root.join(format!("{backend}-without-mold"));
     fs::create_dir(&without).unwrap();
-    for name in ["cc", "ld", "clang-23"] {
+    for name in ["cc", "ld"] {
         if path.join(name).exists() {
             symlink(path.join(name), without.join(name)).unwrap();
         }
@@ -868,7 +864,7 @@ fn csv_files_on_cranelift() {
 }
 
 #[test]
-#[ignore = "clang needs over a minute for one large function (bn-2f6o)"]
+#[ignore = "LLVM needs over a minute for one large function (bn-2f6o)"]
 fn csv_files_on_llvm() {
     on_backend("llvm", csv_files);
 }
@@ -1395,20 +1391,15 @@ fn unavailable_backends_and_altered_packages() {
     let source = root.join("main.tes");
     let runtime = root.join("runtime");
     let requirement = root.join("requirement.json");
-    let no_clang = packaged.no_clang.clone();
+    let tools = packaged.tools.clone();
     let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
         packaged.build(backend, input, destination, path)
     };
-    for (backend, message) in [
-        ("llvm", "clang-23"),
-        ("cranelift", "without the native-cranelift feature"),
-    ] {
-        if backend == "cranelift" && cfg!(feature = "native-cranelift") {
-            continue;
-        }
+    if !cfg!(feature = "native-cranelift") {
+        let (backend, message) = ("cranelift", "without the native-cranelift feature");
         let destination = root.join("unavailable");
         let missing = || {
-            build(backend, &source, &destination, &no_clang)
+            build(backend, &source, &destination, &tools)
                 .arg("--json")
                 .output()
                 .unwrap()
@@ -1434,7 +1425,7 @@ fn unavailable_backends_and_altered_packages() {
         .arg(&runtime)
         .arg("--runtime-requirement")
         .arg(&scalar_requirement)
-        .env("PATH", &no_clang)
+        .env("PATH", &tools)
         .output()
         .unwrap();
     assert!(!error.status.success() && !rejected.exists());
@@ -1448,7 +1439,7 @@ fn unavailable_backends_and_altered_packages() {
     *bytes.last_mut().unwrap() ^= 1;
     fs::write(&launcher, bytes).unwrap();
     let rejected = root.join("corrupt-launcher");
-    let error = build("llvm", &source, &rejected, &no_clang)
+    let error = build("llvm", &source, &rejected, &tools)
         .arg("--json")
         .output()
         .unwrap();

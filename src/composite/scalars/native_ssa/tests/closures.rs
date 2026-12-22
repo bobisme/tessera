@@ -173,7 +173,7 @@ fn rejects_buffer_capture_before_consuming_native_ssa() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn run_objects(dir: &std::path::Path, module: crate::native_ssa::Verified<'_>, source: &str) {
-    crate::native_ssa::llvm::tests::with_clang(dir, &module, source);
+    crate::native_ssa::llvm::tests::with_llvm(dir, &module, source);
     #[cfg(feature = "native-cranelift")]
     {
         fs::write(dir.join("fixture.c"), source).unwrap();

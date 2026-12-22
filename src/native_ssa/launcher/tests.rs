@@ -4,7 +4,7 @@ mod launcher_build;
 use crate::{
     FailureClass,
     modules::{EffectBindings, EffectGrants, Project, VirtualProvider},
-    native_ssa::llvm::toolchain::{Clang, Error as ToolError, Optimization},
+    native_ssa::llvm::toolchain::{Helper, Optimization},
 };
 use std::{
     env, fs,
@@ -132,8 +132,8 @@ fn verified_reuse_on_real_array_launcher() {
         .unwrap();
 
     let launcher = distribution_launcher(dir.path());
-    let clang = Clang::discover().ok();
-    let executables = application(dir.path(), &launcher, &linked, clang.as_ref(), false);
+    let helper = Helper::for_tests();
+    let executables = application(dir.path(), &launcher, &linked, helper.as_ref(), false);
     assert!(!executables.is_empty());
     for executable in executables {
         let baseline = invoke(
@@ -226,8 +226,8 @@ fn reuse_falls_back_for_incompatible_or_unsupported_array_plans() {
                 })
                 .unwrap();
         }
-        let clang = Clang::discover().ok();
-        for executable in application(&root, &launcher, &linked, clang.as_ref(), false) {
+        let helper = Helper::for_tests();
+        for executable in application(&root, &launcher, &linked, helper.as_ref(), false) {
             let a = invoke(Command::new(&executable).args(&flags), input);
             let b = invoke(
                 Command::new(&executable)
@@ -263,8 +263,8 @@ mod views;
 
 #[test]
 fn fusion_metadata_refuses_reuse_without_disabling_fusion() {
-    let clang = Clang::discover().ok();
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -293,7 +293,7 @@ fn fusion_metadata_refuses_reuse_without_disabling_fusion() {
         })
         .unwrap();
     let launcher = distribution_launcher(dir.path());
-    let executables = application(dir.path(), &launcher, &linked, clang.as_ref(), true);
+    let executables = application(dir.path(), &launcher, &linked, helper.as_ref(), true);
     assert!(!executables.is_empty());
     for executable in executables {
         let mut baseline = Command::new(&executable);
@@ -384,7 +384,7 @@ fn application(
     root: &Path,
     launcher_object: &Path,
     linked: &Linked,
-    clang: Option<&Clang>,
+    helper: Option<&Helper>,
     fuse: bool,
 ) -> Vec<PathBuf> {
     let mut destinations = Vec::new();
@@ -394,11 +394,11 @@ fn application(
             fs::write(&metadata_object, launcher.object().unwrap()).unwrap();
 
             let mut kernels = Vec::new();
-            if let Some(clang) = clang {
+            if let Some(helper) = helper {
                 let source = root.join("kernel.ll");
                 let object = root.join("llvm.o");
                 fs::write(&source, llvm::emit(module, &[]).unwrap()).unwrap();
-                clang
+                helper
                     .compile_object(&source, &object, Optimization::O3)
                     .unwrap();
                 kernels.push(object);
@@ -532,15 +532,8 @@ fn compare(
 
 #[test]
 fn precompiled_launcher_matches_stock_for_linked_programs() {
-    let clang = match Clang::discover() {
-        Ok(clang) => Some(clang),
-        Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipping LLVM launcher comparisons: clang-23 is unavailable");
-            None
-        }
-        Err(error) => panic!("{error}"),
-    };
-    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+    let helper = Helper::for_tests();
+    if helper.is_none() && !cfg!(feature = "native-cranelift") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -604,7 +597,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
         fs::write(&entry, source).unwrap();
         fs::write(root.join("helper.tes"), "pub over(x) : Int → Int ← x + 1\n").unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
-        let executables = application(&root, &launcher, &linked, clang.as_ref(), false);
+        let executables = application(&root, &launcher, &linked, helper.as_ref(), false);
         for executable in executables {
             for input in inputs {
                 for json in [false, true] {
@@ -655,8 +648,8 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
             }
         }
     }
-    array_applications_match_stock(dir.path(), &launcher, clang.as_ref());
-    fusion::applications_match_ordered(dir.path(), &launcher, clang.as_ref());
+    array_applications_match_stock(dir.path(), &launcher, helper.as_ref());
+    fusion::applications_match_ordered(dir.path(), &launcher, helper.as_ref());
 }
 
 fn unsupported_scalar_flags(executable: &Path) {
@@ -711,7 +704,7 @@ fn linked_scalar_launcher_rejects_vector_array_and_effectful_entries() {
     }
 }
 
-fn array_applications_match_stock(root: &Path, launcher: &Path, clang: Option<&Clang>) {
+fn array_applications_match_stock(root: &Path, launcher: &Path, helper: Option<&Helper>) {
     let Some(stock) = env::var_os("TESSERA_STOCK_EXE") else {
         eprintln!("set TESSERA_STOCK_EXE to compare real array executables against stock");
         return;
@@ -836,7 +829,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, clang: Option<&C
             .unwrap()
             .link()
             .unwrap_or_else(|error| panic!("{source}: {error}"));
-        for executable in application(&root, launcher, &linked, clang, false) {
+        for executable in application(&root, launcher, &linked, helper, false) {
             for (input, args) in *rows {
                 for json in [false, true] {
                     let mut native = Command::new(&executable);
