@@ -155,6 +155,7 @@ fn build_in(
         source.with_file_name("effects_wire.rs"),
         source.with_file_name("stdio_v1.rs"),
         runtime_dir.join("../../src/array_view.rs"),
+        runtime_dir.join("../../src/vector_input.rs"),
         runtime_dir.join("../../src/observe/array_paths.rs"),
         runtime_dir.join("../../src/composite/arrays/runtime.rs"),
         runtime_dir.join("../../src/composite/arrays/failure.rs"),

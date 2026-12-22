@@ -10,6 +10,7 @@ fn main() -> std::process::ExitCode {
             return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "integer kernels take arguments from stdin"));
         }
         let input = native_stdin()?;
+        let input = vector_words(&input).unwrap_or(input);
         let xs = input.split_whitespace().map(str::parse::<i64>).collect::<Result<Vec<_>, _>>()
             .map_err(|error| {
                 let (line, word) = input.lines().enumerate()
@@ -157,6 +158,7 @@ impl CpuArtifact {
             &[
                 include_str!("../failure_class.rs"),
                 include_str!("native_failure.rs"),
+                include_str!("../vector_input.rs"),
             ],
         );
     }

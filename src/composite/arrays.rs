@@ -1742,6 +1742,12 @@ impl Plan {
                     array_runtime::run_observed(xs,dims,recorder)}\n",
             );
         }
+        writeln!(
+            artifact.rust,
+            "const VECTOR: bool = {};",
+            self.takes_vector()
+        )
+        .unwrap();
         artifact.include("array_driver", &[r#"
 use array_runtime::Scalar;
 pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
@@ -1755,6 +1761,7 @@ fn main()->std::process::ExitCode{
             _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "expected --dims m=2,n=3")),
         };
         let raw = native_stdin()?;
+        let raw = VECTOR.then(|| vector_words(&raw)).flatten().unwrap_or(raw);
         let xs = raw.split_whitespace().map(str::parse::<Scalar>).collect::<Result<Vec<_>,_>>()
             .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
         array_runtime::run(&xs, dims)
@@ -1762,6 +1769,10 @@ fn main()->std::process::ExitCode{
 }
 "#]);
         artifact
+    }
+
+    fn takes_vector(&self) -> bool {
+        matches!(&*self.inputs, [input] if input.shape.len() == 1)
     }
 
     fn rust_module(
@@ -2232,6 +2243,11 @@ impl Program {
         }
     }
 
+    /// Whether an entry outside the scalar backend has one vector as input.
+    #[doc(hidden)]
+    pub fn takes_vector(&self) -> bool {
+        self.arrays.as_ref().is_none_or(Plan::takes_vector)
+    }
     pub fn f32_inputs(&self) -> bool {
         self.arrays.as_ref().is_some_and(|p| p.inputs[0].single)
     }

@@ -290,6 +290,9 @@ elements, and dense inputs use nested JSON arrays in axis order. Collection
 types in this interpreter support literal extents and `_`. General ranked
 array kernels with symbolic dimensions use the [array backend](ARRAYS.md).
 
+An entry whose only input is one `Vec` of numbers reads either form, whichever
+backend its body selects: `1 2 3` or `[[1,2,3]]`.
+
 ### Single-use streams
 
 The CPU scalar interpreter can construct streams from a sequence or vector

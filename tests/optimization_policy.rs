@@ -206,7 +206,7 @@ fn strict_cli_explains_its_refusal_and_matches_ordered_fusion_outcomes() {
     let array = cli(
         &[
             "run",
-            "tests/fixtures/backends/sum-f32.tes",
+            "tests/fixtures/backends/unary-failure-index.tes",
             "--strict-opt",
             "--json",
         ],

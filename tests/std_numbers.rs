@@ -169,3 +169,21 @@ fn an_unknown_name_points_to_the_module_that_has_it() {
         assert!(text.contains(import), "{text}");
     }
 }
+
+#[test]
+fn a_minus_can_start_the_line_after_a_binding() {
+    for (body, expected) in [
+        ("y ← b\n  -a", "-3"),
+        ("y ← b\n  -(a + y)", "-4"),
+        ("y ← b\n  -1", "-1"),
+        ("y ← b\n  z ← -y\n  −z", "1"),
+        // Deeper lines and open brackets still continue the binding.
+        ("y ← b\n    - a\n  y", "-2"),
+        ("y ← (b\n  - a)\n  y", "-2"),
+        ("b\n    - a", "-2"),
+        ("y ← match a\n    3 → b\n    _ → 0\n  -y", "-1"),
+    ] {
+        let source = format!("f(a: Int, b: Int) → Int ←\n  {body}\nmain(u: Int) → Int ← f(u, 1)\n");
+        assert_result(&source, "3", expected);
+    }
+}

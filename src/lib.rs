@@ -11,6 +11,8 @@ pub mod cases;
 pub mod catalogue;
 mod check;
 mod task;
+#[doc(hidden)]
+pub mod vector_input;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
 mod contract;

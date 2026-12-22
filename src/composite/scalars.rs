@@ -1793,8 +1793,11 @@ pub(crate) fn signature(sig: &str) -> bool {
 
 pub(crate) fn interpreter_signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
-            && Kind::parse(result).is_some()
+        let known = |ty: &str| {
+            let erased = symbolic::without_names(ty);
+            Kind::parse(erased.as_deref().unwrap_or(ty)).is_some()
+        };
+        products::split(args, '×').all(known) && known(result)
     })
 }
 
@@ -1802,7 +1805,7 @@ pub(crate) fn has_repetition(body: &str) -> bool {
     source::scan(body).tokens.iter().any(|token| {
         token.kind == source::Kind::Name && {
             let name = &body[token.span.clone()];
-            name == "for" || Repetition::named(name).is_some()
+            matches!(name, "for" | "match") || Repetition::named(name).is_some()
         }
     })
 }
@@ -2124,7 +2127,8 @@ impl Plan {
         let (args, ret) = sig
             .split_once('→')
             .ok_or("expected scalar inputs → output")?;
-        let extent_signature = if symbolic::heterogeneous_inputs(args) {
+        let named = products::split(args, '×').any(|arg| symbolic::without_names(arg).is_some());
+        let extent_signature = if named || symbolic::heterogeneous_inputs(args) {
             symbolic::Entry::parse(args, ret, line, &linked.names)?
         } else {
             None
@@ -4418,6 +4422,11 @@ impl Plan {
     fn read_inputs(&self, raw: &str) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
         let precondition = |message| self.input_failure(message);
         if self.inputs.iter().any(Kind::needs_interpreter) {
+            let listed = self
+                .takes_vector()
+                .then(|| crate::vector_input::vector_json(raw))
+                .flatten();
+            let raw = listed.as_deref().unwrap_or(raw);
             let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
                 precondition(format!("expected a JSON argument array: {error}"))
             })?;
@@ -5342,9 +5351,20 @@ fn main() -> std::process::ExitCode {
         !self.inputs.is_empty()
     }
 
+    /// Whether the only input is a vector of numbers, which can be given as
+    /// plain numbers because the vector and array backends read it that way.
+    fn takes_vector(&self) -> bool {
+        matches!(&*self.inputs, [Kind::Dense(item, shape)] if shape.len() == 1 && item.numeric())
+    }
+
     fn rust_input(&self, code: &mut String, output_kinds: &[String]) {
         let n = self.inputs.len();
         if self.inputs.iter().any(Kind::needs_interpreter) {
+            if self.takes_vector() {
+                code.push_str(
+                    "let listed = crate::vector_json(raw);\nlet raw = listed.as_deref().unwrap_or(raw);\n",
+                );
+            }
             code.push_str(
                 r#"
 let argument_failure = |error: json::ArgumentError| {

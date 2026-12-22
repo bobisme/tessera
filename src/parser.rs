@@ -2640,7 +2640,7 @@ impl<'a> Parser<'a> {
                 "/" | "÷" => (Binary::Div, 2),
                 _ => break,
             };
-            if prec < min {
+            if prec < min || matches!(token, "-" | "−") && self.minus_starts_statement() {
                 break;
             }
             let span = self.token_span(self.pos);
@@ -2653,6 +2653,39 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(id)
+    }
+
+    /// Whether a minus is the first word below a complete `name ← value`, in
+    /// the same column. It negates the next statement's value there, and does
+    /// not subtract from the binding.
+    fn minus_starts_statement(&self) -> bool {
+        let column = self.token_columns[self.pos].start;
+        if self.row_start(self.pos) != self.pos {
+            return false;
+        }
+        let mut depth = 0i32;
+        let mut binds = false;
+        let mut at = self.pos;
+        while at > 0 && !self.tokens[at - 1].0.is_empty() {
+            at -= 1;
+            match self.tokens[at].0 {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth -= 1,
+                _ => {}
+            }
+            // An open bracket still contains this line.
+            if depth > 0 {
+                return false;
+            }
+            binds |= depth == 0 && self.tokens[at].0 == "←";
+            if self.row_start(at) == at {
+                if self.token_columns[at].start <= column {
+                    return binds && self.token_columns[at].start == column;
+                }
+                binds = false;
+            }
+        }
+        false
     }
 
     fn comparison_link(&mut self, lhs: Operand) -> Result<(Operand, Operand), String> {

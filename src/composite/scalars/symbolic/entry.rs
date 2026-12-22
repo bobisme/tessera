@@ -47,6 +47,26 @@ pub(in crate::composite::scalars) fn heterogeneous_inputs(args: &str) -> bool {
     dense && interpreter
 }
 
+/// A dense type with `_` for each extent it names, or `None` without any.
+pub(in crate::composite::scalars) fn without_names(ty: &str) -> Option<String> {
+    let words = ty.split_whitespace().collect::<Vec<_>>();
+    let (head, extents) = words.split_at_checked(2)?;
+    if !dense_type(ty) || !extents.iter().any(|word| crate::source::identifier(word)) {
+        return None;
+    }
+    let extents = extents.iter().map(|word| match word {
+        word if crate::source::identifier(word) => "_",
+        word => word,
+    });
+    Some(
+        head.iter()
+            .copied()
+            .chain(extents)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 type Dimensions = Extents<usize, String>;
 
 pub(in crate::composite::scalars) struct Entry {

@@ -1,5 +1,7 @@
 use std::{env, fs, io, process::ExitCode};
 mod assurance_cli;
+mod bench_cli;
+mod bench_stats;
 mod case_cli;
 mod ci_evidence;
 mod context_cli;
@@ -13,8 +15,6 @@ mod native_cargo;
 mod native_cli;
 mod native_inventory;
 mod native_tests;
-mod bench_cli;
-mod bench_stats;
 mod plan_test_cli;
 mod random_cli;
 mod replay_cli;
@@ -1826,7 +1826,8 @@ fn execute(
             )
             .map_err(|failure| linked.execution_failure(failure));
         }
-        let xs = read_input_checked(rest.first().map_or("-", String::as_str))?;
+        let file = rest.first().map_or("-", String::as_str);
+        let xs = read_input_checked(file, program.takes_vector())?;
         return program
             .run_dims_with_failure(&xs, dims, cmd == "inspect")
             .map_err(|failure| linked.execution_failure(failure));
@@ -2382,9 +2383,12 @@ fn execute_source(
                 real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
                     .map_err(|failure| linked.execution_failure(failure))
             }
-            (cmd @ ("run" | "inspect"), _) => mixed
-                .run_with_failure(&read_input_checked(arg.unwrap_or("-"))?, cmd == "inspect")
-                .map_err(|failure| linked.execution_failure(failure)),
+            (cmd @ ("run" | "inspect"), _) => {
+                let input = read_input_checked(arg.unwrap_or("-"), mixed.takes_vector())?;
+                mixed
+                    .run_with_failure(&input, cmd == "inspect")
+                    .map_err(|failure| linked.execution_failure(failure))
+            }
             _ => Err("unsupported command for composite graph".into()),
         };
     }
@@ -2452,7 +2456,7 @@ fn execute_source(
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
-    let input = read_input_checked(file)?;
+    let input = read_input_checked(file, true)?;
     let result = match trace_out {
         Some(destination) => trace_cli::run(&graph, input, destination, trace_issue),
         None => graph.run_with_failure(input, args[0] == "inspect", ToString::to_string),
@@ -2469,7 +2473,7 @@ fn real_input(
     inspect: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
-    let raw = read_raw_input(file)?;
+    let raw = read_plain_input(file, p.takes_vector())?;
     if p.f32_inputs() {
         let xs = raw
             .split_whitespace()
@@ -2500,7 +2504,7 @@ fn real_input(
     p.run_real_with_failure(&xs, dims, inspect)
 }
 fn read_input(file: &str) -> Result<Vec<i64>, String> {
-    read_input_checked(file).map_err(|error| error.to_string())
+    read_input_checked(file, true).map_err(|error| error.to_string())
 }
 
 fn read_raw_input(file: &str) -> Result<String, tessera::ExecutionFailure> {
@@ -2517,9 +2521,17 @@ fn read_raw_input(file: &str) -> Result<String, tessera::ExecutionFailure> {
     })
 }
 
-fn read_input_checked(file: &str) -> Result<Vec<i64>, tessera::ExecutionFailure> {
-    use tessera::{ExecutionFailure, FailureClass};
+/// Input for an entry that reads plain numbers. One vector can also be given as
+/// `[[1,2,3]]`, as a scalar entry would read it.
+fn read_plain_input(file: &str, vector: bool) -> Result<String, tessera::ExecutionFailure> {
     let raw = read_raw_input(file)?;
+    let listed = vector.then(|| tessera::vector_input::vector_words(&raw));
+    Ok(listed.flatten().unwrap_or(raw))
+}
+
+fn read_input_checked(file: &str, vector: bool) -> Result<Vec<i64>, tessera::ExecutionFailure> {
+    use tessera::{ExecutionFailure, FailureClass};
+    let raw = read_plain_input(file, vector)?;
     let mut input = Vec::new();
     for (i, line) in raw.lines().enumerate() {
         for word in line.split_whitespace() {

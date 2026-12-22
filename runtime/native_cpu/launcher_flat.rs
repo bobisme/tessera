@@ -102,6 +102,14 @@ pub(super) fn run(
         }
     };
     if metadata.params.iter().any(requires_json) {
+        let vector = matches!(
+            metadata.params.as_slice(),
+            [layout] if matches!(typed(layout).1, Layout::Vector(_))
+        );
+        let raw = vector
+            .then(|| super::arrays::vector_input::vector_json(&raw))
+            .flatten()
+            .unwrap_or(raw);
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;

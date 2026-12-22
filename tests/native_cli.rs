@@ -463,6 +463,7 @@ on_each_backend! {
     error_sets,
     failure_lanes,
     text_programs,
+    vector_inputs,
     refusals,
 }
 
@@ -805,6 +806,36 @@ fn byte_builders(packaged: &Packaged, backend: &str, path: &Path) {
     };
     builders::verify(packaged.root(), backend, path, &build);
     builders::verify_growth(packaged.root(), backend, path, &build);
+}
+
+/// One vector reads plain numbers or a list, in either launcher.
+fn vector_inputs(packaged: &Packaged, backend: &str, path: &Path) {
+    let root = packaged.root();
+    for (name, body) in [
+        ("array", "sum(xs)"),
+        ("fold", "fold((a, b) ↦ a + b, 0, xs)"),
+    ] {
+        let source = root.join(format!("vector-{name}.tes"));
+        let program = root.join(format!("vector-{name}-{backend}"));
+        fs::write(&source, format!("main(xs) : Vec Int n → Int ← {body}\n")).unwrap();
+        success(
+            &packaged
+                .build(backend, &source, &program, path)
+                .output()
+                .unwrap(),
+        );
+        for input in ["1 2 3", "1\n2\n3\n", "[[1, 2, 3]]"] {
+            let file = root.join("vector-input");
+            fs::write(&file, input).unwrap();
+            let output = Command::new(&program).arg(&file).output().unwrap();
+            success(&output);
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                "⟨result: 6⟩",
+                "{name} {input:?}"
+            );
+        }
+    }
 }
 
 fn error_sets(packaged: &Packaged, backend: &str, path: &Path) {

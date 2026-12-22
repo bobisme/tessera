@@ -14,6 +14,8 @@ use std::{borrow::Cow, fmt::Write as _, str::FromStr};
 mod array_view;
 #[path = "../../src/contract_rules.rs"]
 mod contract_rules;
+#[path = "../../src/vector_input.rs"]
+pub(super) mod vector_input;
 #[path = "launcher_views.rs"]
 mod view_ops;
 use array_view::LIMIT;
@@ -191,6 +193,11 @@ pub(super) fn run(
         operation: Some("input"),
         ..failure
     })?;
+    let vector = program.vector || matches!(program.inputs.as_slice(), [axes] if axes.len() == 1);
+    let raw = vector
+        .then(|| vector_input::vector_words(&raw))
+        .flatten()
+        .unwrap_or(raw);
     let dims = options.dims.unwrap_or("");
     Ok(match program.element {
         Kind::I64 => evaluate::<i64>(&program, &raw, path, dims),
