@@ -1,8 +1,14 @@
-//! Mutation builds use the pure native interpreter and never load proof receipts.
-use super::{Node, Program, RunFailure, relative_message, relative_path};
+//! Mutation runs use the pure interpreters and never load proof receipts.
+use super::{
+    Node, Program, RunFailure,
+    property::BOUNDS,
+    relative_message, relative_path,
+    value_property::{REJECTION_LIMIT, rejected},
+};
 use crate::{
-    Binary, Computation, Op, Ty, Value,
-    modules::{Linked, NativeSuite, TestCaseId, TestDeclarationId},
+    Binary, Computation, FailureClass, Op, Ty, Value,
+    composite::scalars::{Plan, Scalar, mutate::Operator, shown},
+    modules::{Linked, NativeSuite, TestCase, TestCaseId, TestDeclarationId},
 };
 use serde::Serialize;
 use std::{
@@ -69,95 +75,140 @@ pub struct MutationReport {
     pub source_snapshot: String,
     pub baseline_cases: usize,
     pub excluded_properties: usize,
-    /// Cases over text, variants or typed helpers, which have no mutable graph.
-    pub excluded_values: usize,
     pub operator_fuel_per_execution: usize,
     pub counts: MutationCounts,
     pub mutants: Vec<MutationResult>,
 }
 
+/// Work allowed for one run of a test in the interpreter. A test that needs
+/// more without any change gets the second budget.
+const VALUE_FUEL: [usize; 2] = [super::CASE_FUEL, 100 * super::CASE_FUEL];
+
+/// A passing test compiled for the interpreter that `run` uses.
+struct ValueTest {
+    linked: Linked,
+    plan: Plan,
+    /// The drawn inputs of a property, or one empty list. Keeps the inputs
+    /// that `requires` rejects, since a change can let them through.
+    inputs: Vec<Vec<Scalar>>,
+    fuel: usize,
+}
+
+struct ValueFailure {
+    exhausted: bool,
+    detail: String,
+}
+
 struct Candidate {
-    original: Binary,
+    original: Operator,
     // One source operator can be inlined multiple times into a single case.
-    uses: BTreeMap<usize, Vec<usize>>,
+    /// Nodes of cases that the integer-vector graph runs.
+    native: BTreeMap<usize, Vec<usize>>,
+    /// Steps of cases that the value interpreter runs.
+    values: BTreeMap<usize, Vec<usize>>,
+}
+
+impl Candidate {
+    fn new(original: Operator) -> Self {
+        Self {
+            original,
+            native: BTreeMap::new(),
+            values: BTreeMap::new(),
+        }
+    }
 }
 
 impl NativeSuite {
-    /// Rebuild and run unit/table cases against one typed operator change at a time.
+    /// Rebuild and run cases against one typed operator change at a time.
     pub fn run_mutations(&self) -> Result<MutationReport, String> {
         let root = &self.project.workspace.root;
-        let package = &self.project.workspace.packages[root];
         let mut sites = BTreeMap::new();
         let mut baseline_cases = 0;
-        let mut excluded_values = 0;
+        let mut value_tests = BTreeMap::new();
         for (case_index, case) in self.cases.iter().enumerate() {
-            if matches!(case.id.declaration, TestDeclarationId::Property(_)) {
-                continue;
-            }
-            let (linked, program) = match self.project.compile_native(case, None) {
-                Ok(compiled) => compiled,
-                Err(_) if self.project.compile_values(case, false).is_ok() => {
-                    excluded_values += 1;
-                    continue;
-                }
-                Err(detail) => {
-                    return Err(format!(
-                        "mutation baseline: {}",
-                        relative_message(&detail, root)
-                    ));
-                }
+            let property = matches!(case.id.declaration, TestDeclarationId::Property(_));
+            let baseline = |detail: String| {
+                Err(format!(
+                    "mutation baseline: {}",
+                    relative_message(&detail, root)
+                ))
             };
-            run_case(&program).map_err(|failure| {
-                format!(
-                    "mutation baseline: {:?} {}",
-                    case.id,
-                    failure_detail(&linked, &failure, root)
-                )
-            })?;
-            baseline_cases += 1;
-            for (node_index, node) in program.graph.nodes.iter().enumerate() {
-                let Op::Binary(original, _) = node.op else {
-                    continue;
-                };
-                let Some(span) = node
-                    .operation_span
-                    .as_ref()
-                    .filter(|_| node.call_span.is_some())
-                    .and_then(|span| linked.observation_span(span))
-                else {
-                    continue;
-                };
-                let Some(file) = span.file.filter(|file| {
-                    file.starts_with(&package.source)
-                        && self.project.files[file].package_root == *root
-                }) else {
-                    continue;
-                };
-                let site = MutationSite {
-                    file: relative_path(&file, root),
-                    line: span.line,
-                    start: span.start,
-                    end: span.end,
-                };
-                let candidate = sites.entry(site).or_insert_with(|| Candidate {
-                    original,
-                    uses: BTreeMap::new(),
-                });
-                debug_assert_eq!(candidate.original, original);
-                candidate
-                    .uses
-                    .entry(case_index)
-                    .or_default()
-                    .push(node_index);
+            let native = if property {
+                None
+            } else {
+                self.project.compile_native(case, None).ok()
+            };
+            if let Some((linked, program)) = &native {
+                run_case(program).map_err(|failure| {
+                    format!(
+                        "mutation baseline: {:?} {}",
+                        case.id,
+                        failure_detail(linked, &failure, root)
+                    )
+                })?;
+                for (node_index, node) in program.graph.nodes.iter().enumerate() {
+                    let Op::Binary(original, _) = node.op else {
+                        continue;
+                    };
+                    let Some(site) = node
+                        .operation_span
+                        .as_ref()
+                        .filter(|_| node.call_span.is_some())
+                        .and_then(|span| self.mutation_site(linked, span))
+                    else {
+                        continue;
+                    };
+                    let original = Operator::from(original);
+                    let candidate = sites
+                        .entry(site)
+                        .or_insert_with(|| Candidate::new(original));
+                    debug_assert_eq!(candidate.original, original);
+                    candidate
+                        .native
+                        .entry(case_index)
+                        .or_default()
+                        .push(node_index);
+                }
             }
+            // The integer-vector graph changes arithmetic only. Comparisons in
+            // the same cases are changed in the interpreter, where it can run
+            // them, so that a site counts every test that reaches it.
+            let test = match self.value_test(case, property) {
+                Ok(Some(test)) => test,
+                Ok(None) if native.is_some() => {
+                    baseline_cases += 1;
+                    continue;
+                }
+                Ok(None) => continue,
+                Err(_) if native.is_some() => {
+                    baseline_cases += 1;
+                    continue;
+                }
+                Err(detail) => return baseline(detail),
+            };
+            baseline_cases += 1;
+            for (step, original, span) in test.plan.operators() {
+                if original.arithmetic() && native.is_some() {
+                    continue;
+                }
+                let Some(site) = self.mutation_site(&test.linked, span) else {
+                    continue;
+                };
+                let candidate = sites
+                    .entry(site)
+                    .or_insert_with(|| Candidate::new(original));
+                debug_assert_eq!(candidate.original, original);
+                candidate.values.entry(case_index).or_default().push(step);
+            }
+            value_tests.insert(case_index, test);
         }
         if baseline_cases == 0 {
-            return Err("mutation testing requires at least one unit or table case".into());
+            return Err("mutation testing requires at least one unit case, table row or property over typed values".into());
         }
 
         let mutants: Vec<_> = sites
             .into_iter()
-            .map(|(site, candidate)| self.run_mutant(site, candidate))
+            .map(|(site, candidate)| self.run_mutant(site, candidate, &mut value_tests))
             .collect();
         let mut counts = MutationCounts::default();
         for mutant in &mutants {
@@ -173,41 +224,168 @@ impl NativeSuite {
             suite: "mutation",
             source_snapshot: self.source_snapshot().to_hex().to_string(),
             baseline_cases,
-            excluded_properties: self.cases.len() - baseline_cases - excluded_values,
-            excluded_values,
+            excluded_properties: self.cases.len() - baseline_cases,
             operator_fuel_per_execution: super::CASE_FUEL,
             counts,
             mutants,
         })
     }
 
-    fn run_mutant(&self, site: MutationSite, candidate: Candidate) -> MutationResult {
-        use MutationStatus::*;
-        let original = candidate.original;
-        let replacement = match original {
-            Binary::Add => Binary::Sub,
-            Binary::Sub | Binary::Mul => Binary::Add,
-            Binary::Div => Binary::Mul,
+    /// Where an operator is written, if this package owns it. Leaves out
+    /// operators written in a test, such as in a lambda it passes.
+    fn mutation_site(&self, linked: &Linked, span: &crate::SourceSpan) -> Option<MutationSite> {
+        let root = &self.project.workspace.root;
+        let package = &self.project.workspace.packages[root];
+        let span = linked.observation_span(span)?;
+        let file = span.file.filter(|file| {
+            let source = &self.project.files[file];
+            file.starts_with(&package.source)
+                && source.package_root == *root
+                && !source.module.tests.iter().any(|test| {
+                    let body = test
+                        .body
+                        .iter()
+                        .chain(test.rows.iter().map(|row| &row.expected));
+                    // Fragments count lines from zero.
+                    let last = body.map(|part| part.line).max().unwrap_or(test.header.line);
+                    (test.header.line..=last).contains(&(span.line - 1))
+                })
+        })?;
+        Some(MutationSite {
+            file: relative_path(&file, root),
+            line: span.line,
+            start: span.start,
+            end: span.end,
+        })
+    }
+
+    /// Compile and run a case in the value interpreter. None if it cannot
+    /// draw the inputs of a property.
+    fn value_test(&self, case: &TestCase, property: bool) -> Result<Option<ValueTest>, String> {
+        let compiled = self.project.compile_values(case, false);
+        let (linked, plan) = match compiled {
+            Ok(compiled) => compiled,
+            // The integer-vector runner takes this property.
+            Err(_) if property && !self.project.needs_values(case) => return Ok(None),
+            Err(detail) => return Err(detail),
         };
+        let inputs = if property {
+            let types = linked.linked_types.as_ref().expect("linked scalar types");
+            let Ok(domain) = plan.domain(types) else {
+                return Ok(None);
+            };
+            let mut inputs = vec![];
+            let mut valid = 0;
+            for draw in 0..BOUNDS.valid_trials + REJECTION_LIMIT {
+                if valid == BOUNDS.valid_trials {
+                    break;
+                }
+                let drawn = domain.draw(0, draw);
+                let outcome = plan.run_machine::<false>(&drawn, |_| {});
+                valid += u32::from(!outcome.is_err_and(|failure| rejected(&failure)));
+                inputs.push(drawn);
+            }
+            inputs
+        } else {
+            vec![vec![]]
+        };
+        let mut test = ValueTest {
+            linked,
+            plan,
+            inputs,
+            fuel: VALUE_FUEL[0],
+        };
+        let mut outcome = self.run_value_test(case, &test);
+        if outcome.as_ref().is_err_and(|failure| failure.exhausted) {
+            test.fuel = VALUE_FUEL[1];
+            outcome = self.run_value_test(case, &test);
+        }
+        outcome
+            .map(|()| Some(test))
+            .map_err(|failure| format!("{:?} {}", case.id, failure.detail))
+    }
+
+    fn run_value_test(&self, case: &TestCase, test: &ValueTest) -> Result<(), ValueFailure> {
+        let mut stopped = None;
+        let mut rejections = 0;
+        for inputs in &test.inputs {
+            let Err(failure) = test.plan.run_budgeted(inputs, test.fuel) else {
+                continue;
+            };
+            if rejected(&failure) {
+                rejections += 1;
+                continue;
+            }
+            let exhausted = failure.class == FailureClass::ResourceLimit;
+            let failure = test.linked.execution_failure(failure);
+            let mut detail = if exhausted {
+                format!("case exhausted its {}-unit work budget", test.fuel)
+            } else {
+                failure.message.clone()
+            };
+            if !inputs.is_empty() {
+                let generators = &self.project.native_declaration(case).generators;
+                let drawn: Vec<_> = generators
+                    .iter()
+                    .zip(inputs)
+                    .map(|(generator, value)| format!("{} = {}", generator.name.text, shown(value)))
+                    .collect();
+                detail = format!("{detail}; fails for {}", drawn.join(", "));
+            }
+            let site = failure.call.as_deref().or(failure.declaration.as_deref());
+            let root = &self.project.workspace.root;
+            if let Some((file, line)) = site.and_then(|span| Some((span.file.as_ref()?, span.line)))
+            {
+                detail = format!("{}:{line}: {detail}", relative_path(file, root).display());
+            }
+            // A later input can still show a wrong result.
+            let failure = ValueFailure { exhausted, detail };
+            if !exhausted {
+                return Err(failure);
+            }
+            stopped.get_or_insert(failure);
+        }
+        if rejections == test.inputs.len() {
+            return Err(ValueFailure {
+                exhausted: false,
+                detail: "requires rejects every input".into(),
+            });
+        }
+        stopped.map_or(Ok(()), Err)
+    }
+
+    fn run_mutant(
+        &self,
+        site: MutationSite,
+        candidate: Candidate,
+        value_tests: &mut BTreeMap<usize, ValueTest>,
+    ) -> MutationResult {
+        use MutationStatus::*;
+        let Candidate {
+            original,
+            native,
+            values,
+        } = candidate;
+        let replacement = original.replacement().expect("replaceable operator");
         let mut result = MutationResult {
             site,
-            original: original.operation(),
-            replacement: replacement.operation(),
-            affected_cases: candidate.uses.len(),
+            original: original.name(),
+            replacement: replacement.name(),
+            affected_cases: native.len() + values.len(),
             status: Surviving,
             case: None,
             detail: None,
         };
         let root = &self.project.workspace.root;
         let mut proved = true;
-        let mut build = Vec::with_capacity(candidate.uses.len());
-        for (index, nodes) in candidate.uses {
+        let mut build = Vec::with_capacity(native.len());
+        for (index, nodes) in native {
             let case = &self.cases[index];
             let compiled =
                 self.project
                     .compile_native(case, None)
                     .and_then(|(linked, mut program)| {
-                        proved &= replace(&mut program, &nodes, original, replacement)?;
+                        proved &= replace(&mut program, &nodes)?;
                         Ok((linked, program))
                     });
             match compiled {
@@ -220,19 +398,43 @@ impl NativeSuite {
                 }
             }
         }
+        // Returns whether to stop. A later decisive failure supersedes a
+        // timeout, but the first one is enough to kill the mutant.
+        let record = |result: &mut MutationResult, case: &TestCase, exhausted, detail| {
+            let status = if exhausted { TimedOut } else { Killed };
+            if result.status == Surviving || status == Killed {
+                result.status = status;
+                result.case = Some(case.id.clone());
+                result.detail = Some(detail);
+            }
+            status == Killed
+        };
         for (case, linked, program) in build {
             if let Err(failure) = run_case(&program) {
-                let status = if failure.exhausted { TimedOut } else { Killed };
-                // A later decisive failure supersedes a timeout, but the
-                // first decisive failure is enough to kill the mutant.
-                if result.status == Surviving || status == Killed {
-                    result.status = status;
-                    result.case = Some(case.id.clone());
-                    result.detail = Some(failure_detail(&linked, &failure, root));
-                }
-                if status == Killed {
+                let detail = failure_detail(&linked, &failure, root);
+                if record(&mut result, case, failure.exhausted, detail) {
                     return result;
                 }
+            }
+        }
+        for (index, steps) in values {
+            let case = &self.cases[index];
+            let test = value_tests.get_mut(&index).expect("compiled value test");
+            proved &= test.plan.adds_zero(&steps);
+            if let Err(detail) = test.plan.replace_operators(&steps, replacement) {
+                result.status = Invalid;
+                result.case = Some(case.id.clone());
+                result.detail = Some(detail);
+                return result;
+            }
+            let outcome = self.run_value_test(case, test);
+            test.plan
+                .replace_operators(&steps, original)
+                .expect("the original operator fits");
+            if let Err(failure) = outcome
+                && record(&mut result, case, failure.exhausted, failure.detail)
+            {
+                return result;
             }
         }
         if result.status == Surviving && proved {
@@ -243,24 +445,21 @@ impl NativeSuite {
     }
 }
 
-fn replace(
-    program: &mut Program,
-    nodes: &[usize],
-    original: Binary,
-    replacement: Binary,
-) -> Result<bool, String> {
+fn replace(program: &mut Program, nodes: &[usize]) -> Result<bool, String> {
     let graph = &mut program.graph;
     let mut proved = true;
     for &index in nodes {
         let Some(node) = graph.nodes.get(index) else {
             return Err("operator missing from rebuilt case".into());
         };
-        let Op::Binary(op, rhs) = node.op else {
+        let Op::Binary(original, rhs) = node.op else {
             return Err("operator missing from rebuilt case".into());
         };
-        if op != original {
-            return Err("operator changed in rebuilt case".into());
-        }
+        let replacement = match original {
+            Binary::Add => Binary::Sub,
+            Binary::Sub | Binary::Mul => Binary::Add,
+            Binary::Div => Binary::Mul,
+        };
         let ty = replacement.output(graph.ty(node.source), graph.ty(rhs))?;
         if ty != node.ty {
             return Err(format!(

@@ -1819,7 +1819,7 @@ left: `sizes(words) = [1, 2]` works when `sizes` returns a `Seq Int`.
 
 Such cases run in the interpreter that `tessera run` uses; numeric cases
 keep the integer-vector evaluator. The interpreted cases have no work budget
-and are left out of mutation testing and coverage. A unit test cannot read files, print or use
+and are left out of coverage. A unit test cannot read files, print or use
 any other provider.
 Simulation is unavailable in this runner.
 
@@ -2006,18 +2006,24 @@ tessera test --mutate examples/mutation-killed.tes
 Replacing `x × x` with `x + x` still returns 4 for `square(2)`. The second
 suite tests `square(3)`: it expects 9 and the mutant returns 6.
 
-`--mutate [PATH] [--json]` requires a passing baseline of unit tests and
-table rows. It considers arithmetic operators in selected-package `src/`
+`--mutate [PATH] [--json]` requires a passing baseline of unit tests, table
+rows and properties over typed values. It considers arithmetic operators,
+comparisons, `and` and `or` in selected-package `src/`
 definitions (or in the standalone file) that the baseline lowers. It
 rebuilds affected cases from the same loaded sources, changing one source
 operator and all its inlined copies per mutant. It preserves operands and
 evaluation order, requires the same inferred result type, and runs each
 case with a fresh work budget. It does not edit source files or load proof
-receipts. Properties are counted as exclusions; dependencies, test-local
-operators and definitions that no selected case lowers aren't mutated.
+receipts. A property runs on the inputs that seed 0 draws, up to 100 valid ones. Properties
+that only the integer-vector evaluator runs are counted as exclusions.
+Dependencies, contracts, operators written in a test and definitions that no
+selected case lowers aren't mutated.
 
 The replacements are addition ↔ subtraction, multiplication → addition,
-and division → multiplication. The report gives separate outcomes:
+division → multiplication, `=` ↔ `≠`, `<` ↔ `≤`, `>` ↔ `≥` and `and` ↔ `or`.
+A surviving comparison usually means that no test uses the exact boundary.
+Some survivors are harmless: in `if b < a then b else a`, `≤` gives the same
+answer. The report gives separate outcomes:
 
 | Outcome | Meaning |
 | --- | --- |

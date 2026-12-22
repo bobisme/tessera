@@ -66,7 +66,8 @@ pub(super) fn expected_failure(
                 "expected {class:?}, but the expression returned"
             )));
         }
-        Err(Exit::Failure(failure)) => failure,
+        // Running out of work says nothing about the code under test.
+        Err(Exit::Failure(failure)) if failure.class != FailureClass::ResourceLimit => failure,
         Err(exit) => return Err(exit),
     };
     if failure.class != class {

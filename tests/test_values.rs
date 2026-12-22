@@ -257,20 +257,72 @@ fn text_reports_give_the_line() {
 }
 
 #[test]
-fn mutation_skips_text_cases() {
+fn mutation_changes_typed_code_and_runs_properties() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("mixed.tes");
+    let file = dir.path().join("typed.tes");
     fs::write(
         &file,
-        "add(x, y) ← x + y\n\ntest \"numbers\"\n  assert add(1, 2) = 3\n\ntest \"text\"\n  assert \"a\" = \"a\"\n",
+        r#"
+add(x, y) ← x + y
+long(word) : String → Bool ← length(word) > 3
+flag(word) : String → Bool ← word = "-a" or word = "-b"
+count(words) : Seq String → Int ← fold((n, word) ↦ n + length(word), 0, words)
+last(n) : Int → Result Int Int ← loopFuel(i ↦ if i < n then Continue(i + 1) else Stop(i), 100000000, 0)
+short(word) : String → Bool ← length(word) < 2
+
+test "numbers"
+  assert add(1, 2) = 3
+  assert last(3) = Ok(3)
+
+test "text"
+  assert long("abcd")
+  assert not long("ab")
+  assert flag("-a")
+  assert flag("-b")
+  assert fold((n, word) ↦ n + length(word), 0, ["a"]) = 1
+
+property "count"
+  for word: String
+    assert count([word, "x"]) = length(word) + 1
+
+property "a helper that requires uses"
+  for word: String
+    requires short(word)
+    assert length(word) ≤ 1
+"#,
     )
     .unwrap();
     let (passed, text) = run(&file, &["--mutate", "--json"]);
     let report: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"));
-    assert!(passed, "{text}");
-    assert_eq!(report["baseline_cases"], 1);
-    assert_eq!(report["excluded_values"], 1);
-    assert_eq!(report["counts"]["killed"], 1);
+    assert!(!passed, "{text}");
+    assert_eq!(report["baseline_cases"], 4);
+    assert_eq!(report["excluded_properties"], 0);
+    let found: Vec<_> = report["mutants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mutant| {
+            let text = |key: &str| mutant[key].as_str().unwrap().to_owned();
+            let line = mutant["site"]["line"].as_u64().unwrap();
+            (line, text("original"), text("replacement"), text("status"))
+        })
+        .collect();
+    let expected = [
+        (2, "add", "subtract", "killed"),
+        // No test uses a word of exactly three letters.
+        (3, "greater", "greater_or_equal", "surviving"),
+        (4, "equal", "unequal", "killed"),
+        (4, "or", "and", "killed"),
+        (4, "equal", "unequal", "killed"),
+        (5, "add", "subtract", "killed"),
+        (6, "less", "less_or_equal", "killed"),
+        // Counting down never reaches the end.
+        (6, "add", "subtract", "timed_out"),
+        // The change lets through words that the original rejects.
+        (7, "less", "less_or_equal", "killed"),
+    ]
+    .map(|(line, from, to, status)| (line, from.into(), to.into(), status.into()));
+    assert_eq!(found, expected, "{text}");
 }
 
 fn property(generators: &str, body: &str) -> (String, String) {

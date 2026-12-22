@@ -39,7 +39,7 @@ fn run(plan: &Plan, inputs: &[Scalar]) -> Result<(), ExecutionFailure> {
     plan.run_machine::<false>(inputs, |_| {}).map(drop)
 }
 
-fn rejected(failure: &ExecutionFailure) -> bool {
+pub(super) fn rejected(failure: &ExecutionFailure) -> bool {
     failure.class == FailureClass::Diagnostic && failure.operation.as_deref() == Some(REQUIRE)
 }
 

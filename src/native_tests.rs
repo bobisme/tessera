@@ -299,15 +299,14 @@ fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
             }
         }
         println!(
-            "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties and {} text or typed cases excluded)",
+            "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties excluded)",
             counts.killed,
             counts.surviving,
             counts.proved_equivalent,
             counts.invalid,
             counts.timed_out,
             report.baseline_cases,
-            report.excluded_properties,
-            report.excluded_values
+            report.excluded_properties
         );
     }
     Ok(

@@ -54,6 +54,7 @@ pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imp
 pub(crate) use native_ssa::tasks::TaskKernels;
 mod native_tasks;
 mod native_values;
+pub(crate) mod mutate;
 mod network;
 mod order;
 mod origin_runtime;

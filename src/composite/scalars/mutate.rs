@@ -1,0 +1,179 @@
+//! Change one operator of a compiled test, to see whether the test notices.
+use super::*;
+
+/// An operator that mutation testing can change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Operator {
+    Binary(Binary),
+    And,
+    Or,
+}
+
+impl From<crate::Binary> for Operator {
+    fn from(op: crate::Binary) -> Self {
+        Self::Binary(match op {
+            crate::Binary::Add => Binary::Add,
+            crate::Binary::Sub => Binary::Sub,
+            crate::Binary::Mul => Binary::Mul,
+            crate::Binary::Div => Binary::Div,
+        })
+    }
+}
+
+impl Operator {
+    fn of(op: &ScalarOp) -> Option<Self> {
+        match op {
+            ScalarOp::Binary(op, _) | ScalarOp::Elementwise(op, _) => Some(Self::Binary(*op)),
+            ScalarOp::Logical { and: true, .. } => Some(Self::And),
+            ScalarOp::Logical { and: false, .. } => Some(Self::Or),
+            _ => None,
+        }
+    }
+
+    /// A change that a careless edit could make. An order comparison moves by
+    /// one, since tests often miss the exact boundary.
+    pub(crate) fn replacement(self) -> Option<Self> {
+        Some(match self {
+            Self::And => Self::Or,
+            Self::Or => Self::And,
+            Self::Binary(op) => Self::Binary(match op {
+                Binary::Add => Binary::Sub,
+                Binary::Sub | Binary::Mul => Binary::Add,
+                Binary::Div => Binary::Mul,
+                Binary::Equal => Binary::Unequal,
+                Binary::Unequal => Binary::Equal,
+                Binary::Less => Binary::LessEqual,
+                Binary::LessEqual => Binary::Less,
+                Binary::Greater => Binary::GreaterEqual,
+                Binary::GreaterEqual => Binary::Greater,
+                Binary::Quotient | Binary::QuotientResult => return None,
+            }),
+        })
+    }
+
+    pub(crate) fn arithmetic(self) -> bool {
+        matches!(
+            self,
+            Self::Binary(Binary::Add | Binary::Sub | Binary::Mul | Binary::Div)
+        )
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Binary(op) => match op {
+                Binary::Equal => "equal",
+                Binary::Unequal => "unequal",
+                Binary::Less => "less",
+                Binary::LessEqual => "less_or_equal",
+                Binary::Greater => "greater",
+                Binary::GreaterEqual => "greater_or_equal",
+                op => op.name(),
+            },
+        }
+    }
+}
+
+impl Plan {
+    /// Replaceable operators inside the functions that a test calls. Leaves
+    /// out the test's own operators and the ones in contracts, which say what
+    /// the code should do.
+    pub(crate) fn operators(&self) -> Vec<(usize, Operator, &SourceSpan)> {
+        let contracts: Vec<_> = self
+            .steps
+            .iter()
+            .filter_map(|step| match &step.op {
+                ScalarOp::Contract { predicate, .. } => Some(predicate.steps.clone()),
+                _ => None,
+            })
+            .collect();
+        self.steps
+            .iter()
+            .enumerate()
+            .filter(|(i, step)| {
+                step.call.is_some() && !contracts.iter().any(|steps| steps.contains(i))
+            })
+            .filter_map(|(i, step)| {
+                let operator = Operator::of(&step.op).filter(|op| op.replacement().is_some())?;
+                Some((i, operator, step.origin.as_ref()?))
+            })
+            .collect()
+    }
+
+    /// Replace the operator at each step. Refuses a change of result type and
+    /// leaves the plan alone.
+    pub(crate) fn replace_operators(
+        &mut self,
+        steps: &[usize],
+        with: Operator,
+    ) -> Result<(), String> {
+        for &i in steps {
+            let step = &self.steps[i];
+            let (left, kind) = (&self.slots[step.src], &self.slots[i + 1]);
+            let changed = match (&step.op, with) {
+                (ScalarOp::Binary(_, rhs), Operator::Binary(op)) => {
+                    op.kind(left, &self.slots[*rhs])?
+                }
+                (ScalarOp::Elementwise(_, rhs), Operator::Binary(op)) => {
+                    collections::elementwise_kind(op, left, &self.slots[*rhs])?
+                        .expect("collection operand")
+                }
+                (ScalarOp::Logical { .. }, Operator::And | Operator::Or) => Kind::Bool,
+                _ => unreachable!("replacement of the same family"),
+            };
+            if changed != *kind {
+                return Err(format!(
+                    "replacement changes the result from {kind} to {changed}"
+                ));
+            }
+        }
+        for &i in steps {
+            match (&mut self.steps[i].op, with) {
+                (
+                    ScalarOp::Binary(op, _) | ScalarOp::Elementwise(op, _),
+                    Operator::Binary(replacement),
+                ) => *op = replacement,
+                (ScalarOp::Logical { and, .. }, with) => *and = with == Operator::And,
+                _ => unreachable!("checked replacement"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether every step adds or subtracts the Int literal zero.
+    pub(crate) fn adds_zero(&self, steps: &[usize]) -> bool {
+        steps.iter().all(|&i| {
+            let ScalarOp::Binary(Binary::Add | Binary::Sub, rhs) = self.steps[i].op else {
+                return false;
+            };
+            self.slots[i + 1].integer()
+                && rhs.checked_sub(1).is_some_and(|rhs| {
+                    matches!(self.steps[rhs].op, ScalarOp::Constant(Scalar::Int(0), _))
+                })
+        })
+    }
+
+    /// Run in source order with a work budget. This uses no facts worked out
+    /// when the plan was compiled, so it stays correct after a replacement.
+    pub(crate) fn run_budgeted(
+        &self,
+        inputs: &[Scalar],
+        work: usize,
+    ) -> Result<(), ExecutionFailure> {
+        self.run_evaluation::<false, _>(
+            Input::Machine(inputs),
+            false,
+            None,
+            EvaluationMode {
+                reference: true,
+                limits: crate::ExecutionLimits {
+                    work: Some(work),
+                    ..Default::default()
+                },
+            },
+            |_| {},
+            |_| Ok(()),
+        )
+    }
+}
