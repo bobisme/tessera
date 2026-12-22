@@ -1,0 +1,7 @@
+use std.text as text
+
+type Numbers ← (Result Int text.NumberError, Result Real text.NumberError)
+
+read(input) : String → Numbers ← (text.parseInt(input), text.parseReal(input))
+
+main(inputs) : Seq String → Seq Numbers ← map(read, inputs)

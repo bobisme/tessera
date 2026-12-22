@@ -260,6 +260,13 @@ pub(super) fn slice_bytes(text: &str, start: &Scalar, end: &Scalar) -> Scalar {
     Scalar::Option(part.map(|s| Scalar::String(s.into()).into()))
 }
 
+/// The nearest binary64 to a decimal spelling, or `None` if it is not finite.
+/// `std.text.parseReal` checks the spelling first.
+pub(super) fn real_from_decimal(text: &str) -> Scalar {
+    let value = text.parse::<f64>().ok().filter(|x| x.is_finite());
+    Scalar::Option(value.map(|x| Scalar::Real(x).into()))
+}
+
 pub(super) fn split_literal(text: &str, separator: &str) -> Scalar {
     Scalar::Seq(
         text.split(separator)

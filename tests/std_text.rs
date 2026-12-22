@@ -208,6 +208,7 @@ fn builder_constructor_and_unicode_primitives_are_private() {
     for (name, diagnostic) in [
         ("private-builder", "private name 'TextBuilder'"),
         ("private-primitive", "unknown name 'unicodeNormalize'"),
+        ("private-real", "unknown name 'realFromDecimal'"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
             .arg("type")
@@ -217,5 +218,253 @@ fn builder_constructor_and_unicode_primitives_are_private() {
         assert!(!output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+}
+
+/// Length of the ASCII digits at the start of `text`.
+fn digits(text: &str) -> usize {
+    text.bytes().take_while(u8::is_ascii_digit).count()
+}
+
+fn sign(text: &str) -> usize {
+    usize::from(text.starts_with(['+', '-']))
+}
+
+fn error(offset: usize, code: &str) -> String {
+    format!("Err(⟨offset: {offset} ∥ code: {code}()⟩)")
+}
+
+/// What `parseInt` should print, from Rust's parser and a separate reading of
+/// the documented grammar.
+fn expected_int(text: &str) -> String {
+    let start = sign(text);
+    let end = start + digits(&text[start..]);
+    if end == start {
+        error(end, "ExpectedDigit")
+    } else if end < text.len() {
+        error(end, "ExpectedEnd")
+    } else {
+        text.parse::<i64>()
+            .map_or_else(|_| error(0, "OutOfRange"), |n| format!("Ok({n})"))
+    }
+}
+
+fn expected_real(text: &str) -> String {
+    let mut at = sign(text);
+    // Each part is a run of digits. The first is always there.
+    for part in ["whole", "fraction", "exponent"] {
+        let rest = &text[at..];
+        at += match part {
+            "whole" => 0,
+            "fraction" if rest.starts_with('.') => 1,
+            "exponent" if rest.starts_with(['e', 'E']) => 1 + sign(&rest[1..]),
+            _ => continue,
+        };
+        let run = digits(&text[at..]);
+        at += run;
+        if run == 0 {
+            return error(at, "ExpectedDigit");
+        }
+    }
+    if at < text.len() {
+        return error(at, "ExpectedEnd");
+    }
+    let value: f64 = text.parse().unwrap();
+    if value.is_finite() {
+        // Rust prints the shortest text that identifies one value, so equal
+        // text means equal bits.
+        format!("Ok({value})")
+    } else {
+        error(0, "OutOfRange")
+    }
+}
+
+fn number_inputs() -> Vec<String> {
+    let mut inputs: Vec<String> = [
+        "",
+        "+",
+        "-",
+        "0",
+        "-0",
+        "+0",
+        "007",
+        "12",
+        "+12",
+        "--1",
+        "+-1",
+        " 1",
+        "1 ",
+        "1_000",
+        "1,5",
+        "12x",
+        "x12",
+        "0x10",
+        "١",
+        "１",
+        "1١",
+        "1é",
+        "é",
+        "🙂",
+        "-🙂",
+        "9223372036854775807",
+        "9223372036854775808",
+        "-9223372036854775808",
+        "-9223372036854775809",
+        "9223372036854775810",
+        "-9223372036854775810",
+        "99999999999999999999",
+        "99999999999999999999x",
+        "00000000000000000000001",
+        ".",
+        ".5",
+        "5.",
+        "1.x",
+        "1..2",
+        "1.2.3",
+        "1.5e",
+        "1.5e+",
+        "1.5ex",
+        "1e5",
+        "1E5",
+        "+1E+2",
+        "1e-2",
+        "1e2e3",
+        "1e2.5",
+        "e5",
+        "-.5",
+        "1.5é",
+        "inf",
+        "-inf",
+        "infinity",
+        "nan",
+        "NaN",
+        // Overflow: the largest Real, the last text that rounds to it, the halfway point.
+        "1.7976931348623157e308",
+        "1.7976931348623158e308",
+        "1.7976931348623159e308",
+        "179769313486231580793728971405301e276",
+        "1e308",
+        "1e309",
+        "-1e309",
+        "1e99999999999999999999",
+        // Subnormals, and the point below which values round to zero.
+        "2.2250738585072014e-308",
+        "2.2250738585072011e-308",
+        "5e-324",
+        "4.9e-324",
+        "3e-324",
+        "2.4703282292062328e-324",
+        "2.4703282292062327e-324",
+        "2e-324",
+        "-2e-324",
+        "1e-99999999999999999999",
+        // Halfway cases, ties to even.
+        "9007199254740993",
+        "9007199254740991",
+        "9007199254740995",
+        "9007199254740993.0000000000000000000000000000000000000000000001",
+        "9007199254740992.9999999999999999999999999999999999999999999999",
+        "1.00000000000000011102230246251565404236316680908203125",
+        "1.00000000000000011102230246251565404236316680908203124",
+        "1.00000000000000011102230246251565404236316680908203126",
+        "0.1",
+        "0.2",
+        "0.30000000000000004",
+        "123456789012345678901234567890",
+    ]
+    .map(String::from)
+    .into();
+    inputs.extend((1..=400).map(|n| (1.0 / f64::from(n)).to_string()));
+    // A fixed xorshift sequence keeps failures reproducible.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..1000 {
+        let x = f64::from_bits(next());
+        if x.is_finite() {
+            // Both spellings of any finite Real must come back unchanged.
+            inputs.extend([x.to_string(), format!("{x:e}")]);
+        }
+        inputs.push((next() as i64).to_string());
+        let length = next() % 9;
+        let alphabet = b"0123456789019+-..eE x";
+        inputs.push(
+            (0..length)
+                .map(|_| alphabet[next() as usize % alphabet.len()] as char)
+                .collect(),
+        );
+    }
+    inputs
+}
+
+#[test]
+fn numbers_match_rust_in_the_interpreter_and_native_code() {
+    let inputs = number_inputs();
+    let expected: Vec<String> = inputs
+        .iter()
+        .map(|text| format!("({}, {})", expected_int(text), expected_real(text)))
+        .collect();
+    let input = json!([inputs]);
+    let output = run("numbers", input.clone());
+    let check = |output: &str, backend: &str| {
+        let found = output
+            .strip_prefix("⟨result: [")
+            .and_then(|rest| rest.strip_suffix("]⟩"))
+            .unwrap();
+        // Split between items, which all start with `(Ok(` or `(Err(`.
+        let found = found
+            .replace(", (Ok(", "\n(Ok(")
+            .replace(", (Err(", "\n(Err(");
+        let found: Vec<&str> = found.lines().collect();
+        assert_eq!(found.len(), inputs.len(), "{backend}");
+        for ((text, found), expected) in inputs.iter().zip(found).zip(&expected) {
+            assert_eq!(found, expected, "{backend}: {text:?}");
+        }
+    };
+    check(&output, "interpreter");
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("numbers");
+    let built = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(fixture("numbers"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut child = Command::new(&binary)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "{input}").unwrap();
+    let native = child.wait_with_output().unwrap();
+    assert!(native.status.success());
+    check(String::from_utf8(native.stdout).unwrap().trim(), "native");
+}
+
+#[test]
+fn json_numbers_convert_with_the_same_rules() {
+    for (input, expected) in [
+        ("-12", "⟨result: Ok((Ok(-12), Ok(-12)))⟩"),
+        (
+            "1.0",
+            "⟨result: Ok((Err(⟨offset: 1 ∥ code: ExpectedEnd()⟩), Ok(1)))⟩",
+        ),
+        (
+            "1e400",
+            "⟨result: Ok((Err(⟨offset: 1 ∥ code: ExpectedEnd()⟩), Err(⟨offset: 0 ∥ code: OutOfRange()⟩)))⟩",
+        ),
+    ] {
+        assert_eq!(run("json-numbers", json!([input])), expected);
     }
 }

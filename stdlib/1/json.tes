@@ -1,3 +1,5 @@
+pub use super.text (NumberError)
+use super.text (parseInt, parseReal)
 use super.bytes (Builder as ByteBuilder, builder as byteBuilder, append as appendBytes, finish as joinBytes)
 
 ## JSON numbers retain their original spelling and have no implicit numeric conversion.
@@ -42,6 +44,12 @@ pub decimal(text) : String → Result DecimalToken Error ←
 pub decimalSpelling(token) : DecimalToken → String ←
   match token
     RawDecimal(text) → text
+
+## Read a number written as an integer. `1.0` and `1e3` are not integers here.
+pub decimalInt(token) : DecimalToken → Result Int NumberError ← parseInt(decimalSpelling(token))
+
+## Read a number as the nearest Real, as std.text.parseReal does.
+pub decimalReal(token) : DecimalToken → Result Real NumberError ← parseReal(decimalSpelling(token))
 
 # A private append-only collection snapshot. Buffers are used for members
 # of one frame, decoded key membership, or completed output fragments.

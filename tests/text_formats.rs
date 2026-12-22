@@ -216,13 +216,13 @@ fn malformed_position_sentences_point_to_a_field_and_unicode_scalar() {
         (
             "e\u{301} is +9223372036854775808,+1 from A",
             "dx",
-            25,
+            6,
             "integerOverflow",
         ),
         (
             "β is +1,-9223372036854775809 from A",
             "dy",
-            27,
+            8,
             "integerOverflow",
         ),
         ("🙂 is +2,+x from Χ", "dy", 9, "expectedDigit"),

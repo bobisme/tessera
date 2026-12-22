@@ -32,6 +32,7 @@ pub(crate) enum TextOp {
     GraphemeOffsets,
     SliceBytes,
     SplitLiteral,
+    RealFromDecimal,
     Length,
     Index,
     Slice,
@@ -73,6 +74,7 @@ impl TextOp {
             "unicodeGraphemeOffsets" => Self::GraphemeOffsets,
             "unicodeSliceBytes" => Self::SliceBytes,
             "unicodeSplitLiteral" => Self::SplitLiteral,
+            "realFromDecimal" => Self::RealFromDecimal,
             "length" => Self::Length,
             "slice" => Self::Slice,
             "concatSeq" => Self::ConcatSeq,
@@ -121,6 +123,7 @@ impl TextOp {
             Self::GraphemeOffsets => "unicodeGraphemeOffsets",
             Self::SliceBytes => "unicodeSliceBytes",
             Self::SplitLiteral => "unicodeSplitLiteral",
+            Self::RealFromDecimal => "realFromDecimal",
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
@@ -247,6 +250,7 @@ impl TextOp {
             (Self::Lower | Self::Trim | Self::Normalize, String) => String,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
+            (Self::RealFromDecimal, String) => Option(Real.into()),
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
             (Self::Index, Bytes) => Kind::BYTE,
@@ -345,6 +349,7 @@ impl TextOp {
                 };
                 value_ops::split_literal(s, &separator)
             }
+            (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
             (Self::Length, _) => value.length(),
             (Self::Table(TableOp::SerializeSorted), _) => {
                 String(tables::sorted_json(value).to_string().into())

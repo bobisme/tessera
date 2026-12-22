@@ -3927,6 +3927,22 @@ in ASCII decimal; `formatSignedInt(value)` also writes `+` for zero and
 positive values. Use these fragments or ordinary `f"…"` interpolation with
 the builder. These APIs don't apply locale-specific formatting or escaping.
 
+`parseInt(text)` and `parseReal(text)` read a number and return
+`Err(⟨offset, code⟩)` if the text isn't one. The whole text must match: trim
+it first if it may have spaces.
+
+| Function | Accepts | Result |
+|---|---|---|
+| `parseInt` | `[+-]?[0-9]+` | `Int`. Values outside 64 bits return `OutOfRange`. |
+| `parseReal` | `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?` | The nearest `Real`, ties to even. Values that round past the largest `Real` return `OutOfRange`. Very small ones round to zero. |
+
+`inf`, `nan`, `.5`, `5.`, digit separators and non-ASCII digits are errors.
+`offset` counts UTF-8 bytes. `ExpectedDigit` and `ExpectedEnd` point at the
+first character that doesn't fit, and `OutOfRange` at the start of the number.
+`parseReal(f"{x}")` returns exactly `x`. For JSON numbers, use
+`json.decimalInt(token)` and `json.decimalReal(token)`, which follow the same
+rules.
+
 The capacity for a builder, join or replace counts **output UTF-8 bytes**.
 A negative capacity returns `ByteError(InvalidCapacity)`, and the first
 append that would go over capacity returns `ByteError(CapacityExceeded)`.

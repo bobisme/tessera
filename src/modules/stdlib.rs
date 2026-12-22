@@ -78,6 +78,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "unicodeGraphemeOffsets"
                 | "unicodeSliceBytes"
                 | "unicodeSplitLiteral"
+                | "realFromDecimal"
         ),
         Some("bytes.tes") => crate::composite::scalars::ByteOp::named(name).is_some(),
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),

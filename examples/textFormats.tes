@@ -1,6 +1,7 @@
 use std.collections as collections
 use std.json as json
 use std.json (Json as JsonValue)
+use std.text as text
 pub use std.json (Error as JsonError)
 
 pub type ReportError ← Json(JsonError) | ExpectedTable | ExpectedPair(Int) | ExpectedKey(Int) | ExpectedCount(Int) | DuplicateKey(Int)
@@ -37,11 +38,11 @@ readPair(state, key, count) : ReportState × JsonValue × JsonValue → Result R
 
 readCount(state, key, value) : ReportState × String × JsonValue → Result ReportState ReportError ←
   match value
-    json.Number(token) → insertCount(state, key, json.decimalSpelling(token))
+    json.Number(token) → insertCount(state, key, token)
     _ → Err(ExpectedCount(state.row))
 
-insertCount(state, key, text) : ReportState × String × String → Result ReportState ReportError ←
-  count ← (readInt(text, false) → mapErr(_error ↦ ExpectedCount(state.row)))?
+insertCount(state, key, token) : ReportState × String × json.DecimalToken → Result ReportState ReportError ←
+  count ← (json.decimalInt(token) → mapErr(_error ↦ ExpectedCount(state.row)))?
   Ok(⟨row: state.row + 1 ∥ counts: collections.mapInsert(key, count, state.counts)⟩)
 
 pub type Relative ← ⟨name: String ∥ dx: Int ∥ dy: Int ∥ base: String⟩
@@ -117,40 +118,18 @@ literalRune(state, rune) : LiteralState × Rune → Result LiteralState LineErro
 signed(value) : Int → String ← if value < 0 then f"{value}" else f"+{value}"
 
 coordinate(input, start, end, field) : String × Int × Int × String → Result Int LineError ←
-  readInt(slice(start, end, input), true) → mapErr(error ↦ issue(field, start + error.offset, error.code))
+  readSigned(slice(start, end, input)) → mapErr(error ↦ issue(field, start + error.offset, numberCode(error.code)))
 
-type IntError ← ⟨offset: Int ∥ code: String⟩
-type Digits ← ⟨value: Int ∥ at: Int ∥ lastDigit: Int⟩
+type SignedError ← ⟨offset: Int ∥ code: Option text.NumberCode⟩
 
-readInt(text, requireSign) : String × Bool → Result Int IntError ←
+# parseInt makes the sign optional; this format requires one.
+readSigned(digits) : String → Result Int SignedError ←
   match ()
-    _ if length(text) = 0 → Err(⟨offset: 0 ∥ code: "expectedDigit"⟩)
-    _ → readSign(text, text[0], requireSign)
+    _ if length(digits) > 0 and digits[0] ≠ '+' and digits[0] ≠ '-' → Err(⟨offset: 0 ∥ code: None⟩)
+    _ → text.parseInt(digits) → mapErr(error ↦ ⟨offset: error.offset ∥ code: Some(error.code)⟩)
 
-readSign(text, first, requireSign) : String × Rune × Bool → Result Int IntError ←
-  match ()
-    _ if first = '-' → readDigits(text, 1, true)
-    _ if requireSign ∧ first = '+' → readDigits(text, 1, false)
-    _ if requireSign → Err(⟨offset: 0 ∥ code: "expectedSign"⟩)
-    _ → readDigits(text, 0, false)
-
-readDigits(text, start, negative) : String × Int × Bool → Result Int IntError ←
-  match ()
-    _ if start = length(text) → Err(⟨offset: start ∥ code: "expectedDigit"⟩)
-    _ → readMagnitude(toRunes(slice(start, length(text), text)), start, negative)
-
-readMagnitude(runes, start, negative) : Seq Rune × Int × Bool → Result Int IntError ←
-  lastDigit ← if negative then 8 else 7
-  state ← tryFold(accumulateRune, ⟨value: 0 ∥ at: start ∥ lastDigit: lastDigit⟩, runes)?
-  Ok(if negative then state.value else 0 - state.value)
-
-accumulateRune(state, rune) : Digits × Rune → Result Digits IntError ←
-  ids ← (runeIds("0123456789", f"{rune}") → mapErr(_offset ↦ ⟨offset: state.at ∥ code: "expectedDigit"⟩))?
-  accumulateDigit(state, ids[0])
-
-# Accumulate a negative value so the same code handles Int's asymmetric range.
-accumulateDigit(state, digit) : Digits × Int → Result Digits IntError ←
-  cutoff ← -922337203685477580
-  match ()
-    _ if state.value < cutoff ∨ (state.value = cutoff ∧ digit > state.lastDigit) → Err(⟨offset: state.at ∥ code: "integerOverflow"⟩)
-    _ → Ok(⟨value: state.value × 10 - digit ∥ at: state.at + 1 ∥ lastDigit: state.lastDigit⟩)
+numberCode(code) : Option text.NumberCode → String ←
+  match code
+    None → "expectedSign"
+    Some(text.OutOfRange) → "integerOverflow"
+    _ → "expectedDigit"
