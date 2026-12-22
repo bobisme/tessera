@@ -1,0 +1,23 @@
+{
+  "id": "Jsoup-1",
+  "project": "Jsoup",
+  "url": "https://github.com/jhy/jsoup/issues/23",
+  "function": "Document.normalise(Element)",
+  "summary": "Moves nonblank text nodes out of an element to the start of the document body, each after a space.",
+  "cases": 3,
+  "differences": [
+    "The original changes a shared, mutable tree. The port takes the children of the element and of the body and returns both, so the caller must put them back into the document.",
+    "When the element is <html>, one of its children is the body itself. The port leaves that nested copy as it was and returns the new body separately.",
+    "The upstream tests parse HTML and compare text or HTML. The three cases use the children that the parser would pass, worked out by reading it. ParserTest.normalisesDocument is left out: Defects4J lists it as failing at the fixed revision.",
+    "Nodes keep only their text, or tag name and children, not attributes or base URIs."
+  ],
+  "workarounds": [
+    {
+      "wanted": "all(isWhitespace, toRunes(text))",
+      "wrote": "length(filter(rune ↦ not(isWhitespace(rune)), toRunes(text))) = 0",
+      "why": "unknown name 'all'. No any or all in the guide or std.seq.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

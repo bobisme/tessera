@@ -1,0 +1,41 @@
+{
+  "id": "Math-3",
+  "project": "Math",
+  "url": "https://issues.apache.org/jira/browse/MATH-1005",
+  "function": "MathArrays.linearCombination(double[], double[])",
+  "summary": "An accurate dot product that keeps the rounding errors of each product and sum.",
+  "cases": 6,
+  "differences": [
+    "Real has no infinities or NaN. If a product or the sum overflows, the port stops with a checked failure; Java returns an infinity or NaN. The infinite and NaN upstream cases are left out.",
+    "Java falls back to the plain sum when the result is NaN. The port falls back when a factor is too large to split. If a product is very close to the largest Real, a partial product can still overflow where Java falls back.",
+    "Two empty arrays fail with 'index 0 is out of bounds', where Java throws ArrayIndexOutOfBoundsException.",
+    "The overloads for 2 to 4 pairs are not ported; their finite tests call the array form. testLinearCombination2 needs the Well1024a generator and is left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "if isNaN(accurate) then naive else accurate, or a way to ask whether a calculation overflowed",
+      "wrote": "canSplit(xs: Seq Real) → Bool ← … length(filter(x ↦ x < -limit or x > limit, xs)) = 0, called before the calculation",
+      "why": "Overflow is a checked failure that a program cannot catch or test for.",
+      "cost": "large"
+    },
+    {
+      "wanted": "map((x, y) ↦ multiply(x, y), pairs)",
+      "wrote": "map(factors ↦ multiply(factors.0, factors.1), pairs)",
+      "why": "expected a callback accepting 1 arguments. A lambda cannot take a tuple apart; `((a, b)) ↦` fails with \"unknown name 'a'\".",
+      "cost": "small"
+    },
+    {
+      "wanted": "all(x ↦ abs(x) ≤ limit, xs)",
+      "wrote": "length(filter(x ↦ x < -limit or x > limit, xs)) = 0",
+      "why": "There is no any or all (in probes: \"no export 'any'\" in std.seq, \"unknown name 'any'\").",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "expected a callback accepting 1 arguments",
+      "cause": "I tried a two-parameter lambda on a sequence of pairs.",
+      "helped": true
+    }
+  ]
+}

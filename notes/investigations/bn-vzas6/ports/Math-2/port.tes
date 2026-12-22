@@ -1,0 +1,34 @@
+use std.test (assertNear)
+
+## A population with some successes, from which a sample is drawn without replacement.
+pub type HypergeometricDistribution ← ⟨populationSize: Int ∥ numberOfSuccesses: Int ∥ sampleSize: Int⟩
+pub type ParameterError ← PopulationNotPositive(Int) | NegativeSuccesses(Int) | NegativeSample(Int) | SuccessesTooLarge(Int, Int) | SampleTooLarge(Int, Int)
+
+pub hypergeometric(populationSize: Int, numberOfSuccesses: Int, sampleSize: Int) → Result HypergeometricDistribution ParameterError ←
+  match ()
+    _ if populationSize ≤ 0 → Err(PopulationNotPositive(populationSize))
+    _ if numberOfSuccesses < 0 → Err(NegativeSuccesses(numberOfSuccesses))
+    _ if sampleSize < 0 → Err(NegativeSample(sampleSize))
+    _ if numberOfSuccesses > populationSize → Err(SuccessesTooLarge(numberOfSuccesses, populationSize))
+    _ if sampleSize > populationSize → Err(SampleTooLarge(sampleSize, populationSize))
+    _ → Ok(⟨populationSize: populationSize ∥ numberOfSuccesses: numberOfSuccesses ∥ sampleSize: sampleSize⟩)
+
+## The expected number of successes in the sample.
+pub getNumericalMean(distribution: HypergeometricDistribution) → Real ←
+  distribution.sampleSize × (distribution.numberOfSuccesses ÷ distribution.populationSize)
+
+test hypergeometric
+  "no population": 0, 3, 5 ⇒ Err(PopulationNotPositive(0))
+  "negative successes": 5, -1, 5 ⇒ Err(NegativeSuccesses(-1))
+  "negative sample": 5, 3, -1 ⇒ Err(NegativeSample(-1))
+  "too many successes": 5, 6, 5 ⇒ Err(SuccessesTooLarge(6, 5))
+  "too large a sample": 5, 3, 6 ⇒ Err(SampleTooLarge(6, 5))
+  "accessors": 5, 3, 4 ⇒ Ok(⟨populationSize: 5 ∥ numberOfSuccesses: 3 ∥ sampleSize: 4⟩)
+
+mean(populationSize: Int, numberOfSuccesses: Int, sampleSize: Int) → Result Real ParameterError ←
+  distribution ← hypergeometric(populationSize, numberOfSuccesses, sampleSize)?
+  Ok(getNumericalMean(distribution))
+
+test "moments"
+  assertNear(getOr(mean(1500, 40, 100), -1.0), 40.0 × 100.0 ÷ 1500.0, 1e-9, 0.0)
+  assertNear(getOr(mean(3000, 55, 200), -1.0), 55.0 × 200.0 ÷ 3000.0, 1e-9, 0.0)

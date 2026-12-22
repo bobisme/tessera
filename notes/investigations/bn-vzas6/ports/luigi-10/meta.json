@@ -1,0 +1,16 @@
+{
+  "id": "luigi-10",
+  "project": "luigi",
+  "url": "https://github.com/spotify/luigi/commit/3c55acd2cd5cf9c6c760bec5bb3159e0bc48a614",
+  "function": "Worker.get_pending_tasks",
+  "summary": "Lists a worker's pending and running tasks, searching the shorter of two lists.",
+  "cases": 2,
+  "differences": [
+    "Takes the scheduler's tasks as a sequence and filters them, where the original keeps an index by status. The counts and results are the same, but not the constant-time count.",
+    "Results keep the order of the input; the original order is by status, or that of a Python set.",
+    "Returns a sequence rather than a lazy iterator.",
+    "Status has only the four values needed here."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

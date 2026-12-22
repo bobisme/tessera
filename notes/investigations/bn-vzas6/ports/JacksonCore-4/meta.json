@@ -1,0 +1,22 @@
+{
+  "id": "JacksonCore-4",
+  "project": "JacksonCore",
+  "url": "https://github.com/FasterXML/jackson-core/issues/152",
+  "function": "TextBuffer.expandCurrentSegment()",
+  "summary": "Computes the length of a text buffer segment after it is expanded.",
+  "cases": 1,
+  "differences": [
+    "The original copies the segment into a longer array, stores it and returns it. The port computes only the new length.",
+    "Lengths are 64-bit integers, so the overflow that Java has near 2^31 does not occur.",
+    "testExpand stops once the length reaches 500,000. The port makes 25 expansions and also checks that they pass 500,000."
+  ],
+  "workarounds": [
+    {
+      "wanted": "a loop that runs until len ≥ 500 × 1000",
+      "wrote": "iterate(expand, 25, ⟨len: 200 ∥ longer: true⟩) and a check that 25 steps were enough",
+      "why": "iterate needs a count and foldWhile needs a sequence. Nothing repeats a step until a condition holds.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

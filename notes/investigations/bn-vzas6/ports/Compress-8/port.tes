@@ -1,0 +1,63 @@
+use std.bytes as bytes
+use std.seq as seq
+use std.text as text
+
+## Read an octal number from `length` bytes at `offset`. Leading spaces are
+## skipped, and one or two spaces or NULs must follow the digits. A field of
+## only NULs is missing, and reads as 0.
+pub parseOctal(buffer: Bytes, offset: Int, length: Int) → Result Int String ←
+  if length < 2 then Err(f"Length {length} must be at least 2") else parseField(slice(offset, offset + length, buffer))
+
+parseField(field: Bytes) → Result Int String ←
+  match bytes.toSeq(field)
+    all if length(filter(byte ↦ byte ≠ 0, all)) = 0 → Ok(0)
+    all → parseDigits(field, digitsStart(all), digitsEnd(all))
+
+digitsStart(field: Seq Byte) → Int ←
+  foldWhile((at, byte) ↦ if byte = 32 then Continue(at + 1) else Stop(at), 0, field)
+
+# Without the last byte, or the last two if both are trailers.
+digitsEnd(field: Seq Byte) → Int ←
+  last ← length(field) - 1
+  if isTrailer(field[last-1]) then last - 1 else last
+
+parseDigits(field: Bytes, start: Int, end: Int) → Result Int String ←
+  last ← length(field) - 1
+  match ()
+    _ if not(isTrailer(field[last])) → Err(invalidByte(field, last))
+    _ if start ≥ end → Ok(0)
+    _ → tryFold((total, digit) ↦ addDigit(field, total, digit.0 + start, digit.1), 0, numbered(bytes.toSeq(slice(start, end, field))))
+
+addDigit(field: Bytes, total: Int, at: Int, byte: Byte) → Result Int String ←
+  if 48 ≤ byte ≤ 55 then Ok(total × 8 + (byte - 48)) else Err(invalidByte(field, at))
+
+numbered(items: Seq Byte) → Seq (Int, Byte) ← seq.mapIndexed((at, item) ↦ (at, item), items)
+
+isTrailer(byte: Byte) → Bool ← byte = 0 or byte = 32
+
+# Show the byte as Java does, from -128 to 127, and make NULs visible.
+invalidByte(field: Bytes, at: Int) → String ←
+  byte ← toInt(field[at])
+  signed ← if byte > 127 then byte - 256 else byte
+  shown ← fold((all, rune) ↦ if rune = '\u{0}' then f"{all}{{NUL}}" else f"{all}{rune}", "", text.toRunes(bytes.decodeUtf8Lossy(field)))
+  size ← length(field)
+  f"Invalid byte {signed} at offset {at} in '{shown}' len={size}"
+
+parse(field: String) → Result Int String ← parseOctal(bytes.encodeUtf8(field), 0, length(field))
+
+test parse
+  "largest": "77777777777 " ⇒ Ok(0x1ffffffff)
+  "NUL trailer": "77777777777\u{0}" ⇒ Ok(0x1ffffffff)
+  "only NULs": "\u{0}\u{0}" ⇒ Ok(0)
+  "NUL then space": "\u{0} " ⇒ Ok(0)
+  "empty": "" ⇒ Err("Length 0 must be at least 2")
+  "one byte": "\u{0}" ⇒ Err("Length 1 must be at least 2")
+  "not all NULs": "\u{0}\u{0} " ⇒ Err("Invalid byte 0 at offset 0 in '{NUL}{NUL} ' len=3")
+  "space then NULs": " \u{0}\u{0}\u{0}" ⇒ Err("Invalid byte 0 at offset 1 in ' {NUL}{NUL}{NUL}' len=4")
+  "letters": "abcdef " ⇒ Err("Invalid byte 97 at offset 0 in 'abcdef ' len=7")
+  "no trailer": "77777777777" ⇒ Err("Invalid byte 55 at offset 10 in '77777777777' len=11")
+  "embedded space": " 0 07 " ⇒ Err("Invalid byte 32 at offset 2 in ' 0 07 ' len=6")
+  "embedded NUL": " 0\u{0}07 " ⇒ Err("Invalid byte 0 at offset 2 in ' 0{NUL}07 ' len=6")
+  "round trip 0": "00000000000 " ⇒ Ok(0)
+  "round trip 1": "00000000001 " ⇒ Ok(1)
+  "round trip largest": "77777777777 " ⇒ Ok(0x1ffffffff)

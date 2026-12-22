@@ -1,0 +1,50 @@
+pub type Status ← Pending | Running | Done | Failed | Unknown
+
+## A status that a worker reported for a task. A task is not runnable if it
+## depends on something outside Luigi.
+pub type Report ← ⟨task: String ∥ status: Status ∥ runnable: Bool⟩
+
+## Tasks by outcome. `stillPendingNotExt` only serves to explain why tasks did not run.
+pub type Partition ← ⟨completed: Set String ∥ alreadyDone: Set String ∥ everFailed: Set String ∥ failed: Set String ∥ schedulingError: Set String ∥ stillPendingExt: Set String ∥ stillPendingNotExt: Set String⟩
+
+## Sort a worker's tasks by what happened to them.
+pub partitionTasks(history: Seq Report) → Partition ←
+  pending ← tasksWith(Pending, history)
+  done ← tasksWith(Done, history)
+  everFailed ← tasksWith(Failed, history)
+  completed ← common(done, pending)
+  waiting ← filter(report ↦ report.status = Pending and not(containsKey(report.task, everFailed) or containsKey(report.task, completed)), history)
+  ⟨
+    completed: completed ∥
+    alreadyDone: without(done, pending) ∥
+    everFailed: everFailed ∥
+    failed: without(everFailed, completed) ∥
+    schedulingError: tasksWith(Unknown, history) ∥
+    stillPendingExt: tasks(filter(report ↦ not(report.runnable), waiting)) ∥
+    stillPendingNotExt: tasks(filter(report ↦ report.runnable, waiting))
+  ⟩
+
+tasks(reports: Seq Report) → Set String ← setFromItems(map(report ↦ report.task, reports))
+
+tasksWith(status: Status, history: Seq Report) → Set String ← tasks(filter(report ↦ report.status = status, history))
+
+common(left: Set String, right: Set String) → Set String ←
+  setFromItems(filter(item ↦ containsKey(item, right), setItems(left)))
+
+without(left: Set String, right: Set String) → Set String ←
+  setFromItems(filter(item ↦ not(containsKey(item, right)), setItems(left)))
+
+nothing() → Partition ←
+  empty ← setFromItems([])
+  ⟨completed: empty ∥ alreadyDone: empty ∥ everFailed: empty ∥ failed: empty ∥ schedulingError: empty ∥ stillPendingExt: empty ∥ stillPendingNotExt: empty⟩
+
+report(task: String, status: Status) → Report ← ⟨task: task ∥ status: status ∥ runnable: true⟩
+
+# The upstream tests run a real worker. These are the reports it makes in them.
+test partitionTasks
+  "all statuses": [report("Bar1",Done),report("Bar0",Pending),report("Bar2",Pending),report("Foo",Pending),report("Bar0",Failed),report("Bar2",Done)] ⇒ ⟨nothing() ∥ alreadyDone: setFromItems(["Bar1"]) ∥ completed: setFromItems(["Bar2"]) ∥ everFailed: setFromItems(["Bar0"]) ∥ failed: setFromItems(["Bar0"]) ∥ stillPendingNotExt: setFromItems(["Foo"])⟩
+  "check complete error": [report("Bar",Unknown),report("Foo",Pending)] ⇒ ⟨nothing() ∥ schedulingError: setFromItems(["Bar"]) ∥ stillPendingNotExt: setFromItems(["Foo"])⟩
+  "not run error": [report("Bar",Done),report("Foo",Pending)] ⇒ ⟨nothing() ∥ alreadyDone: setFromItems(["Bar"]) ∥ stillPendingNotExt: setFromItems(["Foo"])⟩
+  "dependencies error": [report("Foo",Unknown)] ⇒ ⟨nothing() ∥ schedulingError: setFromItems(["Foo"])⟩
+  "success after a retry": [report("Foo",Pending),report("Foo",Failed),report("Foo",Pending),report("Foo",Done)] ⇒ ⟨nothing() ∥ completed: setFromItems(["Foo"]) ∥ everFailed: setFromItems(["Foo"])⟩
+  "missing external task": [⟨task:"Bar"∥status:Pending∥runnable:false⟩,report("Foo",Pending)] ⇒ ⟨nothing() ∥ stillPendingExt: setFromItems(["Bar"]) ∥ stillPendingNotExt: setFromItems(["Foo"])⟩

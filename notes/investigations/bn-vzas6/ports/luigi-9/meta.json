@@ -1,0 +1,42 @@
+{
+  "id": "luigi-9",
+  "project": "luigi",
+  "url": "https://github.com/spotify/luigi/commit/b7115974c3deadf77113686248b39567cb67e38f",
+  "function": "_partition_tasks",
+  "summary": "Sorts the tasks a worker reported on into sets by outcome.",
+  "cases": 6,
+  "differences": [
+    "Takes the report history rather than the worker holding it.",
+    "Tasks are strings, not task objects.",
+    "Statuses are a closed variant, not strings; statuses the function ignores, other than Running, cannot be given.",
+    "Returns a record of the seven computed sets. The original dict also has six empty sets that later functions fill in.",
+    "The fix also changed _depth_first_search and _summary_format, which are not ported: the first is recursive and the second is too long with its helpers.",
+    "The upstream tests run a real worker. Five cases use report histories derived from upstream tests by reading them, reduced to the sets this function computes; \"missing external task\" is an extra example."
+  ],
+  "workarounds": [
+    {
+      "wanted": "intersection(done, pending)",
+      "wrote": "common(done, pending), with common(left, right) ← setFromItems(filter(item ↦ containsKey(item, right), setItems(left)))",
+      "why": "unknown name 'intersection'; the library has no set intersection",
+      "cost": "large"
+    },
+    {
+      "wanted": "difference(done, pending)",
+      "wrote": "without(done, pending), with without(left, right) ← setFromItems(filter(item ↦ not(containsKey(item, right)), setItems(left)))",
+      "why": "the library has no set difference",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "1:22: import 'setFromItems' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; use 'as' to rename",
+      "cause": "Imported a name that is already in the prelude. The fix was to delete the import; the message suggests renaming it instead.",
+      "helped": false
+    },
+    {
+      "error": "15:17: unknown name 'intersection'",
+      "cause": "No set intersection exists.",
+      "helped": true
+    }
+  ]
+}

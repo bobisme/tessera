@@ -1,0 +1,36 @@
+use std.text as text
+
+type Request ← ⟨method: String ∥ url: String ∥ headers: Map String String⟩
+type Url ← ⟨host: String ∥ path: String ∥ query: String⟩
+
+## The request line and headers as sent, without a final line break. Adds a Host
+## header if the request has none.
+headers(request: Request) → String ←
+  url ← splitUrl(request.url)
+  requestLine ← f"{request.method} {url.path}{url.query} HTTP/1.1"
+  hosts ← filter(name ↦ text.lower(name) = "host", map(entry ↦ entry.0, mapEntries(request.headers)))
+  sent ← if length(hosts) = 0 then mapInsert("Host", url.host, request.headers) else request.headers
+  text.trim(fold(addHeader, requestLine, mapEntries(sent)))
+
+addHeader(lines: String, header: (String, String)) → String ←
+  (name, value) ← header
+  f"{lines}\r\n{name}: {value}"
+
+## Split an absolute URL. `host` omits a user name and password, `path` is at
+## least "/", and `query` starts with "?" unless it is empty.
+splitUrl(url: String) → Url ←
+  (address, query) ← cut(cut(url, "#").0, "?")
+  (authority, path) ← cut(cut(address, "://").1, "/")
+  hosts ← getOr(text.split(authority, "@"), [])
+  ⟨host: hosts[length(hosts)-1] ∥ path: f"/{path}" ∥ query: if query = "" then "" else f"?{query}"⟩
+
+## The text before and after the first `separator`; all of it if there is none.
+cut(value: String, separator: String) → (String, String) ←
+  match text.split(value, separator)
+    Ok([before,after,..rest]) → (before, fold((all, part) ↦ f"{all}{separator}{part}", after, rest))
+    _ → (value, "")
+
+test headers
+  "custom Host": ⟨method: "GET" ∥ url: "http://127.0.0.1/get" ∥ headers: mapFromEntries([("host","httpbin.org")])⟩ ⇒ "GET /get HTTP/1.1\r\nhost: httpbin.org"
+  "Host from the URL": ⟨method: "GET" ∥ url: "http://user:secret@example.org:8080?a=1#top" ∥ headers: mapFromEntries([("Accept","*/*")])⟩ ⇒ "GET /?a=1 HTTP/1.1\r\nAccept: */*\r\nHost: example.org:8080"
+  "path and query": ⟨method: "POST" ∥ url: "https://example.org/a/b?next=http://x/y?z" ∥ headers: mapFromEntries([("Host","h")])⟩ ⇒ "POST /a/b?next=http://x/y?z HTTP/1.1\r\nHost: h"

@@ -1,0 +1,66 @@
+## What an HTML tag may contain, and where it may appear. `ancestors` and
+## `parent` are tag names.
+pub type Tag ← ⟨tagName: String ∥ isBlock: Bool ∥ canContainBlock: Bool ∥ canContainInline: Bool ∥ optionalClosing: Bool ∥ empty: Bool ∥ ancestors: Seq String ∥ parent: Option String⟩
+
+## Whether `tag`, the prospective parent, can accept the proposed child.
+pub canContain(tag: Tag, child: Tag) → Bool ←
+  match (tag.tagName, child.tagName)
+    _ if not(if child.isBlock then tag.canContainBlock else tag.canContainInline) → false
+    _ if tag.optionalClosing and tag.tagName = child.tagName → false
+    _ if tag.empty or isData(tag) → false
+    ("head", "base" | "script" | "noscript" | "link" | "meta" | "title" | "style" | "object") → true
+    ("head", _) | ("dt", "dd") | ("dd", "dt") → false
+    _ → not(isValidParent(child, tag))
+
+isData(tag: Tag) → Bool ← not(tag.canContainInline) and not(tag.empty)
+
+## Whether the open elements, outermost first, have a place for the child.
+pub stackHasValidParent(stack: Seq Tag, childTag: Tag) → Bool ←
+  match childTag.parent
+    _ if length(stack) = 1 and childTag.tagName = "html" → true
+    Some(_) → isValidParent(stack[length(stack)-1], childTag)
+    None → length(filter(tag ↦ isValidAncestor(tag, childTag), stack)) > 0
+
+isValidParent(tag: Tag, child: Tag) → Bool ← child.parent = Some(tag.tagName)
+
+isValidAncestor(tag: Tag, child: Tag) → Bool ←
+  length(child.ancestors) = 0 or containsKey(tag.tagName, setFromItems(child.ancestors))
+
+# The tags that the tests use, as the static initialiser of Tag defines them.
+block(tagName: String) → Tag ←
+  ⟨tagName: tagName ∥ isBlock: true ∥ canContainBlock: true ∥ canContainInline: true ∥ optionalClosing: false ∥ empty: false ∥ ancestors: ["body"] ∥ parent: None()⟩
+
+inline(tagName: String) → Tag ← ⟨block(tagName) ∥ isBlock: false ∥ canContainBlock: false⟩
+
+unknown(tagName: String) → Tag ← ⟨block(tagName) ∥ isBlock: false⟩
+
+paragraph() → Tag ← ⟨block("p") ∥ canContainBlock: false⟩
+
+image() → Tag ← ⟨inline("img") ∥ canContainInline: false ∥ empty: true⟩
+
+html() → Tag ← ⟨block("html") ∥ ancestors: []⟩
+
+childOf(parent: String, tagName: String) → Tag ←
+  ⟨block(tagName) ∥ optionalClosing: true ∥ ancestors: [parent] ∥ parent: Some(parent)⟩
+
+test canContain
+  "div in div": block("div"), block("div") ⇒ true
+  "p in div": block("div"), paragraph() ⇒ true
+  "img in p": paragraph(), image() ⇒ true
+  "span in p": paragraph(), inline("span") ⇒ true
+  "div in p": paragraph(), block("div") ⇒ false
+  "p in p": paragraph(), paragraph() ⇒ false
+  "span in span": inline("span"), inline("span") ⇒ true
+  "p in span": inline("span"), paragraph() ⇒ false
+  "div in span": inline("span"), block("div") ⇒ false
+  "img in img": image(), image() ⇒ false
+  "p in img": image(), paragraph() ⇒ false
+  "unknown in unknown": unknown("foo"), unknown("foo") ⇒ true
+  "div in unknown": unknown("foo"), block("div") ⇒ true
+  "unknown in div": block("div"), unknown("foo") ⇒ true
+
+# The first steps of createsImplicitTable: "<td>Hello<td><p>There<p>now"
+test stackHasValidParent
+  "td needs a row": [unknown("#root"),html(),block("body")], childOf("tr", "td") ⇒ false
+  "tr needs a table": [unknown("#root"),html(),block("body")], childOf("table", "tr") ⇒ false
+  "table in the body": [unknown("#root"),html(),block("body")], block("table") ⇒ true

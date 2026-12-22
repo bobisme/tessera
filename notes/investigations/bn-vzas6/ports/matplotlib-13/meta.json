@@ -1,0 +1,31 @@
+{
+  "id": "matplotlib-13",
+  "project": "matplotlib",
+  "url": "https://github.com/matplotlib/matplotlib/commit/eb4b15b47a4d019f0e9edb2fb0587aebc2dbd8e8",
+  "function": "Path.make_compound_path",
+  "summary": "Joins drawing paths into one and drops every Stop code except a final one.",
+  "cases": 3,
+  "differences": [
+    "Codes are a variant instead of the numbers 0, 1, 2, 3, 4 and 79.",
+    "Takes one sequence rather than any number of arguments.",
+    "An empty path without codes adds nothing. The original raises IndexError if such a path comes last.",
+    "A path whose codes are shorter than its vertices fails with an index error, and extra codes are ignored. The original rejects both when the path is made.",
+    "No masked vertices, NaN, or simplification settings.",
+    "\"paths with and without codes\" is an extra example."
+  ],
+  "workarounds": [
+    {
+      "wanted": "if length(paths) = 0 then ⟨vertices: [] ∥ codes: None()⟩ else joined(…)",
+      "wrote": "match paths with arms [] and _",
+      "why": "operation does not accept a product: an if cannot return a record",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "line 10: operation does not accept a product",
+      "cause": "An if returned a record. The message names neither the if nor the use of match. I knew the fix from a comment in tstat.",
+      "helped": false
+    }
+  ]
+}

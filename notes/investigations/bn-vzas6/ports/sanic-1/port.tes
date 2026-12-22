@@ -1,0 +1,38 @@
+use std.collections (mapUpdate)
+use std.seq (append)
+
+pub type Phase ← Request | Response
+
+## Middleware for each named route, in the order it runs.
+pub type NamedMiddleware ← ⟨request: Map String (Seq String) ∥ response: Map String (Seq String)⟩
+
+## Attach middleware to named routes. Request middleware runs in the order it
+## was registered, response middleware in the opposite order. Registering it
+## again for the same route has no effect.
+pub registerNamedMiddleware(middleware: String, routeNames: Seq String, attachTo: Phase, named: NamedMiddleware) → NamedMiddleware ←
+  match attachTo
+    Request → ⟨named ∥ request: addToRoutes(queue ↦ append(queue, [middleware]), middleware, routeNames, named.request)⟩
+    Response → ⟨named ∥ response: addToRoutes(queue ↦ append([middleware], queue), middleware, routeNames, named.response)⟩
+
+addToRoutes(add: (Seq String → Seq String), middleware: String, routeNames: Seq String, routes: Map String (Seq String)) → Map String (Seq String) ←
+  addOnce ← queue ↦ if containsKey(middleware, setFromItems(queue)) then queue else add(queue)
+  fold((all, name) ↦ mapUpdate(name, queue ↦ Some(addOnce(getOr(queue, []))), all), routes, routeNames)
+
+unregistered() → NamedMiddleware ← ⟨request: mapFromEntries([]) ∥ response: mapFromEntries([])⟩
+
+registered(calls: Seq (String, Phase), routes: Seq String) → NamedMiddleware ←
+  fold((named, call) ↦ registerNamedMiddleware(call.0, routes, call.1, named), unregistered(), calls)
+
+# Upstream registers these on a blueprint and records the order of a request.
+test "blueprint middleware order"
+  named ← registered([("mw1",Request),("mw2",Request),("mw3",Request),("mw4",Response),("mw5",Response),("mw6",Response)], ["processResponse"])
+  assert named.request = mapFromEntries([("processResponse",["mw1","mw2","mw3"])])
+  assert named.response = mapFromEntries([("processResponse",["mw6","mw5","mw4"])])
+
+test "blueprint middleware"
+  assert registered([("processResponse",Response)], ["handler"]).response = mapFromEntries([("handler",["processResponse"])])
+
+test "registering twice, on two routes"
+  named ← registered([("a",Response),("b",Response),("a",Response)], ["x","y"])
+  assert named.response = mapFromEntries([("x",["b","a"]),("y",["b","a"])])
+  assert named.request = unregistered().request

@@ -1,0 +1,41 @@
+use std.text as text
+
+## `scriptParts` is the script split by the shell's rules.
+type Command ← ⟨script: String ∥ scriptParts: Seq String ∥ output: String⟩
+
+## Did `git push` fail because the branch has no upstream?
+matches(command: Command) → Bool ←
+  pushed ← isGit(command) and containsKey("push", setFromItems(command.scriptParts))
+  pushed and text.find(command.output, "git push --set-upstream") ≠ None()
+
+# `hub` is GitHub's wrapper around git, with the same commands.
+isGit(command: Command) → Bool ←
+  match command.scriptParts
+    ["git"|"hub",..] → true
+    _ → false
+
+# Enough for the scripts below, which have no quotes or escapes.
+command(script: String, output: String) → Command ←
+  ⟨script: script ∥ scriptParts: text.words(script) ∥ output: output⟩
+
+noUpstream(branch: String) → String ←
+  f"fatal: The current branch {branch} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin {branch}\n\n"
+
+bitbucket() → String ←
+  fold((all, line) ↦ f"{all}{line}\n", "", [
+      "Total 0 (delta 0), reused 0 (delta 0)",
+      "remote:",
+      "remote: Create pull request for feature/set-upstream:",
+      "remote:   https://bitbucket.org/set-upstream",
+      "remote:",
+      "To git@bitbucket.org:test.git",
+      "   e5e7fbb..700d998  feature/set-upstream -> feature/set-upstream",
+      "Branch feature/set-upstream set up to track remote branch feature/set-upstream from origin."
+  ])
+
+test matches
+  "push": command("git push", noUpstream("master")) ⇒ true
+  "push to a remote": command("git push origin", noUpstream("master")) ⇒ true
+  "upstream only in the branch name": command("git push origin", bitbucket()) ⇒ false
+  "no output": command("git push master", "") ⇒ false
+  "not git": command("ls", noUpstream("master")) ⇒ false

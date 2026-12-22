@@ -1,0 +1,62 @@
+use std.seq as seq
+use std.text as text
+
+## The first of `name`, `name-1`, `name-2`, … that does not exist. The name is
+## cut so that the result has at most `limit` characters.
+getUniqueFilename(filename: String, limit: Int, exists: (String → Bool)) → String ←
+  try ← attempt ↦ if exists(numbered(filename, limit, attempt)) then Continue(attempt + 1) else Stop(attempt)
+  # The fuel cannot run out, so the fallback is never used.
+  numbered(filename, limit, getOr(loopFuel(try, 9_223_372_036_854_775_807, 0), 0))
+
+numbered(filename: String, limit: Int, attempt: Int) → String ←
+  suffix ← if attempt > 0 then f"-{attempt}" else ""
+  start ← trimFilename(filename, limit - length(suffix))
+  f"{start}{suffix}"
+
+## Shorten the part before the extension. If that is too short, cut the end.
+trimFilename(filename: String, limit: Int) → String ←
+  (name, extension) ← splitExtension(filename)
+  kept ← limit - length(extension)
+  match ()
+    _ if length(filename) ≤ limit → filename
+    _ if kept > 0 → concat(slice(0, kept, name), extension)
+    _ → slice(0, if limit > 0 then limit else 0, filename)
+
+concat(left: String, right: String) → String ← f"{left}{right}"
+
+type Scan ← ⟨at: Int ∥ named: Bool ∥ dot: Option Int⟩
+
+## Split before the last dot of the last path component. Leading dots belong to
+## the name, so ".bashrc" has no extension.
+splitExtension(path: String) → (String, String) ←
+  scanned ← fold(scanRune, ⟨at: 0 ∥ named: false ∥ dot: None()⟩, text.toRunes(path))
+  dot ← getOr(scanned.dot, length(path))
+  (slice(0, dot, path), slice(dot, length(path), path))
+
+scanRune(state: Scan, rune: Rune) → Scan ←
+  next ← ⟨state ∥ at: state.at + 1⟩
+  match rune
+    '/' → ⟨next ∥ named: false ∥ dot: None()⟩
+    '.' if state.named → ⟨next ∥ dot: Some(state.at)⟩
+    '.' → next
+    _ → ⟨next ∥ named: true⟩
+
+# The name found when the first `taken` attempts exist and the limit is 10.
+uniqueAfter(taken: Int, filename: String) → String ←
+  names ← iterate(found ↦ seq.append(found, [numbered(filename,10,length(found))]), taken, [])
+  getUniqueFilename(filename, 10, name ↦ containsKey(name, setFromItems(names)))
+
+longA() → String ← text.padStart("", 20, 'A')
+
+test uniqueAfter
+  "free": 0, "foo.bar" ⇒ "foo.bar"
+  "second attempt": 1, "foo.bar" ⇒ "foo.bar-1"
+  "two digits": 10, "foo.bar" ⇒ "foo.bar-10"
+  "trim": 0, longA() ⇒ "AAAAAAAAAA"
+  "trim for a suffix": 1, longA() ⇒ "AAAAAAAA-1"
+  "trim for two digits": 10, longA() ⇒ "AAAAAAA-10"
+  "trim before the extension": 0, concat(longA(), ".txt") ⇒ "AAAAAA.txt"
+  "trim before the extension for a suffix": 1, concat(longA(), ".txt") ⇒ "AAAA.txt-1"
+  "trim at the end": 0, concat("foo.", longA()) ⇒ "foo.AAAAAA"
+  "trim at the end for a suffix": 1, concat("foo.", longA()) ⇒ "foo.AAAA-1"
+  "trim at the end for two digits": 10, concat("foo.", longA()) ⇒ "foo.AAA-10"

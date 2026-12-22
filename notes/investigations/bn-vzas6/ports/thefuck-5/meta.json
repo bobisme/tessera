@@ -1,0 +1,68 @@
+{
+  "id": "thefuck-5",
+  "project": "thefuck",
+  "url": "https://github.com/nvbn/thefuck/blob/c205683a8df8a57e2db1e9816a5a7ce3255b08fc/thefuck/rules/git_push.py",
+  "function": "matches",
+  "summary": "Tell whether a git push failed because the branch has no upstream.",
+  "cases": 5,
+  "differences": [
+    "Named matches, not match.",
+    "scriptParts is an input field. The original computes it from script with shlex.",
+    "The git_support decorator's expansion of git aliases traced in the output is omitted, because it also needs shlex. Its check for git or hub is included.",
+    "Always returns a Bool."
+  ],
+  "workarounds": [
+    {
+      "wanted": "match(command: Command) → Bool",
+      "wrote": "matches(command: Command) → Bool",
+      "why": "A function named match is accepted, but then a match expression in the file calls it.",
+      "cost": "small"
+    },
+    {
+      "wanted": "scriptParts ← shellWords(command.script)",
+      "wrote": "scriptParts: Seq String as a field that the caller fills in",
+      "why": "No POSIX shell word splitting in std.",
+      "cost": "large"
+    },
+    {
+      "wanted": "contains(\"push\", command.scriptParts)",
+      "wrote": "containsKey(\"push\", setFromItems(command.scriptParts))",
+      "why": "unknown name 'contains': no membership test for sequences.",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.contains(command.output, \"git push --set-upstream\")",
+      "wrote": "text.find(command.output, \"git push --set-upstream\") ≠ None()",
+      "why": "std.text has no contains.",
+      "cost": "small"
+    },
+    {
+      "wanted": "a \"\"\" block with the eight-line sample output",
+      "wrote": "fold((all, line) ↦ f\"{all}{line}\\n\", \"\", [\"Total 0 …\", …])",
+      "why": "multiline strings are not supported by module linking yet",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "8:38: unknown name 'contains'",
+      "cause": "There is no such function.",
+      "helped": true
+    },
+    {
+      "error": "25:28: opening \"\"\" must be on its own line",
+      "cause": "Opened the block after ←.",
+      "helped": true
+    },
+    {
+      "error": "26:3: multiline strings are not supported by module linking yet (edition 1)",
+      "cause": "Multiline strings do not work in a file of functions with signatures, even one without `use`.",
+      "helped": true
+    },
+    {
+      "error": "recursive call cycle: isGit at port.tes:14:3 → match at port.tes:9:14 → isGit",
+      "cause": "My function was named match, so the match expression in isGit was read as a call to it. Nothing says that match is a keyword.",
+      "helped": false
+    }
+  ]
+}

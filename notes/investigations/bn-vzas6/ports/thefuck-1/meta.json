@@ -1,0 +1,58 @@
+{
+  "id": "thefuck-1",
+  "project": "thefuck",
+  "url": "https://github.com/nvbn/thefuck/blob/444908ce1c17767ef4aaf9e0b4950497914f7f63/thefuck/rules/pip_unknown_command.py",
+  "function": "getNewCommand",
+  "summary": "Replace the pip subcommand that was not recognized with the one pip suggested.",
+  "cases": 2,
+  "differences": [
+    "Returns None when the output lacks either name; the original raises IndexError.",
+    "The original passes the suggestion to re.sub as a template, so backslashes in it are interpreted when the last argument is replaced; here it is inserted literally.",
+    "The original's `$` also matches before a final newline in the script; here the argument must be at the very end.",
+    "Command holds only script and output, the fields this function reads."
+  ],
+  "workarounds": [
+    {
+      "wanted": "findall(\"ERROR: unknown command \\\"([^\\\"]+)\\\"\", output)",
+      "wrote": "quotedAfter(label, output), which splits on the label and then on the quote",
+      "why": "No regular expressions in the language or std.",
+      "cost": "large"
+    },
+    {
+      "wanted": "removeSuffix(script, f\" {from}\")",
+      "wrote": "stripSuffix function with length and slice",
+      "why": "std.text has no endsWith or removeSuffix.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.replaceFirst(script, needle, replacement)",
+      "wrote": "replaceFirst function: split, then fold the remaining pieces back together",
+      "why": "std.text.replace replaces every match and takes no count.",
+      "cost": "large"
+    },
+    {
+      "wanted": "f\"{slice(0, n, script)}{to}\"",
+      "wrote": "a local name for the slice; later the stripSuffix version",
+      "why": "interpolation requires a local name or field path",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.split(x, \",\")",
+      "wrote": "getOr(text.split(x, \",\"), [])",
+      "why": "split returns Result because an empty separator is an error, even when the separator is a nonempty literal.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "26:48: interpolation requires a local name or field path",
+      "cause": "A call inside braces in an f-string.",
+      "helped": true
+    },
+    {
+      "error": "offset -6 is out of bounds",
+      "cause": "Wrong result at run time, found with script \"x\". To satisfy the f-string rule I had moved slice(0, length(script) - length(from), script) into a local binding above the `if` that guarded it. Bindings are evaluated at once, so it failed when the script was shorter than the argument. The message had no source line.",
+      "helped": false
+    }
+  ]
+}

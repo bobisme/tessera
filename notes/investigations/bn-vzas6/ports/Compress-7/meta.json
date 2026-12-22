@@ -1,0 +1,56 @@
+{
+  "id": "Compress-7",
+  "project": "Compress",
+  "url": "https://issues.apache.org/jira/browse/COMPRESS-114",
+  "function": "TarUtils.parseName",
+  "summary": "Reads a NUL-terminated Latin-1 name from a tar header field.",
+  "cases": 7,
+  "differences": [
+    "Bad ranges stop with a slice failure instead of an ArrayIndexOutOfBoundsException. An offset past the end with length 0 also fails; Java returns an empty name.",
+    "formatNameBytes is only a test helper here, and returns a new field instead of writing into a buffer."
+  ],
+  "workarounds": [
+    {
+      "wanted": "a Latin-1 decoder in std.bytes, or a conversion from Byte to Rune that cannot fail",
+      "wrote": "getOr(text.fromCodePoint(toInt(byte)), '?')",
+      "why": "std.bytes decodes only UTF-8. fromCodePoint returns an Option although every byte is a valid code.",
+      "cost": "small"
+    },
+    {
+      "wanted": "length(buffer)",
+      "wrote": "bytes.size(bytes.view(buffer))",
+      "why": "A parameter named length hides the built-in: 'length is not a function' (seen in a probe; check only warns). The upstream parameter name had to stay.",
+      "cost": "small"
+    },
+    {
+      "wanted": "bytes.fromSeq([0])",
+      "wrote": "bytes.encodeUtf8(\"\\u{0}\")",
+      "why": "expected sequence element Byte, got Int. A list of integer literals does not become a Seq Byte.",
+      "cost": "small"
+    },
+    {
+      "wanted": "f\"\\u{0}{alphabet()}\"",
+      "wrote": "letters ← alphabet(), then f\"\\u{0}{letters}\"",
+      "why": "interpolation requires a local name or field path",
+      "cost": "small"
+    },
+    {
+      "wanted": "repeat(toByte(0), n), or a padEnd",
+      "wrote": "iterate(all ↦ seq.append(all, [toByte(0)]), width, codes)",
+      "why": "I found no function that repeats an item n times; std.text has only padStart.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "28:59: interpolation requires a local name or field path",
+      "cause": "I called a function inside an f-string.",
+      "helped": true
+    },
+    {
+      "error": "line 10: expected sequence element Byte, got Int",
+      "cause": "I passed [0] where a Seq Byte is needed.",
+      "helped": true
+    }
+  ]
+}

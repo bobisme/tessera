@@ -1,0 +1,13 @@
+## An entry of a ZIP archive. `baseName` is the name kept by java.util.zip.ZipEntry,
+## which `getName` uses when no name is set.
+pub type ZipArchiveEntry ← ⟨name: Option String ∥ baseName: String⟩
+
+pub zipArchiveEntry(name: String) → ZipArchiveEntry ← ⟨name: Some(name) ∥ baseName: name⟩
+
+pub getName(entry: ZipArchiveEntry) → String ← getOr(entry.name, entry.baseName)
+
+## Entries are equal if they have the same name.
+pub equals(entry: ZipArchiveEntry, other: ZipArchiveEntry) → Bool ← getName(entry) = getName(other)
+
+test "testNotEquals"
+  assert not(equals(zipArchiveEntry("foo"), zipArchiveEntry("bar")))

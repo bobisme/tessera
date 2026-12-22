@@ -1,0 +1,28 @@
+{
+  "id": "httpie-3",
+  "project": "httpie",
+  "url": "https://github.com/httpie/cli/blob/589887939507ff26d36ec74bd2c045819cfa3d56/httpie/sessions.py",
+  "function": "updateHeaders",
+  "summary": "Merge request headers into a session, leaving out unset, per-request and HTTPie's own headers.",
+  "cases": 7,
+  "differences": [
+    "Returns the new headers; the original changes the session in place.",
+    "Invalid UTF-8 returns Err and no headers; the original raises and keeps headers stored before the error.",
+    "Upstream tests this only through a live HTTP server. The cases take the headers from those tests and call the function directly, plus one each for HTTPie's own agent and an unset header."
+  ],
+  "workarounds": [
+    {
+      "wanted": "text.startsWith(value, \"HTTPie/\")",
+      "wrote": "startsWith function with length and slice",
+      "why": "std.text has no startsWith.",
+      "cost": "large"
+    },
+    {
+      "wanted": "any(prefix ↦ startsWith(name, prefix), ignoredPrefixes)",
+      "wrote": "startsWith(…, \"content-\") or startsWith(…, \"if-\")",
+      "why": "unknown name 'any'",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

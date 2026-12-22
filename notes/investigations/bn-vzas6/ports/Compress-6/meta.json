@@ -1,0 +1,21 @@
+{
+  "id": "Compress-6",
+  "project": "Compress",
+  "url": "https://issues.apache.org/jira/browse/COMPRESS-94",
+  "function": "ZipArchiveEntry.equals",
+  "summary": "ZIP entries are equal if their names are equal.",
+  "cases": 1,
+  "differences": [
+    "Comparing with null or an object of another class is a type error instead of false.",
+    "The entry holds only the two names that equals uses. baseName stands for the name held by the parent class.",
+    "The Java constructor throws on a null name; the port takes a String."
+  ],
+  "workarounds": [],
+  "attempts": [
+    {
+      "error": "argument 1: field name: expected Option String",
+      "cause": "In the JSON input for run I wrote \"foo\" for an Option. It must be {\"some\": \"foo\"}, which TYPES.md says but the message does not.",
+      "helped": false
+    }
+  ]
+}

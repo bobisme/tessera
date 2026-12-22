@@ -1,0 +1,65 @@
+{
+  "id": "Jsoup-4",
+  "project": "Jsoup",
+  "url": "https://github.com/jhy/jsoup/issues/31",
+  "function": "Entities.unescape",
+  "summary": "Replaces named, decimal and hexadecimal character references in HTML text.",
+  "cases": 3,
+  "differences": [
+    "The table of about 2,000 names is an argument. The tests use the seven entries they need. The original reads a static map.",
+    "A number whose low 16 bits are a surrogate stays as it is, because a Rune cannot hold one. The original writes the lone surrogate, so two references in a row can form one character there.",
+    "A reference to $ or \\ (for example &#36;) gives that character. The original throws at this revision, because it passes the character to appendReplacement without quoting it. Upstream fixed that later, in Jsoup-6.",
+    "The case sensitivity fix also changed the tables used by Entities.escape, which is not ported. Its assertions are left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "(name, rest) ← span(isLetter, part)",
+      "wrote": "leading(accept, string) ← foldWhile((count, rune) ↦ if accept(rune) then Continue(count + 1) else Stop(count), 0, toRunes(string)), then slices at that offset",
+      "why": "unknown name 'takeWhile'. Neither std.seq nor std.text can split at the first item that fails a test, and there are no regular expressions.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.parseIntBase(16, digits)",
+      "wrote": "addDigit and digitValue, with a tryFold in character",
+      "why": "text.parseInt reads only decimal, and nothing gives the value of a hexadecimal digit",
+      "cost": "large"
+    },
+    {
+      "wanted": "f\"{all}{unescapeStart(full, part)}\"",
+      "wrote": "a separate map before the fold, and a local name for each slice",
+      "why": "interpolation requires a local name or field path",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.concat(parts)",
+      "wrote": "fold((all, part) ↦ f\"{all}{part}\", first, parts)",
+      "why": "text.join needs a byte capacity and returns a Result. There is no plain way to join a Seq String, and + needs numbers.",
+      "cost": "small"
+    },
+    {
+      "wanted": "[first, ..rest] ← text.split(string, \"&\")",
+      "wrote": "match text.split(string, \"&\") with an arm _ → string that cannot run",
+      "why": "text.split returns a Result even when the separator is a nonempty literal",
+      "cost": "small"
+    },
+    {
+      "wanted": "drop(after, part)",
+      "wrote": "slice(after, length(part), part)",
+      "why": "unknown name 'drop'",
+      "cost": "small"
+    },
+    {
+      "wanted": "tryFold with a step that returns Option Int",
+      "wrote": "a step that returns Result Int Unit, with Err(())",
+      "why": "tryFold step must return Result, got Option Int",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:10:73: interpolation requires a local name or field path",
+      "cause": "A function call inside an f-string",
+      "helped": true
+    }
+  ]
+}

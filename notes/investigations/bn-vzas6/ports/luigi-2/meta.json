@@ -1,0 +1,14 @@
+{
+  "id": "luigi-2",
+  "project": "luigi",
+  "url": "https://github.com/spotify/luigi/commit/24e85945ae39e5975491527e00c3f0f64b42ea6e",
+  "function": "BeamDataflowJobTask.get_target_path",
+  "summary": "Turns a Luigi target into the path string for a Dataflow job argument.",
+  "cases": 3,
+  "differences": [
+    "Takes a variant instead of testing the class of any Python object. OtherTarget carries the text to show in the error.",
+    "Returns Err with the same message instead of raising ValueError."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

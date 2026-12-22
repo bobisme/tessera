@@ -1,0 +1,65 @@
+{
+  "id": "Compress-8",
+  "project": "Compress",
+  "url": "https://issues.apache.org/jira/browse/COMPRESS-113",
+  "function": "TarUtils.parseOctal",
+  "summary": "Reads an octal number from a tar header field, with its padding and trailers.",
+  "cases": 15,
+  "differences": [
+    "A number that does not fit in 64 bits stops with an overflow failure; Java wraps around.",
+    "Text in error messages is decoded as UTF-8, with a replacement character for bad bytes. Java uses the platform's encoding.",
+    "Upstream tests check only that an exception is thrown. The expected messages here come from reading the Java code.",
+    "Bad ranges stop with a slice failure instead of an ArrayIndexOutOfBoundsException."
+  ],
+  "workarounds": [
+    {
+      "wanted": "'0' ≤ byte ≤ '7', byte - '0' and byte = ' '",
+      "wrote": "48 ≤ byte ≤ 55, byte - 48 and byte = 32",
+      "why": "Bytes have no character literals (in a probe): ordering needs numbers, runes, strings or comparable tuples of the same kind, got Rune and Byte.",
+      "cost": "small"
+    },
+    {
+      "wanted": "all(byte ↦ byte = 0, field)",
+      "wrote": "length(filter(byte ↦ byte ≠ 0, all)) = 0",
+      "why": "There is no any or all in the prelude or std.seq.",
+      "cost": "small"
+    },
+    {
+      "wanted": "length(…) in parseOctal, whose parameter is also named length",
+      "wrote": "the work moved to parseField(field), where length is the built-in again",
+      "why": "A parameter named length hides the built-in: 'length is not a function' (seen in a probe; check only warns). The upstream parameter name had to stay.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.replace(field, \"\\u{0}\", \"{NUL}\")",
+      "wrote": "fold((all, rune) ↦ if rune = '\\u{0}' then f\"{all}{{NUL}}\" else f\"{all}{rune}\", \"\", text.toRunes(…))",
+      "why": "text.replace needs an output limit in bytes and returns a Result, so a simple replacement needs an invented limit and error handling.",
+      "cost": "small"
+    },
+    {
+      "wanted": "fold over start..end, to know the position of each digit",
+      "wrote": "numbered(items) ← seq.mapIndexed((at, item) ↦ (at, item), items), then digit.0 and digit.1",
+      "why": "There is no range of integers (\"unexpected '..'\" in a probe) and no fold that passes the index.",
+      "cost": "large"
+    },
+    {
+      "wanted": "0o77777777777",
+      "wrote": "0x1ffffffff",
+      "why": "There are no octal literals.",
+      "cost": "small"
+    },
+    {
+      "wanted": "f\"… len={length(field)}\"",
+      "wrote": "size ← length(field), then f\"… len={size}\"",
+      "why": "interpolation requires a local name or field path",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "42:64: unknown escape; use \\\\, \\\", \\', \\n, \\r, \\t or \\u{…}",
+      "cause": "I wrote \\{ for a literal brace in an f-string. It is {{, which the message does not say.",
+      "helped": false
+    }
+  ]
+}

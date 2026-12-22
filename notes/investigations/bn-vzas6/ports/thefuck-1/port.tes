@@ -1,0 +1,43 @@
+use std.text as text
+
+type Command ← ⟨script: String ∥ output: String⟩
+
+## Replace the subcommand that pip did not know with the one it suggested.
+## None if the output does not name both.
+getNewCommand(command: Command) → Option String ←
+  broken ← quotedAfter("ERROR: unknown command ", command.output)
+  suggested ← quotedAfter("maybe you meant ", command.output)
+  match (broken, suggested)
+    (Some(from), Some(to)) → Some(replaceArgument(command.script, from, to))
+    _ → None()
+
+## The first nonempty text in double quotes that directly follows `label`.
+quotedAfter(label: String, output: String) → Option String ←
+  pieces ← getOr(text.split(output, f"{label}\""), [])
+  quoted ← map(piece ↦ getOr(text.split(piece, "\""), []), slice(1, length(pieces), pieces))
+  match filter(parts ↦ length(parts) > 1 and parts[0] ≠ "", quoted)
+    [first,..] → Some(first[0])
+    [] → None()
+
+## Replace one command line argument: the last one if it matches, otherwise the
+## first match between spaces.
+replaceArgument(script: String, from: String, to: String) → String ←
+  match stripSuffix(script, f" {from}")
+    Some(before) → f"{before} {to}"
+    None → replaceFirst(script, f" {from} ", f" {to} ")
+
+stripSuffix(value: String, suffix: String) → Option String ←
+  start ← length(value) - length(suffix)
+  if start ≥ 0 and slice(start, length(value), value) = suffix then Some(slice(0, start, value)) else None()
+
+replaceFirst(value: String, needle: String, replacement: String) → String ←
+  match text.split(value, needle)
+    Ok([before,after,..rest]) → fold((all, part) ↦ f"{all}{needle}{part}", f"{before}{replacement}{after}", rest)
+    _ → value
+
+unknown(broken: String, suggested: String) → String ←
+  f"ERROR: unknown command \"{broken}\" - maybe you meant \"{suggested}\""
+
+test getNewCommand
+  "other characters": ⟨script: "pip un+install thefuck" ∥ output: unknown("un+install", "uninstall")⟩ ⇒ Some("pip uninstall thefuck")
+  "last argument": ⟨script: "pip instatl" ∥ output: unknown("instatl", "install")⟩ ⇒ Some("pip install")

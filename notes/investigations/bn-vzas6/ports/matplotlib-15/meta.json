@@ -1,0 +1,75 @@
+{
+  "id": "matplotlib-15",
+  "project": "matplotlib",
+  "url": "https://github.com/matplotlib/matplotlib/commit/c7df5d2770030fe4588a0fc1ab4449a689554dfc",
+  "function": "SymLogNorm (__init__, _transform, _inv_transform and their callers)",
+  "summary": "Maps values to 0..1 on a scale that is linear near zero and logarithmic elsewhere, and back.",
+  "cases": 6,
+  "differences": [
+    "No masked values, so the upstream mask check is left out.",
+    "Takes a sequence only, not also a single number.",
+    "Always 64-bit; the original keeps 32-bit input.",
+    "autoscaleNone returns a new scale instead of changing it, so normalize does not remember limits found in the data.",
+    "base is required; the original defaults to e with a deprecation warning.",
+    "Errors are Err values. No values and a missing limit give Err(\"no values to scale by\"), where the original raises TypeError.",
+    "Invalid settings such as linthresh 0 fail instead of giving infinity or NaN.",
+    "ln and power are my own and may differ from NumPy in the last digits."
+  ],
+  "workarounds": [
+    {
+      "wanted": "ln(x) from std.math",
+      "wrote": "ln and nearOne: a range reduction with loopFuel and a 12-term series",
+      "why": "there is no logarithm in the prelude, the primitives or std.math (unknown name 'log' in a probe)",
+      "cost": "large"
+    },
+    {
+      "wanted": "power(base, exponent), or base ^ exponent",
+      "wrote": "power(base, exponent) ← expEach([exponent × ln(base)])[0]",
+      "why": "no power function for Reals; a probe of x^y gave: unexpected '^'",
+      "cost": "large"
+    },
+    {
+      "wanted": "exp(x) for a Real x",
+      "wrote": "expEach([x])[0], with expEach(xs: Vec Real n) → Vec Real n ← exp xs",
+      "why": "unknown binding exp: exp works only inside an array helper",
+      "cost": "large"
+    },
+    {
+      "wanted": "abs(a)",
+      "wrote": "magnitude(a) ← if a < 0 then -a else a",
+      "why": "unknown binding abs: abs works only on arrays",
+      "cost": "large"
+    },
+    {
+      "wanted": "sign(a)",
+      "wrote": "signOf(a), a match with three arms",
+      "why": "the primitive list gives sign only for arrays",
+      "cost": "large"
+    },
+    {
+      "wanted": "clamp(value, vmin, vmax)",
+      "wrote": "clamp defined in the file, a match with three arms",
+      "why": "unknown name 'clamp'",
+      "cost": "large"
+    },
+    {
+      "wanted": "min(values) and max(values)",
+      "wrote": "sorted[0] and sorted[n - 1] after sort(values)",
+      "why": "no min or max of a Seq; a probe of min gave: unknown name 'min'",
+      "cost": "small"
+    },
+    {
+      "wanted": "math.e",
+      "wrote": "e() → Real ← 2.718281828459045, used in the tests",
+      "why": "std.math has no constants",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "24:44: unknown name 'clamp'",
+      "cause": "No clamp exists.",
+      "helped": true
+    }
+  ]
+}

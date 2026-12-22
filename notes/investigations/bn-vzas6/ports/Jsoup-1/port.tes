@@ -1,0 +1,41 @@
+use std.seq as seq
+
+pub type Node ← TextNode(String) | Element(String, Seq Node)
+
+## The children of the normalised element and of the body.
+pub type Children ← ⟨element: Seq Node ∥ body: Seq Node⟩
+
+## Move the text that is not blank out of an element and to the start of the
+## body, each text after a space. The last text moved comes first, so normalise
+## head, html and the root in that order.
+pub normalise(element: Seq Node, body: Seq Node) → Children ←
+  (toMove, kept) ← seq.partition(hasText, element)
+  ⟨element: kept ∥ body: fold((moved, node) ↦ seq.append([TextNode(" "),node], moved), body, toMove)⟩
+
+hasText(node: Node) → Bool ← match node
+  TextNode(text) → not(isBlank(text))
+  Element(_, _) → false
+
+isBlank(text: String) → Bool ← length(filter(rune ↦ not(isWhitespace(rune)), toRunes(text))) = 0
+
+## As Character.isWhitespace in Java, which leaves out no-break spaces.
+isWhitespace(rune: Rune) → Bool ← match rune
+  '\t' .. '\r' | '\u{1c}' .. ' ' | '\u{1680}' | '\u{2000}' .. '\u{2006}' | '\u{2008}' .. '\u{200a}' → true
+  '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}' → true
+  _ → false
+
+# createsStructureFromBodySnippet: "foo <b>bar</b> baz"
+test "text before the body moves to its start"
+  html ← Element("html", [Element("head",[]),Element("body",[])])
+  body ← [Element("b",[TextNode("bar")]),TextNode(" baz")]
+  assert normalise([TextNode("foo "),html], body) = ⟨element: [html] ∥ body: [TextNode(" "),TextNode("foo "),Element("b",[TextNode("bar")]),TextNode(" baz")]⟩
+
+# normalisesEmptyDocument
+test "an empty document stays empty"
+  assert normalise([], []) = ⟨element: [] ∥ body: []⟩
+
+# normalisesHeadlessBody
+test "text in the body stays"
+  html ← [Element("head",[]),Element("body",[])]
+  body ← [Element("span",[TextNode("bar")])]
+  assert normalise(html, body) = ⟨element: html ∥ body: body⟩

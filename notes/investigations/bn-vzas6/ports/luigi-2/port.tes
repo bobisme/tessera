@@ -1,0 +1,15 @@
+pub type Table ← ⟨projectId: String ∥ datasetId: String ∥ tableId: String⟩
+pub type Target ← LocalTarget(String) | GcsTarget(String) | BigQueryTarget(Table) | OtherTarget(String)
+
+## The path to pass as a Dataflow job argument for a target.
+pub getTargetPath(target: Target) → Result String String ←
+  match target
+    LocalTarget(path) → Ok(path)
+    GcsTarget(path) → Ok(path)
+    BigQueryTarget(table) → Ok(f"{table.projectId}:{table.datasetId}.{table.tableId}")
+    OtherTarget(shown) → Err(f"Target {shown} not supported")
+
+test getTargetPath
+  "BigQuery": BigQueryTarget(⟨projectId: "p" ∥ datasetId: "d" ∥ tableId: "t"⟩) ⇒ Ok("p:d.t")
+  "GCS": GcsTarget("gs://foo/bar.txt") ⇒ Ok("gs://foo/bar.txt")
+  "not a target": OtherTarget("not_a_target") ⇒ Err("Target not_a_target not supported")

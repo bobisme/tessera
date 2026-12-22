@@ -1,0 +1,60 @@
+use std.collections (mapLookup)
+use std.math (modulo)
+use std.text as text
+
+## Replace the character references in HTML text, such as `&amp;`, `&#960;` and
+## `&#x3c0;`. The semicolon is optional. `full` has the character for each name.
+## References that are unknown or too large stay as they are.
+pub unescape(full: Map String Rune, string: String) → String ←
+  match text.split(string, "&")
+    Ok([first,..rest]) → fold((all, part) ↦ f"{all}{part}", first, map(part ↦ unescapeStart(full, part), rest))
+    _ → string
+
+# `part` is the text between one ampersand and the next.
+unescapeStart(full: Map String Rune, part: String) → String ←
+  match toRunes(part)
+    ['#','x'|'X',..] → replaceStart(part, 2, isHexDigit, digits ↦ character(16, digits))
+    ['#',..] → replaceStart(part, 1, isHexDigit, digits ↦ character(10, digits))
+    _ → replaceStart(part, 0, isLetter, name ↦ mapLookup(name, full))
+
+# Look up the run of accepted runes that begins at `start`.
+replaceStart(part: String, start: Int, accept: (Rune → Bool), lookup: (String → Option Rune)) → String ←
+  end ← start + leading(accept, slice(start, length(part), part))
+  after ← if end < length(part) and part[end] = ';' then end + 1 else end
+  rest ← slice(after, length(part), part)
+  match lookup(slice(start, end, part))
+    Some(rune) → f"{rune}{rest}"
+    None → f"&{part}"
+
+leading(accept: (Rune → Bool), string: String) → Int ←
+  foldWhile((count, rune) ↦ if accept(rune) then Continue(count + 1) else Stop(count), 0, toRunes(string))
+
+isLetter(rune: Rune) → Bool ← 'a' ≤ rune ≤ 'z' or 'A' ≤ rune ≤ 'Z'
+
+isHexDigit(rune: Rune) → Bool ← '0' ≤ rune ≤ '9' or 'a' ≤ rune ≤ 'f' or 'A' ≤ rune ≤ 'F'
+
+# The original keeps the low 16 bits of the number, a char in Java.
+character(base: Int, digits: String) → Option Rune ←
+  match tryFold((total, rune) ↦ addDigit(base, total, rune), 0, toRunes(digits))
+    Ok(code) if digits ≠ "" → text.fromCodePoint(modulo(code, 0x10000))
+    _ → None()
+
+# Err for a digit outside the base or a number that needs more than 31 bits.
+addDigit(base: Int, total: Int, rune: Rune) → Result Int Unit ←
+  digit ← digitValue(rune)
+  next ← total × base + digit
+  if digit < base and next ≤ 2147483647 then Ok(next) else Err(())
+
+digitValue(rune: Rune) → Int ← match rune
+  '0' .. '9' → text.codePoint(rune) - text.codePoint('0')
+  'a' .. 'f' → text.codePoint(rune) - text.codePoint('a') + 10
+  _ → text.codePoint(rune) - text.codePoint('A') + 10
+
+# The entries of the original table that the tests use.
+full() → Map String Rune ←
+  mapFromEntries([("amp",'&'),("AMP",'&'),("LT",'<'),("gt",'>'),("angst",'Å'),("Uuml",'Ü'),("uuml",'ü')])
+
+test unescape
+  "unescape": full(), "Hello &amp;&LT&gt; &angst &#960; &#960 &#x65B0; there &!" ⇒ "Hello &<> Å π π 新 there &!"
+  "unknown": full(), "&0987654321; &unknown" ⇒ "&0987654321; &unknown"
+  "caseSensitive": full(), "&Uuml; &uuml; &amp; &AMP" ⇒ "Ü ü & &"

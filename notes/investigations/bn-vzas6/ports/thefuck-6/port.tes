@@ -1,0 +1,49 @@
+use std.text as text
+
+type Command ← ⟨script: String ∥ output: String⟩
+
+## Ways to continue after git refused to create a branch that exists: delete it
+## and try again, or switch to it. None if the output does not name a branch.
+getNewCommand(command: Command) → Option (Seq String) ←
+  match existingBranch(command.output)
+    None → None()
+    Some(branch) → Some(suggestions(replaceAll(branch, "'", "\\'")))
+
+suggestions(branch: String) → Seq String ←
+  [
+    f"git branch -d {branch} && git branch {branch}",
+    f"git branch -d {branch} && git checkout -b {branch}",
+    f"git branch -D {branch} && git branch {branch}",
+    f"git branch -D {branch} && git checkout -b {branch}",
+    f"git checkout {branch}"
+  ]
+
+existingBranch(output: String) → Option String ←
+  lines ← getOr(text.split(output, "\n"), [])
+  match filter(branch ↦ branch ≠ None(), map(branchIn, lines))
+    [first,..] → first
+    [] → None()
+
+branchIn(line: String) → Option String ←
+  match text.split(line, "fatal: A branch named '")
+    Ok([_,first,..rest]) → beforeLast(fold((all, part) ↦ f"{all}fatal: A branch named '{part}", first, rest), "' already exists.")
+    _ → None()
+
+## The nonempty text before the last `separator`. A branch name can contain it.
+beforeLast(value: String, separator: String) → Option String ←
+  pieces ← getOr(text.split(value, separator), [])
+  before ← text.join(length(encodeUtf8(value)), separator, slice(0, length(pieces) - 1, pieces))
+  match before
+    Ok(name) if name ≠ "" → Some(name)
+    _ → None()
+
+# Each quote becomes two bytes, so the result at most doubles.
+replaceAll(value: String, needle: String, replacement: String) → String ←
+  getOr(text.replace(2 × length(encodeUtf8(value)), value, needle, replacement), value)
+
+exists(branch: String) → String ← f"fatal: A branch named '{branch}' already exists."
+
+test getNewCommand
+  "new branch": ⟨script: "git branch foo" ∥ output: exists("foo")⟩ ⇒ Some(["git branch -d foo && git branch foo","git branch -d foo && git checkout -b foo","git branch -D foo && git branch foo","git branch -D foo && git checkout -b foo","git checkout foo"])
+  "checkout": ⟨script: "git checkout bar" ∥ output: exists("bar")⟩ ⇒ Some(["git branch -d bar && git branch bar","git branch -d bar && git checkout -b bar","git branch -D bar && git branch bar","git branch -D bar && git checkout -b bar","git checkout bar"])
+  "quote in the name": ⟨script: "git checkout -b \"let's-push-this\"" ∥ output: exists("let's-push-this")⟩ ⇒ Some(["git branch -d let\\'s-push-this && git branch let\\'s-push-this","git branch -d let\\'s-push-this && git checkout -b let\\'s-push-this","git branch -D let\\'s-push-this && git branch let\\'s-push-this","git branch -D let\\'s-push-this && git checkout -b let\\'s-push-this","git checkout let\\'s-push-this"])

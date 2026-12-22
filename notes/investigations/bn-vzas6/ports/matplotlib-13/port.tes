@@ -1,0 +1,38 @@
+use std.seq as seq
+
+pub type Code ← Stop | MoveTo | LineTo | Curve3 | Curve4 | ClosePoly
+
+## A path without codes is a series of line segments.
+pub type Path ← ⟨vertices: Seq (Real, Real) ∥ codes: Option (Seq Code)⟩
+
+## Join paths into one. Drops every Stop except a final one.
+pub makeCompoundPath(paths: Seq Path) → Path ←
+  match paths
+    [] → ⟨vertices: [] ∥ codes: None()⟩
+    _ → joined(seq.concat(map(points, paths)))
+
+type Point ← ⟨vertex: (Real, Real) ∥ code: Code⟩
+
+points(path: Path) → Seq Point ←
+  match path.codes
+    Some(codes) → seq.mapIndexed((i, vertex) ↦ ⟨vertex: vertex ∥ code: codes[i]⟩, path.vertices)
+    None → seq.mapIndexed((i, vertex) ↦ ⟨vertex: vertex ∥ code: if i = 0 then MoveTo else LineTo⟩, path.vertices)
+
+joined(all: Seq Point) → Path ←
+  end ← length(all) - 1
+  kept ← seq.concat(seq.mapIndexed((i, point) ↦ if point.code = Stop and i < end then [] else [point], all))
+  ⟨vertices: map(point ↦ point.vertex, kept) ∥ codes: Some(map(point ↦ point.code, kept))⟩
+
+test makeCompoundPath
+  "no paths": [] ⇒ ⟨vertices: [] ∥ codes: None()⟩
+
+test "stops"
+  zero ← (0.0, 0.0)
+  path ← ⟨vertices: [zero,zero] ∥ codes: Some([MoveTo,Stop])⟩
+  compound ← makeCompoundPath([path,path,path])
+  assert compound = ⟨vertices: [zero,zero,zero,zero] ∥ codes: Some([MoveTo,MoveTo,MoveTo,Stop])⟩
+
+test "paths with and without codes"
+  square ← ⟨vertices: [(0.0,0.0),(1.0,0.0),(1.0,1.0)] ∥ codes: None()⟩
+  curve ← ⟨vertices: [(2.0,2.0),(3.0,3.0),(4.0,2.0)] ∥ codes: Some([MoveTo,Curve3,Curve3])⟩
+  assert makeCompoundPath([square,curve]).codes = Some([MoveTo,LineTo,LineTo,MoveTo,Curve3,Curve3])

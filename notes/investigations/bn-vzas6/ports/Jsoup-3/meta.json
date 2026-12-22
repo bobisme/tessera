@@ -1,0 +1,42 @@
+{
+  "id": "Jsoup-3",
+  "project": "Jsoup",
+  "url": "https://github.com/jhy/jsoup/issues/21",
+  "function": "Tag.canContain and Parser.stackHasValidParent",
+  "summary": "Decides whether an HTML tag may contain another, and whether the open elements have a valid place for a new tag.",
+  "cases": 17,
+  "differences": [
+    "The fix changed several functions. This ports the two that hold the new rules and fit the size limit. Parser.addChildToParent, Element.append, prepend and wrap are not ported.",
+    "A tag refers to its ancestors and parent by name, and tags compare by name. The original compares name and flags, but takes tags from one table by name, so the result is the same.",
+    "The table of about 80 tags is not ported. The tests build the tags they need with the same settings.",
+    "The stack is an argument. An empty stack with a tag that needs a specific parent fails with a bounds error, where Java throws NoSuchElementException.",
+    "14 cases are the canContain assertions in TagTest. The other three are the first steps of ParserTest.createsImplicitTable, worked out by reading the parser, because no upstream test calls stackHasValidParent directly."
+  ],
+  "workarounds": [
+    {
+      "wanted": "any(tag ↦ isValidAncestor(tag, childTag), stack)",
+      "wrote": "length(filter(tag ↦ isValidAncestor(tag, childTag), stack)) > 0",
+      "why": "unknown name 'any'",
+      "cost": "small"
+    },
+    {
+      "wanted": "contains(tag.tagName, child.ancestors)",
+      "wrote": "containsKey(tag.tagName, setFromItems(child.ancestors))",
+      "why": "unknown name 'contains', and containsKey does not accept Seq String",
+      "cost": "small"
+    },
+    {
+      "wanted": "last(stack)",
+      "wrote": "stack[length(stack)-1]",
+      "why": "unknown name 'last'",
+      "cost": "small"
+    },
+    {
+      "wanted": "pub type Tag ← ⟨tagName: String ∥ (one field per line)",
+      "wrote": "all eight fields on one line of 180 characters",
+      "why": "expected a single-line structural alias body",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

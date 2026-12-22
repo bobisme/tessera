@@ -1,0 +1,17 @@
+use std.collections as collections
+
+type Value ← Scalar(String) | List(Seq Value) | Tuple(Seq Value) | Dict(Map String Value) | FrozenDict(Map String Value)
+
+recursivelyFreeze(value: Value) → Value ←
+  match value
+    Dict(entries) → FrozenDict(freezeEntries(entries))
+    FrozenDict(entries) → FrozenDict(freezeEntries(entries))
+    List(items) → Tuple(map(recursivelyFreeze, items))
+    Tuple(items) → Tuple(map(recursivelyFreeze, items))
+    _ → value
+
+freezeEntries(entries: Map String Value) → Map String Value ←
+  collections.mapFromEntries(map(entry ↦ (entry.0, recursivelyFreeze(entry.1)), collections.mapEntries(entries)))
+
+test recursivelyFreeze
+  "nested list": List([List([Scalar("foo"),Scalar("bar")])]) ⇒ Tuple([Tuple([Scalar("foo"),Scalar("bar")])])

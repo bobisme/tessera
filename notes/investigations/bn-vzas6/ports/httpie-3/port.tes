@@ -1,0 +1,40 @@
+use std.text as text
+
+## Store the headers of a request in a session. Headers that were unset, that
+## name HTTPie itself or that describe one request are left out.
+updateHeaders(session: Map String String, request: Map String (Option Bytes)) → Result (Map String String) Utf8Error ←
+  tryFold(storeHeader, session, mapEntries(request))
+
+storeHeader(session: Map String String, header: (String, Option Bytes)) → Result (Map String String) Utf8Error ←
+  match header
+    (_, None) → Ok(session)
+    (name, Some(encoded)) →
+      value ← decodeUtf8(encoded)?
+      ownAgent ← name = "User-Agent" and startsWith(value, "HTTPie/")
+      Ok(if ownAgent or perRequest(name) then session else mapInsert(name, value, session))
+
+perRequest(name: String) → Bool ←
+  startsWith(text.lower(name), "content-") or startsWith(text.lower(name), "if-")
+
+startsWith(value: String, prefix: String) → Bool ←
+  length(value) ≥ length(prefix) and slice(0, length(prefix), value) = prefix
+
+# Update an empty session.
+stored(request: Seq (String, String)) → Result (Seq (String, String)) Utf8Error ←
+  encoded ← map(header ↦ (header.0, Some(encodeUtf8(header.1))), request)
+  Ok(mapEntries(updateHeaders(mapFromEntries([]), mapFromEntries(encoded))?))
+
+test stored
+  "created": [("Hello","World")] ⇒ Ok([("Hello","World")])
+  "per request": [("Content-Type","text/plain"),("If-Unmodified-Since","Sat, 29 Oct 1994 19:43:31 GMT")] ⇒ Ok([])
+  "by path": [("Foo","Bar")] ⇒ Ok([("Foo","Bar")])
+  "custom agent": [("User-Agent","custom")] ⇒ Ok([("User-Agent","custom")])
+  "own agent": [("User-Agent","HTTPie/0.9.4"),("Hello","World")] ⇒ Ok([("Hello","World")])
+
+test "a later request replaces a header"
+  session ← mapFromEntries([("Hello","World")])
+  assert updateHeaders(session, mapFromEntries([("Hello",Some(encodeUtf8("World2")))])) = Ok(mapFromEntries([("Hello","World2")]))
+
+test "an unset header is ignored"
+  session ← mapFromEntries([("Hello","World")])
+  assert updateHeaders(session, mapFromEntries([("Accept-Encoding",None())])) = Ok(session)

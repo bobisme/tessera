@@ -1,0 +1,58 @@
+{
+  "id": "httpie-1",
+  "project": "httpie",
+  "url": "https://github.com/httpie/cli/blob/5300b0b490b8db48fac30b5e32164be93dc574b7/httpie/downloads.py",
+  "function": "getUniqueFilename",
+  "summary": "Find a file name that is not taken by adding a number, and cut the name to a length limit.",
+  "cases": 11,
+  "differences": [
+    "The limit is a parameter. The original asks the file system for it.",
+    "exists is a required pure function. In the original it defaults to os.path.exists.",
+    "The upstream tests use a function that counts its calls; here the first names are listed as taken.",
+    "Only / separates path components, as on POSIX."
+  ],
+  "workarounds": [
+    {
+      "wanted": "a loop without a limit",
+      "wrote": "getOr(loopFuel(try, 9_223_372_036_854_775_807, 0), 0) with a comment",
+      "why": "Every loop I found needs a count, a sequence, a falling measure or fuel, so there is a fallback that cannot be reached.",
+      "cost": "small"
+    },
+    {
+      "wanted": "path.splitExtension(filename)",
+      "wrote": "splitExtension, scanRune and type Scan",
+      "why": "std.path has no functions for extensions or base names.",
+      "cost": "large"
+    },
+    {
+      "wanted": "f\"{slice(0, kept, name)}{extension}\"",
+      "wrote": "concat(slice(0, kept, name), extension), with a concat function",
+      "why": "interpolation requires a local name or field path; I found no function that joins two strings.",
+      "cost": "large"
+    },
+    {
+      "wanted": "max(limit, 0)",
+      "wrote": "if limit > 0 then limit else 0",
+      "why": "unknown name 'max'",
+      "cost": "small"
+    },
+    {
+      "wanted": "map(n ↦ numbered(filename, 10, n), range(0, taken))",
+      "wrote": "iterate(found ↦ seq.append(found, [numbered(filename, 10, length(found))]), taken, [])",
+      "why": "unknown name 'range'",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "20:31: interpolation requires a local name or field path",
+      "cause": "A call inside braces in an f-string.",
+      "helped": true
+    },
+    {
+      "error": "1:22: import 'containsKey' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; use 'as' to rename",
+      "cause": "The name needs no import. The message suggests renaming, not deleting the import.",
+      "helped": false
+    }
+  ]
+}

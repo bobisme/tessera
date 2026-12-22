@@ -1,0 +1,1079 @@
+{
+ "skips": [
+  {
+   "id": "Jsoup-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "parseStartTag and parseAttribute alone are about 65 lines, addChildToParent and the stack helpers add about 50, and TokenQueue comes on top. Hidden recursion: addChildToParent calls itself to create missing parents, so recursion would be a second obstacle. Its chain can be found with loopFuel (p/f3.tes)."
+  },
+  {
+   "id": "JacksonCore-1",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "The result is a BigDecimal, and Tessera has only Int and Real. The fix itself only turns a parse exception into another message."
+  },
+  {
+   "id": "JacksonCore-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The number functions move the cursor of a shared reader and load more input. No recursion."
+  },
+  {
+   "id": "JacksonCore-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The fix sets the starting offsets of a stream parser in its constructor. The arithmetic is trivial, but has no meaning without the parser."
+  },
+  {
+   "id": "luigi-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "HTTP handler. The fix calls the response hook on the right object."
+  },
+  {
+   "id": "luigi-3",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "The fix changes the fallback, which is Python's literal_eval. Hidden recursion inside that library: literals nest. The JSON half could use std.json. A hand-written literal parser would need explicit frames, as std.json itself does."
+  },
+  {
+   "id": "luigi-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Runs SQL on a cursor. The changed test, None or no columns, is pure but trivial."
+  },
+  {
+   "id": "luigi-5",
+   "authorReason": "effects",
+   "reason": "language",
+   "why": "No file, process, time or stream is involved. The decorators copy attributes to a Python class and add methods to it at run time, and the fix is about returning that same class. Tessera has no classes or attributes added at run time. Not recursion. Uncertain: 'changes an object that the caller holds' is a looser reading that gives effects."
+  },
+  {
+   "id": "luigi-6",
+   "authorReason": "language",
+   "reason": "language",
+   "why": "Confirmed: the function walks a nested value of unknown depth. 'recursive call cycle' for the 17-line attempt. A version with an explicit work stack runs (p/f1.tes), in 36 code lines instead of 10."
+  },
+  {
+   "id": "luigi-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "add_task is 86 lines without helpers. Hidden recursion: its helper _update_priority calls itself through task dependencies. A worklist version runs (p/f4.tes)."
+  },
+  {
+   "id": "luigi-8",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Database query. The fix changes only the SQL text."
+  },
+  {
+   "id": "sanic-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Starts a network server."
+  },
+  {
+   "id": "sanic-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "83 lines before the router, URL functions and regular expressions. No recursion."
+  },
+  {
+   "id": "sanic-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "18 lines, but it needs Sanic.url_for (78 lines) and the properties for scheme, host and port. It calls the method of the same name on another object, so it is not recursive."
+  },
+  {
+   "id": "sanic-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Weak fit: the fix renames a key in a logging configuration and changes no function. None of the four reasons describes that; effects is the nearest."
+  },
+  {
+   "id": "matplotlib-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Drawing, with methods of a renderer replaced temporarily."
+  },
+  {
+   "id": "matplotlib-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "scatter is 70 lines plus an 81-line helper. It also adds to the plot, the reason given for matplotlib-4 and 12."
+  },
+  {
+   "id": "matplotlib-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "_recache is 12 lines, but it calls one of the marker functions of a class of about 580 lines. It also changes the marker object."
+  },
+  {
+   "id": "matplotlib-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Adds lines to a plot. The fix changes a default color."
+  },
+  {
+   "id": "matplotlib-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "scatter is 71 lines before helpers. It also adds to the plot."
+  },
+  {
+   "id": "matplotlib-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "80 lines, plus at least 120 for the color parser. No recursion: to_rgba_array calls to_rgba, not itself."
+  },
+  {
+   "id": "matplotlib-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "shade_rgb, hillshade, shade_normals, three blend modes and both HSV conversions are about 150 lines."
+  },
+  {
+   "id": "matplotlib-8",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Changes shared axes and runs callbacks. set_xlim calls itself on the other axes, but with emit=False, so only one level deep: a loop over the axes would do."
+  },
+  {
+   "id": "matplotlib-9",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Drawing."
+  },
+  {
+   "id": "matplotlib-10",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Changes tick and label objects."
+  },
+  {
+   "id": "matplotlib-11",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Needs text measurement from a renderer, and _get_layout alone is 106 lines. Size would also be right."
+  },
+  {
+   "id": "matplotlib-12",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Adds to a plot. The part that the fix changed, building line ends from masked arrays, is pure."
+  },
+  {
+   "id": "matplotlib-14",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Calls setters on a text object. The fix is about their order."
+  },
+  {
+   "id": "Compress-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Closes an output stream."
+  },
+  {
+   "id": "Compress-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads a shared input stream."
+  },
+  {
+   "id": "Compress-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Writes to a stream and tracks its state."
+  },
+  {
+   "id": "Compress-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Finishes and closes streams."
+  },
+  {
+   "id": "Compress-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads and inflates a shared stream."
+  },
+  {
+   "id": "thefuck-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads PATH and lists directories."
+  },
+  {
+   "id": "thefuck-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Runs fish --version. The fix also changes how its output is split, which is pure."
+  },
+  {
+   "id": "thefuck-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Runs fish -ic alias, so the label holds by the letter. But the whole fix is in pure parsing of that output. httpie-1 was accepted by making its file system limit a parameter, so the choice was not consistent. No recursion."
+  },
+  {
+   "id": "httpie-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Sends an HTTP request."
+  }
+ ],
+ "ports": [
+  {
+   "id": "Math-1",
+   "faithful": true,
+   "notes": "Matches Java on 8 inputs for fromMaxDenominator, including the overflow path of the fix (p/t/Math-1.tes). The 25-case limit left the test of the fix out of port.tes.",
+   "workarounds": [
+    {
+     "wanted": "search(found) ← … search(next) …, or a loop that can return a value of another type",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Stop must return the loop's state type, and there is no recursion. The original is a loop, so a loop with a different result type is what is missing."
+    },
+    {
+     "wanted": "abs(x)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "There is no scalar abs, but no function was needed: a chain such as -e < x < e passes all tests (p/ma1chain.tes)."
+    },
+    {
+     "wanted": "largest ← 2147483647",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "No constants. A function without parameters is the documented form."
+    },
+    {
+     "wanted": "whole ← math.floor(1 ÷ found.remainder)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "floor and division have no form that returns an Option, so the guard is needed. The extra function is not: a match arm can hold the bindings (p/b4.tes)."
+    },
+    {
+     "wanted": "max(goal.maxIterations, 1)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No max of two numbers."
+    }
+   ]
+  },
+  {
+   "id": "Math-2",
+   "faithful": true,
+   "notes": "Matches, and gives 49.8212… for the parameters of the upstream test of the fix.",
+   "workarounds": [
+    {
+     "wanted": "in a test: distribution ← hypergeometric(1500, 40, 100)?",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "The type is a public record, so the test can call getNumericalMean(⟨populationSize: 1500 ∥ …⟩) directly (p/b3.tes). It is true that a test accepts neither ? nor match."
+    }
+   ]
+  },
+  {
+   "id": "Math-3",
+   "faithful": true,
+   "notes": "Same order of operations as Java. Matches on a size mismatch, on 1e16 + 1 - 1e16 and on a factor too large to split.",
+   "workarounds": [
+    {
+     "wanted": "if isNaN(accurate) then naive else accurate, or a way to ask whether a calculation overflowed",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Overflow stops the program, and nothing can ask whether it happened."
+    },
+    {
+     "wanted": "map((x, y) ↦ multiply(x, y), pairs)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A lambda cannot take a tuple apart in its parameters. match as the lambda's body can (p/m3.tes), at the cost of a line."
+    },
+    {
+     "wanted": "all(x ↦ abs(x) ≤ limit, xs)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any or all."
+    },
+    {
+     "wanted": "drop(1, products)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "slice(1, length(products), products). Jsoup-4 recorded the same gap."
+    },
+    {
+     "wanted": "a ← [-1321008684645961.0÷268435456.0, …] in the test",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "The functions extremeA and extremeB are each used once, and the list works as a local name (p/g2.tes)."
+    }
+   ]
+  },
+  {
+   "id": "Compress-6",
+   "faithful": true,
+   "notes": "Trivial and correct.",
+   "workarounds": []
+  },
+  {
+   "id": "Compress-7",
+   "faithful": true,
+   "notes": "Matches for a NUL in the middle, a field that ends past the buffer, bytes above 127 and an offset.",
+   "workarounds": [
+    {
+     "wanted": "a Latin-1 decoder in std.bytes, or a conversion from Byte to Rune that cannot fail",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No Latin-1 decoder. The conversion is one line."
+    },
+    {
+     "wanted": "length(buffer)",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "std.array.length reaches the built-in under another name and works on Bytes (p/b1.tes, p/c7.tes), though its documentation mentions only vectors. The hiding itself is a language limit."
+    },
+    {
+     "wanted": "bytes.fromSeq([0])",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Integer literals do not become Byte."
+    },
+    {
+     "wanted": "f\"\\u{0}{alphabet()}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A call is not allowed in an f-string."
+    },
+    {
+     "wanted": "repeat(toByte(0), n), or a padEnd",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No repeat or padEnd. Only in a test helper."
+    }
+   ]
+  },
+  {
+   "id": "Compress-8",
+   "faithful": true,
+   "notes": "Matches for an offset, two trailing spaces and the digit 8.",
+   "workarounds": [
+    {
+     "wanted": "'0' ≤ byte ≤ '7', byte - '0' and byte = ' '",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "No byte literals."
+    },
+    {
+     "wanted": "all(byte ↦ byte = 0, field)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any or all."
+    },
+    {
+     "wanted": "length(…) in parseOctal, whose parameter is also named length",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "parseField was not needed: filter(…) = [] tests for all NULs without length. All 15 tests pass in one function (p/c8.tes)."
+    },
+    {
+     "wanted": "text.replace(field, \"\\u{0}\", \"{NUL}\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "The only replace needs an output limit and returns a Result."
+    },
+    {
+     "wanted": "fold over start..end, to know the position of each digit",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No range or indexed fold, but mapIndexed fits inside the call, so the function numbered was not needed (p/c8.tes)."
+    },
+    {
+     "wanted": "0o77777777777",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "No octal literals."
+    },
+    {
+     "wanted": "f\"… len={length(field)}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A call is not allowed in an f-string."
+    },
+    {
+     "wanted": "length(takeWhile(byte ↦ byte = 32, field))",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "digitsStart uses foldWhile with Continue and Stop. Jsoup-4 recorded the same gap. Here it fits on one line (p/b5.tes)."
+    }
+   ]
+  },
+  {
+   "id": "Jsoup-1",
+   "faithful": true,
+   "notes": "Correct order for two moved texts and a blank one. Reduced: the port returns the parts, and the caller must put them back into the tree. When the element is html, the body nested in it stays old. The author says so.",
+   "workarounds": [
+    {
+     "wanted": "all(isWhitespace, toRunes(text))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any or all. text.trim uses a different set of spaces."
+    }
+   ]
+  },
+  {
+   "id": "Jsoup-3",
+   "faithful": true,
+   "notes": "Matches on 6 more checks. Reduced: the fix also changed addChildToParent, which is recursive and changes a shared tree. It is about 90 lines with its helpers, so size holds, but the author did not mention the recursion.",
+   "workarounds": [
+    {
+     "wanted": "any(tag ↦ isValidAncestor(tag, childTag), stack)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any."
+    },
+    {
+     "wanted": "contains(tag.tagName, child.ancestors)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No membership test for a Seq."
+    },
+    {
+     "wanted": "last(stack)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No last."
+    },
+    {
+     "wanted": "pub type Tag ← ⟨tagName: String ∥ (one field per line)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A record type must fit on one line."
+    }
+   ]
+  },
+  {
+   "id": "Jsoup-4",
+   "faithful": true,
+   "notes": "Matches on empty, unfinished, mixed and too large references.",
+   "workarounds": [
+    {
+     "wanted": "(name, rest) ← span(isLetter, part)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No span or takeWhile. It needs offsets and three slices."
+    },
+    {
+     "wanted": "text.parseIntBase(16, digits)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No parser for other bases: two functions."
+    },
+    {
+     "wanted": "f\"{all}{unescapeStart(full, part)}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A call is not allowed in an f-string."
+    },
+    {
+     "wanted": "text.concat(parts)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No plain way to join strings."
+    },
+    {
+     "wanted": "[first, ..rest] ← text.split(string, \"&\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "split returns a Result even for a literal separator."
+    },
+    {
+     "wanted": "drop(after, part)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No drop."
+    },
+    {
+     "wanted": "tryFold with a step that returns Option Int",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "tryFold accepts only Result."
+    }
+   ]
+  },
+  {
+   "id": "JacksonCore-4",
+   "faithful": true,
+   "notes": "Matches at 200, at the maximum and at the switch to 25%. Reduced: it computes the new length, not the longer copy. The growth rule is what the fix changed.",
+   "workarounds": [
+    {
+     "wanted": "a loop that runs until len ≥ 500 × 1000",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "loopFuel repeats until Stop, within a limit (p/b2.tes). The author's claim that nothing does this is wrong."
+    },
+    {
+     "wanted": "maxSegmentLen ← 0x40000",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "maxSegmentLen() → Int. Math-1 recorded the same limit."
+    }
+   ]
+  },
+  {
+   "id": "JacksonCore-5",
+   "faithful": true,
+   "notes": "Matches for a sign, empty text, ten and eleven digits, and the largest value.",
+   "workarounds": []
+  },
+  {
+   "id": "JacksonCore-6",
+   "faithful": true,
+   "notes": "Matches for a sign, empty text, a leading zero and the largest value.",
+   "workarounds": []
+  },
+  {
+   "id": "luigi-2",
+   "faithful": true,
+   "notes": "Matches.",
+   "workarounds": []
+  },
+  {
+   "id": "luigi-9",
+   "faithful": true,
+   "notes": "_partition_tasks matches, including a task that failed before a DONE without PENDING. But the fix also changed _depth_first_search, 26 lines and recursive. The port avoids it, and the log mentions recursion only in passing.",
+   "workarounds": [
+    {
+     "wanted": "intersection(done, pending)",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "The original has no intersection here either: it filters the history. The same one-line filter passes all tests (p/l9.tes)."
+    },
+    {
+     "wanted": "difference(done, pending)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "There is no set difference, and the original uses one. A one-line filter over the history replaces it without a new function (p/l9.tes)."
+    }
+   ]
+  },
+  {
+   "id": "luigi-10",
+   "faithful": true,
+   "notes": "Matches in both branches.",
+   "workarounds": []
+  },
+  {
+   "id": "sanic-1",
+   "faithful": true,
+   "notes": "Matches for a repeated request middleware.",
+   "workarounds": [
+    {
+     "wanted": "if contains(middleware, queue) then queue else …",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No membership test for a Seq."
+    }
+   ]
+  },
+  {
+   "id": "matplotlib-13",
+   "faithful": true,
+   "notes": "Matches with a Stop inside and at the end.",
+   "workarounds": [
+    {
+     "wanted": "if length(paths) = 0 then ⟨vertices: [] ∥ codes: None()⟩ else joined(…)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "An if cannot return a record. TYPES.md says so."
+    },
+    {
+     "wanted": "filter with the index",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "concat(mapIndexed(… then [] else [point])). filter takes a mask, so filter(mapIndexed(…), all) works (p/b7.tes)."
+    }
+   ]
+  },
+  {
+   "id": "matplotlib-15",
+   "faithful": true,
+   "notes": "Matches with clipping, values outside the limits, bad limits and inverse.",
+   "workarounds": [
+    {
+     "wanted": "ln(x) from std.math",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No logarithm. The costliest workaround of all."
+    },
+    {
+     "wanted": "power(base, exponent), or base ^ exponent",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No power function."
+    },
+    {
+     "wanted": "exp(x) for a Real x",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "exp works only on arrays."
+    },
+    {
+     "wanted": "abs(a)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No scalar abs. It is used inside ln, so a comparison chain is not enough."
+    },
+    {
+     "wanted": "sign(a)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No scalar sign."
+    },
+    {
+     "wanted": "clamp(value, vmin, vmax)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No clamp, min or max."
+    },
+    {
+     "wanted": "min(values) and max(values)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No min or max of a Seq. stats.quantile(xs, 0.0) works (p/g1.tes) but hides the meaning."
+    },
+    {
+     "wanted": "math.e",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No constant e. Only in tests."
+    },
+    {
+     "wanted": "if length(sorted) = 0 then norm else ⟨norm ∥ …⟩",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "match length(sorted), because an if cannot return a record. Same limit as matplotlib-13."
+    }
+   ]
+  },
+  {
+   "id": "thefuck-1",
+   "faithful": true,
+   "notes": "Matches for a repeated argument, a last argument and a short script.",
+   "workarounds": [
+    {
+     "wanted": "findall(\"ERROR: unknown command \\\"([^\\\"]+)\\\"\", output)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No regular expressions."
+    },
+    {
+     "wanted": "removeSuffix(script, f\" {from}\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No endsWith or removeSuffix."
+    },
+    {
+     "wanted": "text.replaceFirst(script, needle, replacement)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No replacement of only the first match."
+    },
+    {
+     "wanted": "f\"{slice(0, n, script)}{to}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A call is not allowed in an f-string."
+    },
+    {
+     "wanted": "text.split(x, \",\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "split returns a Result."
+    },
+    {
+     "wanted": "drop(1, pieces)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "slice(1, length(pieces), pieces)."
+    }
+   ]
+  },
+  {
+   "id": "thefuck-5",
+   "faithful": true,
+   "notes": "match is correct for hub, another command and an empty script. Reduced: the decorator's expansion of git aliases is left out, as the author says.",
+   "workarounds": [
+    {
+     "wanted": "match(command: Command) → Bool",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A function named match breaks every match expression in the file."
+    },
+    {
+     "wanted": "scriptParts ← shellWords(command.script)",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "library",
+     "cost": "small",
+     "why": "The original function also reads script_parts from its argument. Shell splitting is missing only for the alias expansion, which was left out."
+    },
+    {
+     "wanted": "contains(\"push\", command.scriptParts)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No membership test for a Seq."
+    },
+    {
+     "wanted": "text.contains(command.output, \"git push --set-upstream\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No text.contains."
+    },
+    {
+     "wanted": "a \"\"\" block with the eight-line sample output",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Multiline strings do not work in module files. Only in a test."
+    }
+   ]
+  },
+  {
+   "id": "thefuck-6",
+   "faithful": true,
+   "notes": "Matches for the last of two endings on a line, and for no branch.",
+   "workarounds": [
+    {
+     "wanted": "findFirst(\"fatal: A branch named '(.+)' already exists\", output)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No regular expressions, and no search for the last match."
+    },
+    {
+     "wanted": "text.replace(branch, \"'\", \"\\\\'\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "replace needs a limit, but it is used once and fits on one line, so no function was needed (p/b8.tes)."
+    },
+    {
+     "wanted": "text.join(separator, pieces)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "join needs a limit."
+    },
+    {
+     "wanted": "findMap(branchIn, lines)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No findMap."
+    },
+    {
+     "wanted": "text.split(x, \",\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "split returns a Result."
+    },
+    {
+     "wanted": "mapSome(branch ↦ …, existingBranch(output))",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "A match with None → None() and Some(branch) → Some(…). There is no map for Option."
+    },
+    {
+     "wanted": "dropLast(1, pieces)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "slice(0, length(pieces) - 1, pieces)."
+    }
+   ]
+  },
+  {
+   "id": "httpie-1",
+   "faithful": true,
+   "notes": "Matches for two dots, a leading dot and a dot in a directory.",
+   "workarounds": [
+    {
+     "wanted": "a loop without a limit",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "No loop without a limit."
+    },
+    {
+     "wanted": "path.splitExtension(filename)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No path functions for extensions: two functions and a type."
+    },
+    {
+     "wanted": "f\"{slice(0, kept, name)}{extension}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "A call is not allowed in an f-string, but a local name in the match arm works (p/b8.tes), so the port did not need concat. Some test rows use it too."
+    },
+    {
+     "wanted": "max(limit, 0)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No max."
+    },
+    {
+     "wanted": "map(n ↦ numbered(filename, 10, n), range(0, taken))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No range. Only in a test helper."
+    },
+    {
+     "wanted": "contains(name, names)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "containsKey(name, setFromItems(names)) in a test helper. No membership test for a Seq."
+    }
+   ]
+  },
+  {
+   "id": "httpie-3",
+   "faithful": true,
+   "notes": "Matches for prefixes in other cases, an agent that only resembles HTTPie, and Contents.",
+   "workarounds": [
+    {
+     "wanted": "text.startsWith(value, \"HTTPie/\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No startsWith."
+    },
+    {
+     "wanted": "any(prefix ↦ startsWith(name, prefix), ignoredPrefixes)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any."
+    },
+    {
+     "wanted": "map((name, value) ↦ (name, Some(encodeUtf8(value))), request)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "header ↦ (header.0, Some(encodeUtf8(header.1))) in a test helper. Math-3 recorded the same limit."
+    }
+   ]
+  },
+  {
+   "id": "httpie-4",
+   "faithful": true,
+   "notes": "Matches for two @ signs, a port, a second ? and a fragment.",
+   "workarounds": [
+    {
+     "wanted": "url.parse(request.url)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No URL functions: a type and a function."
+    },
+    {
+     "wanted": "text.cut(value, \"?\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No split at the first match."
+    },
+    {
+     "wanted": "f\"{lines}\\r\\n{header.0}: {header.1}\"",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "{header.0} is refused, but match as the lambda's body takes the pair apart, so no function was needed (p/h4.tes)."
+    },
+    {
+     "wanted": "any(name ↦ text.lower(name) = \"host\", keys)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No any."
+    },
+    {
+     "wanted": "last(hosts)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "No last."
+    },
+    {
+     "wanted": "text.split(x, \",\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "split returns a Result."
+    },
+    {
+     "wanted": "mapKeys(request.headers)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "map(entry ↦ entry.0, mapEntries(request.headers))."
+    }
+   ]
+  }
+ ]
+}

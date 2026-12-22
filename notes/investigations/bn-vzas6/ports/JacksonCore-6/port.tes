@@ -1,0 +1,21 @@
+use std.text as text
+
+## The array index that a JSON Pointer segment stands for, if it is one: digits
+## without leading zeros, and at most the largest 32-bit integer.
+pub _parseIndex(str: String) → Option Int ←
+  match text.parseInt(str)
+    Ok(0) if str = "0" → Some(0)
+    Ok(index) if '1' ≤ str[0] ≤ '9' and index ≤ 2147483647 → Some(index)
+    _ → None()
+
+test _parseIndex
+  "testSimplePath Image": "Image" ⇒ None()
+  "testSimplePath 15": "15" ⇒ Some(15)
+  "testSimplePath name": "name" ⇒ None()
+  "testWonkyNumber173": "1e0" ⇒ None()
+  "testIZeroIndex 0": "0" ⇒ Some(0)
+  "testIZeroIndex 00": "00" ⇒ None()
+  "testQuotedPath w/out": "w/out" ⇒ None()
+  "testQuotedPath til~de": "til~de" ⇒ None()
+  "testQuotedPath a/b": "a/b" ⇒ None()
+  "testLongNumbers": "2147483648" ⇒ None()

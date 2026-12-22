@@ -1,0 +1,64 @@
+use std.seq as seq
+use std.test (assertNear)
+
+pub type DimensionMismatch ← DimensionMismatch(Int, Int)
+
+# A sum or product rounded to a Real, and the part lost by rounding.
+type Rounded ← ⟨high: Real ∥ low: Real⟩
+
+## The sum of a[i] × b[i], computed as if with twice the precision.
+## Ogita, Rump and Oishi, "Accurate Sum and Dot Product", 2005.
+pub linearCombination(a: Seq Real, b: Seq Real) → Result Real DimensionMismatch ←
+  pairs ← mapErr(sizes ↦ DimensionMismatch(sizes.0, sizes.1), seq.zip(a, b))?
+  match pairs
+    [(x,y)] → Ok(x × y)
+    _ if canSplit(a) and canSplit(b) → Ok(accurateSum(map(factors ↦ multiply(factors.0, factors.1), pairs)))
+    _ → Ok(sum(map(factors ↦ factors.0 × factors.1, pairs)))
+
+accurateSum(products: Seq Rounded) → Real ←
+  first ← products[0].high
+  total ← fold((total, part) ↦ add(total, part.high), ⟨high: first ∥ low: 0.0⟩, slice(1, length(products), products))
+  total.high + (sum(map(part ↦ part.low, products)) + total.low)
+
+add(total: Rounded, x: Real) → Rounded ←
+  high ← total.high + x
+  rest ← high - x
+  ⟨high: high ∥ low: total.low + (x - (high - rest) + (total.high - rest))⟩
+
+multiply(x: Real, y: Real) → Rounded ←
+  xHigh ← highHalf(x)
+  yHigh ← highHalf(y)
+  xLow ← x - xHigh
+  yLow ← y - yHigh
+  high ← x × y
+  ⟨high: high ∥ low: xLow × yLow - (high - xHigh × yHigh - xLow × yHigh - xHigh × yLow)⟩
+
+# The leading 26 bits, so that products of halves are exact (Dekker, 1971).
+highHalf(x: Real) → Real ←
+  shifted ← 134217729.0 × x
+  shifted - (shifted - x)
+
+# Splitting a number outside this range would overflow.
+canSplit(xs: Seq Real) → Bool ←
+  limit ← 1.7976931348623157e308 ÷ 134217729.0
+  length(filter(x ↦ x < -limit or x > limit, xs)) = 0
+
+test linearCombination
+  "single element": [1.23456789], [98765432.1] ⇒ Ok(1.23456789 × 98765432.1)
+
+extremeA() → Seq Real ← [-1321008684645961.0÷268435456.0,-5774608829631843.0÷268435456.0,-7645843051051357.0÷8589934592.0]
+extremeB() → Seq Real ← [-5712344449280879.0÷2097152.0,-4550117129121957.0÷2097152.0,8846951984510141.0÷131072.0]
+
+value(a: Seq Real, b: Seq Real) → Real ← getOr(linearCombination(a, b), 0.0)
+
+test "cancellation"
+  a ← extremeA()
+  b ← extremeB()
+  naive ← a[0] × b[0] + a[1] × b[1] + a[2] × b[2]
+  assertNear(value(a, b), -1.8551294182586248737720779899, 1.0e-15, 0.0)
+  assert naive - value(a, b) > 1.5 or value(a, b) - naive > 1.5
+
+test "finite cases of testLinearCombinationInfinite"
+  assertNear(value([1.0,2.0], [1.0,-2.0]), -3.0, 1.0e-10, 0.0)
+  assertNear(value([1.0,2.0,3.0], [1.0,-2.0,3.0]), 6.0, 1.0e-10, 0.0)
+  assertNear(value([1.0,2.0,3.0,4.0], [1.0,-2.0,3.0,4.0]), 22.0, 1.0e-10, 0.0)

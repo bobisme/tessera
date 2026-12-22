@@ -1,0 +1,22 @@
+{
+  "id": "Math-2",
+  "project": "Math",
+  "url": "https://issues.apache.org/jira/browse/MATH-1021",
+  "function": "HypergeometricDistribution.getNumericalMean",
+  "summary": "The mean of a hypergeometric distribution, computed without integer overflow.",
+  "cases": 8,
+  "differences": [
+    "Integers are 64-bit, so sizes above 2^31 - 1 are accepted.",
+    "The constructor returns a Result with a variant per check instead of throwing. The random number generator and cached variance are left out.",
+    "The test of the fix itself, testMath1021, draws random samples and is not ported. A run with its parameters gives 49.821236993679285, equal to 50 × (42976365 ÷ 43130568)."
+  ],
+  "workarounds": [
+    {
+      "wanted": "in a test: distribution ← hypergeometric(1500, 40, 100)?",
+      "wrote": "mean(…) → Result Real ParameterError, a helper only for the test, then getOr(mean(1500, 40, 100), -1.0)",
+      "why": "postfix ? needs an enclosing Result return, got Unit (in a probe). A test cannot unwrap a Result and fail if it is Err.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

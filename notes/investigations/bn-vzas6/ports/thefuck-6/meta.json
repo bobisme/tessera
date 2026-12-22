@@ -1,0 +1,58 @@
+{
+  "id": "thefuck-6",
+  "project": "thefuck",
+  "url": "https://github.com/nvbn/thefuck/blob/7c858fadb3458be829d3d43666ccb46c3ed5b8a0/thefuck/rules/git_branch_exists.py",
+  "function": "getNewCommand",
+  "summary": "Suggest commands that delete or reuse a branch that git says already exists.",
+  "cases": 3,
+  "differences": [
+    "Returns None when the output names no branch; the original raises IndexError.",
+    "The final `.` in the original pattern matches any character; here it must be a period.",
+    "The git_support decorator (git check and alias expansion) is omitted.",
+    "Commands are joined with &&, as in the generic shell; the original asks the current shell."
+  ],
+  "workarounds": [
+    {
+      "wanted": "findFirst(\"fatal: A branch named '(.+)' already exists\", output)",
+      "wrote": "existingBranch, branchIn and beforeLast",
+      "why": "No regular expressions in the language or std. The greedy group needs a search for the last match, which std.text lacks too.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.replace(branch, \"'\", \"\\\\'\")",
+      "wrote": "replaceAll function: getOr(text.replace(2 × length(encodeUtf8(value)), value, needle, replacement), value)",
+      "why": "replace requires a capacity in bytes and returns a Result.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.join(separator, pieces)",
+      "wrote": "match text.join(length(encodeUtf8(value)), separator, pieces) with a catch-all arm",
+      "why": "join requires a capacity in bytes and returns a Result.",
+      "cost": "small"
+    },
+    {
+      "wanted": "findMap(branchIn, lines)",
+      "wrote": "match filter(branch ↦ branch ≠ None(), map(branchIn, lines)), then take the first",
+      "why": "No way in std to take the first Some.",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.split(x, \",\")",
+      "wrote": "getOr(text.split(x, \",\"), [])",
+      "why": "split returns Result because an empty separator is an error, even when the separator is a nonempty literal.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "18:1: expected an identifier",
+      "cause": "The opening [ of a list on several lines was on the same line as ←. It must start its own indented line. The message points at the closing bracket.",
+      "helped": false
+    },
+    {
+      "error": "8:9: unknown name 'existingBranch'",
+      "cause": "I checked an unfinished draft.",
+      "helped": true
+    }
+  ]
+}

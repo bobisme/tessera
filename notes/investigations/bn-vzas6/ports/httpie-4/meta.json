@@ -1,0 +1,59 @@
+{
+  "id": "httpie-4",
+  "project": "httpie",
+  "url": "https://github.com/httpie/cli/blob/040d981f00c3f6830b2d0db3daf3c64c080e96e3/httpie/models.py",
+  "function": "headers",
+  "summary": "Format the request line and headers of an HTTP request, adding Host if it is missing.",
+  "cases": 3,
+  "differences": [
+    "Takes a record with method, url and headers instead of a requests object.",
+    "The URL must be absolute, as requests makes it for HTTP. Python's urlsplit also accepts other forms, and newer versions remove tabs and line breaks.",
+    "Python's strip also removes the control characters U+001C to U+001F; text.trim does not.",
+    "Upstream tests this only through a live HTTP server. One case follows that test; two are ordinary examples."
+  ],
+  "workarounds": [
+    {
+      "wanted": "url.parse(request.url)",
+      "wrote": "type Url and splitUrl",
+      "why": "No URL functions in std.",
+      "cost": "large"
+    },
+    {
+      "wanted": "text.cut(value, \"?\")",
+      "wrote": "cut function: split, then fold the remaining pieces back together",
+      "why": "std.text cannot split at the first match only.",
+      "cost": "large"
+    },
+    {
+      "wanted": "f\"{lines}\\r\\n{header.0}: {header.1}\"",
+      "wrote": "addHeader function that unpacks the tuple first",
+      "why": "interpolation requires a local name or field path. Tuple positions are not accepted, and a callback over pairs cannot take (name, value).",
+      "cost": "large"
+    },
+    {
+      "wanted": "any(name ↦ text.lower(name) = \"host\", keys)",
+      "wrote": "length(filter(name ↦ text.lower(name) = \"host\", keys)) = 0",
+      "why": "unknown name 'any'",
+      "cost": "small"
+    },
+    {
+      "wanted": "last(hosts)",
+      "wrote": "hosts[length(hosts) - 1]",
+      "why": "I found no last for sequences.",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.split(x, \",\")",
+      "wrote": "getOr(text.split(x, \",\"), [])",
+      "why": "split returns Result because an empty separator is an error, even when the separator is a nonempty literal.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "14:55: interpolation requires a local name or field path",
+      "cause": "{header.0} for the first member of a tuple. The message says field path, and header.0 looks like one.",
+      "helped": false
+    }
+  ]
+}

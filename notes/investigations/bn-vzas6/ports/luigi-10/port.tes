@@ -1,0 +1,25 @@
+pub type Status ← Pending | Running | Done | Failed
+pub type Task ← ⟨id: String ∥ status: Status ∥ workers: Set String⟩
+pub type Worker ← ⟨id: String ∥ tasks: Seq Task⟩
+
+## The PENDING and RUNNING tasks of a worker. Looks through the shorter of the
+## worker's own tasks and all the scheduler's pending tasks.
+pub getPendingTasks(worker: Worker, tasks: Seq Task) → Seq Task ←
+  pending ← filter(isPending, tasks)
+  if length(worker.tasks) < length(pending) then filter(isPending, worker.tasks) else filter(task ↦ containsKey(worker.id, task.workers), pending)
+
+isPending(task: Task) → Bool ← task.status = Pending or task.status = Running
+
+pendingIds(name: String) → Seq String ←
+  a ← task("A", Pending, "NON_TRIVIAL")
+  b ← task("B", Pending, "TRIVIAL")
+  c ← task("C", Done, "TRIVIAL")
+  d ← task("D", Done, "TRIVIAL")
+  own ← filter(t ↦ containsKey(name, t.workers), [a,b,c,d])
+  map(t ↦ t.id, getPendingTasks(⟨id: name ∥ tasks: own⟩, [a,b,c,d]))
+
+task(id: String, status: Status, worker: String) → Task ← ⟨id: id ∥ status: status ∥ workers: setFromItems([worker])⟩
+
+test pendingIds
+  "many done tasks": "TRIVIAL" ⇒ ["B"]
+  "few tasks": "NON_TRIVIAL" ⇒ ["A"]

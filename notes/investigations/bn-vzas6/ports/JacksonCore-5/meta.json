@@ -1,0 +1,14 @@
+{
+  "id": "JacksonCore-5",
+  "project": "JacksonCore",
+  "url": "https://github.com/FasterXML/jackson-core/issues/173",
+  "function": "JsonPointer._parseIndex",
+  "summary": "Reads a JSON Pointer segment as an array index if it is a number of at most ten digits that fits in 32 bits.",
+  "cases": 8,
+  "differences": [
+    "Returns None where the original returns -1.",
+    "The upstream tests compile a whole pointer and read getMatchingIndex. The cases pass each segment directly, after unescaping. testWonkyNumber173 asserts only that compiling succeeds and does not match; the case checks the index, which must be -1 there."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

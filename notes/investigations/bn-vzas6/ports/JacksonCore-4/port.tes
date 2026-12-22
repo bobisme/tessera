@@ -1,0 +1,14 @@
+maxSegmentLen() → Int ← 0x40000
+
+## The length of the current segment after it is expanded: 50% more, or 25% more
+## if that would pass the intended maximum.
+pub expandCurrentSegment(len: Int) → Int ←
+  newLen ← len + quotient(len, 2)
+  if newLen > maxSegmentLen() then len + quotient(len, 4) else newLen
+
+# A new buffer has 200 characters. 25 steps are enough to pass 500,000.
+test "testExpand"
+  expand ← state ↦ ⟨len: expandCurrentSegment(state.len) ∥ longer: state.longer and expandCurrentSegment(state.len) > state.len⟩
+  expanded ← iterate(expand, 25, ⟨len: 200 ∥ longer: true⟩)
+  assert expanded.longer
+  assert expanded.len ≥ 500 × 1000

@@ -1,0 +1,55 @@
+{
+  "id": "Math-1",
+  "project": "Math",
+  "url": "https://issues.apache.org/jira/browse/MATH-996",
+  "function": "Fraction(double, double, int, int)",
+  "summary": "Finds a fraction near a number with continued fractions, limited by an error or by a denominator.",
+  "cases": 25,
+  "differences": [
+    "Overflow carries only the value. The Java exception message also shows the numerator and denominator that did not fit.",
+    "If only the numerator overflows in maxDenominator mode, Java casts the overflowed numerator to int and returns it (by reading, 1000000000.3 with limit 10 gives -1294967295/3). The port returns the last convergent that fits, 1000000000/1, as the comment in the Java code intends.",
+    "Java multiplies in wrapping 64-bit arithmetic, so a huge quotient can wrap to a small number and go unnoticed. The port always treats a quotient of 2^31 or more as overflow.",
+    "NaN and infinities cannot be passed.",
+    "The constructors became fromReal, fromEpsilon and fromMaxDenominator, because functions cannot be overloaded. The shared private constructor is convert.",
+    "The 25 cases are the first in file order, so the later testDigitLimitConstructor, which holds the test of the fix, is not in port.tes. All eight of its cases gave the expected fractions with run."
+  ],
+  "workarounds": [
+    {
+      "wanted": "search(found) ← … search(next) …, or a loop that can return a value of another type",
+      "wrote": "type Search ← Searching(Convergents) | Finished(Result …); loopFuel(state ↦ advance(goal, state), steps, Searching(start)); advance; and an unreachable `_ → Err(TooManyIterations(…))`",
+      "why": "Functions cannot call themselves ('recursive call cycle' in a probe), and Stop must return the same type as the loop state.",
+      "cost": "large"
+    },
+    {
+      "wanted": "abs(x)",
+      "wrote": "abs(x: Real) → Real ← if x < 0 then - x else x",
+      "why": "unknown binding abs (in a probe). There is no abs for one number in the scalar language or std.math, yet defining it warns that it 'shadows an edition 1 prelude name'.",
+      "cost": "large"
+    },
+    {
+      "wanted": "largest ← 2147483647",
+      "wrote": "largest() → Int ← 2147483647, called as largest()",
+      "why": "expected data, got a function with missing arguments (in a probe). There are no named constants.",
+      "cost": "small"
+    },
+    {
+      "wanted": "whole ← math.floor(1 ÷ found.remainder)",
+      "wrote": "if found.remainder × 2147483648.0 ≤ 1 then None() else fitting(found, 1 ÷ found.remainder)",
+      "why": "math.floor stops the program outside 64 bits and ÷ stops on zero. Neither has a form that returns an Option or Result, so the limits are checked first and the rest is in a separate function.",
+      "cost": "large"
+    },
+    {
+      "wanted": "max(goal.maxIterations, 1)",
+      "wrote": "if goal.maxIterations > 1 then goal.maxIterations else 1",
+      "why": "std.math has no max of two numbers.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "line 40: expected a pattern, got 'result'",
+      "cause": "I named a pattern variable result, which appears to be reserved. Renaming it fixed the error.",
+      "helped": false
+    }
+  ]
+}

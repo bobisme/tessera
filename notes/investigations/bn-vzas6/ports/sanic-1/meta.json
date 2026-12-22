@@ -1,0 +1,29 @@
+{
+  "id": "sanic-1",
+  "project": "sanic",
+  "url": "https://github.com/sanic-org/sanic/commit/44973125c15304b4262c51c78b5a86bd1daafa86",
+  "function": "Sanic.register_named_middleware",
+  "summary": "Adds middleware to the request or response queue of each named route, once per route.",
+  "cases": 3,
+  "differences": [
+    "Returns the new registrations instead of changing the application.",
+    "Middleware is identified by name, because functions cannot be compared or stored in a map.",
+    "An unknown attach_to is impossible; the original ignores it.",
+    "The upstream tests send a request through a client. The cases check the resulting queues; \"registering twice, on two routes\" is an extra example."
+  ],
+  "workarounds": [
+    {
+      "wanted": "if contains(middleware, queue) then queue else …",
+      "wrote": "if containsKey(middleware, setFromItems(queue)) then queue else …",
+      "why": "unknown name 'contains'; the library has no membership test for a Seq",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "18:28: unknown name 'contains'",
+      "cause": "No membership test for a Seq exists.",
+      "helped": true
+    }
+  ]
+}
