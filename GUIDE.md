@@ -4139,6 +4139,14 @@ normalization data.
 | `split(text, separator)` | Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
 | `replace(capacity, text, needle, replacement)` | Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
 | `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
+| `formatFixed(value, places)` | Write a Real with 0 to 15 decimals, like Python's `{:.2f}`. Rounds the exact value, ties to even. |
+| `padStart(text, width, fill)` | Repeat a rune before the text until it has `width` scalars. |
+| `codePoint(rune)`, `fromCodePoint(code)` | Convert between a rune and its Unicode number. `fromCodePoint` returns `None` for surrogates and numbers outside Unicode. |
+
+Whole-number arithmetic on Reals is in `std.math`: `floor`, `ceiling`,
+`truncate` and `round` return an Int, and `round` sends ties to the even
+number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
+`modulo(a, b)` has the sign of `b`, like `%` in Python.
 
 Exact matches compare scalars without case folding or normalization, and
 can start or end inside an extended grapheme cluster. `length` and the

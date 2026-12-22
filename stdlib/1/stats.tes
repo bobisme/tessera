@@ -22,7 +22,7 @@ pub stddev(xs) ← math.sqrt (variance xs)
 pub quantile(xs, p) ←
   sorted ← sort(xs)
   position ← p × (length(sorted) - 1)
-  below ← wholeBelow(position)
+  below ← math.floor(position)
   between(sorted, below, position - below)
 
 ## The middle item, or halfway between the two middle items: `quantile(xs, 0.5)`.
@@ -39,9 +39,3 @@ interpolate(low, high, weight) : Real × Real × Real → Real ←
     _ if high ÷ 2 - low ÷ 2 > 8e307 → low × (1 - weight) + high × weight
     _ if weight < 0.5 → low + (high - low) × weight
     _ → high - (high - low) × (1 - weight)
-
-# Workaround for bn-1byy: there is no floor. Adding 2^52 + 2^51 rounds to a
-# whole number. Exact between -2^51 and 2^51.
-wholeBelow(x) : Real → Int ←
-  nearest ← x + 6755399441055744.0 - 6755399441055744.0
-  toInt(if nearest > x then nearest - 1 else nearest)

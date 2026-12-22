@@ -1052,7 +1052,6 @@ fn resolve_in<'a>(
                 pending.push((t.text, s));
                 continue;
             }
-            let inside_index = brackets.last().is_some_and(|&(_, _, i)| i);
             let found = index
                 .iter()
                 .rev()
@@ -1064,26 +1063,22 @@ fn resolve_in<'a>(
                     })
                 })
                 .or_else(|| {
-                    (!inside_index)
-                        .then(|| {
-                            loops
-                                .iter()
-                                .map(|(_, start, scope)| (start, scope))
-                                .chain(arms.iter().map(|(start, scope)| (start, scope)))
-                                .filter_map(|(start, scope)| {
-                                    scope.get(t.text).map(|symbol| (start, symbol))
-                                })
-                                .max_by_key(|(start, _)| *start)
-                                .map(|(_, symbol)| symbol)
-                                .or_else(|| locals.get(t.text))
-                                .or_else(|| globals.get(t.text))
-                                .copied()
+                    loops
+                        .iter()
+                        .map(|(_, start, scope)| (start, scope))
+                        .chain(arms.iter().map(|(start, scope)| (start, scope)))
+                        .filter_map(|(start, scope)| {
+                            scope.get(t.text).map(|symbol| (start, symbol))
                         })
-                        .flatten()
+                        .max_by_key(|(start, _)| *start)
+                        .map(|(_, symbol)| symbol)
+                        .or_else(|| locals.get(t.text))
+                        .or_else(|| globals.get(t.text))
+                        .copied()
                 });
             if let Some(s) = found {
                 symbols[s].references.push(t.span);
-            } else if !inside_index {
+            } else {
                 free(l, k);
             }
         }

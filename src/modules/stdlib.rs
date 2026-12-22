@@ -45,6 +45,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "linalg.tes" => Some(include_str!("../../stdlib/1/linalg.tes")),
         "machine.tes" => Some(include_str!("../../stdlib/1/machine.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
+        "math/whole.tes" => Some(include_str!("../../stdlib/1/math/whole.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "nn.tes" => Some(include_str!("../../stdlib/1/nn.tes")),
         "observe.tes" => Some(include_str!("../../stdlib/1/observe.tes")),
@@ -67,6 +68,31 @@ pub fn source(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// The module of the standard library to suggest for an unknown name.
+pub(super) fn exporter(name: &str) -> Option<&'static str> {
+    const MODULES: [(&str, &str); 4] = [
+        ("std.math", include_str!("../../stdlib/1/math.tes")),
+        ("std.seq", include_str!("../../stdlib/1/seq.tes")),
+        ("std.text", include_str!("../../stdlib/1/text.tes")),
+        ("std.stats", include_str!("../../stdlib/1/stats.tes")),
+    ];
+    let exports = |line: &str| match line.strip_prefix("pub ") {
+        Some(names) if names.starts_with("use ") => names
+            .split_once('(')
+            .into_iter()
+            .flat_map(|(_, names)| names.trim_end_matches(')').split(','))
+            .any(|item| item.rsplit(" as ").next().map(str::trim) == Some(name)),
+        Some(definition) => definition
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('(')),
+        None => false,
+    };
+    MODULES
+        .into_iter()
+        .find(|(_, source)| source.lines().any(exports))
+        .map(|(module, _)| module)
+}
+
 pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
         Some("text.tes") => matches!(
@@ -75,6 +101,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "unicodeWords"
                 | "unicodeWordFrequencies"
                 | "unicodeTrim"
+                | "unicodeRune"
                 | "unicodeNormalize"
                 | "unicodeScalarOffsets"
                 | "unicodeGraphemeOffsets"

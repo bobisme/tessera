@@ -282,9 +282,12 @@ pub(super) fn operation<'a>(
             }
         }
         ScalarOp::Transition { stop } => Operation::Transition(*stop),
-        ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte)) if input.integer() => {
+        ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte | Unary::ToRune))
+            if input.integer() =>
+        {
             let bounds = match *op {
                 Unary::ToRange(min, max) => (min, max),
+                Unary::ToRune => super::super::runtime::SCALARS,
                 _ => (0, 255),
             };
             let message = super::super::runtime::range_message(bounds);

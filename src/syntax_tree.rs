@@ -1378,6 +1378,8 @@ impl Parser<'_> {
         };
         loop {
             value = match self.peek() {
+                // A list that starts a line is a value of its own.
+                "[" if self.tokens[self.pos].line > self.token_end_line(self.pos - 1) => break,
                 "." => {
                     let dot = self.leaf();
                     let field = if self.peek_kind() == Some(Kind::Number) {

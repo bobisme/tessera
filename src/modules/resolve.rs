@@ -751,7 +751,11 @@ impl Project {
             if crate::names::builtin(&site.text) || stdlib::private_primitive(file, &site.text) {
                 return Ok(None);
             }
-            return Err(error(&site, false, format!("unknown name '{}'", site.text)));
+            let name = &site.text;
+            let hint = stdlib::exporter(name)
+                .map(|module| format!("; import it with 'use {module} ({name})'"))
+                .unwrap_or_default();
+            return Err(error(&site, false, format!("unknown name '{name}'{hint}")));
         };
         let mut target = &binding.target;
         for part in &path[1..] {

@@ -1,4 +1,5 @@
 use super.bytes as bytes
+use super.math (floor, remainder)
 
 pub use super.bytes (Error as BytesError, Span as ByteSpan)
 pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, joinRunes as fromRunes)
@@ -95,6 +96,71 @@ pub formatInt(value) : Int → String ← f"{value}"
 ## As formatInt, with an explicit plus on nonnegative values.
 pub formatSignedInt(value) : Int → String ←
   if value < 0 then formatInt(value) else f"+{value}"
+
+## Write a Real with a fixed number of decimals, as `{:.2f}` does in Python:
+## `formatFixed(2.5, 2)` is "2.50". The result is the nearest such decimal to
+## the exact value, ties to even. Fails if `places` is outside 0..15 or
+## `value` is 2^63 or more in either direction.
+pub formatFixed(value, places) : Real × Int → String ←
+  size ← if value < 0 then - value else value
+  whole ← floor(size)
+  scale ← powersOfTen()[places]
+  part ← scaledPart(size - toReal(whole), scale, whole)
+  carried ← part = scale
+  units ← if carried then whole + 1 else whole
+  digits ← formatInt(if carried then 0 else part)
+  decimals ← padStart(digits, places, '0')
+  minus ← if value < 0 then "-" else ""
+  if places = 0 then f"{minus}{units}" else f"{minus}{units}.{decimals}"
+
+powersOfTen() : () → Seq Int ← [1,10,100,1000,10000,100000,1000000,10000000,100000000,1000000000,10000000000,100000000000,1000000000000,10000000000000,100000000000000,1000000000000000]
+
+# Round `part × scale` to an Int, for 0 ≤ part < 1. The product is rounded
+# already, so compare its distance from the halfway point with what it lost.
+scaledPart(part, scale, whole) : Real × Int × Int → Int ←
+  scaled ← part × toReal(scale)
+  below ← floor(scaled)
+  past ← scaled - toReal(below) - 0.5
+  lost ← lostBy(part, toReal(scale), scaled)
+  odd ← remainder(if scale = 1 then whole else below, 2) = 1
+  if past > -lost or (past = -lost and odd) then below + 1 else below
+
+# The exact value of `a × b - scaled`, found by splitting each factor into
+# halves whose products are exact (Dekker, 1971).
+lostBy(a, b, scaled) : Real × Real × Real → Real ←
+  aHigh ← highHalf(a)
+  bHigh ← highHalf(b)
+  aLow ← a - aHigh
+  bLow ← b - bHigh
+  aHigh × bHigh - scaled + aHigh × bLow + aLow × bHigh + aLow × bLow
+
+highHalf(x) : Real → Real ←
+  shifted ← x × 134217729.0
+  shifted - (shifted - x)
+
+## Repeat `fill` before the text until it has `width` Unicode scalars. Text
+## that is already as long is unchanged.
+pub padStart(text, width, fill) : String × Int × Rune → String ←
+  missing ← width - length(text)
+  iterate(padded ↦ f"{fill}{padded}", if missing > 0 then missing else 0, text)
+
+## The Unicode number of a scalar: `codePoint('a')` is 97.
+pub codePoint(rune) : Rune → Int ←
+  units ← encodeUtf8(fromRunes([rune]))
+  first ← toInt(units[0])
+  match length(units)
+    1 → first
+    2 → (first - 192) × 64 + sixBits(units, 1)
+    3 → ((first - 224) × 64 + sixBits(units, 1)) × 64 + sixBits(units, 2)
+    _ → (((first - 240) × 64 + sixBits(units, 1)) × 64 + sixBits(units, 2)) × 64 + sixBits(units, 3)
+
+# Every UTF-8 byte after the first adds six bits to a marker, 128.
+sixBits(units, at) : Bytes × Int → Int ← toInt(units[at]) - 128
+
+## The scalar with a Unicode number, or None if there is none: numbers outside
+## 0..1114111 and the surrogates 55296..57343 in between.
+pub fromCodePoint(code) : Int → Option Rune ←
+  if 0 ≤ code ≤ 55295 or 57344 ≤ code ≤ 1114111 then Some(unicodeRune(code)) else None()
 
 ## Why text is not a number. `offset` counts UTF-8 bytes, as elsewhere here.
 ## OutOfRange points at the start of the number.

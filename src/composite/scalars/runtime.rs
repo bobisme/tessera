@@ -797,6 +797,9 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
     }
 }
 
+/// Unicode scalar numbers, which also exclude the surrogates between them.
+pub(super) const SCALARS: (i64, i64) = (0, 0x10FFFF);
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Unary {
     Neg,
@@ -807,6 +810,8 @@ pub(crate) enum Unary {
     Measure,
     ToInt,
     ToByte,
+    /// The scalar with a number. `std.text` checks for surrogates first.
+    ToRune,
     ToRange(i64, i64),
     ToReal,
     ToF32,
@@ -829,6 +834,11 @@ impl Unary {
             (Self::ToInt, Int(x)) => Ok(Int(x)),
             (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
             (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),
+            (Self::ToRune, Int(x)) => u32::try_from(x)
+                .ok()
+                .and_then(char::from_u32)
+                .map(Rune)
+                .ok_or_else(|| range_message(SCALARS)),
             (Self::ToByte, value) => Self::ToRange(0, 255).apply(value),
             (Self::ToRange(lo, hi), value) => {
                 let Int(x) = Self::ToInt.apply(value)? else {

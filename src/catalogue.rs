@@ -158,6 +158,7 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("graphemes", ["text"], &[], "String → Seq String", "one element per extended grapheme", NA, "[]", &[], "Segment extended grapheme clusters without normalization.", CPU, None),
     entry!("unicodeLower", ["text"], &[], "String → String", "scalar sequence", NA, "\"\"", &[], "Backing primitive for std.text.lower: Unicode 18.0.0 default full lowercase mapping, without locale tailoring or normalization.", CPU, None),
     entry!("unicodeWords", ["text"], &[], "String → Seq String", "one element per nonempty token", ORDER, "[]", &[], "Backing primitive for std.text.words: split on Unicode 18.0.0 White_Space, retaining punctuation and spelling.", CPU, None),
+    entry!("unicodeRune", ["code"], &[], "Int → Rune", "scalar", NA, "requires an argument", &["arithmetic"], "Private std.text primitive: the Unicode scalar with a number that std.text has checked.", CPU, None),
     entry!("unicodeTrim", ["text"], &[], "String → String", "scalar sequence", ORDER, "\"\"", &[], "Private std.text primitive: trim Unicode 18.0.0 White_Space from both ends.", CPU, None),
     entry!("unicodeNormalize", ["form", "text"], &[], "(Int, String) → String", "scalar sequence", ORDER, "\"\"", &[], "Private std.text primitive: apply one Unicode 18.0.0 normalization form.", CPU, None),
     entry!("unicodeScalarOffsets", ["text"], &[], "String → Seq Int", "one per scalar plus the terminal byte offset", ORDER, "[0]", &[], "Private std.text primitive: enumerate Unicode scalar boundaries in UTF-8 bytes.", CPU, None),

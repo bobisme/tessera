@@ -2582,7 +2582,8 @@ impl<'a> Parser<'a> {
                 id = self.propagate(id, postfix)?;
                 continue;
             }
-            if self.scalars.is_some() && self.eat("[") {
+            // A list that starts a line is a value of its own.
+            if self.scalars.is_some() && self.on_callee_line() && self.eat("[") {
                 let span = self.token_span(postfix);
                 let index = self.pipeline()?.slot(span.line)?;
                 self.expect("]")?;
