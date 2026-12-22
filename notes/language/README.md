@@ -49,6 +49,7 @@ these decisions into running programs.
 | [Seven applications and implementation gates](programs.md) | `bn-69oy` | `bn-3l0n`, `bn-35ql` |
 | [Typed text patterns](text-patterns.md) | `bn-20zr` | `bn-2ug0`, `bn-14uc` |
 | [Rules for adding features](adding-features.md) | `bn-3bgo` | `bn-3b6i` |
+| [Synthesis for typed functions](typed-synthesis.md) | `bn-2gs6` | `bn-2bl0` |
 
 The [observability review](../observability/README.md) defines the
 shared evidence and replay formats. Concurrency semantics inform the
