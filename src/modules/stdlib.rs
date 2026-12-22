@@ -87,6 +87,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         Some("schema.tes") => crate::composite::scalars::SchemaOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         Some("seq.tes") => name == "concatSeq",
+        Some("csv.tes") => name == "unicodeSplitLiteral",
         Some("segmented.tes") => {
             matches!(name, "badSegmentOffset" | "reduceSegments" | "scanSegments")
         }

@@ -1,6 +1,5 @@
 use super.bytes as bytes
 use super.seq as seq
-use super.text as text
 
 ## Sizes in UTF-8 bytes. `row` excludes the final newline; `total` is the input.
 pub type Limits ← ⟨field: Int ∥ row: Int ∥ total: Int⟩
@@ -118,11 +117,8 @@ position(names: Seq String, name: String) → Option Int ←
   at ← foldWhile((index, other) ↦ if other = name then Stop(index) else Continue(index + 1), 0, names)
   if at = length(names) then None() else Some(at)
 
-# The separators used here are never empty, the only case split rejects.
-pieces(input: String, separator: String) → Seq String ←
-  match text.split(input, separator)
-    Ok(parts) → parts
-    Err(_) → noNames()
+# As text.split, which rejects an empty separator. None here is empty.
+pieces(input: String, separator: String) → Seq String ← unicodeSplitLiteral(separator, input)
 
 size(input: String) → Int ← length(encodeUtf8(input))
 

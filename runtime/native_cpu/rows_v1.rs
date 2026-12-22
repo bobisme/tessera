@@ -1266,8 +1266,14 @@ unsafe fn publish(block: Option<Block>, out: *mut u64) -> u32 {
 }
 
 unsafe fn text<'a>(address: u64, bytes: u64) -> &'a str {
-    // A verified loan always views a complete string.
-    unsafe { utf8_v1::text(address, bytes) }.unwrap_or_default()
+    if bytes == 0 {
+        return "";
+    }
+    // A verified loan always views a complete string, which was checked where
+    // its bytes entered the program.
+    let bytes = unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) };
+    debug_assert!(str::from_utf8(bytes).is_ok());
+    unsafe { str::from_utf8_unchecked(bytes) }
 }
 
 unsafe fn field<'a>(kind: u64, [address, bytes, word]: [u64; 3]) -> Cell<'a> {
@@ -1552,10 +1558,39 @@ pub unsafe extern "C" fn nc_rows_filter_v1(args: *const u64, out: *mut u64, _: *
     unsafe { publish(Block::gather(rows.schema & !TABLE, rows, kept), out) }
 }
 
+/// A word whose unsigned order is that of the number in a lane. Real values
+/// are finite, and the two zeros are equal.
+fn sortable(kind: u64, word: u64) -> u64 {
+    const SIGN: u64 = 1 << 63;
+    let bits = match kind {
+        F64 => word,
+        F32 => f64::from(f32::from_bits(word as u32)).to_bits(),
+        _ => return word ^ SIGN,
+    };
+    match bits {
+        SIGN => SIGN,
+        bits if bits & SIGN != 0 => !bits,
+        bits => bits | SIGN,
+    }
+}
+
 /// The row numbers in ascending order of their lanes, the first lane first.
 /// Equal rows keep their order.
 fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
     let lanes: Vec<_> = lanes(keys.schema).collect();
+    if let &[Lane { kind, at, .. }] = &lanes[..]
+        && kind != STRING
+    {
+        let mut pairs: Vec<(u64, u64)> = Vec::new();
+        pairs.try_reserve_exact(keys.len).ok()?;
+        let key = |row| (sortable(kind, keys.word(row, at)), row as u64);
+        pairs.extend((0..keys.len).map(key));
+        pairs.sort_unstable();
+        let mut order = Vec::new();
+        order.try_reserve_exact(keys.len).ok()?;
+        order.extend(pairs.iter().map(|&(_, row)| row));
+        return Some(order);
+    }
     let compare = |a: usize, b: usize| {
         let lane = |lane: &Lane| {
             let [a, b] = [a, b].map(|row| {
@@ -1745,8 +1780,38 @@ pub unsafe extern "C" fn nc_rows_sorted_v1(args: *const u64, out: *mut u64, _: *
 pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes, separator, separator_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (text, separator) = unsafe { (text(address, bytes), text(separator, separator_bytes)) };
-    let pieces = text.split(separator).map(|piece| [Cell::Text(piece), NONE]);
-    unsafe { publish(Block::collect(STRING, pieces.clone().count(), pieces), out) }
+    let block = if let &[byte] = separator.as_bytes() {
+        let found = text.bytes().filter(|&other| other == byte).count();
+        let pieces = text.as_bytes().split(|&other| other == byte);
+        strings(found + 1, text.len() - found, pieces)
+    } else {
+        let found = text.matches(separator).count();
+        let pieces = text.split(separator).map(str::as_bytes);
+        strings(found + 1, text.len() - found * separator.len(), pieces)
+    };
+    unsafe { publish(block, out) }
+}
+
+/// A sequence of `count` strings, which hold `bytes` bytes in all.
+fn strings<'a>(
+    count: usize,
+    bytes: usize,
+    pieces: impl Iterator<Item = &'a [u8]>,
+) -> Option<Block> {
+    let mut block = Block::allocate(STRING, count)?;
+    if !block.reserve(bytes) {
+        return None;
+    }
+    let cells = block.cells().cast::<[u64; 2]>();
+    block.write(|arena| {
+        for (at, piece) in pieces.enumerate() {
+            unsafe {
+                let start = arena.bytes(piece.as_ptr(), piece.len());
+                cells.add(at).write([start, piece.len() as u64]);
+            }
+        }
+    });
+    Some(block)
 }
 
 /// The UTF-8 byte offset of every scalar and of the end, as a `Seq Int` span.

@@ -2,6 +2,7 @@
 //! `buffer<rows>` owner that holds copies of its elements, and a table's index; see `runtime/native_cpu/rows_v1.rs`.
 use super::{
     layouts::Layouts,
+    parts,
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -274,6 +275,13 @@ pub(super) enum Operation<'a> {
         separator: usize,
         refused: SiteId,
     },
+    /// The number of pieces of a split whose only reader is `length`, which
+    /// is then an alias of it.
+    CountPieces {
+        callee: FunctionId,
+        separator: usize,
+        invalid: SiteId,
+    },
     Slice {
         callee: FunctionId,
         range: [usize; 2],
@@ -341,6 +349,13 @@ pub(super) fn operation<'a>(
             refused: refused(module)?,
         }))
     };
+    if let ScalarOp::Text(TextOp::Length, _) | ScalarOp::Ascribe(..) = step.op
+        && values
+        && parts::counted(plan, step.src)
+    {
+        // The split already gave the count.
+        return Ok(Some(Operation::Alias));
+    }
     let table = is_table(input);
     if let ScalarOp::Text(TextOp::ConcatSeq, _) = step.op
         && values
@@ -428,6 +443,21 @@ pub(super) fn operation<'a>(
         &ScalarOp::Text(op, args) => match (op, args) {
             (TextOp::Words, _) if *input == Kind::String => {
                 build(Helper::Words, Type::ROWS, module, contracts)?
+            }
+            (TextOp::SplitLiteral, [Some(separator), None])
+                if values && parts::counted(plan, index + 1) =>
+            {
+                Some(Operation::CountPieces {
+                    callee: TextHelper::SplitCount
+                        .declare(module, contracts)
+                        .map_err(invalid_ssa)?,
+                    separator,
+                    invalid: site(
+                        module,
+                        FailureClass::Precondition,
+                        Some("invalid UTF-8 runtime input"),
+                    )?,
+                })
             }
             (TextOp::SplitLiteral, [Some(separator), None]) if values && *input == Kind::String => {
                 Some(Operation::Split {

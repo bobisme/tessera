@@ -241,6 +241,19 @@ impl<'a> Lowering<'a> {
                     equal
                 }])
             }
+            Operation::CountPieces {
+                callee,
+                separator,
+                invalid,
+            } => {
+                let call = Op::Call(callee, vec![source, self.value(separator)]);
+                let result = builder.emit(*block, call, metadata.clone())?;
+                let zero = int(builder, *block, 0, metadata)?;
+                let bad = Op::Compare(Compare::Ne, result[1], zero);
+                let bad = one(builder, *block, bad, metadata)?;
+                guard(builder, block, bad, invalid, metadata)?;
+                Ok(vec![result[0]])
+            }
             Operation::Compare {
                 callee,
                 rhs,

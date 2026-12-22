@@ -140,15 +140,43 @@ impl Choice<'_> {
 
 /// Whether every reader of a slot is `concatSeq`.
 fn concatenated(plan: &Plan, slot: usize) -> bool {
-    !super::sequence::published(plan, slot)
-        && plan.steps.iter().all(|step| {
-            matches!(step.op, ScalarOp::Text(TextOp::ConcatSeq, _))
-                || !flow::operands(step)
-                    .chain(step.op.nested().iter().map(|block| block.result))
-                    .any(|used| used == slot)
+    let is = |step: &Step| matches!(step.op, ScalarOp::Text(TextOp::ConcatSeq, _));
+    only_readers(plan, slot, |index| is(&plan.steps[index]))
+}
+
+/// Whether a slot holds the pieces of a split, perhaps ascribed a type, that
+/// are only counted, so that nothing needs the pieces themselves.
+pub(super) fn counted(plan: &Plan, slot: usize) -> bool {
+    let Some(step) = slot.checked_sub(1).map(|index| &plan.steps[index]) else {
+        return false;
+    };
+    match step.op {
+        ScalarOp::Text(TextOp::SplitLiteral, _) => only_counted(plan, slot),
+        ScalarOp::Ascribe(_, None) => counted(plan, step.src),
+        _ => false,
+    }
+}
+
+fn only_counted(plan: &Plan, slot: usize) -> bool {
+    only_readers(plan, slot, |index| match plan.steps[index].op {
+        ScalarOp::Text(TextOp::Length, _) => true,
+        ScalarOp::Ascribe(_, None) => only_counted(plan, index + 1),
+        _ => false,
+    })
+}
+
+/// Whether a slot has readers, and all of them are such steps.
+fn only_readers(plan: &Plan, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
+    let mut readers = plan
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| {
+            flow::operands(step)
+                .chain(step.op.nested().iter().map(|block| block.result))
+                .any(|used| used == slot)
         })
-        && plan
-            .steps
-            .iter()
-            .any(|step| step.src == slot && matches!(step.op, ScalarOp::Text(TextOp::ConcatSeq, _)))
+        .map(|(index, _)| index)
+        .peekable();
+    !super::sequence::published(plan, slot) && readers.peek().is_some() && readers.all(reader)
 }

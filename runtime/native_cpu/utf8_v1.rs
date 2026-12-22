@@ -47,6 +47,9 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
         |(s, sep)| {
             if sep.is_empty() {
                 [0, RANGE]
+            } else if let &[byte] = sep.as_bytes() {
+                let found = s.bytes().filter(|&other| other == byte).count();
+                [found as u64 + 1, VALID]
             } else {
                 [s.split(sep).count() as u64, VALID]
             }

@@ -539,6 +539,8 @@ impl Plan {
                     Shape::Leaf(sequence::BUFFER)
                 } else if let Some(parts) = &concat {
                     shape_of(parts.kind).map_err(refuse)?
+                } else if with_values && parts::counted(self, index + 1) {
+                    Shape::Leaf(Type::I64)
                 } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?
                 } else {
