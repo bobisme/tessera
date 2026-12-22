@@ -1,0 +1,14 @@
+pub type Summary ← ⟨count: Int ∥ total: Int ∥ low: Int ∥ high: Int⟩
+
+pub merge(a, b) : Summary × Summary → Summary
+  spec
+    ensures result = merge(b, a)
+  ← ?
+
+pub summarize(xs) : Vec Int → Summary
+  spec
+    requires length(xs) > 1
+    ensures result = merge(summarize(take(1, xs)), summarize(drop(1, xs)))
+    ensures result.count = length(xs)
+    ensures result.total = sum(xs)
+  ← ?

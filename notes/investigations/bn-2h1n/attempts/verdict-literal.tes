@@ -1,0 +1,16 @@
+pub type Verdict ← Faster | Same | Slower
+
+flip(v) : Verdict → Verdict ←
+  match v
+    Faster → Slower
+    Same → Same
+    Slower → Faster
+
+pub verdict(before, after, tolerance) : Real × Real × Real → Verdict
+  spec
+    requires before > 0.0
+    requires after > 0.0
+    requires tolerance ≥ 0.0
+    ensures verdict(after, before, tolerance) = flip(result)
+    ensures verdict(before, before, tolerance) = Same
+  ← ?

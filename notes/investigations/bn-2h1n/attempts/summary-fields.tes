@@ -1,0 +1,7 @@
+pub summarize(input)
+  spec
+    requires input nonempty
+    ensures result.count count-of input
+    ensures result.total sum-of input
+    ensures result.variance population-variance-of input
+  ← ?

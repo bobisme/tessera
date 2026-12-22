@@ -1,0 +1,7 @@
+pub quantile(input)
+  spec
+    requires input nonempty
+    ensures result ∈ input
+    ensures 10 × count(input < result) < 9 × length(input)
+    ensures 10 × count(input > result) ≤ 1 × length(input)
+  ← ?

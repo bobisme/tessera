@@ -1,0 +1,8 @@
+allowed(result, before, after) : Int × Int × Int → Bool ←
+  if before = after then result = 0 else result ≥ -1
+
+pub verdict(before, after) : Int × Int → Int
+  spec
+    requires before > 0
+    ensures allowed(result, before, after)
+  ← ?

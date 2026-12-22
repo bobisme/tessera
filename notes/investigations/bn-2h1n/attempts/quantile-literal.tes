@@ -1,0 +1,9 @@
+use std.seq (reverse)
+
+pub quantile(xs, p) : Vec Real × Real → Real
+  spec
+    requires length(xs) > 0
+    requires p ≥ 0.0 ∧ p ≤ 1.0
+    ensures quantile(reverse(xs), p) = result
+    ensures quantile(xs, 0.0) ≤ result
+  ← ?

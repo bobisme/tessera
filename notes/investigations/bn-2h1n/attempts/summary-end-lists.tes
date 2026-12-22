@@ -1,0 +1,8 @@
+pub summarize(input)
+  spec
+    requires input nonempty
+    ensures result.low length = 1
+    ensures result.low smallest-of input
+    ensures result.high length = 1
+    ensures result.high largest-of input
+  ← ?

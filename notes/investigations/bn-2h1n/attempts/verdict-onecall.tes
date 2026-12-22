@@ -1,0 +1,8 @@
+pub verdict(before, after) : Int × Int → Int
+  spec
+    requires before > 0
+    requires after > 0
+    ensures if before = after then result = 0 else true
+    ensures result ≥ -1
+    ensures result ≤ 1
+  ← ?

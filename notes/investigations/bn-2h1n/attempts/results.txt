@@ -1,0 +1,135 @@
+=== spec quantile-literal: exit 1
+quantile-literal.tes: line 7: out-of-scope contract name 'reverse'
+=== synth quantile-literal: exit 1
+line 7: out-of-scope contract name 'reverse'
+=== spec quantile-range: exit 1
+quantile-range.tes: line 7: out-of-scope contract name 'max'
+=== synth quantile-range: exit 1
+line 7: out-of-scope contract name 'max'
+=== spec quantile-rank-1-4: exit 0
+quantile-rank-1-4.tes
+Complete: exactly one output per admitted input.
+Membership and complementary rank bounds with one strict side determine a unique value.
+=== synth quantile-rank-1-4: exit 0
+quantile-rank-1-4.tes
+Complete: Membership and complementary rank bounds with one strict side determine a unique value.
+Solved the two count bounds for the admissible rank.
+Generated program (1 candidates checked):
+requires input nonempty
+ensures result ∈ input
+ensures 4 × count(input < result) < 1 × length(input)
+ensures 4 × count(input > result) ≤ 3 × length(input)
+
+f(xs) ← xs → selectRank(1/4, lower)
+All promises inferred. No unresolved length or arithmetic checks.
+%1: selectRank(1/4, lower); partition at the selected rank instead of sorting the entire input
+Reference plan: no eligible prefix rewrite.
+Lean: no eligible prefix obligations.
+Lean 4.36.0 certified membership, both count bounds and uniqueness on every nonempty input (list model).
+Sample passed: ⟨result: 3⟩
+=== spec quantile-rank-1-2: exit 0
+quantile-rank-1-2.tes
+Complete: exactly one output per admitted input.
+Membership and complementary rank bounds with one strict side determine a unique value.
+=== synth quantile-rank-1-2: exit 0
+quantile-rank-1-2.tes
+Complete: Membership and complementary rank bounds with one strict side determine a unique value.
+Solved the two count bounds for the admissible rank.
+Generated program (1 candidates checked):
+requires input nonempty
+ensures result ∈ input
+ensures 2 × count(input < result) < 1 × length(input)
+ensures 2 × count(input > result) ≤ 1 × length(input)
+
+f(xs) ← xs → selectRank(1/2, lower)
+All promises inferred. No unresolved length or arithmetic checks.
+%1: selectRank(1/2, lower); partition at the selected rank instead of sorting the entire input
+Reference plan: no eligible prefix rewrite.
+Lean: no eligible prefix obligations.
+Lean 4.36.0 certified membership, both count bounds and uniqueness on every nonempty input (list model).
+Sample passed: ⟨result: 4⟩
+=== spec quantile-rank-3-4: exit 0
+quantile-rank-3-4.tes
+Complete: exactly one output per admitted input.
+Membership and complementary rank bounds with one strict side determine a unique value.
+=== synth quantile-rank-3-4: exit 0
+quantile-rank-3-4.tes
+Complete: Membership and complementary rank bounds with one strict side determine a unique value.
+Solved the two count bounds for the admissible rank.
+Generated program (1 candidates checked):
+requires input nonempty
+ensures result ∈ input
+ensures 4 × count(input < result) < 3 × length(input)
+ensures 4 × count(input > result) ≤ 1 × length(input)
+
+f(xs) ← xs → selectRank(3/4, lower)
+All promises inferred. No unresolved length or arithmetic checks.
+%1: selectRank(3/4, lower); partition at the selected rank instead of sorting the entire input
+Reference plan: no eligible prefix rewrite.
+Lean: no eligible prefix obligations.
+Lean 4.36.0 certified membership, both count bounds and uniqueness on every nonempty input (list model).
+Sample passed: ⟨result: 7⟩
+=== spec quantile-rank-9-10: exit 1
+quantile-rank-9-10.tes: expected a rank fraction 0 < p < q ≤ 9
+=== synth quantile-rank-9-10: exit 1
+quantile-rank-9-10.tes: expected a rank fraction 0 < p < q ≤ 9
+=== spec quantile-rank-19-20: exit 1
+quantile-rank-19-20.tes: expected a rank fraction 0 < p < q ≤ 9
+=== synth quantile-rank-19-20: exit 1
+quantile-rank-19-20.tes: expected a rank fraction 0 < p < q ≤ 9
+=== spec summary-literal: exit 1
+summary-literal.tes: line 11: out-of-scope contract name 'merge'
+=== synth summary-literal: exit 1
+line 11: out-of-scope contract name 'merge'
+=== spec summary-fields: exit 0
+summary-fields.tes
+Report: each admitted input determines ordered values or arithmetic failure.
+=== synth summary-fields: exit 0
+summary-fields.tes
+Checked scalar formulas determine the report or arithmetic failure.
+Generated from scalar formulas.
+Generated program (1 candidates checked):
+requires input nonempty
+ensures count count-of input
+ensures total sum-of input
+ensures variance population-variance-of input
+
+f(xs) ←
+  m2 ← sum xs ÷ length xs
+  ⟨ count: length xs ∥ total: sum xs ∥ variance: sum ((xs - m2)²) ÷ length xs ⟩
+
+All formulas inferred. Arithmetic is checked at runtime.
+Reference plan: no eligible prefix rewrite.
+Lean: no eligible prefix obligations.
+Lean 4.36.0 certified ordered report values or arithmetic failure for all admitted inputs (list model).
+Sample passed: ⟨count: 10, total: 49, variance: 6.090000000000001⟩
+=== spec summary-extremes: exit 1
+summary-extremes.tes: line 5: out-of-scope contract name 'min'
+=== synth summary-extremes: exit 1
+line 5: out-of-scope contract name 'min'
+=== spec verdict-literal: exit 1
+verdict-literal.tes: line 14: out-of-scope contract name 'flip'
+=== synth verdict-literal: exit 1
+line 14: out-of-scope contract name 'flip'
+=== spec verdict-onecall: exit 1
+verdict-onecall.tes: line 5: out-of-scope contract name 'if'
+=== synth verdict-onecall: exit 1
+line 5: out-of-scope contract name 'if'
+=== spec verdict-helper: exit 1
+verdict-helper.tes: verdict: typed contracts require signature checking
+=== synth verdict-helper: exit 1
+verdict: typed contracts require signature checking
+=== spec control-identity: exit 1
+control-identity.tes: same: typed contracts require signature checking
+=== synth control-identity: exit 1
+same: typed contracts require signature checking
+=== spec summary-end-lists: exit 0
+summary-end-lists.tes
+Complete: exactly one output per admitted input.
+Every named field has a unique result on the common input domain.
+=== synth summary-end-lists: exit 1
+Selection certificate unconfirmed: field low: need a supported selection contract and input bound
+=== spec summary-mixed: exit 1
+summary-mixed.tes: expected one scalar formula: ensures low length = 1
+=== synth summary-mixed: exit 1
+summary-mixed.tes: expected one scalar formula: ensures low length = 1

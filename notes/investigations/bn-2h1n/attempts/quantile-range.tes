@@ -1,0 +1,8 @@
+pub quantile(xs, p) : Vec Real × Real → Real
+  spec
+    requires length(xs) > 0
+    requires p ≥ 0.0
+    requires p ≤ 1.0
+    ensures min(xs) ≤ result
+    ensures result ≤ max(xs)
+  ← ?

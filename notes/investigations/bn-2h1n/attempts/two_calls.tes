@@ -1,0 +1,13 @@
+total(xs) ← sum(xs)
+
+wrong(xs) ← sum(take(1, xs))
+
+property "total does not depend on order"
+  for xs : Vec Int n, k : Int
+    requires 1 ≤ k ≤ n
+    assert total(reverse(xs)) = total(xs)
+
+property "expected to fail: wrong depends on order"
+  for xs : Vec Int n, k : Int
+    requires 1 ≤ k ≤ n
+    assert wrong(reverse(xs)) = wrong(xs)
