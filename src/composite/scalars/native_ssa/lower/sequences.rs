@@ -328,6 +328,34 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Fold Int items with checked arithmetic, naming the item that overflows.
+    pub(super) fn reduce(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        op: Math,
+        [overflow, invalid]: [SiteId; 2],
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let start = constant(builder, *block, i64::from(op == Math::Mul), metadata)?;
+        self.counted_loop(
+            builder,
+            block,
+            Extent::Items(source, Cell::Int),
+            vec![start],
+            invalid,
+            metadata,
+            |this, builder, work, lane, state| {
+                let item = one(builder, *work, Op::Load(this.value(source), lane), metadata)?;
+                let next = Op::Checked(op, state[0], item);
+                let next = builder.emit(*work, next, metadata.clone())?;
+                guard_with_lane(builder, work, next[1], overflow, Some(lane), metadata)?;
+                Ok(vec![next[0]])
+            },
+        )
+    }
+
     /// Allocate a fresh owner of `count` items and return its owner index.
     pub(super) fn allocate(
         &mut self,

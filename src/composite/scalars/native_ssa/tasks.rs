@@ -61,7 +61,7 @@ impl Plan {
                                 ty: Type::I64,
                                 promote: [false, false],
                             },
-                    }) = self.native_step(index, step, false, false, false)
+                    }) = self.native_step(index, step, false, false, false, false)
                     else {
                         continue;
                     };

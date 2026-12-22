@@ -158,6 +158,11 @@ impl<'a> Lowering<'a> {
                 ];
                 optional(builder, block, Op::Call(callee, args), invalid, metadata)
             }
+            &Operation::Reduce {
+                op,
+                overflow,
+                invalid,
+            } => self.reduce(builder, block, source, op, [overflow, invalid], metadata),
             &Operation::RealFromDecimal { callee, invalid } => {
                 let call = Op::Call(callee, vec![self.value(source)]);
                 optional(builder, block, call, invalid, metadata)

@@ -38,6 +38,7 @@ mod utf8_v1;
 use utf8_v1 as utf8;
 #[path = "unicode_v1.rs"]
 mod unicode;
+mod warnings_v1;
 #[path = "launcher_wire.rs"]
 mod wire;
 #[cfg(feature = "ordered-provider")]
@@ -630,10 +631,13 @@ unsafe fn launch(
     let json = parsed.json;
     let result = outcome.and_then(|()| run(parsed));
     let message = match result {
-        Ok(output) => match io::stdout().lock().write_all(output.as_bytes()) {
-            Ok(()) => return 0,
-            Err(error) => format!("output: {error}"),
-        },
+        Ok(output) => {
+            warnings_v1::publish();
+            match io::stdout().lock().write_all(output.as_bytes()) {
+                Ok(()) => return 0,
+                Err(error) => format!("output: {error}"),
+            }
+        }
         Err(Rejection::Runtime(failure)) if json => failure.json(),
         Err(Rejection::Runtime(failure)) => failure.message,
         Err(Rejection::Static { json: failure, .. }) if json => failure.into(),

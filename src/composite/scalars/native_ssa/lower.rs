@@ -5,12 +5,13 @@ use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
-    storage::cleanup::ScopeEnds,
+    BlockId, Compare, Constant, Edge, Error, FunctionId, Math, Metadata, Op, SiteId, Terminator,
+    Type, ValueId, storage::cleanup::ScopeEnds,
 };
 use crate::products::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 mod aggregates;
 mod byte_values;
@@ -570,6 +571,9 @@ impl<'a> Lowering<'a> {
                 let mut args = [self.value(source), self.value(rhs)];
                 for (arg, promote) in args.iter_mut().zip(promote) {
                     if promote {
+                        if let Some(warn) = &step.warn {
+                            warn_inexact(builder, block, warn, *arg, metadata)?;
+                        }
                         *arg = emit(builder, *block, Op::I64ToF64(*arg))?;
                     }
                 }
@@ -745,6 +749,49 @@ fn one(
     metadata: &Metadata,
 ) -> Result<ValueId, Error> {
     Ok(builder.emit(block, op, metadata.clone())?[0])
+}
+
+/// Report an Int whose conversion to Real may lose precision.
+fn warn_inexact(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    (warn, place): &(FunctionId, Arc<str>),
+    value: ValueId,
+    metadata: &Metadata,
+) -> Result<(), Error> {
+    const LIMIT: i64 = 1 << 53;
+    let mut bound = |compare, bound| {
+        let bound = one(builder, *block, Op::Const(Constant::I64(bound)), metadata)?;
+        one(
+            builder,
+            *block,
+            Op::Compare(compare, value, bound),
+            metadata,
+        )
+    };
+    let below = bound(Compare::Lt, -LIMIT)?;
+    let above = bound(Compare::Gt, LIMIT)?;
+    let large = one(builder, *block, Op::Select(below, below, above), metadata)?;
+    let report = builder.block(&[], Metadata::default())?;
+    let next = builder.block(&[], Metadata::default())?;
+    builder.terminate(
+        *block,
+        Terminator::Branch(large, Edge::new(report, []), Edge::new(next, [])),
+        metadata.clone(),
+    )?;
+    let place = one(builder, report, Op::Text(place.clone()), metadata)?;
+    builder.emit(
+        report,
+        Op::Call(*warn, vec![place, value]),
+        metadata.clone(),
+    )?;
+    builder.terminate(
+        report,
+        Terminator::Jump(Edge::new(next, [])),
+        metadata.clone(),
+    )?;
+    *block = next;
+    Ok(())
 }
 
 fn checked(

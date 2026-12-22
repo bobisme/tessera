@@ -53,10 +53,12 @@ pub(crate) enum Helper {
     FormatRune,
     FormatF32,
     FormatReal,
+    /// Hold a precision warning until the entry succeeds.
+    WarnInexact,
 }
 
 impl Helper {
-    const ALL: [Self; 30] = [
+    const ALL: [Self; 31] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -87,6 +89,7 @@ impl Helper {
         Self::FormatRune,
         Self::FormatF32,
         Self::FormatReal,
+        Self::WarnInexact,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -209,6 +212,7 @@ impl Helper {
                 &[FLAG],
                 WRITE,
             ),
+            Self::WarnInexact => ("nc_warn_inexact_v1", &[TEXT, INT], &[], BUILD),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -275,6 +279,7 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
         Helper::FormatRune,
         Helper::FormatF32,
         Helper::FormatReal,
+        Helper::WarnInexact,
     ]
     .map(|helper| helper.spec().0);
     module.functions.iter().any(|f| {

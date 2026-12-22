@@ -645,7 +645,12 @@ pub(crate) enum Dynamic {
     Filter,
     /// Two lanes: the length and the expected extent.
     Shape,
+    /// One lane: the item where a reduction overflowed.
+    Overflow,
 }
+
+const SUM: TextOp = TextOp::Reduce(Binary::Add);
+const PRODUCT: TextOp = TextOp::Reduce(Binary::Mul);
 
 impl Dynamic {
     pub(crate) fn of(module: Verified<'_>, site: SiteId) -> Option<Self> {
@@ -662,6 +667,8 @@ impl Dynamic {
             (TextOp::Index, FailureClass::Bounds, Self::Index),
             (TextOp::Slice, FailureClass::Bounds, Self::Slice),
             (TextOp::Filter, FailureClass::Precondition, Self::Filter),
+            (SUM, FailureClass::Arithmetic, Self::Overflow),
+            (PRODUCT, FailureClass::Arithmetic, Self::Overflow),
         ]
         .into_iter()
         .find_map(|(op, class, dynamic)| {
@@ -688,6 +695,10 @@ pub(in crate::composite) fn failure(
         }
         (Some(Dynamic::Filter), &[mask, items]) => {
             value_ops::filter_length_message(mask as usize, items as usize)
+        }
+        (Some(Dynamic::Overflow), &[index]) => {
+            let name = &module.failure_sites.get(site.0)?.operation;
+            value_ops::overflow_message(name, index as usize)
         }
         (Some(Dynamic::Shape), &[length, extent]) => {
             format!("shape [{length}] does not match expected [{extent}]")

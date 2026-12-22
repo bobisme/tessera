@@ -59,6 +59,12 @@ pub(super) enum Operation<'a> {
         concat: FunctionId,
         refused: SiteId,
     },
+    /// The checked sum or product of a sequence of Int.
+    Reduce {
+        op: Math,
+        overflow: SiteId,
+        invalid: SiteId,
+    },
     MapErr {
         input: usize,
         mapper: &'a Block,
@@ -282,6 +288,16 @@ pub(super) fn operation<'a>(
                 negate: matches!(op, Binary::Unequal),
                 shape,
                 lanes,
+            }
+        }
+        ScalarOp::Text(TextOp::Reduce(op), _) if Cell::of(input) == Some(Cell::Int) => {
+            Operation::Reduce {
+                op: match op {
+                    Binary::Mul => Math::Mul,
+                    _ => Math::Add,
+                },
+                overflow: site(module, step.op.failure_class(), None)?,
+                invalid: invalid(module)?,
             }
         }
         ScalarOp::Text(TextOp::Trim, _) if *input == Kind::String => Operation::Trim {

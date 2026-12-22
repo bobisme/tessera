@@ -294,6 +294,10 @@ pub(super) fn elementwise(
 }
 
 /// A checked left fold with add or multiply, as for arrays.
+pub(super) fn overflow_message(name: &str, index: usize) -> String {
+    format!("{name} overflow at logical index {index}")
+}
+
 pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
     let (name, start) = match op {
         Binary::Mul => ("product", 1),
@@ -309,7 +313,7 @@ pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, 
         .enumerate()
         .try_fold(start, |total, (index, item)| {
             op.apply(total, item.clone(), cell.clone(), |_| {})
-                .map_err(|_| format!("{name} overflow at logical index {index}"))
+                .map_err(|_| overflow_message(name, index))
         })
 }
 

@@ -169,11 +169,12 @@ impl Launcher {
                 Some(Dynamic::Slice) => Detail::Slice,
                 Some(Dynamic::Filter) => Detail::Filter,
                 Some(Dynamic::Shape) => Detail::Shape,
+                Some(Dynamic::Overflow) => Detail::Overflow,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
                 Detail::Static => &[],
-                Detail::Index => &[0],
+                Detail::Index | Detail::Overflow => &[0],
                 Detail::Slice | Detail::Filter | Detail::Shape => &[0, 0],
             };
             let mut failure = linked
@@ -214,7 +215,7 @@ impl Launcher {
                 !matches!(
                     (details[site.0], lanes),
                     (Detail::Static, 0)
-                        | (Detail::Index, 1)
+                        | (Detail::Index | Detail::Overflow, 1)
                         | (Detail::Slice, 1 | 2)
                         | (Detail::Filter | Detail::Shape, 2)
                 )

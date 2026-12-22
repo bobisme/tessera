@@ -572,6 +572,8 @@ pub enum Detail {
     Filter = 3,
     /// Two lanes: the length and the expected extent.
     Shape = 4,
+    /// One lane: the item where a reduction overflowed.
+    Overflow = 5,
 }
 
 impl Detail {
@@ -582,6 +584,7 @@ impl Detail {
             Self::Slice,
             Self::Filter,
             Self::Shape,
+            Self::Overflow,
         ]
         .into_iter()
         .find(|detail| *detail as u8 == tag)
@@ -595,6 +598,7 @@ impl Detail {
         };
         match (self, lanes) {
             (Self::Index, &[index]) => Some(endpoint(index as i64)),
+            (Self::Overflow, &[index]) => Some(format!("overflow at logical index {index}")),
             (Self::Slice, &[offset]) if (offset as i64) < 0 => Some(endpoint(offset as i64)),
             (Self::Slice, &[start, end]) => Some(format!("slice {start}..{end} is out of bounds")),
             (Self::Filter, &[mask, items]) => {
@@ -709,7 +713,8 @@ impl<'a> Metadata<'a> {
             .iter()
             .any(|value| !matches!(value, Value::Leaf(_)))
             || self.result.values().any(Value::needs_values)
-            || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Shape)
+            || std::iter::from_fn(|| read_site(&mut sites))
+                .any(|site| matches!(site.detail, Detail::Shape | Detail::Overflow))
     }
 
     pub fn site_count(&self) -> usize {

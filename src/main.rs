@@ -2251,7 +2251,7 @@ fn launch_ordered(
     };
     for warning in warnings {
         use io::Write;
-        let _ = writeln!(io::stderr().lock(), "{warning}");
+        let _ = writeln!(io::stderr().lock(), "{}", plan.warning(&warning));
     }
     Ok(result)
 }

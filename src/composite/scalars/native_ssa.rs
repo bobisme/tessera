@@ -102,6 +102,8 @@ struct Prepared<'a> {
     metadata: Metadata,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
+    /// Reports an Int that may lose precision as a Real, and where it is.
+    warn: Option<(FunctionId, std::sync::Arc<str>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -576,6 +578,7 @@ impl Plan {
                     return Err(refuse(sequence::NESTED));
                 }
                 let mut join = None;
+                let mut warn = None;
                 if with_sequence {
                     let owned = |shape: &Shape| {
                         shape.has_span() || with_rows && rows::owned(shape)
@@ -709,7 +712,14 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    self.native_step(index, step, with_text, aggregates, with_rows)
+                    if with_values && self.may_warn(index, step) {
+                        let helper = rows::Helper::WarnInexact;
+                        let helper = rows::declare(helper, &mut module, &mut contracts)?;
+                        let place = format!("line {}: ", step.line);
+                        let place = linked.map_or(place.clone(), |map| map.diagnostic(place));
+                        warn = Some((helper, place.into()));
+                    }
+                    self.native_step(index, step, with_text, aggregates, with_rows, warn.is_some())
                         .map_err(refuse)?
                 };
                 let origin = module.add_origin(origin);
@@ -752,6 +762,7 @@ impl Plan {
                     },
                     failure,
                     divide_by_zero,
+                    warn,
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
@@ -990,6 +1001,7 @@ impl Plan {
         with_text: bool,
         aggregates: bool,
         with_rows: bool,
+        warns: bool,
     ) -> Result<Operation<'a>, &'static str> {
         let source = &self.slots[step.src];
         let kind = &self.slots[index + 1];
@@ -1048,7 +1060,6 @@ impl Plan {
                 Operation::Sqrt
             }
             ScalarOp::Binary(op, rhs) => {
-                let lhs = step.src;
                 let types = [source, &self.slots[*rhs]].map(|kind| match kind {
                     Kind::Rune if with_rows && *source == self.slots[*rhs] => Some(Type::I64),
                     kind => scalar_type(kind),
@@ -1072,12 +1083,10 @@ impl Plan {
                     let ty = result()?;
                     let promote =
                         types.map(|operand| ty == Type::F64 && operand == Some(Type::I64));
-                    for (slot, cast) in [lhs, *rhs].into_iter().zip(promote) {
-                        if cast && !self.exact_real_promotion(slot) {
-                            return Err(
-                                "implicit Int to Real conversion could issue a precision warning",
-                            );
-                        }
+                    if !warns && self.may_warn(index, step) {
+                        return Err(
+                            "implicit Int to Real conversion could issue a precision warning",
+                        );
                     }
                     Operation::Binary {
                         rhs: *rhs,
@@ -1105,6 +1114,16 @@ impl Plan {
             },
             _ => return Err("operation is outside the native scalar subset"),
         })
+    }
+
+    /// Whether arithmetic converts an Int to Real that may be too large.
+    fn may_warn(&self, index: usize, step: &Step) -> bool {
+        matches!(step.op, ScalarOp::Binary(op, rhs)
+        if comparison(op).is_none()
+            && self.slots[index + 1] == Kind::Real
+            && [step.src, rhs].into_iter().any(|slot| {
+                self.slots[slot].integer() && !self.exact_real_promotion(slot)
+            }))
     }
 
     fn exact_real_promotion(&self, slot: usize) -> bool {

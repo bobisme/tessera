@@ -305,6 +305,12 @@ impl OrderedPlan<'_> {
         self.execute(raw, inspect, bindings, false, true)
     }
 
+    /// A warning from a run, with the file and line it was written on.
+    pub fn warning(&self, warning: &str) -> String {
+        self.linked
+            .diagnostic(warning.replacen(':', ": warning:", 1))
+    }
+
     /// Check support and any static termination contract before reading input.
     pub fn check_execution_limits(
         &self,

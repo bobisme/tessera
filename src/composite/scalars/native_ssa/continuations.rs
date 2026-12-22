@@ -377,7 +377,10 @@ impl Compiler<'_> {
                     suspension = Some(self.metadata(index));
                     continue;
                 }
-                _ => match self.source.native_step(index, step, false, false, false) {
+                _ => match self
+                    .source
+                    .native_step(index, step, false, false, false, false)
+                {
                     Ok(Operation::Constant(Constant::I64(value))) => Integer::Constant(value),
                     Ok(Operation::Alias)
                         if matches!(step.op, ScalarOp::Ascribe(_, None))

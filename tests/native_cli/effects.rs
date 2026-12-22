@@ -105,6 +105,17 @@ const VALUES: &[Program<'_>] = &[
 ",
         &["1", "2", "3", "4"],
     ),
+    // Precision warnings appear after a success, and never after a failure.
+    (
+        "warnings",
+        "main(n) : Int → Result Real IOError ←
+  half ← n ÷ 2.0
+  _ ← print(f\"half {half}\\n\")?
+  part ← quotient(12, n - 9007199254740995)
+  Ok(half + n + part)
+",
+        &["1", "9007199254740993", "9007199254740995"],
+    ),
     // Errors are equal whatever site returned them.
     (
         "errors",
