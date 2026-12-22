@@ -363,6 +363,8 @@ struct Node {
     line: usize,
     operation_span: Option<SourceSpan>,
     call_span: Option<SourceSpan>,
+    // Lines of the calls being expanded, innermost first.
+    call_lines: Vec<usize>,
     helper_depth: usize,
 }
 
@@ -584,6 +586,7 @@ impl Graph {
             line,
             operation_span,
             call_span: self.call_span.clone(),
+            call_lines: vec![],
             helper_depth: 0,
         });
         if let Some(origins) = &mut self.observation_origins

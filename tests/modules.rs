@@ -2203,3 +2203,25 @@ fn failing_callback_reports_its_own_source_line() {
     assert_eq!(failure.declaration.unwrap().line, 5);
     assert_eq!(failure.call.unwrap().line, 1);
 }
+
+#[test]
+fn unsupported_spec_signatures_say_what_is_supported() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(
+        &file,
+        "same(n) : Int → Int\n  spec\n    ensures result = n\n  ← ?\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["synth", "--no-lean"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("same: spec clauses are supported only for functions from a list of integers for now, such as `Vec Int n → Int`, not `Int → Int`"),
+        "{error}"
+    );
+}

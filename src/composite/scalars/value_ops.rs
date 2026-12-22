@@ -1,5 +1,5 @@
 // Checked collection and text operations shared with generated CPU code.
-use super::runtime::Scalar;
+use super::runtime::{Binary, Kind, Scalar};
 use super::table_storage::Key;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -190,10 +190,11 @@ pub(super) fn merge_extent(a: usize, b: usize) -> Option<usize> {
     }
 }
 
-pub(super) fn mask(
+/// Combine cells in logical order, stretching axes of extent one.
+fn broadcast(
     a: &Scalar,
     b: &Scalar,
-    test: impl Fn(&Scalar, &Scalar) -> bool,
+    mut combine: impl FnMut(usize, &Scalar, &Scalar) -> Result<Scalar, String>,
     volume: fn(&[usize]) -> Result<usize, String>,
 ) -> Result<Scalar, String> {
     fn parts(value: &Scalar) -> (&[Scalar], &[usize]) {
@@ -212,7 +213,8 @@ pub(super) fn mask(
         .ok_or_else(|| format!("cannot broadcast shapes {shape_a:?} and {shape_b:?}"))?;
     let count = volume(&shape)?;
     let cells = (0..count)
-        .map(|mut index| {
+        .map(|cell| {
+            let mut index = cell;
             let mut left = 0;
             let mut right = 0;
             let mut left_stride = 1;
@@ -227,13 +229,88 @@ pub(super) fn mask(
                 left_stride *= m;
                 right_stride *= n;
             }
-            Scalar::Bool(test(&a[left], &b[right]))
+            combine(cell, &a[left], &b[right])
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(Scalar::Dense {
         shape: shape.into(),
         cells,
     })
+}
+
+pub(super) fn mask(
+    a: &Scalar,
+    b: &Scalar,
+    test: impl Fn(&Scalar, &Scalar) -> bool,
+    volume: fn(&[usize]) -> Result<usize, String>,
+) -> Result<Scalar, String> {
+    broadcast(a, b, |_, a, b| Ok(Scalar::Bool(test(a, b))), volume)
+}
+
+/// Arithmetic between a collection and a number, or two collections of the
+/// same shape. `cell` is the kind of one result.
+pub(super) fn elementwise(
+    op: Binary,
+    a: &Scalar,
+    b: &Scalar,
+    cell: &Kind,
+    volume: fn(&[usize]) -> Result<usize, String>,
+    mut warning: impl FnMut(i64),
+) -> Result<Scalar, String> {
+    let mut warned = false;
+    let mut combine = |index: usize, a: &Scalar, b: &Scalar| {
+        op.apply(a.clone(), b.clone(), cell.clone(), |x| {
+            // One report per operation is enough.
+            if !std::mem::replace(&mut warned, true) {
+                warning(x);
+            }
+        })
+        .map_err(|e| format!("{e} at logical index {index}"))
+    };
+    let items = match (a, b) {
+        (Scalar::Seq(a), Scalar::Seq(b)) => {
+            if a.len() != b.len() {
+                return Err(format!(
+                    "elementwise arithmetic needs equal lengths, got {} and {}",
+                    a.len(),
+                    b.len()
+                ));
+            }
+            a.iter()
+                .zip(b.iter())
+                .enumerate()
+                .map(|(i, (a, b))| combine(i, a, b))
+                .collect::<Result<_, _>>()?
+        }
+        (Scalar::Seq(a), b) => (a.iter().enumerate())
+            .map(|(i, a)| combine(i, a, b))
+            .collect::<Result<_, _>>()?,
+        (a, Scalar::Seq(b)) => (b.iter().enumerate())
+            .map(|(i, b)| combine(i, a, b))
+            .collect::<Result<_, _>>()?,
+        _ => return broadcast(a, b, combine, volume),
+    };
+    Ok(Scalar::Seq(items))
+}
+
+/// A checked left fold with add or multiply, as for arrays.
+pub(super) fn reduce(op: Binary, value: &Scalar, cell: &Kind) -> Result<Scalar, String> {
+    let (name, start) = match op {
+        Binary::Mul => ("product", 1),
+        _ => ("sum", 0),
+    };
+    let start = match cell {
+        Kind::Real => Scalar::Real(f64::from(start)),
+        Kind::F32 => Scalar::F32(start as f32),
+        _ => Scalar::Int(i64::from(start)),
+    };
+    linear_items(value)
+        .iter()
+        .enumerate()
+        .try_fold(start, |total, (index, item)| {
+            op.apply(total, item.clone(), cell.clone(), |_| {})
+                .map_err(|_| format!("{name} overflow at logical index {index}"))
+        })
 }
 
 pub(super) fn offset(value: &Scalar) -> Result<usize, String> {

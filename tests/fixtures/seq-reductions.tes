@@ -1,0 +1,8 @@
+use std.stats as stats
+
+type Summary ← ⟨sum: Real ∥ product: Real ∥ mean: Real ∥ variance: Real ∥ stddev: Real⟩
+
+summary(xs) ← ⟨sum: sum(xs) ∥ product: product(xs) ∥ mean: stats.mean(xs) ∥ variance: stats.variance(xs) ∥ stddev: stats.stddev(xs)⟩
+
+main(xs, ys, ns) : Seq Real × Vec Real n × Seq Int → (Summary, Summary, (Int, Int, Real, Real), (Seq Real, Seq Int, Seq Real)) ←
+  (summary(xs), summary(ys), (sum(ns), product(ns), stats.mean(ns), stats.stddev(ns)), (xs - 1, ns² + ns, 1 ÷ xs))

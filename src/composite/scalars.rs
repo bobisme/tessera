@@ -516,6 +516,7 @@ impl Unary {
             "toByte" => Self::ToByte,
             "toReal" => Self::ToReal,
             "toF32" => Self::ToF32,
+            "sqrt" => Self::Sqrt,
             _ => return None,
         })
     }
@@ -530,6 +531,7 @@ impl Unary {
             Self::ToByte => "toByte",
             Self::ToReal => "toReal",
             Self::ToF32 => "toF32",
+            Self::Sqrt => "sqrt",
         }
     }
 
@@ -556,6 +558,10 @@ impl Unary {
             Self::ToRange(lo, hi) => Kind::Int(Some((lo, hi))),
             Self::ToReal => Kind::Real,
             Self::ToF32 => Kind::F32,
+            Self::Sqrt if arg.integer() => {
+                return Err(format!("sqrt needs a Real or F32, got {arg}; use toReal"));
+            }
+            Self::Sqrt => arg,
         })
     }
 }
@@ -684,6 +690,8 @@ pub(crate) enum ScalarOp {
     Match(patterns::Match),
     Unary(Unary),
     Binary(Binary, usize),
+    /// `Binary` with a collection on either side. Type checking selects it.
+    Elementwise(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
     Interpolate(Vec<Interpolation>),
     Host(HostOp, [Option<usize>; 2]),
@@ -888,7 +896,7 @@ impl ScalarOp {
     fn operands(&self) -> impl Iterator<Item = usize> + '_ {
         let mut extra = [None; 3];
         match self {
-            Self::Binary(_, rhs) => extra[0] = Some(*rhs),
+            Self::Binary(_, rhs) | Self::Elementwise(_, rhs) => extra[0] = Some(*rhs),
             Self::Text(_, args) | Self::Host(_, args) => extra[..2].copy_from_slice(args),
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
             Self::TaskGroup(group) => extra = [Some(group.rights), group.limit, group.deadline],
@@ -1002,6 +1010,10 @@ impl ScalarOp {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
             }
             Self::Construct(ref ctor, _) => Kind::Nominal(ctor.nominal.clone()),
+            Self::Elementwise(op, rhs) => {
+                collections::elementwise_kind(op, &slots[src], &slots[rhs])?
+                    .expect("collection operand")
+            }
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
             Self::Ascribe(ref ty, _) => {
                 let expected = Kind::parse_at(ty, 0, names)
@@ -1299,6 +1311,7 @@ impl ScalarOp {
             Self::WithFile { .. } => "withFile",
             Self::Origin(op) => op.name(),
             Self::ReadUpTo { .. } => "readUpTo",
+            Self::Elementwise(op, _) => op.name(),
             Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
             Self::Stream(op) => op.name(),
@@ -1337,6 +1350,7 @@ struct Step {
     line: usize,
     origin: Option<SourceSpan>,
     call: Option<SourceSpan>,
+    call_lines: Vec<usize>,
     helper_depth: usize,
 }
 
@@ -1933,6 +1947,8 @@ impl Plan {
                     },
                     b,
                 ),
+                Op::Sum => ScalarOp::Text(TextOp::Reduce(Binary::Add), [None; 2]),
+                Op::Product => ScalarOp::Text(TextOp::Reduce(Binary::Mul), [None; 2]),
                 _ => {
                     return Err(format!(
                         "line {}: unsupported scalar operation {}",
@@ -1970,6 +1986,7 @@ impl Plan {
                     .clone()
                     .or_else(|| graph.span(node.line)),
                 call: node.call_span.clone(),
+                call_lines: node.call_lines.clone(),
                 helper_depth: node.helper_depth,
             });
         }
@@ -2010,7 +2027,7 @@ impl Plan {
                 src,
                 ref mut op,
                 line,
-                ref call,
+                ref call_lines,
                 ..
             } = current[0];
             if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
@@ -2180,11 +2197,15 @@ impl Plan {
                     _ => {}
                 }
             }
-            let contextual = |e| {
-                let call = call.as_ref().map(|site| site.line);
-                format!("line {line}: {e}{}", parser::call_note(call, line))
-            };
+            let contextual = |e| format!("line {line}: {e}{}", parser::call_note(call_lines, line));
             streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
+            if let ScalarOp::Binary(arithmetic, rhs) = *op
+                && collections::elementwise_kind(arithmetic, &slots[src], &slots[rhs])
+                    .map_err(contextual)?
+                    .is_some()
+            {
+                *op = ScalarOp::Elementwise(arithmetic, rhs);
+            }
             let mut kind = match op {
                 ScalarOp::Ascribe(_, Some(boundary)) => symbolic_calls.check(boundary, &slots[src]),
                 ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
@@ -2927,6 +2948,14 @@ impl Plan {
                 values[step.src].clone(),
                 values[*rhs].clone(),
                 self.slots[i + 1].clone(),
+                |x| run.warnings.push(runtime::warn(step.line, x)),
+            ),
+            ScalarOp::Elementwise(op, rhs) => value_ops::elementwise(
+                *op,
+                &values[step.src],
+                &values[*rhs],
+                self.slots[i + 1].cell(),
+                super::arrays::checked_volume,
                 |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
             ScalarOp::Text(TextOp::Filter, [Some(mask), None])
@@ -4090,6 +4119,12 @@ impl Plan {
                     let warn = if structured { "host.warn" } else { "warnings.push" };
                     write!(
                         code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), {}, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.rust()
+                    ).unwrap();
+                }
+                ScalarOp::Elementwise(op, rhs) => {
+                    let warn = if structured { "host.warn" } else { "warnings.push" };
+                    write!(
+                        code, "value_ops::elementwise(Binary::{op:?}, &v{src}, &v{rhs}, &{}, dense_volume, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
                     ).unwrap();
                 }
                 ScalarOp::Product(layout, _) => code.push_str(&rust_product(layout, "Scalar", |&id| format!("v{id}.clone()"))),

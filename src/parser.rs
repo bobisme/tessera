@@ -113,8 +113,8 @@ struct Application<'a> {
     static_code: usize,
     restriction: Option<Restriction>,
     borrows_file: bool,
-    /// Line that called the helper this value was written in.
-    call: Option<usize>,
+    /// Calls being expanded where this value was written.
+    calls: Vec<usize>,
 }
 
 struct LambdaCode<'a> {
@@ -530,11 +530,18 @@ fn tokens(
     Ok((parser, header))
 }
 
-/// Names the call an error inside a helper came from, unless it is on the line
-/// the message already starts with.
-pub(crate) fn call_note(call: Option<usize>, line: usize) -> String {
-    call.filter(|&call| call != line)
-        .map_or_else(String::new, |call| format!("\n  called from line {call}"))
+/// Names the calls that led to an error inside a helper, innermost first.
+/// Skips a call on the line just named.
+pub(crate) fn call_note(calls: &[usize], line: usize) -> String {
+    let mut note = String::new();
+    let mut named = line;
+    for &call in calls {
+        if call != named {
+            note += &format!("\n  called from line {call}");
+        }
+        named = call;
+    }
+    note
 }
 
 impl<'a> Parser<'a> {
@@ -573,9 +580,9 @@ impl<'a> Parser<'a> {
         let borrows_file = actuals.iter().any(|arg| self.borrows_file(arg.0))
             || matches!(callee, Callee::Lambda(index) if self.lambdas[index].borrows_file);
         let result = Operand::Function(self.functions.len());
-        let call = self.call_line();
+        let calls = self.call_lines();
         self.functions.push(Application {
-            call,
+            calls,
             callee,
             actuals,
             site,
@@ -1144,18 +1151,17 @@ impl<'a> Parser<'a> {
                 .and_then(|(line, _)| line.parse().ok());
             match line {
                 Some(line) if !message.contains("called from line") => {
-                    message + &call_note(self.call_line(), line)
+                    message + &call_note(&self.call_lines(), line)
                 }
                 _ => message,
             }
         })
     }
 
-    fn call_line(&self) -> Option<usize> {
-        match self.active.as_slice() {
-            [_, .., frame] => Some(frame.site.line),
-            _ => None,
-        }
+    /// Lines of the calls being expanded, innermost first.
+    fn call_lines(&self) -> Vec<usize> {
+        let calls = self.active.get(1..).unwrap_or_default();
+        calls.iter().rev().map(|frame| frame.site.line).collect()
     }
 
     fn missing_arguments(name: &str, arity: usize, supplied: usize, line: usize) -> String {
@@ -1855,7 +1861,9 @@ impl<'a> Parser<'a> {
             .graph
             .push_at(input.slot(span.line)?, op, span.line, Some(span))?;
         if self.scalars.is_some() {
-            self.graph.nodes[id - 1].helper_depth = self.active.len().saturating_sub(1);
+            let calls = self.call_lines();
+            self.graph.nodes[id - 1].helper_depth = calls.len();
+            self.graph.nodes[id - 1].call_lines = calls;
         }
         Ok(Operand::Slot(id))
     }
@@ -3846,7 +3854,7 @@ impl<'a> Parser<'a> {
         }
         let line = function.site.line;
         let mut message = Self::missing_arguments(name, arity, function.actuals.len(), line);
-        message += &call_note(function.call, line);
+        message += &call_note(&function.calls, line);
         message
     }
 

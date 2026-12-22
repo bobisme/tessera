@@ -608,13 +608,33 @@ impl Linked {
 
     pub fn diagnostic(&self, message: String) -> String {
         const CALL: &str = "\n  called from ";
-        if let Some((message, call)) = message.split_once(CALL) {
-            let call = self.diagnostic(format!("{call}:"));
-            return format!(
-                "{}{CALL}{}",
-                self.diagnostic(message.to_owned()),
-                call.trim_end_matches(':')
-            );
+        if message.contains(CALL) {
+            let mut parts = message.split(CALL);
+            let head = parts.next().unwrap_or_default();
+            let place = |at: &str| {
+                let mapped = self.diagnostic(format!("{at}:"));
+                mapped.trim_end_matches(':').to_owned()
+            };
+            let calls: Vec<_> = parts.map(place).collect();
+            let library = |place: &String| place.starts_with("tessera-std:");
+            // Lead with the author's own line when the library reports an
+            // argument it was given.
+            if let Some((at, why)) = head.split_once(':')
+                && at.starts_with("line ")
+                && library(&place(at))
+                && let Some(own) = calls.iter().position(|call| !library(call))
+            {
+                let mut mapped = format!("{}:{why}\n  reported by {}", calls[own], place(at));
+                for call in &calls[own + 1..] {
+                    mapped = mapped + CALL + call;
+                }
+                return mapped;
+            }
+            let mut mapped = self.diagnostic(head.to_owned());
+            for call in calls {
+                mapped = mapped + CALL + &call;
+            }
+            return mapped;
         }
         if let Some((name, why)) = message
             .strip_prefix("helper ")

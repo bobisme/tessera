@@ -1,5 +1,5 @@
 use super::super::arrays::checked_volume;
-use super::runtime::{Kind, Scalar};
+use super::runtime::{Binary, Kind, Scalar};
 use super::value_ops::{axes, merge_extent};
 pub(super) use super::value_ops::{distinct, filter, linear_items, major_item, sort};
 use std::sync::Arc;
@@ -82,6 +82,14 @@ impl Kind {
                 tail => Some(Self::Dense(el.clone(), tail.into())),
             },
             _ => None,
+        }
+    }
+
+    /// The element kind of a collection, or the kind itself.
+    pub(super) fn cell(&self) -> &Self {
+        match self {
+            Self::Seq(el) | Self::Dense(el, _) => el,
+            kind => kind,
         }
     }
 
@@ -247,6 +255,36 @@ pub(super) fn mask_kind(a: &Kind, b: &Kind, numeric: bool) -> Result<Kind, Strin
         })
         .collect::<Result<_, _>>()?;
     Ok(Kind::Dense(Kind::Bool.into(), shape))
+}
+
+/// The kind of elementwise arithmetic, or None if neither side is a collection.
+pub(super) fn elementwise_kind(op: Binary, a: &Kind, b: &Kind) -> Result<Option<Kind>, String> {
+    let collection = |kind: &Kind| matches!(kind, Kind::Seq(_) | Kind::Dense(..));
+    if !matches!(op, Binary::Add | Binary::Sub | Binary::Mul | Binary::Div)
+        || !collection(a) && !collection(b)
+    {
+        return Ok(None);
+    }
+    let (left, right) = (a.cell(), b.cell());
+    if !left.numeric() || !right.numeric() {
+        return Err(format!("{} needs numbers, got {a} and {b}", op.name()));
+    }
+    let result = op.kind(left, right)?;
+    Ok(Some(match (a, b) {
+        (Kind::Seq(_), Kind::Dense(..)) | (Kind::Dense(..), Kind::Seq(_)) => {
+            return Err(format!(
+                "{} cannot mix a Seq with an array, got {a} and {b}; use stack to convert the Seq",
+                op.name()
+            ));
+        }
+        (Kind::Seq(_), _) | (_, Kind::Seq(_)) => Kind::seq(result),
+        _ => {
+            let Kind::Dense(_, shape) = mask_kind(a, b, true)? else {
+                unreachable!("masks are dense")
+            };
+            Kind::Dense(result.into(), shape)
+        }
+    }))
 }
 
 pub(super) fn mask(

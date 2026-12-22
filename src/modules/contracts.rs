@@ -440,8 +440,15 @@ impl Definition {
         let vector = self.vector_signature()?;
         if !self.signature.is_empty() && vector.is_none() {
             return Err(format!(
-                "{}: typed contracts require signature checking",
-                self.name.text
+                "{}: spec clauses are supported only for functions from a list of integers for now, such as `Vec Int n → Int`, not `{}`",
+                self.name.text,
+                self.signature
+                    .iter()
+                    .map(|part| part.text.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .trim_start_matches(':')
+                    .trim()
             ));
         }
         let param = match self.parameters.as_deref() {

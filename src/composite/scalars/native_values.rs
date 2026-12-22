@@ -9,7 +9,9 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         Encode | Decode | DecodeLossy | ToRunes | FromRunes | RuneIds | Words | Length | Index
         | Slice | Stack | Filter | EqualEach | Sort | SortBy | Distinct | IsOk | GetOr
         | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
-        | SplitLiteral | RealFromDecimal | ConcatSeq | BadSegmentOffset | Sha256Hex => true,
+        | SplitLiteral | Reduce(_) | RealFromDecimal | ConcatSeq | BadSegmentOffset | Sha256Hex => {
+            true
+        }
         Random(RandomOp::Derive | RandomOp::Int) => true,
         Table(op) => op != TableOp::SerializeSorted,
         _ => false,
@@ -204,6 +206,10 @@ pub(super) fn emit_text(
             "{{ let (Scalar::String(text), Scalar::String(separator)) = (&v{src}, &v{}) else {{ unreachable!() }}; value_ops::split_literal(text, separator) }}",
             arg()
         ),
+        Reduce(op) => checked(format!(
+            "value_ops::reduce(Binary::{op:?}, &v{src}, &{})",
+            kind.rust()
+        )),
         RealFromDecimal => format!(
             "{{ let Scalar::String(text) = &v{src} else {{ unreachable!() }}; value_ops::real_from_decimal(text) }}"
         ),

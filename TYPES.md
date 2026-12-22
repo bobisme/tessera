@@ -179,6 +179,23 @@ array in argument order: use JSON strings for `String` or single-scalar
 `Seq Rune` or `Seq String`, and `null` for `Unit`. Numeric-only argument
 formats are unchanged. Text is not available in generated kernels.
 
+### Arithmetic on sequences
+
+`sum` and `product` accept a `Seq` of numbers, so a parsed column can be summed
+directly. So do `mean`, `variance` and `stddev` from `std.stats`. They follow the
+rules for a `Vec`: items are combined in order, `sum` of an empty sequence is 0,
+and overflow fails with the item's index.
+
+```text
+use std.stats (mean)
+
+deviations(xs) : Seq Real → Seq Real ← xs - mean(xs)
+```
+
+`+`, `-`, `×`, `÷` and `²` work on each item, with a number or with another
+sequence of the same length. Different lengths fail when the program runs. To mix a
+`Seq` with an array, convert it with `stack`.
+
 ### Sequences and collection literals
 
 `Seq T` is an ordered, dynamically sized collection. The length is not

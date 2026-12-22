@@ -2,7 +2,7 @@ use super::bytes::ByteOp;
 use super::collections;
 use super::json::JsonOp;
 use super::random::RandomOp;
-use super::runtime::{Kind, Scalar};
+use super::runtime::{Binary, Kind, Scalar};
 use super::schema::SchemaOp;
 use super::sha256::sha256_hex;
 use super::tables::{self, TableOp};
@@ -44,6 +44,8 @@ pub(crate) enum TextOp {
     Sort,
     SortBy,
     Distinct,
+    /// Checked `sum` (Add) or `product` (Mul).
+    Reduce(Binary),
     IsOk,
     IoTextOk,
     GetOr,
@@ -135,6 +137,8 @@ impl TextOp {
             Self::Sort => "sort",
             Self::SortBy => "sortBy",
             Self::Distinct => "distinct",
+            Self::Reduce(Binary::Mul) => "product",
+            Self::Reduce(_) => "sum",
             Self::IsOk => "isOk",
             Self::IoTextOk => "ioTextOk",
             Self::GetOr => "utf8Or",
@@ -185,6 +189,16 @@ impl TextOp {
             Self::Json(op) => return op.kind(value, extras),
             Self::Schema(op) => return op.kind(value, extras),
             Self::Random(op) => return op.kind(value, extras),
+            Self::Reduce(_) => {
+                return match value {
+                    Seq(cell) | Dense(cell, _) if cell.integer() => Ok(Kind::INT),
+                    Seq(cell) | Dense(cell, _) if cell.numeric() => Ok(cell.as_ref().clone()),
+                    _ => Err(format!(
+                        "{} needs a Seq or Vec of numbers, got {value}",
+                        self.name()
+                    )),
+                };
+            }
             Self::EqualEach => {
                 return collections::mask_kind(extras.next().expect("checked arity"), value, false);
             }
@@ -350,6 +364,7 @@ impl TextOp {
                 value_ops::split_literal(s, &separator)
             }
             (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
+            (Self::Reduce(op), _) => value_ops::reduce(op, value, kind)?,
             (Self::Length, _) => value.length(),
             (Self::Table(TableOp::SerializeSorted), _) => {
                 String(tables::sorted_json(value).to_string().into())

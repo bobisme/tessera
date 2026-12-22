@@ -728,6 +728,7 @@ pub(crate) enum Unary {
     ToRange(i64, i64),
     ToReal,
     ToF32,
+    Sqrt,
 }
 
 impl Unary {
@@ -762,6 +763,9 @@ impl Unary {
             (Self::ToF32, Int(x)) => Ok(F32(x as f32)),
             (Self::ToF32, Real(x)) => finite_f32(x as f32),
             (Self::ToF32, F32(x)) => Ok(F32(x)),
+            (Self::Sqrt, Real(x)) if x >= 0.0 => Ok(Real(x.sqrt())),
+            (Self::Sqrt, F32(x)) if x >= 0.0 => Ok(F32(x.sqrt())),
+            (Self::Sqrt, _) => Err("sqrt of a negative number".into()),
             _ => unreachable!("checked scalar operand"),
         }
     }
