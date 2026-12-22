@@ -146,7 +146,7 @@ fn literal_lowering_preserves_multiline_bytes_and_type_boundaries() {
         ("f : () → Rune\nf() ← \"é\"[1.0]", "Int offsets"),
         (
             "f : () → String\nf() ← f\"{item}\"",
-            "requires a local binding",
+            "unknown binding item",
         ),
     ] {
         let error = Program::parse(source).err().expect("invalid program");

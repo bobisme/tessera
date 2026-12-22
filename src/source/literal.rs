@@ -1,27 +1,76 @@
-use super::{Kind, Problem, Token, scan};
+use super::{Kind, Problem, Token, name_part, scan};
 use std::{borrow::Cow, ops::Range};
 
 /// The decoded contents of a source literal, before runtime type checking.
 #[derive(Debug, PartialEq, Eq)]
-pub enum TextLiteral<'a> {
+pub enum TextLiteral {
     Plain(String),
     Rune(char),
-    Interpolated(Vec<TextPart<'a>>),
+    Interpolated(Vec<TextPart>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum TextPart<'a> {
+pub enum TextPart {
     Text(String),
-    /// The names in a field path and the byte range inside its braces in the
-    /// original source. A path is syntax only; lowering grants no disclosure.
-    Path {
-        fields: Vec<&'a str>,
-        span: Range<usize>,
-    },
+    /// The byte range inside the braces in the original source. An expression
+    /// is syntax only; lowering grants no disclosure.
+    Expression(Range<usize>),
 }
 
-/// Decode a scanner token. Diagnostics and paths refer to the original source.
-pub fn lower_text<'a>(source: &'a str, token: &Token) -> Result<TextLiteral<'a>, String> {
+/// The offset of the `}` that ends an interpolation, from just after its `{`.
+/// Quotes and braces inside nested literals do not count.
+pub(super) fn closing_brace(text: &str) -> Option<usize> {
+    brace(text, 0)
+}
+
+fn brace(text: &str, nesting: usize) -> Option<usize> {
+    // Nested f-strings are rescanned at each level, so bound the levels.
+    if nesting > 8 {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (mut at, mut open) = (0, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                let word = text[..at].rfind(|c| !name_part(c)).map_or(0, |n| {
+                    n + text[n..].chars().next().map_or(0, char::len_utf8)
+                });
+                at += string(&text[at..], &text[word..at] == "f", nesting)?;
+                continue;
+            }
+            b'\'' => {
+                at += string(&text[at..], false, nesting)?;
+                continue;
+            }
+            b'{' => open += 1,
+            b'}' if open == 0 => return Some(at),
+            b'}' => open -= 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The length of the string or rune that `text` starts with, if it is closed.
+fn string(text: &str, interpolated: bool, nesting: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut at = 1;
+    while at < bytes.len() {
+        at += match bytes[at] {
+            b if b == bytes[0] => return Some(at + 1),
+            b'\\' => 2,
+            b'{' if interpolated && bytes.get(at + 1) == Some(&b'{') => 2,
+            b'{' if interpolated => brace(&text[at + 1..], nesting + 1)? + 2,
+            _ => 1,
+        };
+    }
+    None
+}
+
+/// Decode a scanner token. Diagnostics and expressions refer to the original source.
+pub fn lower_text(source: &str, token: &Token) -> Result<TextLiteral, String> {
     let raw = source
         .get(token.span.clone())
         .ok_or("invalid source token span")?;
@@ -83,7 +132,6 @@ fn escape(tail: &str) -> Result<(char, usize), &'static str> {
 
 const UNICODE_ESCAPE: &str =
     "invalid \\u{…} escape: expected 1 to 6 hex digits naming a Unicode scalar";
-const PATH: &str = "interpolation requires a local name or field path";
 
 fn problem(span: Range<usize>, message: &str) -> Problem {
     Problem {
@@ -96,35 +144,50 @@ fn problem(span: Range<usize>, message: &str) -> Problem {
     }
 }
 
-fn path(text: &str, base: usize) -> Result<Vec<&str>, Problem> {
+/// Check what is between the braces of an interpolation, except its grammar.
+fn expression(text: &str, base: usize) -> Result<(), Problem> {
     let scanned = scan(text);
-    if let Some(mut error) = scanned.problems.into_iter().next() {
-        error.at += base;
-        error.end += base;
-        return Err(error);
+    if scanned.tokens.is_empty() && scanned.problems.is_empty() {
+        return Err(problem(
+            base - 1..base,
+            "an interpolation needs an expression; use '{{' for a literal brace",
+        ));
     }
-    let mut fields = Vec::new();
-    for (i, token) in scanned.tokens.iter().enumerate() {
-        let word = &text[token.span.clone()];
-        if i % 2 == 0 && token.kind == Kind::Name {
-            fields.push(word);
-        } else if i % 2 == 0 || word != "." {
-            return Err(problem(
-                base + token.span.start..base + token.span.end,
-                PATH,
-            ));
+    let mut depth = 0;
+    for token in &scanned.tokens {
+        let message = match &text[token.span.clone()] {
+            _ if matches!(token.kind, Kind::Comment | Kind::Doc) => {
+                "an interpolation cannot contain a comment"
+            }
+            ":" if depth == 0 => "an interpolation has no format after ':'; format the value first",
+            "(" | "[" | "⟨" | "{" => {
+                depth += 1;
+                continue;
+            }
+            ")" | "]" | "⟩" | "}" => {
+                depth -= 1;
+                continue;
+            }
+            _ => continue,
+        };
+        return Err(problem(
+            base + token.span.start..base + token.span.end,
+            message,
+        ));
+    }
+    match scanned.problems.into_iter().next() {
+        Some(mut error) => {
+            error.at += base;
+            error.end += base;
+            Err(error)
         }
+        None => Ok(()),
     }
-    if scanned.tokens.len().is_multiple_of(2) {
-        let at = base + scanned.tokens.last().map_or(0, |t| t.span.start);
-        return Err(problem(at..at + 1, PATH));
-    }
-    Ok(fields)
 }
 
 /// Decode an already delimited one-line token. Errors use token-relative
-/// offsets; successful paths use absolute source offsets.
-pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral<'_>, Problem> {
+/// offsets; successful expressions use absolute source offsets.
+pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral, Problem> {
     let interpolated = raw.starts_with("f\"");
     let rune = raw.starts_with('\'');
     let mut at = if interpolated { 2 } else { 1 };
@@ -146,8 +209,7 @@ pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral<'_>, Problem>
             }
             '{' if interpolated => {
                 let start = at + 1;
-                let close = raw[start..end]
-                    .find('}')
+                let close = closing_brace(&raw[start..end])
                     .map(|n| start + n)
                     .ok_or_else(|| {
                         problem(
@@ -155,14 +217,11 @@ pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral<'_>, Problem>
                             "unclosed interpolation; use '{{' for a literal brace",
                         )
                     })?;
-                let fields = path(&raw[start..close], start)?;
+                expression(&raw[start..close], start)?;
                 if !text.is_empty() {
                     parts.push(TextPart::Text(std::mem::take(&mut text)));
                 }
-                parts.push(TextPart::Path {
-                    fields,
-                    span: base + start..base + close,
-                });
+                parts.push(TextPart::Expression(base + start..base + close));
                 at = close + 1;
             }
             '}' if interpolated => {

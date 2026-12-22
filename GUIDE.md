@@ -1780,9 +1780,10 @@ checked as signed 64-bit values before conversion to the array's real type.
 
 The source tools recognize quoted text, Unicode runes, and multiline text
 blocks. `#` inside a literal is content. In `f"…"` interpolation, braces
-enclose a name or dotted field path (`{item.price}`), and `{{` and `}}` give
-literal braces. Ordinary strings leave braces alone. CPU scalar execution
-interpolates public values from local bindings. For example,
+enclose any one-line expression (`{item.price}`, `{length(xs) + 1}`,
+`{getOr(name, "none")}`), and `{{` and `}}` give literal braces. Quotes inside
+the braces need no escape. There is no format after a colon, so format a value
+before you interpolate it. Ordinary strings leave braces alone. For example,
 `f"total {total}"` formats a public `Int`. Strings and runes appear as they
 are; other values, including variants, records and errors, appear as
 `tessera run` prints them. Files, tasks and other handles have no text form.

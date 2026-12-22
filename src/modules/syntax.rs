@@ -340,7 +340,11 @@ fn definition(
     docs: Vec<Fragment>,
     suite: &[Line<'_>],
 ) -> Result<Definition, String> {
+    let site = head;
     let name = head.name()?;
+    if name.text == "match" {
+        return Err(site.error("'match' starts a match expression, so it cannot name a function"));
+    }
     let (parameters, mut signature) = head.parameters()?;
     let typed = !signature.is_empty();
     let mut effects = None;

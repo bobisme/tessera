@@ -1858,7 +1858,8 @@ pub(crate) fn interpreter_signature(sig: &str) -> bool {
 }
 
 pub(crate) fn has_repetition(body: &str) -> bool {
-    source::scan(body).tokens.iter().any(|token| {
+    let tokens = source::inline_interpolations(body, source::scan(body).tokens);
+    tokens.iter().any(|token| {
         token.kind == source::Kind::Name && {
             let name = &body[token.span.clone()];
             matches!(name, "for" | "match") || Repetition::named(name).is_some()

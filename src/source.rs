@@ -114,7 +114,7 @@ pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)
 }
 
-/// Byte ranges of valid field paths inside the token `f"…"`.
+/// Byte ranges of the expressions inside the token `f"…"`.
 pub(crate) fn interpolations(text: &str) -> impl Iterator<Item = Range<usize>> {
     let parts = match text.strip_prefix("f\"").and_then(|s| s.strip_suffix('"')) {
         Some(_) => match literal::quoted(text, 0) {
@@ -125,8 +125,60 @@ pub(crate) fn interpolations(text: &str) -> impl Iterator<Item = Range<usize>> {
     };
     parts.into_iter().filter_map(|part| match part {
         TextPart::Text(_) => None,
-        TextPart::Path { span, .. } => Some(span),
+        TextPart::Expression(span) => Some(span),
     })
+}
+
+/// Tokens of each expression inside the token `f"…"`, placed in `source`.
+/// Tokens of f-strings nested in them are not included.
+pub(crate) fn interpolated_tokens(source: &str, token: &Token) -> Vec<Vec<Token>> {
+    let text = &source[token.span.clone()];
+    interpolations(text)
+        .map(|range| {
+            let mut tokens = scan(&text[range.clone()]).tokens;
+            for inner in &mut tokens {
+                inner.span.start += token.span.start + range.start;
+                inner.span.end += token.span.start + range.start;
+                inner.line = token.line;
+                inner.column += token.column + range.start;
+            }
+            tokens
+        })
+        .collect()
+}
+
+/// Follow each interpolated string with the tokens of its expressions, each
+/// between its braces, and then its closing quote: `f"a {x}"`, `{`, `x`, `}`, `"`.
+/// So one parser reads them, and an expression still ends where its text does.
+pub(crate) fn inline_interpolations(source: &str, tokens: Vec<Token>) -> Vec<Token> {
+    if !source.contains("f\"") {
+        return tokens;
+    }
+    let mut out = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let groups = match token.kind {
+            Kind::Text => interpolated_tokens(source, &token),
+            _ => vec![],
+        };
+        out.push(token.clone());
+        if groups.is_empty() {
+            continue;
+        }
+        let symbol = |at: usize| Token {
+            kind: Kind::Symbol,
+            span: at..at + 1,
+            line: token.line,
+            column: token.column + at - token.span.start,
+        };
+        let text = &source[token.span.clone()];
+        for (range, group) in interpolations(text).zip(groups) {
+            out.push(symbol(token.span.start + range.start - 1));
+            out.extend(inline_interpolations(source, group));
+            out.push(symbol(token.span.start + range.end));
+        }
+        out.push(symbol(token.span.end - 1));
+    }
+    out
 }
 
 struct Scanner<'a> {
@@ -227,6 +279,7 @@ impl Scanner<'_> {
             (Kind::Rune, "unterminated rune")
         };
         let end = self.line_end();
+        let interpolated = self.text[start..].starts_with('f');
         let previous_problems = self.out.problems.len();
         while self.at < end {
             match self.bump() {
@@ -244,6 +297,18 @@ impl Scanner<'_> {
                 }
                 '\\' if self.at < end => {
                     self.bump();
+                }
+                '{' if interpolated && self.peek() == Some('{') => {
+                    self.bump();
+                }
+                // Quotes inside the braces do not end this string.
+                '{' if interpolated => {
+                    if let Some(close) = literal::closing_brace(&self.text[self.at..end]) {
+                        let target = self.at + close;
+                        while self.at < target {
+                            self.bump();
+                        }
+                    }
                 }
                 _ => {}
             }

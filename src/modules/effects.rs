@@ -1070,7 +1070,7 @@ impl Analysis<'_> {
             self.include(target, &[], site, None);
         }
         let text = &syntax.text[span.clone()];
-        let tokens = source::scan(text).tokens;
+        let tokens = source::inline_interpolations(text, source::scan(text).tokens);
         for (i, token) in tokens.iter().enumerate() {
             let word = &text[token.span.clone()];
             if syntax.sites.contains_key(&(span.start + token.span.start)) {

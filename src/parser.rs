@@ -425,10 +425,9 @@ fn tokens(
     arrays: Option<usize>,
     scalars: Option<usize>,
 ) -> Result<(Parser<'_>, Headers<'_>), String> {
-    let scanned = crate::syntax_tree::compound_symbols(
-        source,
-        source::execution_tokens(source, scalars.is_some())?,
-    );
+    let scanned = source::execution_tokens(source, scalars.is_some())?;
+    let scanned = source::inline_interpolations(source, scanned);
+    let scanned = crate::syntax_tree::compound_symbols(source, scanned);
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
     let mut token_columns = Vec::with_capacity(scanned.len());
@@ -462,7 +461,11 @@ fn tokens(
         tokens.extend(row.iter().map(|t| (text(t), i + 1)));
         token_columns.extend(row.iter().map(|t| t.column..t.column + t.span.len()));
         if has_lambda {
-            token_offsets.extend(row.iter().map(|t| t.span.clone()));
+            // The tokens inside an f-string follow it, so end it before them.
+            token_offsets.extend(row.iter().enumerate().map(|(i, t)| {
+                let inner = row.get(i + 1).filter(|next| next.span.start < t.span.end);
+                t.span.start..inner.map_or(t.span.end, |next| next.span.start)
+            }));
         }
     }
     let lambda_code = if has_lambda {
@@ -2123,24 +2126,24 @@ impl<'a> Parser<'a> {
         else {
             unreachable!("interpolation token")
         };
+        // `inline_interpolations` put the tokens of each expression next.
+        let mut inner = false;
         let mut lowered = Vec::with_capacity(parts.len());
         for part in parts {
             lowered.push(match part {
                 source::TextPart::Text(text) => Interpolation::Text(text),
-                source::TextPart::Path { fields, span: path } => {
-                    let mut site = span.clone();
-                    site.start += path.start;
-                    site.end = span.start + path.end;
-                    let name = fields[0];
-                    let mut value = *self.names.get(name).ok_or_else(|| {
-                        format!("line {line}: interpolation requires a local binding, got {name}")
-                    })?;
-                    for field in &fields[1..] {
-                        value = self.project(value, field, site.clone())?;
-                    }
+                source::TextPart::Expression(_) => {
+                    inner = true;
+                    self.expect("{")?;
+                    let site = self.token_span(self.pos);
+                    let value = self.pipeline()?;
+                    self.expect("}")?;
                     Interpolation::Value(self.scalar_value(value, &site)?.slot(line)?)
                 }
             });
+        }
+        if inner {
+            self.expect("\"")?;
         }
         self.scalar(Operand::Slot(0), ScalarOp::Interpolate(lowered), span)
     }

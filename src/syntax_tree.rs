@@ -132,16 +132,6 @@ impl<'a> Tree<'a> {
                         uses.push(name);
                     }
                 }
-                NodeKind::Text => {
-                    let literal = text(id);
-                    for range in source::interpolations(literal) {
-                        let path = literal[range].trim_start();
-                        let name = &path[..source::name_len(path)];
-                        if !name.is_empty() && !bound.contains(&name) {
-                            uses.push(name);
-                        }
-                    }
-                }
                 NodeKind::Lambda => {
                     let before = bound.len();
                     let head = node.children[0];
@@ -192,7 +182,7 @@ impl<'a> Tree<'a> {
                     a.kind == b.kind
                         && a.children == b.children
                         && (a.kind == NodeKind::File
-                            || !a.children.is_empty()
+                            || (!a.children.is_empty() && a.kind != NodeKind::Text)
                             || self.text(id) == other.text(id))
                 })
     }
@@ -1246,6 +1236,30 @@ impl Parser<'_> {
         }
     }
 
+    /// A string. The expressions in an f-string are its children.
+    fn text_leaf(&mut self) -> Parsed {
+        let token = self.tokens[self.pos].clone();
+        let mut children = vec![];
+        for inner in source::interpolated_tokens(self.tree.source, &token) {
+            let saved = (self.pos, self.end, self.tokens.len());
+            let inner = compound_symbols(self.tree.source, inner);
+            self.tokens.extend(inner);
+            self.range(saved.2, self.tokens.len());
+            let parsed = self.expr(0, 0).and_then(|id| {
+                if self.pos < self.end {
+                    Err(self.error("expected '}'"))
+                } else {
+                    Ok(id)
+                }
+            });
+            self.tokens.truncate(saved.2);
+            self.range(saved.0, saved.1);
+            children.push(parsed?);
+        }
+        self.pos += 1;
+        Ok(self.push(NodeKind::Text, token.span, children))
+    }
+
     fn atom_leaf(&mut self) -> Parsed {
         let kind = if self.peek() == "_" {
             NodeKind::Wildcard
@@ -1257,7 +1271,7 @@ impl Parser<'_> {
             match self.peek_kind() {
                 Some(Kind::Name) => NodeKind::Name,
                 Some(Kind::Number) => NodeKind::Number,
-                Some(Kind::Text) => NodeKind::Text,
+                Some(Kind::Text) => return self.text_leaf(),
                 Some(Kind::Rune) => NodeKind::Rune,
                 _ => return Err(self.error("expected an expression")),
             }

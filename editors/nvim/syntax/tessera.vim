@@ -98,7 +98,8 @@ syntax match tesEscape /\\\%([\\"'nrt]\|u{\x\{1,6}}\)/ contained
 syntax match tesBadEscape /\\[^\\"'nrtu]/ contained
 syntax region tesString start=/"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape
 syntax region tesFString matchgroup=tesString start=/\<f"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape,tesInterpolation
-syntax match tesInterpolation /{{\|}}\|{[^{}]*}/ contained
+syntax region tesInterpolation start=/{/ end=/}/ contained oneline contains=tesString,tesFString,tesRune
+syntax match tesEscapedBrace /{{\|}}/ contained containedin=tesFString
 syntax region tesTextBlock start=/"""\s*$/ end=/^\s*"""/ contains=tesEscape,tesBadEscape
 syntax match tesRune /'\%([^\\']\|\\\%([\\"'nrt]\|u{\x\{1,6}}\)\)'/
 
