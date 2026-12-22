@@ -1,0 +1,8 @@
+type S ← ⟨last: Int ∥ n: Int⟩
+
+step(a, x) : S × Int → S ←
+  ⟨last: if x = 0 then a.last else x ∥ n: if (x > 0 ∧ a.last < 0) ∨ (x < 0 ∧ a.last > 0) then a.n + 1 else a.n⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨last: 0 ∥ n: 0⟩, xs)
+  a.n

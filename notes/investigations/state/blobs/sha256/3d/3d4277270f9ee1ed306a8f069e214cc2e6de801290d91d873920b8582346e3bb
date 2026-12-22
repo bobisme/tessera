@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-2xi","command_id":"batch-342fba7e409289dc050567ae2977f0c2.source-1","extract_text":true,"paths":["/tmp/opencode/evidence/audit.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"audit.txt","verification_limits":[]}}

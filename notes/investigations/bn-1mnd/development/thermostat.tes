@@ -1,0 +1,9 @@
+type S ← ⟨on: Bool ∥ n: Int⟩
+
+step(a, x) : S × Int → S ←
+  on ← if x > 25 then true else if x < 18 then false else a.on
+  ⟨on: on ∥ n: if on then a.n + 1 else a.n⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨on: false ∥ n: 0⟩, xs)
+  a.n

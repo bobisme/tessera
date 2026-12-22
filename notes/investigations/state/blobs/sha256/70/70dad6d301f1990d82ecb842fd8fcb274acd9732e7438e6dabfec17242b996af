@@ -1,0 +1,29 @@
+cases 11 axioms ['Classical.choice', 'Quot.sound', 'propext']
+damaged merges 46: caught by splits 19, by Lean 46
+01.p1: splits missed, Lean caught
+06.p0: splits missed, Lean caught
+06.p2: splits missed, Lean caught
+07.p0: splits missed, Lean caught
+07.p1: splits missed, Lean caught
+07.p4: splits missed, Lean caught
+07.p5: splits missed, Lean caught
+07.p6: splits missed, Lean caught
+11.p0: splits missed, Lean caught
+11.p2: splits missed, Lean caught
+12.p0: splits missed, Lean caught
+12.p2: splits missed, Lean caught
+16.p0: splits missed, Lean caught
+16.p1: splits missed, Lean caught
+16.p2: splits missed, Lean caught
+17.p0: splits missed, Lean caught
+17.p1: splits missed, Lean caught
+17.p2: splits missed, Lean caught
+17.p3: splits missed, Lean caught
+17.p4: splits missed, Lean caught
+22.p0: splits missed, Lean caught
+22.p2: splits missed, Lean caught
+23.p0: splits missed, Lean caught
+23.p1: splits missed, Lean caught
+23.p2: splits missed, Lean caught
+23.p4: splits missed, Lean caught
+23.p5: splits missed, Lean caught

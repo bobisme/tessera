@@ -1,0 +1,7 @@
+type S ← ⟨t: Int ∥ e: Int⟩
+
+step(a, x) : S × Int → S ← ⟨t: a.t + x ∥ e: a.e + a.t × x⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨t: 0 ∥ e: 0⟩, xs)
+  a.e

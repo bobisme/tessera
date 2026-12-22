@@ -1,0 +1,1 @@
+main(xs) : Seq Int → Int ← fold((t, x) ↦ if x > t then x else t, 0, xs)

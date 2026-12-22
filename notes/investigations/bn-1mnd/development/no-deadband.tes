@@ -1,0 +1,8 @@
+type S ← ⟨held: Int ∥ n: Int⟩
+
+step(a, x) : S × Int → S ←
+  ⟨held: if x - a.held > 5 ∨ a.held - x > 5 then x else a.held ∥ n: if x - a.held > 5 ∨ a.held - x > 5 then a.n + 1 else a.n⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨held: 0 ∥ n: 0⟩, xs)
+  a.n

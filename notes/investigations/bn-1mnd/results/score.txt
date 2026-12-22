@@ -1,0 +1,3 @@
+mergeable=no outcome=declined cases=8
+mergeable=yes outcome=declined cases=5
+mergeable=yes outcome=found cases=11

@@ -1,0 +1,7 @@
+814 definitions, 59 contain a fold or tryFold
+526	entry does not compile on its own	
+229	no fold	
+52	input is not one sequence	| e.g. examples/ingestion-report.tes flush
+5	uses callback argument	| e.g. examples/pair-loops.tes crossing
+1	elements are Event	| e.g. examples/order-machine.tes finalState
+1	elements are Json	| e.g. examples/textFormats.tes parseRows

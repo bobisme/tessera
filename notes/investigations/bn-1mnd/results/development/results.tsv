@@ -1,0 +1,31 @@
+case	entry	outcome	kept	search_ms	splits	lean_s	detail
+after-zero	main	found	3	15	2000	0.2	p0 := not(and(not(eq0(x)), not(p0))), p1 := (x + p1), p2 := (ite(p0, x, 0) + p2)
+alternating	main	found	3	14	2000	0.3	p0 := not(p0), p2 := (p2 + ite(p0, -1*x, x)), p3 := (p3 + ite(p0, x, -1*x))
+clamped	main	found	4	19	2000	1.8	p0 := max(0, min((x + p0), 100)), p1 := min(0, (x + p1)), p2 := (x + p2)
+distinct-runs	main	found	4	27	2000	0.3	p0 := x, p1 := p1, p2 := (p2 + ite(eq0((x + -1*p0)), -1, 0) + 1)
+drawdown	main	found	5	73	2000	6.0	p0 := max(0, (x + p0)), p1 := (x + p1), p2 := max(0, p2, (x + p0)), p3 := max((x + p1), p3)
+every-third	main	found	10	724	2000	0.7	p0 := p3, p1 := p4, p2 := p5, p3 := and(not(p0), not(p3)), p4 := and(not(p1), not(p4)), p5 := and(not(p2), not(p5)), p6 := (p6 + ite(p3, 0, ite(p0, 0, x))), p7 := (p7 + ite(p4, 0, ite(p1, 0, x))), p8 := (p8 + ite(p5, 0, ite(p2, 0, x)))
+horner	main	found	2	9	2000	0.2	p0 := (x + 10*p0), p1 := (10*p1 + 9)
+index-weighted	main	found	3	17	2000	0.2	p0 := (p0 + 1), p1 := (p1 + mul(x, p0)), p2 := (x + p2)
+lag-two	main	found	7	75	2000	0.2	p0 := x, p1 := p0, p2 := -1, p3 := (p3 + mul(x, p1)), p4 := (x + p4 + mul(x, p2)), p5 := p5
+longest-equal	main	found	9	72	2000	1.3	p0 := x, p1 := p1, p10 := ite(eq0((x + -1*p0)), ite(p2, p10, max(p10, (p5 + 1))), p10), p11 := ite(eq0((x + -1*p0)), max((p3 + 1), p11), max(0, p11)), p2 := not(and(not(p2), eq0((x + -1*p0)))), p3 := ite(eq0((x + -1*p0)), (p3 + 1), 0), p5 := (p5 + 1), p9 := ite(eq0((x + -1*p0)), (ite(p2, (max((p3 + 1), p9) + -1), p3) + 1), ite(p2, max(0, p9), 0))
+lowest-balance	main	found	3	29	2000	0.3	p0 := (x + p0), p1 := min(p1, (x + p0))
+max-gap	main	found	5	27	2000	0.7	p0 := x, p1 := true, p2 := ite(p1, max(p2, (x + -1*p0)), (x + -1*p0)), p3 := p3
+maximum	main	found	2	8	2000	0.3	p0 := max(x, p0)
+no-deadband	main	declined	-	46	-	-	one state value is compared with several chunk values
+no-halving	main	declined	-	1	-	-	quot of a running value
+no-records	main	declined	-	23	-	-	one state value is compared with several chunk values
+no-square	main	declined	-	2	-	-	a maximum or comparison of something not linear in the state
+pairs	main	found	2	9	2000	0.2	p0 := (x + p0), p1 := (p1 + mul(x, p0))
+peaks	main	declined	-	23	-	-	the negative of an optional maximum
+profit	main	found	5	26	2000	4.6	p0 := min(x, p0), p1 := true, p2 := ite(p1, max(p2, (x + -1*p0)), (x + -1*p0)), p3 := max(x, p3)
+range	main	found	3	68	2000	0.4	p0 := min(x, p0), p1 := max(x, p1)
+reset-sum	main	found	4	29	2000	0.3	p0 := (p0 + ite(eq0(x), 0, x) + mul(p0, ite(eq0(x), -1, 0))), p1 := (p1 + ite(eq0(x), -1, 0) + mul(p1, ite(eq0(x), -1, 0))), p2 := (p2 + mul(x, p0)), p3 := (x + p3 + mul(x, p1))
+second-largest	main	unproved	6	282	2000	120.5	p0 := max(x, p0), p1 := true, p2 := ite(p1, max(min(x, p0), min(p2, p0)), min(x, p0)), p3 := max(x, p3, ite(p1, max(p2, min(p0, p3)), min(p0, p3))), p4 := ite(p1, max(p0, p4, min(p0, p4)), p0)
+sign-changes	main	found	5	98	2000	1.4	p0 := not(and(eq0(x), not(and(eq0(x), p0)))), p1 := ite(eq0(x), p1, ite(and(eq0(x), p0), max(x, p1), x)), p3 := (p3 + ite(and(p0, not(le0((p1 + 1)))), (ite(and(p0, not(le0(p1))), ite(le0((x + 1)), 1, 0), 0) + -1), ite(le0(x), -1, 0)) + 1), p4 := (p4 + ite(and(p0, not(and(p0, not(le0((p1 + 1)))))), (ite(le0(x), -1, 0) + 1), ite(and(p0, not(le0(p1))), ite(le0((x + 1)), 1, 0), 0))), p5 := (p5 + ite(and(p0, not(and(p0, not(le0((p1 + 1)))))), (ite(le0(x), -1, 0) + 1), ite(and(p0, not(and(p0, not(le0(p1))))), 0, ite(le0((x + 1)), 1, 0))))
+sorted	main	found	4	13	2000	0.3	p0 := x, p1 := p1, p2 := and(p2, not(le0((x + -1*p0 + 1))))
+spread	main	found	3	37	2000	0.2	p0 := (p0 + 1), p1 := (x + p1), p2 := (p2 + mul(x, x))
+streak	main	found	6	127	2000	1.3	p0 := not(and(not(le0(x)), not(and(p0, not(le0(x)))))), p1 := (ite(le0(x), (ite(and(p0, not(le0(x))), max(0, (p1 + 1)), 0) + -1), p1) + 1), p3 := (p3 + 1), p5 := ite(and(not(p0), not(le0(x))), (p1 + 1), ite(and(p0, not(le0(x))), max((p1 + 1), ite(le0(x), ite(p0, max(0, p5), 0), p5)), ite(le0(x), ite(p0, max(0, p5), 0), p5))), p6 := not(and(not(p6), not(and(not(p0), not(le0(x)))))), p7 := ite(p6, ite(and(not(p0), not(le0(x))), max(p3, p7), p7), p3)
+sum	main	found	1	3	2000	0.2	p0 := (x + p0)
+thermostat	main	found	4	92	2000	0.4	p0 := bite(p0, not(and(le0((x + -25)), le0((x + -17)))), not(le0((x + -25)))), p1 := bite(p1, not(and(le0((x + -25)), le0((x + -17)))), not(le0((x + -25)))), p2 := (p2 + ite(p0, ite(and(le0((x + -25)), le0((x + -17))), -1, 0), ite(le0((x + -25)), -1, 0)) + 1), p3 := (p3 + ite(p1, ite(and(le0((x + -25)), le0((x + -17))), -1, 0), ite(le0((x + -25)), -1, 0)) + 1)
+travel	main	found	5	25	2000	0.6	p0 := x, p1 := max((x + p1 + -1*p0), (-1*x + p1 + p0)), p2 := max((-1*x + p2 + p0), (x + p2 + -1*p0)), p3 := max((x + -1*p0 + p3), (-1*x + p0 + p3))

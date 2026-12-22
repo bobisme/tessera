@@ -1,0 +1,8 @@
+type S ← ⟨b: Int ∥ low: Int⟩
+
+step(a, x) : S × Int → S ←
+  ⟨b: a.b + x ∥ low: if a.b + x < a.low then a.b + x else a.low⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨b: 100 ∥ low: 100⟩, xs)
+  a.low

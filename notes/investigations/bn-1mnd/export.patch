@@ -1,0 +1,130 @@
+diff --git a/src/composite/scalars/data_plan.rs b/src/composite/scalars/data_plan.rs
+index b10312bf..299f8805 100644
+--- a/src/composite/scalars/data_plan.rs
++++ b/src/composite/scalars/data_plan.rs
+@@ -4,6 +4,8 @@ use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::Bran
+ use crate::{ExecutionLimits, modules::EffectBindings};
+ use std::collections::{BTreeMap, BTreeSet};
+ pub(super) mod fields;
++#[cfg(test)]
++mod export;
+ mod gather;
+ mod markers;
+ pub(super) mod owned_tables;
+diff --git a/src/composite/scalars/data_plan/export.rs b/src/composite/scalars/data_plan/export.rs
+new file mode 100644
+index 00000000..355c78a1
+--- /dev/null
++++ b/src/composite/scalars/data_plan/export.rs
+@@ -0,0 +1,95 @@
++//! Writes typed graphs as JSON for the chunk-summary prototype (bn-1mnd).
++use super::super::{Block, Plan, Scalar, ScalarOp, sums};
++use crate::{modules::Project, products::Layout};
++use serde_json::{Value, json};
++use std::collections::BTreeSet;
++
++fn layout(l: &Layout<usize>) -> Value {
++    match l {
++        Layout::Leaf(id) => json!(id),
++        Layout::Tuple(items) => json!({"tuple": items.iter().map(layout).collect::<Vec<_>>()}),
++        Layout::Record(fields) => {
++            json!({"record": fields.iter().map(|(n, v)| json!([n, layout(v)])).collect::<Vec<_>>()})
++        }
++    }
++}
++
++fn block(b: &Block) -> Value {
++    json!([b.steps.start, b.steps.end, b.result])
++}
++
++impl Plan {
++    pub(crate) fn graph(&self) -> Value {
++        let steps: Vec<_> = self
++            .steps
++            .iter()
++            .map(|step| {
++                let mut v = match &step.op {
++                    ScalarOp::Argument(i) => json!({"op": "argument", "index": i}),
++                    ScalarOp::Constant(Scalar::Int(x), _) => json!({"op": "int", "value": x}),
++                    ScalarOp::Constant(Scalar::Bool(x), _) => json!({"op": "bool", "value": x}),
++                    ScalarOp::Product(l, _) => json!({"op": "product", "layout": layout(l)}),
++                    ScalarOp::Ascribe(..) => json!({"op": "copy"}),
++                    ScalarOp::Field(name) => json!({"op": "field", "name": name}),
++                    ScalarOp::RecordUpdate(fields) => json!({"op": "update", "fields": fields}),
++                    ScalarOp::Unary(op) => json!({"op": "unary", "name": format!("{op:?}")}),
++                    ScalarOp::Binary(op, rhs) => {
++                        json!({"op": "binary", "name": format!("{op:?}"), "rhs": rhs})
++                    }
++                    ScalarOp::Select { arms, .. } => {
++                        json!({"op": "select", "arms": [block(&arms[0]), block(&arms[1])]})
++                    }
++                    ScalarOp::Logical { rhs, and } => {
++                        json!({"op": "logical", "rhs": block(rhs), "and": and})
++                    }
++                    ScalarOp::Boundary(b) => json!({"op": "boundary", "body": block(b)}),
++                    ScalarOp::LoopInput { item } => json!({"op": "input", "item": item}),
++                    ScalarOp::Text(op, args) => {
++                        json!({"op": "call", "name": op.name(), "args": args})
++                    }
++                    ScalarOp::Repeat(r) => json!({
++                        "op": "repeat", "kind": format!("{:?}", r.kind), "seed": r.seed,
++                        "offsets": r.offsets, "state": r.state, "item": r.item, "body": block(&r.body),
++                    }),
++                    ScalarOp::Sum(sums::Sum::GetOr(d)) => json!({"op": "getOr", "default": d}),
++                    op => json!({"op": "other", "name": op.name(), "debug": format!("{op:?}")}),
++                };
++                v["src"] = json!(step.src);
++                v
++            })
++            .collect();
++        json!({
++            "inputs": self.inputs.iter().map(ToString::to_string).collect::<Vec<_>>(),
++            "kinds": self.slots.iter().map(ToString::to_string).collect::<Vec<_>>(),
++            "outputs": self.outputs,
++            "steps": steps,
++        })
++    }
++}
++
++/// MERGE_FILES lists programs, one per line. Writes MERGE_OUT.
++#[test]
++#[ignore = "exports programs for bn-1mnd"]
++fn export_graphs() {
++    let files = std::fs::read_to_string(std::env::var("MERGE_FILES").unwrap()).unwrap();
++    let mut out = String::new();
++    for file in files.lines() {
++        let source = std::fs::read_to_string(file).unwrap();
++        let entries: BTreeSet<_> = source
++            .lines()
++            .filter_map(|line| {
++                let line = line.strip_prefix("pub ").unwrap_or(line);
++                let name = &line[..line.find('(')?];
++                (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
++                    .then_some(name)
++            })
++            .collect();
++        for entry in entries {
++            let graph = Project::load(file)
++                .and_then(|p| p.link_entry(Some(entry), false)?.typed_graph())
++                .unwrap_or_else(|e| json!({"error": e}));
++            out += &format!("{}\n", json!({"file": file, "entry": entry, "graph": graph}));
++        }
++    }
++    std::fs::write(std::env::var("MERGE_OUT").unwrap(), out).unwrap();
++}
+diff --git a/src/modules/link.rs b/src/modules/link.rs
+index 3c96cf76..09248b4a 100644
+--- a/src/modules/link.rs
++++ b/src/modules/link.rs
+@@ -466,6 +466,11 @@ impl Linked {
+         })
+         .map_err(|e| self.diagnostic(e))
+     }
++    #[cfg(test)]
++    pub(crate) fn typed_graph(&self) -> Result<serde_json::Value, String> {
++        Ok(self.scalar_plan()?.scalar.graph())
++    }
++
+     pub fn has_nominal_types(&self) -> bool {
+         self.linked_types
+             .as_ref()

@@ -1,0 +1,8 @@
+type S ← ⟨seen: Bool ∥ lo: Int ∥ hi: Int⟩
+
+step(a, x) : S × Int → S ←
+  ⟨seen: true ∥ lo: if a.seen then (if x < a.lo then x else a.lo) else x ∥ hi: if a.seen then (if x > a.hi then x else a.hi) else x⟩
+
+main(xs) : Seq Int → Int ←
+  a ← fold(step, ⟨seen: false ∥ lo: 0 ∥ hi: 0⟩, xs)
+  a.hi - a.lo

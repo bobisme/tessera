@@ -1,0 +1,2 @@
+main(xs) : Seq Int → Int ←
+  fold((t, x) ↦ if t + x > 100 then 100 else if t + x < 0 then 0 else t + x, 0, xs)
