@@ -523,10 +523,10 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 
         let rust = program.rust().unwrap();
         if reason == "folded add to 43" {
-            assert!(!rust.contains("Binary::Mul.apply"));
-            assert_eq!(rust.matches("Binary::Quotient.apply").count(), 1);
+            assert!(!rust.contains("Binary::Mul.checked_int"));
+            assert_eq!(rust.matches("Binary::Quotient.checked_int").count(), 1);
         } else {
-            assert!(rust.contains("Binary::Mul.apply"));
+            assert!(rust.contains("Binary::Mul.checked_int"));
         }
         let rust_file = dir.path().join("kernel.rs");
         let kernel = dir.path().join("kernel");

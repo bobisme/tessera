@@ -828,7 +828,7 @@ fn overflow() -> String {
     "integer overflow".into()
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Binary {
     Add,
     Sub,
@@ -847,6 +847,7 @@ pub(crate) enum Binary {
 pub(super) const DIVISION_BY_ZERO: &str = "DivisionByZero";
 
 impl Binary {
+    #[inline(always)]
     pub(super) fn checked_int(self, left: i64, right: i64) -> Result<i64, String> {
         match self {
             Self::Add => left.checked_add(right),
@@ -859,6 +860,7 @@ impl Binary {
         .ok_or_else(overflow)
     }
 
+    #[inline(always)]
     pub(super) fn test_order(self, order: Ordering) -> bool {
         match self {
             Self::Less => order.is_lt(),

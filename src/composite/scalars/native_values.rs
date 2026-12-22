@@ -286,7 +286,7 @@ pub(super) fn emit_text(
             extras()
         ),
         Encode => format!(
-            "{{ let Scalar::String(s) = &v{src} else {{ unreachable!() }}; Scalar::Bytes(s.as_bytes().into()) }}"
+            "{{ let Scalar::String(s) = &v{src} else {{ unreachable!() }}; Scalar::Bytes(s.clone().into()) }}"
         ),
         Decode => format!(
             "{{ let Scalar::Bytes(b) = &v{src} else {{ unreachable!() }}; value_ops::decode_utf8(b) }}"

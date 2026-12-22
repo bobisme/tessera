@@ -216,12 +216,16 @@ splitQuoted(state, row, at, parts) : State × String × Int × Seq String → Re
 
 # A comma inside quotes belongs to the field, so go on to the next part.
 addPart(state, row, fields, part) : State × String × Fields × String → Result Fields Error ←
-  read ← ⟨fields ∥ open: odd(quotes(part)) ≠ fields.open ∥ to: fields.to + length(part) + 1⟩
+  marks ← quotes(part)
+  read ← ⟨fields ∥ open: odd(marks) ≠ fields.open ∥ to: fields.to + length(part) + 1⟩
   raw ← if fields.open and not read.open then slice(read.from, read.to - 1, row) else part
-  if read.open then Ok(read) else addField(state, read, raw)
+  match ()
+    _ if read.open → Ok(read)
+    _ if marks = 0 → addField(state, read, raw, raw)
+    _ → addField(state, read, raw, (unquote(raw) → mapErr(found ↦ fieldProblem(state, read, found)))?)
 
-addField(state, fields, raw) : State × Fields × String → Result Fields Error ←
-  value ← (unquote(raw) → mapErr(found ↦ fieldProblem(state, fields, found)))?
+# `raw` is the field as written, and `value` is without its quotes.
+addField(state, fields, raw, value) : State × Fields × String × String → Result Fields Error ←
   if size(value) > state.limits.field then Err(fieldProblem(state, fields, ⟨at: 0 ∥ code: FieldTooLong⟩)) else Ok(⟨done: seq.append(fields.done, [value]) ∥ open: false ∥ from: fields.to ∥ to: fields.to ∥ at: fields.at + size(raw) + 1⟩)
 
 type Found ← ⟨at: Int ∥ code: Code⟩

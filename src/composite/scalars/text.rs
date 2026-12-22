@@ -305,7 +305,7 @@ impl TextOp {
             (Self::ByteStorage(op), value) => op.apply(value, extra),
             (Self::Json(op), value) => op.apply(value, extra),
             (Self::Schema(op), value) => op.apply(value, extra),
-            (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
+            (Self::Encode, String(s)) => Bytes(s.clone().into()),
             (Self::Decode, Bytes(b)) => value_ops::decode_utf8(b),
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())

@@ -65,6 +65,18 @@ pub(super) fn pack(
     stack_sequences: bool,
     volume: fn(&[usize]) -> Result<usize, String>,
 ) -> Result<Scalar, String> {
+    if let [Some(count)] = expected
+        && *count == elements.len()
+        && !elements
+            .iter()
+            .any(|item| matches!(item, Scalar::Seq(_) | Scalar::Dense { .. }))
+    {
+        volume(&[*count])?;
+        return Ok(Scalar::Dense {
+            shape: [*count].into(),
+            cells: elements.into(),
+        });
+    }
     let mut child_shape = None;
     let mut children = Vec::with_capacity(elements.len());
     for (i, element) in elements.iter().enumerate() {

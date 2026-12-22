@@ -1,6 +1,7 @@
 // Checked collection and text operations shared with generated CPU code.
 use super::runtime::{Binary, Kind, Scalar};
 use super::table_storage::Key;
+use crate::shared::Arc;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -81,17 +82,12 @@ pub(super) fn valid_segment_offsets(offsets: &[Scalar], len: usize) -> bool {
 }
 
 pub(super) fn concat_seq(parts: &[Scalar]) -> Scalar {
-    Scalar::Seq(
-        parts
-            .iter()
-            .flat_map(|part| {
-                let Scalar::Seq(items) = part else {
-                    unreachable!("checked nested sequence");
-                };
-                items.iter().cloned()
-            })
-            .collect(),
-    )
+    if let [only] = parts {
+        return only.clone();
+    }
+    let count = parts.iter().map(|part| linear_items(part).len()).sum();
+    let all = parts.iter().flat_map(linear_items).cloned();
+    Scalar::Seq(collect_exact(count, all))
 }
 
 pub(super) fn concat_bytes(parts: &[Scalar]) -> Result<Scalar, String> {
@@ -344,12 +340,41 @@ pub(super) fn real_from_decimal(text: &str) -> Scalar {
     Scalar::Option(value.map(|x| Scalar::Real(x).into()))
 }
 
-pub(super) fn split_literal(text: &str, separator: &str) -> Scalar {
-    Scalar::Seq(
-        text.split(separator)
-            .map(|s| Scalar::String(s.into()))
-            .collect(),
-    )
+pub(super) fn split_literal(text: &Arc<str>, separator: &str) -> Scalar {
+    let mut chars = separator.chars();
+    match (chars.next(), chars.next()) {
+        (None, _) => split_counted(text, None, text.split("")),
+        // Searching for a character is much faster than for a string.
+        (Some(only), None) => {
+            split_counted(text, Some(text.matches(only).count() + 1), text.split(only))
+        }
+        _ => split_counted(
+            text,
+            Some(text.matches(separator).count() + 1),
+            text.split(separator),
+        ),
+    }
+}
+
+fn split_counted<'a>(
+    text: &Arc<str>,
+    count: Option<usize>,
+    parts: impl Iterator<Item = &'a str>,
+) -> Scalar {
+    let mut parts = parts.map(|part| Scalar::String(part.into()));
+    Scalar::Seq(match count {
+        // Without a separator, the only part is the text itself.
+        Some(1) => [Scalar::String(text.clone())].into(),
+        Some(count) => collect_exact(count, parts),
+        None => parts.by_ref().collect(),
+    })
+}
+
+/// Collect `count` items with one allocation.
+fn collect_exact(count: usize, mut items: impl Iterator<Item = Scalar>) -> Arc<[Scalar]> {
+    (0..count)
+        .map(|_| items.next().expect("counted items"))
+        .collect()
 }
 
 pub(super) fn index(value: &Scalar, index: &Scalar) -> Result<Scalar, String> {
