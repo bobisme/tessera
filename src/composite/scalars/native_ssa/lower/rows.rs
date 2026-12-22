@@ -12,7 +12,7 @@ impl<'a> Lowering<'a> {
         self.rows = Some(access);
     }
 
-    fn access(&self) -> Access {
+    pub(super) fn access(&self) -> Access {
         self.rows.expect("rows are lowered in their own profile")
     }
 
@@ -32,9 +32,33 @@ impl<'a> Lowering<'a> {
         index: usize,
         op: Operation<'_>,
     ) -> Result<Vec<ValueId>, Error> {
-        let source = self.value(self.plan.steps[index].src);
         let metadata = self.steps[index].metadata.clone();
         let metadata = &metadata;
+        // A literal has no source, which an entry without inputs cannot supply.
+        if let Operation::Literal {
+            items,
+            row,
+            refused,
+            invalid,
+        } = op
+        {
+            let count = int(builder, *block, items.len() as i64, metadata)?;
+            let owner = self.allocate_rows(builder, block, row, count, refused, metadata)?;
+            for (at, &item) in items.iter().enumerate() {
+                let at = int(builder, *block, at as i64, metadata)?;
+                self.write_row(
+                    builder,
+                    block,
+                    (owner, row),
+                    at,
+                    item,
+                    [refused, invalid],
+                    metadata,
+                )?;
+            }
+            return Ok(vec![self.collection_owners[owner].1]);
+        }
+        let source = self.value(self.plan.steps[index].src);
         match op {
             Operation::Alias => Ok(vec![source]),
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),
@@ -54,28 +78,7 @@ impl<'a> Lowering<'a> {
                 }
                 self.read_row(builder, block, source, row, at, invalid, metadata)
             }
-            Operation::Literal {
-                items,
-                row,
-                refused,
-                invalid,
-            } => {
-                let count = int(builder, *block, items.len() as i64, metadata)?;
-                let owner = self.allocate_rows(builder, block, row, count, refused, metadata)?;
-                for (at, &item) in items.iter().enumerate() {
-                    let at = int(builder, *block, at as i64, metadata)?;
-                    self.write_row(
-                        builder,
-                        block,
-                        (owner, row),
-                        at,
-                        item,
-                        [refused, invalid],
-                        metadata,
-                    )?;
-                }
-                Ok(vec![self.collection_owners[owner].1])
-            }
+            Operation::Literal { .. } => unreachable!("handled above"),
             Operation::Build {
                 callee,
                 schema,
@@ -88,6 +91,14 @@ impl<'a> Lowering<'a> {
                 }
                 let call = Op::Call(callee, args);
                 self.build(builder, block, call, result, refused, metadata)
+            }
+            Operation::Split {
+                callee,
+                separator,
+                refused,
+            } => {
+                let call = Op::Call(callee, vec![source, self.value(separator)]);
+                self.build(builder, block, call, Type::ROWS, refused, metadata)
             }
             Operation::Slice {
                 callee,
@@ -223,7 +234,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Call a helper that returns `(owner, refused)`.
-    fn build(
+    pub(super) fn build(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

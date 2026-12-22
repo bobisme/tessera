@@ -6,7 +6,10 @@ use super::arrays::native_ssa::{
 };
 use crate::modules::Linked;
 use crate::native_ssa::launcher::explain::FusionBarrier;
-use crate::native_ssa::{self, FunctionId, Verified, storage::StorageVerified};
+use crate::native_ssa::{
+    self, FunctionId, Module, Verified,
+    storage::{Contracts, StorageVerified},
+};
 use crate::{ExecutionFailure, FailureClass};
 
 mod tasks;
@@ -132,20 +135,44 @@ impl Linked {
         self.with_native_flat_collections(true, consume)
     }
 
+    /// The general value profile over the same private ABI.
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn with_native_values<T>(
+        &self,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_lowered(|plan| plan.lower_native_values(self), consume)
+    }
+
     fn with_native_flat_collections<T>(
         &self,
         tables: bool,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_lowered(
+            |plan| {
+                if tables {
+                    plan.lower_native_tables(self)
+                } else {
+                    plan.lower_native_sequence(self)
+                }
+            },
+            consume,
+        )
+    }
+
+    fn with_lowered<T>(
+        &self,
+        lower: impl FnOnce(
+            &super::scalars::Plan,
+        ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure>,
         consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
         let plan = program.scalars.as_ref().ok_or_else(|| {
             unsupported("entry", "collection lowering requires a typed scalar plan")
         })?;
-        let (module, entry, contracts) = if tables {
-            plan.lower_native_tables(self)?
-        } else {
-            plan.lower_native_sequence(self)?
-        };
+        let (module, entry, contracts) = lower(plan)?;
         let verified = module
             .verify()
             .map_err(invalid_ssa)?
@@ -217,7 +244,29 @@ impl Linked {
         self.with_scalar_launcher(&program, consume)
     }
 
+    /// Try the narrow profiles first. An entry that they refuse is lowered
+    /// once more with general variants, Result, Option and owned payloads.
     fn with_scalar_launcher<T>(
+        &self,
+        program: &Program,
+        consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let mut consume = Some(consume);
+        let mut once = |module: Verified<'_>, entry, launcher| {
+            let consume = consume.take().expect("one launcher per entry");
+            consume(module, entry, launcher)
+        };
+        let failure = match self.with_narrow_launcher(program, &mut once) {
+            Err(failure) if failure.class == FailureClass::UnsupportedTarget => failure,
+            result => return result,
+        };
+        match &program.scalars {
+            Some(plan) if plan.lints().is_empty() => plan.with_flat_launcher(self, true, &mut once),
+            _ => Err(failure),
+        }
+    }
+
+    fn with_narrow_launcher<T>(
         &self,
         program: &Program,
         consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
@@ -225,7 +274,7 @@ impl Linked {
         if let Some(plan) = &program.scalars
             && plan.has_native_flat_collections(self)
         {
-            return plan.with_flat_launcher(self, consume);
+            return plan.with_flat_launcher(self, false, consume);
         }
         if let Some(plan) = &program.scalars
             && plan.has_native_text_signature()

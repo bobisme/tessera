@@ -10,6 +10,7 @@ pub(crate) enum Helper {
     Slice,
     SplitCount,
     Lower,
+    Trim,
     Compare,
     Copy,
     Release,
@@ -27,11 +28,12 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
         Self::Lower,
+        Self::Trim,
         Self::Compare,
         Self::Copy,
         Self::Release,
@@ -55,6 +57,12 @@ impl Helper {
                 "nc_utf8_split_count_v1",
                 &[LOAN, LOAN],
                 &[NUMBER, STATUS],
+                &[Effect::ReadMemory],
+            ),
+            Self::Trim => (
+                "nc_utf8_trim_v1",
+                &[LOAN],
+                &[VIEW, STATUS],
                 &[Effect::ReadMemory],
             ),
             Self::Compare => (

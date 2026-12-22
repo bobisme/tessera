@@ -225,7 +225,7 @@ impl Lowering<'_> {
     }
 
     /// The number of logical items in the span of `slot`.
-    fn item_count(
+    pub(super) fn item_count(
         &self,
         builder: &mut Builder<'_>,
         block: BlockId,
@@ -242,7 +242,7 @@ impl Lowering<'_> {
     }
 
     /// Load item `lane` of the source into the callback's item slot.
-    fn bind_item(
+    pub(super) fn bind_item(
         &mut self,
         builder: &mut Builder<'_>,
         work: &mut BlockId,
@@ -281,7 +281,7 @@ impl Lowering<'_> {
 
     /// Store the callback result in `slot` as item `lane` of an owner.
     #[allow(clippy::too_many_arguments)]
-    fn store_item(
+    pub(super) fn store_item(
         &mut self,
         builder: &mut Builder<'_>,
         work: &mut BlockId,
@@ -329,7 +329,7 @@ impl Lowering<'_> {
     }
 
     /// Allocate a fresh owner of `count` items and return its owner index.
-    fn allocate(
+    pub(super) fn allocate(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

@@ -343,7 +343,11 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
         ("0 -1 709.79", Some(2)),
         ("709.782712893384 -745.1332191019411 -746", None),
     ] {
-        let reference = agree(&fixture, &fixture_exes, &json!({"args": [], "input": input}));
+        let reference = agree(
+            &fixture,
+            &fixture_exes,
+            &json!({"args": [], "input": input}),
+        );
         match index {
             Some(index) => {
                 let diagnostic: Value = serde_json::from_slice(&reference.stderr).unwrap();
@@ -414,7 +418,10 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     // Negative controls: sibling checked unary operations remain outside the
     // packaged subset and refuse before publishing an executable or dump.
     for op in ["sqrt", "sign"] {
-        let source = program(op, &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"));
+        let source = program(
+            op,
+            &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"),
+        );
         for backend in ["cranelift", "llvm"] {
             let exe = root.join(format!("{op}-{backend}"));
             let dump = root.join(format!("{op}-{backend}.ssa"));
@@ -764,15 +771,6 @@ fn four_way_native_conformance() {
         let name = row["name"].as_str().unwrap();
         let file = root.join(format!("unsupported-{name}.tes"));
         fs::write(&file, row["source"].as_str().unwrap()).unwrap();
-        if name == "to-byte" {
-            let interpreted = invoke(
-                Path::new(TESSERA),
-                &["run", file.to_str().unwrap()],
-                &json!({"args": [], "input": "7"}),
-                true,
-            );
-            success(&interpreted, "toByte interpreter control");
-        }
         if let Some(cases) = row["reference_cases"].as_array() {
             let stock = root.join(format!("{name}-stock"));
             build(&file, &stock, "rust", &runtime, &requirement);

@@ -1,5 +1,5 @@
 //! Lower from typed scalar slots, never from Tessera source text.
-use super::{Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary};
+use super::{Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, Unary, repetition::Repetition};
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
@@ -32,8 +32,14 @@ pub(super) mod tasks;
 #[cfg(test)]
 mod tests;
 pub(in crate::composite) mod text;
+mod values;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod values_tests;
 
-#[derive(Clone, Copy)]
+/// Why a collection whose elements own collections or variants is refused.
+const COLLECTIONS: &str = "native collections require admitted flat Int, Rune or String layouts; shared element owners are not modeled";
+
+#[derive(Clone)]
 enum Operation<'a> {
     Argument(usize),
     Constant(Constant),
@@ -69,6 +75,7 @@ enum Operation<'a> {
     Sequence(sequence::Operation<'a>),
     Table(tables::Operation),
     Rows(rows::Operation<'a>),
+    Value(values::Operation<'a>),
     Literal(&'a str),
 }
 
@@ -102,6 +109,8 @@ enum Profile<'host, 'plan> {
     Aggregates,
     Sequence,
     Tables,
+    /// Tables, with owned lanes inside variants and across every join.
+    Values,
     Snapshots,
     Effects(&'host effects::EffectPlan<'plan>),
 }
@@ -193,6 +202,13 @@ impl Plan {
         self.lower_native(Some(linked), None, Profile::Tables, None)
     }
 
+    pub(in crate::composite) fn lower_native_values(
+        &self,
+        linked: &Linked,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(Some(linked), None, Profile::Values, None)
+    }
+
     pub(in crate::composite) fn lower_native_snapshots(
         &self,
         linked: &Linked,
@@ -220,9 +236,10 @@ impl Plan {
         let snapshots = matches!(profile, Profile::Snapshots);
         self.check_disclosure(snapshots)?;
         let with_text = matches!(profile, Profile::Text);
-        let with_tables = matches!(profile, Profile::Tables);
-        let with_sequence = matches!(profile, Profile::Sequence | Profile::Tables);
-        let with_rows = with_tables && self.slots.iter().any(rows::held);
+        let with_values = matches!(profile, Profile::Values);
+        let with_tables = with_values || matches!(profile, Profile::Tables);
+        let with_sequence = with_tables || matches!(profile, Profile::Sequence);
+        let with_rows = with_values || with_tables && self.slots.iter().any(rows::held);
         let host = match profile {
             Profile::Effects(host) => Some(host),
             _ => None,
@@ -265,6 +282,7 @@ impl Plan {
             aggregate::Leaves::Spans {
                 tables: with_tables,
                 rows: with_rows,
+                values: with_values,
             }
         } else {
             aggregate::Leaves::Plain
@@ -273,12 +291,10 @@ impl Plan {
             if with_sequence && sequence::is_span(kind, with_tables) {
                 Ok(Shape::Leaf(sequence::BUFFER))
             } else if with_rows && rows::row(kind).is_some() {
-                Ok(Shape::Leaf(Type::ROWS))
+                Ok(Shape::rows(kind))
             } else {
                 if with_sequence && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_)) {
-                    return Err(
-                        "native collections require admitted flat Int, Rune or String layouts; shared element owners are not modeled",
-                    );
+                    return Err(COLLECTIONS);
                 }
                 let shape = Shape::of_profile(kind, types, leaves)?;
                 if matches!(profile, Profile::Sequence) && shape.types().contains(&Type::TEXT) {
@@ -421,7 +437,8 @@ impl Plan {
             profile,
             Profile::Text | Profile::Aggregates | Profile::Tables | Profile::Effects(_)
         )
-        .then(|| text::Plan::new(self));
+        .then(|| text::Plan::new(self))
+        .or_else(|| with_values.then(|| text::Plan::direct(self)));
         let entry_metadata = Metadata {
             origin: Some(module.add_origin(mapped_origin(
                 linked,
@@ -488,7 +505,15 @@ impl Plan {
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
                 let rows_op = if with_rows {
-                    rows::operation(self, step, index, &origin, &mut module, &mut contracts)?
+                    rows::operation(
+                        self,
+                        step,
+                        index,
+                        &origin,
+                        with_values,
+                        &mut module,
+                        &mut contracts,
+                    )?
                 } else {
                     None
                 };
@@ -497,7 +522,27 @@ impl Plan {
                 } else {
                     None
                 };
-                let seq_op = if with_sequence && table_op.is_none() && rows_op.is_none() {
+                // Loops over scalar state keep their narrower lowering.
+                let general = |module: &mut Module, contracts: &mut Contracts| {
+                    if !with_values {
+                        return Ok(None);
+                    }
+                    values::operation(self, step, index, &origin, &shape_of, module, contracts)
+                };
+                let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)
+                    if matches!(repeat.kind, Repetition::Fold)
+                        && repeat.state.is_some_and(|slot| self.slots[slot] == Kind::INT))
+                    && !sequence::arguments_inside_step(self, step);
+                let value_op = if rows_op.is_none() && table_op.is_none() && !narrow_loop {
+                    general(&mut module, &mut contracts)?
+                } else {
+                    None
+                };
+                let seq_op = if with_sequence
+                    && table_op.is_none()
+                    && rows_op.is_none()
+                    && value_op.is_none()
+                {
                     sequence::operation(
                         self,
                         step,
@@ -524,8 +569,18 @@ impl Plan {
                         shape.has_span() || with_rows && rows::owned(shape)
                     };
                     let conditional =
-                        matches!(step.op, ScalarOp::Select { .. } | ScalarOp::Match(_));
-                    if conditional && owned(&shape) {
+                        matches!(step.op, ScalarOp::Select { .. } | ScalarOp::Match(_))
+                            || with_values && values::joins(&step.op);
+                    let state = match &value_op {
+                        Some(values::Operation::Repeat(repeat)) => repeat.state,
+                        _ => None,
+                    };
+                    let owned_state = state
+                        .map(|(slot, _)| shape_of(&self.slots[slot]))
+                        .transpose()
+                        .map_err(refuse)?
+                        .is_some_and(|shape| owned(&shape));
+                    if conditional && (owned(&shape) || owned_state) {
                         join = Some(sequence::Publication::new(
                             &mut module,
                             &mut contracts,
@@ -535,6 +590,7 @@ impl Plan {
                         )?);
                     }
                     let exits = match &step.op {
+                        _ if with_values => false,
                         ScalarOp::Boundary(_) => owned(&shape),
                         ScalarOp::Sum(super::Sum::Propagate | super::Sum::GetOr(_)) => {
                             publishes_sequence
@@ -551,6 +607,8 @@ impl Plan {
                 }
                 let op = if let Some(op) = rows_op {
                     Operation::Rows(op)
+                } else if let Some(op) = value_op {
+                    Operation::Value(op)
                 } else if let Some(op) = table_op {
                     Operation::Table(op)
                 } else if let Some(op) = seq_op {
@@ -660,7 +718,7 @@ impl Plan {
                 can_fail |= failure.is_some() || divide_by_zero.is_some();
                 let failure = failure.map(&mut site).transpose()?;
                 let divide_by_zero = divide_by_zero.map(&mut site).transpose()?;
-                if let (Some(site), Operation::Contract { postcondition, .. }) = (failure, op) {
+                if let (Some(site), &Operation::Contract { postcondition, .. }) = (failure, &op) {
                     module.failure_sites[site.0].class = if postcondition {
                         crate::FailureClass::Postcondition
                     } else {
@@ -1041,8 +1099,8 @@ impl Plan {
 }
 
 impl Operation<'_> {
-    fn failures(self) -> (Option<&'static str>, Option<&'static str>) {
-        match self {
+    fn failures(&self) -> (Option<&'static str>, Option<&'static str>) {
+        match *self {
             Self::Negate(Type::I64) => (Some("integer overflow"), None),
             Self::Contract { postcondition, .. } => (
                 Some(if postcondition {

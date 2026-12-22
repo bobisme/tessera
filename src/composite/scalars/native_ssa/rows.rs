@@ -85,7 +85,7 @@ pub(super) fn row(kind: &Kind) -> Option<Row> {
     }
 }
 
-fn is_table(kind: &Kind) -> bool {
+pub(super) fn is_table(kind: &Kind) -> bool {
     matches!(kind, Kind::Map(..) | Kind::Set(_)) && row(kind).is_some()
 }
 
@@ -178,6 +178,11 @@ pub(super) enum Operation<'a> {
         result: Type,
         refused: SiteId,
     },
+    Split {
+        callee: FunctionId,
+        separator: usize,
+        refused: SiteId,
+    },
     Slice {
         callee: FunctionId,
         range: [usize; 2],
@@ -222,6 +227,7 @@ pub(super) fn operation<'a>(
     step: &'a Step,
     index: usize,
     origin: &Origin,
+    values: bool,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -286,6 +292,16 @@ pub(super) fn operation<'a>(
         &ScalarOp::Text(op, args) => match (op, args) {
             (TextOp::Words, _) if *input == Kind::String => {
                 build(Helper::Words, Type::ROWS, module, contracts)?
+            }
+            (TextOp::SplitLiteral, [Some(separator), None]) if values && *input == Kind::String => {
+                Some(Operation::Split {
+                    callee: declare(Helper::Split, module, contracts)?,
+                    separator,
+                    refused: refused(module)?,
+                })
+            }
+            (TextOp::ScalarOffsets, _) if values && *input == Kind::String => {
+                build(Helper::Offsets, sequence::BUFFER, module, contracts)?
             }
             (TextOp::ToRunes, _) if *input == Kind::String => {
                 build(Helper::Runes, Type::ROWS, module, contracts)?

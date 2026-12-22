@@ -25,6 +25,7 @@ pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
+pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_FEATURE;
 /// Advertised by a provider launcher that reads files and file streams.
 pub const FILES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FILES_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
@@ -182,6 +183,11 @@ fn build_entry(
                             || !crate::native_ssa::rows::admitted(module).is_empty(),
                         FLAT_TEXT_FEATURE,
                         "flat text collections and tables",
+                    ),
+                    (
+                        launcher.uses_flat_values() || crate::native_ssa::rows::uses_values(module),
+                        FLAT_VALUES_FEATURE,
+                        "variants, Result and nested values",
                     ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {

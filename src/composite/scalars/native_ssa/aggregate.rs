@@ -61,6 +61,9 @@ pub(super) enum Case {
 pub(super) enum Shape {
     Empty,
     Leaf(Type),
+    /// The rows of a map or set, whose order carries no meaning. A sequence of
+    /// rows is a `Leaf`: both have one lane type, but not one equality.
+    Table,
     Product(Vec<Self>),
     Tagged(Vec<(Case, Self)>),
 }
@@ -76,6 +79,8 @@ pub(super) enum Leaves {
         tables: bool,
         /// Collections with String or Rune fields, and Rune scalars.
         rows: bool,
+        /// Variant payloads, also of opaque types, hold any admitted lane.
+        values: bool,
     },
 }
 
@@ -110,13 +115,18 @@ impl Shape {
         let effects = matches!(leaves, Leaves::Effects);
         let rows = matches!(leaves, Leaves::Spans { rows: true, .. });
         let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves);
-        // Variant payloads keep the plain profile: no span owner enters them.
-        let payload_leaves = if effects { leaves } else { Leaves::Plain };
+        // Outside the value profile no span owner enters a variant payload.
+        let values = matches!(leaves, Leaves::Spans { values: true, .. });
+        let payload_leaves = if effects || values {
+            leaves
+        } else {
+            Leaves::Plain
+        };
         let payload = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves);
         let nominal = |ids: &[Nominal]| {
             let mut cases = Vec::new();
             for id in ids {
-                if id.opaque || id.secret {
+                if id.secret || id.opaque && !values {
                     return Err("opaque variants are outside the native aggregate subset");
                 }
                 for ctor in types.cases.get(id).ok_or("missing linked variant layout")? {
@@ -139,7 +149,7 @@ impl Shape {
             _ if matches!(leaves, Leaves::Spans { tables, .. } if super::sequence::is_span(kind, tables)) => {
                 Self::Leaf(super::sequence::BUFFER)
             }
-            _ if rows && super::rows::row(kind).is_some() => Self::Leaf(Type::ROWS),
+            _ if rows && super::rows::row(kind).is_some() => Self::rows(kind),
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
             Kind::Bytes | Kind::IoError if effects => Self::Leaf(Type::I64),
@@ -167,14 +177,29 @@ impl Shape {
             ]),
             Kind::Nominal(id) | Kind::Applied(id, _) => nominal(std::slice::from_ref(id))?,
             Kind::ErrorSet(ids) => nominal(ids)?,
+            Kind::Transition(state) if values => {
+                Self::Product(vec![Self::Leaf(Type::BOOL), child(state)?])
+            }
+            Kind::Seq(_) | Kind::Map(..) | Kind::Set(_) if values => {
+                return Err(super::COLLECTIONS);
+            }
             _ => Self::Leaf(scalar_type(kind).ok_or("unsupported native aggregate leaf")?),
         })
+    }
+
+    /// The lane of a collection stored as `buffer<rows>`.
+    pub(super) fn rows(kind: &Kind) -> Self {
+        if super::rows::is_table(kind) {
+            Self::Table
+        } else {
+            Self::Leaf(Type::ROWS)
+        }
     }
 
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) => 1,
+            Self::Leaf(_) | Self::Table => 1,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
@@ -228,15 +253,19 @@ impl Shape {
     }
 
     fn append_types(&self, types: &mut Vec<Type>) {
+        self.lanes(&mut |ty, _| types.push(ty));
+    }
+
+    /// The type of every lane in order, and whether it holds a table.
+    pub(super) fn lanes(&self, lane: &mut impl FnMut(Type, bool)) {
         match self {
             Self::Empty => (),
-            Self::Leaf(ty) => types.push(*ty),
-            Self::Product(fields) => fields.iter().for_each(|field| field.append_types(types)),
+            Self::Leaf(ty) => lane(*ty, false),
+            Self::Table => lane(Type::ROWS, true),
+            Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
             Self::Tagged(cases) => {
-                types.push(Type::I64);
-                cases
-                    .iter()
-                    .for_each(|(_, payload)| payload.append_types(types));
+                lane(Type::I64, false);
+                cases.iter().for_each(|(_, payload)| payload.lanes(lane));
             }
         }
     }

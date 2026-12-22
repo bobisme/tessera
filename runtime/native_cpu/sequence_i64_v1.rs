@@ -88,6 +88,20 @@ pub unsafe extern "C" fn nc_seq_i64_copy_v1(args: *const u64, out: *mut u64, _: 
     0
 }
 
+/// Whether two spans hold the same words in the same order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_seq_i64_same_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [a, a_len, b, b_len] = unsafe { args.cast::<[u64; 4]>().read() };
+    let same = a_len == b_len
+        && (a_len == 0
+            || unsafe {
+                slice::from_raw_parts(a as *const i64, a_len as usize)
+                    == slice::from_raw_parts(b as *const i64, b_len as usize)
+            });
+    unsafe { out.write(same.into()) };
+    0
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_seq_i64_release_v1(args: *const u64, _: *mut u64, _: *mut u64) -> u32 {
     let [address, len] = unsafe { args.cast::<[u64; 2]>().read() };

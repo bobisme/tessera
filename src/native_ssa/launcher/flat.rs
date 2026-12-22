@@ -11,7 +11,8 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    Container, FEATURE, Kind, MAX_FIELDS, Output, RowField, STRUCTURED_FEATURE, TEXT_FEATURE, Value,
+    Case, Container, FEATURE, Kind, MAX_FIELDS, Output, RowField, STRUCTURED_FEATURE, TEXT_FEATURE,
+    VALUES_FEATURE, Value,
 };
 
 pub(crate) fn admitted(
@@ -41,15 +42,15 @@ fn result_types(result: &Output<'_>) -> Vec<Type> {
     match result {
         Output::Single(Kind::OptionalInt) => vec![Type::I64, Type::I64],
         Output::Single(kind) => vec![abi(*kind)],
-        output => output
-            .values()
-            .flat_map(|value| {
-                let tag = matches!(value, Value::Option(_)).then_some(Type::I64);
-                tag.into_iter()
-                    .chain(value.leaves().iter().copied().map(abi))
-            })
-            .collect(),
+        output => output.values().flat_map(lane_types).collect(),
     }
+}
+
+/// One type for each lane; a tag is an Int word.
+fn lane_types(value: &Value<'_>) -> Vec<Type> {
+    let mut types = Vec::new();
+    value.lanes(&mut |kind| types.push(kind.map_or(Type::I64, abi)));
+    types
 }
 
 impl Launcher {
@@ -57,11 +58,15 @@ impl Launcher {
         self.flat && metadata::Metadata::decode(&self.bytes).is_some_and(|flat| flat.needs_text())
     }
 
+    pub(crate) fn uses_flat_values(&self) -> bool {
+        self.flat && metadata::Metadata::decode(&self.bytes).is_some_and(|flat| flat.needs_values())
+    }
+
     pub(crate) fn flat(
         verified: storage::StorageVerified<'_>,
         entry: FunctionId,
         linked: &Linked,
-        params: &[Kind],
+        params: &[Value<'_>],
         result: &Output<'_>,
         admission: ExecutionFailure,
         memory_refusal: Option<ExecutionFailure>,
@@ -79,12 +84,7 @@ impl Launcher {
                 _ => storage::ResultMode::Scalar,
             })
             .collect();
-        if params.iter().any(|kind| matches!(kind, Kind::OptionalInt))
-            || !signature
-                .params
-                .iter()
-                .copied()
-                .eq(params.iter().copied().map(abi))
+        if signature.params != params.iter().flat_map(lane_types).collect::<Vec<_>>()
             || signature.results != types
             || contract.results != result_modes
             || !contract
@@ -116,8 +116,9 @@ impl Launcher {
         append_count(&mut bytes, params.len())?;
         append_count(&mut bytes, module.failure_sites.len())?;
         bytes.push(result.tag());
-        bytes.extend(params.iter().map(|kind| kind.tag()));
+        metadata::encode_param_tags(params, &mut bytes);
         result.encode_layout(&mut bytes);
+        metadata::encode_param_layouts(params, &mut bytes);
         append_text(&mut bytes, &admission.message)?;
         append_text(
             &mut bytes,
@@ -142,12 +143,13 @@ impl Launcher {
                 Some(Dynamic::Index) => Detail::Index,
                 Some(Dynamic::Slice) => Detail::Slice,
                 Some(Dynamic::Filter) => Detail::Filter,
+                Some(Dynamic::Shape) => Detail::Shape,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
                 Detail::Static => &[],
                 Detail::Index => &[0],
-                Detail::Slice | Detail::Filter => &[0, 0],
+                Detail::Slice | Detail::Filter | Detail::Shape => &[0, 0],
             };
             let mut failure = linked
                 .native_sequence_failure(module, site, sample)
@@ -182,7 +184,7 @@ impl Launcher {
                     (Detail::Static, 0)
                         | (Detail::Index, 1)
                         | (Detail::Slice, 1 | 2)
-                        | (Detail::Filter, 2)
+                        | (Detail::Filter | Detail::Shape, 2)
                 )
             }) {
                 return Err(unsupported(
@@ -193,6 +195,11 @@ impl Launcher {
         if bytes.len() > wire::MAX_METADATA_BYTES {
             return Err(unsupported("launcher metadata exceeds its size limit"));
         }
+        if metadata::Metadata::decode(&bytes).is_none() {
+            return Err(unsupported(
+                "the entry layout exceeds the launcher's limits",
+            ));
+        }
         Ok(Self {
             entry,
             array_functions: None,
@@ -202,7 +209,7 @@ impl Launcher {
             structured: !matches!(result, Output::Single(_))
                 || details
                     .iter()
-                    .any(|detail| matches!(detail, Detail::Slice | Detail::Filter)),
+                    .any(|detail| !matches!(detail, Detail::Static | Detail::Index)),
             provider: None,
             bytes,
         })

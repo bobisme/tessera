@@ -1,0 +1,425 @@
+//! Emit the general value profile. Every path that meets another passes its
+//! owned lanes through `enter_join`, including loop back edges and exits.
+use super::{Builder, Lowering, guard, one, sequences::guard_pair};
+use crate::composite::scalars::native_ssa::{
+    aggregate::{Case, Emit, Shape},
+    rows::{Field, Row},
+    sequence::{Cell, Map},
+    values::{Advance, Operation, Part, Repeat, Same},
+};
+use crate::composite::scalars::patterns::SumCase;
+use crate::native_ssa::{
+    BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
+};
+
+const STRING: Row = Row {
+    key: Field::String,
+    value: None,
+};
+
+impl<'a> Lowering<'a> {
+    pub(super) fn general(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        op: &'a Operation<'a>,
+    ) -> Result<Vec<ValueId>, Error> {
+        let source = self.plan.steps[index].src;
+        let metadata = self.steps[index].metadata.clone();
+        let metadata = &metadata;
+        let shape = &self.steps[index].shape;
+        match op {
+            Operation::Checked(extents) => {
+                for &(argument, extent, site) in extents {
+                    let value = match &self.plan.steps[index].op {
+                        crate::composite::scalars::ScalarOp::Construct(_, args) => args[argument],
+                        _ => source,
+                    };
+                    let len = one(builder, *block, Op::Len(self.value(value)), metadata)?;
+                    let extent = int(builder, *block, extent, metadata)?;
+                    let differ = Op::Compare(Compare::Ne, len, extent);
+                    let differ = one(builder, *block, differ, metadata)?;
+                    guard_pair(builder, block, differ, site, [len, extent], metadata)?;
+                }
+                match &self.plan.steps[index].op {
+                    crate::composite::scalars::ScalarOp::Unary(_) => {
+                        Ok(self.values(source).to_vec())
+                    }
+                    _ => self.aggregate(builder, block, index),
+                }
+            }
+            Operation::Transition(stop) => {
+                let stop = Op::Const(Constant::Bool(*stop));
+                let mut values = vec![one(builder, *block, stop, metadata)?];
+                values.extend_from_slice(self.values(source));
+                Ok(values)
+            }
+            &Operation::Literal {
+                ref items,
+                cell,
+                allocation: (allocate, refused),
+                invalid,
+            } => {
+                let words = items.len() * if cell == Cell::Pair { 2 } else { 1 };
+                let words = int(builder, *block, words as i64, metadata)?;
+                let output = self.allocate(builder, block, allocate, refused, words, metadata)?;
+                for (at, &item) in items.iter().enumerate() {
+                    let at = int(builder, *block, at as i64, metadata)?;
+                    self.store_item(builder, block, (output, cell), at, item, invalid, metadata)?;
+                }
+                Ok(vec![self.collection_owners[output].1])
+            }
+            &Operation::ToRange {
+                bounds: (min, max),
+                outside,
+            } => {
+                let value = self.value(source);
+                for (compare, bound) in [(Compare::Lt, min), (Compare::Gt, max)] {
+                    let bound = int(builder, *block, bound, metadata)?;
+                    let bad = Op::Compare(compare, value, bound);
+                    let bad = one(builder, *block, bad, metadata)?;
+                    guard(builder, block, bad, outside, metadata)?;
+                }
+                Ok(vec![value])
+            }
+            Operation::Equal {
+                rhs,
+                negate,
+                shape,
+                lanes,
+            } => {
+                let left = self.widen(builder, *block, source, shape, metadata)?;
+                let right = self.widen(builder, *block, *rhs, shape, metadata)?;
+                let yes = one(builder, *block, Op::Const(Constant::Bool(true)), metadata)?;
+                let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+                let mut equal = yes;
+                for ((left, right), lane) in left.into_iter().zip(right).zip(lanes) {
+                    let same = match *lane {
+                        Same::Buffer(callee) => {
+                            let call = Op::Call(callee, vec![left, right]);
+                            one(builder, *block, call, metadata)?
+                        }
+                        Same::Text(callee, invalid) => {
+                            let call = Op::Call(callee, vec![left, right]);
+                            let result = builder.emit(*block, call, metadata.clone())?;
+                            let zero = int(builder, *block, 0, metadata)?;
+                            let bad = Op::Compare(Compare::Ne, result[1], zero);
+                            let bad = one(builder, *block, bad, metadata)?;
+                            guard(builder, block, bad, invalid, metadata)?;
+                            let same = Op::Compare(Compare::Eq, result[0], zero);
+                            one(builder, *block, same, metadata)?
+                        }
+                        Same::Word => {
+                            let same = Op::Compare(Compare::Eq, left, right);
+                            one(builder, *block, same, metadata)?
+                        }
+                    };
+                    equal = one(builder, *block, Op::Select(equal, same, no), metadata)?;
+                }
+                if *negate {
+                    equal = one(
+                        builder,
+                        *block,
+                        Op::Compare(Compare::Eq, equal, no),
+                        metadata,
+                    )?;
+                }
+                Ok(vec![equal])
+            }
+            &Operation::Trim { callee, invalid } => {
+                let call = Op::Call(callee, vec![self.value(source)]);
+                let result = builder.emit(*block, call, metadata.clone())?;
+                let zero = int(builder, *block, 0, metadata)?;
+                let bad = Op::Compare(Compare::Ne, result[1], zero);
+                let bad = one(builder, *block, bad, metadata)?;
+                guard(builder, block, bad, invalid, metadata)?;
+                Ok(vec![result[0]])
+            }
+            &Operation::SliceBytes {
+                callee,
+                range: [start, end],
+                invalid,
+            } => {
+                let bytes = int(builder, *block, 1, metadata)?;
+                let args = vec![
+                    self.value(source),
+                    self.value(start),
+                    self.value(end),
+                    bytes,
+                ];
+                let result = builder.emit(*block, Op::Call(callee, args), metadata.clone())?;
+                // Zero is a part, one a rejected range and two invalid UTF-8.
+                let two = int(builder, *block, 2, metadata)?;
+                let bad = Op::Compare(Compare::Eq, result[1], two);
+                let bad = one(builder, *block, bad, metadata)?;
+                guard(builder, block, bad, invalid, metadata)?;
+                let tag = one(builder, *block, Op::WrapSub(bytes, result[1]), metadata)?;
+                Ok(vec![tag, result[0]])
+            }
+            Operation::Interpolate {
+                parts,
+                concat,
+                refused,
+            } => {
+                let count = int(builder, *block, parts.len() as i64, metadata)?;
+                let pieces =
+                    self.allocate_rows(builder, block, STRING, count, *refused, metadata)?;
+                let set_text = self.access().set_text;
+                for (at, part) in parts.iter().enumerate() {
+                    let at = int(builder, *block, at as i64, metadata)?;
+                    let field = int(builder, *block, 0, metadata)?;
+                    let (callee, value) = match *part {
+                        Part::Literal(text) => {
+                            let text = one(builder, *block, Op::Text(text.into()), metadata)?;
+                            (set_text, text)
+                        }
+                        Part::Text(slot) => (set_text, self.value(slot)),
+                        Part::Format(callee, slot) => (callee, self.value(slot)),
+                    };
+                    let pieces = self.collection_owners[pieces].1;
+                    let call = Op::Call(callee, vec![pieces, at, field, value]);
+                    let stored = one(builder, *block, call, metadata)?;
+                    let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+                    let bad = one(
+                        builder,
+                        *block,
+                        Op::Compare(Compare::Eq, stored, no),
+                        metadata,
+                    )?;
+                    guard(builder, block, bad, *refused, metadata)?;
+                }
+                let call = Op::Call(*concat, vec![self.collection_owners[pieces].1]);
+                self.build(builder, block, call, Type::TEXT, *refused, metadata)
+            }
+            Operation::MapErr { input, mapper } => {
+                let from = self.shape(source);
+                let values = self.values(source).to_vec();
+                let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
+                let (tag, payload, range) = from.alternative(&ok);
+                let join =
+                    self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+                let is_ok = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                }
+                .tag_test(values[0], tag)?;
+                let yes = builder.block(&[], metadata.clone())?;
+                let no = builder.block(&[], metadata.clone())?;
+                builder.terminate(
+                    *block,
+                    Terminator::Branch(is_ok, Edge::new(yes, []), Edge::new(no, [])),
+                    metadata.clone(),
+                )?;
+                let owners = self.collection_owners.clone();
+                let mut emit = Emit {
+                    builder,
+                    block: yes,
+                    metadata,
+                };
+                let kept = emit.widen(payload, shape.alternative(&ok).1, &values[range])?;
+                let kept = emit.tagged(shape, &ok, kept)?;
+                self.enter_join(builder, yes, &join, kept, metadata)?;
+                self.restore_collection_owners(&owners);
+                let (_, _, range) = from.alternative(&error);
+                self.slots[*input] = Some(values[range].to_vec());
+                let end = self.region_steps(builder, no, mapper.steps.clone())?;
+                let target = shape.alternative(&error).1;
+                let mapped = self.widen(builder, end, mapper.result, target, metadata)?;
+                let mapped = Emit {
+                    builder,
+                    block: end,
+                    metadata,
+                }
+                .tagged(shape, &error, mapped)?;
+                self.enter_join(builder, end, &join, mapped, metadata)?;
+                *block = join.block;
+                self.finish_join(builder, join)
+            }
+            Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
+        }
+    }
+
+    /// Run the body once per item or count. The header and the exit are joins:
+    /// each iteration hands an independent owner of every state lane to the
+    /// next, and the owners it replaces end with the iteration.
+    fn repeat(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        spec: &Repeat<'a>,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let source = self.plan.steps[index].src;
+        let copy = self.steps[index].join;
+        let shape = &self.steps[index].shape;
+        let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
+        let unit = Shape::Empty;
+        let state = spec.state.map_or(&unit, |(state, _)| self.shape(state));
+        let zero = int(builder, *block, 0, metadata)?;
+        if let Some(site) = spec.negative {
+            let negative = Op::Compare(Compare::Lt, self.value(source), zero);
+            let negative = one(builder, *block, negative, metadata)?;
+            guard(builder, block, negative, site, metadata)?;
+        }
+        let exit = self.begin_join(builder, shape.types(), copy, metadata)?;
+        let mut types = vec![Type::I64];
+        types.extend(state.types());
+        let header = self.begin_join(builder, types, copy, metadata)?;
+        let mut enter = vec![zero];
+        if let Some((_, seed)) = spec.state {
+            enter.extend(self.widen(builder, *block, seed, state, metadata)?);
+        }
+        self.enter_join(builder, *block, &header, enter, metadata)?;
+        let top = header.block;
+        let values = self.finish_join(builder, header.clone())?;
+        let (lane, current) = (values[0], &values[1..]);
+        let owners = self.collection_owners.clone();
+        let count = match spec.items {
+            Some((cell, _)) => self.item_count(builder, top, source, cell, metadata)?,
+            None => self.value(source),
+        };
+        let more = one(
+            builder,
+            top,
+            Op::Compare(Compare::Lt, lane, count),
+            metadata,
+        )?;
+        let mut work = builder.block(&[], metadata.clone())?;
+        let done = builder.block(&[], metadata.clone())?;
+        builder.terminate(
+            top,
+            Terminator::Branch(more, Edge::new(work, []), Edge::new(done, [])),
+            metadata.clone(),
+        )?;
+        let finish = |builder: &mut Builder<'_>, block, case: Option<&Case>, values: &[ValueId]| {
+            let mut emit = Emit {
+                builder,
+                block,
+                metadata,
+            };
+            match case {
+                Some(case) => {
+                    let values = emit.widen(state, shape.alternative(case).1, values)?;
+                    emit.tagged(shape, case, values)
+                }
+                None => emit.widen(state, shape, values),
+            }
+        };
+        let last = if spec.fuel {
+            Some(&error)
+        } else {
+            (spec.advance == Advance::Try).then_some(&ok)
+        };
+        let result = finish(builder, done, last, current)?;
+        self.enter_join(builder, done, &exit, result, metadata)?;
+        self.collection_owners.clone_from(&owners);
+
+        if let Some((cell, item)) = spec.items {
+            let negative = Op::Compare(Compare::Lt, lane, zero);
+            let negative = one(builder, work, negative, metadata)?;
+            guard(builder, &mut work, negative, spec.invalid, metadata)?;
+            let map = Map {
+                source,
+                cell,
+                item,
+                body: spec.body,
+            };
+            self.bind_item(builder, &mut work, &map, lane, spec.invalid, metadata)?;
+        }
+        if let Some((slot, _)) = spec.state {
+            self.slots[slot] = Some(current.to_vec());
+        }
+        let next = if spec.advance == Advance::Try {
+            let values =
+                self.result_boundary(builder, &mut work, spec.body, shape, copy, metadata)?;
+            let (tag, payload, range) = shape.alternative(&ok);
+            let good = Emit {
+                builder,
+                block: work,
+                metadata,
+            }
+            .tag_test(values[0], tag)?;
+            let stop = builder.block(&[], metadata.clone())?;
+            work = self.leave(builder, work, good, stop, metadata)?;
+            let before = self.collection_owners.clone();
+            let widened = Emit {
+                builder,
+                block: work,
+                metadata,
+            }
+            .widen(payload, state, &values[range])?;
+            self.enter_join(builder, stop, &exit, values, metadata)?;
+            self.collection_owners = before;
+            widened
+        } else {
+            work = self.region_steps(builder, work, spec.body.steps.clone())?;
+            let result = spec.body.result;
+            match (spec.state, spec.advance) {
+                (None, _) => vec![],
+                (Some(_), Advance::Transition) => {
+                    let from = self.shape(result);
+                    let values = self.values(result).to_vec();
+                    let (flag, _) = from.field(0);
+                    debug_assert_eq!(flag, &Shape::Leaf(Type::BOOL));
+                    let (payload, range) = from.field(1);
+                    let next = Emit {
+                        builder,
+                        block: work,
+                        metadata,
+                    }
+                    .widen(payload, state, &values[range])?;
+                    let no = one(builder, work, Op::Const(Constant::Bool(false)), metadata)?;
+                    let go = Op::Compare(Compare::Eq, values[0], no);
+                    let go = one(builder, work, go, metadata)?;
+                    let stop = builder.block(&[], metadata.clone())?;
+                    work = self.leave(builder, work, go, stop, metadata)?;
+                    let before = self.collection_owners.clone();
+                    let result = finish(builder, stop, spec.fuel.then_some(&ok), &next)?;
+                    self.enter_join(builder, stop, &exit, result, metadata)?;
+                    self.collection_owners = before;
+                    next
+                }
+                (Some(_), _) => self.widen(builder, work, result, state, metadata)?,
+            }
+        };
+        let step = int(builder, work, 1, metadata)?;
+        // The header proved lane < count, so lane + 1 cannot wrap.
+        let mut back = vec![one(builder, work, Op::WrapAdd(lane, step), metadata)?];
+        back.extend(next);
+        self.enter_join(builder, work, &header, back, metadata)?;
+        // Header parameters dominate the exit.
+        self.rebind_collection_owners(owners[..exit.owners].iter().map(|&(_, owner)| owner));
+        *block = exit.block;
+        self.finish_join(builder, exit)
+    }
+
+    /// Continue in a new block while `go` holds, and otherwise in `stop`.
+    fn leave(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        go: ValueId,
+        stop: BlockId,
+        metadata: &Metadata,
+    ) -> Result<BlockId, Error> {
+        let next = builder.block(&[], metadata.clone())?;
+        builder.terminate(
+            block,
+            Terminator::Branch(go, Edge::new(next, []), Edge::new(stop, [])),
+            metadata.clone(),
+        )?;
+        Ok(next)
+    }
+}
+
+fn int(
+    builder: &mut Builder<'_>,
+    block: BlockId,
+    value: i64,
+    metadata: &Metadata,
+) -> Result<ValueId, Error> {
+    one(builder, block, Op::Const(Constant::I64(value)), metadata)
+}

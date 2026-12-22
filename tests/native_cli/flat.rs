@@ -6,6 +6,7 @@ use std::{
 };
 
 type Case = (&'static str, &'static str, &'static [&'static str]);
+pub type Build<'a> = dyn Fn(&str, &Path, &Path, &Path) -> Command + Sync + 'a;
 
 const TABLE_OPERATIONS: &[Case] = &[
     (
@@ -256,12 +257,7 @@ const TEXT_OPERATIONS: &[Case] = &[
     ),
 ];
 
-pub(super) fn verify(
-    root: &Path,
-    backend: &str,
-    tools: &Path,
-    build: &(impl Fn(&str, &Path, &Path, &Path) -> Command + Sync),
-) {
+pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>) {
     let cases: &[Case] = &[
         (
             "flat-get",
@@ -366,104 +362,16 @@ pub(super) fn verify(
             &[r#"[[],""]"#, r#"[[[7,23]],"AΣ İ AΣA"]"#],
         ),
     ];
-    let flat = cases.iter().map(|case| (case, false));
+    let flat = cases.iter().map(|&case| (case, false));
     let compared = SEQUENCE_OPERATIONS
         .iter()
         .chain(TABLE_OPERATIONS)
         .chain(TEXT_OPERATIONS)
-        .map(|case| (case, true));
+        .map(|&case| (case, true));
     let cases: Vec<_> = flat.chain(compared).collect();
-    let check = |&(&(name, source, inputs), compare_stock): &(&Case, bool)| {
-        let source_path = root.join(format!("{name}.tes"));
-        let binary = root.join(format!("{backend}-{name}"));
-        fs::write(&source_path, source).unwrap();
-        success(
-            &build(backend, &source_path, &binary, tools)
-                .output()
-                .unwrap(),
-        );
-        let stock = compare_stock.then(|| {
-            let stock = root.join(format!("{backend}-{name}-stock"));
-            success(
-                &Command::new(TESSERA)
-                    .arg("build")
-                    .arg(&source_path)
-                    .args(["--backend", "rust", "-o"])
-                    .arg(&stock)
-                    .output()
-                    .unwrap(),
-            );
-            stock
-        });
-        for input in inputs {
-            for json in [false, true] {
-                let mut reference = Command::new(TESSERA);
-                reference.arg("run").arg(&source_path);
-                let mut artifact = Command::new(&binary);
-                if json {
-                    reference.arg("--json");
-                    artifact.arg("--json");
-                }
-                let expected = call(&mut reference, tools, input);
-                let actual = call(&mut artifact, tools, input);
-                if let Some(stock) = &stock {
-                    let mut command = Command::new(stock);
-                    if json {
-                        command.arg("--json");
-                    }
-                    let result = call(&mut command, tools, input);
-                    assert_eq!(
-                        (result.status.code(), &result.stdout),
-                        (expected.status.code(), &expected.stdout),
-                        "stock {name} {input} (json={json})",
-                    );
-                    if json && !expected.status.success() {
-                        let diagnostic = |output: &[u8]| -> serde_json::Value {
-                            serde_json::from_slice(output).unwrap()
-                        };
-                        assert_eq!(
-                            diagnostic(&result.stderr),
-                            diagnostic(&expected.stderr),
-                            "stock {name} {input}",
-                        );
-                    } else {
-                        // Stock text locates some arithmetic failures with a
-                        // `line N: ` prefix; the JSON check pins provenance.
-                        let mut text = String::from_utf8(result.stderr).unwrap();
-                        if SEQUENCE_OPERATIONS
-                            .iter()
-                            .chain(TEXT_OPERATIONS)
-                            .any(|case| case.0 == name)
-                            && let Some((line, rest)) =
-                                text.strip_prefix("line ").and_then(|t| t.split_once(": "))
-                            && line.parse::<usize>().is_ok()
-                        {
-                            text = rest.to_owned();
-                        }
-                        assert_eq!(text.as_bytes(), expected.stderr, "stock {name} {input}");
-                    }
-                }
-                assert_eq!(
-                    (actual.status.code(), actual.stdout, actual.stderr),
-                    (expected.status.code(), expected.stdout, expected.stderr),
-                    "{backend} {name} {input} (json={json})",
-                );
-            }
-        }
-    };
-    // Each case has its own files, and most of its time is a stock build.
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    check(case);
-                }
-            });
-        }
-    });
+    compare(root, backend, tools, build, &cases);
 
-    // Nested collections, nested records and masks still refuse
+    // Nested collections and masks still refuse
     // before any artifact is published.
     for (name, source, fragment) in [
         (
@@ -474,32 +382,22 @@ pub(super) fn verify(
         (
             "flat-nested-result",
             "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
-            "unsupported packaged flat collection boundary type",
-        ),
-        (
-            "flat-nested-record",
-            "main(xs) : Seq Int → ⟨a: ⟨b: Seq Int⟩⟩ ← ⟨a: ⟨b: xs⟩⟩\n",
-            "does not publish nested named records",
+            "result type Result (Seq (Seq Int)) Int: native collections require admitted flat",
         ),
         (
             "text-nested",
             "main(m) : Map String (Seq String) → Int ← length(m)\n",
-            "does not support input type Map String (Seq String)",
+            "input type Map String (Seq String): native collections require admitted flat",
         ),
         (
             "text-bool-field",
             "main(xs) : Seq String → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
-            "unsupported packaged flat collection boundary type Seq (String, Bool)",
-        ),
-        (
-            "text-sequence-state",
-            "main(xs) : Seq String → Seq String ← fold((a, w) ↦ [w], xs, xs)\n",
-            "fold state must be unrefined Int, Rune or String",
+            "result type Seq (String, Bool): native collections require admitted flat",
         ),
         (
             "flat-mask-result",
             "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
-            "unsupported packaged flat collection boundary type Seq Bool",
+            "Seq Bool masks are private to one kernel",
         ),
     ] {
         let source_path = root.join(format!("{name}.tes"));
@@ -640,4 +538,109 @@ pub(super) fn verify(
     success(&compile("flat-get", &old_runtime, &older));
     let run = call(&mut Command::new(&output), tools, "[[7,-3],1]");
     assert_eq!(run.stdout, "⟨result: Some(-3)⟩\n".as_bytes());
+}
+
+/// Compare each packaged program with the interpreter, and with a stock build
+/// if asked, for text and JSON output.
+pub fn compare<S: AsRef<str> + Sync>(
+    root: &Path,
+    backend: &str,
+    tools: &Path,
+    build: &Build<'_>,
+    cases: &[((&str, &str, &[S]), bool)],
+) {
+    let check = |&((name, source, inputs), compare_stock): &((&str, &str, &[S]), bool)| {
+        let source_path = root.join(format!("{name}.tes"));
+        let binary = root.join(format!("{backend}-{name}"));
+        fs::write(&source_path, source).unwrap();
+        success(
+            &build(backend, &source_path, &binary, tools)
+                .output()
+                .unwrap(),
+        );
+        let stock = compare_stock.then(|| {
+            let stock = root.join(format!("{backend}-{name}-stock"));
+            success(
+                &Command::new(TESSERA)
+                    .arg("build")
+                    .arg(&source_path)
+                    .args(["--backend", "rust", "-o"])
+                    .arg(&stock)
+                    .output()
+                    .unwrap(),
+            );
+            stock
+        });
+        for (at, input) in inputs.iter().enumerate() {
+            let input = input.as_ref();
+            // `--json` only changes how a failure prints, so one success per
+            // program is enough to compare in both modes.
+            let mut succeeded = false;
+            for json in [true, false] {
+                if succeeded && at != 0 {
+                    break;
+                }
+                let mut reference = Command::new(TESSERA);
+                reference.arg("run").arg(&source_path);
+                let mut artifact = Command::new(&binary);
+                if json {
+                    reference.arg("--json");
+                    artifact.arg("--json");
+                }
+                let expected = call(&mut reference, tools, input);
+                let actual = call(&mut artifact, tools, input);
+                succeeded = expected.status.success();
+                if let Some(stock) = &stock {
+                    let mut command = Command::new(stock);
+                    if json {
+                        command.arg("--json");
+                    }
+                    let result = call(&mut command, tools, input);
+                    assert_eq!(
+                        (result.status.code(), &result.stdout),
+                        (expected.status.code(), &expected.stdout),
+                        "stock {name} {input} (json={json})",
+                    );
+                    if json && !expected.status.success() {
+                        let diagnostic = |output: &[u8]| -> serde_json::Value {
+                            serde_json::from_slice(output).unwrap()
+                        };
+                        assert_eq!(
+                            diagnostic(&result.stderr),
+                            diagnostic(&expected.stderr),
+                            "stock {name} {input}",
+                        );
+                    } else {
+                        // Stock text locates some arithmetic failures with a
+                        // `line N: ` prefix; the JSON check pins provenance.
+                        let mut text = String::from_utf8(result.stderr).unwrap();
+                        if !TABLE_OPERATIONS.iter().any(|case| case.0 == name)
+                            && let Some((line, rest)) =
+                                text.strip_prefix("line ").and_then(|t| t.split_once(": "))
+                            && line.parse::<usize>().is_ok()
+                        {
+                            text = rest.to_owned();
+                        }
+                        assert_eq!(text.as_bytes(), expected.stderr, "stock {name} {input}");
+                    }
+                }
+                assert_eq!(
+                    (actual.status.code(), actual.stdout, actual.stderr),
+                    (expected.status.code(), expected.stdout, expected.stderr),
+                    "{backend} {name} {input} (json={json})",
+                );
+            }
+        }
+    };
+    // Each case has its own files, and most of its time is a stock build.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    check(case);
+                }
+            });
+        }
+    });
 }

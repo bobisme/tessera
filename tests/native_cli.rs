@@ -15,6 +15,8 @@ mod provider;
 mod snapshots;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
+#[path = "native_cli/values.rs"]
+mod values;
 
 use std::{
     collections::BTreeMap,
@@ -217,11 +219,6 @@ const REFUSED_PRODUCTS: &[(&str, &str, &str)] = &[
         "main(a,b) : Vec Int n × Vec Int m → (Vec Int n, Vec Int m) ← (a, b)\n",
         "native arrays require one flat result or a flat named record",
     ),
-    (
-        "owned-field",
-        "main(s) : String → ⟨a: String ∥ n: Int⟩ ← ⟨a: s ∥ n: length s⟩\n",
-        "native SSA requires one scalar result",
-    ),
 ];
 
 /// Sources, a runtime package and tool directories without a Rust toolchain.
@@ -398,6 +395,9 @@ macro_rules! on_each_backend {
 
 on_each_backend! {
     flat_collections,
+    general_values,
+    value_equality,
+    value_flow,
     contract_programs,
     task_programs,
     ordered_provider,
@@ -418,6 +418,28 @@ fn flat_collections(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     flat::verify(packaged.root(), backend, path, &build);
+}
+
+fn general_values(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    values::verify(packaged.root(), backend, path, &build);
+}
+
+fn value_equality(packaged: &Packaged, backend: &str, path: &Path) {
+    value_matrix(packaged, backend, path, "equal-");
+}
+
+fn value_flow(packaged: &Packaged, backend: &str, path: &Path) {
+    value_matrix(packaged, backend, path, "flow-");
+}
+
+fn value_matrix(packaged: &Packaged, backend: &str, path: &Path, part: &str) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    values::verify_matrix(packaged.root(), backend, path, &build, part);
 }
 
 fn contract_programs(packaged: &Packaged, backend: &str, path: &Path) {

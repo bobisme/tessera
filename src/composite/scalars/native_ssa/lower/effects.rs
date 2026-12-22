@@ -162,7 +162,7 @@ impl Lowering<'_> {
                 // The lexical Result boundary catches callback `?` before
                 // finalizing the scope. Checked failures unwind at invocation.
                 let mut end = body_entry;
-                let value = self.result_boundary(builder, &mut end, body, shape, metadata)?;
+                let value = self.result_boundary(builder, &mut end, body, shape, None, metadata)?;
                 let error_lane = shape.alternative(&Case::Sum(SumCase::Err)).2.start;
                 let close = integer(builder, end, 1, metadata)?;
                 let args = vec![context, site, close, value[0], value[error_lane]];

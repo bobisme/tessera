@@ -751,10 +751,8 @@ impl Unary {
                 };
                 if (lo..=hi).contains(&x) {
                     Ok(Int(x))
-                } else if (lo, hi) == (0, 255) {
-                    Err("value outside Byte range 0..255".into())
                 } else {
-                    Err(format!("value outside Int range {lo}..{hi}"))
+                    Err(range_message((lo, hi)))
                 }
             }
             (Self::ToReal, Int(x)) => Ok(Real(x as f64)),
@@ -768,6 +766,14 @@ impl Unary {
             (Self::Sqrt, _) => Err("sqrt of a negative number".into()),
             _ => unreachable!("checked scalar operand"),
         }
+    }
+}
+
+pub(super) fn range_message((lo, hi): (i64, i64)) -> String {
+    if (lo, hi) == (0, 255) {
+        "value outside Byte range 0..255".into()
+    } else {
+        format!("value outside Int range {lo}..{hi}")
     }
 }
 

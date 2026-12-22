@@ -167,7 +167,7 @@ fn runtime_words_split_at_the_production_whitespace() {
     let production = icu_properties::CodePointSetData::new::<icu_properties::props::WhiteSpace>();
     for rune in '\0'..=char::MAX {
         assert_eq!(
-            rows_v1::whitespace(rune),
+            utf8_v1::whitespace(rune),
             production.contains(rune),
             "{rune:?}"
         );
@@ -365,74 +365,104 @@ pub(in crate::composite::scalars::native_ssa) fn compare(
     end: &str,
     cases: &[Value],
 ) {
+    compare_in(false, source, params, layout, end, cases);
+}
+
+/// [`compare`], in the general value profile if `values`.
+pub(in crate::composite::scalars::native_ssa) fn compare_in(
+    values: bool,
+    source: &str,
+    params: &[&str],
+    layout: &[Leaf],
+    end: &str,
+    cases: &[Value],
+) {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(dir.path(), source);
     let reference = linked.scalar_plan().unwrap();
-    linked
-        .with_native_tables(|checked: StorageVerified<'_>, entry| {
-            let module = checked.ssa();
-            let mut admitted = native_ssa::sequence::admitted(module);
-            admitted.extend(native_ssa::text::admitted(module));
-            admitted.extend(native_ssa::rows::admitted(module));
-            let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
-            let mut fixture = String::from("#![allow(dead_code, unused, dropping_copy_types)]\n");
-            for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
-                let path = runtime.join(format!("{name}.rs"));
-                writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
-            }
-            writeln!(fixture, "unsafe extern \"C\" {{ #[link_name = \"tessera_fn_{}\"] fn tessera_fn(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}", entry.0).unwrap();
-            fixture.push_str(HARNESS);
-            let words = layout.iter().map(|leaf| widths(leaf.1)).sum::<usize>() + 1;
-            let described: Vec<_> = layout
-                .iter()
-                .map(|&(prefix, ty)| {
-                    let inner = ty.trim_start_matches('?');
-                    let rows = !span(inner) && inner.contains(' ');
-                    (prefix, ty, if rows { schema(inner) } else { 0 })
-                })
-                .collect();
-            writeln!(fixture, "let layout = &{described:?};").unwrap();
-            for input in cases {
-                fixture.push_str("{ let start = counts();\n");
-                arguments(&mut fixture, params, input);
-                writeln!(fixture, "let before = counts(); let mut out = [71u64; {words}]; let mut failure = [91,92,93,94];").unwrap();
-                let result = reference.scalar_plan().run_ordered(&input.to_string(), false, None, true, false);
-                match result {
-                    Ok((output, warnings)) => {
-                        assert!(warnings.is_empty(), "{warnings:?}");
-                        let expected = output.trim_end().strip_suffix(end).unwrap_or_else(|| panic!("{output}"));
-                        fixture.push_str("assert_eq!(invoke(&args, &mut out, &mut failure), 0); assert_eq!(failure, [91,92,93,94]);\n");
-                        // Published owners outlive the inputs.
-                        for n in 0..params.len() {
-                            writeln!(fixture, "drop(input{n});").unwrap();
-                        }
-                        writeln!(fixture, "assert_eq!(take(&out, layout), {expected:?}); balanced(start);").unwrap();
+    let consume = |checked: StorageVerified<'_>, entry: FunctionId| {
+        let module = checked.ssa();
+        let mut admitted = native_ssa::sequence::admitted(module);
+        admitted.extend(native_ssa::text::admitted(module));
+        admitted.extend(native_ssa::rows::admitted(module));
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
+        let mut fixture = String::from("#![allow(dead_code, unused, dropping_copy_types)]\n");
+        for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
+            let path = runtime.join(format!("{name}.rs"));
+            writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
+        }
+        writeln!(fixture, "unsafe extern \"C\" {{ #[link_name = \"tessera_fn_{}\"] fn tessera_fn(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}", entry.0).unwrap();
+        fixture.push_str(HARNESS);
+        let words = layout.iter().map(|leaf| widths(leaf.1)).sum::<usize>() + 1;
+        let described: Vec<_> = layout
+            .iter()
+            .map(|&(prefix, ty)| {
+                let inner = ty.trim_start_matches('?');
+                let rows = !span(inner) && inner.contains(' ');
+                (prefix, ty, if rows { schema(inner) } else { 0 })
+            })
+            .collect();
+        writeln!(fixture, "let layout = &{described:?};").unwrap();
+        for input in cases {
+            fixture.push_str("{ let start = counts();\n");
+            arguments(&mut fixture, params, input);
+            writeln!(fixture, "let before = counts(); let mut out = [71u64; {words}]; let mut failure = [91,92,93,94];").unwrap();
+            let result =
+                reference
+                    .scalar_plan()
+                    .run_ordered(&input.to_string(), false, None, true, false);
+            match result {
+                Ok((output, warnings)) => {
+                    assert!(warnings.is_empty(), "{warnings:?}");
+                    let expected = output
+                        .trim_end()
+                        .strip_suffix(end)
+                        .unwrap_or_else(|| panic!("{output}"));
+                    fixture.push_str("assert_eq!(invoke(&args, &mut out, &mut failure), 0); assert_eq!(failure, [91,92,93,94]);\n");
+                    // Published owners outlive the inputs.
+                    for n in 0..params.len() {
+                        writeln!(fixture, "drop(input{n});").unwrap();
                     }
-                    Err(failure) => {
-                        let expected = linked.execution_failure(failure);
-                        let lanes = lanes(&expected);
-                        let site = (0..module.failure_sites.len())
-                            .find(|&site| linked.native_sequence_failure(module, SiteId(site), &lanes).as_ref() == Some(&expected))
-                            .unwrap_or_else(|| panic!("{expected:?}\n{}", module.dump(None)));
-                        writeln!(fixture, "assert_eq!(invoke(&args, &mut out, &mut failure), 1); assert_eq!(out, [71; {words}]); assert_eq!(failure, {}); balanced(before);", failure_words(site, &lanes)).unwrap();
-                    }
+                    writeln!(
+                        fixture,
+                        "assert_eq!(take(&out, layout), {expected:?}); balanced(start);"
+                    )
+                    .unwrap();
                 }
-                fixture.push_str("}\n");
+                Err(failure) => {
+                    let expected = linked.execution_failure(failure);
+                    let lanes = lanes(&expected);
+                    // An inlined helper has one equal site for each call.
+                    let sites: Vec<_> = (0..module.failure_sites.len())
+                        .filter(|&site| {
+                            linked
+                                .native_sequence_failure(module, SiteId(site), &lanes)
+                                .as_ref()
+                                == Some(&expected)
+                        })
+                        .map(|site| failure_words(site, &lanes))
+                        .collect();
+                    assert!(!sites.is_empty(), "{expected:?}\n{}", module.dump(None));
+                    writeln!(fixture, "assert_eq!(invoke(&args, &mut out, &mut failure), 1); assert_eq!(out, [71; {words}]); assert!([{}].contains(&failure), \"{{failure:?}}\"); balanced(before);", sites.join(", ")).unwrap();
+                }
             }
-            let aborts: Vec<_> = module
-                .failure_sites
-                .iter()
-                .enumerate()
-                .filter(|(_, site)| site.class == FailureClass::HostAbort)
-                .map(|(index, _)| index)
-                .collect();
-            let succeeds = |case: &&Value| {
-                let plan = reference.scalar_plan();
-                plan.run_ordered(&case.to_string(), false, None, true, false).is_ok()
-            };
-            let last = cases.iter().rfind(succeeds).expect("a case that succeeds");
-            arguments(&mut fixture, params, last);
-            writeln!(
+            fixture.push_str("}\n");
+        }
+        let aborts: Vec<_> = module
+            .failure_sites
+            .iter()
+            .enumerate()
+            .filter(|(_, site)| site.class == FailureClass::HostAbort)
+            .map(|(index, _)| index)
+            .collect();
+        let succeeds = |case: &&Value| {
+            let plan = reference.scalar_plan();
+            plan.run_ordered(&case.to_string(), false, None, true, false)
+                .is_ok()
+        };
+        let last = cases.iter().rfind(succeeds).expect("a case that succeeds");
+        arguments(&mut fixture, params, last);
+        writeln!(
                 fixture,
                 r#"
     let aborts: &[u64] = &{aborts:?};
@@ -457,9 +487,14 @@ pub(in crate::composite::scalars::native_ssa) fn compare(
 }}"#
             )
             .unwrap();
-            run_fixture(dir.path(), module, &admitted, fixture);
-        })
-        .unwrap_or_else(|failure| panic!("{source}\n{failure:?}"));
+        run_fixture(dir.path(), module, &admitted, fixture);
+    };
+    if values {
+        linked.with_native_values(consume)
+    } else {
+        linked.with_native_tables(consume)
+    }
+    .unwrap_or_else(|failure| panic!("{source}\n{failure:?}"));
 }
 
 const HEAD: &str = "use std.collections as c\nuse std.seq as seq\nuse std.text (lower, words)\n";
@@ -811,6 +846,53 @@ fn indexed_tables_follow_production_through_every_change() {
                     let args = [table.handle(), other.handle()].concat();
                     assert_eq!(call(rows_v1::nc_rows_equal_v1, &args), [1]);
                 }
+            }
+        }
+    }
+}
+
+/// Sequence equality is ordered whether or not a block carries an index, and
+/// table equality is not.
+#[test]
+fn only_table_equality_ignores_order() {
+    let row = |key, value| [Cell::Text(key), Cell::Word(value)];
+    let schema = schema("Seq (String, Int)");
+    let [a, b, c, other] = [row("é", 1), row("", 2), row("é", 2), row("x", 1)];
+    let cases: &[&[_]] = &[
+        &[],
+        &[a],
+        &[a, b],
+        &[b, a],
+        &[a, a, b],
+        &[a, b, b],
+        &[c, b],
+        &[a, b, other],
+    ];
+    let distinct = |rows: &[[Cell<'_>; 2]]| {
+        (1..rows.len()).all(|n| !rows[..n].iter().any(|r| r[0] == rows[n][0]))
+    };
+    let blocks = |rows: &[[Cell<'static>; 2]]| {
+        let plain = Block::collect(schema, rows.len(), rows.to_vec().into_iter()).unwrap();
+        // The entries of a table keep its block, index included.
+        let table = distinct(rows)
+            .then(|| Block::table(schema, rows.len(), rows.to_vec().into_iter()).unwrap());
+        (plain, table)
+    };
+    for left in cases {
+        for right in cases {
+            let (a, b) = (blocks(left), blocks(right));
+            let args = |a: &Block, b: &Block| [a.handle(), b.handle()].concat();
+            for a in [Some(&a.0), a.1.as_ref()].into_iter().flatten() {
+                for b in [Some(&b.0), b.1.as_ref()].into_iter().flatten() {
+                    let same: [u64; 1] = call(rows_v1::nc_rows_same_v1, &args(a, b));
+                    assert_eq!(same, [u64::from(left == right)], "{left:?} {right:?}");
+                }
+            }
+            if let (Some(a), Some(b)) = (&a.1, &b.1) {
+                let permuted =
+                    left.len() == right.len() && left.iter().all(|row| right.contains(row));
+                let equal: [u64; 1] = call(rows_v1::nc_rows_equal_v1, &args(a, b));
+                assert_eq!(equal, [u64::from(permuted)], "{left:?} {right:?}");
             }
         }
     }

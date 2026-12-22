@@ -634,7 +634,17 @@ pub unsafe extern "C" fn nc_rows_find_v1(args: *const u64, out: *mut u64, _: *mu
     0
 }
 
-/// Table equality ignores order; keys are unique.
+/// Whether two sequences hold equal rows in the same order. Either may share
+/// a table's block, whose index has no part in this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_same_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [a, a_count, b, b_count] = unsafe { args.cast::<[u64; 4]>().read() };
+    let (a, b) = unsafe { (Rows::read(a, a_count), Rows::read(b, b_count)) };
+    unsafe { out.write((a.len == b.len && a.rows().eq(b.rows())).into()) };
+    0
+}
+
+/// Table equality ignores order; keys are unique. Both blocks need their index.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_equal_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [a, a_count, b, b_count] = unsafe { args.cast::<[u64; 4]>().read() };
@@ -742,17 +752,11 @@ pub unsafe extern "C" fn nc_rows_runes_v1(args: *const u64, out: *mut u64, _: *m
     unsafe { publish(Block::collect(RUNE, runes.clone().count(), runes), out) }
 }
 
-/// The Unicode White_Space property, a stable set of 25 scalars.
-pub(super) fn whitespace(ch: char) -> bool {
-    matches!(ch, '\t'..='\r' | ' ' | '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
-        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_words_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
     let words = unsafe { text(address, bytes) }
-        .split(whitespace as fn(char) -> bool)
+        .split(utf8_v1::whitespace as fn(char) -> bool)
         .filter(|word| !word.is_empty())
         .map(|word| [Cell::Text(word), NONE]);
     unsafe { publish(Block::collect(STRING, words.clone().count(), words), out) }
@@ -880,4 +884,79 @@ pub unsafe extern "C" fn nc_rows_sorted_v1(args: *const u64, out: *mut u64, _: *
     }
     unsafe { out.cast::<[u64; 3]>().write(result) };
     0
+}
+
+/// The exact, left-to-right pieces between a nonempty separator.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes, separator, separator_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+    let (text, separator) = unsafe { (text(address, bytes), text(separator, separator_bytes)) };
+    let pieces = text.split(separator).map(|piece| [Cell::Text(piece), NONE]);
+    unsafe { publish(Block::collect(STRING, pieces.clone().count(), pieces), out) }
+}
+
+/// The UTF-8 byte offset of every scalar and of the end, as a `Seq Int` span.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_offsets_v1(
+    args: *const u64,
+    out: *mut u64,
+    fail: *mut u64,
+) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let text = unsafe { text(address, bytes) };
+    let count = text.chars().count() as u64 + 1;
+    unsafe { sequence_i64_v1::nc_seq_i64_alloc_v1(&raw const count, out, fail) };
+    let span = unsafe { out.read() } as *mut i64;
+    if !span.is_null() {
+        let offsets = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+        for (i, at) in offsets.enumerate() {
+            unsafe { span.add(i).write(at as i64) };
+        }
+    }
+    0
+}
+
+/// `(address, bytes, refused)`: the String cells of a one-field collection,
+/// concatenated in the order they were written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_concat_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    let arena = unsafe { Rows::read(address, count) }.arena;
+    let words = [arena.as_ptr() as u64, arena.len() as u64];
+    unsafe { utf8_v1::nc_utf8_copy_v1(words.as_ptr(), out, ptr::null_mut()) };
+    let refused = unsafe { out.add(2) };
+    unsafe { refused.write(u64::from(refused.read() != 0)) };
+    0
+}
+
+/// Write the interpreter's text of a scalar into a String cell. Returns
+/// whether it was stored; a refusal leaves the block valid.
+unsafe fn format_cell(args: *const u64, out: *mut u64, value: impl fmt::Display) -> u32 {
+    use fmt::Write;
+    let [address, count, row, field] = unsafe { args.cast::<[u64; 4]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let mut text = Json(String::new());
+    let stored = write!(text, "{value}").is_ok()
+        && block.set(row as usize, field as usize, Cell::Text(&text.0));
+    unsafe { out.write(stored.into()) };
+    0
+}
+
+macro_rules! format_cells {
+    ($($name:ident: $word:ident => $value:expr;)*) => {$(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+            let $word = unsafe { args.add(4).read() };
+            unsafe { format_cell(args, out, $value) }
+        }
+    )*};
+}
+
+format_cells! {
+    nc_rows_format_i64_v1: word => word as i64;
+    nc_rows_format_bool_v1: word => word != 0;
+    nc_rows_format_rune_v1: word =>
+        char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
+    nc_rows_format_f32_v1: word => f32::from_bits(word as u32);
+    nc_rows_format_f64_v1: word => f64::from_bits(word);
 }

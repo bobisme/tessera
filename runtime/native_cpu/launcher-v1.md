@@ -200,6 +200,22 @@ result block must describe the expected schema, carry an index if it is a map
 or set, and stay within its own arena, or nothing is published; a block that
 does not describe itself is not freed.
 
+The `flat-values` feature adds nested layouts for results and for arguments:
+unit, bounded Int, rank-one Int arrays with an optional extent, tuples,
+records, `Option`, `Result` and variants. Tag 21 introduces one, and tags 22
+to 28 describe its parts; an argument whose tag is 21 has its layout after the
+result's. A value that an earlier feature can describe has only its earlier
+encoding. The decoder bounds depth and node count. The launcher first
+takes ownership of every lane, then checks each case index and that inactive
+lanes are zero or empty, and formats the whole result before it writes
+anything. The result of `main`
+has its own layout form (2, for a `Result` only): a returned `Err` exits with
+status 1 and a `returned_error` diagnostic, as in the interpreter. Any other
+entry prints its `Err` as data. Variant arguments are refused with the
+interpreter's message, since only a program can construct them. The feature
+also adds the extent-mismatch diagnostic and the text helpers for trimming,
+splitting and interpolation.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved
@@ -217,6 +233,7 @@ cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_table_i64_pair_v1 \
   -Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1 \
   -Wl,-u,nc_rows_set_text_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1 \
+  -Wl,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1 \
   -Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1 \
   -Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"

@@ -98,6 +98,23 @@ pub unsafe extern "C" fn nc_utf8_slice_v1(args: *const u64, out: *mut u64, _: *m
     unsafe { write(out, result) }
 }
 
+/// A view without the Unicode White_Space at either end.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_trim_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let result = unsafe { text(address, bytes) }.map_or([0, 0, INVALID_UTF8], |s| {
+        let part = s.trim_matches(whitespace);
+        [part.as_ptr() as u64, part.len() as u64, VALID]
+    });
+    unsafe { write(out, result) }
+}
+
+/// The Unicode White_Space property, a stable set of 25 scalars.
+pub(super) fn whitespace(ch: char) -> bool {
+    matches!(ch, '\t'..='\r' | ' ' | '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_copy_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };

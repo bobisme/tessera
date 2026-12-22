@@ -31,6 +31,15 @@ pub(super) struct Wrappers {
 }
 
 impl Wrappers {
+    pub(super) fn none(plan: &super::super::Plan) -> Self {
+        let n = plan.slots.len();
+        Self {
+            slots: vec![Slot::Ordinary; n],
+            split: vec![None; n],
+            uses: vec![0; n],
+        }
+    }
+
     pub(super) fn build(plan: &super::super::Plan) -> Self {
         let n = plan.slots.len();
         let mut uses = vec![0; n];

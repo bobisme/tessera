@@ -1,4 +1,4 @@
-use super::{Builder, Lowering, ResultBoundary};
+use super::{Builder, Lowering, Publication, ResultBoundary, sequence};
 use crate::composite::scalars::{
     Block, Scalar, ScalarOp, Sum, TextOp,
     native_ssa::aggregate::{Case, Emit, Shape},
@@ -89,7 +89,8 @@ impl<'a> Lowering<'a> {
                     .get(&index)
                     .filter(|call| call.environment_words.is_none())
                 else {
-                    return self.result_boundary(builder, block, body, shape, metadata);
+                    let copy = prepared.join;
+                    return self.result_boundary(builder, block, body, shape, copy, metadata);
                 };
                 self.outlined_call(builder, block, index, call)
             }
@@ -108,6 +109,9 @@ impl<'a> Lowering<'a> {
             ScalarOp::Sum(Sum::GetOr(fallback)) => {
                 let (tag, payload, range) =
                     self.shape(source).alternative(&Case::Sum(SumCase::Some));
+                if prepared.join.is_some() {
+                    return self.fallback(builder, block, index, *fallback);
+                }
                 let mut emit = Emit {
                     builder,
                     block: *block,
@@ -146,20 +150,60 @@ impl<'a> Lowering<'a> {
         block: &mut BlockId,
         body: &Block,
         shape: &'a Shape,
+        copy: Option<sequence::Publication>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let join = builder.block(&shape.types(), metadata.clone())?;
-        let outer = self.boundary.replace(ResultBoundary::Join(join, shape));
+        let join = self.begin_join(builder, shape.types(), copy, metadata)?;
+        let outer = self
+            .boundary
+            .replace(ResultBoundary::Join(join.clone(), shape));
         let end = self.region_steps(builder, *block, body.steps.clone())?;
         self.boundary = outer;
         let normal = self.widen(builder, end, body.result, shape, metadata)?;
+        self.enter_join(builder, end, &join, normal, metadata)?;
+        *block = join.block;
+        self.finish_join(builder, join)
+    }
+
+    /// Select a payload or its evaluated fallback when either owns storage.
+    fn fallback(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        fallback: usize,
+    ) -> Result<Vec<ValueId>, Error> {
+        let source = self.plan.steps[index].src;
+        let metadata = &self.steps[index].metadata;
+        let shape = &self.steps[index].shape;
+        let (tag, payload, range) = self.shape(source).alternative(&Case::Sum(SumCase::Some));
+        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+        let selected = Emit {
+            builder,
+            block: *block,
+            metadata,
+        }
+        .tag_test(self.value(source), tag)?;
+        let yes = builder.block(&[], metadata.clone())?;
+        let no = builder.block(&[], metadata.clone())?;
         builder.terminate(
-            end,
-            Terminator::Jump(Edge::new(join, normal)),
+            *block,
+            Terminator::Branch(selected, Edge::new(yes, []), Edge::new(no, [])),
             metadata.clone(),
         )?;
-        *block = join;
-        Ok(builder.params(join)?.to_vec())
+        let owners = self.collection_owners.clone();
+        let kept = Emit {
+            builder,
+            block: yes,
+            metadata,
+        }
+        .widen(payload, shape, &self.values(source)[range])?;
+        self.enter_join(builder, yes, &join, kept, metadata)?;
+        self.collection_owners = owners;
+        let other = self.widen(builder, no, fallback, shape, metadata)?;
+        self.enter_join(builder, no, &join, other, metadata)?;
+        *block = join.block;
+        self.finish_join(builder, join)
     }
 
     fn propagate(
@@ -171,12 +215,13 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, Error> {
         let boundary = self
             .boundary
+            .clone()
             .expect("typed result propagation has a boundary");
-        let target = match boundary {
-            ResultBoundary::Join(_, target) | ResultBoundary::Publish(_, target) => target,
+        let target = match &boundary {
+            ResultBoundary::Join(_, target) | ResultBoundary::Publish(_, target) => *target,
         };
         let shape = self.shape(source);
-        let values = self.values(source);
+        let values = self.values(source).to_vec();
         let (ok, _, success) = shape.alternative(&Case::Sum(SumCase::Ok));
         let condition = Emit {
             builder,
@@ -202,11 +247,14 @@ impl<'a> Lowering<'a> {
         let payload = emit.widen(actual, expected, &values[range])?;
         let result = emit.tagged(target, &error, payload)?;
         match boundary {
-            ResultBoundary::Join(join, _) => builder.terminate(
-                early,
-                Terminator::Jump(Edge::new(join, result)),
-                metadata.clone(),
-            )?,
+            ResultBoundary::Join(join, _) => {
+                let owners = self.collection_owners.clone();
+                self.enter_join(builder, early, &join, result, metadata)?;
+                self.collection_owners = owners;
+            }
+            ResultBoundary::Publish(Publication::Sequence(copy, types), _) => {
+                self.publish_spans(builder, early, result, copy, types, metadata)?
+            }
             ResultBoundary::Publish(publication, _) => {
                 publication.emit(builder, early, result, metadata)?
             }
@@ -259,7 +307,12 @@ impl<'a> Lowering<'a> {
             // The frontend proved exhaustiveness, so an unguarded last arm
             // matches if all preceding arms failed.
             let last = index + 1 == branch.arms.len();
-            let (entry, mut miss) = if last && !arm.guarded {
+            let always = if arm.guarded {
+                irrefutable(&arm.pattern)
+            } else {
+                last
+            };
+            let (entry, mut miss) = if always {
                 (current, None)
             } else {
                 let miss = builder.block(&[], metadata.clone())?;
@@ -278,18 +331,21 @@ impl<'a> Lowering<'a> {
                 let selected = builder.block(&[], metadata.clone())?;
                 // A loop in the guard moves the live owners, so the next arm
                 // takes them as parameters from both ways of missing.
-                let missed = miss.expect("guarded arm has a next arm");
-                let (next, args) = if owners.is_empty() {
+                let (next, args) = if let Some(missed) = miss
+                    && owners.is_empty()
+                {
                     (missed, vec![])
                 } else {
                     let types: Vec<_> = owners.iter().map(|&(ty, _)| ty).collect();
                     let next = builder.block(&types, metadata.clone())?;
-                    let before: Vec<_> = owners.iter().map(|&(_, owner)| owner).collect();
-                    builder.terminate(
-                        missed,
-                        Terminator::Jump(Edge::new(next, before)),
-                        metadata.clone(),
-                    )?;
+                    if let Some(missed) = miss {
+                        let before: Vec<_> = owners.iter().map(|&(_, owner)| owner).collect();
+                        builder.terminate(
+                            missed,
+                            Terminator::Jump(Edge::new(next, before)),
+                            metadata.clone(),
+                        )?;
+                    }
                     let after = self.collection_owners.iter().map(|&(_, owner)| owner);
                     (next, after.collect())
                 };
@@ -322,6 +378,16 @@ impl<'a> Lowering<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether matching emits no test, so that only a guard can reject the arm.
+fn irrefutable(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Any | Pattern::Unit => true,
+        Pattern::Tuple(fields) => fields.iter().all(irrefutable),
+        Pattern::Record(fields) => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
+        _ => false,
     }
 }
 

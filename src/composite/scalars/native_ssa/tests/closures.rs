@@ -164,7 +164,7 @@ fn rejects_buffer_capture_before_consuming_native_ssa() {
     .unwrap();
     let linked = Project::load(&path).unwrap().link().unwrap();
     let error = linked
-        .with_native_ssa_launcher(|_, _, _| panic!("buffer capture reached emission"))
+        .with_native_aggregates(|_, _| panic!("buffer capture reached emission"))
         .unwrap_err();
     assert_eq!(error.class, crate::FailureClass::UnsupportedTarget);
     assert!(error.message.contains("cannot capture a buffer"), "{error}");

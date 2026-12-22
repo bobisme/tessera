@@ -14,16 +14,21 @@ pub(super) fn is_sequence(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(item) if **item == Kind::INT)
 }
 
-/// Typed Int literals of a static extent share the owned Seq Int storage.
-/// They never cross the packaged boundary; only internal steps admit them.
+/// Rank-one Int arrays share the Seq Int storage; the span carries the extent.
 pub(super) fn is_flat(kind: &Kind) -> bool {
     is_sequence(kind)
-        || matches!(kind, Kind::Dense(cell, shape) if matches!(**cell, Kind::Int(_)) && matches!(**shape, [Some(_)]))
+        || matches!(kind, Kind::Dense(cell, shape) if matches!(**cell, Kind::Int(_)) && shape.len() == 1)
+}
+
+/// A rank-one Int array of any extent. Its span carries the length.
+pub(super) fn is_vector(kind: &Kind) -> bool {
+    matches!(kind, Kind::Dense(cell, shape) if **cell == Kind::INT && shape.len() == 1)
 }
 
 /// A Bool per word, zero or one. It never crosses the entry boundary.
 pub(super) fn is_mask(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(item) if **item == Kind::Bool)
+        || matches!(kind, Kind::Dense(cell, shape) if **cell == Kind::Bool && shape.len() == 1)
 }
 
 pub(super) fn is_span(kind: &Kind, tables: bool) -> bool {
@@ -66,7 +71,7 @@ pub(super) enum Cell {
 }
 
 impl Cell {
-    fn of(kind: &Kind) -> Option<Self> {
+    pub(super) fn of(kind: &Kind) -> Option<Self> {
         if is_flat(kind) {
             Some(Self::Int)
         } else if is_mask(kind) {
@@ -79,7 +84,7 @@ impl Cell {
     }
 
     /// Whether a callback result of this kind fills the cell.
-    fn accepts(self, kind: &Kind) -> bool {
+    pub(super) fn accepts(self, kind: &Kind) -> bool {
         match self {
             Self::Int => kind.integer(),
             Self::Bool => *kind == Kind::Bool,
@@ -212,7 +217,7 @@ fn refuse(step: &Step, origin: &Origin, reason: &str) -> ExecutionFailure {
     failure
 }
 
-fn allocation(
+pub(super) fn allocation(
     step: &Step,
     origin: &Origin,
     module: &mut Module,
@@ -276,6 +281,14 @@ fn arguments_inside(plan: &Plan, body: &Block) -> bool {
         .any(|nested| matches!(nested.op, ScalarOp::Argument(_)))
 }
 
+/// The narrow loops do not read entry arguments inside their body.
+pub(super) fn arguments_inside_step(plan: &Plan, step: &Step) -> bool {
+    step.op
+        .nested()
+        .iter()
+        .any(|body| arguments_inside(plan, body))
+}
+
 fn spans_inside(plan: &Plan, steps: std::ops::Range<usize>) -> bool {
     plan.slots[steps.start + 1..=steps.end]
         .iter()
@@ -291,7 +304,14 @@ pub(super) fn operation<'a>(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
-    if matches!(step.op, ScalarOp::MapItem | ScalarOp::LoopInput { .. }) {
+    if matches!(
+        step.op,
+        ScalarOp::MapItem
+            | ScalarOp::LoopInput { .. }
+            | ScalarOp::MapErrInput
+            | ScalarOp::FoldItem
+            | ScalarOp::FoldState
+    ) {
         return Ok(Some(Operation::CallbackInput));
     }
     let result = &plan.slots[index + 1];
@@ -623,6 +643,8 @@ pub(crate) enum Dynamic {
     Slice,
     /// Two lanes: the mask and source lengths.
     Filter,
+    /// Two lanes: the length and the expected extent.
+    Shape,
 }
 
 impl Dynamic {
@@ -630,6 +652,11 @@ impl Dynamic {
         let site = module.failure_sites.get(site.0)?;
         if site.message.is_some() {
             return None;
+        }
+        if site.class == FailureClass::Precondition
+            && ["constructor", "type ascription"].contains(&site.operation.as_str())
+        {
+            return Some(Self::Shape);
         }
         [
             (TextOp::Index, FailureClass::Bounds, Self::Index),
@@ -661,6 +688,9 @@ pub(in crate::composite) fn failure(
         }
         (Some(Dynamic::Filter), &[mask, items]) => {
             value_ops::filter_length_message(mask as usize, items as usize)
+        }
+        (Some(Dynamic::Shape), &[length, extent]) => {
+            format!("shape [{length}] does not match expected [{extent}]")
         }
         _ => return None,
     };

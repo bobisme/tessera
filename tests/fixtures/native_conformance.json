@@ -172,10 +172,20 @@
         {"args": [], "input": "[\"abc\",\"\"]"},
         {"args": [], "input": "[\"😀😀é\",\"😀\"]"}
       ]
+    },
+    {
+      "name": "to-byte",
+      "source": "f(n) : Int → Int ← toByte(n)\n",
+      "cases": [
+        {"args": [], "input": "7"},
+        {"args": [], "input": "0"},
+        {"args": [], "input": "255"},
+        {"args": [], "input": "256", "failure": true},
+        {"args": [], "input": "-1", "failure": true}
+      ]
     }
   ],
   "unsupported": [
-    {"name": "to-byte", "source": "f(n) : Int → Int ← toByte(n)\n", "reason": "outside the native scalar subset"},
     {"name": "reachable-nested-record", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← ⟨a: ⟨b: xs → take 3⟩⟩\n", "reason": "native vectors require one flat result"},
     {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"},
     {

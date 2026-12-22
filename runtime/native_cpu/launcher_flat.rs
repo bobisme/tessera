@@ -2,7 +2,7 @@
 //! collections. Kernel execution stays in the verified emitted object.
 use super::{
     Failure, Options, Rejection,
-    flat_wire::{Container, Detail, Kind, Metadata, Output, RowField, Value as Field},
+    flat_wire::{Container, Detail, Kind, Metadata, Output, RowField, Value as Layout},
     format_result, parse, read_input,
     rows_v1::{Block, Cell},
     sequence_i64_v1, snapshot_unavailable, tessera_launcher_entry_v1, utf8_v1, wire,
@@ -54,7 +54,7 @@ pub(super) fn run(
     let mut spans = Vec::new();
     let mut values = Vec::new();
     let arity = |actual| {
-        let expected = metadata.params().len();
+        let expected = metadata.params.len();
         if actual == expected {
             Ok(())
         } else {
@@ -63,25 +63,20 @@ pub(super) fn run(
             )))
         }
     };
-    if metadata.params().any(Kind::requires_json) {
+    if metadata.params.iter().any(requires_json) {
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;
-        for (i, (kind, value)) in metadata.params().zip(&values).enumerate() {
-            admit(kind, value, &mut args, &mut spans)
+        for (i, (layout, value)) in metadata.params.iter().zip(&values).enumerate() {
+            admit_value(layout, value, &mut args, &mut spans)
                 .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?;
         }
     } else {
         let words = raw.split_whitespace();
         arity(words.clone().count())?;
-        for (i, (kind, word)) in metadata.params().zip(words).enumerate() {
-            let Kind::Scalar(kind) = kind else {
-                unreachable!("flat parameters require JSON")
-            };
-            args.push(
-                parse(kind, word)
-                    .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?,
-            );
+        for (i, (layout, word)) in metadata.params.iter().zip(words).enumerate() {
+            admit_word(layout, word, &mut args)
+                .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?;
         }
     }
 
@@ -104,6 +99,19 @@ pub(super) fn run(
             .ok_or_else(|| {
                 Failure::internal("native kernel returned an invalid flat collection result")
             })?;
+            if matches!(metadata.result, Output::Main(_))
+                && let Some(error) = output.strip_prefix("result: Err")
+            {
+                return Err(Failure {
+                    declaration: metadata.declaration,
+                    ..Failure::new(
+                        "returned_error",
+                        "result",
+                        format!("{}entry returned Err{error}", metadata.message_prefix),
+                    )
+                }
+                .into());
+            }
             Ok(format!("⟨{output}⟩\n"))
         }
         1 => Err(diagnostic(&metadata, failure)?),
@@ -204,6 +212,122 @@ fn admit_rows(
     Some(Ok(block.unwrap_or_else(|| {
         alloc::handle_alloc_error(alloc::Layout::new::<u64>())
     })))
+}
+
+fn requires_json(layout: &Layout<'_>) -> bool {
+    match layout {
+        Layout::Leaf(kind) => kind.requires_json(),
+        Layout::Typed(_, layout) => requires_json(layout),
+        Layout::Unit | Layout::Range(..) => false,
+        _ => true,
+    }
+}
+
+/// The source type that diagnostics name, and the layout it describes.
+fn typed<'a>(layout: &'a Layout<'a>) -> (&'a str, &'a Layout<'a>) {
+    match layout {
+        Layout::Typed(name, layout) => (name, layout),
+        layout => ("", layout),
+    }
+}
+
+fn admit_word(layout: &Layout<'_>, word: &str, args: &mut Vec<u64>) -> Result<(), String> {
+    let (name, layout) = typed(layout);
+    let expected = || format!("expected {name}, got '{word}'");
+    match layout {
+        Layout::Leaf(Kind::Scalar(kind)) => args.push(parse(*kind, word)?),
+        Layout::Range(min, max) => {
+            let value = word.parse::<i64>().map_err(|_| expected())?;
+            if !(min..=max).contains(&&value) {
+                return Err(expected());
+            }
+            args.push(value as u64);
+        }
+        Layout::Unit if word == "()" => {}
+        _ => return Err(expected()),
+    }
+    Ok(())
+}
+
+/// Append the lanes of one argument. An absent alternative has zero words,
+/// which are also the empty loan of every buffer.
+fn admit_value(
+    layout: &Layout<'_>,
+    value: &Value,
+    args: &mut Vec<u64>,
+    spans: &mut Vec<Input>,
+) -> Result<(), String> {
+    let (name, layout) = typed(layout);
+    let expected = || format!("expected {name}");
+    let absent = |layout: &Layout<'_>, args: &mut Vec<u64>| {
+        args.resize(args.len() + layout.words(), 0);
+    };
+    match (layout, value) {
+        (Layout::Leaf(kind), value) => admit(*kind, value, args, spans)?,
+        (Layout::Unit, Value::Null) => {}
+        (Layout::Range(min, max), value) => {
+            let value = value.as_i64().filter(|value| (min..=max).contains(&value));
+            args.push(value.ok_or_else(expected)? as u64);
+        }
+        (Layout::Vector(extent), value) => {
+            let items = value
+                .as_array()
+                .ok_or("expected a JSON array for a dense axis")?;
+            if let Some(extent) = extent
+                && items.len() as u64 != *extent
+            {
+                return Err(format!(
+                    "array extent {} does not match expected {extent}",
+                    items.len()
+                ));
+            }
+            let words = items.iter().map(integer).collect::<Result<Vec<_>, _>>()?;
+            args.extend([words.as_ptr() as u64, words.len() as u64]);
+            spans.push(Input::Words(words));
+        }
+        (Layout::Tuple(layouts), Value::Array(items)) if layouts.len() == items.len() => {
+            for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
+                admit_value(layout, item, args, spans)
+                    .map_err(|why| format!("member {}: {why}", i + 1))?;
+            }
+        }
+        (Layout::Record(layouts), Value::Object(fields)) if layouts.len() == fields.len() => {
+            for (name, layout) in layouts {
+                let item = fields.get(name.as_ref()).ok_or_else(expected)?;
+                admit_value(layout, item, args, spans)
+                    .map_err(|why| format!("field {name}: {why}"))?;
+            }
+        }
+        (Layout::Option(layout), Value::Null) => {
+            args.push(0);
+            absent(layout, args);
+        }
+        (Layout::Option(layout), Value::Object(fields)) if fields.len() == 1 => {
+            let item = fields.get("some").ok_or_else(expected)?;
+            args.push(1);
+            admit_value(layout, item, args, spans)?;
+        }
+        (Layout::Result(cases), Value::Object(fields)) if fields.len() == 1 => {
+            let [ok, error] = cases.as_ref();
+            if let Some(item) = fields.get("ok") {
+                args.push(0);
+                admit_value(ok, item, args, spans)?;
+                absent(error, args);
+            } else {
+                let item = fields.get("err").ok_or_else(expected)?;
+                args.push(1);
+                absent(ok, args);
+                admit_value(error, item, args, spans)?;
+            }
+        }
+        (Layout::Variant(_), _) => {
+            return Err(format!(
+                "{name} must be constructed inside a Tessera program"
+            ));
+        }
+        _ => return Err(expected()),
+    }
+    Ok(())
 }
 
 fn admit(
@@ -463,59 +587,150 @@ impl Leaf {
 /// Take ownership of every span before formatting any field, so dropping the
 /// leaves releases each one once even if a later field is malformed.
 fn structured(output: &Output<'_>, result: &[u64]) -> Option<String> {
+    let mut kinds = Vec::new();
+    for value in output.values() {
+        value.lanes(&mut |kind| kinds.push(kind));
+    }
     let mut words = result.iter().copied();
     let mut addresses = HashSet::new();
-    let mut fields = Vec::new();
-    for field in output.values() {
-        let tag = matches!(field, Field::Option(_)).then(|| words.next());
-        let mut leaves = Vec::new();
-        for kind in field.leaves() {
-            let word = words.next()?;
-            leaves.push(if kind.words() == 2 {
-                let count = words.next()?;
-                // Two fields never share one owner.
-                let distinct = count == 0 || addresses.insert(word);
-                let handle = distinct.then_some([word, count]);
-                match *kind {
-                    Kind::Rows(container, key, value) => Leaf::Rows(
-                        handle.and_then(|words| rows_owner(container, key, value, words)),
-                    ),
-                    Kind::STRING => Leaf::Text(handle.and_then(TextOwner::admit)),
-                    _ => Leaf::Span(handle.and_then(Owner::admit)),
-                }
-            } else {
-                Leaf::Word(word)
-            });
-        }
-        fields.push((tag.flatten(), leaves));
-    }
-    let mut texts = Vec::new();
-    for (field, (tag, leaves)) in output.values().zip(&fields) {
-        texts.push(match (field, tag) {
-            (Field::Leaf(kind), None) => leaves[0].format(*kind)?,
-            (Field::Option(_), Some(0)) if leaves[0].inert() => "None".into(),
-            (Field::Option(kind), Some(1)) => format!("Some({})", leaves[0].format(*kind)?),
-            (Field::Tuple(kinds), None) => {
-                let items = leaves
-                    .iter()
-                    .zip(kinds)
-                    .map(|(leaf, &kind)| leaf.format(kind))
-                    .collect::<Option<Vec<_>>>()?;
-                let trailing = if items.len() == 1 { "," } else { "" };
-                format!("({}{trailing})", items.join(", "))
+    let mut leaves = Vec::with_capacity(kinds.len());
+    for kind in &kinds {
+        let word = words.next()?;
+        let Some(kind) = kind.filter(|kind| kind.words() == 2) else {
+            leaves.push(Leaf::Word(word));
+            continue;
+        };
+        let count = words.next()?;
+        // Two fields never share one owner.
+        let distinct = count == 0 || addresses.insert(word);
+        let handle = distinct.then_some([word, count]);
+        leaves.push(match kind {
+            Kind::Rows(container, key, value) => {
+                Leaf::Rows(handle.and_then(|words| rows_owner(container, key, value, words)))
             }
-            _ => return None,
+            Kind::STRING => Leaf::Text(handle.and_then(TextOwner::admit)),
+            _ => Leaf::Span(handle.and_then(Owner::admit)),
         });
     }
-    Some(match output {
-        Output::Record(names) => names
-            .iter()
-            .zip(texts)
-            .map(|((name, _), value)| format!("{name}: {value}"))
-            .collect::<Vec<_>>()
-            .join(", "),
-        _ => format!("result: {}", texts.pop()?),
-    })
+    let mut leaves = leaves.as_slice();
+    let mut out = String::new();
+    if let Output::Record(fields) = output {
+        for (i, (name, value)) in fields.iter().enumerate() {
+            let separator = if i == 0 { "" } else { ", " };
+            write!(out, "{separator}{name}: ").unwrap();
+            render(value, &mut leaves, &mut out)?;
+        }
+    } else {
+        out.push_str("result: ");
+        render(output.values().next()?, &mut leaves, &mut out)?;
+    }
+    Some(out)
+}
+
+/// Consume the lanes of an alternative that the tag did not select.
+fn absent(layout: &Layout<'_>, leaves: &mut &[Leaf]) -> Option<()> {
+    let mut count = 0;
+    layout.lanes(&mut |_| count += 1);
+    let (lanes, rest) = leaves.split_at_checked(count)?;
+    *leaves = rest;
+    lanes.iter().all(Leaf::inert).then_some(())
+}
+
+fn next<'a>(leaves: &mut &'a [Leaf]) -> Option<&'a Leaf> {
+    let (leaf, rest) = leaves.split_first()?;
+    *leaves = rest;
+    Some(leaf)
+}
+
+/// Render the interpreter's text of one value. Every inactive lane must be
+/// inert; the leaves keep their owners until all of them are formatted.
+fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option<()> {
+    let tag = |leaves: &mut &[Leaf]| match next(leaves)? {
+        Leaf::Word(tag) => usize::try_from(*tag).ok(),
+        _ => None,
+    };
+    match layout {
+        Layout::Unit => out.push_str("()"),
+        Layout::Leaf(kind) => out.push_str(&next(leaves)?.format(*kind)?),
+        Layout::Range(..) => {
+            out.push_str(&next(leaves)?.format(Kind::Scalar(wire::Kind::I64))?);
+        }
+        Layout::Vector(_) => out.push_str(&next(leaves)?.format(Kind::Sequence)?),
+        Layout::Typed(_, layout) => render(layout, leaves, out)?,
+        Layout::Tuple(items) => {
+            out.push('(');
+            render_list(items, leaves, out)?;
+            out.push_str(if items.len() == 1 { ",)" } else { ")" });
+        }
+        Layout::Record(fields) => {
+            out.push('⟨');
+            for (i, (name, field)) in fields.iter().enumerate() {
+                let separator = if i == 0 { "" } else { " ∥ " };
+                write!(out, "{separator}{name}: ").unwrap();
+                render(field, leaves, out)?;
+            }
+            out.push('⟩');
+        }
+        Layout::Option(item) => match tag(leaves)? {
+            0 => {
+                absent(item, leaves)?;
+                out.push_str("None");
+            }
+            1 => {
+                out.push_str("Some(");
+                render(item, leaves, out)?;
+                out.push(')');
+            }
+            _ => return None,
+        },
+        Layout::Result(cases) => {
+            let selected = tag(leaves)?;
+            if selected > 1 {
+                return None;
+            }
+            for (i, (case, name)) in cases.iter().zip(["Ok(", "Err("]).enumerate() {
+                if i == selected {
+                    out.push_str(name);
+                    render(case, leaves, out)?;
+                    out.push(')');
+                } else {
+                    absent(case, leaves)?;
+                }
+            }
+        }
+        Layout::Variant(cases) => {
+            let selected = tag(leaves)?;
+            if selected >= cases.len() {
+                return None;
+            }
+            for (i, case) in cases.iter().enumerate() {
+                if i != selected {
+                    for field in &case.fields {
+                        absent(field, leaves)?;
+                    }
+                } else if case.opaque {
+                    // Read the hidden fields, but publish only the type.
+                    render_list(&case.fields, leaves, &mut String::new())?;
+                    write!(out, "<opaque {}>", case.name).unwrap();
+                } else {
+                    write!(out, "{}(", case.name).unwrap();
+                    render_list(&case.fields, leaves, out)?;
+                    out.push(')');
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+fn render_list(layouts: &[Layout<'_>], leaves: &mut &[Leaf], out: &mut String) -> Option<()> {
+    for (i, layout) in layouts.iter().enumerate() {
+        if i != 0 {
+            out.push_str(", ");
+        }
+        render(layout, leaves, out)?;
+    }
+    Some(())
 }
 
 fn format_span(kind: Kind, words: &[i64]) -> Option<String> {

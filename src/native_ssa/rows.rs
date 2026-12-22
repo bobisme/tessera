@@ -31,7 +31,10 @@ pub(crate) enum Helper {
     Table,
     Change,
     Find,
+    /// Tables by key, in any order.
     Equal,
+    /// Sequences in order.
+    Same,
     Frequencies,
     RuneFrequencies,
     Runes,
@@ -42,10 +45,18 @@ pub(crate) enum Helper {
     FromInts,
     ToInts,
     IntFrequencies,
+    Split,
+    Offsets,
+    Concat,
+    FormatInt,
+    FormatBool,
+    FormatRune,
+    FormatF32,
+    FormatReal,
 }
 
 impl Helper {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 30] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -57,6 +68,7 @@ impl Helper {
         Self::Change,
         Self::Find,
         Self::Equal,
+        Self::Same,
         Self::Frequencies,
         Self::RuneFrequencies,
         Self::Runes,
@@ -67,6 +79,14 @@ impl Helper {
         Self::FromInts,
         Self::ToInts,
         Self::IntFrequencies,
+        Self::Split,
+        Self::Offsets,
+        Self::Concat,
+        Self::FormatInt,
+        Self::FormatBool,
+        Self::FormatRune,
+        Self::FormatF32,
+        Self::FormatReal,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -78,6 +98,9 @@ impl Helper {
         const FLAG: (Type, ResultMode) = (Type::BOOL, ResultMode::Scalar);
         const OWNER: (Type, ResultMode) = (Type::ROWS, OWNED);
         const SPAN: (Type, Param) = (super::sequence::BUFFER, Param::Read);
+        const BOOL: (Type, Param) = (Type::BOOL, Param::Scalar);
+        const F32: (Type, Param) = (Type::F32, Param::Scalar);
+        const REAL: (Type, Param) = (Type::F64, Param::Scalar);
         const BUILD: &[Effect] = &[Effect::ReadMemory, Effect::Host];
         const READ: &[Effect] = &[Effect::ReadMemory];
         const WRITE: &[Effect] = &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host];
@@ -123,6 +146,7 @@ impl Helper {
             ),
             Self::Find => ("nc_rows_find_v1", &[LOAN, TEXT, INT], &[NUMBER, FLAG], READ),
             Self::Equal => ("nc_rows_equal_v1", &[LOAN, LOAN], &[FLAG], BUILD),
+            Self::Same => ("nc_rows_same_v1", &[LOAN, LOAN], &[FLAG], READ),
             Self::Frequencies => ("nc_rows_frequencies_v1", &[LOAN], &[OWNER, FLAG], BUILD),
             Self::RuneFrequencies => (
                 "nc_rows_rune_frequencies_v1",
@@ -142,6 +166,49 @@ impl Helper {
                 BUILD,
             ),
             Self::IntFrequencies => ("nc_rows_frequencies_i64_v1", &[SPAN], &[OWNER, FLAG], BUILD),
+            Self::Split => ("nc_rows_split_v1", &[TEXT, TEXT], &[OWNER, FLAG], BUILD),
+            Self::Offsets => (
+                "nc_utf8_offsets_v1",
+                &[TEXT],
+                &[(super::sequence::BUFFER, super::sequence::OWNED), FLAG],
+                BUILD,
+            ),
+            Self::Concat => (
+                "nc_rows_concat_v1",
+                &[LOAN],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+            Self::FormatInt => (
+                "nc_rows_format_i64_v1",
+                &[STAGING, INT, INT, INT],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::FormatBool => (
+                "nc_rows_format_bool_v1",
+                &[STAGING, INT, INT, BOOL],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::FormatRune => (
+                "nc_rows_format_rune_v1",
+                &[STAGING, INT, INT, INT],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::FormatF32 => (
+                "nc_rows_format_f32_v1",
+                &[STAGING, INT, INT, F32],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::FormatReal => (
+                "nc_rows_format_f64_v1",
+                &[STAGING, INT, INT, REAL],
+                &[FLAG],
+                WRITE,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -192,4 +259,26 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
                 .then_some((*name, signature))
         })
         .collect()
+}
+
+/// Whether the module calls a helper that packages without `flat-values` lack.
+pub(crate) fn uses_values(module: Verified<'_>) -> bool {
+    let trim = "nc_utf8_trim_v1";
+    let same = "nc_seq_i64_same_v1";
+    let names = [
+        Helper::Same,
+        Helper::Split,
+        Helper::Offsets,
+        Helper::Concat,
+        Helper::FormatInt,
+        Helper::FormatBool,
+        Helper::FormatRune,
+        Helper::FormatF32,
+        Helper::FormatReal,
+    ]
+    .map(|helper| helper.spec().0);
+    module.functions.iter().any(|f| {
+        f.body.is_none()
+            && ([trim, same].contains(&f.name.as_str()) || names.contains(&f.name.as_str()))
+    })
 }

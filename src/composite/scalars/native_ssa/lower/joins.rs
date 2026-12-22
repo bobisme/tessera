@@ -4,6 +4,7 @@
 use super::{Builder, Lowering, sequence};
 use crate::native_ssa::{BlockId, Edge, Error, Metadata, Terminator, Type, ValueId};
 
+#[derive(Clone)]
 pub(super) struct Join {
     pub(super) block: BlockId,
     /// Owners that were live before the conditional.

@@ -65,6 +65,15 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// Materialize every operation. The value profile stores each wrapper's
+    /// Result, so none is recognized or elided.
+    pub(super) fn direct(source: &'a super::Plan) -> Self {
+        Self {
+            source,
+            wrappers: wrappers::Wrappers::none(source),
+        }
+    }
+
     pub(super) fn operation(
         &self,
         index: usize,

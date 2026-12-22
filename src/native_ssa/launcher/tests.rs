@@ -255,6 +255,7 @@ mod contracts;
 mod fields;
 mod flat;
 mod fusion;
+mod values;
 mod vectors;
 mod views;
 

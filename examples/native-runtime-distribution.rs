@@ -199,6 +199,7 @@ fn build_in(
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
             tessera::native_build::FLAT_STRUCTURED_FEATURE.into(),
             tessera::native_build::FLAT_TEXT_FEATURE.into(),
+            tessera::native_build::FLAT_VALUES_FEATURE.into(),
             "ordered-stdio".into(),
             tessera::native_build::FILES_FEATURE.into(),
             TASK_CONTINUATION_FEATURE.into(),

@@ -13,16 +13,32 @@ pub const STRUCTURED_FEATURE: &str = "flat-structured";
 /// without this feature reject their tags, and String fields of a structured
 /// result.
 pub const TEXT_FEATURE: &str = "flat-text";
+/// Variants, Result, nested products and refined Int at either side of the
+/// entry, the shape diagnostic, and the text helpers that build such values.
+pub const VALUES_FEATURE: &str = "flat-values";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
 const OPTION: u8 = 12;
 const TUPLE: u8 = 13;
 const RUNE: u8 = 14;
+/// Introduces a general layout, or marks an argument that has one.
+const VALUES: u8 = 21;
+const UNIT: u8 = 22;
+const RANGE: u8 = 23;
+const VECTOR: u8 = 24;
+const FIELDS: u8 = 25;
+const RESULT: u8 = 26;
+const VARIANT: u8 = 27;
+const TYPED: u8 = 28;
+const MAX_NODES: usize = 4096;
+const MAX_DEPTH: usize = 80;
 /// Set in the tag of [`Kind::Rows`] only.
 const ROWS: u8 = 0x40;
 const UNNAMED: u8 = 0;
 const RECORD: u8 = 1;
+/// Decoded only with [`VALUES_FEATURE`], as every Result is.
+const MAIN: u8 = 2;
 
 /// One field of a row, numbered as in `rows_v1.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,60 +179,245 @@ impl Kind {
     }
 }
 
-/// One published field. Its leaves are scalars, Strings or flat collections.
+/// The layout of a published value or an admitted argument, as words in SSA
+/// order. A tag word precedes the lanes of every alternative; the lanes of the
+/// other alternatives hold zero words and empty owners.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Value {
+pub enum Value<'a> {
     Leaf(Kind),
-    /// A tag word (0 for None, 1 for Some), then the payload words. An
-    /// absent span payload is an empty owner.
-    Option(Kind),
-    Tuple(Vec<Kind>),
+    Unit,
+    /// An Int argument with inclusive bounds.
+    Range(i64, i64),
+    /// A rank-one Int array and its extent, if fixed.
+    Vector(Option<u64>),
+    Tuple(Vec<Self>),
+    Record(Vec<(Cow<'a, str>, Self)>),
+    /// None is 0 and Some is 1.
+    Option(Box<Self>),
+    /// Ok is 0 and Err is 1.
+    Result(Box<[Self; 2]>),
+    Variant(Vec<Case<'a>>),
+    /// The source type of an argument, which its diagnostics name.
+    Typed(Cow<'a, str>, Box<Self>),
 }
 
-impl Value {
-    pub fn leaves(&self) -> &[Kind] {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Case<'a> {
+    /// The constructor, or the type when `opaque` hides the constructor.
+    pub name: Cow<'a, str>,
+    pub opaque: bool,
+    pub fields: Vec<Value<'a>>,
+}
+
+impl<'a> Value<'a> {
+    /// Every lane in order; `None` is a tag word.
+    pub fn lanes(&self, lane: &mut dyn FnMut(Option<Kind>)) {
         match self {
-            Self::Leaf(kind) | Self::Option(kind) => std::slice::from_ref(kind),
-            Self::Tuple(kinds) => kinds,
+            Self::Unit => {}
+            Self::Leaf(kind) => lane(Some(*kind)),
+            Self::Range(..) => lane(Some(Kind::Scalar(wire::Kind::I64))),
+            Self::Vector(_) => lane(Some(Kind::Sequence)),
+            Self::Tuple(items) => items.iter().for_each(|item| item.lanes(lane)),
+            Self::Record(fields) => fields.iter().for_each(|(_, field)| field.lanes(lane)),
+            Self::Option(item) => {
+                lane(None);
+                item.lanes(lane);
+            }
+            Self::Result(cases) => {
+                lane(None);
+                cases.iter().for_each(|case| case.lanes(lane));
+            }
+            Self::Variant(cases) => {
+                lane(None);
+                for field in cases.iter().flat_map(|case| &case.fields) {
+                    field.lanes(lane);
+                }
+            }
+            Self::Typed(_, value) => value.lanes(lane),
         }
     }
 
     pub fn words(&self) -> usize {
-        usize::from(matches!(self, Self::Option(_)))
-            + self.leaves().iter().map(|kind| kind.words()).sum::<usize>()
+        let mut words = 0;
+        self.lanes(&mut |kind| words += kind.map_or(1, Kind::words));
+        words
+    }
+
+    fn needs_text(&self) -> bool {
+        let mut found = false;
+        self.lanes(&mut |kind| {
+            found |= kind.is_some_and(|kind| kind.needs_text() || kind == Kind::STRING);
+        });
+        found
+    }
+
+    /// Whether only a launcher with [`VALUES_FEATURE`] decodes this layout.
+    /// Option and Tuple of leaves keep their first encoding.
+    fn needs_values(&self) -> bool {
+        let leaf = |value: &Self| matches!(value, Self::Leaf(_));
+        match self {
+            Self::Leaf(_) => false,
+            Self::Option(item) => !leaf(item),
+            Self::Tuple(items) => {
+                !(1..=MAX_FIELDS).contains(&items.len()) || !items.iter().all(leaf)
+            }
+            _ => true,
+        }
     }
 
     pub fn encode(&self, bytes: &mut Vec<u8>) {
+        if self.needs_values() {
+            bytes.push(VALUES);
+        }
+        self.encode_nested(bytes);
+    }
+
+    fn encode_nested(&self, bytes: &mut Vec<u8>) {
+        let count = |bytes: &mut Vec<u8>, n: usize| bytes.extend((n as u32).to_le_bytes());
+        let text = |bytes: &mut Vec<u8>, text: &str| {
+            count(bytes, text.len());
+            bytes.extend(text.as_bytes());
+        };
         match self {
             Self::Leaf(kind) => bytes.push(kind.tag()),
-            Self::Option(kind) => bytes.extend([OPTION, kind.tag()]),
-            Self::Tuple(kinds) => {
+            Self::Unit => bytes.push(UNIT),
+            Self::Range(min, max) => {
+                bytes.push(RANGE);
+                bytes.extend(min.to_le_bytes());
+                bytes.extend(max.to_le_bytes());
+            }
+            Self::Vector(extent) => {
+                bytes.push(VECTOR);
+                bytes.extend(extent.unwrap_or(u64::MAX).to_le_bytes());
+            }
+            Self::Option(item) => {
+                bytes.push(OPTION);
+                item.encode_nested(bytes);
+            }
+            Self::Tuple(items) => {
                 bytes.push(TUPLE);
-                bytes.extend((kinds.len() as u32).to_le_bytes());
-                bytes.extend(kinds.iter().map(|kind| kind.tag()));
+                count(bytes, items.len());
+                items.iter().for_each(|item| item.encode_nested(bytes));
+            }
+            Self::Record(fields) => {
+                bytes.push(FIELDS);
+                count(bytes, fields.len());
+                for (name, field) in fields {
+                    text(bytes, name);
+                    field.encode_nested(bytes);
+                }
+            }
+            Self::Result(cases) => {
+                bytes.push(RESULT);
+                cases.iter().for_each(|case| case.encode_nested(bytes));
+            }
+            Self::Variant(cases) => {
+                bytes.push(VARIANT);
+                count(bytes, cases.len());
+                for case in cases {
+                    text(bytes, &case.name);
+                    bytes.push(case.opaque.into());
+                    count(bytes, case.fields.len());
+                    case.fields
+                        .iter()
+                        .for_each(|field| field.encode_nested(bytes));
+                }
+            }
+            Self::Typed(name, value) => {
+                bytes.push(TYPED);
+                text(bytes, name);
+                value.encode_nested(bytes);
             }
         }
     }
 
-    fn decode(cursor: &mut Cursor<'_>) -> Option<Self> {
-        let leaf = |tag| Kind::decode(tag).filter(|kind| kind.is_leaf());
+    fn decode(cursor: &mut Cursor<'a>) -> Option<Self> {
+        let nested = cursor.0.first() == Some(&VALUES);
+        if nested {
+            cursor.byte()?;
+        }
+        let value = Self::decode_nested(cursor, 0, &mut { MAX_NODES })?;
+        // One encoding for each layout.
+        (value.needs_values() == nested).then_some(value)
+    }
+
+    fn decode_nested(cursor: &mut Cursor<'a>, depth: usize, budget: &mut usize) -> Option<Self> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        *budget = budget.checked_sub(1)?;
         Some(match cursor.byte()? {
-            OPTION => Self::Option(leaf(cursor.byte()?)?),
-            TUPLE => {
-                let count = cursor.number()?;
-                if !(1..=MAX_FIELDS).contains(&count) {
-                    return None;
+            UNIT => Self::Unit,
+            RANGE => Self::Range(decode_word(cursor)? as i64, decode_word(cursor)? as i64),
+            VECTOR => Self::Vector(Some(decode_word(cursor)?).filter(|&extent| extent != u64::MAX)),
+            OPTION => Self::Option(Self::decode_nested(cursor, depth + 1, budget)?.into()),
+            TUPLE => Self::Tuple(Self::decode_list(cursor, depth, budget)?),
+            FIELDS => {
+                let mut fields = Vec::new();
+                for _ in 0..cursor.number()? {
+                    let name = cursor.text()?;
+                    fields.push((name.into(), Self::decode_nested(cursor, depth + 1, budget)?));
                 }
-                Self::Tuple(
-                    cursor
-                        .take(count)?
-                        .iter()
-                        .map(|&tag| leaf(tag))
-                        .collect::<Option<_>>()?,
+                Self::Record(fields)
+            }
+            RESULT => {
+                let ok = Self::decode_nested(cursor, depth + 1, budget)?;
+                let error = Self::decode_nested(cursor, depth + 1, budget)?;
+                Self::Result([ok, error].into())
+            }
+            VARIANT => {
+                let mut cases = Vec::new();
+                for _ in 0..cursor.number()? {
+                    let name = cursor.text()?;
+                    let opaque = match cursor.byte()? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    };
+                    let fields = Self::decode_list(cursor, depth, budget)?;
+                    cases.push(Case {
+                        name: name.into(),
+                        opaque,
+                        fields,
+                    });
+                }
+                Self::Variant(cases)
+            }
+            TYPED => {
+                let name = cursor.text()?;
+                Self::Typed(
+                    name.into(),
+                    Self::decode_nested(cursor, depth + 1, budget)?.into(),
                 )
             }
-            tag => Self::Leaf(leaf(tag)?),
+            tag => Self::Leaf(Kind::decode(tag).filter(|kind| kind.is_leaf())?),
         })
+    }
+
+    fn decode_list(cursor: &mut Cursor<'a>, depth: usize, budget: &mut usize) -> Option<Vec<Self>> {
+        (0..cursor.number()?)
+            .map(|_| Self::decode_nested(cursor, depth + 1, budget))
+            .collect()
+    }
+}
+
+fn decode_word(cursor: &mut Cursor<'_>) -> Option<u64> {
+    Some(u64::from_le_bytes(cursor.take(8)?.try_into().ok()?))
+}
+
+/// The tag of each argument. Layouts follow the result's in argument order.
+pub fn encode_param_tags(params: &[Value<'_>], bytes: &mut Vec<u8>) {
+    bytes.extend(params.iter().map(|param| match param {
+        Value::Leaf(kind) => kind.tag(),
+        _ => VALUES,
+    }));
+}
+
+pub fn encode_param_layouts(params: &[Value<'_>], bytes: &mut Vec<u8>) {
+    for param in params {
+        if !matches!(param, Value::Leaf(_)) {
+            param.encode_nested(bytes);
+        }
     }
 }
 
@@ -224,9 +425,12 @@ impl Value {
 pub enum Output<'a> {
     /// One leaf or Option Int, encoded by its tag alone.
     Single(Kind),
-    Unnamed(Value),
+    Unnamed(Value<'a>),
+    /// The Result of `main`, whose Err makes the run fail. Another entry
+    /// publishes its Err as data.
+    Main(Value<'a>),
     /// Source-ordered fields of a named record.
-    Record(Vec<(&'a str, Value)>),
+    Record(Vec<(&'a str, Value<'a>)>),
 }
 
 impl<'a> Output<'a> {
@@ -237,10 +441,10 @@ impl<'a> Output<'a> {
         }
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &Value> {
+    pub fn values(&self) -> impl Iterator<Item = &Value<'a>> {
         let (one, fields) = match self {
             Self::Single(_) => (None, &[][..]),
-            Self::Unnamed(value) => (Some(value), &[][..]),
+            Self::Unnamed(value) | Self::Main(value) => (Some(value), &[][..]),
             Self::Record(fields) => (None, fields.as_slice()),
         };
         one.into_iter().chain(fields.iter().map(|(_, value)| value))
@@ -260,6 +464,10 @@ impl<'a> Output<'a> {
                 bytes.push(UNNAMED);
                 value.encode(bytes);
             }
+            Self::Main(value) => {
+                bytes.push(MAIN);
+                value.encode(bytes);
+            }
             Self::Record(fields) => {
                 bytes.push(RECORD);
                 bytes.extend((fields.len() as u32).to_le_bytes());
@@ -274,11 +482,19 @@ impl<'a> Output<'a> {
 
     fn decode_layout(cursor: &mut Cursor<'a>) -> Option<Self> {
         match cursor.byte()? {
-            UNNAMED => match Value::decode(cursor)? {
-                // These have a tag of their own.
-                Value::Leaf(_) | Value::Option(Kind::Scalar(wire::Kind::I64)) => None,
-                value => Some(Self::Unnamed(value)),
-            },
+            UNNAMED => {
+                let value = Value::decode(cursor)?;
+                // Leaves and Option Int have a tag of their own.
+                let single = match &value {
+                    Value::Leaf(_) => true,
+                    Value::Option(item) => **item == Value::Leaf(Kind::Scalar(wire::Kind::I64)),
+                    _ => false,
+                };
+                (!single).then_some(Self::Unnamed(value))
+            }
+            MAIN => Value::decode(cursor)
+                .filter(|value| matches!(value, Value::Result(_)))
+                .map(Self::Main),
             RECORD => {
                 let count = cursor.number()?;
                 if !(1..=MAX_FIELDS).contains(&count) {
@@ -300,7 +516,7 @@ impl<'a> Output<'a> {
 }
 
 pub struct Metadata<'a> {
-    params: &'a [u8],
+    pub params: Vec<Value<'a>>,
     pub result: Output<'a>,
     pub message_prefix: &'a str,
     pub declaration: &'a str,
@@ -321,13 +537,21 @@ pub enum Detail {
     Slice = 2,
     /// Two lanes: the mask length and the source length.
     Filter = 3,
+    /// Two lanes: the length and the expected extent.
+    Shape = 4,
 }
 
 impl Detail {
     fn decode(tag: u8) -> Option<Self> {
-        [Self::Static, Self::Index, Self::Slice, Self::Filter]
-            .into_iter()
-            .find(|detail| *detail as u8 == tag)
+        [
+            Self::Static,
+            Self::Index,
+            Self::Slice,
+            Self::Filter,
+            Self::Shape,
+        ]
+        .into_iter()
+        .find(|detail| *detail as u8 == tag)
     }
 
     /// The dynamic end of the interpreter's message for `lanes`.
@@ -343,6 +567,9 @@ impl Detail {
             (Self::Filter, &[mask, items]) => {
                 Some(format!("filter mask has length {mask}; expected {items}"))
             }
+            (Self::Shape, &[actual, expected]) => Some(format!(
+                "shape [{actual}] does not match expected [{expected}]"
+            )),
             _ => None,
         }
     }
@@ -363,18 +590,22 @@ impl<'a> Metadata<'a> {
         let param_count = cursor.number()?;
         let site_count = cursor.number()?;
         let result = cursor.byte()?;
-        let params = cursor.take(param_count)?;
-        if params
-            .iter()
-            .any(|&tag| matches!(Kind::decode(tag), None | Some(Kind::OptionalInt)))
-        {
-            return None;
-        }
+        let tags = cursor.take(param_count)?;
         let result = if result == STRUCTURED {
             Output::decode_layout(&mut cursor)?
         } else {
             Output::Single(Kind::decode(result)?)
         };
+        let params = tags
+            .iter()
+            .map(|&tag| match tag {
+                VALUES => Value::decode_nested(&mut cursor, 0, &mut { MAX_NODES })
+                    .filter(|value| !matches!(value, Value::Leaf(_))),
+                tag => Kind::decode(tag)
+                    .filter(|kind| kind.is_leaf())
+                    .map(Value::Leaf),
+            })
+            .collect::<Option<_>>()?;
         let message_prefix = cursor.text()?;
         let declaration = cursor.text()?;
         let memory = (cursor.text()?, cursor.text()?);
@@ -398,22 +629,27 @@ impl<'a> Metadata<'a> {
         })
     }
 
-    pub fn params(&self) -> impl ExactSizeIterator<Item = Kind> + '_ {
-        self.params
-            .iter()
-            .map(|&tag| Kind::decode(tag).expect("validated flat kind"))
-    }
-
-    /// Whether an older launcher would reject this metadata.
+    /// Whether a launcher without [`TEXT_FEATURE`] would reject this metadata.
     pub fn needs_text(&self) -> bool {
-        self.params().any(Kind::needs_text)
+        let param = |value: &Value<'_>| match value {
+            Value::Leaf(kind) => kind.needs_text(),
+            value => value.needs_text(),
+        };
+        self.params.iter().any(param)
             || match &self.result {
                 Output::Single(kind) => kind.needs_text(),
-                output => output
-                    .values()
-                    .flat_map(Value::leaves)
-                    .any(|&kind| kind.needs_text() || kind == Kind::STRING),
+                output => output.values().any(Value::needs_text),
             }
+    }
+
+    /// Whether a launcher without [`VALUES_FEATURE`] would reject it.
+    pub fn needs_values(&self) -> bool {
+        let mut sites = Cursor(self.sites);
+        self.params
+            .iter()
+            .any(|value| !matches!(value, Value::Leaf(_)))
+            || self.result.values().any(Value::needs_values)
+            || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Shape)
     }
 
     pub fn site(&self, index: usize) -> Option<Site<'a>> {

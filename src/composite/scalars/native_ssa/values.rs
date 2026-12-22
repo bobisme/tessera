@@ -1,0 +1,401 @@
+//! Operations of the general value profile, where a variant, Result, Option or
+//! product may hold any admitted lane, including owned String and collections.
+use super::{
+    super::{Interpolation, Sum, repetition::Repetition},
+    sequence::{self, Cell, REFUSED},
+    *,
+};
+use crate::{
+    FailureClass, composite::scalars::TextOp, native_ssa::rows::Helper as RowsHelper,
+    native_ssa::text::Helper as TextHelper,
+};
+
+/// A rank-one extent that only the value knows: `(argument, extent, site)`.
+/// The argument is an index into the constructor's arguments, or zero.
+pub(super) type Extent = (usize, i64, SiteId);
+
+#[derive(Clone)]
+pub(super) enum Operation<'a> {
+    /// An aggregate operation after checking the listed run-time extents.
+    Checked(Vec<Extent>),
+    /// Copy no value: stop flag, then the state.
+    Transition(bool),
+    /// A literal of pairs of Int, or of Bool, as interleaved words.
+    Literal {
+        items: &'a [usize],
+        cell: Cell,
+        allocation: (FunctionId, SiteId),
+        invalid: SiteId,
+    },
+    ToRange {
+        bounds: (i64, i64),
+        outside: SiteId,
+    },
+    /// Structural equality: one comparison for each lane of the common shape.
+    /// The lanes of an inactive alternative are inert, so they compare equal.
+    Equal {
+        rhs: usize,
+        negate: bool,
+        shape: aggregate::Shape,
+        lanes: Vec<Same>,
+    },
+    Trim {
+        callee: FunctionId,
+        invalid: SiteId,
+    },
+    SliceBytes {
+        callee: FunctionId,
+        range: [usize; 2],
+        invalid: SiteId,
+    },
+    Interpolate {
+        parts: Vec<Part<'a>>,
+        concat: FunctionId,
+        refused: SiteId,
+    },
+    MapErr {
+        input: usize,
+        mapper: &'a Block,
+    },
+    Repeat(Repeat<'a>),
+}
+
+/// How two values of one lane compare. The kind decides this at compile time:
+/// a sequence of map entries may share a table's block, index included, so a
+/// block cannot say whether its order matters.
+#[derive(Clone, Copy)]
+pub(super) enum Same {
+    /// Tags and immediate scalars.
+    Word,
+    /// The site reports invalid UTF-8.
+    Text(FunctionId, SiteId),
+    /// Sequences in order, or tables by key.
+    Buffer(FunctionId),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Part<'a> {
+    Literal(&'a str),
+    Text(usize),
+    Format(FunctionId, usize),
+}
+
+/// What an ordered loop does with the result of its body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Advance {
+    /// The next state.
+    State,
+    /// A stop flag and the next state.
+    Transition,
+    /// Ok holds the next state. Err leaves the loop.
+    Try,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Repeat<'a> {
+    /// The source items, or `None` when the source is a count.
+    pub(super) items: Option<(Cell, usize)>,
+    pub(super) negative: Option<SiteId>,
+    /// The callback's state slot and the seed.
+    pub(super) state: Option<(usize, usize)>,
+    pub(super) advance: Advance,
+    /// Exhausting the count returns Err(state) and stopping returns Ok(state).
+    pub(super) fuel: bool,
+    pub(super) body: &'a Block,
+    pub(super) invalid: SiteId,
+}
+
+/// The extents that `expected` fixes and `actual` leaves to run time. `None`
+/// when they lie inside a nested value, whose check is not lowered.
+fn extents(expected: &Kind, actual: &Kind) -> Option<Option<i64>> {
+    if expected == actual || !expected.has_shape() {
+        return Some(None);
+    }
+    match (expected, actual) {
+        (Kind::Dense(_, expected), Kind::Dense(_, actual)) => {
+            match (expected.as_ref(), actual.as_ref()) {
+                ([Some(extent)], [None]) => Some(Some(i64::try_from(*extent).ok()?)),
+                ([None], [_]) => Some(None),
+                _ => None,
+            }
+        }
+        // An absent payload has no extent to check.
+        (_, Kind::Bottom) => Some(None),
+        (Kind::Option(expected), Kind::Option(actual)) => {
+            extents(expected, actual)?.is_none().then_some(None)
+        }
+        (Kind::Result(ok, error), Kind::Result(a, b)) => {
+            (extents(ok, a)?.is_none() && extents(error, b)?.is_none()).then_some(None)
+        }
+        _ => None,
+    }
+}
+
+const EXTENT: &str = "a fixed extent inside a nested value needs a run-time check";
+
+pub(super) fn operation<'a>(
+    plan: &'a Plan,
+    step: &'a Step,
+    index: usize,
+    origin: &Origin,
+    shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Operation<'a>>, ExecutionFailure> {
+    let input = &plan.slots[step.src];
+    let result = &plan.slots[index + 1];
+    let name = step.op.name();
+    let refuse = |why: &str| {
+        let mut failure = unsupported(
+            name,
+            format!("native SSA does not support scalar operation '{name}': {why}"),
+        );
+        failure.declaration = origin.operation.clone().map(Box::new);
+        failure.call = origin.inlined_at.first().cloned().map(Box::new);
+        failure
+    };
+    let site = |module: &mut Module, class, message: Option<&str>| {
+        sequence::site(module, origin, class, name, message)
+    };
+    let invalid_text = |module: &mut Module| {
+        let message = Some("invalid UTF-8 runtime input");
+        site(module, FailureClass::Precondition, message)
+    };
+    let text = |helper: TextHelper, module: &mut Module, contracts: &mut Contracts| {
+        helper.declare(module, contracts).map_err(invalid_ssa)
+    };
+    let invalid = |module: &mut Module| {
+        let message = Some(sequence::INVALID_CURSOR);
+        site(module, FailureClass::Diagnostic, message)
+    };
+    Ok(Some(match &step.op {
+        ScalarOp::Ascribe(..) if result.accepts(input) && result.has_shape() => {
+            let extent = extents(result, input).ok_or_else(|| refuse(EXTENT))?;
+            let Some(extent) = extent else {
+                return Ok(None);
+            };
+            let site = site(module, FailureClass::Precondition, None)?;
+            Operation::Checked(vec![(0, extent, site)])
+        }
+        ScalarOp::Construct(ctor, args) if !ctor.checked_payload.is_empty() => {
+            let mut checks = Vec::new();
+            for (at, (&arg, expected)) in args.iter().zip(&ctor.checked_payload).enumerate() {
+                let extent = extents(expected, &plan.slots[arg]).ok_or_else(|| refuse(EXTENT))?;
+                if let Some(extent) = extent {
+                    checks.push((at, extent, site(module, FailureClass::Precondition, None)?));
+                }
+            }
+            Operation::Checked(checks)
+        }
+        ScalarOp::RecordUpdate(updates) => {
+            for (key, slot) in updates {
+                let (_, field) = input.field(key).expect("typed update");
+                if !matches!(extents(field, &plan.slots[*slot]), Some(None)) {
+                    return Err(refuse(EXTENT));
+                }
+            }
+            return Ok(None);
+        }
+        ScalarOp::Collection(items)
+            if let Some(cell @ (Cell::Pair | Cell::Bool)) = Cell::of(result)
+                && items.iter().all(|&item| cell.accepts(&plan.slots[item])) =>
+        {
+            Operation::Literal {
+                items,
+                cell,
+                allocation: sequence::allocation(step, origin, module, contracts)?,
+                invalid: invalid(module)?,
+            }
+        }
+        ScalarOp::Transition { stop } => Operation::Transition(*stop),
+        ScalarOp::Unary(op @ (Unary::ToRange(..) | Unary::ToByte)) if input.integer() => {
+            let bounds = match *op {
+                Unary::ToRange(min, max) => (min, max),
+                _ => (0, 255),
+            };
+            let message = super::super::runtime::range_message(bounds);
+            Operation::ToRange {
+                bounds,
+                outside: site(module, step.op.failure_class(), Some(&message))?,
+            }
+        }
+        ScalarOp::Unary(Unary::ToInt) if input.integer() => Operation::Checked(vec![]),
+        &ScalarOp::Binary(op @ (Binary::Equal | Binary::Unequal), rhs)
+            if scalar_type(input).is_none() && !matches!(input, Kind::Rune | Kind::String) =>
+        {
+            let other = &plan.slots[rhs];
+            let Some(common) = input.common(other) else {
+                return Ok(None);
+            };
+            let shape = shape_of(&common).map_err(refuse)?;
+            let mut lanes = Vec::new();
+            shape.lanes(&mut |ty, table| lanes.push((ty, table)));
+            let lanes = lanes
+                .into_iter()
+                .map(|(ty, table)| {
+                    Ok(match ty {
+                        Type::ROWS => {
+                            let helper = if table {
+                                RowsHelper::Equal
+                            } else {
+                                RowsHelper::Same
+                            };
+                            Same::Buffer(rows::declare(helper, module, contracts)?)
+                        }
+                        Type::TEXT => Same::Text(
+                            text(TextHelper::Compare, module, contracts)?,
+                            invalid_text(module)?,
+                        ),
+                        // Every span holds normalized words: Int, 0/1 or pairs.
+                        sequence::BUFFER => {
+                            let helper = sequence::Helper::Same;
+                            Same::Buffer(sequence::declare(helper, module, contracts)?)
+                        }
+                        _ => Same::Word,
+                    })
+                })
+                .collect::<Result<_, ExecutionFailure>>()?;
+            Operation::Equal {
+                rhs,
+                negate: matches!(op, Binary::Unequal),
+                shape,
+                lanes,
+            }
+        }
+        ScalarOp::Text(TextOp::Trim, _) if *input == Kind::String => Operation::Trim {
+            callee: text(TextHelper::Trim, module, contracts)?,
+            invalid: invalid_text(module)?,
+        },
+        ScalarOp::Text(TextOp::SliceBytes, [Some(start), Some(end)]) if *input == Kind::String => {
+            Operation::SliceBytes {
+                callee: text(TextHelper::Slice, module, contracts)?,
+                range: [*start, *end],
+                invalid: invalid_text(module)?,
+            }
+        }
+        ScalarOp::Interpolate(parts) => {
+            let parts = parts
+                .iter()
+                .map(|part| {
+                    let slot = match part {
+                        Interpolation::Text(text) => return Ok(Part::Literal(text)),
+                        Interpolation::Value(slot) => *slot,
+                    };
+                    let helper = match &plan.slots[slot] {
+                        Kind::String => return Ok(Part::Text(slot)),
+                        Kind::Rune => RowsHelper::FormatRune,
+                        Kind::Bool => RowsHelper::FormatBool,
+                        Kind::F32 => RowsHelper::FormatF32,
+                        Kind::Real => RowsHelper::FormatReal,
+                        kind if kind.integer() => RowsHelper::FormatInt,
+                        _ => return Err(refuse("only scalars and String values are formatted")),
+                    };
+                    Ok(Part::Format(
+                        rows::declare(helper, module, contracts)?,
+                        slot,
+                    ))
+                })
+                .collect::<Result<_, ExecutionFailure>>()?;
+            Operation::Interpolate {
+                parts,
+                concat: rows::declare(RowsHelper::Concat, module, contracts)?,
+                refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
+            }
+        }
+        ScalarOp::MapErr { input, mapper } => Operation::MapErr {
+            input: *input,
+            mapper,
+        },
+        ScalarOp::TryFold {
+            seed,
+            arguments: [state, item],
+            body,
+        } => {
+            let Some(cell) = Cell::of(input) else {
+                return Err(refuse(ITEMS));
+            };
+            if !matches!(result, Kind::Result(ok, _) if same_state(&plan.slots[*seed], ok)) {
+                return Err(refuse(EXTENT));
+            }
+            Operation::Repeat(Repeat {
+                items: Some((cell, *item)),
+                negative: None,
+                state: Some((*state, *seed)),
+                advance: Advance::Try,
+                fuel: false,
+                body,
+                invalid: invalid(module)?,
+            })
+        }
+        ScalarOp::Repeat(repeat)
+            if matches!(
+                repeat.kind,
+                Repetition::Fold
+                    | Repetition::Iterate
+                    | Repetition::FoldWhile
+                    | Repetition::LoopFuel
+                    | Repetition::For
+            ) =>
+        {
+            let state = repeat.state.zip(repeat.seed);
+            let advance = if repeat.kind.takes_transition() {
+                Advance::Transition
+            } else {
+                Advance::State
+            };
+            if let Some((_, seed)) = state {
+                let next = match &plan.slots[repeat.body.result] {
+                    Kind::Transition(next) if advance == Advance::Transition => next,
+                    next => next,
+                };
+                if !same_state(&plan.slots[seed], next) {
+                    return Err(refuse(EXTENT));
+                }
+            }
+            let (items, negative) = if input.integer() {
+                let what = if repeat.kind == Repetition::LoopFuel {
+                    "loopFuel budget must be nonnegative"
+                } else {
+                    "iterate count must be nonnegative"
+                };
+                let class = FailureClass::Precondition;
+                (None, Some(site(module, class, Some(what))?))
+            } else {
+                let cell = Cell::of(input).ok_or_else(|| refuse(ITEMS))?;
+                (Some((cell, repeat.item.expect("typed loop item"))), None)
+            };
+            Operation::Repeat(Repeat {
+                items,
+                negative,
+                state,
+                advance,
+                fuel: repeat.kind == Repetition::LoopFuel,
+                body: &repeat.body,
+                invalid: invalid(module)?,
+            })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+const ITEMS: &str =
+    "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
+
+fn same_state(seed: &Kind, next: &Kind) -> bool {
+    matches!(extents(seed, next), Some(None))
+}
+
+/// Whether the step joins values from several paths, so that each owned lane
+/// of its result, or of its loop state, needs an independent owner.
+pub(super) fn joins(op: &ScalarOp) -> bool {
+    matches!(
+        op,
+        ScalarOp::Select { .. }
+            | ScalarOp::Match(_)
+            | ScalarOp::Boundary(_)
+            | ScalarOp::MapErr { .. }
+            | ScalarOp::TryFold { .. }
+            | ScalarOp::Repeat(_)
+            | ScalarOp::Sum(Sum::GetOr(_))
+    )
+}

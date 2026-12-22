@@ -18,15 +18,17 @@ pub(crate) enum Helper {
     Copy,
     Release,
     Pair,
+    Same,
 }
 
 impl Helper {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Get,
         Self::Allocate,
         Self::Copy,
         Self::Release,
         Self::Pair,
+        Self::Same,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -54,6 +56,12 @@ impl Helper {
                 &[(BUFFER, Param::Release(Owner::Unique))],
                 &[],
                 &[Effect::Host],
+            ),
+            Self::Same => (
+                "nc_seq_i64_same_v1",
+                &[LOAN, LOAN],
+                &[FLAG],
+                &[Effect::ReadMemory],
             ),
             Self::Pair => (
                 "nc_table_i64_pair_v1",

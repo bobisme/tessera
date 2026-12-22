@@ -34,9 +34,12 @@ fn structured_layouts_are_strict_metadata() {
     assert_eq!(
         decoded.result,
         Output::Record(vec![
-            ("a", Value::Option(Kind::Sequence)),
+            ("a", Value::Option(Box::new(Value::Leaf(Kind::Sequence)))),
             ("n", Value::Leaf(int)),
-            ("p", Value::Tuple(vec![Kind::Sequence, bool])),
+            (
+                "p",
+                Value::Tuple(vec![Value::Leaf(Kind::Sequence), Value::Leaf(bool)])
+            ),
         ])
     );
     assert_eq!(decoded.result.words(), 7);
@@ -88,7 +91,9 @@ fn structured_layouts_are_strict_metadata() {
     assert_eq!(words.stock_name(), "Seq String");
     assert_eq!(counts.stock_name(), "Map String Int");
     for (why, malformed) in [
-        ("unknown form", vec![2, sequence]),
+        ("unknown form", vec![3, sequence]),
+        ("a leaf of main", vec![2, sequence]),
+        ("an Option of main", vec![2, 21, 12, 22]),
         ("no fields", record(&[])),
         ("too many fields", record(&many)),
         ("empty name", record(&[("", &[sequence])])),

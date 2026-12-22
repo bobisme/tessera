@@ -1,11 +1,13 @@
 //! Keep source kinds at the packaged boundary: the verified word signature
 //! alone cannot distinguish a sequence from interleaved map entries.
+use super::super::{LinkedTypes, Nominal};
 use super::*;
 use crate::native_ssa::{
     Verified,
     launcher::{
         Launcher,
-        flat::{Container, Kind as WireKind, MAX_FIELDS, Output, RowField, Value},
+        flat::{Case, Container, Kind as WireKind, MAX_FIELDS, Output, RowField, Value},
+        wire,
     },
 };
 
@@ -13,51 +15,109 @@ fn refuse(why: impl Into<String>) -> ExecutionFailure {
     unsupported("launcher", why.into())
 }
 
-fn leaf(leaf: &Kind) -> Result<WireKind, ExecutionFailure> {
-    kind(leaf)
-        .ok()
-        .filter(|kind| kind.is_leaf())
-        .ok_or_else(|| {
-            refuse(format!(
-                "unsupported packaged flat collection boundary type {leaf}"
-            ))
+fn unsupported_type(kind: &Kind) -> ExecutionFailure {
+    refuse(format!(
+        "unsupported packaged flat collection boundary type {kind}"
+    ))
+}
+
+/// Describes values whose lanes follow the aggregate layout of their kind.
+#[derive(Clone, Copy)]
+struct Layouts<'a> {
+    types: &'a LinkedTypes,
+    /// Arguments name their source types and check refined bounds.
+    argument: bool,
+}
+
+impl Layouts<'_> {
+    fn value(self, kind: &Kind, depth: usize) -> Result<Value<'static>, ExecutionFailure> {
+        // The aggregate layout has already refused anything deeper.
+        if depth > 32 {
+            return Err(unsupported_type(kind));
+        }
+        if let Ok(leaf) = self::kind(kind)
+            && leaf.is_leaf()
+        {
+            return Ok(Value::Leaf(leaf));
+        }
+        let child = |kind: &Kind| self.value(kind, depth + 1);
+        let value = match kind {
+            Kind::Unit | Kind::Bottom => Value::Unit,
+            Kind::Int(Some((min, max))) if self.argument => Value::Range(*min, *max),
+            Kind::Int(Some(_)) => Value::Leaf(WireKind::Scalar(wire::Kind::I64)),
+            Kind::Dense(_, shape) if sequence::is_vector(kind) => {
+                Value::Vector(shape[0].map(|extent| extent as u64))
+            }
+            Kind::Tuple(items) => Value::Tuple(items.iter().map(child).collect::<Result<_, _>>()?),
+            Kind::Record(fields) => Value::Record(
+                fields
+                    .iter()
+                    .map(|(name, kind)| Ok((name.to_string().into(), child(kind)?)))
+                    .collect::<Result<_, ExecutionFailure>>()?,
+            ),
+            Kind::Option(item) => Value::Option(child(item)?.into()),
+            Kind::Result(ok, error) => Value::Result([child(ok)?, child(error)?].into()),
+            Kind::Nominal(id) | Kind::Applied(id, _) => {
+                self.variant(kind, std::slice::from_ref(id), depth)?
+            }
+            Kind::ErrorSet(ids) => self.variant(kind, ids, depth)?,
+            _ => return Err(unsupported_type(kind)),
+        };
+        Ok(if self.argument {
+            Value::Typed(kind.to_string().into(), value.into())
+        } else {
+            value
         })
-}
-
-fn tuple(leaves: Vec<WireKind>) -> Result<Value, ExecutionFailure> {
-    if !(1..=MAX_FIELDS).contains(&leaves.len()) {
-        return Err(refuse(format!(
-            "the flat launcher publishes tuples of 1 to {MAX_FIELDS} leaves"
-        )));
     }
-    Ok(Value::Tuple(leaves))
-}
 
-fn value(value: &Kind) -> Result<Value, ExecutionFailure> {
-    Ok(match value {
-        Kind::Option(payload) => Value::Option(leaf(payload)?),
-        Kind::Tuple(items) => tuple(items.iter().map(leaf).collect::<Result<_, _>>()?)?,
-        value => Value::Leaf(leaf(value)?),
-    })
-}
+    fn variant(
+        self,
+        instance: &Kind,
+        ids: &[Nominal],
+        depth: usize,
+    ) -> Result<Value<'static>, ExecutionFailure> {
+        // A variant argument is refused before its payload is read.
+        let payload = Self {
+            argument: false,
+            ..self
+        };
+        let mut cases = Vec::new();
+        for id in ids {
+            for ctor in self.types.cases.get(id).into_iter().flatten() {
+                let fields = ctor
+                    .payload_kinds(instance, &self.types.names)
+                    .map_err(|_| unsupported_type(instance))?
+                    .iter()
+                    .map(|kind| payload.value(kind, depth + 1))
+                    .collect::<Result<_, _>>()?;
+                let name = if id.opaque { &id.name } else { &ctor.case };
+                cases.push(Case {
+                    name: name.clone().into(),
+                    opaque: id.opaque,
+                    fields,
+                });
+            }
+        }
+        Ok(Value::Variant(cases))
+    }
 
-/// A field that is itself evaluated as separate leaves.
-fn field(layout: &Layout<&Kind>) -> Result<Value, ExecutionFailure> {
-    match layout {
-        Layout::Leaf(kind) => value(kind),
-        Layout::Tuple(items) => tuple(
-            items
-                .iter()
-                .map(|item| {
-                    leaf(item.leaf().ok_or_else(|| {
-                        refuse("the flat launcher does not publish products nested in a tuple")
-                    })?)
-                })
-                .collect::<Result<_, _>>()?,
-        ),
-        Layout::Record(_) => Err(refuse(
-            "the flat launcher does not publish nested named records",
-        )),
+    /// A field that is itself evaluated as separate leaves.
+    fn field(self, layout: &Layout<&Kind>) -> Result<Value<'static>, ExecutionFailure> {
+        Ok(match layout {
+            Layout::Leaf(kind) => self.value(kind, 0)?,
+            Layout::Tuple(items) => Value::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.field(item))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Layout::Record(fields) => Value::Record(
+                fields
+                    .iter()
+                    .map(|(name, item)| Ok((name.to_string().into(), self.field(item)?)))
+                    .collect::<Result<_, ExecutionFailure>>()?,
+            ),
+        })
     }
 }
 
@@ -109,7 +169,11 @@ impl Plan {
     }
 
     /// Describe the published words in rendering order.
-    fn flat_output(&self) -> Result<Output<'_>, ExecutionFailure> {
+    fn flat_output(&self, types: &LinkedTypes, main: bool) -> Result<Output<'_>, ExecutionFailure> {
+        let layouts = Layouts {
+            types,
+            argument: false,
+        };
         let mut kinds = self.output_kinds.iter();
         let mut slots = Vec::new();
         let layout = self.result_layout.try_map(&mut |&slot| {
@@ -132,7 +196,7 @@ impl Plan {
                 let fields = self.outputs.iter().zip(&self.output_kinds);
                 return record(
                     fields
-                        .map(|((name, _), kind)| Ok((name.as_str(), value(kind)?)))
+                        .map(|((name, _), kind)| Ok((name.as_str(), layouts.value(kind, 0)?)))
                         .collect::<Result<_, ExecutionFailure>>()?,
                 );
             }
@@ -143,34 +207,37 @@ impl Plan {
                     names
                         .iter()
                         .zip(fields)
-                        .map(|((name, _), (_, layout))| Ok((name.as_str(), field(layout)?)))
+                        .map(|((name, _), (_, layout))| Ok((name.as_str(), layouts.field(layout)?)))
                         .collect::<Result<_, ExecutionFailure>>()?,
                 );
             }
             (Layout::Leaf(Kind::Option(payload)), _) if **payload == Kind::INT => {
                 Output::Single(WireKind::OptionalInt)
             }
-            (Layout::Leaf(kind @ (Kind::Option(_) | Kind::Tuple(_))), _) => {
-                Output::Unnamed(value(kind)?)
-            }
-            (Layout::Leaf(result), _) => Output::Single(kind(result)?),
-            (layout, _) => Output::Unnamed(field(layout)?),
+            (Layout::Leaf(result), _) => match layouts.value(result, 0)? {
+                Value::Leaf(kind) => Output::Single(kind),
+                Value::Option(item) if *item == Value::Leaf(WireKind::Scalar(wire::Kind::I64)) => {
+                    Output::Single(WireKind::OptionalInt)
+                }
+                value @ Value::Result(_) if main => Output::Main(value),
+                value => Output::Unnamed(value),
+            },
+            (layout, _) => Output::Unnamed(layouts.field(layout)?),
         })
     }
 
     pub(in crate::composite) fn with_flat_launcher<T>(
         &self,
         linked: &Linked,
+        general: bool,
         consume: impl FnOnce(Verified<'_>, FunctionId, Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
-        let result = self.flat_output()?;
+        let empty = LinkedTypes::default();
+        let types = linked.linked_types.as_ref().unwrap_or(&empty);
         let (admission, _) = self.launcher_admission(linked)?;
-        let params = self
-            .inputs
-            .iter()
-            .map(kind)
-            .collect::<Result<Vec<_>, _>>()?;
-        let (module, entry, contracts) = if self
+        let (module, entry, contracts) = if general {
+            self.lower_native_values(linked)?
+        } else if self
             .slots
             .iter()
             .any(|kind| sequence::holds_pairs(kind) || rows::held(kind))
@@ -184,6 +251,17 @@ impl Plan {
             .map_err(invalid_ssa)?
             .verify_storage(&contracts)
             .map_err(text::invalid_storage)?;
+        // The lowering has bounded every layout and named what it refuses.
+        let result = self.flat_output(types, linked.is_main())?;
+        let layouts = Layouts {
+            types,
+            argument: true,
+        };
+        let params = self
+            .inputs
+            .iter()
+            .map(|kind| layouts.value(kind, 0))
+            .collect::<Result<Vec<_>, _>>()?;
         let memory_refusal = self
             .check_execution_limits(crate::ExecutionLimits {
                 memory: Some(0),

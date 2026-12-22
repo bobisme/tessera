@@ -18,6 +18,7 @@ mod joins;
 mod rows;
 mod sequences;
 mod table;
+mod values;
 
 #[derive(Clone, Copy)]
 pub(super) enum Publication<'a> {
@@ -61,9 +62,9 @@ impl Publication<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ResultBoundary<'a> {
-    Join(BlockId, &'a Shape),
+    Join(joins::Join, &'a Shape),
     Publish(Publication<'a>, &'a Shape),
 }
 
@@ -239,8 +240,8 @@ impl<'a> Lowering<'a> {
                     self.boundary = Some(ResultBoundary::Publish(publication, shape));
                     None
                 } else {
-                    let exit = builder.block(&result_types(results), metadata.clone())?;
-                    self.boundary = Some(ResultBoundary::Join(exit, shape));
+                    let exit = self.begin_join(builder, result_types(results), None, &metadata)?;
+                    self.boundary = Some(ResultBoundary::Join(exit.clone(), shape));
                     Some(exit)
                 }
             } else {
@@ -291,13 +292,9 @@ impl<'a> Lowering<'a> {
             Ok(())
         })?;
         if let Some(exit) = end {
-            builder.terminate(
-                block,
-                Terminator::Jump(Edge::new(exit, flattened)),
-                metadata.clone(),
-            )?;
-            block = exit;
-            flattened = builder.params(exit)?.to_vec();
+            self.enter_join(builder, block, &exit, flattened, &metadata)?;
+            block = exit.block;
+            flattened = self.finish_join(builder, exit)?;
         }
         self.finish_return(builder, block, flattened, publication, &metadata)
     }
@@ -358,7 +355,9 @@ impl<'a> Lowering<'a> {
             if let Some((control, failure)) = self.steps[index].meter {
                 self.meter_step(builder, &mut block, index, control, failure)?;
             }
-            let values = match self.steps[index].op {
+            let steps = self.steps;
+            let values = match steps[index].op {
+                Operation::Value(ref op) => self.general(builder, &mut block, index, op)?,
                 Operation::Argument(argument) => self.params[argument].clone(),
                 Operation::Select { arms, lazy } => {
                     self.select(builder, &mut block, index, arms, lazy)?
@@ -513,6 +512,7 @@ impl<'a> Lowering<'a> {
             | Operation::Sequence(_)
             | Operation::Table(_)
             | Operation::Rows(_)
+            | Operation::Value(_)
             | Operation::Literal(_)
             | Operation::Effect(_)
             | Operation::Contract { .. }

@@ -384,7 +384,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "f(n) : Int → Int ← toByte(n)\n",
+        "f(n) : Int → Seq (Seq Int) ← [[n]]\n",
     )
     .unwrap();
     fs::write(
@@ -925,7 +925,8 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
         assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("outside the native scalar subset")
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("native collections require admitted flat")
         );
     }
     let requirement_path = root.join("requirement.json");

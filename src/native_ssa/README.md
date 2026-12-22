@@ -341,7 +341,7 @@ no Unicode normalization; tables keep first positions and last values, and
 sort by UTF-8 bytes. A packaged build that uses any of these collections needs
 the `flat-text` runtime-package feature.
 
-Neither profile admits collection elements that are collections themselves,
+No profile admits collection elements that are collections themselves,
 such as `Seq (Seq Int)` (other than the `concatSeq` operand above),
 `Seq (Seq String)` or `Map Int (Seq Int)`, or other field types, such as
 `Seq (String, Bool)`. A borrowed flat span
@@ -349,6 +349,38 @@ must be copied before publication; an already independent owner can instead
 transfer. The storage verifier rejects both returning a loan and dropping a
 live owner on a checked exit. The test accounting measures only payload bytes
 owned by the word ABI, excluding borrowed inputs and temporary Rust storage.
+
+## General variants, Result and Option
+
+A packaged build tries the scalar, text and flat profiles first. An entry
+that they refuse is lowered once more in the general value profile: the
+tables profile, with variants (also opaque ones), `Result`, `Option`, records
+and tuples nested in any way, as values, inputs, results and loop states. If
+both refuse, the general profile's message is reported.
+
+A tagged value is a case index and then the typed lanes of every alternative.
+A lane that owns storage holds an empty handle in the inactive alternatives,
+so releasing every lane releases exactly the live payload. One rule covers
+each place where paths meet: branches, match arms and guards, an early `?`,
+`getOr`, `mapErr`, a loop's back edge and its exit. A path moves an owner that
+it acquired in that scope and copies anything it only borrowed. The storage
+verifier checks the generated releases as before.
+
+This profile adds the Transition loops (`foldWhile`, `iterate`, `loopFuel`
+and `for`), `tryFold`, folds with a composite state, structural equality of
+tagged values and collections, `mapErr`, `toByte` and refined conversions, string
+interpolation of scalars, `trim`, `split` and `sliceBytes`. Local closures
+are inlined, so they may capture borrowed storage. A rank-one Int array is an
+Int span. Its fixed extents are checked at run time where the interpreter
+checks them, and extents inside other values are refused.
+
+Equality compares each lane of the operands' common kind. The kind picks the
+comparison: maps and sets by key in any order, sequences element by element.
+A block cannot tell which applies, because `mapEntries` and `setItems` return
+the table's own block, index included.
+
+`Seq` or `Map` elements that own storage beyond one String are still refused,
+as are recursive variants and interpolation of composite values. The packaged runtime must advertise `flat-values`.
 
 ## Ordered array reference path
 
