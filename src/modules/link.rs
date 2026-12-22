@@ -78,6 +78,7 @@ pub struct Linked {
 pub struct OrderedPlan<'a> {
     linked: &'a Linked,
     scalar: scalars::Plan,
+    pub(super) expanded: BTreeSet<String>,
 }
 
 impl OrderedPlan<'_> {
@@ -402,6 +403,7 @@ impl Linked {
         OrderedPlan {
             linked: self,
             scalar: plan,
+            expanded: BTreeSet::new(),
         }
         .run("", false, bindings)
         .map(|_| ())
@@ -457,9 +459,10 @@ impl Linked {
             scalars::FoldBudget::default(),
             self.linked_types.as_ref().unwrap_or(&empty),
         )
-        .map(|(_, scalar)| OrderedPlan {
+        .map(|(graph, scalar)| OrderedPlan {
             linked: self,
             scalar,
+            expanded: graph.expanded,
         })
         .map_err(|e| self.diagnostic(e))
     }
@@ -604,6 +607,15 @@ impl Linked {
     }
 
     pub fn diagnostic(&self, message: String) -> String {
+        const CALL: &str = "\n  called from ";
+        if let Some((message, call)) = message.split_once(CALL) {
+            let call = self.diagnostic(format!("{call}:"));
+            return format!(
+                "{}{CALL}{}",
+                self.diagnostic(message.to_owned()),
+                call.trim_end_matches(':')
+            );
+        }
         if let Some((name, why)) = message
             .strip_prefix("helper ")
             .and_then(|s| s.split_once(':'))

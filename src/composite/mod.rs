@@ -268,6 +268,11 @@ impl Program {
             scalars: Some(scalars),
         })
     }
+    /// Linked names of the helpers whose bodies this program expanded.
+    pub(crate) fn expanded(&self) -> &std::collections::BTreeSet<String> {
+        &self.graph.expanded
+    }
+
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {
         if let Some(p) = &self.scalars {
             return p

@@ -101,6 +101,7 @@ fn check_project(
 ) -> Result<(), String> {
     let mut incomplete = vec![];
     let mut checked_entry = false;
+    let mut call_sites = tessera::modules::CallSites::default();
     for (source, resolved) in project.check_order() {
         warn_confusables(source, &resolved.confusables);
         let defs = &resolved.module.definitions;
@@ -194,6 +195,13 @@ fn check_project(
                 ));
                 continue;
             }
+            // A selected definition other than `main` is only the last one in
+            // the file, which may be a helper too.
+            if (!selected || !require_entry && def.parameters.as_ref().is_some_and(|p| p.len() > 1))
+                && call_sites.defer(project, source, def)
+            {
+                continue;
+            }
             let linked = project.link_definition(source, def)?;
             if let Some(plan) = linked.ordered_plan()? {
                 for lint in plan.lints() {
@@ -207,6 +215,7 @@ fn check_project(
                 note(&format!(
                     "{label}: type checked; no proof for provider-backed graph"
                 ));
+                call_sites.checked(&linked, tessera::modules::Checked::Ordered(&plan));
                 continue;
             }
             if linked.requires_linked_scalars()
@@ -227,10 +236,12 @@ fn check_project(
                 note(&format!(
                     "{label}: type checked; no proof for composite graph"
                 ));
+                call_sites.checked(&linked, tessera::modules::Checked::Composite(&program));
                 continue;
             }
             let graph = tessera::parse(&linked.source)
                 .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
+            call_sites.checked(&linked, tessera::modules::Checked::Vector(&graph));
             // Only the checked package's own definitions; dependencies are
             // their authors' to declare.
             let own = &project.workspace.packages[&project.workspace.root];
@@ -238,8 +249,9 @@ fn check_project(
                 && source.starts_with(&own.source)
                 && let Ok(text) = std::fs::read_to_string(source)
             {
-                let found =
-                    tessera::lint::checked_hidden_preconditions(project, source, &text, def, &graph);
+                let found = tessera::lint::checked_hidden_preconditions(
+                    project, source, &text, def, &graph,
+                );
                 for hidden in found {
                     eprintln!(
                         "{}:{}:{}: {}: {}",
@@ -259,6 +271,20 @@ fn check_project(
                 project.verification_id(&target)?,
                 resolved.module.edition,
             );
+        }
+    }
+    for helper in call_sites.finish() {
+        use tessera::modules::{HelperOutcome, unchecked_helper};
+        let file = helper.target.module.display();
+        let name = helper.target.definition.as_deref().unwrap_or_default();
+        match helper.outcome {
+            HelperOutcome::Checked => note(&format!("{file}:{name}: checked at call sites")),
+            HelperOutcome::Unchecked => eprintln!(
+                "{file}:{}: warning: {}",
+                helper.line,
+                unchecked_helper(name)
+            ),
+            HelperOutcome::Failed(error) => incomplete.push(format!("{file}:{name}: {error}")),
         }
     }
     if !incomplete.is_empty() {

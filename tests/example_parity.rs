@@ -18,52 +18,29 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 struct Known {
     bone: &'static str,
     message: &'static str,
-    examples: &'static [(&'static str, Run)],
+    /// Names, and how many ones `run` needs as input.
+    examples: &'static [(&'static str, usize)],
 }
-
-/// How to show that `run` accepts an example.
-enum Run {
-    /// Values for `--dims` (or none), and how many ones to supply as input.
-    Ones(&'static str, usize),
-    /// Why this test cannot run it.
-    Skip(&'static str),
-}
-use Run::{Ones, Skip};
-
-const SIMULATED: Run = Skip("needs virtual providers; tests/order_service.rs runs it");
 
 const KNOWN: &[Known] = &[
-    Known {
-        bone: "bn-2x91",
-        message: "module execution currently requires unary definitions",
-        examples: &[("typed", Ones("", 8))],
-    },
     Known {
         bone: "bn-3n1m",
         message: "indexed operations require a composite plan or scalar report",
         examples: &[
-            ("analyze", Ones("", 8)),
-            ("dispersion", Ones("", 8)),
-            ("distance", Ones("", 8)),
-            ("interaction", Ones("", 8)),
-            ("moments", Ones("", 8)),
-            ("peaks", Ones("", 8)),
-            ("separable", Ones("", 8)),
-            ("trends", Ones("", 8)),
+            ("analyze", 8),
+            ("dispersion", 8),
+            ("distance", 8),
+            ("interaction", 8),
+            ("moments", 8),
+            ("peaks", 8),
+            ("separable", 8),
+            ("trends", 8),
         ],
     },
     Known {
         bone: "bn-e5kp",
         message: "unknown stage windowSum",
-        examples: &[("overlap", Ones("", 40)), ("smooth", Ones("", 100))],
-    },
-    Known {
-        bone: "bn-e5kp",
-        message: "linked scalar execution requires an explicit signature",
-        examples: &[
-            ("order_service", SIMULATED),
-            ("order_service_duplicate", SIMULATED),
-        ],
+        examples: &[("overlap", 40), ("smooth", 100)],
     },
 ];
 
@@ -152,24 +129,14 @@ fn check_accepts_every_example_not_listed_as_known() {
 #[test]
 fn run_accepts_the_examples_check_rejects() {
     let mut problems = Vec::new();
-    for (name, how) in KNOWN.iter().flat_map(|group| group.examples) {
-        let (dims, count) = match how {
-            Ones(dims, count) => (*dims, *count),
-            Skip(reason) => {
-                println!("skipped {name}: {reason}");
-                continue;
-            }
-        };
+    for (name, count) in KNOWN.iter().flat_map(|group| group.examples) {
         let file = format!("examples/{name}.tes");
         let mut command = Command::new(BIN);
         command.args(["run", &file]);
-        if !dims.is_empty() {
-            command.args(["--dims", dims]);
-        }
-        let (accepted, output) = run(command, &"1\n".repeat(count));
+        let (accepted, output) = run(command, &"1\n".repeat(*count));
         if !accepted {
             problems.push(format!(
-                "tessera run {file} --dims '{dims}' with {count} ones: {}",
+                "tessera run {file} with {count} ones: {}",
                 first_diagnostic(&output)
             ));
         }

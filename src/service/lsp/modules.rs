@@ -264,6 +264,7 @@ impl Server {
             let mut sites = vec![];
             let mut bindings = vec![];
             let mut hidden = vec![];
+            let mut unchecked = vec![];
             let text = self.docs[&uri].source.clone();
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
@@ -275,6 +276,8 @@ impl Server {
                 } else {
                     &project.files[&entry].module.definitions[..]
                 };
+                use tessera::modules::Checked;
+                let mut call_sites = tessera::modules::CallSites::default();
                 for def in definitions {
                     if def.is_hole() || def.is_type_declaration() {
                         continue;
@@ -291,17 +294,25 @@ impl Server {
                     {
                         continue;
                     }
+                    if (!selected.is_some_and(|entry| entry.name == def.name)
+                        || def.parameters.as_ref().is_some_and(|p| p.len() > 1))
+                        && call_sites.defer(&project, &entry, def)
+                    {
+                        continue;
+                    }
                     let linked = project.link_definition(&entry, def)?;
-                    if linked.ordered_plan()?.is_some() {
+                    if let Some(plan) = linked.ordered_plan()? {
+                        call_sites.checked(&linked, Checked::Ordered(&plan));
                         continue;
                     }
                     if linked.requires_linked_scalars()
                         || !tessera::report_header(&linked.source)
                             && tessera::composite::Program::uses_extensions(&linked.source)
                     {
-                        linked
+                        let program = linked
                             .composite_program()
                             .map_err(|e| linked.diagnostic(e))?;
+                        call_sites.checked(&linked, Checked::Composite(&program));
                     } else {
                         let graph =
                             tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
@@ -310,6 +321,7 @@ impl Server {
                             start: def.name.start,
                             end: def.name.end,
                         };
+                        call_sites.checked(&linked, Checked::Vector(&graph));
                         for found in tessera::lint::checked_hidden_preconditions(
                             &project, &entry, &text, def, &graph,
                         ) {
@@ -337,6 +349,17 @@ impl Server {
                         }
                     }
                 }
+                for helper in call_sites.finish() {
+                    use tessera::modules::{HelperOutcome, unchecked_helper};
+                    match helper.outcome {
+                        HelperOutcome::Checked => {}
+                        HelperOutcome::Unchecked => {
+                            let name = helper.target.definition.unwrap_or_default();
+                            unchecked.push((helper.line, unchecked_helper(&name)));
+                        }
+                        HelperOutcome::Failed(error) => return Err(error),
+                    }
+                }
                 Ok(())
             });
             let doc = self.docs.get_mut(&uri).unwrap();
@@ -352,6 +375,11 @@ impl Server {
             state.dependencies = deps;
             let mut issues = state.base.clone();
             issues.extend(warnings);
+            if result.is_ok() {
+                for (line, message) in unchecked {
+                    issues.push(issue(&doc.source, format!("line {line}: {message}"), 3));
+                }
+            }
             if let Err(message) = result {
                 let location = message
                     .strip_prefix(&format!("{}:", entry.display()))

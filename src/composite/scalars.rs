@@ -2010,6 +2010,7 @@ impl Plan {
                 src,
                 ref mut op,
                 line,
+                ref call,
                 ..
             } = current[0];
             if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
@@ -2179,7 +2180,10 @@ impl Plan {
                     _ => {}
                 }
             }
-            let contextual = |e| format!("line {line}: {e}");
+            let contextual = |e| {
+                let call = call.as_ref().map(|site| site.line);
+                format!("line {line}: {e}{}", parser::call_note(call, line))
+            };
             streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
             let mut kind = match op {
                 ScalarOp::Ascribe(_, Some(boundary)) => symbolic_calls.check(boundary, &slots[src]),

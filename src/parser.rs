@@ -113,6 +113,8 @@ struct Application<'a> {
     static_code: usize,
     restriction: Option<Restriction>,
     borrows_file: bool,
+    /// Line that called the helper this value was written in.
+    call: Option<usize>,
 }
 
 struct LambdaCode<'a> {
@@ -282,7 +284,7 @@ pub(crate) fn lower_arrays<'a>(
     }
     parser.array_signatures = signatures;
     parser.array_int = integer;
-    if let Err(message) = parser.program() {
+    if let Err(message) = parser.checked_program() {
         return Err(parser.array_failure.unwrap_or_else(|| message.into()));
     }
     Ok(ArrayLowering {
@@ -318,7 +320,7 @@ pub(crate) fn lower_scalars<'a>(
     }
     parser.scalar_scoped =
         !linked.result_contracts.is_empty() || parser.tokens.iter().any(|(word, _)| *word == "?");
-    parser.program()?;
+    parser.checked_program()?;
     Ok(ScalarLowering {
         graph: parser.graph,
         ops: parser.scalar_ops,
@@ -344,7 +346,7 @@ fn lower_with_calls<'a>(
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
-    parser.program()?;
+    parser.checked_program()?;
     parser.graph.set_source_spans(source);
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
@@ -528,6 +530,13 @@ fn tokens(
     Ok((parser, header))
 }
 
+/// Names the call an error inside a helper came from, unless it is on the line
+/// the message already starts with.
+pub(crate) fn call_note(call: Option<usize>, line: usize) -> String {
+    call.filter(|&call| call != line)
+        .map_or_else(String::new, |call| format!("\n  called from line {call}"))
+}
+
 impl<'a> Parser<'a> {
     fn intern_code(&mut self, code: StaticCode<'a>) -> usize {
         let next = self.static_codes.len();
@@ -564,7 +573,9 @@ impl<'a> Parser<'a> {
         let borrows_file = actuals.iter().any(|arg| self.borrows_file(arg.0))
             || matches!(callee, Callee::Lambda(index) if self.lambdas[index].borrows_file);
         let result = Operand::Function(self.functions.len());
+        let call = self.call_line();
         self.functions.push(Application {
+            call,
             callee,
             actuals,
             site,
@@ -701,6 +712,11 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| format!("line {line}: integration test exceeds its call budget"))?;
         }
         self.expansions += 1;
+        if let Expansion::Named(name) = code
+            && !self.graph.expanded.contains(name)
+        {
+            self.graph.expanded.insert(name.into());
+        }
         self.active.push(ExpansionFrame {
             code,
             specialization: Some(specialization),
@@ -1050,7 +1066,12 @@ impl<'a> Parser<'a> {
                 return self.extra_argument(name, arity, start, input.1);
             }
             if actuals.len() + 1 < arity {
-                return Err(self.missing_arguments(name, arity, actuals.len() + 1, input.1.line));
+                return Err(Self::missing_arguments(
+                    name,
+                    arity,
+                    actuals.len() + 1,
+                    input.1.line,
+                ));
             }
             actuals.push(input);
         }
@@ -1058,7 +1079,7 @@ impl<'a> Parser<'a> {
         let result = if (arity..=max_arity).contains(&actuals.len()) && (arity != 0 || explicit) {
             self.invoke_callee(callee, actuals, site, start, restriction)?
         } else if explicit && actuals.is_empty() {
-            return Err(self.missing_arguments(name, arity, 0, site.line));
+            return Err(Self::missing_arguments(name, arity, 0, site.line));
         } else {
             let result = self.function(callee, actuals, site);
             self.functions.last_mut().unwrap().restriction = restriction;
@@ -1112,7 +1133,32 @@ impl<'a> Parser<'a> {
         Ok(result)
     }
 
-    fn missing_arguments(&self, name: &str, arity: usize, supplied: usize, line: usize) -> String {
+    /// Parse the program. An error inside a helper also names its call, which
+    /// the linker maps to the author's file like the leading line.
+    fn checked_program(&mut self) -> Result<(), String> {
+        // `?` leaves the failing helper's frame in place.
+        self.program().map_err(|message| {
+            let line = message
+                .strip_prefix("line ")
+                .and_then(|rest| rest.split_once(':'))
+                .and_then(|(line, _)| line.parse().ok());
+            match line {
+                Some(line) if !message.contains("called from line") => {
+                    message + &call_note(self.call_line(), line)
+                }
+                _ => message,
+            }
+        })
+    }
+
+    fn call_line(&self) -> Option<usize> {
+        match self.active.as_slice() {
+            [_, .., frame] => Some(frame.site.line),
+            _ => None,
+        }
+    }
+
+    fn missing_arguments(name: &str, arity: usize, supplied: usize, line: usize) -> String {
         if arity == 0 {
             format!("line {line}: {name} is nullary; call {name}() explicitly")
         } else {
@@ -3380,6 +3426,12 @@ impl<'a> Parser<'a> {
     fn end(&self) -> Result<(), String> {
         let (extra, line) = self.current();
         if !extra.is_empty() {
+            if extra == "("
+                && let Some(&(name, _)) = self.pos.checked_sub(1).and_then(|i| self.tokens.get(i))
+                && self.names.contains_key(name)
+            {
+                return Err(format!("line {line}: {name} is not a function"));
+            }
             return Err(format!("line {line}: unexpected '{extra}'"));
         }
         Ok(())
@@ -3792,7 +3844,10 @@ impl<'a> Parser<'a> {
                 function.site.line, name
             );
         }
-        self.missing_arguments(name, arity, function.actuals.len(), function.site.line)
+        let line = function.site.line;
+        let mut message = Self::missing_arguments(name, arity, function.actuals.len(), line);
+        message += &call_note(function.call, line);
+        message
     }
 
     fn expand_layout<T>(

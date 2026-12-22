@@ -34,8 +34,8 @@ pub use inference::spec::{
 };
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;
-pub mod modules;
 pub mod lint;
+pub mod modules;
 pub mod names;
 #[doc(hidden)]
 pub mod native_build;
@@ -299,7 +299,9 @@ impl Op {
                 Value::Vector(ranked.into_iter().map(|(key, _)| key).collect())
             }
             (Self::Take(n), Value::Vector(xs)) => {
-                let prefix = xs.get(..*n).ok_or_else(|| Self::take_failure(*n, xs.len()))?;
+                let prefix = xs
+                    .get(..*n)
+                    .ok_or_else(|| Self::take_failure(*n, xs.len()))?;
                 Value::Vector(prefix.to_vec())
             }
             (Self::SelectRank(rank), Value::Vector(xs)) => Self::select_rank(*rank, xs, false)?,
@@ -388,6 +390,8 @@ pub struct Graph {
     source_spans: Vec<SourceSpan>,
     call_span: Option<SourceSpan>,
     observation_origins: Option<observe::Origins>,
+    // Named helpers whose bodies were expanded, and so checked, at a call.
+    expanded: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]

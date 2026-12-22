@@ -2678,3 +2678,37 @@ fn editor_serves_semantic_tokens_from_the_scanner_and_resolver() {
     assert_eq!(after.2, "operator");
     c.finish();
 }
+
+#[test]
+fn editor_checks_untyped_helpers_at_their_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = format!("file://{}", file.display());
+    let used = "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ← twice(n ↦ n + 1, x)\n";
+    std::fs::write(&file, used).unwrap();
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":used}}),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    let unused = "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ← x + 1\n";
+    c.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":unused}]}),
+    );
+    let found = c.read()["params"]["diagnostics"].clone();
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["severity"], 3, "{found}");
+    assert_eq!(found[0]["range"]["start"]["line"], 0, "{found}");
+    assert!(
+        found[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("twice was not checked"),
+        "{found}"
+    );
+    c.finish();
+}

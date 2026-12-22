@@ -475,6 +475,22 @@ cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 
 `check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
 
+### Helpers without a signature
+
+A helper such as `twice(f, x) ← f(f(x))` has no parameter types of its own. Each
+call supplies them, so `check` and the editor check its body at every call that
+checked code makes, and report `twice: checked at call sites`:
+
+```text
+twice(f, x) ← f(f(x))
+
+main(x) : Int → Int ← twice(n ↦ n + 1, x)
+```
+
+An error inside such a helper also names the call: `called from main.tes:line 3`.
+If no checked code calls the helper, `check` warns that it was not checked. Passing
+it to a function that never applies it does not count. Add a signature or a call.
+
 ### What can the compiler infer?
 
 ```sh

@@ -2103,3 +2103,103 @@ fn separate_signature_line_is_rejected_with_the_corrected_definition() {
         );
     }
 }
+
+/// Exit status and combined output of `tessera check --no-lean` on `file`.
+fn check_file(file: &std::path::Path) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["check", "--no-lean"])
+        .arg(file)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    (out.status.success(), text)
+}
+
+#[test]
+fn helpers_without_parameter_types_are_checked_where_they_are_called() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("util.tes"),
+        "pub twice(f, x) ← f(f(x))\n\npub add(a, b) ← a + b\n",
+    )
+    .unwrap();
+    let file = dir.path().join("main.tes");
+    for source in [
+        "use util (twice, add)\n\nmain(x) : Int → Int ← twice(n ↦ add(n, 2), x)\n",
+        "use util as util\n\nmain(x, k) : Int × Int → Int ← util.twice(n ↦ util.add(n, k), x)\n",
+        "twice(f, x) ← f(f(x))\n\nadd(a, b) ← twice(n ↦ n + b, a)\n\nmain(x) : Int → Int ← twice(y ↦ add(y, 1), x)\n",
+        "twice(f, x) ← f(f(x))\n\nadd(r) ← r.a + 1\n\nmain(x) : Int → Int ← twice(n ↦ add(⟨a: n⟩), x)\n",
+    ] {
+        std::fs::write(&file, source).unwrap();
+        let (ok, text) = check_file(&file);
+        assert!(ok, "{source}{text}");
+        for name in ["twice", "add"] {
+            assert!(
+                text.contains(&format!("{name}: checked at call sites")),
+                "{source}{text}"
+            );
+        }
+        assert!(!text.contains("warning"), "{source}{text}");
+    }
+}
+
+#[test]
+fn helpers_no_checked_code_applies_are_reported_as_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    // `bad` is ill-typed, and naming it does not check it.
+    for source in [
+        "bad(a, b) ← a + b + \"x\"\n\nmain(x) : Int → Int ← x + 1\n",
+        "bad(a, b) ← a + b + \"x\"\n\nignore(f, x) ← x\n\nmain(x) : Int → Int ← ignore(bad, x)\n",
+    ] {
+        std::fs::write(&file, source).unwrap();
+        let (ok, text) = check_file(&file);
+        assert!(ok, "{source}{text}");
+        assert!(
+            text.contains("main.tes:1: warning: bad was not checked"),
+            "{source}{text}"
+        );
+        assert!(!text.contains("bad: checked"), "{source}{text}");
+    }
+}
+
+#[test]
+fn errors_inside_a_helper_name_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    for (argument, error) in [
+        ("x", "line 1: f is not a function"),
+        ("n ↦ \"a\"", "line 1: add needs numbers, got String and Int"),
+        ("(a, b) ↦ a + b", "line 1: expected data, got a function"),
+    ] {
+        let source =
+            format!("next(f, x) ← f(x) + 1\n\nmain(x) : Int → Int ← next({argument}, x)\n");
+        std::fs::write(&file, &source).unwrap();
+        let (ok, text) = check_file(&file);
+        assert!(!ok, "{text}");
+        assert!(text.contains(error), "{text}");
+        assert!(text.contains("called from"), "{text}");
+        assert!(text.contains("main.tes:line 3"), "{text}");
+    }
+}
+
+#[test]
+fn failing_callback_reports_its_own_source_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(
+        &file,
+        "twice(f, x) ← f(f(x))\n\nmain(x) : Int → Int ←\n  twice(n ↦\n    quotient(6, n), x)\n",
+    )
+    .unwrap();
+    let (ok, text) = check_file(&file);
+    assert!(ok, "{text}");
+    let project = Project::load(&file).unwrap();
+    let linked = project.link().unwrap();
+    let program = linked.composite_program().unwrap();
+    let failure = linked.execution_failure(program.run_with_failure(&[0], false).unwrap_err());
+    assert_eq!(failure.message, "division by zero");
+    assert_eq!(failure.declaration.unwrap().line, 5);
+    assert_eq!(failure.call.unwrap().line, 1);
+}
