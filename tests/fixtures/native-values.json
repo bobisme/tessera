@@ -247,5 +247,8 @@
    "inputs": ["[[], 0]", "[[\"a\"], 1]", "[[\"\", \"é\", \"\", \"日本\"], -1]", "[[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"y\", \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"🙂\"], 9]"]},
   {"name": "text-append-try",
    "source": "grow(all: String, n: Int) → Result String String ←\n  half ← toReal(n) ÷ 2\n  if n < 0 then Err(f\"{all}!\") else Ok(f\"{all}{n},{half}\")\n\nmain(ns: Seq Int) → (Result String String, Option String, String) ←\n  grown ← tryFold(grow, \"\", ns)\n  chosen ← fold((o, n) ↦ if n < 0 then None() else more(o, n), Some(\"s\"), ns)\n  text ← match grown\n    Ok(t) → f\"{t}.\"\n    Err(t) → f\"{t}?\"\n  (grown, chosen, text)\n\nmore(o: Option String, n: Int) → Option String ←\n  match o\n    Some(t) → Some(f\"{t}{n}\")\n    None → None()\n",
-   "inputs": ["[[]]", "[[1, 2, 3]]", "[[1, -2, 3]]", "[[9223372036854775807, 0, 5]]"]}
+   "inputs": ["[[]]", "[[1, 2, 3]]", "[[1, -2, 3]]", "[[9223372036854775807, 0, 5]]"]},
+  {"name": "record-lanes",
+   "source": "type Item ← ⟨name: String ∥ size: Int ∥ ratio: Real ∥ tags: Seq String ∥ marks: Seq Int⟩\n\nitem(n: Int) → Item ←\n  half ← toReal(n) ÷ 2\n  ⟨name: f\"n{n}\" ∥ size: n × n ∥ ratio: half ∥ tags: [f\"t{n}\", \"\", \"é\"] ∥ marks: [n, n + 1]⟩\n\nmain(ns: Seq Int) → (Seq Item, Int, String, Seq Int) ←\n  items ← map(n ↦ item(n), ns)\n  big ← filter(map(large, items), items)\n  total ← fold((all, i) ↦ all + i.size + sum(i.marks) + length(i.tags), 0, big)\n  text ← fold((all, i) ↦ fold((a, t) ↦ f\"{a}{t}\", f\"{all}{i.name}\", i.tags), \"\", items)\n  (big, total, text, map(i ↦ i.marks[1], items))\n\nlarge(i: Item) → Bool ← i.size > 4\n",
+   "inputs": ["[[1, 2, 3, 40]]", "[[]]"]}
 ]

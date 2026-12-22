@@ -35,6 +35,16 @@ Appending in place (`bn-3h38`) fixed that. In a later run on a quieter machine,
 20,000 rows took 0.010 s in Rust and 0.040 s in Cranelift (4.0 times), and
 200,000 rows took 0.16 s and 0.54 s (3.4 times), down from 17 s.
 
+Reading and writing record fields without a runtime call (`bn-1gsm`), same day,
+400,000 rows or 200,000 for `groups`:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 0.025 s | 0.218 s | 0.178 s | 7.0 |
+| quoted | 0.030 s | 0.691 s | 0.655 s | 22 |
+| wide | 0.064 s | 0.287 s | 0.242 s | 3.8 |
+| groups | 0.078 s | 0.258 s | 0.223 s | 2.9 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

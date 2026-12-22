@@ -1,5 +1,7 @@
 //! x86-64 GNU/Linux SysV ELF emitter for the native CPU private object ABI.
 
+mod lanes;
+use super::rows::{LaneAccess, releases_buffer};
 use super::{
     Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, SiteId, Terminator,
     Type, ValueId, Verified,
@@ -178,6 +180,13 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
             let block = &body.blocks[block];
             for instruction in &block.instructions {
                 if let Op::Call(callee, args) = &instruction.op {
+                    let name = &declarations[callee.0].0;
+                    if let Some(access) = LaneAccess::of(name) {
+                        lowering.lane(access, args, &instruction.results);
+                        continue;
+                    }
+                    let release = releases_buffer(name);
+                    let after = release.then(|| lowering.unless_empty(args[0]));
                     lowering.call(
                         &mut object,
                         symbols[callee.0],
@@ -186,6 +195,10 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                         call_args,
                         call_results,
                     );
+                    if let Some(after) = after {
+                        lowering.builder.ins().jump(after, &[]);
+                        lowering.builder.switch_to_block(after);
+                    }
                 } else if let Op::CheckedExp(value) = instruction.op {
                     let exp = exp.expect("declared C exp import");
                     lowering.libm(&mut object, exp, &[value], &instruction.results);

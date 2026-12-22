@@ -52,14 +52,14 @@ fn main() {{
     assert_eq!(out, [71,72,73]);
     assert_eq!(failure, [{allocation},0,0,94]);
     assert_eq!(accounting::counts(), (1,1,0));
-    assert_eq!(accounting::release_calls(), 2);
+    assert_eq!(accounting::release_calls(), 1);
 
     failure = [91,92,93,94];
     assert_eq!(invoke(&args, &mut out, &mut failure), 0);
     assert_eq!(out, [2,72,73]);
     assert_eq!(failure, [91,92,93,94]);
     assert_eq!(accounting::counts(), (2,2,0));
-    assert_eq!(accounting::release_calls(), 3);
+    assert_eq!(accounting::release_calls(), 2);
     assert_eq!(accounting::peak_bytes(), {block});
 }}"#
             );
@@ -301,8 +301,8 @@ fn main() {{
     assert_eq!(out, [71,72,73]);
     assert_eq!(failure, [{copy},0,0,94]);
     assert_eq!(accounting::counts(), (2,2,0));
-    // The refused result is an empty owner and has one no-op release.
-    assert_eq!(accounting::release_calls(), 3);
+    // The refused result is an empty owner and needs no release.
+    assert_eq!(accounting::release_calls(), 2);
     assert_eq!(accounting::peak_bytes(), 16);
 
     failure = [91,92,93,94];
@@ -311,14 +311,14 @@ fn main() {{
     assert_eq!(out[1..], [2,73]);
     assert_ne!(out[0], args[0]);
     assert_eq!(accounting::counts(), (4,3,16));
-    assert_eq!(accounting::release_calls(), 4);
+    assert_eq!(accounting::release_calls(), 3);
     assert_eq!(accounting::peak_bytes(), 32);
     input.fill(0);
     drop(input);
     assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const i64, 2) }}, &[4,8]);
     unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
     assert_eq!(accounting::counts(), (4,4,0));
-    assert_eq!(accounting::release_calls(), 5);
+    assert_eq!(accounting::release_calls(), 4);
 }}"#
             );
             execute_fixture(dir.path(), module, entry, &code);
@@ -356,7 +356,7 @@ fn main() {{
     assert_eq!(words::release_calls(), 1);
     assert_eq!(words::peak_bytes(), 2 * block);
     assert_eq!(text::counts(), (0,0));
-    assert_eq!(text::release_calls(), 1);
+    assert_eq!(text::release_calls(), 0);
     assert_eq!(text::bytes(), (0,0));
 
     failure = [91,92,93,94];
@@ -374,7 +374,7 @@ fn main() {{
     assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const u8, json.len()) }}, json);
     unsafe {{ utf8_v1::nc_utf8_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
     assert_eq!(text::counts(), (1,1));
-    assert_eq!(text::release_calls(), 2);
+    assert_eq!(text::release_calls(), 1);
     assert_eq!(text::bytes(), (0,json.len()));
 }}"#);
         execute_fixture(dir.path(), module, entry, &code);

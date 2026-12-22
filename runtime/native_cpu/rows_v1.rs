@@ -22,6 +22,10 @@
 //! and only in the rows of a root. A copy always lays them out in its arena, so
 //! two blocks never share storage.
 //!
+//! Generated code reads any lane, and writes a word lane, without a call. A
+//! change of the headers or lanes also changes `LaneAccess` in
+//! `src/native_ssa/rows.rs` and both of its expansions.
+//!
 //! A table's rows are followed by its hash index: `slots` words, a power of
 //! two of at least twice the row capacity, each zero or a row number plus one,
 //! found by linear probing. The index is part of the block, so it has the same

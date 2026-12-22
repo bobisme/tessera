@@ -137,6 +137,8 @@ impl Helper {
         Self::SwapSpan,
     ];
 
+    /// Helpers with a `LaneAccess` end with the words of a row and the first
+    /// word of the lane. Only generated code uses those two.
     fn spec(self) -> (&'static str, Signature, Contract) {
         const LOAN: (Type, Param) = (Type::ROWS, Param::Read);
         const STAGING: (Type, Param) = (Type::ROWS, Param::Write);
@@ -170,11 +172,16 @@ impl Helper {
             ),
             Self::Text => (
                 "nc_rows_text_v1",
-                &[LOAN, INT, INT],
+                &[LOAN, INT, INT, INT, INT],
                 &[(Type::TEXT, ResultMode::View(0)), FLAG],
                 READ,
             ),
-            Self::Word => ("nc_rows_word_v1", &[LOAN, INT, INT], &[NUMBER, FLAG], READ),
+            Self::Word => (
+                "nc_rows_word_v1",
+                &[LOAN, INT, INT, INT, INT],
+                &[NUMBER, FLAG],
+                READ,
+            ),
             Self::SetText => (
                 "nc_rows_set_text_v1",
                 &[STAGING, INT, INT, TEXT],
@@ -183,7 +190,7 @@ impl Helper {
             ),
             Self::SetWord => (
                 "nc_rows_set_word_v1",
-                &[STAGING, INT, INT, INT],
+                &[STAGING, INT, INT, INT, INT, INT],
                 &[FLAG],
                 WRITE,
             ),
@@ -264,25 +271,25 @@ impl Helper {
             Self::Make => ("nc_rows_make_v1", &[INT, TEXT, INT], &[OWNER, FLAG], BUILD),
             Self::Child => (
                 "nc_rows_child_v1",
-                &[LOAN, INT, INT],
+                &[LOAN, INT, INT, INT, INT],
                 &[(Type::ROWS, ResultMode::View(0)), FLAG],
                 READ,
             ),
             Self::Span => (
                 "nc_rows_span_v1",
-                &[LOAN, INT, INT],
+                &[LOAN, INT, INT, INT, INT],
                 &[(super::sequence::BUFFER, ResultMode::View(0)), FLAG],
                 READ,
             ),
             Self::F32 => (
                 "nc_rows_f32_v1",
-                &[LOAN, INT, INT],
+                &[LOAN, INT, INT, INT, INT],
                 &[(Type::F32, ResultMode::Scalar), FLAG],
                 READ,
             ),
             Self::F64 => (
                 "nc_rows_f64_v1",
-                &[LOAN, INT, INT],
+                &[LOAN, INT, INT, INT, INT],
                 &[(Type::F64, ResultMode::Scalar), FLAG],
                 READ,
             ),
@@ -300,13 +307,13 @@ impl Helper {
             ),
             Self::SetF32 => (
                 "nc_rows_set_f32_v1",
-                &[STAGING, INT, INT, F32],
+                &[STAGING, INT, INT, F32, INT, INT],
                 &[FLAG],
                 WRITE,
             ),
             Self::SetF64 => (
                 "nc_rows_set_f64_v1",
-                &[STAGING, INT, INT, REAL],
+                &[STAGING, INT, INT, REAL, INT, INT],
                 &[FLAG],
                 WRITE,
             ),
@@ -397,6 +404,49 @@ impl Helper {
         contracts.insert(id, contract);
         Ok(id)
     }
+}
+
+/// What a helper does that a backend expands in place of the call, because
+/// the program knows where the lane lies. `runtime/native_cpu/rows_v1.rs`
+/// describes the storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaneAccess {
+    /// Read one word of any block.
+    Word,
+    /// Read the address and length of a text in the arena.
+    Text,
+    /// The same for a collection, which may have its own allocation.
+    Collection,
+    /// Write one word of a root block.
+    Store,
+}
+
+/// Bytes before the rows of a root block and of a nested one.
+pub(crate) const ROOT_HEADER: i64 = 6 * 8;
+pub(crate) const NESTED_HEADER: i64 = 2 * 8;
+
+impl LaneAccess {
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "nc_rows_word_v1" | "nc_rows_f32_v1" | "nc_rows_f64_v1" => Self::Word,
+            "nc_rows_text_v1" => Self::Text,
+            "nc_rows_child_v1" | "nc_rows_span_v1" => Self::Collection,
+            "nc_rows_set_word_v1" | "nc_rows_set_f32_v1" | "nc_rows_set_f64_v1" => Self::Store,
+            _ => return None,
+        })
+    }
+}
+
+/// Whether a helper releases a collection, text or bytes, which own nothing
+/// when they are empty.
+pub(crate) fn releases_buffer(name: &str) -> bool {
+    [
+        "nc_rows_release_v1",
+        "nc_utf8_release_v1",
+        "nc_bytes_release_v1",
+        "nc_seq_i64_release_v1",
+    ]
+    .contains(&name)
 }
 
 /// Admit exact signatures from the fixed runtime registry.

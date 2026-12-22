@@ -53,6 +53,8 @@ struct Access {
     rows: ValueId,
     row: ValueId,
     lane: ValueId,
+    /// The words of a row and the first word of the lane.
+    place: [ValueId; 2],
 }
 
 impl Lowering<'_> {
@@ -156,6 +158,7 @@ impl Lowering<'_> {
             rows: args[0],
             row: args[1],
             lane: args[2],
+            place: [args[3], args[4]],
         })
     }
 
@@ -352,7 +355,9 @@ impl Lowering<'_> {
         }
         let access = self.access_of(builder, view).expect("a view in a table");
         let rows = self.read_again(builder, block, access.rows, names, metadata)?;
-        let call = Op::Call(access.callee, vec![rows, access.row, access.lane]);
+        let [width, at] = access.place;
+        let args = vec![rows, access.row, access.lane, width, at];
+        let call = Op::Call(access.callee, args);
         // The first read showed that the lane is present.
         let name = builder.emit(block, call, metadata.clone())?[0];
         names.insert(view, name);

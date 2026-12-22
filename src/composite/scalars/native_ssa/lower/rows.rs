@@ -360,6 +360,7 @@ impl<'a> Lowering<'a> {
         let access = self.access();
         let types = self.layouts().shape(item).types();
         let mut lanes = Vec::with_capacity(types.len() - first);
+        let places = places(&types);
         for (position, ty) in types.into_iter().enumerate().skip(first) {
             let callee = match ty {
                 Type::TEXT => access.text,
@@ -369,8 +370,13 @@ impl<'a> Lowering<'a> {
                 BUFFER => self.nested().span,
                 _ => access.word,
             };
+            let place = places[position];
             let position = int(builder, *block, position as i64, metadata)?;
-            let call = Op::Call(callee, vec![rows, at, position]);
+            let mut args = vec![rows, at, position];
+            for word in place {
+                args.push(int(builder, *block, word, metadata)?);
+            }
+            let call = Op::Call(callee, args);
             let cell = builder.emit(*block, call, metadata.clone())?;
             let bad = not(builder, *block, cell[1], metadata)?;
             guard(builder, block, bad, invalid, metadata)?;
@@ -420,7 +426,9 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<(), Error> {
         let access = self.access();
-        let types = shape.types().into_iter().enumerate().skip(first);
+        let types = shape.types();
+        let places = places(&types);
+        let types = types.into_iter().enumerate().skip(first);
         for ((position, ty), &value) in types.zip(values) {
             let (callee, site) = match ty {
                 Type::TEXT => (access.set_text, refused),
@@ -437,8 +445,15 @@ impl<'a> Lowering<'a> {
             } else {
                 value
             };
+            let place = places[position];
             let position = int(builder, *block, position as i64, metadata)?;
-            let call = Op::Call(callee, vec![output, at, position, value]);
+            let mut args = vec![output, at, position, value];
+            if !matches!(ty, Type::Buffer(_)) {
+                for word in place {
+                    args.push(int(builder, *block, word, metadata)?);
+                }
+            }
+            let call = Op::Call(callee, args);
             let stored = one(builder, *block, call, metadata)?;
             let bad = not(builder, *block, stored, metadata)?;
             guard(builder, block, bad, site, metadata)?;
@@ -755,6 +770,19 @@ impl<'a> Lowering<'a> {
         self.collection_owners.push((Type::TEXT, previous));
         Ok(())
     }
+}
+
+/// The words of a row, and the first word of the lane, for each lane.
+fn places(types: &[Type]) -> Vec<[i64; 2]> {
+    let words = |ty: &Type| i64::from(matches!(ty, Type::Buffer(_))) + 1;
+    let width = types.iter().map(words).sum();
+    let mut next = 0;
+    let place = |ty| {
+        let at = next;
+        next += words(ty);
+        [width, at]
+    };
+    types.iter().map(place).collect()
 }
 
 /// The `(text, word)` argument lanes of one cell; unused lanes are empty.

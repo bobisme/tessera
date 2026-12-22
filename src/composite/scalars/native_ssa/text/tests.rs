@@ -121,7 +121,7 @@ fn compare(source: &str, cases: &[serde_json::Value], check_text_output: bool) {
             {{ let input = \"abc\"; let mut out=[71,72,73]; let mut f=[91,92,93,94]; let before=runtime::accounting::counts(); let releases=runtime::accounting::release_calls(); \
             runtime::accounting::deny_next(); assert_eq!(invoke(&[input.as_ptr() as u64,3],&mut out,&mut f),1); \
             assert_eq!(out,[71,72,73]); assert_eq!(f,[{allocation},0,0,94]); assert_eq!(runtime::accounting::counts(),before); \
-            assert_eq!(runtime::accounting::release_calls(), releases+1); }}").unwrap();
+            assert_eq!(runtime::accounting::release_calls(), releases); }}").unwrap();
     }
     fixture.push_str("}\n");
     run_fixture(root, verified, &admitted, fixture);

@@ -1,6 +1,7 @@
 //! Textual LLVM lowering for the private native CPU v1 object convention.
 //! The caller must admit buffers and helpers and supply private writable staging.
 
+mod lanes;
 use super::*;
 use std::fmt::{self, Write};
 
@@ -100,7 +101,7 @@ pub(crate) fn emit(
             .emit();
             ir.push_str("}\n");
         } else {
-            writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
+            lanes::declare(&mut ir, symbol);
         }
     }
     for (index, text) in texts.iter().enumerate() {
@@ -692,7 +693,7 @@ impl FunctionEmitter<'_, '_> {
         let args_ptr = slot(key, "args", args);
         let results_ptr = slot(key, "results", results);
         self.pack(&args_ptr, key, args);
-        let symbol = &self.symbols[callee.0];
+        let symbol = lanes::callee(&self.symbols[callee.0]);
         writeln!(self.ir, "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %{key}.failure)").unwrap();
         // Verified calls are infallible. An admitted external violating that
         // contract must not cause a read from uninitialized result storage.
