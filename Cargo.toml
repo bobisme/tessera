@@ -63,3 +63,8 @@ seccompiler = "0.4"
 
 [build-dependencies]
 blake3 = "1.8.9"
+
+# A build hashes the runtime package and its 38 MB LLVM helper. Without this,
+# that takes longer than compiling a small program (bn-gqxj8).
+[profile.dev.package.sha2]
+opt-level = 3
