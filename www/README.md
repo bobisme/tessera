@@ -20,6 +20,8 @@ The `bun run` commands below run in this directory.
 | A docs page | `src/content/docs/docs/*.mdx`, and the sidebar in `astro.config.mjs` |
 | Command guide, types, arrays, GPU | `GUIDE.md`, `TYPES.md`, `ARRAYS.md` and `GPU.md` at the top of the repo |
 | Standard library pages | the `##` comments in `stdlib/1/*.tes` |
+| The image shown when a page is shared | `src/social/cards.ts` for its words, `src/pages/og/[card].png.ts` for its look |
+| The icon | `public/favicon.svg`, then `bun scripts/icons.mjs` |
 | Colors and fonts | `src/styles/tokens.css`, and `code-themes.mjs` for syntax |
 
 `bun run sync` splits the guides and reads the standard library into `src/content/docs/docs/reference/`. `dev` and `build` run it first, and its output isn't committed.

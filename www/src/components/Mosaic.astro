@@ -1,47 +1,11 @@
 ---
-// Numbers being sorted, laid as tiles: the top row is the input, and each row
-// below shows the same numbers after a few more passes of odd-even
-// transposition sort, until the last row is in order. The color is the value.
-const { columns = 24, rows = 19 } = Astro.props;
+import { mosaic } from "../social/mosaic";
+
+const COLUMNS = 24;
+const ROWS = 19;
 const SIZE = 20;
-
-// A fixed seed, so every build lays the same floor.
-let seed = 20;
-const random = () => {
-  seed = (seed * 1664525 + 1013904223) % 4294967296;
-  return seed / 4294967296;
-};
-const values = Array.from({ length: columns }, (_, i) => i);
-for (let i = columns - 1; i > 0; i--) {
-  const j = Math.floor(random() * (i + 1));
-  [values[i], values[j]] = [values[j], values[i]];
-}
-const sorted = (list: number[]) => list.every((v, i) => !i || list[i - 1] < v);
-const passes = [values.slice()];
-for (let pass = 0; !sorted(values); pass++) {
-  for (let i = pass % 2; i + 1 < columns; i += 2) {
-    if (values[i] > values[i + 1]) [values[i], values[i + 1]] = [values[i + 1], values[i]];
-  }
-  passes.push(values.slice());
-}
-const shown = Array.from({ length: rows }, (_, r) => passes[Math.round((r / (rows - 1)) * (passes.length - 1))]);
-
-const GLAZES = ["lapis", "lapis-pale", "stone", "ochre", "terracotta"];
-const tiles = shown.flatMap((row, y) =>
-  row.map((v, x) => {
-    // Hand-cut: every corner is a little off.
-    const nudge = () => (random() - 0.5) * 3.2;
-    const corners = [[1.4, 1.4], [18.6, 1.4], [18.6, 18.6], [1.4, 18.6]];
-    const points = corners.map(([cx, cy]) => `${(x * SIZE + cx + nudge()).toFixed(1)} ${(y * SIZE + cy + nudge()).toFixed(1)}`);
-    return {
-      glaze: GLAZES[Math.floor((v / columns) * GLAZES.length)],
-      d: `M${points.join("L")}Z`,
-      shade: (0.84 + random() * 0.16).toFixed(2),
-    };
-  }),
-);
 ---
 
-<svg class="mosaic" viewBox={`0 0 ${columns * SIZE} ${rows * SIZE}`} role="img" aria-label={`A mosaic of ${columns} numbers being sorted. The colors are scrambled in the top row and in order by the bottom row.`}>
-  {tiles.map((t) => <path class={`glaze-${t.glaze}`} d={t.d} opacity={t.shade} />)}
+<svg class="mosaic" viewBox={`0 0 ${COLUMNS * SIZE} ${ROWS * SIZE}`} role="img" aria-label={`A mosaic of ${COLUMNS} numbers being sorted. The colors are scrambled in the top row and in order by the bottom row.`}>
+  {mosaic(COLUMNS, ROWS, SIZE).map((t) => <path class={`glaze-${t.glaze}`} d={t.d} opacity={t.shade} />)}
 </svg>

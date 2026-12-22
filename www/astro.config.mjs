@@ -1,6 +1,7 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import tessera from "./grammars/tessera.json" with { type: "json" };
+import { ICONS } from "./src/social/icons.mjs";
 import { light, dark } from "./src/styles/code-themes.mjs";
 
 const generated = (label, slug, collapsed = true) => ({
@@ -18,6 +19,8 @@ export default defineConfig({
       title: "Tessera",
       description: "A language for code that agents write and people don't have to read.",
       favicon: "/favicon.svg",
+      head: ICONS,
+      routeMiddleware: "./src/social/starlight.ts",
       customCss: ["./src/styles/fonts.css", "./src/styles/tokens.css", "./src/styles/components.css", "./src/styles/docs.css"],
       components: {
         SiteTitle: "./src/components/docs/SiteTitle.astro",

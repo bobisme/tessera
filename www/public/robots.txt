@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tessera.bob.cx/sitemap-index.xml

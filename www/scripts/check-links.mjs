@@ -1,5 +1,5 @@
-// Checks every internal link and #anchor in dist/, and that links into the
-// repo on GitHub name files that exist. Run after `bun run build`.
+// Checks every internal link and #anchor in dist/, that every page has a
+// social card, and that links into the repo on GitHub name files that exist. Run after `bun run build`.
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -10,12 +10,14 @@ for (const path of new Bun.Glob("**/*.html").scanSync(dist)) {
   const html = await Bun.file(join(dist, path)).text();
   pages.set(`/${path.replace(/index\.html$/, "")}`, {
     ids: new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])),
+    card: html.match(/<meta property="og:image" content="([^"]+)"/)?.[1],
     links: [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")),
   });
 }
 
 const problems = new Set();
-for (const [page, { links }] of pages) {
+for (const [page, { links, card }] of pages) {
+  if (!card || !existsSync(join(dist, new URL(card).pathname))) problems.add(`${page}: no social card`);
   for (const link of links) {
     const inRepo = link.match(/^https:\/\/github\.com\/bobisme\/tessera\/(?:blob|tree)\/main\/([^#?]*)/);
     if (inRepo && !existsSync(join(repo, decodeURI(inRepo[1])))) problems.add(`${page}: ${link} is not in the repo`);

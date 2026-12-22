@@ -16,10 +16,12 @@
     "@astrojs/mdx": "^8.2.1",
     "@astrojs/starlight": "^0.43.4",
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@fontsource/schibsted-grotesk": "^5.3.1",
     "@fontsource/young-serif": "^5.3.1",
     "astro": "^7.5.3",
     "github-slugger": "^2.0.0",
     "jetbrains-mono": "^1.0.6",
+    "satori": "^0.67.1",
     "sharp": "^0.35.6"
   }
 }
