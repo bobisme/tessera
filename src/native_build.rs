@@ -30,6 +30,7 @@ pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_
 pub const FLAT_NESTED_FEATURE: &str = crate::native_ssa::launcher::flat::NESTED_FEATURE;
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
+pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
@@ -214,6 +215,11 @@ fn build_entry(
                         crate::native_ssa::bytes::uses_builder(module),
                         BYTES_EXTEND_FEATURE,
                         "byte builders",
+                    ),
+                    (
+                        crate::native_ssa::text::uses_extend(module),
+                        TEXT_EXTEND_FEATURE,
+                        "appending to a String",
                     ),
                     (
                         launcher.uses_error_set(),

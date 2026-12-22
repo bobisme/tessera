@@ -6,7 +6,6 @@ use crate::composite::scalars::{
 use crate::modules::ScopedFile;
 use crate::{FailureClass, products::render_outputs};
 use std::{
-    alloc::Layout,
     ffi::{OsStr, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
@@ -137,7 +136,7 @@ fn byte_words(bytes: &[u8]) -> [u64; 2] {
     }
 }
 
-/// Allocate an owner of raw bytes for the program to release.
+/// Allocate an owner of a text or raw bytes for the program to release.
 fn own_bytes(bytes: &[u8]) -> [u64; 2] {
     if bytes.is_empty() {
         return [0, 0];
@@ -151,19 +150,14 @@ fn own_bytes(bytes: &[u8]) -> [u64; 2] {
     [copy as u64, bytes.len() as u64]
 }
 
-/// Take a result owner that the runtime allocated, as raw bytes or as text.
-fn take_bytes([address, len]: [u64; 2], text: bool) -> Vec<u8> {
+/// Take a result owner that the runtime allocated.
+fn take_bytes([address, len]: [u64; 2]) -> Vec<u8> {
     if len == 0 {
         return Vec::new();
     }
     let bytes = address as *mut u8;
     let copy = unsafe { std::slice::from_raw_parts(bytes, len as usize) }.to_vec();
-    let layout = if text {
-        Layout::array::<u8>(len as usize).ok()
-    } else {
-        bytes_layout::layout(len as usize)
-    };
-    let layout = layout.expect("owned byte length");
+    let layout = bytes_layout::layout(len as usize).expect("owned byte length");
     unsafe { std::alloc::dealloc(bytes, layout) };
     copy
 }
@@ -191,9 +185,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         let error = io_error(&run.errors, unsafe { args.add(1).read() });
         let words = match error {
             Ok(error) => {
-                let text = Box::<str>::from(error.to_string());
-                let [address, len] = text_words(&text);
-                std::mem::forget(text);
+                let [address, len] = own_bytes(error.to_string().as_bytes());
                 [0, 0, address, len]
             }
             Err(_) => [2, 0, 0, 0],
@@ -529,7 +521,7 @@ fn decode(
             let owner = words
                 .get(start..start + 2)
                 .ok_or_else(|| protocol("truncated native result"))?;
-            let bytes = take_bytes([owner[0], owner[1]], *kind == Kind::String);
+            let bytes = take_bytes([owner[0], owner[1]]);
             if *kind == Kind::Bytes {
                 Scalar::Bytes(bytes.into())
             } else {

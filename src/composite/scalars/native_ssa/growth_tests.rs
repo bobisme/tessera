@@ -372,6 +372,53 @@ main(n) : Int → Int ←
     }
 }
 
+/// A text that a loop appends to grows in place, wherever it is kept.
+#[test]
+fn texts_grow_in_place() {
+    linear(
+        "main(n) : Int → Int ← length(iterate(s ↦ f\"{s}ab\", n, \"\"))\n",
+        2 * 8,
+        |n| 2 * n,
+    );
+    // Every kind of part, and two texts that grow at the same time.
+    linear(
+        "type Both ← ⟨left: String ∥ right: String ∥ n: Int⟩
+grow(b, i) : Both × Int → Both ←
+  digit ← i - quotient(i, 10) × 10
+  three ← digit = 3
+  mark ← 'é'
+  first ← b.n = 0
+  ⟨left: f\"{b.left}{digit}, {three}{mark}\" ∥ right: f\"{b.right}{first}\" ∥ n: b.n + 1⟩
+main(n) : Int → Int ←
+  both ← fold(grow, ⟨left: \"\" ∥ right: \"\" ∥ n: 0⟩, iterate(s ↦ seq.append(s, one(length(s))), n, none()))
+  length(both.left) + length(both.right)
+",
+        400,
+        |n| {
+            let threes = n / 10;
+            // \"3, trueé\" is one character shorter than \"0, falseé\".
+            9 * n - threes + 5 * n - 1
+        },
+    );
+}
+
+/// The old text is read again after the append.
+#[test]
+fn an_older_text_keeps_its_contents() {
+    copies(
+        "type Kept ← ⟨text: String ∥ sizes: Int⟩
+main(n) : Int → Int ←
+  kept ← iterate(k ↦ keep(k), n, ⟨text: \"\" ∥ sizes: 0⟩)
+  kept.sizes
+keep(k) : Kept → Kept ←
+  next ← f\"{k.text}x\"
+  ⟨text: next ∥ sizes: k.sizes + length(next) - length(k.text)⟩
+",
+        1,
+        |n| n,
+    );
+}
+
 /// An unfinished row of a reader that keeps receiving chunks.
 #[test]
 fn a_reader_keeps_its_unfinished_row_in_place() {

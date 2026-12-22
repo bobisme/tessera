@@ -382,6 +382,11 @@ inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span. Its fixed extents are checked at run time where the interpreter
 checks them, and extents inside other values are refused.
 
+An interpolation that starts with a String, such as `f"{all}{line}"`, appends
+the other parts to that text in place if no later step reads it, so building a
+text in a loop copies each byte a bounded number of times. Text owners have the
+allocation of byte owners. This needs a package with `text-extend`.
+
 Sorting is stable. It computes the order of the keys as an Int span, then
 picks items by it, so one pair of helpers serves every item layout.
 

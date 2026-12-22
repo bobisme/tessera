@@ -206,6 +206,20 @@ main(s) : String → Result Bytes bytes.Error ←
         ("empty", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "bytes-extend", &programs);
+
+    let appended = "main(s) : String → String ← f\"{s}!\"\n";
+    // A text that starts with something else is always built anew.
+    let unused = "main(s) : String → String ← f\"!{s}\"\n";
+    let programs = [
+        (
+            "appended",
+            appended,
+            "",
+            "does not advertise appending to a String",
+        ),
+        ("prefixed", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "text-extend", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

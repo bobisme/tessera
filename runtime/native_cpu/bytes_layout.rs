@@ -1,4 +1,4 @@
-//! The allocation of an owner of raw bytes, shared by the runtime and the
+//! The allocation of an owner of a text or raw bytes, shared by the runtime and the
 //! in-process host. The handle holds only an address and a length, so the
 //! length alone decides how much is allocated.
 use std::alloc::Layout;

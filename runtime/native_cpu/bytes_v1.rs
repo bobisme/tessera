@@ -53,17 +53,27 @@ fn extend(owner: [u64; 2], part: &[u8]) -> Option<[u64; 2]> {
     Some([bytes as u64, len as u64])
 }
 
-/// Move a vector's bytes into an independent owner of a text, whose
-/// allocation is exact.
+/// Move a vector's bytes into an independent owner of a text. A vector from
+/// [`room`] is not reallocated; for another one, a refusal aborts.
 pub(super) fn take_text(bytes: Vec<u8>) -> [u64; 2] {
-    let bytes = bytes.into_boxed_slice();
-    if bytes.is_empty() {
-        return [0, 0];
-    }
     let len = bytes.len();
+    let Some(owner) = take(bytes) else {
+        alloc::handle_alloc_error(layout(len).expect("a vector's length"))
+    };
     #[cfg(test)]
-    super::utf8_v1::accounting::acquire(len);
-    [Box::into_raw(bytes).cast::<u8>() as u64, len as u64]
+    if len != 0 {
+        super::utf8_v1::accounting::acquire(len);
+    }
+    owner
+}
+
+/// An empty vector with the allocation of an owner of `len` bytes.
+fn room(len: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if len != 0 {
+        bytes.try_reserve_exact(layout(len)?.size()).ok()?;
+    }
+    Some(bytes)
 }
 
 /// Move a vector's bytes into an independent owner of bytes.
@@ -136,6 +146,27 @@ pub unsafe extern "C" fn nc_bytes_extend_v1(args: *const u64, out: *mut u64, _: 
     let result = [address, bytes, grown.is_none().into()];
     unsafe { out.cast::<[u64; 3]>().write(result) };
     0
+}
+
+/// The same for a text and a part of one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_extend_v1(args: *const u64, out: *mut u64, fail: *mut u64) -> u32 {
+    #[cfg(test)]
+    {
+        use super::utf8_v1::accounting;
+        let [_, old, _, added] = unsafe { args.cast::<[u64; 4]>().read() };
+        if accounting::deny() {
+            let owner = unsafe { args.cast::<[u64; 2]>().read() };
+            unsafe { out.cast::<[u64; 3]>().write([owner[0], owner[1], 1]) };
+            return 0;
+        }
+        match (old, added) {
+            (_, 0) => {}
+            (0, _) => accounting::acquire(added as usize),
+            _ => accounting::grow(added as usize),
+        }
+    }
+    unsafe { nc_bytes_extend_v1(args, out, fail) }
 }
 
 /// A view of `bytes`, with the empty handle for no bytes.
@@ -220,11 +251,10 @@ pub unsafe extern "C" fn nc_bytes_decode_chunk_v1(
     let result = match decode_chunk(carry, chunk, &mut joined) {
         Err(offset) => [1, 0, 0, 0, 0, offset as u64, 0],
         Ok((parts, pending)) => {
-            let mut text = Vec::new();
-            let room = text.try_reserve_exact(parts[0].len() + parts[1].len());
-            match room.ok().and_then(|()| own(pending)) {
+            let text = room(parts[0].len() + parts[1].len());
+            match text.and_then(|text| Some((text, own(pending)?))) {
                 None => [0, 0, 0, 0, 0, 0, 1],
-                Some([pending, unfinished]) => {
+                Some((mut text, [pending, unfinished])) => {
                     parts.iter().for_each(|part| text.extend_from_slice(part));
                     let [address, count] = take_text(text);
                     [0, address, count, pending, unfinished, 0, 0]

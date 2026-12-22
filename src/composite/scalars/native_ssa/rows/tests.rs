@@ -387,7 +387,7 @@ pub(in crate::composite::scalars::native_ssa) fn compare_in(
         admitted.extend(native_ssa::rows::admitted(module));
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
         let mut fixture = String::from("#![allow(dead_code, unused, dropping_copy_types)]\n");
-        for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
+        for name in ["sequence_i64_v1", "utf8_v1", "bytes_v1", "rows_v1"] {
             let path = runtime.join(format!("{name}.rs"));
             writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
         }

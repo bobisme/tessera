@@ -6,6 +6,10 @@
 
 use std::{alloc, ptr, slice, str};
 
+#[path = "bytes_layout.rs"]
+mod bytes_layout;
+use bytes_layout::layout;
+
 const VALID: u64 = 0;
 const RANGE: u64 = 1;
 const INVALID_UTF8: u64 = 2;
@@ -137,15 +141,13 @@ pub unsafe extern "C" fn nc_utf8_copy_v1(args: *const u64, out: *mut u64, _: *mu
         None => [0, 0, INVALID_UTF8],
         Some("") => [0, 0, VALID],
         Some(s) => {
-            let layout = alloc::Layout::array::<u8>(s.len()).expect("already admitted byte length");
             #[cfg(test)]
             let denied = accounting::deny();
             #[cfg(not(test))]
             let denied = false;
-            let copy = if denied {
-                ptr::null_mut()
-            } else {
-                unsafe { alloc::alloc(layout) }
+            let copy = match layout(s.len()) {
+                Some(layout) if !denied => unsafe { alloc::alloc(layout) },
+                _ => ptr::null_mut(),
             };
             if copy.is_null() {
                 [0, 0, ALLOCATION]
@@ -168,7 +170,7 @@ pub unsafe extern "C" fn nc_utf8_release_v1(args: *const u64, _: *mut u64, _: *m
     #[cfg(test)]
     accounting::release_call();
     if bytes != 0 {
-        let layout = alloc::Layout::array::<u8>(bytes as usize).expect("runtime-owned byte length");
+        let layout = layout(bytes as usize).expect("runtime-owned byte length");
         unsafe { alloc::dealloc(address as *mut u8, layout) };
         #[cfg(test)]
         accounting::release(bytes as usize);
@@ -207,7 +209,7 @@ pub mod accounting {
     pub fn deny_after(allowed: usize) {
         DENY_AFTER.set(Some(allowed));
     }
-    pub(super) fn deny() -> bool {
+    pub fn deny() -> bool {
         match DENY_AFTER.get() {
             None => false,
             Some(0) => {
@@ -229,6 +231,11 @@ pub mod accounting {
             .checked_add(bytes)
             .expect("test byte accounting overflow");
         BYTES.set((live, peak.max(live)));
+    }
+    /// A live owner that grew in place.
+    pub fn grow(bytes: usize) {
+        let (live, peak) = BYTES.get();
+        BYTES.set((live + bytes, peak.max(live + bytes)));
     }
     pub(super) fn release(bytes: usize) {
         let (a, r) = COUNTS.get();

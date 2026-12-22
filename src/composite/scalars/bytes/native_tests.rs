@@ -8,6 +8,10 @@ mod bytes_v1;
 mod utf8_v1 {
     pub mod accounting {
         pub fn acquire(_: usize) {}
+        pub fn grow(_: usize) {}
+        pub fn deny() -> bool {
+            false
+        }
     }
 }
 
@@ -30,12 +34,10 @@ fn native(chunk: &[u8], carry: &[u8]) -> Scalar {
     };
     let owners = [[text, text_len], [pending, pending_len]];
     let [text, pending] = owners.map(read);
-    // Text is one exact allocation; bytes have the layout of `bytes_layout.rs`.
-    if owners[0][1] != 0 {
-        let [address, len] = owners[0].map(|word| word as usize);
-        drop(unsafe { Vec::from_raw_parts(address as *mut u8, len, len) });
+    // Text and bytes have the same allocation.
+    for owner in owners {
+        unsafe { bytes_v1::nc_bytes_release_v1(owner.as_ptr(), null, null) };
     }
-    unsafe { bytes_v1::nc_bytes_release_v1(owners[1].as_ptr(), null, null) };
     if tag == 1 {
         assert!(text.is_empty() && pending.is_empty());
         return Scalar::Result(Err(Scalar::Int(offset as i64).into()));

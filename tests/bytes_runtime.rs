@@ -13,6 +13,10 @@ mod bytes_v1;
 mod utf8_v1 {
     pub mod accounting {
         pub fn acquire(_: usize) {}
+        pub fn grow(_: usize) {}
+        pub fn deny() -> bool {
+            false
+        }
     }
 }
 use bytes_v1::{nc_bytes_copy_v1, nc_bytes_extend_v1, nc_bytes_release_v1, take};

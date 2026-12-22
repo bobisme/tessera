@@ -227,11 +227,18 @@ impl TaskKernels {
 
     pub(crate) fn include_runtime(&self, artifact: &mut crate::composite::CpuArtifact) {
         if self.length_kernel().is_some() {
+            const LAYOUT: &str = "#[path = \"bytes_layout.rs\"]\nmod bytes_layout;\n";
+            let runtime = include_str!("../../../../runtime/native_cpu/utf8_v1.rs");
+            let (before, after) = runtime.split_once(LAYOUT).expect("the layout module");
             artifact.include(
                 "native_task_utf8",
                 &[
                     "\nmod task_utf8 {\n",
-                    include_str!("../../../../runtime/native_cpu/utf8_v1.rs"),
+                    before,
+                    "mod bytes_layout {\n",
+                    include_str!("../../../../runtime/native_cpu/bytes_layout.rs"),
+                    "}\n",
+                    after,
                     "\n}\n",
                 ],
             );

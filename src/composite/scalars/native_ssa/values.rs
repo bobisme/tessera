@@ -58,6 +58,9 @@ pub(super) enum Operation<'a> {
     Interpolate {
         parts: Vec<Part<'a>>,
         concat: FunctionId,
+        /// Appends to the first part in place if it is a String that nothing
+        /// reads again.
+        extend: Option<FunctionId>,
         refused: SiteId,
     },
     /// The concatenation of a static list of sequences. It extends the first
@@ -387,9 +390,13 @@ pub(super) fn operation<'a>(
                         slot,
                     ))
                 })
-                .collect::<Result<_, ExecutionFailure>>()?;
+                .collect::<Result<Vec<_>, ExecutionFailure>>()?;
+            let extend = matches!(parts[..], [Part::Text(_), _, ..])
+                .then(|| text(TextHelper::Extend, module, contracts))
+                .transpose()?;
             Operation::Interpolate {
                 parts,
+                extend,
                 concat: rows::declare(RowsHelper::Concat, module, contracts)?,
                 refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
             }

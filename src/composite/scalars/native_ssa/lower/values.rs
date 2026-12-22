@@ -9,7 +9,8 @@ use crate::composite::scalars::native_ssa::{
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, Metadata, Op, SiteId, Terminator, Type, ValueId,
+    BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type,
+    ValueId,
 };
 
 impl<'a> Lowering<'a> {
@@ -174,45 +175,23 @@ impl<'a> Lowering<'a> {
             Operation::Interpolate {
                 parts,
                 concat,
+                extend,
                 refused,
             } => {
-                let count = int(builder, *block, parts.len() as i64, metadata)?;
-                let schema = int(builder, *block, Field::String as i64, metadata)?;
-                let call = Op::Call(self.access().allocate, vec![count, schema]);
-                self.build(builder, block, call, Type::ROWS, *refused, metadata)?;
-                let pieces = self.collection_owners.len() - 1;
-                let set_text = self.access().set_text;
-                for (at, part) in parts.iter().enumerate() {
-                    let at = int(builder, *block, at as i64, metadata)?;
-                    let field = int(builder, *block, 0, metadata)?;
-                    let (callee, value) = match *part {
-                        Part::Literal(text) => {
-                            let text = one(builder, *block, Op::Text(text.into()), metadata)?;
-                            (set_text, text)
-                        }
-                        Part::Text(slot) => (set_text, self.value(slot)),
-                        Part::Format(callee, slot) => (callee, self.value(slot)),
-                        Part::Error(callee, failure, slot) => {
-                            let error = self.value(slot);
-                            let text =
-                                self.error_text(builder, block, callee, failure, error, metadata)?;
-                            (set_text, text)
-                        }
+                if let (Some(extend), [Part::Text(first), rest @ ..]) = (*extend, &parts[..]) {
+                    let read = |part: &Part<'_>| match *part {
+                        Part::Text(slot) => Some(self.value(slot)),
+                        _ => None,
                     };
-                    let pieces = self.collection_owners[pieces].1;
-                    let call = Op::Call(callee, vec![pieces, at, field, value]);
-                    let stored = one(builder, *block, call, metadata)?;
-                    let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
-                    let bad = one(
-                        builder,
-                        *block,
-                        Op::Compare(Compare::Eq, stored, no),
-                        metadata,
-                    )?;
-                    guard(builder, block, bad, *refused, metadata)?;
+                    let others: Vec<_> = rest.iter().filter_map(read).collect();
+                    let first = self.value(*first);
+                    if let Some(owner) = self.takes(builder, first, &others, self.after(index)) {
+                        let helpers = [extend, *concat];
+                        return self
+                            .append(builder, block, owner, rest, helpers, *refused, metadata);
+                    }
                 }
-                let call = Op::Call(*concat, vec![self.collection_owners[pieces].1]);
-                self.build(builder, block, call, Type::TEXT, *refused, metadata)
+                self.interpolate(builder, block, parts, *concat, *refused, metadata)
             }
             Operation::Concat(spec) => self.concat(builder, block, index, spec, metadata),
             Operation::MapErr { input, mapper } => {
@@ -444,6 +423,83 @@ impl<'a> Lowering<'a> {
             metadata.clone(),
         )?;
         Ok(next)
+    }
+
+    /// Append parts to an owner of text that this step may take.
+    #[allow(clippy::too_many_arguments)]
+    fn append(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        owner: usize,
+        parts: &[Part<'_>],
+        [extend, concat]: [FunctionId; 2],
+        refused: SiteId,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        for part in parts {
+            let text = match *part {
+                Part::Literal(text) => one(builder, *block, Op::Text(text.into()), metadata)?,
+                Part::Text(slot) => self.value(slot),
+                _ => {
+                    let part = std::slice::from_ref(part);
+                    self.interpolate(builder, block, part, concat, refused, metadata)?[0]
+                }
+            };
+            let call = Op::Call(extend, vec![self.collection_owners[owner].1, text]);
+            let grown = builder.emit(*block, call, metadata.clone())?;
+            guard(builder, block, grown[1], refused, metadata)?;
+            self.collection_owners[owner].1 = grown[0];
+        }
+        Ok(vec![self.collection_owners[owner].1])
+    }
+
+    /// Format every part into one new text.
+    fn interpolate(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        parts: &[Part<'_>],
+        concat: FunctionId,
+        refused: SiteId,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let count = int(builder, *block, parts.len() as i64, metadata)?;
+        let schema = int(builder, *block, Field::String as i64, metadata)?;
+        let call = Op::Call(self.access().allocate, vec![count, schema]);
+        self.build(builder, block, call, Type::ROWS, refused, metadata)?;
+        let pieces = self.collection_owners.len() - 1;
+        let set_text = self.access().set_text;
+        for (at, part) in parts.iter().enumerate() {
+            let at = int(builder, *block, at as i64, metadata)?;
+            let field = int(builder, *block, 0, metadata)?;
+            let (callee, value) = match *part {
+                Part::Literal(text) => {
+                    let text = one(builder, *block, Op::Text(text.into()), metadata)?;
+                    (set_text, text)
+                }
+                Part::Text(slot) => (set_text, self.value(slot)),
+                Part::Format(callee, slot) => (callee, self.value(slot)),
+                Part::Error(callee, failure, slot) => {
+                    let error = self.value(slot);
+                    let text = self.error_text(builder, block, callee, failure, error, metadata)?;
+                    (set_text, text)
+                }
+            };
+            let pieces = self.collection_owners[pieces].1;
+            let call = Op::Call(callee, vec![pieces, at, field, value]);
+            let stored = one(builder, *block, call, metadata)?;
+            let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
+            let bad = one(
+                builder,
+                *block,
+                Op::Compare(Compare::Eq, stored, no),
+                metadata,
+            )?;
+            guard(builder, block, bad, refused, metadata)?;
+        }
+        let call = Op::Call(concat, vec![self.collection_owners[pieces].1]);
+        self.build(builder, block, call, Type::TEXT, refused, metadata)
     }
 }
 

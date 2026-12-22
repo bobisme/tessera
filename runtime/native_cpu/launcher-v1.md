@@ -237,6 +237,10 @@ The `bytes-extend` feature adds `nc_bytes_extend_v1`, which takes an owner of
 bytes and appends to it. `bytes_layout.rs` gives the allocation of an owner,
 so only `nc_bytes_release_v1` may free one.
 
+The `text-extend` feature adds `nc_utf8_extend_v1`, the same for text. An owner
+of text has the allocation of an owner of bytes, and `nc_utf8_release_v1` frees
+it.
+
 The `io-error-sets` feature lets `main` return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 

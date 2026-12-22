@@ -30,8 +30,10 @@ differences below about 10% as noise.
 | wide: ten more columns | 400,000 | 0.114 s | 0.52 s | 4.6 | 5 MB, 40 MB |
 | groups: nearly every row its own | 20,000 | 0.015 s | 1.06 s | 69 | 5 MB, 15 MB |
 
-`groups` grows with the square of the number of groups, because the report is
-built by appending to a String in a loop (`bn-3h38`).
+The `groups` row was slow because building the report copied it for every line.
+Appending in place (`bn-3h38`) fixed that. In a later run on a quieter machine,
+20,000 rows took 0.010 s in Rust and 0.040 s in Cranelift (4.0 times), and
+200,000 rows took 0.16 s and 0.54 s (3.4 times), down from 17 s.
 
 ## Known differences
 

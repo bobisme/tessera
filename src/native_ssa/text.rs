@@ -15,6 +15,8 @@ pub(crate) enum Helper {
     Real,
     Copy,
     Release,
+    /// Take an owner and append a part.
+    Extend,
 }
 
 const LOAN: (Type, Param) = (Type::TEXT, Param::Read);
@@ -29,7 +31,7 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
@@ -39,6 +41,7 @@ impl Helper {
         Self::Real,
         Self::Copy,
         Self::Release,
+        Self::Extend,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -97,6 +100,12 @@ impl Helper {
                 &[],
                 &[Effect::Host],
             ),
+            Self::Extend => (
+                "nc_utf8_extend_v1",
+                &[(Type::TEXT, Param::Take(Owner::Unique)), LOAN],
+                &[OWNED, (Type::BOOL, ResultMode::Scalar)],
+                &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -125,6 +134,13 @@ impl Helper {
         contracts.insert(id, contract);
         Ok(id)
     }
+}
+
+/// Whether a program appends to an owner of text.
+pub(crate) fn uses_extend(module: Verified<'_>) -> bool {
+    let (name, ..) = Helper::Extend.spec();
+    let functions = &module.functions;
+    functions.iter().any(|f| f.body.is_none() && f.name == name)
 }
 
 /// Admit exact signatures from the fixed runtime registry, never arbitrary
