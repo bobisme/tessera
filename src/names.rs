@@ -695,7 +695,7 @@ impl LambdaScopes {
             let body = &tree.nodes[body].span;
             let (body_start, end) = (position(body.start), position(body.end));
             let mut scope = None;
-            for param in parameters.filter(|&id| tree.text(id) != "_") {
+            for param in parameters.flat_map(|id| tree.parameter_names(id)) {
                 let token = &tree.nodes[param].span;
                 let (line, start) = position(token.start);
                 let param = Span {
@@ -996,7 +996,8 @@ fn resolve_in<'a>(
             }
             listing = None;
             if let Some((depth, scope)) = lambda
-                && brackets.len() == depth + 1
+                // Names in a nested tuple are parameters too.
+                && brackets.len() > depth
                 && matches!(prev, Some("(" | ","))
             {
                 let s = declare(symbols, t, Kind::Parameter, false);
@@ -1829,10 +1830,8 @@ mod tree_agreement {
                 out.push((Kind::Parameter, span(tree, node.children[0])));
             }
             NodeKind::Parameters => {
-                for &c in &node.children {
-                    if tree.nodes[c].kind == NodeKind::Name {
-                        out.push((Kind::Parameter, span(tree, c)));
-                    }
+                for c in tree.parameter_names(id) {
+                    out.push((Kind::Parameter, span(tree, c)));
                 }
             }
             NodeKind::Binding => out.extend(

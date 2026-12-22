@@ -130,7 +130,11 @@ struct Application<'a> {
 }
 
 struct LambdaCode<'a> {
-    parameters: Vec<(&'a str, SourceSpan)>,
+    /// The first token of each parameter, its place and its token index. A
+    /// parameter that starts with `(` is a tuple pattern.
+    parameters: Vec<(&'a str, SourceSpan, usize)>,
+    /// Every name the parameters declare.
+    bound: Vec<&'a str>,
     free: Vec<&'a str>,
     body: std::ops::Range<usize>,
 }
@@ -479,13 +483,21 @@ fn tokens(
         };
         tree.lambdas()
             .map(|(head, parameters, body)| {
+                let parameters: Vec<_> = parameters.collect();
+                let names = parameters.iter().flat_map(|&id| tree.parameter_names(id));
+                let names: Vec<_> = names.collect();
                 let parameters = parameters
+                    .into_iter()
                     .map(|parameter| {
                         let pos = index(tree.nodes[parameter].span.start);
-                        (tokens[pos].0, span(pos))
+                        (tokens[pos].0, span(pos), pos)
                     })
                     .collect::<Vec<_>>();
-                let free = tree.free_names(body, parameters.iter().map(|p| p.0).collect());
+                let bound: Vec<_> = names
+                    .into_iter()
+                    .map(|id| &source[tree.nodes[id].span.clone()])
+                    .collect();
+                let free = tree.free_names(body, bound.clone());
                 let start = index(tree.nodes[body].span.start);
                 // End at the first token after the body, including a synthetic
                 // definition separator at the following token's byte offset.
@@ -494,6 +506,7 @@ fn tokens(
                     index(head),
                     LambdaCode {
                         parameters,
+                        bound,
                         free,
                         body: start..end,
                     },
@@ -820,15 +833,15 @@ impl<'a> Parser<'a> {
         let code = self.pos;
         let lambda = &self.lambda_code[&code];
         let mut seen = std::collections::HashSet::new();
-        for (name, span) in &lambda.parameters {
-            if *name != "_" && !seen.insert(name) {
+        let site = self.token_span(code);
+        for name in &lambda.bound {
+            if !seen.insert(name) {
                 return Err(format!(
                     "line {}: duplicate lambda parameter {name}",
-                    span.line
+                    site.line
                 ));
             }
         }
-        let site = self.token_span(code);
         self.pos = lambda.body.end;
         let index = self.lambdas.len();
         let names = lambda
@@ -905,9 +918,14 @@ impl<'a> Parser<'a> {
         let code = &self.lambda_code[&lambda.code];
         let body = code.body.clone();
         let parameters = code.parameters.clone();
-        for ((param, declaration), (arg, _)) in parameters.iter().zip(args) {
+        let mut tuples = vec![];
+        for ((param, declaration, start), (arg, _)) in parameters.iter().zip(args) {
             let arg = self.restrict_functions(arg, Restriction::Callback)?;
             if *param == "_" {
+                continue;
+            }
+            if *param == "(" {
+                tuples.push((*start, declaration, arg));
                 continue;
             }
             lambda.names.insert(param, arg);
@@ -935,6 +953,11 @@ impl<'a> Parser<'a> {
             }
             parent
         });
+        for (start, declaration, arg) in tuples {
+            self.pos = start;
+            let pattern = self.pattern()?;
+            self.bind_pattern(pattern, arg, declaration)?;
+        }
         self.pos = body.start;
         let result = self.pipeline()?;
         if self.pos != body.end {
@@ -1722,10 +1745,16 @@ impl<'a> Parser<'a> {
             ..
         } = self.functions[index].clone();
         if self.callee_arity(callee) != actuals.len() + args.len() {
+            let tuple = args.len() == 1 && self.callee_arity(callee) > actuals.len() + 1;
             return Err(format!(
-                "line {}: expected a callback accepting {} arguments",
+                "line {}: expected a callback accepting {} arguments{}",
                 site.line,
-                args.len()
+                args.len(),
+                if tuple {
+                    "; to take one tuple apart, write `((a, b)) ↦ …`"
+                } else {
+                    ""
+                }
             ));
         }
         actuals.extend(args.iter().map(|&arg| (arg, site.clone())));

@@ -843,7 +843,18 @@ impl Analysis<'_> {
                     return self.apply(Value::Data, captured, at, through);
                 }
                 for (p, value) in parameters.into_iter().zip(captured) {
-                    locals.insert(source.text(p).into(), value);
+                    if source.nodes[p].kind == NodeKind::Tuple {
+                        let mut parts = vec![p];
+                        while let Some(part) = parts.pop() {
+                            let node = &source.nodes[part];
+                            parts.extend(&node.children);
+                            if node.kind == NodeKind::Name {
+                                locals.insert(source.text(part).into(), Value::Data);
+                            }
+                        }
+                    } else {
+                        locals.insert(source.text(p).into(), value);
+                    }
                 }
                 let previous_cause = self.lambda_cause.replace(invocation);
                 let result = self.expression(children[2], &mut locals, None);

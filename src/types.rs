@@ -109,7 +109,9 @@ pub(crate) fn parse_calls(
     }
     let (arg, result) = ty
         .split_once('→')
-        .ok_or_else(|| format!("line {line}: expected input → output"))?;
+        .ok_or_else(|| {
+            format!("line {line}: expected input → output; a constant is a function without parameters, such as `limit() → Int ← 10`, used as `limit()`")
+        })?;
     let parts = arg.split_whitespace().collect::<Vec<_>>();
     let ["Vec", elem, dim] = parts.as_slice() else {
         return Err("expected Vec ELEMENT LENGTH".into());

@@ -100,8 +100,9 @@ impl<'a> Tree<'a> {
             }
             let head = node.children[0];
             let parameters = &self.nodes[head];
-            let named = |kind| matches!(kind, NodeKind::Name | NodeKind::Wildcard);
-            let children = if named(parameters.kind) {
+            let parameter =
+                |kind| matches!(kind, NodeKind::Name | NodeKind::Wildcard | NodeKind::Tuple);
+            let children = if parameter(parameters.kind) {
                 &node.children[..1]
             } else {
                 &parameters.children
@@ -109,9 +110,22 @@ impl<'a> Tree<'a> {
             let parameters = children
                 .iter()
                 .copied()
-                .filter(move |&id| named(self.nodes[id].kind));
+                .filter(move |&id| parameter(self.nodes[id].kind));
             Some((node.span.start, parameters, node.children[2]))
         })
+    }
+
+    /// The names that a lambda's parameters declare, including those in tuples.
+    pub(crate) fn parameter_names(&self, id: NodeId) -> Vec<NodeId> {
+        let node = &self.nodes[id];
+        match node.kind {
+            NodeKind::Name => vec![id],
+            NodeKind::Parameters | NodeKind::Tuple => {
+                let children = node.children.iter();
+                children.flat_map(|&id| self.parameter_names(id)).collect()
+            }
+            _ => vec![],
+        }
     }
 
     /// Name uses with no parameter declaration inside this expression. The
@@ -135,19 +149,7 @@ impl<'a> Tree<'a> {
                 NodeKind::Lambda => {
                     let before = bound.len();
                     let head = node.children[0];
-                    let parameters = &tree.nodes[head];
-                    if parameters.kind == NodeKind::Name {
-                        bound.push(text(head));
-                    } else {
-                        bound.extend(
-                            parameters
-                                .children
-                                .iter()
-                                .copied()
-                                .filter(|&id| tree.nodes[id].kind == NodeKind::Name)
-                                .map(text),
-                        );
-                    }
+                    bound.extend(tree.parameter_names(head).into_iter().map(text));
                     collect(tree, node.children[2], bound, uses);
                     bound.truncate(before);
                 }
@@ -1319,36 +1321,55 @@ impl Parser<'_> {
         Ok(lhs)
     }
 
-    /// `_` takes an argument that the body does not use.
+    /// `_` takes an argument that the body does not use, and `(a, b)` takes a
+    /// tuple apart.
     fn lambda_parameter(&mut self) -> Parsed {
-        if self.peek() == "_" {
-            Ok(self.take(NodeKind::Wildcard))
-        } else {
-            self.name()
+        match self.peek() {
+            "_" => Ok(self.take(NodeKind::Wildcard)),
+            "(" => self.delimited(NodeKind::Tuple, |p| p.lambda_parameter()),
+            _ => self.name(),
         }
     }
 
-    fn parameter_at(&self, index: usize) -> bool {
-        self.tokens[index].kind == Kind::Name || self.word(index) == "_"
-    }
-
-    fn lambda_head(&self) -> bool {
-        if self.peek_at(1) == "↦" {
-            return self.parameter_at(self.pos);
+    /// The token after the lambda parameter at `index`, if one is there.
+    fn after_parameter(&self, mut index: usize) -> Option<usize> {
+        if index >= self.end {
+            return None;
         }
-        if self.peek() != "(" {
-            return false;
+        if self.word(index) != "(" {
+            let name = self.tokens[index].kind == Kind::Name || self.word(index) == "_";
+            return name.then_some(index + 1);
         }
-        let mut index = self.pos + 1;
-        while index < self.end && self.parameter_at(index) {
-            index += 1;
-            if index < self.end && self.word(index) == "," {
-                index += 1;
-            } else {
+        let mut items = 0;
+        loop {
+            index = self.after_parameter(index + 1)?;
+            items += 1;
+            if index >= self.end || self.word(index) != "," {
                 break;
             }
         }
-        index + 1 < self.end && self.word(index) == ")" && self.word(index + 1) == "↦"
+        (items > 1 && index < self.end && self.word(index) == ")").then_some(index + 1)
+    }
+
+    fn lambda_head(&self) -> bool {
+        let arrow = |index| index < self.end && self.word(index) == "↦";
+        if self.peek() != "(" {
+            return self.after_parameter(self.pos).is_some_and(arrow);
+        }
+        if self.peek_at(1) == ")" {
+            return arrow(self.pos + 2);
+        }
+        let mut index = self.pos;
+        loop {
+            match self.after_parameter(index + 1) {
+                Some(next) => index = next,
+                None => return false,
+            }
+            if index >= self.end || self.word(index) != "," {
+                break;
+            }
+        }
+        index < self.end && self.word(index) == ")" && arrow(index + 1)
     }
 
     fn starts_argument(&self) -> bool {

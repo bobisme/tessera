@@ -600,8 +600,9 @@ Destructuring binds each member of the matching record or tuple; `_` discards
 a member. Every member is evaluated once, left to right, before projection
 or destructuring. The value can be any expression of that shape, such as the
 result of `fold` or of a helper, and the pattern must name every part in
-order. Products can be nested, passed to helpers, and returned
-from helpers. `pub type` exports a transparent alias; import or re-export it
+order. A lambda parameter can take a tuple apart too: `((name, n)) ↦ n + 1`
+has one parameter, a pair, and `(total, (x, y)) ↦ total + x * y` has two.
+Products can be nested, passed to helpers, and returned from helpers. `pub type` exports a transparent alias; import or re-export it
 with `use` and inspect its expansion with `tessera exports PATH --expanded`.
 Aliases currently take no type or dimension arguments.
 
