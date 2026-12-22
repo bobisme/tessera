@@ -1092,8 +1092,19 @@ the function, and each call checks the function that it passes. If the function
 type is an alias from another module and its result type is declared there too,
 `check` says that the body is checked only where it is called. A function that
 is passed but never applied is checked only for its number of arguments. A
-function type cannot contain a type variable or return another function yet;
-leave out the whole signature for those.
+function type cannot return another function yet; leave out the whole
+signature for those.
+
+Write `Type a` for a type that each call chooses. The function and the other
+arguments share it:
+
+```tessera
+each(f: (Type a → Type b), xs: Seq (Type a)) → Seq (Type b) ← map(f, xs)
+main(x: Int) → Seq Bool ← each(n ↦ n > 1, [x, 1])
+```
+
+`check` tries the body on types it knows nothing about. If the body needs more,
+such as numbers it can add, `check` says so and each call is checked instead.
 
 Each lambda uses the immutable bindings visible where it was created.
 A parameter of the lambda can shadow an outer name; a caller's local

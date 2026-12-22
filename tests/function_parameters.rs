@@ -141,10 +141,6 @@ fn a_body_is_checked_without_a_call() {
 fn unsupported_function_types_say_so() {
     for (source, expected) in [
         (
-            "applyTo(f: (Type a → Bool), x: Type a) → Bool ← f(x)\nmain(x: Int) → Bool ← applyTo(n ↦ n > 0, x)\n",
-            "the type of function 'f' cannot use a type variable yet",
-        ),
-        (
             "applyTo(f: (Int → (Int → Bool)), x: Int) → Int ← x\nmain(x: Int) → Int ← applyTo(n ↦ (m ↦ true), x)\n",
             "function 'f' cannot return a function yet",
         ),
@@ -206,4 +202,108 @@ fn native_builds_agree_with_run() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "⟨result: 19⟩\n");
+}
+
+const EACH: &str = "each(f: (Type a → Type b), xs: Seq (Type a)) → Seq (Type b) ← ";
+
+/// `check` tries the body on types it knows nothing about.
+fn accepts_any_type(source: &str, result: &str) {
+    let (run, check) = both(source);
+    assert_eq!(run, (true, format!("⟨result: {result}⟩\n")), "{source}");
+    assert!(
+        check.0 && check.1.contains("type checked for any types and function"),
+        "{source}\n{}",
+        check.1
+    );
+    assert!(!check.1.contains("CheckedCaller"), "{}", check.1);
+}
+
+#[test]
+fn a_function_type_can_use_type_variables() {
+    accepts_any_type(
+        &format!(
+            "{EACH}map(f, xs)\nmain(x: Int) → (Seq Int, Seq Bool) ← (each(n ↦ n + 1, [x, 1]), each(s ↦ s = \"\", [\"\"]))\n"
+        ),
+        "([4, 2], [true])",
+    );
+    accepts_any_type(
+        "run(f: (Type s × Type a → Type s), seed: Type s, xs: Seq (Type a)) → Type s ← fold(f, seed, xs)\nmain(x: Int) → String ← run((s, n) ↦ f\"{s}{n}\", \"\", [x, 1])\n",
+        "\"31\"",
+    );
+    // Each call has its own variables, also when no other argument separates
+    // the start of one call from the next.
+    accepts_any_type(
+        &format!(
+            "keep(f: (Type a → Bool), xs: Seq (Type a)) → Seq (Type a) ← filter(f, xs)\n{EACH}map(f, xs)\nboth(f: (Type a → Type b), g: (Type b → Bool), xs: Seq (Type a)) → Seq (Type b) ← keep(g, each(f, xs))\nmain(x: Int) → Seq String ← both(n ↦ f\"{{n}}\", s ↦ s ≠ \"1\", [x, 1])\n"
+        ),
+        "[\"3\"]",
+    );
+}
+
+#[test]
+fn type_variables_must_agree_with_the_call() {
+    for (source, expected) in [
+        (
+            "same(f: (Type a → Type a), xs: Seq (Type a)) → Seq (Type a) ← map(f, xs)\nmain(x: Int) → Seq Bool ← same(n ↦ n > 1, [x])\n".to_owned(),
+            "helper 'same', 'f: (Type a → Type a)' (result): Type 'a' from argument 2 is Int, but result has Bool",
+        ),
+        (
+            format!("{EACH}xs\nmain(x: Int) → Seq Bool ← each(n ↦ n > 1, [x])\n"),
+            "helper 'each' (result): cannot infer result symbol 'b' from the arguments",
+        ),
+    ] {
+        let ((ok, text), _) = both(&source);
+        assert!(!ok && text.contains(expected), "{text}");
+    }
+}
+
+#[test]
+fn check_says_what_a_body_assumes_about_its_types() {
+    let total = "total(f: (Type a → Type a), xs: Seq (Type a)) → Type a ← f(xs[0]) + xs[1]\n";
+    let (run, check) = both(&format!(
+        "{total}main(x: Int) → Int ← total(n ↦ n * 2, [x, 1])\n"
+    ));
+    assert_eq!(run, (true, "⟨result: 7⟩\n".into()));
+    let expected = "p.tes:line 1: add needs numbers, got Type a and Type a";
+    assert!(check.0 && check.1.contains(expected), "{}", check.1);
+    let (_, (ok, text)) =
+        both("make(f: (Type a → Bool), x: Type a) → Type b ← x\nmain(x: Int) → Int ← x\n");
+    assert!(!ok && text.contains("unbound output symbol 'b'"), "{text}");
+}
+
+#[test]
+fn a_native_build_expands_generic_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("p.tes"),
+        format!("{EACH}map(f, xs)\nmain(x: Int) → Seq Bool ← each(n ↦ n > 1, [x, 1])\n"),
+    )
+    .unwrap();
+    let (ok, text) = tessera(&["build", "p.tes", "-o", "program"], dir.path());
+    assert!(ok, "{text}");
+    fs::write(dir.path().join("in"), "3").unwrap();
+    let output = Command::new(dir.path().join("program"))
+        .stdin(fs::File::open(dir.path().join("in")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, "⟨result: [true, false]⟩\n".as_bytes());
+}
+
+/// A package can export a generic function that takes a function.
+#[test]
+fn generic_functions_work_across_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("lists.tes"),
+        format!("pub {EACH}map(f, xs)\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("p.tes"),
+        "use lists (each)\nmain(x: Int) → Seq Bool ← each(n ↦ n > 1, [x, 1])\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("in"), "3").unwrap();
+    let (ok, text) = tessera(&["run", "p.tes", "in"], dir.path());
+    assert_eq!((ok, &*text), (true, "⟨result: [true, false]⟩\n"));
 }

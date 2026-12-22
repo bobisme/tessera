@@ -1,5 +1,5 @@
 use super::composite::scalars::polymorphism::{self, Declaration, Member, Restriction};
-use super::composite::scalars::symbolic::{Annotation, Function};
+use super::composite::scalars::symbolic::{Annotation, Boundary, Function};
 use super::composite::scalars::{
     Block, Interpolation, Repeat, Repetition, ScalarOp, StreamOp, StreamRegion, Sum, TextOp, Unary,
     patterns,
@@ -65,6 +65,8 @@ enum Callee<'a> {
 struct Declared {
     function: usize,
     ty: std::sync::Arc<Function>,
+    /// The call that was given the function. They share type variables.
+    call: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -195,6 +197,7 @@ struct Parser<'a> {
     scalar_ops: Vec<ScalarOp>,
     track_scalar_effects: bool,
     scalar_effects: usize,
+    helper_calls: usize,
     scalar_calls: Vec<polymorphism::Call>,
     scalar_closures: BTreeMap<usize, ScalarClosure>,
     scalar_propagates: bool,
@@ -544,6 +547,7 @@ fn tokens(
         scalar_ops: vec![],
         track_scalar_effects: false,
         scalar_effects: 0,
+        helper_calls: 0,
         scalar_calls: vec![],
         scalar_closures: BTreeMap::new(),
         scalar_propagates: false,
@@ -1206,6 +1210,7 @@ impl<'a> Parser<'a> {
         &mut self,
         value: Operand,
         ty: &std::sync::Arc<Function>,
+        call: usize,
         site: &SourceSpan,
     ) -> Result<Operand, String> {
         let Operand::Function(function) = value else {
@@ -1231,6 +1236,7 @@ impl<'a> Parser<'a> {
         self.declared.push(Declared {
             function,
             ty: ty.clone(),
+            call,
         });
         Ok(self.function(Callee::Declared(index), vec![], site.clone()))
     }
@@ -1243,15 +1249,14 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
         start: usize,
     ) -> Result<Operand, String> {
-        let Declared { function, ty } = &self.declared[index];
-        let (function, ty) = (*function, ty.clone());
+        let Declared { function, ty, call } = &self.declared[index];
+        let (function, ty, call) = (*function, ty.clone(), *call);
         let Application {
             callee,
             mut actuals,
             restriction,
             ..
         } = self.functions[function].clone();
-        let call = self.scalar_ops.len();
         for (index, ((value, span), annotation)) in args.into_iter().zip(&ty.arguments).enumerate()
         {
             let value = self.annotate(value, annotation, (call, Some(index)), &ty.origin, &span)?;
@@ -1262,7 +1267,7 @@ impl<'a> Parser<'a> {
         self.annotate(result, &ty.result, (call, None), &ty.origin, &site)
     }
 
-    /// Check a value against a declared type. `place` is the call and, for an
+    /// Check a value that goes to or from a given function. `place` is the call and, for an
     /// argument, its position.
     fn annotate(
         &mut self,
@@ -1273,10 +1278,11 @@ impl<'a> Parser<'a> {
         site: &SourceSpan,
     ) -> Result<Operand, String> {
         if let Some(function) = &ty.function {
-            return self.declare_function(value, function, site);
+            return self.declare_function(value, function, call, site);
         }
         let value = self.scalar_value(value, site)?;
         let boundary = ty.boundary(call, argument, origin);
+        let boundary = boundary.map(Boundary::of_callback);
         self.scalar(
             value,
             ScalarOp::Ascribe(ty.text.clone(), boundary),
@@ -3385,7 +3391,8 @@ impl<'a> Parser<'a> {
             .linked_types
             .and_then(|linked| linked.helpers.get(name))
             .cloned();
-        let call = self.scalar_ops.len();
+        self.helper_calls += 1;
+        let call = self.helper_calls;
         let bound = if let Some(helper) = &typed {
             if args.len() != helper.arguments.len() {
                 return Err(format!(
@@ -3398,7 +3405,7 @@ impl<'a> Parser<'a> {
                 .enumerate()
                 .map(|(index, ((value, span), ty))| {
                     if let Some(function) = &ty.function {
-                        return self.declare_function(value, function, &span);
+                        return self.declare_function(value, function, call, &span);
                     }
                     let value = self.scalar_value(value, &site)?;
                     let boundary = ty.boundary(call, Some(index), &helper.origin);

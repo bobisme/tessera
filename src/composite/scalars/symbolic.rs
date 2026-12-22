@@ -58,6 +58,9 @@ pub(crate) struct Boundary {
     pattern: Arc<Pattern>,
     call: usize,
     argument: Option<usize>,
+    /// Whether this is part of the type of a function that the call was given,
+    /// so its result can still introduce a symbol and does not end the call.
+    callback: bool,
     declaration: String,
 }
 
@@ -95,37 +98,21 @@ impl Helper {
         names: &BTreeMap<String, Nominal>,
     ) -> Result<Self, String> {
         let mut scope = Scope::default();
-        let mut annotation = |text: String, role: &str, input| {
-            if let Some(kind) = Kind::parse_at(&text, 0, names) {
-                kind.check_table_keys()?;
-                return Ok(Annotation {
-                    text,
-                    pattern: None,
-                    function: None,
-                });
-            }
-            let pattern = products::parse_type_with_unit(&text, true)?
-                .try_map(&mut |ty| Leaf::parse(ty, &mut scope, role, input, names, 0))?;
-            Ok::<_, String>(Annotation {
-                text,
-                pattern: Some(Arc::new(pattern)),
-                function: None,
-            })
-        };
         let arguments = args
             .into_iter()
             .enumerate()
             .map(|(index, ty)| {
                 if products::function_type(&ty).is_some() {
                     let name = parameters.get(index).copied().unwrap_or("_");
-                    return Annotation::function(ty, name, &origin, names, 0);
+                    return Annotation::function(ty, name, &origin, &mut scope, names, 0);
                 }
-                annotation(ty, &format!("argument {}", index + 1), true)
+                let role = format!("argument {}", index + 1);
+                Annotation::value(ty, &role, true, &mut scope, names)
             })
             .collect::<Result<_, _>>()
             .map_err(|error| format!("{origin}: {error}"))?;
-        let result =
-            annotation(result, "result", false).map_err(|error| format!("{origin}: {error}"))?;
+        let result = Annotation::value(result, "result", false, &mut scope, names)
+            .map_err(|error| format!("{origin}: {error}"))?;
         Ok(Self {
             arguments,
             result,
@@ -135,11 +122,36 @@ impl Helper {
 }
 
 impl Annotation {
-    /// A function type with concrete arguments and a concrete result.
+    fn value(
+        text: String,
+        role: &str,
+        input: bool,
+        scope: &mut Scope,
+        names: &BTreeMap<String, Nominal>,
+    ) -> Result<Self, String> {
+        if let Some(kind) = Kind::parse_at(&text, 0, names) {
+            kind.check_table_keys()?;
+            return Ok(Self {
+                text,
+                pattern: None,
+                function: None,
+            });
+        }
+        let pattern = products::parse_type_with_unit(&text, true)?
+            .try_map(&mut |ty| Leaf::parse(ty, scope, role, input, names, 0))?;
+        Ok(Self {
+            text,
+            pattern: Some(Arc::new(pattern)),
+            function: None,
+        })
+    }
+
+    /// A function type. Its symbols are those of the helper's signature.
     fn function(
         text: String,
         name: &str,
         origin: &str,
+        scope: &mut Scope,
         names: &BTreeMap<String, Nominal>,
         depth: usize,
     ) -> Result<Self, String> {
@@ -148,36 +160,36 @@ impl Annotation {
         }
         let origin = format!("{origin}, '{name}: {text}'");
         let (arguments, result) = products::function_type(&text).expect("a function type");
-        let concrete = |ty: &str| {
-            let Some(kind) = Kind::parse_at(ty, 0, names) else {
-                return Err(if explicit(ty) {
-                    format!("the type of function '{name}' cannot use a type variable yet: '{ty}'")
+        let part = |ty: &str, scope: &mut Scope| {
+            let role = format!("the type of function '{name}'");
+            let mut part = Self::value(ty.into(), &role, true, scope, names).map_err(|error| {
+                if explicit(ty) {
+                    format!("{error} in {role}")
                 } else {
-                    format!("unsupported or unknown type '{ty}' in the type of function '{name}'")
-                });
-            };
-            kind.check_table_keys()?;
-            Ok(Self {
-                text: ty.into(),
+                    format!("unsupported or unknown type '{ty}' in {role}")
+                }
+            })?;
+            if part.pattern.is_none() {
                 // Always checked at the call, so that an error names the parameter.
-                pattern: Some(Arc::new(Layout::Leaf(Leaf::Concrete(kind)))),
-                function: None,
-            })
+                let kind = Kind::parse_at(ty, 0, names).expect("a concrete type");
+                part.pattern = Some(Arc::new(Layout::Leaf(Leaf::Concrete(kind))));
+            }
+            Ok::<_, String>(part)
         };
         if products::function_type(result).is_some() {
             return Err(format!("function '{name}' cannot return a function yet"));
         }
-        let result = concrete(result)?;
         let arguments = arguments
             .into_iter()
             .map(|ty| {
                 if products::function_type(ty).is_some() {
-                    Self::function(ty.into(), name, &origin, names, depth + 1)
+                    Self::function(ty.into(), name, &origin, scope, names, depth + 1)
                 } else {
-                    concrete(ty)
+                    part(ty, scope)
                 }
             })
             .collect::<Result<_, _>>()?;
+        let result = part(result, scope)?;
         let function = Function {
             arguments,
             result,
@@ -200,8 +212,18 @@ impl Annotation {
             pattern: self.pattern.clone()?,
             call,
             argument,
+            callback: false,
             declaration: declaration.into(),
         })
+    }
+}
+
+impl Boundary {
+    pub fn of_callback(self) -> Self {
+        Self {
+            callback: true,
+            ..self
+        }
     }
 }
 
@@ -565,11 +587,11 @@ impl Calls {
         };
         let mut call = Invocation {
             bindings: self.0.entry(boundary.call).or_default(),
-            input: boundary.argument.is_some(),
+            input: boundary.argument.is_some() || boundary.callback,
             invariant: false,
         };
         let checked = call.check(&boundary.pattern, actual, &role);
-        if boundary.argument.is_none() {
+        if boundary.argument.is_none() && !boundary.callback {
             self.0.remove(&boundary.call);
         }
         checked

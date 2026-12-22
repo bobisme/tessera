@@ -934,9 +934,19 @@ impl Project {
 
     /// Check a template signature without choosing types for its body.
     pub fn check_symbolic_helper(&self, file: &Path, def: &Definition) -> Result<bool, String> {
-        if !has_symbolic_signature(def) {
+        if !has_symbolic_signature(def) || self.with_expanded_signature(file, def)?.takes_function()
+        {
             return Ok(false);
         }
+        self.check_helper_signature(file, def)?;
+        Ok(true)
+    }
+
+    pub(super) fn check_helper_signature(
+        &self,
+        file: &Path,
+        def: &Definition,
+    ) -> Result<(), String> {
         let names = self.nominal_names();
         let def = self.with_linked_signature(file, def, &names)?;
         let (input, result) = def.signature_parts().ok_or("missing helper signature")?;
@@ -947,7 +957,7 @@ impl Project {
             result,
             &self.classified_nominals(&names)?,
         )?;
-        Ok(true)
+        Ok(())
     }
 
     /// Untyped row helpers need concrete argument layouts from their callers.

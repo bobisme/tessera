@@ -124,6 +124,28 @@ fn grouped(ty: &str) -> String {
     }
 }
 
+/// The type that stands for `Type symbol` while a body is checked.
+fn stand_in(caller: &str, symbol: &str) -> String {
+    format!("C{}Type_{symbol}", &caller[1..])
+}
+
+/// Replace each `Type a`, and collect the names.
+fn without_symbols(text: &str, caller: &str, symbols: &mut BTreeSet<String>) -> String {
+    let scanned = crate::source::scan(text);
+    let mut out = String::new();
+    let mut at = 0;
+    for pair in scanned.tokens.windows(2) {
+        let symbol = &text[pair[1].span.clone()];
+        if &text[pair[0].span.clone()] == "Type" && crate::source::identifier(symbol) {
+            out.push_str(&text[at..pair[0].span.start]);
+            out.push_str(&stand_in(caller, symbol));
+            symbols.insert(symbol.into());
+            at = pair[1].span.end;
+        }
+    }
+    out + &text[at..]
+}
+
 fn target(file: &Path, def: &Definition) -> Target {
     Target {
         module: file.to_owned(),
@@ -136,13 +158,15 @@ impl Project {
     /// declared types. Such a function has no plan of its own, because each
     /// call expands it. So add a caller that passes stand-ins, whose results
     /// are inputs of the caller: `applyTo(_ ↦ a0, a1)`.
-    /// Returns what was checked, or None if `def` takes no function.
+    /// Each `Type a` becomes a new type, so the body cannot assume anything
+    /// about it. A body that does, such as one that adds two of them, is left
+    /// to its calls. Returns what was checked, or None if `def` takes no function.
     pub fn check_function_helper(
         &self,
         file: &Path,
         def: &Definition,
         calls: &mut CallSites,
-    ) -> Result<Option<&'static str>, String> {
+    ) -> Result<Option<String>, String> {
         // The text before expansion, so that names resolve as they do in `def`.
         let expanded = self.with_expanded_signature(file, def)?;
         if !expanded.takes_function() || def.is_type_declaration() {
@@ -184,7 +208,7 @@ impl Project {
                 None if scalars::validate_type(output, &BTreeMap::new()).is_ok() => output,
                 None => {
                     return Ok(Some(
-                        "checked only where it is called, because its function type is from another module",
+                        "checked only where it is called, because its function type is from another module".into(),
                     ));
                 }
             };
@@ -192,21 +216,40 @@ impl Project {
             let blanks = vec!["_"; inputs.len()].join(", ");
             arguments.push(format!("({blanks}) ↦ a{i}"));
         }
-        let caller = format!(
-            "\n{name}({}) → {result} ← {}({})\n",
-            parameters.join(", "),
+        let mut symbols = BTreeSet::new();
+        let parameters = without_symbols(&parameters.join(", "), &name, &mut symbols);
+        let result = without_symbols(&result, &name, &mut symbols);
+        if !symbols.is_empty() {
+            self.check_helper_signature(file, def)?;
+        }
+        let mut caller = String::from("\n");
+        for symbol in &symbols {
+            let stand_in = stand_in(&name, symbol);
+            caller.push_str(&format!("type {stand_in} ← {stand_in}(Int)\n"));
+        }
+        caller.push_str(&format!(
+            "{name}({parameters}) → {result} ← {}({})\n",
             def.name.text,
             arguments.join(", ")
-        );
+        ));
         let project = self.with_appended(file, &caller)?;
         let target = Target {
             module: file.to_owned(),
-            definition: Some(name),
+            definition: Some(name.clone()),
         };
         let caller = project.definition(&target).expect("the added caller");
         let line = caller.name.line + 1;
         // The caller is not in the file, so an error there is about `def`.
         let clean = |error: String| {
+            let error = symbols.iter().fold(error, |error, symbol| {
+                let (stand_in, shown) = (stand_in(&name, symbol), format!("Type {symbol}"));
+                // A nominal type is shown with its module.
+                let module = file.file_name().unwrap_or_default().to_string_lossy();
+                error
+                    .replace(&format!("{stand_in}@{}", file.display()), &shown)
+                    .replace(&format!("{stand_in}@{module}"), &shown)
+                    .replace(&stand_in, &shown)
+            });
             error
                 .lines()
                 .filter(|l| !(l.contains("called from ") && l.ends_with(&format!(":line {line}"))))
@@ -217,16 +260,31 @@ impl Project {
                     &format!(":line {}:", def.name.line + 1),
                 )
         };
-        let linked = project.link_definition(file, caller).map_err(clean)?;
-        if let Some(plan) = linked.ordered_plan().map_err(clean)? {
-            calls.checked(&linked, Checked::Ordered(&plan));
-        } else {
-            let program = linked
-                .composite_program()
-                .map_err(|e| clean(linked.diagnostic(e)))?;
-            calls.checked(&linked, Checked::Composite(&program));
+        let mut check = || {
+            let linked = project.link_definition(file, caller)?;
+            if let Some(plan) = linked.ordered_plan()? {
+                calls.checked(&linked, Checked::Ordered(&plan));
+            } else {
+                let program = linked
+                    .composite_program()
+                    .map_err(|e| linked.diagnostic(e))?;
+                calls.checked(&linked, Checked::Composite(&program));
+            }
+            Ok(())
+        };
+        match check().map_err(clean) {
+            Ok(()) if symbols.is_empty() => {
+                Ok(Some("type checked for any function it is given".into()))
+            }
+            Ok(()) => Ok(Some(
+                "type checked for any types and function it is given".into(),
+            )),
+            Err(error) if symbols.is_empty() => Err(error),
+            Err(error) => Ok(Some(format!(
+                "checked only where it is called, because it does not work for every type: {}",
+                error.lines().next().unwrap_or_default()
+            ))),
         }
-        Ok(Some("type checked for any function it is given"))
     }
 
     fn check_alone(&self, file: &Path, def: &Definition) -> Result<(), String> {
