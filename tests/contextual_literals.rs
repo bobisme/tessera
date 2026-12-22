@@ -109,3 +109,86 @@ fn incomplete_states_still_report_real_mistakes() {
         assert!(text.contains(message), "{body}: {text}");
     }
 }
+
+/// Programs that needed a helper to state the type of a list.
+const LISTS: [(&str, &str); 9] = [
+    (
+        "main(u: Int) → Seq Int ← seq.append([9], if u = 3 then [u, u] else [u])\n",
+        "[9, 3, 3]",
+    ),
+    (
+        "after(xs: Seq Int, start: Seq Int) → Seq Int ← foldWhile((s, x) ↦ if x > 0 then Stop([x]) else Continue(s), start, xs)\nmain(u: Int) → Seq Int ← after([0, u], [])\n",
+        "[3]",
+    ),
+    (
+        "add(rows: Seq (Seq String), row: Seq String) → Seq (Seq String) ← seq.append(rows, [row])\nmain(u: Int) → Seq (Seq String) ← add([[\"a\"]], [\"b\", f\"{u}\"])\n",
+        "[[\"a\"], [\"b\", \"3\"]]",
+    ),
+    (
+        "main(u: Int) → Seq (Seq Int) ← seq.append([[1]], [[u, u]])\n",
+        "[[1], [3, 3]]",
+    ),
+    (
+        "join(xs: Seq Int, ys: Seq Int) → Seq Int ← seq.concat([slice(0, 1, xs), ys, [0]])\nmain(u: Int) → Seq Int ← join([u, 1], [7])\n",
+        "[3, 7, 0]",
+    ),
+    (
+        "count(xs: Seq Int) → Int ←\n  rows ← [[1], xs, [1, 2]]\n  length(rows) + length(rows[1])\nmain(u: Int) → Int ← count([u])\n",
+        "4",
+    ),
+    (
+        "main(u: Int) → Int ←\n  xs ← seq.append([u], [u, 1])\n  length(xs)\n",
+        "3",
+    ),
+    (
+        "type S ← ⟨a: Int ∥ b: Option ⟨n: Int ∥ xs: Seq Int⟩⟩\nfill(s: S) → S ← ⟨s ∥ b: Some(⟨n: 1 ∥ xs: []⟩)⟩\nmain(u: Int) → S ← fill(⟨a: u ∥ b: None()⟩)\n",
+        "⟨a: 3 ∥ b: Some(⟨n: 1 ∥ xs: []⟩)⟩",
+    ),
+    // The record's own type is enough, without a declared result.
+    (
+        "type S ← ⟨a: Int ∥ xs: Seq Int⟩\nsize(s: S) → Int ←\n  cleared ← ⟨s ∥ xs: []⟩\n  length(cleared.xs) + s.a\nmain(u: Int) → Int ← size(⟨a: u ∥ xs: [1]⟩)\n",
+        "3",
+    ),
+];
+
+#[test]
+fn list_literals_need_no_helper_to_state_their_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let input = dir.path().join("input");
+    fs::write(&input, "3").unwrap();
+    for (index, (source, expected)) in LISTS.into_iter().enumerate() {
+        let program = dir.path().join(format!("program-{index}"));
+        fs::write(&entry, format!("use std.seq as seq\n{source}")).unwrap();
+        let expected = format!("⟨result: {expected}⟩");
+        assert_eq!(
+            cli("run", &entry, &[input.to_str().unwrap()]),
+            (true, expected.clone()),
+            "{source}"
+        );
+        let (built, message) = cli("build", &entry, &["-o", program.to_str().unwrap()]);
+        assert!(built, "{source}: {message}");
+        let output = Command::new(&program)
+            .stdin(fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn literal_rows_of_different_lengths_are_still_a_mistake() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(
+        &entry,
+        "main(u: Int) → Int ←\n  rows ← [[1], [2, u]]\n  length(rows)\n",
+    )
+    .unwrap();
+    let (accepted, text) = cli("check", &entry, &["--no-lean"]);
+    assert!(!accepted && text.contains("ragged array literal"), "{text}");
+}

@@ -329,7 +329,7 @@ impl Kind {
     fn mentions_sequence(&self) -> bool {
         match self {
             Self::Seq(_) => true,
-            Self::Option(item) => item.mentions_sequence(),
+            Self::Option(item) | Self::Transition(item) => item.mentions_sequence(),
             Self::Result(ok, error) => ok.mentions_sequence() || error.mentions_sequence(),
             Self::Tuple(items) => items.iter().any(Self::mentions_sequence),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.mentions_sequence()),
@@ -1859,7 +1859,9 @@ fn collection_contexts(
                 }
             }
             ScalarOp::Collection(elements) => {
-                if let Some(el) = hint.as_ref().and_then(Kind::element) {
+                if let Some(el) = hint.as_ref().and_then(Kind::element)
+                    && el != Kind::Bottom
+                {
                     for &id in elements {
                         set(id, Some(el.clone()));
                     }
@@ -1878,6 +1880,12 @@ fn collection_contexts(
                 if let Some(Kind::Result(ok, err)) = hint {
                     let payload = if matches!(op, Sum::Ok) { ok } else { err };
                     set(step.src, Some(payload.as_ref().clone()));
+                }
+            }
+            ScalarOp::RecordUpdate(updates) => {
+                for (label, id) in updates {
+                    let field = hint.as_ref().and_then(|kind| kind.field(label));
+                    set(*id, field.map(|(_, kind)| kind.clone()));
                 }
             }
             ScalarOp::Boundary(block) => set(block.result, hint),
@@ -1929,6 +1937,11 @@ fn collection_contexts(
                 }
             }
             ScalarOp::Text(TextOp::FromRunes, _) => set(step.src, Some(Kind::seq(Kind::Rune))),
+            ScalarOp::Text(TextOp::ConcatSeq, _) => match hint {
+                Some(Kind::Bytes) => {}
+                Some(hint @ Kind::Seq(_)) => set(step.src, Some(Kind::seq(hint))),
+                _ => set(step.src, Some(Kind::seq(Kind::seq(Kind::Bottom)))),
+            },
             ScalarOp::Text(TextOp::Table(op), _) => set(step.src, op.input_hint(hint.as_ref())),
             ScalarOp::Text(TextOp::Stack, _) if matches!(hint, Some(Kind::Dense(..))) => {
                 set(
@@ -2176,12 +2189,18 @@ impl Plan {
             true
         });
         collection_contexts(&steps, 0..steps.len(), &mut hints, &linked.names);
-        let mut compared = BTreeMap::<usize, Vec<usize>>::new();
-        for (left, literal) in steps
-            .iter()
-            .filter_map(|step| compared_literal(&steps, step))
-        {
-            compared.entry(left).or_default().push(literal);
+        // Literals whose type follows from an earlier slot, or a field of it.
+        let mut following = BTreeMap::<usize, Vec<(usize, Option<String>)>>::new();
+        for step in &steps {
+            if let Some((left, literal)) = compared_literal(&steps, step) {
+                following.entry(left).or_default().push((literal, None));
+            }
+            if let ScalarOp::RecordUpdate(updates) = &step.op {
+                for (label, id) in updates.iter().filter(|(_, id)| *id > step.src) {
+                    let literal = (*id, Some(label.to_string()));
+                    following.entry(step.src).or_default().push(literal);
+                }
+            }
         }
         let symbolic_results = steps
             .iter()
@@ -2205,7 +2224,7 @@ impl Plan {
             if let Some(start) = loops.widen_state(i, &readers, &steps, &mut slots)? {
                 slots.truncate(start + 1);
                 propagations.truncate(propagations.partition_point(|(step, _)| *step < start));
-                for literal in compared.range(start..).flat_map(|(_, literals)| literals) {
+                for (literal, _) in following.range(start..).flat_map(|(_, literals)| literals) {
                     hints[*literal] = None;
                 }
                 // Forget what the first check of the body inferred.
@@ -2221,14 +2240,16 @@ impl Plan {
             }
             loops.report(i, &slots)?;
             let typed = (|| {
-                if let Some(literals) = compared.get(&i)
-                    && slots[i].mentions_sequence()
-                {
-                    for &literal in literals {
-                        if hints[literal].is_none() {
-                            hints[literal] = Some(slots[i].clone());
-                            collection_contexts(&steps, i..literal, &mut hints, &linked.names);
-                        }
+                for (literal, field) in following.get(&i).into_iter().flatten() {
+                    let kind = match field {
+                        Some(label) => slots[i].field(label).map(|(_, kind)| kind),
+                        None => Some(&slots[i]),
+                    };
+                    if let Some(kind) = kind.filter(|kind| kind.mentions_sequence())
+                        && hints[*literal].is_none()
+                    {
+                        hints[*literal] = Some(kind.clone());
+                        collection_contexts(&steps, i..*literal, &mut hints, &linked.names);
                     }
                 }
                 let (previous, current) = steps.split_at_mut(i);

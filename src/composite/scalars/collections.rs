@@ -145,6 +145,16 @@ pub(super) fn literal_kind(
     hint: Option<&Kind>,
 ) -> Result<Kind, String> {
     let len = elements.len();
+    // `Seq Never` as a hint asks for a sequence of whatever the items are.
+    if let Some(Kind::Seq(el)) = hint
+        && **el == Kind::Bottom
+        && let Some((&first, rest)) = elements.split_first()
+    {
+        let element = rest.iter().try_fold(slots[first].clone(), |kind, &id| {
+            common_element(&kind, &slots[id])
+        })?;
+        return Ok(Kind::seq(element));
+    }
     if let Some(Kind::Seq(el)) = hint {
         for &id in elements {
             if !el.accepts(&slots[id]) {
@@ -175,9 +185,6 @@ pub(super) fn literal_kind(
         && !matches!(element, Kind::Dense(..))
         && !matches!(hint, Some(Kind::Dense(leaf, shape)) if **leaf == Kind::String && shape.len() == 1)
     {
-        if matches!(element, Kind::Seq(_)) {
-            return Err("nested sequence literal needs an explicit Seq context".into());
-        }
         return Ok(Kind::seq(element));
     }
     let mut shape = vec![Some(len)];

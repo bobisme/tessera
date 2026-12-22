@@ -40,7 +40,8 @@ fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &
             }
             (ScalarOp::Product(layout, _), _) => product_parts(layout, kind)
                 .is_some_and(|parts| parts.iter().all(|(id, kind)| part(*id, kind))),
-            (ScalarOp::Sum(Sum::Some), Kind::Option(item)) => part(step.src, item),
+            (ScalarOp::Sum(Sum::Some), Kind::Option(item))
+            | (ScalarOp::Transition { .. }, Kind::Transition(item)) => part(step.src, item),
             (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
             | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => part(step.src, item),
             _ => false,
@@ -89,6 +90,7 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
         }
         (ScalarOp::Sum(Sum::None), Kind::Option(_)) => {}
         (ScalarOp::Sum(Sum::Some), Kind::Option(item))
+        | (ScalarOp::Transition { .. }, Kind::Transition(item))
         | (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
         | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => {
             adopt(step.src, item, readers, steps, slots);
@@ -112,8 +114,25 @@ fn branch_results(op: &ScalarOp) -> Vec<usize> {
     }
 }
 
-/// Where branches meet, a list literal takes its `Seq` type from the others.
+/// Where branches meet, or beside other items of a list, a list literal takes
+/// its `Seq` type from the others.
 pub(super) fn match_siblings(op: &ScalarOp, readers: &[usize], steps: &[Step], slots: &mut [Kind]) {
+    if let ScalarOp::Collection(items) = op {
+        let Some(kind) = items
+            .iter()
+            .map(|&id| &slots[id])
+            .find(|kind| kind.mentions_sequence())
+            .cloned()
+        else {
+            return;
+        };
+        for &id in items {
+            if slots[id].common(&kind).is_none() && adoptable(id, &kind, readers, steps, slots) {
+                adopt(id, &kind, readers, steps, slots);
+            }
+        }
+        return;
+    }
     let results = branch_results(op);
     for &id in &results {
         for &other in &results {
