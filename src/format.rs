@@ -434,9 +434,9 @@ fn space(
         } else if import && t == "(" {
             true
         } else if matches!(t, "(" | "[") && (word(a) || matches!(a, ")" | "]")) {
-            // `f(x)` and `f (x)` lower identically; keep the author's choice
-            // after a name, glue after a closing bracket.
-            word(a) && spaced
+            // `f(x)` and `f (x)` lower identically, so keep the author's
+            // choice. In a type, `Map (Type k) (Type v)` needs its space.
+            spaced
         } else {
             true
         };
@@ -538,6 +538,10 @@ mod tests {
             (
                 "f(x) ← mean ((x-1)²) + abs(x)",
                 "f(x) ← mean ((x - 1)²) + abs(x)\n",
+            ),
+            (
+                "f(m: Map (Type k)  (Type v))→Int←length(m)",
+                "f(m: Map (Type k) (Type v)) → Int ← length(m)\n",
             ),
             (
                 "f(x) ← x → reshape [_ , 3] → keysByCount( desc )",
