@@ -67,6 +67,17 @@ quieter machine:
 | wide | 0.065 s | 0.198 s | 0.154 s | 2.4 |
 | groups | 0.162 s | 0.366 s | 0.354 s | 2.2 |
 
+Counting the quotes of a CSV row once, copying flat rows inside other rows the
+same way, and reading ASCII characters directly (`bn-1gsm`), same day, 400,000
+rows. "Before" is the table above, from a separate run:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 0.025 s | 0.105 s | 0.094 s | 3.7 |
+| quoted | 0.031 s | 0.187 s | 0.169 s | 5.4 |
+| wide | 0.063 s | 0.154 s | 0.138 s | 2.2 |
+| groups | 0.178 s | 0.354 s | 0.362 s | 2.0 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

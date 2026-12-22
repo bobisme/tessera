@@ -191,6 +191,16 @@ impl Texts {
         }
         Some(texts)
     }
+
+    fn places(&self) -> &[usize] {
+        &self.at[..self.count]
+    }
+
+    /// The bytes of the texts in the row that starts here.
+    unsafe fn bytes(&self, cells: *const u64) -> usize {
+        let bytes = |&at: &usize| unsafe { cells.add(at + 1).read() } as usize;
+        self.places().iter().map(bytes).sum()
+    }
 }
 
 /// At most half the slots are used, so a probe always meets a free one.
@@ -536,7 +546,17 @@ impl<'a> Rows<'a> {
 
     /// Arena bytes that a copy of every row may need.
     fn payload(self) -> usize {
+        if let Some(texts) = Texts::of(self.schema) {
+            let rows = self.flat_rows(0..self.len);
+            return rows.map(|cells| unsafe { texts.bytes(cells) }).sum();
+        }
         (0..self.len).map(|row| self.row_bytes(row)).sum()
+    }
+
+    /// The first word of each of these rows.
+    fn flat_rows(self, picks: impl Iterator<Item = usize>) -> impl Iterator<Item = *const u64> {
+        let width = row_width(self.schema);
+        picks.map(move |row| unsafe { self.cells.add(row * width) })
     }
 
     fn row_bytes(self, row: usize) -> usize {
@@ -671,11 +691,40 @@ impl Arena {
         let schema = lane.child | if lane.kind == INDEXED { TABLE } else { 0 };
         unsafe {
             let (cells, start) = self.nested(schema, source.len);
-            for row in 0..source.len {
-                self.row(cells.add(row * row_width(schema)), schema, source, row);
+            if let Some(texts) = Texts::of(source.schema) {
+                self.flat(cells, source, 0..source.len, &texts);
+            } else {
+                for row in 0..source.len {
+                    self.row(cells.add(row * row_width(schema)), schema, source, row);
+                }
             }
             index_rows(cells, schema, self.base, source.len, source.len, 0);
             [start, source.len as u64]
+        }
+    }
+
+    /// Copy rows without nested collections: the words of each row, then the
+    /// bytes of its texts.
+    unsafe fn flat(
+        &mut self,
+        cells: *mut u64,
+        source: Rows<'_>,
+        picks: impl Iterator<Item = usize>,
+        texts: &Texts,
+    ) {
+        let width = row_width(source.schema);
+        for (at, from) in source.flat_rows(picks).enumerate() {
+            unsafe {
+                let to = cells.add(at * width);
+                ptr::copy_nonoverlapping(from, to, width);
+                #[cfg(test)]
+                accounting::copied((width - texts.count * 2) * 8);
+                for &at in texts.places() {
+                    let text = source.arena.wrapping_add(from.add(at).read() as usize);
+                    let start = self.bytes(text, from.add(at + 1).read() as usize);
+                    to.add(at).write(start);
+                }
+            }
         }
     }
 
@@ -1191,8 +1240,7 @@ impl Block {
         true
     }
 
-    /// [`Self::append`] for rows without nested collections: copy the words of
-    /// a row, then the bytes of its texts.
+    /// [`Self::append`] for rows without nested collections.
     fn append_flat(
         &mut self,
         first: usize,
@@ -1200,34 +1248,16 @@ impl Block {
         picks: impl Iterator<Item = usize> + Clone,
         texts: &Texts,
     ) -> bool {
-        let width = row_width(source.schema);
-        let texts = &texts.at[..texts.count];
-        let bytes = picks.clone().try_fold(0usize, |bytes, row| {
-            let cells = unsafe { source.cells.add(row * width) };
-            texts.iter().try_fold(bytes, |bytes, &at| {
-                bytes.checked_add(unsafe { cells.add(at + 1).read() } as usize)
-            })
-        });
+        let bytes = source
+            .flat_rows(picks.clone())
+            .try_fold(0usize, |bytes, cells| {
+                bytes.checked_add(unsafe { texts.bytes(cells) })
+            });
         if !bytes.is_some_and(|bytes| self.reserve(bytes)) {
             return false;
         }
-        let cells = self.cells();
-        self.write(|arena| {
-            for (at, row) in picks.enumerate() {
-                unsafe {
-                    let from = source.cells.add(row * width);
-                    let to = cells.add((first + at) * width);
-                    ptr::copy_nonoverlapping(from, to, width);
-                    #[cfg(test)]
-                    accounting::copied((width - texts.len() * 2) * 8);
-                    for &at in texts {
-                        let text = source.arena.wrapping_add(from.add(at).read() as usize);
-                        let start = arena.bytes(text, from.add(at + 1).read() as usize);
-                        to.add(at).write(start);
-                    }
-                }
-            }
-        });
+        let cells = unsafe { self.cells().add(first * row_width(source.schema)) };
+        self.write(|arena| unsafe { arena.flat(cells, source, picks, texts) });
         true
     }
 
@@ -1812,8 +1842,18 @@ pub unsafe extern "C" fn nc_rows_rune_frequencies_v1(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_runes_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
-    let runes = runes(unsafe { text(address, bytes) }).map(|rune| [rune, NONE]);
-    unsafe { publish(Block::collect(RUNE, runes.clone().count(), runes), out) }
+    let text = unsafe { text(address, bytes) };
+    let block = if text.is_ascii() {
+        Block::allocate(RUNE, text.len()).inspect(|block| {
+            for (at, byte) in text.bytes().enumerate() {
+                unsafe { block.cells().add(at).write(byte.into()) };
+            }
+        })
+    } else {
+        let runes = runes(text).map(|rune| [rune, NONE]);
+        Block::collect(RUNE, runes.clone().count(), runes)
+    };
+    unsafe { publish(block, out) }
 }
 
 #[unsafe(no_mangle)]
