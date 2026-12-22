@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-1zk","command_id":"batch-6566202a486eb28279abaf2d9336b556.source-1","extract_text":true,"paths":["/tmp/opencode/evidence/bn-2iyf-speed.tsv"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"bn-2iyf-speed.tsv","verification_limits":[]}}

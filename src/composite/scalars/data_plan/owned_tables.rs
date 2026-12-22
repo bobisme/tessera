@@ -158,19 +158,20 @@ impl Plan {
 
 fn owned<T: Clone>(table: &mut Arc<T>) -> &mut T {
     #[cfg(test)]
-    tests::REUSED.set(tests::REUSED.get() + usize::from(Arc::get_mut(table).is_some()));
+    tests::REUSED.fetch_add(
+        usize::from(Arc::get_mut(table).is_some()),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     Arc::make_mut(table)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project};
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    thread_local! {
-        /// Updates that did not copy the table.
-        pub(super) static REUSED: Cell<usize> = const { Cell::new(0) };
-    }
+    /// Updates that did not copy the table, in any thread.
+    pub(super) static REUSED: AtomicUsize = AtomicUsize::new(0);
 
     struct Pure;
     impl EffectProvider for Pure {
@@ -322,16 +323,19 @@ mod tests {
         }
     }
 
-    fn compare(seeds: std::ops::Range<u64>) {
+    fn compare(seeds: std::ops::Range<u64>, in_workers: bool) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.tes");
         let grants = EffectGrants::default();
         let (mut planned, mut rejected, mut failures, mut runs) = (0, 0, 0, 0);
-        REUSED.set(0);
+        REUSED.store(0, Relaxed);
         let total = seeds.end - seeds.start;
         for seed in seeds {
             let mut rng = Rng(seed);
-            let source = rng.program();
+            let mut source = rng.program();
+            if in_workers {
+                source = in_par_map(&source);
+            }
             std::fs::write(&file, &source).unwrap();
             let linked = Project::load(&file).and_then(|p| p.link_entry(Some("main"), false));
             let linked = linked.unwrap_or_else(|e| panic!("{e}\n{source}"));
@@ -363,7 +367,7 @@ mod tests {
                 assert_eq!(format!("{fast:?}"), format!("{slow:?}"), "{source}{raw}");
             }
         }
-        let reused = REUSED.get();
+        let reused = REUSED.load(Relaxed);
         println!(
             "{total} programs, {rejected} rejected, {planned} planned, {runs} runs, \
              {reused} updates in place, {failures} failures"
@@ -374,10 +378,26 @@ mod tests {
         assert!(reused as u64 > total * 5 / 2);
     }
 
+    /// Run the same loop on several inputs, one per `parMap` item.
+    fn in_par_map(source: &str) -> String {
+        let (rest, main) = source.split_once("\nmain(xs, ys) : ").unwrap();
+        let output = main.split_once("→ ").unwrap().1.split_once(" ←").unwrap().0;
+        format!(
+            "{rest}\none(xs, ys) : {main}\
+             main(xs, ys) : Seq Int × Seq Int → Seq ({output}) ←\n  \
+             parMap(shift ↦ one(map(x ↦ x + shift, xs), ys), [0, 1, 97])\n"
+        )
+    }
+
+    #[test]
+    fn random_loops_in_workers() {
+        compare(400..450, true);
+    }
+
     /// Fixed seed ranges, split so that they run in parallel.
     macro_rules! random_loops {
         ($($name:ident: $seeds:expr),* $(,)?) => {
-            $(#[test] fn $name() { compare($seeds) })*
+            $(#[test] fn $name() { compare($seeds, false) })*
         };
     }
 
@@ -395,6 +415,7 @@ mod tests {
     #[test]
     #[ignore = "longer run of the same comparison"]
     fn many_random_loops_keep_results_and_failures() {
-        compare(1_000..21_000);
+        compare(1_000..21_000, false);
+        compare(21_000..31_000, true);
     }
 }

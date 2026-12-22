@@ -1,0 +1,26 @@
+use std.collections (groupBy, mapLookup)
+
+type Row ← ⟨group: String ∥ value: Int⟩
+type Moments ← ⟨count: Int ∥ sum: Int ∥ squares: Int ∥ low: Int ∥ high: Int⟩
+
+first(x) : Int → Moments ← ⟨count: 1 ∥ sum: x ∥ squares: x × x ∥ low: x ∥ high: x⟩
+
+grow(m, x) : Moments × Int → Moments ←
+  ⟨count: m.count + 1 ∥ sum: m.sum + x ∥ squares: m.squares + x × x
+    ∥ low: if x < m.low then x else m.low ∥ high: if x > m.high then x else m.high⟩
+
+add(table, row) : Map String Moments × Row → Map String Moments ←
+  next ← match mapLookup(row.group, table)
+    None → first(row.value)
+    Some(m) → grow(m, row.value)
+  mapInsert(row.group, next, table)
+
+emptyTable() : () → Map String Moments ← mapFromEntries([])
+
+streamed(rows) : Seq Row → Map String Moments ← fold(add, emptyTable(), rows)
+
+summarize(xs) : Seq Int → Moments ←
+  fold(grow, ⟨count: 0 ∥ sum: 0 ∥ squares: 0 ∥ low: 9223372036854775807 ∥ high: -9223372036854775807⟩, xs)
+
+collected(rows) : Seq Row → Seq (String, Moments) ←
+  map(group ↦ (group.0, summarize(map(row ↦ row.value, group.1))), mapEntries(groupBy(row ↦ row.group, rows)))

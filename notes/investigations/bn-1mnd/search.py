@@ -1290,7 +1290,7 @@ def reachable_facts(m, facts=None):
         return preserved(m, facts)
     ints = [ivar(n) for n, k in m.state.items() if k == "Int"]
     flags = [bvar(n) for n, k in m.state.items() if k == "Bool"]
-    marks = {constant(m.start[n]) for n, k in m.state.items() if k == "Int"} | {0}
+    marks = {constant(m.start[n]) for n, k in m.state.items() if k == "Int"} - {None} | {0}
     facts = [le(a, b) for a, b in itertools.permutations(ints, 2)]
     facts += [f for a in ints for c in marks for f in (le(a, num(c)), le(num(c), a))]
     facts += [

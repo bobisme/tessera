@@ -1,0 +1,41 @@
+place	reduction	state	source	outcome	kept	ms	detail
+examples/field-count.tes:7	length of filter	Int	data	found	1	10	p0 := (ite(x.kept, 1, 0) + p0)
+examples/ingestion-report.tes:36	tryFold	Seq (String, String)	data	unread	-	0	state holds a sequence
+examples/ingestion-report.tes:82	Fold	Map String Int	data	found per key	2	26	p0 := (x.f1_x_1 + p0)
+examples/log-actionable.tes:12	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-error.tes:12	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-exclude.tes:12	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-filter.tes:10	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-noise.tes:12	length of filter	Int	data	found	1	7	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-noise.tes:22	length of filter	Int	data	found	1	7	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-queries.tes:12	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-query-clean.tes:12	length of filter	Int	data	found	1	10	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-query.tes:12	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-records.tes:7	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/log-selection.tes:5	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/packages/billing-recovery/src/fake_billing.tes:25	length of filter	Int	data	found	1	7	p0 := (ite(x.kept, 1, 0) + p0)
+examples/packages/billing-recovery/src/fake_billing.tes:36	length of filter	Int	data	found	1	8	p0 := (ite(x.kept, 1, 0) + p0)
+examples/packages/billing-recovery/src/scenarios.tes:46	Fold	⟨workflow: Workflow ∥ provider: ⟨calls: Int ∥ ledger: Map In	data	unread	-	0	state holds a table beside other values
+examples/pair-loops.tes:11	Fold	Int	data	found	1	8	p0 := (ite(x.f0_t5, 1, 0) + p0)
+examples/pair-loops.tes:14	Fold	Int	data	found	1	14	p0 := (ite(x.f0_t11, 1, 0) + p0)
+examples/pair-loops.tes:17	Fold	Int	data	found	1	9	p0 := (x.f0_t15 + x.f1_t20 + p0)
+examples/pair-loops.tes:20	Fold	Int	data	found	1	8	p0 := (ite(x.f0_t6, x.f1_x, 0) + p0)
+examples/pair-loops.tes:5	Fold	Int	data	found	1	6	p0 := (x.f0_t8 + p0)
+examples/pair-loops.tes:8	Fold	Int	data	found	1	7	p0 := (x.f0_t14 + p0)
+examples/parcel-history.tes:67	Fold	Bool	fixed	found	1	2	p0 := and(x.f0_t551, p0)
+examples/persistent-store.tes:17	tryFold	Unit	data	found	2	33	p0 := not(and(not(x.f1_t956_Err), not(p0))), p1 := ite(p0, p1, ite(x.f1_t956_Err, x.f2_element, p1))
+examples/replicated-register.tes:37	tryFold	⟨a: ⟨version: Int ∥ value: String⟩ ∥ b: ⟨version: Int ∥ valu	data	declined	-	0	a maximum or comparison of something not linear in the state
+examples/shakespeare.tes:60	tryFold	Int	data	found	2	30	p0 := not(and(x.f0_t27, le0((x.f1_x + -1*x.f3_fixed_s_0 + 1)), not(p0))), p1 := ite(p0, p1, ite(and(x.f0_t27, le0((x.f1_x + -1*x.f3_fixed_s_0 + 1))), p1, x.f4_element))
+examples/std-word-count-cli.tes:24	tryFold	Map String Int	data	unread	-	0	a failure for one key stops every key
+examples/textFormats.tes:109	tryFold	⟨text: String ∥ field: String ∥ at: Int⟩	data	unread	-	0	uses length
+examples/textFormats.tes:25	tryFold	⟨row: Int ∥ counts: Map String Int⟩	data	unread	-	0	state holds a table beside other values
+examples/trace-query.tes:4	length of filter	Int	data	found	1	7	p0 := (ite(x.kept, 1, 0) + p0)
+std/collections.tes:20	groupEntries	Map String (Seq Int)	data	unread	-	0	state holds a sequence
+std/json.tes:144	Fold	⟨bytes: Builder ∥ used: Int ∥ reading: Result ⟨offset: Int ∥	data	unread	-	0	state holds an error value
+std/machine.tes:16	Fold	Service	fixed	unread	-	0	state holds a table beside other values
+std/machine.tes:16	Fold	State	data	declined	-	0	the numbers to remember keep growing
+std/segmented.tes:48	SegmentReduce	Int	data	found	1	7	p0 := (x.f0_x + p0)
+std/text.tes:121	tryFold	Int	data	declined	-	0	one state value is compared with several chunk values
+std/text.tes:135	tryFold	⟨at: Int ∥ part: RealPart⟩	data	declined	-	0	the numbers to remember keep growing
+std/text.tes:78	tryFold	⟨output: Builder ∥ first: Bool⟩	data	unread	-	0	a variant whose cases are not all listed
+std/valueOps.tes:32	frequencies	Map String Int	data	found per key	2	7	p0 := (p0 + 1)

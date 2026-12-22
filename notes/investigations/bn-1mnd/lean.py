@@ -63,11 +63,12 @@ def record(values, field, indent="  "):
 
 
 def module(name, fold, m, found, effect):
-    state_field = lambda n: "x" if n == "x" else f"s.{ident(n)}"
+    element = lambda n: n if n == "x" else f"x.{ident(n[2:])}"
+    state_field = lambda n: element(n) if n == "x" or n.startswith("x.") else f"s.{ident(n)}"
 
     def kept(n):
-        if n == "x":
-            return "x"
+        if n == "x" or n.startswith("x."):
+            return element(n)
         if n.startswith("l."):
             return f"l.{ident(n[2:])}"
         if n.startswith("r."):

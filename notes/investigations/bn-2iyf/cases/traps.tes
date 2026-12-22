@@ -1,0 +1,28 @@
+# Folds the reader once misread. The last three must be refused. The first may be
+# found, but only with a failure test that reads the running state.
+
+check(seen) : Int → Result Unit Int ← if seen > 10 then Err(0) else Ok(())
+guarded(seen, x) : Int × Int → Result Int Int ←
+  fine ← check(seen)?
+  Ok(x)
+stateExit(xs) : Seq Int → Result Int Int ← tryFold(guarded, 0, xs)
+
+emptyTable() : () → Map Int Int ← mapFromEntries([])
+put(table, x) : Map Int Int × Int → Result (Map Int Int) Int ←
+  if x < 0 then Err(x) else Ok(mapInsert(x, x, table))
+tableExit(xs) : Seq Int → Result (Map Int Int) Int ← tryFold(put, emptyTable(), xs)
+
+begin() : () → Result Int Int ← Ok(0)
+keep(state, x) : Result Int Int × Int → Result Int Int ←
+  match state
+    Err(e) → Err(e)
+    Ok(n) → if x < 0 then Err(x) else Ok(n + x)
+errorState(xs) : Seq Int → Result Int Int ← fold(keep, begin(), xs)
+
+judge(x) : Int → Result Int Int ← if x > 0 then Ok(x) else Err(x)
+zeroErrors(xs) : Seq Int → Int ←
+  fold((n, x) ↦ countZero(n, judge(x)), 0, xs)
+countZero(n, r) : Int × Result Int Int → Int ←
+  match r
+    Err(0) → n + 1
+    _ → n

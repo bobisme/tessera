@@ -1,0 +1,45 @@
+use std.collections (mapLookup)
+use std.seq (chunks)
+
+type Row ← ⟨group: String ∥ value: Int⟩
+type Moments ← ⟨count: Int ∥ sum: Int ∥ squares: Int ∥ low: Int ∥ high: Int⟩
+
+first(x) : Int → Moments ← ⟨count: 1 ∥ sum: x ∥ squares: x × x ∥ low: x ∥ high: x⟩
+
+grow(m, x) : Moments × Int → Moments ←
+  ⟨count: m.count + 1 ∥ sum: m.sum + x ∥ squares: m.squares + x × x
+    ∥ low: if x < m.low then x else m.low ∥ high: if x > m.high then x else m.high⟩
+
+add(table, row) : Map String Moments × Row → Map String Moments ←
+  next ← match mapLookup(row.group, table)
+    None → first(row.value)
+    Some(m) → grow(m, row.value)
+  mapInsert(row.group, next, table)
+
+emptyTable() : () → Map String Moments ← mapFromEntries([])
+
+streamed(rows) : Seq Row → Map String Moments ← fold(add, emptyTable(), rows)
+
+# The discovered merge for one key: add the first three, keep the extremes.
+join(a, b) : Moments × Moments → Moments ←
+  ⟨count: a.count + b.count ∥ sum: a.sum + b.sum ∥ squares: a.squares + b.squares
+    ∥ low: if b.low < a.low then b.low else a.low ∥ high: if b.high > a.high then b.high else a.high⟩
+
+mergeEntry(table, entry) : Map String Moments × (String, Moments) → Map String Moments ←
+  next ← match mapLookup(entry.0, table)
+    None → entry.1
+    Some(m) → join(m, entry.1)
+  mapInsert(entry.0, next, table)
+
+mergeTables(a, b) : Map String Moments × Map String Moments → Map String Moments ←
+  fold(mergeEntry, a, mapEntries(b))
+
+chunked(rows, count) : Seq Row × Int → Map String Moments ←
+  width ← quotient(length(rows) + count - 1, count)
+  match chunks(width, rows)
+    Err(_) → streamed(rows)
+    Ok(split) → fold(mergeTables, emptyTable(), parMap(part ↦ streamed(part), split))
+
+# count: 0 runs the original, -1 does nothing, so reading input can be subtracted.
+main(rows, count) : Seq Row × Int → Seq (String, Moments) ←
+  mapEntries(if count = 0 then streamed(rows) else if count < 0 then emptyTable() else chunked(rows, count))

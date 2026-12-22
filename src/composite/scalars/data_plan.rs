@@ -172,8 +172,10 @@ impl Plan {
         }
     }
 
+    /// These also apply inside `parMap` workers. Only starting more workers
+    /// needs [`Evaluation::parallel`].
     pub(super) fn data_optimizations(&self, run: &Evaluation<'_, '_, '_>) -> bool {
-        self.data.enabled && run.parallel()
+        self.data.enabled && run.optimize
     }
 
     fn filter_steps(&self, select: usize, mask: usize, uses: &[usize]) -> Option<(usize, usize)> {

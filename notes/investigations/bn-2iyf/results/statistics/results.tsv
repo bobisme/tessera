@@ -1,0 +1,16 @@
+place	reduction	state	source	outcome	kept	ms	detail
+notes/investigations/bn-2iyf/cases/grouped.tes:20	Fold	Map String ⟨count: Int ∥ sum: Int ∥ squares: Int ∥ low: Int 	data	found per key	7	250	p0 := (p0 + 1), p1 := (x.f1_x_value + p1), p2 := (x.f3_t30 + p2), p3 := (x.f3_t30 + p3), p4 := min(x.f1_x_value, p4), p5 := max(x.f1_x_value, p5)
+notes/investigations/bn-2iyf/cases/grouped.tes:23	Fold	⟨count: Int ∥ sum: Int ∥ squares: Int ∥ low: Int ∥ high: Int	data	found	6	142	p0 := (p0 + 1), p1 := (x.f0_x + p1), p2 := (x.f1_t17 + p2), p3 := min(x.f0_x, p3), p4 := max(x.f0_x, p4)
+notes/investigations/bn-2iyf/cases/traps.tes:12	tryFold	Map Int Int	data	unread	-	0	a failure for one key stops every key
+notes/investigations/bn-2iyf/cases/traps.tes:19	Fold	Result Int Int	data	unread	-	0	state holds an error value
+notes/investigations/bn-2iyf/cases/traps.tes:23	Fold	Int	data	unread	-	0	matches inside an error value
+notes/investigations/bn-2iyf/cases/traps.tes:7	tryFold	Int	data	found	5	105	p0 := ite(p1, p0, ite(le0((p0 + -10)), x.f0_x, p0)), p1 := not(and(le0((p0 + -10)), not(p1))), p2 := ite(p1, p2, ite(le0((p0 + -10)), p2, x.f1_element)), p4 := p4
+notes/investigations/bn-2iyf/cases/whole.tes:24	Fold	Option Int	data	found	2	22	p0 := min(x.f0_x, p0)
+notes/investigations/bn-2iyf/cases/whole.tes:25	Fold	Option Int	data	found	2	21	p0 := max(x.f0_x, p0)
+notes/investigations/bn-2iyf/cases/whole.tes:28	Fold	⟨low: Option Int ∥ high: Option Int⟩	data	found	3	95	p0 := min(x.f0_x, p0), p1 := max(x.f0_x, p1)
+notes/investigations/bn-2iyf/cases/whole.tes:37	Fold	⟨count: Int ∥ sum: Int ∥ squares: Int⟩	data	found	3	30	p0 := (p0 + 1), p1 := (x.f0_x + p1), p2 := (x.f1_t15 + p2)
+notes/investigations/bn-2iyf/cases/whole.tes:41	Fold	⟨count: Int ∥ sum: Int ∥ squares: Int⟩	data	found	3	28	p0 := (p0 + 1), p1 := (x.f0_x + p1), p2 := (x.f1_t15 + p2)
+notes/investigations/bn-2iyf/cases/whole.tes:7	sum	Int	data	found	1	10	p0 := (x.item + p0)
+std/array/reductions.tes:2	sum	Int	data	found	1	6	p0 := (x.item + p0)
+std/array/reductions.tes:2	sum	Real	data	unread	-	0	Real arithmetic
+std/collections.tes:20	groupEntries	Map String (Seq ⟨group: String ∥ value: Int⟩)	data	unread	-	0	state holds a sequence

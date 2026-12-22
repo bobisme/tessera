@@ -1,0 +1,229 @@
+diff --git a/src/composite/scalars/data_plan.rs b/src/composite/scalars/data_plan.rs
+index 4916f791..a70523f9 100644
+--- a/src/composite/scalars/data_plan.rs
++++ b/src/composite/scalars/data_plan.rs
+@@ -4,6 +4,8 @@ use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::Bran
+ use crate::{ExecutionLimits, modules::EffectBindings};
+ use std::collections::{BTreeMap, BTreeSet};
+ pub(super) mod fields;
++#[cfg(test)]
++mod export;
+ mod gather;
+ mod markers;
+ pub(super) mod owned_tables;
+diff --git a/src/composite/scalars/data_plan/export.rs b/src/composite/scalars/data_plan/export.rs
+new file mode 100644
+index 00000000..893fadae
+--- /dev/null
++++ b/src/composite/scalars/data_plan/export.rs
+@@ -0,0 +1,155 @@
++//! Writes typed graphs as JSON for the chunk-summary prototype (bn-2iyf).
++use super::super::{Block, Plan, Scalar, ScalarOp, patterns, sums};
++use crate::{modules::{self, Project}, products::Layout};
++use serde_json::{Value, json};
++use std::collections::BTreeSet;
++
++fn layout(l: &Layout<usize>) -> Value {
++    match l {
++        Layout::Leaf(id) => json!(id),
++        Layout::Tuple(items) => json!({"tuple": items.iter().map(layout).collect::<Vec<_>>()}),
++        Layout::Record(fields) => {
++            json!({"record": fields.iter().map(|(n, v)| json!([n, layout(v)])).collect::<Vec<_>>()})
++        }
++    }
++}
++
++fn block(b: &Block) -> Value {
++    json!([b.steps.start, b.steps.end, b.result])
++}
++
++fn pattern(p: &patterns::Pattern) -> Value {
++    use patterns::Pattern as P;
++    match p {
++        P::Any | P::Unit => json!({"any": true}),
++        P::Bool(b) => json!({"bool": b}),
++        P::Int(lo, hi) => json!({"int": [lo, hi]}),
++        P::Case(ctor, items) => {
++            json!({"case": ctor.case, "items": items.iter().map(pattern).collect::<Vec<_>>()})
++        }
++        P::Sum(case, items) => {
++            json!({"case": format!("{case:?}"), "items": items.iter().map(pattern).collect::<Vec<_>>()})
++        }
++        P::Tuple(items) => json!({"tuple": items.iter().map(pattern).collect::<Vec<_>>()}),
++        P::Record(items) => {
++            json!({"record": items.iter().map(|(n, p)| json!([n, pattern(p)])).collect::<Vec<_>>()})
++        }
++        #[allow(unreachable_patterns)]
++        p => json!({"other": format!("{p:?}")}),
++    }
++}
++
++impl Plan {
++    pub(crate) fn graph(&self, place: impl Fn(usize) -> String) -> Value {
++        let steps: Vec<_> = self
++            .steps
++            .iter()
++            .map(|step| {
++                let mut v = match &step.op {
++                    ScalarOp::Argument(i) => json!({"op": "argument", "index": i}),
++                    ScalarOp::Constant(Scalar::Int(x), _) => json!({"op": "int", "value": x}),
++                    ScalarOp::Constant(Scalar::Bool(x), _) => json!({"op": "bool", "value": x}),
++                    ScalarOp::Product(l, _) => json!({"op": "product", "layout": layout(l)}),
++                    ScalarOp::Ascribe(..) => json!({"op": "copy"}),
++                    ScalarOp::Field(name) => json!({"op": "field", "name": name}),
++                    ScalarOp::RecordUpdate(fields) => json!({"op": "update", "fields": fields}),
++                    ScalarOp::Unary(op) => json!({"op": "unary", "name": format!("{op:?}")}),
++                    ScalarOp::Binary(op, rhs) => {
++                        json!({"op": "binary", "name": format!("{op:?}"), "rhs": rhs})
++                    }
++                    ScalarOp::Select { arms, .. } => {
++                        json!({"op": "select", "arms": [block(&arms[0]), block(&arms[1])]})
++                    }
++                    ScalarOp::Logical { rhs, and } => {
++                        json!({"op": "logical", "rhs": block(rhs), "and": and})
++                    }
++                    ScalarOp::Boundary(b) => json!({"op": "boundary", "body": block(b)}),
++                    ScalarOp::LoopInput { item } => json!({"op": "input", "item": item}),
++                    ScalarOp::Text(op, args) => {
++                        json!({"op": "call", "name": op.name(), "args": args})
++                    }
++                    ScalarOp::Repeat(r) => json!({
++                        "op": "repeat", "kind": format!("{:?}", r.kind), "seed": r.seed,
++                        "offsets": r.offsets, "state": r.state, "item": r.item, "body": block(&r.body),
++                    }),
++                    ScalarOp::Collection(items) => json!({"op": "collection", "items": items}),
++                    ScalarOp::Construct(ctor, items) => {
++                        json!({"op": "construct", "case": ctor.case, "items": items})
++                    }
++                    ScalarOp::MatchProject(p) => match p {
++                        patterns::Projection::Field(n) => json!({"op": "field", "name": n}),
++                        patterns::Projection::Payload(c, i) => {
++                            json!({"op": "payload", "case": c.case, "index": i})
++                        }
++                        patterns::Projection::SumPayload(c) => {
++                            json!({"op": "payload", "case": format!("{c:?}"), "index": 0})
++                        }
++                    },
++                    ScalarOp::Match(m) => json!({
++                        "op": "match",
++                        "arms": m.arms.iter().zip(m.blocks.as_chunks::<2>().0).map(|(a, b)| json!({
++                            "pattern": pattern(&a.pattern), "guarded": a.guarded,
++                            "guard": block(&b[0]), "body": block(&b[1]),
++                        })).collect::<Vec<_>>(),
++                    }),
++                    ScalarOp::Transition { stop } => json!({"op": "transition", "stop": stop}),
++                    ScalarOp::Map { item, body, parallel } => {
++                        json!({"op": "map", "item": item, "body": block(body), "parallel": parallel})
++                    }
++                    ScalarOp::TryFold { seed, arguments, body } => json!({
++                        "op": "tryFold", "seed": seed, "arguments": arguments, "body": block(body),
++                    }),
++                    ScalarOp::ArrayCall(call, args) => {
++                        json!({"op": "array", "name": format!("{call:?}"), "args": args})
++                    }
++                    ScalarOp::Sum(
++                        c @ (sums::Sum::None | sums::Sum::Some | sums::Sum::Ok | sums::Sum::Err),
++                    ) => json!({"op": "sum", "case": format!("{c:?}")}),
++                    ScalarOp::Sum(sums::Sum::GetOr(d)) => json!({"op": "getOr", "default": d}),
++                    op => json!({"op": "other", "name": op.name()}),
++                };
++                v["src"] = json!(step.src);
++                v["refs"] = json!(step.op.operands().collect::<Vec<_>>());
++                v["blocks"] = json!(step.op.nested().iter().map(block).collect::<Vec<_>>());
++                v["effect"] = json!(step.op.effect());
++                v["at"] = json!(place(step.line));
++                v
++            })
++            .collect();
++        json!({
++            "inputs": self.inputs.iter().map(ToString::to_string).collect::<Vec<_>>(),
++            "kinds": self.slots.iter().map(ToString::to_string).collect::<Vec<_>>(),
++            "outputs": self.outputs,
++            "steps": steps,
++        })
++    }
++}
++
++/// MERGE_FILES lists programs, one per line. Writes MERGE_OUT.
++#[test]
++#[ignore = "exports programs for bn-2iyf"]
++fn export_graphs() {
++    let files = std::fs::read_to_string(std::env::var("MERGE_FILES").unwrap()).unwrap();
++    let mut out = String::new();
++    for file in files.lines() {
++        let library = file.strip_prefix("stdlib/1/");
++        let source = std::fs::read_to_string(file).unwrap();
++        let entries: BTreeSet<_> = source
++            .lines()
++            .filter_map(|line| {
++                let line = line.strip_prefix("pub ").unwrap_or(line);
++                let name = &line[..line.find('(')?];
++                (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
++                    .then_some(name)
++            })
++            .collect();
++        for entry in entries {
++            let graph = library
++                .map_or_else(|| Project::load(file), modules::std_project)
++                .and_then(|p| p.link_entry(Some(entry), false)?.typed_graph())
++                .unwrap_or_else(|e| json!({"error": e}));
++            out += &format!("{}\n", json!({"file": file, "entry": entry, "graph": graph}));
++        }
++    }
++    std::fs::write(std::env::var("MERGE_OUT").unwrap(), out).unwrap();
++}
+diff --git a/src/modules/link.rs b/src/modules/link.rs
+index a3138ecd..6b57c4b1 100644
+--- a/src/modules/link.rs
++++ b/src/modules/link.rs
+@@ -466,6 +466,16 @@ impl Linked {
+         })
+         .map_err(|e| self.diagnostic(e))
+     }
++    #[cfg(test)]
++    pub(crate) fn typed_graph(&self) -> Result<serde_json::Value, String> {
++        let place = |line: usize| {
++            self.diagnostic(format!("line {line}:"))
++                .trim_end_matches(':')
++                .to_owned()
++        };
++        Ok(self.scalar_plan()?.scalar.graph(place))
++    }
++
+     pub fn has_nominal_types(&self) -> bool {
+         self.linked_types
+             .as_ref()
+diff --git a/src/modules/mod.rs b/src/modules/mod.rs
+index 72d12c69..5f9dc243 100644
+--- a/src/modules/mod.rs
++++ b/src/modules/mod.rs
+@@ -95,6 +95,8 @@ mod stdlib;
+ mod syntax;
+ pub use package::*;
+ pub use resolve::*;
++#[cfg(test)]
++pub(crate) use stdlib::std_project;
+ pub use stdlib::{
+     EDITION, PRELUDE, disk_path as std_disk_path, embedded_path as std_embedded_path,
+     source as std_source,
+diff --git a/src/modules/stdlib.rs b/src/modules/stdlib.rs
+index 198e56ba..04e77b09 100644
+--- a/src/modules/stdlib.rs
++++ b/src/modules/stdlib.rs
+@@ -323,3 +323,16 @@ pub const PRELUDE: &[&str] = &[
+     "where",
+     "windowSum",
+ ];
++
++/// Load one library file as an entry of the library itself (bn-2iyf).
++#[cfg(test)]
++pub(crate) fn std_project(file: &str) -> Result<super::Project, String> {
++    let workspace = super::Workspace {
++        lock_changes: vec![],
++        entry: root().join(file),
++        root: root().into(),
++        packages: [(root().to_owned(), package())].into(),
++        observation_git: Default::default(),
++    };
++    super::Project::resolve_entry(workspace, Default::default(), false)
++}

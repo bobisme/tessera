@@ -205,3 +205,53 @@ fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
         }
     }
 }
+
+/// Workers use the same optimizations as serial code, except that they never
+/// start more workers.
+#[test]
+fn optimizations_inside_workers_match_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(
+        &file,
+        r#"use std.segmented as segmented
+use std.text as text
+
+places() : () → Seq Int ← [0, 1, 2, 3]
+large(width) : Int → Seq Int ← [9223372036854775805, width]
+nested(width) : Int → Seq (Seq Int) ← [slice(0, width, places()), large(width)]
+
+one(source, width) : String × Int → Result (Int, String, Seq Int) text.Error ←
+  lines ← text.split(source, ",")?
+  found ← map(line ↦ text.find(line, "b") ≠ None(), lines)
+  picked ← map(i ↦ source[i], slice(0, width, places()))
+  groups ← segmented.fromNested(nested(width))
+  Ok((length(filter(found, lines)), fromRunes(picked), segmented.reduce((a, b) ↦ a + b, 0, groups)))
+
+main(sources, width) : Seq String × Int → Seq (Result (Int, String, Seq Int) text.Error) ←
+  parMap(source ↦ one(source, width), sources)
+"#,
+    )
+    .unwrap();
+    let linked = Project::load(&file)
+        .and_then(|p| p.link_entry(Some("main"), false))
+        .unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let mut plain = linked.scalar_plan().unwrap();
+    plain.disable_data_optimizations();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    for (input, works) in [
+        (r#"[["abc,b,,xb", "zzzz", "βb,c"], 2]"#, true),
+        (r#"[["abc,b", "zz", "bbbb"], 2]"#, true),
+        // The second item is too short, and later the sum overflows.
+        (r#"[["abcd", "b", "bbbb"], 2]"#, false),
+        (r#"[["abcd", "bbbb"], 3]"#, false),
+    ] {
+        let fast = plan.run(input, false, &mut bindings);
+        assert_eq!(fast.is_ok(), works, "{input}: {fast:?}");
+        let slow = plain.run(input, false, &mut bindings);
+        assert_eq!(format!("{fast:?}"), format!("{slow:?}"), "{input}");
+    }
+}

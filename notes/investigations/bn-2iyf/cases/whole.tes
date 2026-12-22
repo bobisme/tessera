@@ -1,0 +1,42 @@
+use std.stats as stats
+
+type Spread ← ⟨low: Option Int ∥ high: Option Int⟩
+type Moments ← ⟨count: Int ∥ sum: Int ∥ squares: Int⟩
+
+count(xs) : Seq Int → Int ← length(xs)
+total(xs) : Seq Int → Int ← sum(xs)
+libraryMean(xs) : Seq Int → Real ← stats.mean(xs)
+libraryVariance(xs) : Seq Int → Real ← stats.variance(xs)
+libraryMedian(xs) : Seq Int → Real ← stats.median(xs)
+
+atMost(best, x) : Option Int × Int → Option Int ←
+  match best
+    None → Some(x)
+    Some(low) → Some(if x < low then x else low)
+
+atLeast(best, x) : Option Int × Int → Option Int ←
+  match best
+    None → Some(x)
+    Some(high) → Some(if x > high then x else high)
+
+none() : () → Option Int ← None()
+
+minimum(xs) : Seq Int → Option Int ← fold(atMost, none(), xs)
+maximum(xs) : Seq Int → Option Int ← fold(atLeast, none(), xs)
+
+range(xs) : Seq Int → Option Int ←
+  seen ← fold((s, x) ↦ ⟨low: atMost(s.low, x) ∥ high: atLeast(s.high, x)⟩, ⟨low: none() ∥ high: none()⟩, xs)
+  match (seen.low, seen.high)
+    (Some(low), Some(high)) → Some(high - low)
+    _ → None()
+
+addMoment(m, x) : Moments × Int → Moments ←
+  ⟨count: m.count + 1 ∥ sum: m.sum + x ∥ squares: m.squares + x × x⟩
+
+mean(xs) : Seq Int → Int ←
+  m ← fold(addMoment, ⟨count: 0 ∥ sum: 0 ∥ squares: 0⟩, xs)
+  quotient(m.sum, m.count)
+
+variance(xs) : Seq Int → Int ←
+  m ← fold(addMoment, ⟨count: 0 ∥ sum: 0 ∥ squares: 0⟩, xs)
+  quotient(m.count × m.squares - m.sum × m.sum, m.count × m.count)
