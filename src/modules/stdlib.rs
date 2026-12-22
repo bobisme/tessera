@@ -41,6 +41,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "collections.tes" => Some(include_str!("../../stdlib/1/collections.tes")),
         "crypto.tes" => Some(include_str!("../../stdlib/1/crypto.tes")),
         "csv.tes" => Some(include_str!("../../stdlib/1/csv.tes")),
+        "error.tes" => Some(include_str!("../../stdlib/1/error.tes")),
         "linalg.tes" => Some(include_str!("../../stdlib/1/linalg.tes")),
         "machine.tes" => Some(include_str!("../../stdlib/1/machine.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),

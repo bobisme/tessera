@@ -1097,6 +1097,25 @@ must admit every returned or propagated error. Use `mapErr` when you need
 to convert an error, such as wrapping a shared `IOError` to distinguish a
 read failure from a write failure.
 
+Use `std.error.context` when the caller only needs to report the error. It
+turns any error into text that keeps the cause, so results with different
+error types can share one function:
+
+```tessera
+use std.error (context)
+use std.fs as fs
+use std.text as text
+
+limit(path) : String → Result Real String ←
+  content ← context(f"reading {path}", fs.tryReadText(path, 100))?
+  context(f"reading the limit in {path}", text.parseReal(content))
+
+main() : () → Result Real String ← context("starting", limit("limit.txt"))
+```
+
+If the file is missing, this fails with
+`starting: reading limit.txt: NotFound`.
+
 Match every possible constructor or supply a catch-all. Guarded arms
 cannot supply coverage. Constructors with the same spelling in separate
 modules stay distinct. This handler is exercised in
@@ -1732,8 +1751,10 @@ The source tools recognize quoted text, Unicode runes, and multiline text
 blocks. `#` inside a literal is content. In `f"…"` interpolation, braces
 enclose a name or dotted field path (`{item.price}`), and `{{` and `}}` give
 literal braces. Ordinary strings leave braces alone. CPU scalar execution
-interpolates public numbers, booleans, runes and strings from
-local bindings. For example, `f"total {total}"` formats a public `Int`.
+interpolates public values from local bindings. For example,
+`f"total {total}"` formats a public `Int`. Strings and runes appear as they
+are; other values, including variants, records and errors, appear as
+`tessera run` prints them. Files, tasks and other handles have no text form.
 Interpolating a [classified value](TYPES.md#secret-types) is a type error.
 The numeric evaluators do not execute text, rune or interpolation expressions.
 

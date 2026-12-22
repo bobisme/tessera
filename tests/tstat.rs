@@ -99,7 +99,7 @@ fn errors_say_where_the_problem_is() {
         ),
         (
             &["summary", "missing.csv", "--by", "bench", "--value", "ms"],
-            "missing.csv: cannot read the file",
+            "missing.csv: cannot read the file: NotFound",
         ),
     ] {
         assert_eq!(tables.error(args), message);

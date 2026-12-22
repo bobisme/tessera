@@ -1,4 +1,5 @@
 use std.collections as collections
+use std.error (context)
 use std.fs as fs
 use std.schema
 use std.segmented as segmented
@@ -30,7 +31,7 @@ registryRow(line) : String → Result (String, String) String ←
   Ok((valid.device, valid.site))
 
 registry(text) : String → Result (Seq (String, String)) String ←
-  lines ← mapErr(ignored ↦ "registry split failed", split(text, "\n"))?
+  lines ← context("registry split failed", split(text, "\n"))?
   count ← length(lines)
   rows ← if lines[count-1] = "" then slice(0, count - 1, lines) else lines
   if length(rows) > 64 then Err("registry exceeds 64 rows") else tryFold(addDevice, emptyRegistry(), rows)
@@ -39,7 +40,7 @@ emptyRegistry() : () → Seq (String, String) ← []
 
 addDevice(devices, line) : Seq (String, String) × String → Result (Seq (String, String)) String ←
   number ← length(devices) + 1
-  row ← mapErr(error ↦ f"registry row {number}: {error}", registryRow(line))?
+  row ← context(f"registry row {number}", registryRow(line))?
   Ok(append(devices, [row]))
 
 upgrade(old) : Legacy → Result Event String ←

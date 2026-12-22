@@ -1233,7 +1233,7 @@ impl ScalarOp {
                 for operand in self.operands() {
                     let kind = &slots[operand];
                     kind.require_public("interpolation")?;
-                    if !kind.numeric() && !matches!(kind, Kind::Bool | Kind::Rune | Kind::String) {
+                    if !kind.formats() {
                         return Err(format!("interpolation cannot format {kind}"));
                     }
                 }

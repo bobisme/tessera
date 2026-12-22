@@ -1,0 +1,5 @@
+## Turn any error into text that starts with what was being done, as in
+## `reading sales.csv: NotFound`. Contexts nest. The text is a String error, so
+## one function can use `?` on results whose errors have different types.
+## To match on the original error, handle it before adding context.
+pub context(text, result) ← mapErr(cause ↦ f"{text}: {cause}", result)

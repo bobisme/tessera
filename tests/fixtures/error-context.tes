@@ -1,0 +1,22 @@
+use std.error (context)
+use std.fs as fs
+use std.text as text
+use std.collections as c
+type E ← Bad(Int, String) | Empty
+type B ← Other(E)
+rec() : () → ⟨a: Int ∥ b: Option String⟩ ← ⟨a: 1 ∥ b: Some("x\n")⟩
+two(n) : Int → Result Int String ←
+  a ← context("first", if n = 1 then Err(Bad(n, "q\"")) else Ok(n))?
+  b ← context("second", if n = 2 then Err(Other(Empty())) else Ok(a))?
+  s ← context("third", if n = 3 then text.parseInt("x") else Ok(b))?
+  d ← context("fourth", if n = 4 then fs.tryReadText("absent", 9) else Ok("x"))?
+  k ← context("fifth", if n = 5 then decodeUtf8(encodeUtf8("a")) else Ok(d))?
+  Ok(s)
+main(n) : Int → (Result Int String, String) ←
+  r ← rec()
+  m ← c.mapFromEntries([("k",'z')])
+  xs ← [1.0,2.5]
+  t ← (n, true, ())
+  o ← Some('q')
+  u ← 'q'
+  (context(f"top {n}", two(n)), f"{r} {m} {xs} {t} {o} {u}")

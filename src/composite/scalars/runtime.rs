@@ -294,6 +294,50 @@ impl Kind {
         }
     }
 
+    /// Whether text can show a value of this kind. Handles, clocks and native
+    /// text have no useful spelling. Secrets are refused separately.
+    pub(super) fn formats(&self) -> bool {
+        match self {
+            Self::Int(_)
+            | Self::Real
+            | Self::F32
+            | Self::Bool
+            | Self::Unit
+            | Self::Rune
+            | Self::String
+            | Self::Bytes
+            | Self::Bottom
+            | Self::Utf8Error
+            | Self::IoError
+            | Self::RandomSeedError
+            | Self::EntropyError
+            | Self::ErrorSet(_)
+            | Self::Nominal(_)
+            | Self::Duration
+            | Self::Timestamp => true,
+            Self::Seq(item) | Self::Set(item) | Self::Dense(item, _) | Self::Option(item) => {
+                item.formats()
+            }
+            Self::Map(a, b) | Self::Result(a, b) => a.formats() && b.formats(),
+            Self::Tuple(items) | Self::Applied(_, items) => items.iter().all(Self::formats),
+            Self::Record(fields) => fields.iter().all(|(_, kind)| kind.formats()),
+            Self::Stream(..)
+            | Self::Branded(..)
+            | Self::RandomKey
+            | Self::SigningKey
+            | Self::Secret(_)
+            | Self::Instant
+            | Self::Task(_)
+            | Self::Sender(_)
+            | Self::Receiver(_)
+            | Self::OwnedFile
+            | Self::Transition(_)
+            | Self::NativeString
+            | Self::Path
+            | Self::NetHandle => false,
+        }
+    }
+
     pub(super) fn is_secret(&self) -> bool {
         match self {
             Self::Secret(_) | Self::SigningKey => true,
