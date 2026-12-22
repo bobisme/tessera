@@ -2221,7 +2221,7 @@ fn unsupported_spec_signatures_say_what_is_supported() {
     assert!(!out.status.success());
     let error = String::from_utf8(out.stderr).unwrap();
     assert!(
-        error.contains("same: spec clauses are supported only for functions from a list of integers for now, such as `Vec Int n → Int`, not `Int → Int`"),
+        error.contains("same: synth and spec work only for functions from a list of integers for now, such as `Vec Int n → Int`, not `Int → Int`"),
         "{error}"
     );
 }

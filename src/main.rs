@@ -273,6 +273,16 @@ fn check_project(
             );
         }
     }
+    for (source, _) in project.check_order() {
+        for found in project.check_scalar_contracts(source) {
+            let (file, name, message) = (source.display(), &found.definition, found.message());
+            if found.failed() {
+                incomplete.push(format!("{file}:{}: {name}: {message}", found.line));
+            } else {
+                note(&format!("{file}:{name}: {message}"));
+            }
+        }
+    }
     for helper in call_sites.finish() {
         use tessera::modules::{HelperOutcome, unchecked_helper};
         let file = helper.target.module.display();
@@ -784,7 +794,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         library.synthesize(&header)
     }
     .map_err(|e| format!("{path}: {e}"))?;
-    selected.validate_candidate(&s.graph)?;
+    let s = selected.fit_candidate(s)?;
     if branches && (s.graph.is_report() || s.graph.is_quantile()) {
         return Err("branch proofs require a selection".into());
     }

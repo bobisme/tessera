@@ -142,11 +142,7 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
         fields.push(format!("{name}: {expr}"));
     }
     writeln!(source, "  ⟨ {} ⟩", fields.join(" ∥ ")).unwrap();
-    let graph = crate::parse(&source)?;
-    graph.report_goals()?;
-    if graph.analyze().unresolved != 0 {
-        return Err("report formula not inferred".into());
-    }
+    let graph = checked(&source)?;
     Ok(Synthesis {
         source,
         graph,
@@ -155,4 +151,33 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
         helpers: vec![],
         search: SearchStats::default(),
     })
+}
+
+fn checked(source: &str) -> Result<Graph, String> {
+    let graph = crate::parse(source)?;
+    graph.report_goals()?;
+    if graph.analyze().unresolved != 0 {
+        return Err("report formula not inferred".into());
+    }
+    Ok(graph)
+}
+
+impl Synthesis {
+    /// Return the value itself where a report has `result` as its only field.
+    /// Other programs are unchanged.
+    pub(crate) fn unwrap_report(mut self) -> Result<Self, String> {
+        let body = self.source.trim_end();
+        let (start, last) = body.rsplit_once('\n').unwrap_or(("", body));
+        if self.graph.is_report()
+            && self.graph.outputs.len() == 1
+            && let Some(value) = last
+                .trim_start()
+                .strip_prefix("⟨ result: ")
+                .and_then(|value| value.strip_suffix(" ⟩"))
+        {
+            self.source = format!("{start}\n  {value}\n");
+            self.graph = checked(&self.source)?;
+        }
+        Ok(self)
+    }
 }

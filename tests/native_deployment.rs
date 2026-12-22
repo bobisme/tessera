@@ -660,6 +660,10 @@ fn contract_cases(isolated: bool) {
             include_str!("fixtures/native-deployment/contracts-effects.tes"),
         ),
         ("entry.tes", include_str!("fixtures/result-contracts.tes")),
+        (
+            "scalars.tes",
+            include_str!("fixtures/native-deployment/scalarContracts.tes"),
+        ),
     ] {
         fs::write(root.join(name), source).unwrap();
     }
@@ -729,6 +733,19 @@ fn contract_cases(isolated: bool) {
                 ("-1", Some(("precondition", "requires", 10))),
                 ("0", Some(("returned_error", "result", 8))),
                 ("4", Some(("predicate_evaluation", "quotient", 12))),
+            ],
+        ),
+        (
+            "scalars.tes",
+            false,
+            &[
+                ("0", None),
+                ("-1", Some(("precondition", "requires", 10))),
+                ("8", Some(("precondition", "requires", 4))),
+                ("4", Some(("arithmetic", "quotient", 6))),
+                ("5", Some(("postcondition", "ensures", 5))),
+                ("3", Some(("postcondition", "ensures", 11))),
+                ("1", Some(("predicate_evaluation", "quotient", 12))),
             ],
         ),
     ] {

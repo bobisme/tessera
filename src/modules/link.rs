@@ -1214,7 +1214,7 @@ impl Project {
             };
             let product_input = def.product_input()?;
             if scalar_signature {
-                if completions || (def.spec.is_some() && !def.has_result_contract()) {
+                if completions || (def.spec.is_some() && !def.has_scalar_contract()) {
                     return Err(format!(
                         "{}: linked scalar execution does not support contracts or completion analysis",
                         loc()
@@ -1334,9 +1334,9 @@ impl Project {
                 .iter()
                 .map(|(target, id)| (id.clone(), target.module.clone()))
                 .collect();
-            types.result_contracts = ids
+            types.scalar_contracts = ids
                 .iter()
-                .filter(|(target, _)| signatures[*target].has_result_contract())
+                .filter(|(target, _)| signatures[*target].has_scalar_contract())
                 .map(|(_, id)| id.clone())
                 .collect();
             for target in order.iter().filter(|target| Some(*target) != order.last()) {

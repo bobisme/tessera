@@ -882,7 +882,7 @@ impl Project {
             if !refs.is_empty() {
                 resolved.contracts.insert(def.name.text.clone(), refs);
             }
-            let mut refs = if def.has_result_contract() {
+            let mut refs = if def.has_scalar_contract() {
                 calls
             } else {
                 vec![]

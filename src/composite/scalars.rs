@@ -26,6 +26,7 @@ pub(crate) mod adequacy;
 mod admission_trial;
 mod affine;
 mod bytes;
+pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
 mod crypto;
@@ -2762,12 +2763,13 @@ impl Plan {
                 ScalarOp::Match(branch) => Some((BranchKind::MatchArm, branch.arms.len() - 1)),
                 _ => None,
             };
+            // Only a Result has the variants that this evidence counts.
             let result_clause = matches!(
                 step.op,
                 ScalarOp::Contract {
-                    result: Some(_),
+                    result: Some(result),
                     ..
-                }
+                } if matches!(self.slots[result], Kind::Result(..))
             );
             StepShape {
                 expression,
@@ -3216,10 +3218,10 @@ impl Plan {
             ScalarOp::Stream(_) => return self.eval_stream::<RECORD>(i, run, record),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
             ScalarOp::Contract { predicate, result } => {
-                if RECORD && let Some(result) = result {
-                    let Scalar::Result(returned) = &run.values[*result] else {
-                        unreachable!("checked Result contract");
-                    };
+                if RECORD
+                    && let Some(result) = result
+                    && let Scalar::Result(returned) = &run.values[*result]
+                {
                     record(ScalarEvent::ResultClause(i, returned.is_ok()));
                 }
                 let failure = |class, message| {

@@ -1,6 +1,7 @@
 //! File interfaces and package discovery. Expressions and contract predicates
 //! stay in source form until the appropriate typed frontend is selected.
 pub use crate::composite::scalars::adequacy::AdequacyReport;
+pub use crate::composite::scalars::contract_check::{ContractCheck, ContractOutcome};
 mod call_sites;
 pub use call_sites::{CallSites, Checked, Outcome as HelperOutcome, unchecked as unchecked_helper};
 pub mod api_diff;

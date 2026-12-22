@@ -178,3 +178,51 @@ fn ordered_population_statistics() {
     }
     assert!(g.run(vec![i64::MAX, 1, -1], false).is_err());
 }
+
+#[test]
+fn typed_reports_return_the_declared_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.tes");
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(args)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (result, formula, body) in [
+        ("Real", "mean-of", "sum xs ÷ length xs"),
+        ("Int", "sum-of", "sum xs"),
+        (
+            "Real",
+            "population-variance-of",
+            "sum ((xs - m0)²) ÷ length xs",
+        ),
+        (
+            "⟨result: Real⟩",
+            "mean-of",
+            "⟨ result: sum xs ÷ length xs ⟩",
+        ),
+    ] {
+        let source = format!(
+            "pub report(xs) : Vec Int n → {result}\n  spec\n    requires n ≥ 1\n    ensures result {formula} xs\n  ← ?\n"
+        );
+        std::fs::write(&file, &source).unwrap();
+        let emitted = run(&["synth", "--no-lean", "--source"]);
+        assert!(
+            emitted.trim_end().ends_with(&format!("\n  {body}")),
+            "{emitted}"
+        );
+        run(&["synth", "--no-lean", "--write"]);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.starts_with(source.trim_end_matches("?\n")));
+        assert!(written.trim_end().ends_with(body), "{written}");
+        assert!(run(&["check", "--no-lean"]).contains("requested checks passed"));
+    }
+}

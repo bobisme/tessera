@@ -26,11 +26,23 @@ pub(super) struct VectorSignature {
 }
 
 impl Definition {
-    pub(crate) fn has_result_contract(&self) -> bool {
+    /// Whether the scalar interpreter runs this contract, so its clauses can be
+    /// any pure Boolean expression. Arrays use the vector checker's vocabulary,
+    /// except in functions returning `Result`.
+    pub(crate) fn has_scalar_contract(&self) -> bool {
         self.spec.is_some()
-            && self
-                .signature_parts()
-                .is_some_and(|(_, result)| result.split_whitespace().next() == Some("Result"))
+            && self.signature_parts().is_some_and(|(input, result)| {
+                let array = |ty: &str| {
+                    crate::source::scan(ty).tokens.iter().any(|token| {
+                        matches!(
+                            &ty[token.span.clone()],
+                            "Vec" | "Matrix" | "Tensor" | "Array"
+                        )
+                    })
+                };
+                result.split_whitespace().next() == Some("Result")
+                    || !array(&input) && !array(&result)
+            })
     }
 
     /// Normalize only integer vectors accepted by the scalar shape checker.
@@ -228,7 +240,7 @@ impl Definition {
                     ContractBinding::Result
                 } else if let Some(binding) = names.get(text) {
                     binding.clone()
-                } else if (self.has_result_contract()
+                } else if (self.has_scalar_contract()
                     && (matches!(text, "if" | "then" | "else" | "and" | "or")
                         || super::stdlib::PRELUDE.contains(&text)))
                     || matches!(
@@ -338,6 +350,16 @@ impl Definition {
         Ok((input == "Vec Int _").then_some((dimension, result)))
     }
 
+    /// Give a synthesized program the declared result shape, and check it.
+    pub fn fit_candidate(&self, found: crate::Synthesis) -> Result<crate::Synthesis, String> {
+        let found = match self.vector_signature()? {
+            Some((_, result)) if !result.starts_with('⟨') => found.unwrap_report()?,
+            _ => found,
+        };
+        self.validate_candidate(&found.graph)?;
+        Ok(found)
+    }
+
     pub fn validate_candidate(&self, graph: &crate::Graph) -> Result<(), String> {
         if let Some((_, result)) = self.vector_signature()? {
             crate::types::check_vector_result(graph, &result)?;
@@ -439,16 +461,21 @@ impl Definition {
         }
         let vector = self.vector_signature()?;
         if !self.signature.is_empty() && vector.is_none() {
+            let signature = self
+                .signature
+                .iter()
+                .map(|part| part.text.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let supported = if self.has_scalar_contract() {
+                "synth and spec work only for functions from a list of integers for now"
+            } else {
+                "spec clauses are supported only for functions from a list of integers or without arrays for now"
+            };
             return Err(format!(
-                "{}: spec clauses are supported only for functions from a list of integers for now, such as `Vec Int n → Int`, not `{}`",
+                "{}: {supported}, such as `Vec Int n → Int`, not `{}`",
                 self.name.text,
-                self.signature
-                    .iter()
-                    .map(|part| part.text.trim())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .trim_start_matches(':')
-                    .trim()
+                signature.trim_start_matches(':').trim()
             ));
         }
         let param = match self.parameters.as_deref() {

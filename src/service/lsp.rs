@@ -783,7 +783,7 @@ impl Server {
         let found = tessera::Library::default()
             .synthesize(&header)
             .map_err(fail)?;
-        def.validate_candidate(&found.graph).map_err(fail)?;
+        let found = def.fit_candidate(found).map_err(fail)?;
         let (_, edited) = tessera::modules::fill_candidate(&file, &doc.source, Some(name), &found)
             .map_err(fail)?;
         Ok(

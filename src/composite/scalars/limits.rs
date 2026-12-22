@@ -1,5 +1,6 @@
 use super::{
-    Binary, Evaluation, Exit, Kind, Plan, Repetition, Scalar, ScalarOp, Step, Sum, TextOp,
+    Binary, Evaluation, Exit, Interpolation, Kind, Plan, Repetition, Scalar, ScalarOp, Step, Sum,
+    TextOp,
 };
 use crate::{ExecutionFailure, ExecutionLimits, FailureClass, SourceSpan, modules::TaskOp};
 
@@ -117,6 +118,20 @@ impl Meter {
                     buffer(1) + buffer(super::runtime::DIVISION_BY_ZERO.len())
                 }
                 ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopFuel => buffer(1),
+                // A loop can double these on every pass.
+                ScalarOp::Text(TextOp::ConcatSeq, _) => match &values[step.src] {
+                    Scalar::Seq(parts) => buffer(parts.iter().map(payload).sum()),
+                    _ => 0,
+                },
+                ScalarOp::Interpolate(parts) => buffer(
+                    parts
+                        .iter()
+                        .map(|part| match part {
+                            Interpolation::Text(text) => text.len(),
+                            Interpolation::Value(id) => payload(&values[*id]),
+                        })
+                        .sum(),
+                ),
                 _ => 0,
             };
             self.allocate(step, allocation)?;
@@ -139,6 +154,16 @@ impl Meter {
                 .map_err(|error| at(error, step))?;
         }
         Ok(())
+    }
+}
+
+/// Items or bytes copied when `value` is joined to another.
+fn payload(value: &Scalar) -> usize {
+    match value {
+        Scalar::Seq(items) => items.len(),
+        Scalar::Bytes(bytes) => bytes.len(),
+        Scalar::String(text) => text.len(),
+        _ => 1,
     }
 }
 

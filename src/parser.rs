@@ -319,7 +319,7 @@ pub(crate) fn lower_scalars<'a>(
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
     }
     parser.scalar_scoped =
-        !linked.result_contracts.is_empty() || parser.tokens.iter().any(|(word, _)| *word == "?");
+        !linked.scalar_contracts.is_empty() || parser.tokens.iter().any(|(word, _)| *word == "?");
     parser.checked_program()?;
     Ok(ScalarLowering {
         graph: parser.graph,
@@ -3324,7 +3324,7 @@ impl<'a> Parser<'a> {
             let contract_start = self.pos;
             if self
                 .linked_types
-                .is_some_and(|types| types.result_contracts.contains(name))
+                .is_some_and(|types| types.scalar_contracts.contains(name))
             {
                 while matches!(self.current().0, "requires" | "ensures") {
                     self.pos = self.row_end(self.pos);

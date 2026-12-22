@@ -134,7 +134,7 @@ pub(crate) struct LinkedTypes {
     pub arrays: BTreeMap<String, std::sync::Arc<crate::composite::arrays::ArrayCall>>,
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,
-    pub result_contracts: std::collections::BTreeSet<String>,
+    pub scalar_contracts: std::collections::BTreeSet<String>,
     pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
 }
 

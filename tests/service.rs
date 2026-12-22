@@ -2712,3 +2712,82 @@ fn editor_checks_untyped_helpers_at_their_calls() {
     );
     c.finish();
 }
+
+#[test]
+fn editor_fills_a_hole_that_returns_a_bare_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("average.tes");
+    let source = "pub average(xs) : Vec Int n → Real\n  spec\n    requires n ≥ 1\n    ensures result mean-of xs\n  ← ?\n";
+    std::fs::write(&file, source).unwrap();
+    let uri = format!("file://{}", file.display());
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let actions = c.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":uri},"range":{"start":{"line":4,"character":4},"end":{"line":4,"character":4}},"context":{"diagnostics":[]}}),
+    );
+    let edit = &actions[0]["edit"]["documentChanges"][0]["edits"][0];
+    assert_eq!(edit["newText"], "sum xs ÷ length xs", "{actions}");
+    c.finish();
+}
+
+#[test]
+fn editor_reports_the_same_contract_findings_as_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("contracts.tes");
+    let source = "pub good(n) : Int → Int\n  spec\n    ensures result = n\n  ← n\n\npub bad(n) : Int → Int\n  spec\n    ensures result = n\n  ← n + 1\n\npub worse(n) : Int → Result Int String\n  spec\n    ensures not isOk(result)\n  ← Ok(n)\n";
+    std::fs::write(&file, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["check", "--no-lean"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let checked = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":format!("file://{}", file.display()),"version":1,"text":source}}),
+    );
+    let message = c.read();
+    let issues = message["params"]["diagnostics"].as_array().unwrap();
+    let found = issues
+        .iter()
+        .map(|issue| {
+            (
+                issue["severity"].as_u64().unwrap(),
+                issue["range"]["start"]["line"].as_u64().unwrap(),
+                issue["message"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>(),
+        [(3, 0), (1, 7), (1, 12)],
+        "{message}"
+    );
+    for ((_, _, text), name) in found.iter().zip(["good", "bad", "worse"]) {
+        let finding = &text[text.find(name).unwrap()..];
+        assert!(checked.contains(finding), "{finding}\n{checked}");
+    }
+
+    // A buffer without a file reports the counterexample too.
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":"untitled:one","version":1,"text":source}}),
+    );
+    let message = c.read();
+    let issue = &message["params"]["diagnostics"][0];
+    assert_eq!(issue["severity"], 1, "{message}");
+    assert_eq!(issue["range"]["start"]["line"], 7, "{message}");
+    c.finish();
+}

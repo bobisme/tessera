@@ -12,7 +12,7 @@ const MAX_ARGUMENTS: usize = 4;
 const MAX_FIELDS: usize = 4;
 const MAX_INPUTS: usize = 128;
 const MAX_RETURNS: usize = 128;
-const INTS: [i64; 7] = [0, 1, -1, 2, -2, i64::MIN, i64::MAX];
+pub(super) const INTS: [i64; 7] = [0, 1, -1, 2, -2, i64::MIN, i64::MAX];
 const STRINGS: [&str; 5] = ["", "account-a", "account-b", "DivisionByZero", "Overflow"];
 
 #[derive(Serialize)]
@@ -126,7 +126,7 @@ impl Project {
         };
         let ordered = match linked.scalar_plan() {
             Ok(ordered) => ordered,
-            Err(_) if !definition.has_result_contract() => {
+            Err(_) if !definition.has_scalar_contract() => {
                 report.skipped = Some("search requires a scalar Result entry");
                 return Ok(report);
             }
@@ -198,9 +198,9 @@ fn at_step(step: &Step, class: FailureClass, operation: &str, message: &str) -> 
     failure
 }
 
-struct Samples {
-    values: Vec<Scalar>,
-    exhaustive: bool,
+pub(super) struct Samples {
+    pub(super) values: Vec<Scalar>,
+    pub(super) exhaustive: bool,
 }
 
 fn atoms(kind: &Kind) -> Option<Samples> {
@@ -232,7 +232,7 @@ fn atoms(kind: &Kind) -> Option<Samples> {
 
 // Visit the baseline and all single-coordinate changes before the Cartesian
 // prefix so even a truncated product explores every parameter or field.
-fn product(domains: &[Samples], limit: usize) -> (Vec<Vec<Scalar>>, bool) {
+pub(super) fn product(domains: &[Samples], limit: usize) -> (Vec<Vec<Scalar>>, bool) {
     let baseline: Vec<_> = domains
         .iter()
         .map(|domain| domain.values[0].clone())
@@ -248,10 +248,9 @@ fn product(domains: &[Samples], limit: usize) -> (Vec<Vec<Scalar>>, bool) {
             cases.push(case);
         }
     }
-    let size = domains
-        .iter()
-        .map(|domain| domain.values.len())
-        .product::<usize>();
+    let size = domains.iter().fold(1usize, |size, domain| {
+        size.saturating_mul(domain.values.len())
+    });
     for mut cursor in 0..size {
         let case = domains
             .iter()
@@ -320,7 +319,7 @@ fn as_input(input: &[Scalar]) -> Vec<Value> {
     input.iter().map(as_json).collect()
 }
 
-fn evaluate(
+pub(super) fn evaluate(
     plan: &Plan,
     run: &mut Evaluation<'_, '_, '_>,
     range: Range<usize>,
@@ -330,6 +329,87 @@ fn evaluate(
         Err(Exit::Return(value)) => Ok(Some(value)),
         Err(Exit::Failure(failure)) => Err(failure),
         Err(_) => unreachable!("pure straight-line search cannot suspend"),
+    }
+}
+
+const PROBE: &str = "entry guarantees did not lower to a probe region";
+
+/// Where an entry's requirements, body and guarantees sit in its plan.
+pub(super) struct Regions {
+    pub(super) before_body: usize,
+    pub(super) after_body: usize,
+    /// The slot that the guarantees read, if there are any.
+    pub(super) result_slot: Option<usize>,
+}
+
+impl Regions {
+    pub(super) fn new(plan: &Plan, requires: usize, ensures: usize) -> Result<Self, &'static str> {
+        let statements = plan.block_steps(0..plan.steps.len()).collect::<Vec<_>>();
+        let arguments = statements
+            .iter()
+            .take_while(|&&i| matches!(plan.steps[i].op, ScalarOp::Argument(_)))
+            .count();
+        // Entry requirements are a prefix and entry guarantees a suffix. Do
+        // not substitute into the body or into a helper's contract.
+        let admission_end = arguments + requires;
+        let guarantee_start = statements
+            .len()
+            .checked_sub(ensures)
+            .filter(|&i| i >= admission_end)
+            .ok_or("entry clauses did not lower to separate probe regions")?;
+        for &i in &statements[arguments..admission_end] {
+            if plan.steps[i].helper_depth != 0
+                || !matches!(plan.steps[i].op, ScalarOp::Contract { result: None, .. })
+            {
+                return Err("entry requirements did not lower to a probe region");
+            }
+        }
+        let mut after_body = plan.steps.len();
+        let mut result_slot = None;
+        for &i in statements[guarantee_start..].iter().rev() {
+            let ScalarOp::Contract {
+                result: Some(slot),
+                predicate,
+            } = &plan.steps[i].op
+            else {
+                return Err(PROBE);
+            };
+            if *result_slot.get_or_insert(*slot) != *slot || plan.steps[i].helper_depth != 0 {
+                return Err(PROBE);
+            }
+            after_body = predicate.steps.start;
+        }
+        Ok(Self {
+            before_body: statements[..admission_end].last().map_or(0, |i| i + 1),
+            after_body,
+            result_slot,
+        })
+    }
+}
+
+impl Plan {
+    /// Start an evaluation with no provider, so no effect can run.
+    pub(super) fn probe<'input>(
+        &self,
+        input: &'input [Scalar],
+    ) -> Evaluation<'input, 'static, 'static> {
+        let mut values = vec![Scalar::Unit; self.slots.len()];
+        values[0] = input.first().cloned().unwrap_or(Scalar::Unit);
+        Evaluation {
+            inputs: input,
+            values,
+            warnings: vec![],
+            output: None,
+            provider: None,
+            files: BTreeMap::new(),
+            reference: true,
+            optimize: false,
+            tasks: tasks::Tasks::default(),
+            task_checkpoint: None,
+            worker: false,
+            meter: Default::default(),
+            fold_indexes: Default::default(),
+        }
     }
 }
 
@@ -407,39 +487,9 @@ impl<'a> Search<'a> {
             )
             .collect();
 
-        let statements = plan.block_steps(0..plan.steps.len()).collect::<Vec<_>>();
-        let arguments = statements
-            .iter()
-            .take_while(|&&i| matches!(plan.steps[i].op, ScalarOp::Argument(_)))
-            .count();
-        // Entry requirements are a prefix and entry guarantees a suffix. Do
-        // not substitute into the body or into a helper's contract.
-        let admission_end = arguments + requires;
-        let guarantee_start = statements
-            .len()
-            .checked_sub(ensures)
-            .filter(|&i| i >= admission_end)
-            .ok_or("entry clauses did not lower to separate probe regions")?;
-        for &i in &statements[arguments..admission_end] {
-            if plan.steps[i].helper_depth != 0
-                || !matches!(plan.steps[i].op, ScalarOp::Contract { result: None, .. })
-            {
-                return Err("entry requirements did not lower to a probe region");
-            }
-        }
-        let mut after_body = plan.steps.len();
-        for &i in statements[guarantee_start..].iter().rev() {
-            let ScalarOp::Contract {
-                result: Some(slot),
-                predicate,
-            } = &plan.steps[i].op
-            else {
-                return Err("entry guarantees did not lower to a probe region");
-            };
-            if *slot != result_slot || plan.steps[i].helper_depth != 0 {
-                return Err("entry guarantees did not lower to a probe region");
-            }
-            after_body = predicate.steps.start;
+        let regions = Regions::new(plan, requires, ensures)?;
+        if regions.result_slot.is_some_and(|slot| slot != result_slot) {
+            return Err(PROBE);
         }
         Ok(Self {
             plan,
@@ -448,8 +498,8 @@ impl<'a> Search<'a> {
             returns,
             exhaustive_returns: ok_samples.exhaustive && err_samples.exhaustive,
             result_slot,
-            before_body: statements[..admission_end].last().map_or(0, |i| i + 1),
-            after_body,
+            before_body: regions.before_body,
+            after_body: regions.after_body,
             ok_kind: ok,
         })
     }
@@ -478,23 +528,7 @@ impl<'a> Search<'a> {
     }
 
     fn admission<'input>(&self, input: &'input [Scalar]) -> Evaluation<'input, 'static, 'static> {
-        let mut values = vec![Scalar::Unit; self.plan.slots.len()];
-        values[0] = input.first().cloned().unwrap_or(Scalar::Unit);
-        Evaluation {
-            inputs: input,
-            values,
-            warnings: vec![],
-            output: None,
-            provider: None,
-            files: BTreeMap::new(),
-            reference: true,
-            optimize: false,
-            tasks: tasks::Tasks::default(),
-            task_checkpoint: None,
-            worker: false,
-            meter: Default::default(),
-            fold_indexes: Default::default(),
-        }
+        self.plan.probe(input)
     }
 
     fn run(&self, linked: &Linked, report: &mut AdequacyReport, account: Option<Account<'_>>) {

@@ -156,6 +156,8 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
+Scalar formulas such as `mean-of` and `sum-of` also work with a typed signature. A result declared as `Real` or `Int` is returned as that value; one declared as `⟨result: Real⟩` stays a record.
+
 To inspect the evidence for a declaration and its body separately:
 
 ```sh
@@ -1117,22 +1119,62 @@ the original constructor and payload. When it directly wraps one located
 `IOError`, `--json` includes the operation's source spans in `related`.
 Composed `Result` propagation is a CPU interpreter feature.
 
-Scalar functions returning `Result` can declare pure `requires` and `ensures`
-predicates in a `spec`. A postcondition receives the actual `result`, including
-an `Err` returned by `?` or produced by scoped cleanup. To check a payload,
+Scalar functions with a signature can declare pure `requires` and `ensures`
+predicates in a `spec`, whether or not they return `Result`. A postcondition
+receives the actual `result`. For a `Result` this includes an `Err` returned by `?` or produced by scoped cleanup. To check a payload,
 call a pure predicate that matches the variants; use `isOk(result)` to guard
-a success-only check. Scalar coverage
+a success-only check. For a function returning `Result`, scalar coverage
 reports the `ok` and `err` counts reaching each `ensures` in `returned_variants`,
 so a run set that exercised only `Err` gives no evidence for its `Ok` branch.
 False predicates report a contract violation; an arithmetic or bounds failure
 in a predicate reports `predicate_evaluation`. The scalar interpreter and
 standalone CPU builds with supported operations run clauses in source order
 within each phase: `requires` before the body, `ensures` against its returned
-`Result`. The first checked failure stops execution, skipping later clauses
+value. The first checked failure stops execution, skipping later clauses
 and effects; effects already performed stay visible. With `--json`, a false
 predicate points to its clause and, for a helper, its call site. A predicate
 evaluation error keeps the failing operation's spans and includes the clause
 as a related span.
+
+#### How `check` tests a scalar contract
+
+`tessera check` and the editor run each of these functions on a fixed list of
+example inputs and look for one that breaks an `ensures` clause:
+
+```tessera
+pub same(n) : Int → Int
+  spec
+    ensures result = n
+  ← n + 1
+```
+
+```text
+same.tes:3: same: refuted: n = 0 returns 1, which breaks `ensures result = n`
+```
+
+| Message | Meaning | `check` |
+|---|---|---|
+| `refuted: n = 0 returns 1, …` | This input breaks the clause. | Fails |
+| ``no input satisfies `requires` `` | Every value was tried and none is allowed. | Fails |
+| `every input fails before returning` | Every value was tried and no call can succeed. | Fails |
+| `no counterexample in 7 inputs; not proved` | The clauses held on these inputs. Another input may still break them. | Passes |
+| `checked for all 4 inputs` | The argument types are small enough to try every value. | Passes |
+| `contract not checked: …` | Nothing was learned, for the reason given. | Passes |
+
+A clause describes the value a call returns, so an input on which the body
+fails does not break it. The message counts those inputs separately, as well as
+inputs on which a clause itself failed or that took too long.
+
+The search tries at most 256 inputs, always the same ones, with a fixed limit on
+steps and memory for each. They include boundary integers, finite reals, short
+sequences and the numbers and strings written in the program. It never performs
+an effect: a function that prints or reads a file is reported as not checked. It
+does not yet choose values for variants, `Map`, `Set` or `Bytes` arguments
+(`bn-460v`). Functions without a signature, and those taking `Vec Real n`,
+cannot declare scalar clauses yet (`bn-1fk8`).
+
+A contract on a list of integers is checked by
+[inference and Lean](#generate-a-program-from-a-contract) instead.
 
 Use `quotientResult(n, d)` when integer division is a recoverable operation.
 It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`

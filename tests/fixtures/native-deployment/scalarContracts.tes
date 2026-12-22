@@ -1,0 +1,13 @@
+# Contracts on functions that return plain numbers, not Results.
+share(n) : Int → Real
+  spec
+    requires n < 8
+    ensures result ≤ 3.0
+  ← toReal(quotient(12, n - 4))
+
+main(n) : Int → Int
+  spec
+    requires n ≥ 0
+    ensures result < 4
+    ensures quotient(12, result - 2) ≠ 99
+  ← if share(n) > 0.0 then n else n + 1

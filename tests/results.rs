@@ -797,3 +797,31 @@ fn ordered_provider_path_preserves_effects_before_propagation() {
     let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["class"], "returned_error", "{error}");
 }
+
+#[test]
+fn scalar_coverage_records_a_contract_on_a_plain_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(
+        &path,
+        "main(n) : Int → Int\n  spec\n    ensures result = n\n  ← n",
+    )
+    .unwrap();
+    let program = Project::load(path.to_str().unwrap())
+        .unwrap()
+        .link()
+        .unwrap()
+        .composite_program()
+        .unwrap();
+    let grant = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let mut coverage = ScalarCoverage::new(&program, grant, Classification::Public).unwrap();
+    coverage.run("5").unwrap();
+    // Ok and Err counts apply only to a function that returns a Result.
+    let report = coverage.report();
+    assert!(
+        report
+            .expression_sites
+            .iter()
+            .all(|site| site.returned_variants.is_none())
+    );
+}

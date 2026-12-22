@@ -99,6 +99,12 @@ pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, Stri
     let Some(def) = project.entry_definition(None) else {
         return Ok(vec![]);
     };
+    for found in project.check_scalar_contracts(&entry) {
+        if found.failed() {
+            let (line, name) = (found.line, &found.definition);
+            return Err(format!("line {line}: {name}: {}", found.message()));
+        }
+    }
     let linked = project.link().map_err(authored)?;
     if linked.requires_linked_scalars()
         || !tessera::composite::Program::uses_extensions(&linked.source)
@@ -265,6 +271,7 @@ impl Server {
             let mut bindings = vec![];
             let mut hidden = vec![];
             let mut unchecked = vec![];
+            let mut contracts = vec![];
             let text = self.docs[&uri].source.clone();
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
@@ -349,6 +356,9 @@ impl Server {
                         }
                     }
                 }
+                if !definitions.is_empty() {
+                    contracts = project.check_scalar_contracts(&entry);
+                }
                 for helper in call_sites.finish() {
                     use tessera::modules::{HelperOutcome, unchecked_helper};
                     match helper.outcome {
@@ -378,6 +388,12 @@ impl Server {
             if result.is_ok() {
                 for (line, message) in unchecked {
                     issues.push(issue(&doc.source, format!("line {line}: {message}"), 3));
+                }
+                for found in contracts {
+                    let severity = if found.failed() { 1 } else { 3 };
+                    let (line, name) = (found.line, &found.definition);
+                    let text = format!("line {line}: {name}: {}", found.message());
+                    issues.push(issue(&doc.source, text, severity));
                 }
             }
             if let Err(message) = result {
