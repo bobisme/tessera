@@ -3,8 +3,8 @@
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
 use super::array_wire::{
-    Action, Array, Boundary, Check, Contract, Diagnostic, Extent, Fusion, Layout, Stage, ViewAxis,
-    ViewFactor, buffer_count,
+    Action, Array, Boundary, Cells, Check, Contract, Diagnostic, Extent, Fusion, Layout, Stage,
+    ViewAxis, ViewFactor, buffer_count,
 };
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
@@ -25,7 +25,9 @@ include!("../../src/composite/arrays/failure.rs");
 include!("../../src/failure_class.rs");
 define_failure_class!();
 
-trait Cell: Element + Default + FromStr + 'static {
+/// # Safety
+/// All-zero bytes must be the default value, and dropping must do nothing.
+unsafe trait Cell: Element + Default + FromStr + 'static {
     fn encode(self) -> u64;
     fn decode(bits: u64) -> Option<Self>;
     /// Contract clauses are defined over integer vectors only.
@@ -34,7 +36,8 @@ trait Cell: Element + Default + FromStr + 'static {
     }
 }
 
-impl Cell for i64 {
+// SAFETY: a zero word is the integer 0.
+unsafe impl Cell for i64 {
     fn encode(self) -> u64 {
         self as u64
     }
@@ -45,7 +48,8 @@ impl Cell for i64 {
         Some(bits as i64)
     }
 }
-impl Cell for f32 {
+// SAFETY: a zero word is +0, the default.
+unsafe impl Cell for f32 {
     fn encode(self) -> u64 {
         u64::from(self.to_bits())
     }
@@ -54,7 +58,8 @@ impl Cell for f32 {
         value.is_finite().then_some(value)
     }
 }
-impl Cell for f64 {
+// SAFETY: a zero word is +0, the default.
+unsafe impl Cell for f64 {
     fn encode(self) -> u64 {
         self.to_bits()
     }
@@ -67,6 +72,8 @@ impl Cell for f64 {
 struct Value<'a, T: Cell> {
     cells: Cow<'a, [T]>,
     shape: Vec<usize>,
+    /// What the cells hold, when a kernel says it is not `T`.
+    kind: Cells,
 }
 
 fn protocol() -> Failure<'static> {
@@ -164,6 +171,18 @@ fn evaluate<T: Cell>(
             failure.counts = Some(("elements", flat.len(), expected));
             return Err(failure);
         }
+        if let Some((lo, hi, element)) = program.vector_range
+            && T::integers(&flat)
+                .ok_or_else(protocol)?
+                .iter()
+                .any(|cell| !(lo..=hi).contains(cell))
+        {
+            return Err(describe(
+                &program.input_error,
+                "precondition",
+                &format!("expected {element} elements in {lo}..{hi}"),
+            ));
+        }
         vec![vec![flat.len()]]
     } else {
         let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
@@ -185,6 +204,7 @@ fn evaluate<T: Cell>(
             Value {
                 cells: Cow::Borrowed(cells),
                 shape,
+                kind: Cells::Element,
             }
         })
         .collect::<Vec<_>>();
@@ -195,6 +215,7 @@ fn evaluate<T: Cell>(
         Ok(Value {
             cells: Cow::Borrowed(value.cells.as_ref()),
             shape: value.shape.clone(),
+            kind: Cells::Element,
         })
     };
     let (reuse, refusal) =
@@ -221,12 +242,8 @@ fn evaluate<T: Cell>(
             continue;
         }
         for guard in &boundary.guards {
-            let axis = |extent: &Extent| match *extent {
-                Extent::Fixed(value) => Some(value),
-                Extent::Axis(slot, axis) => shapes.get(slot)?.get(axis).copied(),
-            };
-            let left = axis(&guard.left).ok_or_else(protocol)?;
-            let right = axis(&guard.right).ok_or_else(protocol)?;
+            let left = guard.left.resolve(&shapes).ok_or_else(protocol)?;
+            let right = guard.right.resolve(&shapes).ok_or_else(protocol)?;
             if left != right {
                 let detail = format!("{}: {left} conflicts with {right}", guard.detail);
                 return Err(describe(&guard.diagnostic, "bounds", &detail));
@@ -251,6 +268,7 @@ fn evaluate<T: Cell>(
                                 .get(ranges.get(slot)?.clone())?,
                         ),
                         shape: shapes.get(slot)?.clone(),
+                        kind: Cells::Element,
                     })
                 })
                 .collect::<Option<Vec<_>>>()
@@ -292,10 +310,21 @@ fn evaluate<T: Cell>(
         }
         if let Some(layout) = &stage.layout {
             let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-            let bound = view_ops::bind_layout(layout, &shapes)
+            for check in &layout.checks {
+                if let Check::Equal(left, right) = *check {
+                    let len = |slot: usize| shapes.get(slot)?.first().copied();
+                    let m = len(left).ok_or_else(protocol)?;
+                    let n = len(right).ok_or_else(protocol)?;
+                    if m != n {
+                        return Err(unequal(site, m, n));
+                    }
+                }
+            }
+            let bound = view_ops::bind_layout(layout, &shapes, program.vector)
                 .ok_or_else(protocol)?
                 .map_err(|error| tensor_failure(site, error))?;
             let mut args = vec![stage.index as u64];
+            let mut longest = 1;
             for &slot in &stage.operands {
                 let cells = slots
                     .get(slot)
@@ -307,10 +336,11 @@ fn evaluate<T: Cell>(
                 } else {
                     push_buffer(&mut args, cells.as_ptr(), cells.len())?;
                 }
+                longest = longest.max(cells.len());
             }
             // Every operand root stays in `roots`, so the kernel's read
             // loans outlive the call and later stages can still use them.
-            let results = run_layout(stage, layout, bound, args, &mut allocations)?;
+            let results = run_layout(stage, layout, bound, args, longest, &mut allocations)?;
             slots.push(roots.len());
             shapes.push(results[0].shape.clone());
             ranges.push(0..results[0].cells.len());
@@ -414,6 +444,7 @@ fn evaluate<T: Cell>(
                 roots.push(Some(Value {
                     cells: Cow::Owned(output),
                     shape: layout.shape,
+                    kind: Cells::Element,
                 }));
             }
             continue;
@@ -444,6 +475,7 @@ fn evaluate<T: Cell>(
                                 .get(ranges.get(slot)?.clone())?,
                         ),
                         shape: shapes.get(slot)?.clone(),
+                        kind: Cells::Element,
                     })
                 })
                 .collect::<Option<Vec<_>>>()
@@ -467,6 +499,9 @@ fn evaluate<T: Cell>(
     // before formatting any field.
     check_promises(program, &inputs[0].cells, |slot| {
         let root = roots.get(*slots.get(slot)?)?.as_ref()?;
+        if root.kind != Cells::Element {
+            return None;
+        }
         Some((
             root.cells.get(ranges.get(slot)?.clone())?,
             shapes.get(slot)?.is_empty(),
@@ -485,17 +520,39 @@ fn evaluate<T: Cell>(
             .get(ranges.get(slot).ok_or_else(protocol)?.clone())
             .ok_or_else(protocol)?;
         let shape = shapes.get(slot).ok_or_else(protocol)?;
-        if volume_checked(shape).ok() != Some(cells.len()) {
+        if view_ops::cell_count(shape, program.vector).ok() != Some(cells.len()) {
             return Err(protocol());
         }
         if position != 0 {
             rendered.push_str(", ");
         }
         write!(rendered, "{name}: ").unwrap();
-        if cells.is_empty() {
-            rendered.push_str("[]");
-        } else {
-            render(&mut rendered, shape, &mut cells.iter().copied());
+        match result.kind {
+            _ if cells.is_empty() => rendered.push_str("[]"),
+            Cells::Element => render(&mut rendered, shape, &mut cells.iter().copied()),
+            Cells::Real => {
+                let mut reals = cells.iter().map(|cell| f64::from_bits(cell.encode()));
+                // As the reference prints them: `1` alone, but `[1.0]`.
+                match (shape.as_slice(), reals.next()) {
+                    ([], Some(value)) => write!(rendered, "{value}").unwrap(),
+                    ([_], Some(value)) => {
+                        write!(rendered, "[{value:?}").unwrap();
+                        reals.for_each(|value| write!(rendered, ", {value:?}").unwrap());
+                        rendered.push(']');
+                    }
+                    _ => return Err(protocol()),
+                }
+            }
+            Cells::Counts => {
+                let (rows, []) = cells.as_chunks::<2>() else {
+                    return Err(protocol());
+                };
+                for (at, [key, count]) in rows.iter().enumerate() {
+                    let open = if at == 0 { "[" } else { ", " };
+                    write!(rendered, "{open}({key}, {count})").unwrap();
+                }
+                rendered.push(']');
+            }
         }
     }
     rendered.push_str("⟩\n");
@@ -616,11 +673,22 @@ fn push_buffer<T>(
 }
 
 fn staging<T: Cell>(len: usize) -> Result<Vec<T>, Failure<'static>> {
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(len)
-        .map_err(|_| Failure::internal("host allocator refused private array staging"))?;
-    output.resize(len, T::default());
+    let refused = || Failure::internal("host allocator refused private array staging");
+    let layout = std::alloc::Layout::array::<T>(len).map_err(|_| refused())?;
+    let output = if len == 0 {
+        Vec::new()
+    } else {
+        // Large requests come from the OS already zeroed, so asking for zeroed
+        // memory avoids writing every page before the kernel fills it.
+        // SAFETY: `len` is nonzero and no cell type is zero-sized.
+        let cells = unsafe { std::alloc::alloc_zeroed(layout) }.cast::<T>();
+        if cells.is_null() {
+            return Err(refused());
+        }
+        // SAFETY: the global allocator returned room for exactly `len` cells
+        // with this layout, and `Cell` makes zeroed memory initialized.
+        unsafe { Vec::from_raw_parts(cells, len, len) }
+    };
     #[cfg(tessera_launcher_test_allocations)]
     if len != 0 && std::env::var_os("TESSERA_TEST_ARRAY_ALLOCATIONS").is_some() {
         eprintln!("array staging: {len}");
@@ -675,6 +743,7 @@ fn fuse<T: Cell>(
             Ok(Some(Value {
                 cells: Cow::Owned(output),
                 shape,
+                kind: Cells::Element,
             }))
         }
         1 => {
@@ -723,13 +792,22 @@ fn arithmetic_failure(
     Ok(describe(diagnostic, "arithmetic", &lane))
 }
 
+/// The reference diagnostic for vector operands of different lengths.
+fn unequal<'a>(site: &Diagnostic<'a>, m: usize, n: usize) -> Failure<'a> {
+    let mut failure = describe(site, "bounds", &format!("incompatible lengths {m} and {n}"));
+    failure.counts = Some(("elements", n, m));
+    failure
+}
+
 /// Run a kernel whose private buffers and extents its metadata describes.
+/// `longest` bounds every index a failure can name.
 /// Nothing is returned, and so nothing can be published, on failure.
 fn run_layout<T: Cell>(
     stage: &Stage<'static>,
     layout: &Layout<'_>,
     bound: view_ops::BoundLayout,
     mut args: Vec<u64>,
+    longest: usize,
     allocations: &mut usize,
 ) -> Result<Vec<Value<'static, T>>, Failure<'static>> {
     let mut buffers = bound
@@ -745,33 +823,51 @@ fn run_layout<T: Cell>(
         push_buffer(&mut args, cells.as_mut_ptr(), cells.len())?;
     }
     args.extend(bound.extents.iter().map(|&extent| extent as u64));
-    let mut unused = 0u64;
-    let mut failure = [0; 3];
+    let mut filled = 0u64;
+    // A pair of failure indices uses the fourth word.
+    let mut failure = [0; 4];
     // SAFETY: the metadata was emitted with the verified signature. Operands
     // stay live and unmodified in the caller, and each private buffer is a
     // separate allocation that no operand can alias.
-    match unsafe { tessera_launcher_entry_v1(args.as_ptr(), &mut unused, failure.as_mut_ptr()) } {
+    match unsafe { tessera_launcher_entry_v1(args.as_ptr(), &mut filled, failure.as_mut_ptr()) } {
         0 => {
             buffers.truncate(layout.results);
+            if layout.measured {
+                let (cells, shape) = &mut buffers[0];
+                let rows = usize::try_from(filled)
+                    .ok()
+                    .filter(|&rows| rows <= shape[0])
+                    .ok_or_else(protocol)?;
+                shape[0] = rows;
+                cells.truncate(shape.iter().product());
+            }
             Ok(buffers
                 .into_iter()
                 .map(|(cells, shape)| Value {
                     cells: Cow::Owned(cells),
                     shape,
+                    kind: layout.cells,
                 })
                 .collect())
         }
         1 => {
-            let (_, diagnostic) = stage
+            let ((_, diagnostic), lanes) = stage
                 .arithmetic
                 .iter()
-                .find(|(site, _)| *site as u64 == failure[0])
+                .zip(&layout.lanes)
+                .find(|((site, _), _)| *site as u64 == failure[0])
                 .ok_or_else(protocol)?;
-            // None of these reference diagnostics names a position.
-            if failure[1] != 0 {
+            let lanes = usize::from(*lanes);
+            let [_, count, indices @ ..] = failure;
+            if count != lanes as u64 || indices[..lanes].iter().any(|&i| i >= longest as u64) {
                 return Err(protocol());
             }
-            Err(describe(diagnostic, "arithmetic", ""))
+            let detail = match lanes {
+                0 => String::new(),
+                1 => indices[0].to_string(),
+                _ => format!("i={}, j={}", indices[0], indices[1]),
+            };
+            Err(describe(diagnostic, "arithmetic", &detail))
         }
         _ => Err(protocol()),
     }
@@ -807,12 +903,7 @@ fn invoke<T: Cell>(
             let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
             let (axes, [a, b]) = if vector {
                 match (left.shape.as_slice(), right.shape.as_slice()) {
-                    ([m], [n]) if m != n => {
-                        let mut failure =
-                            describe(site, "bounds", &format!("incompatible lengths {m} and {n}"));
-                        failure.counts = Some(("elements", *n, *m));
-                        return Err(failure);
-                    }
+                    ([m], [n]) if m != n => return Err(unequal(site, *m, *n)),
                     ([m], [..]) => (
                         vec![*m],
                         [vec![1], vec![usize::from(!right.shape.is_empty())]],
@@ -915,16 +1006,6 @@ fn invoke<T: Cell>(
             failure_limit = Some(input.cells.len());
             count
         }
-        Action::Sort => {
-            let [source] = operands else {
-                return Err(protocol());
-            };
-            if !vector || source.shape.len() != 1 {
-                return Err(protocol());
-            }
-            result_shape.clone_from(&source.shape);
-            source.cells.len()
-        }
         Action::Filter | Action::Sum | Action::LengthF32 => {
             let [source] = operands else {
                 return Err(protocol());
@@ -949,7 +1030,6 @@ fn invoke<T: Cell>(
         stage.action,
         Action::Pointwise
             | Action::Filter
-            | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
             | Action::SumAxis
@@ -988,7 +1068,6 @@ fn invoke<T: Cell>(
                 result_shape = vec![written];
             }
             Action::Pointwise
-            | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
             | Action::SumAxis
@@ -1009,5 +1088,6 @@ fn invoke<T: Cell>(
     Ok(Value {
         cells: Cow::Owned(output),
         shape: result_shape,
+        kind: Cells::Element,
     })
 }

@@ -6,6 +6,7 @@ pub(super) mod fusion;
 pub(super) mod layout;
 mod nest;
 pub(super) mod reverse;
+pub(super) mod vector;
 
 #[derive(Clone, Copy)]
 pub(super) struct Sites {
@@ -47,7 +48,6 @@ pub(super) fn compile(
             true,
         ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
-        Kernel::Sort => (vec![buffer, buffer], vec![], true, true, false),
         Kernel::Embedding => (
             vec![buffer, buffer, buffer, Type::I64, Type::I64, Type::I64],
             vec![],
@@ -181,10 +181,6 @@ pub(super) fn compile(
                 vec![]
             }
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
-            Kernel::Sort => {
-                builder.heap_sort(args[0], args[1])?;
-                vec![]
-            }
             Kernel::Embedding => {
                 builder.embedding(&args)?;
                 vec![]
@@ -365,25 +361,39 @@ impl LoopBuilder<'_, '_> {
         state: Option<(Type, ValueId)>,
         body: impl FnOnce(&mut Self, ValueId, Option<ValueId>) -> Result<Option<ValueId>, Error>,
     ) -> Result<Option<ValueId>, Error> {
+        let result = self.folds(limit, state.as_slice(), |b, i, carry| {
+            let next = body(b, i, carry.first().copied())?;
+            Ok(next.into_iter().collect())
+        })?;
+        Ok(result.first().copied())
+    }
+
+    /// `fold` with any number of states, returned in order.
+    fn folds(
+        &mut self,
+        limit: ValueId,
+        state: &[(Type, ValueId)],
+        body: impl FnOnce(&mut Self, ValueId, &[ValueId]) -> Result<Vec<ValueId>, Error>,
+    ) -> Result<Vec<ValueId>, Error> {
         let zero = self.int(0)?;
         let one = self.int(1)?;
         let types: Vec<_> = [Type::I64]
             .into_iter()
-            .chain(state.map(|(ty, _)| ty))
+            .chain(state.iter().map(|&(ty, _)| ty))
             .collect();
         let head = self.block(&types)?;
         let work = self.block(&[])?;
         let done = self.block(&[])?;
         let incoming: Vec<_> = [zero]
             .into_iter()
-            .chain(state.map(|(_, value)| value))
+            .chain(state.iter().map(|&(_, value)| value))
             .collect();
         self.end(Terminator::Jump(Edge::new(head, incoming)))?;
 
         self.current = head;
         let params = self.b.params(head)?;
         let i = params[0];
-        let carry = params.get(1).copied();
+        let carry = params[1..].to_vec();
         let condition = self.one(Op::Compare(Compare::Lt, i, limit))?;
         self.end(Terminator::Branch(
             condition,
@@ -391,7 +401,7 @@ impl LoopBuilder<'_, '_> {
             Edge::new(done, []),
         ))?;
         self.current = work;
-        let result = body(self, i, carry)?;
+        let result = body(self, i, &carry)?;
         let next = self.one(Op::WrapAdd(i, one))?;
         let incoming: Vec<_> = [next].into_iter().chain(result).collect();
         self.end(Terminator::Jump(Edge::new(head, incoming)))?;
@@ -621,17 +631,8 @@ impl LoopBuilder<'_, '_> {
         Ok(result.unwrap())
     }
 
-    /// Copy `source` into the private destination, then sort it ascending in
-    /// place with an O(n log n), allocation-free heap sort. Integer order is
-    /// total, so the result equals the interpreter's sort.
-    fn heap_sort(&mut self, source: ValueId, dest: ValueId) -> Result<(), Error> {
-        let n = self.one(Op::Len(source))?;
-        self.exact_len(dest, n)?;
-        self.fold(n, None, |b, i, _| {
-            let x = b.load(source, i, i)?;
-            b.store(dest, i, x, i)?;
-            Ok(None)
-        })?;
+    /// Order `dest[..n]` as a max-heap.
+    fn heapify(&mut self, dest: ValueId, n: ValueId) -> Result<(), Error> {
         let zero = self.int(0)?;
         let one = self.int(1)?;
         let two = self.int(2)?;
@@ -643,16 +644,23 @@ impl LoopBuilder<'_, '_> {
             let root = b.one(Op::WrapSub(remaining, one))?;
             b.sift(dest, root, n)?;
             Ok(None)
-        })?;
+        })
+        .map(drop)
+    }
+
+    /// Sort the max-heap `dest[..n]` ascending.
+    fn drain_heap(&mut self, dest: ValueId, n: ValueId) -> Result<(), Error> {
+        let zero = self.int(0)?;
+        let one = self.int(1)?;
         // Move the maximum behind the shrinking heap. With n = 0 the limit
         // is -1 and the loop does not run.
         let last = self.one(Op::WrapSub(n, one))?;
         self.fold(last, None, |b, i, _| {
             let end = b.one(Op::WrapSub(last, i))?;
-            let top = b.load(dest, zero, end)?;
-            let tail = b.load(dest, end, end)?;
-            b.store(dest, zero, tail, end)?;
-            b.store(dest, end, top, end)?;
+            let top = b.get(dest, zero)?;
+            let tail = b.get(dest, end)?;
+            b.put(dest, zero, tail)?;
+            b.put(dest, end, top)?;
             b.sift(dest, zero, end)?;
             Ok(None)
         })?;
@@ -679,7 +687,7 @@ impl LoopBuilder<'_, '_> {
             Edge::new(done, []),
         ))?;
         self.current = children;
-        let left = self.load(heap, left_index, at)?;
+        let left = self.get(heap, left_index)?;
         // left_index < end, so the successor index cannot overflow.
         let right_index = self.one(Op::WrapAdd(left_index, one))?;
         let has_right = self.one(Op::Compare(Compare::Lt, right_index, end))?;
@@ -691,14 +699,14 @@ impl LoopBuilder<'_, '_> {
             Edge::new(pick, [left_index, left]),
         ))?;
         self.current = right_child;
-        let right = self.load(heap, right_index, at)?;
+        let right = self.get(heap, right_index)?;
         let larger = self.one(Op::Compare(Compare::Gt, right, left))?;
         let index = self.one(Op::Select(larger, right_index, left_index))?;
         let value = self.one(Op::Select(larger, right, left))?;
         self.end(Terminator::Jump(Edge::new(pick, [index, value])))?;
         self.current = pick;
         let picked = self.b.params(pick)?.to_vec();
-        let top = self.load(heap, at, at)?;
+        let top = self.get(heap, at)?;
         let smaller = self.one(Op::Compare(Compare::Lt, top, picked[1]))?;
         let exchange = self.block(&[])?;
         self.end(Terminator::Branch(
@@ -707,8 +715,8 @@ impl LoopBuilder<'_, '_> {
             Edge::new(done, []),
         ))?;
         self.current = exchange;
-        self.store(heap, at, picked[1], at)?;
-        self.store(heap, picked[0], top, at)?;
+        self.put(heap, at, picked[1])?;
+        self.put(heap, picked[0], top)?;
         self.end(Terminator::Jump(Edge::new(head, [picked[0]])))?;
         self.current = done;
         Ok(())

@@ -147,7 +147,6 @@ fn explain_array(
                     Action::LengthF32 => "length-f32",
                     Action::Pointwise => "pointwise",
                     Action::Filter => "filter",
-                    Action::Sort => "sort",
                     Action::Matmul => "matmul",
                     Action::Embedding => "embedding",
                     Action::SwapAxes if stage.axes.is_some_and(|[a, b]| a == b) => "compact-copy",

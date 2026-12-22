@@ -230,7 +230,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::SumAxis { .. } => "axis-reduction",
         Kernel::Length => "length",
         Kernel::Positive => "filter",
-        Kernel::Sort => "sort",
         Kernel::Matmul => "matmul",
         Kernel::Embedding => "embedding",
         Kernel::SwapAxes { .. } => "layout-change",

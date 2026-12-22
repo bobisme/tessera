@@ -1,0 +1,720 @@
+//! Kernels of integer-vector programs whose results the launcher describes as
+//! `Layout` stages: maps, windows, scans, indexed sums, frequency tables and
+//! bounded ordering. Slots hold integers or binary64 values in 64-bit cells.
+//!
+//! Each kernel follows the algorithm stock Rust uses, so none is slower by
+//! more than a constant factor, and replays the reference order to fail.
+use super::layout::{Arg, Definition, Frame, define};
+use super::nest::Cells;
+use super::*;
+use crate::indexed;
+use crate::native_ssa::storage::Contracts;
+
+#[derive(Clone, Copy)]
+pub(in super::super) enum Vector<'a> {
+    Abs,
+    Sign,
+    Reverse,
+    /// Binary64 arithmetic with either operand an integer.
+    Real(Math, [usize; 2]),
+    Product,
+    RealSum,
+    Lag(i64),
+    /// Checked sums of `width` cells, one every `step`.
+    Windows {
+        width: i64,
+        step: i64,
+    },
+    Scan,
+    Indexed(&'a indexed::Program),
+    /// First-occurrence `(key, count)` rows, using one scratch table.
+    Frequencies,
+    /// The first (or last) cells of the ascending sort, still ascending.
+    Sort {
+        last: bool,
+    },
+    /// Keys of a frequency table by count; ties keep their row order.
+    KeysByCount {
+        descending: bool,
+    },
+}
+
+/// Counts and row numbers share one ordering word, so each stays below this.
+const HALF: i64 = 1 << 32;
+
+/// Returns the function, its shared sites and one site per indexed operation
+/// (the last is the accumulation).
+pub(in super::super) fn compile(
+    module: &mut Module,
+    contracts: &mut Contracts,
+    definition: Definition<'_>,
+    source: usize,
+    kernel: Vector<'_>,
+) -> Result<(FunctionId, Sites, Vec<SiteId>), Error> {
+    let mut steps = Vec::new();
+    if let Vector::Indexed(program) = kernel {
+        let origin = module.add_origin(definition.origin.clone());
+        for _ in 0..=program.reduction().operations.len() {
+            steps.push(module.add_failure_site(FailureSite {
+                class: FailureClass::Arithmetic,
+                operation: definition.operation.into(),
+                message: None,
+                origin: Some(origin),
+            })?);
+        }
+    }
+    let (function, sites) = define(module, contracts, definition, |b, frame| {
+        let output = frame.value(Arg::Output);
+        let x = frame.value(Arg::Primal(source));
+        let site = b.sites.arithmetic.unwrap();
+        match kernel {
+            Vector::Abs => b.map(x, output, |b, x| {
+                let zero = b.int(0)?;
+                let negated = b.calc(Math::Sub, zero, x, site)?;
+                let positive = b.one(Op::Compare(Compare::Gt, x, zero))?;
+                b.one(Op::Select(positive, x, negated))
+            })?,
+            Vector::Sign => b.map(x, output, |b, x| {
+                let [low, zero, high] = [b.int(-1)?, b.int(0)?, b.int(1)?];
+                let positive = b.one(Op::Compare(Compare::Gt, x, zero))?;
+                let negative = b.one(Op::Compare(Compare::Lt, x, zero))?;
+                let rest = b.one(Op::Select(negative, low, zero))?;
+                b.one(Op::Select(positive, high, rest))
+            })?,
+            Vector::Reverse => {
+                let n = b.one(Op::Len(x))?;
+                b.exact_len(output, n)?;
+                let one = b.int(1)?;
+                let last = b.one(Op::WrapSub(n, one))?;
+                b.repeat(n, |b, i| {
+                    let from = b.one(Op::WrapSub(last, i))?;
+                    let value = b.get(x, from)?;
+                    b.put(output, i, value)
+                })?;
+            }
+            Vector::Real(math, operands) => b.real(frame, math, operands, output)?,
+            Vector::Product => {
+                let one = b.int(1)?;
+                let n = b.one(Op::Len(x))?;
+                let result = b.total(n, Type::I64, one, |b, i, product| {
+                    let value = b.get(x, i)?;
+                    b.calc(Math::Mul, product, value, site)
+                })?;
+                b.scalar(output, result)?;
+            }
+            Vector::RealSum => {
+                // The reference starts at -0, which an empty sum returns. A
+                // partial sum that overflows can never become finite again.
+                let start = b.number(Scalar::F64, -0.)?;
+                let n = b.one(Op::Len(x))?;
+                let result = b.total(n, Type::F64, start, |b, i, sum| {
+                    let value = b.get(x, i)?;
+                    b.calc(Math::Add, sum, value, site)
+                })?;
+                b.scalar(output, result)?;
+            }
+            Vector::Lag(lag) => {
+                let count = b.windows(x, lag + 1, 1)?;
+                b.exact_len(output, count)?;
+                let lag = b.int(lag)?;
+                b.repeat(count, |b, i| {
+                    let old = b.get(x, i)?;
+                    let at = b.one(Op::WrapAdd(i, lag))?;
+                    let new = b.get(x, at)?;
+                    let change = b.calc(Math::Sub, new, old, site)?;
+                    b.put(output, i, change)
+                })?;
+            }
+            Vector::Windows { width, step } => b.window_sums(x, output, width, step)?,
+            Vector::Scan => {
+                let n = b.one(Op::Len(x))?;
+                b.exact_len(output, n)?;
+                let zero = b.int(0)?;
+                b.total(n, Type::I64, zero, |b, i, sum| {
+                    let value = b.get(x, i)?;
+                    let sum = b.calc(Math::Add, sum, value, site)?;
+                    b.put(output, i, sum)?;
+                    Ok(sum)
+                })?;
+            }
+            Vector::Indexed(program) => {
+                let result = b.indexed(program, x, &steps)?;
+                b.scalar(output, result)?;
+            }
+            Vector::Frequencies => {
+                let table = frame.value(Arg::Scratch(0));
+                return Ok(vec![b.frequencies(x, output, table)?]);
+            }
+            Vector::Sort { last } => {
+                let n = b.one(Op::Len(x))?;
+                // `-1 - x` reverses the order of every integer.
+                let flip = |b: &mut Self_, value| {
+                    let low = b.int(-1)?;
+                    b.one(Op::WrapSub(low, value))
+                };
+                b.smallest(output, n, |b, i| {
+                    let value = b.get(x, i)?;
+                    if last { flip(b, value) } else { Ok(value) }
+                })?;
+                if last {
+                    let m = b.one(Op::Len(output))?;
+                    let [one, two] = [b.int(1)?, b.int(2)?];
+                    let bounds = b.sites.bounds.unwrap();
+                    let end = b.one(Op::WrapSub(m, one))?;
+                    let rounded = b.one(Op::WrapAdd(m, one))?;
+                    let half = b.calc(Math::Div, rounded, two, bounds)?;
+                    b.repeat(half, |b, i| {
+                        let j = b.one(Op::WrapSub(end, i))?;
+                        let [left, right] = [b.get(output, i)?, b.get(output, j)?];
+                        let [left, right] = [flip(b, left)?, flip(b, right)?];
+                        b.put(output, i, right)?;
+                        b.put(output, j, left)
+                    })?;
+                }
+            }
+            Vector::KeysByCount { descending } => b.keys_by_count(x, output, descending)?,
+        }
+        Ok(vec![])
+    })?;
+    Ok((function, sites, steps))
+}
+
+/// Names the builder inside closures that cannot say `Self`.
+type Self_<'a, 'b> = LoopBuilder<'a, 'b>;
+
+impl LoopBuilder<'_, '_> {
+    /// Run `body` for each index below `count`.
+    fn repeat(
+        &mut self,
+        count: ValueId,
+        body: impl FnOnce(&mut Self, ValueId) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.fold(count, None, |b, i, _| body(b, i).map(|()| None))
+            .map(drop)
+    }
+
+    fn map(
+        &mut self,
+        source: ValueId,
+        output: ValueId,
+        body: impl FnOnce(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<(), Error> {
+        let n = self.one(Op::Len(source))?;
+        self.exact_len(output, n)?;
+        self.repeat(n, |b, i| {
+            let value = b.get(source, i)?;
+            let value = body(b, value)?;
+            b.put(output, i, value)
+        })
+    }
+
+    /// Store the only cell of a rank-zero result.
+    fn scalar(&mut self, output: ValueId, value: ValueId) -> Result<(), Error> {
+        let zero = self.int(0)?;
+        self.put(output, zero, value)
+    }
+
+    /// Checked arithmetic whose failure selects a path instead of stopping.
+    fn attempt(
+        &mut self,
+        op: Math,
+        lhs: ValueId,
+        rhs: ValueId,
+    ) -> Result<(ValueId, ValueId), Error> {
+        let op = Op::Checked(op, lhs, rhs);
+        let results = self.b.emit(self.current, op, self.metadata.clone())?;
+        Ok((results[0], results[1]))
+    }
+
+    fn both(&mut self, left: ValueId, right: ValueId) -> Result<ValueId, Error> {
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        self.one(Op::Select(left, right, no))
+    }
+
+    /// Whether the product of nonnegative `factors` is an `i64`.
+    fn fits(&mut self, start: ValueId, factors: &[ValueId]) -> Result<ValueId, Error> {
+        let mut product = self.int(1)?;
+        let mut fits = start;
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        for &factor in factors {
+            let (next, failed) = self.attempt(Math::Mul, product, factor)?;
+            fits = self.one(Op::Select(failed, no, fits))?;
+            product = next;
+        }
+        Ok(fits)
+    }
+
+    /// Track the least and greatest value seen by a loop.
+    fn widen(&mut self, [lo, hi]: [ValueId; 2], x: ValueId) -> Result<[ValueId; 2], Error> {
+        let below = self.one(Op::Compare(Compare::Lt, x, lo))?;
+        let above = self.one(Op::Compare(Compare::Gt, x, hi))?;
+        Ok([
+            self.one(Op::Select(below, x, lo))?,
+            self.one(Op::Select(above, x, hi))?,
+        ])
+    }
+
+    /// `max(1, |lo|, |hi|)` for `lo <= 0 <= hi`, and whether it is an `i64`.
+    fn magnitude(&mut self, [lo, hi]: [ValueId; 2]) -> Result<(ValueId, ValueId), Error> {
+        let [zero, one] = [self.int(0)?, self.int(1)?];
+        let (mut most, failed) = self.attempt(Math::Sub, zero, lo)?;
+        for other in [hi, one] {
+            let above = self.one(Op::Compare(Compare::Gt, other, most))?;
+            most = self.one(Op::Select(above, other, most))?;
+        }
+        let [yes, no] = [true, false].map(|value| Op::Const(Constant::Bool(value)));
+        let [yes, no] = [self.one(yes)?, self.one(no)?];
+        Ok((most, self.one(Op::Select(failed, no, yes))?))
+    }
+
+    /// How many windows of `width` cells, `step` apart, fit in `source`.
+    fn windows(&mut self, source: ValueId, width: i64, step: i64) -> Result<ValueId, Error> {
+        let n = self.one(Op::Len(source))?;
+        let [zero, one, width] = [self.int(0)?, self.int(1)?, self.int(width)?];
+        let mut rest = self.one(Op::WrapSub(n, width))?;
+        let none = self.one(Op::Compare(Compare::Lt, rest, zero))?;
+        if step != 1 {
+            let step = self.int(step)?;
+            rest = self.calc(Math::Div, rest, step, self.sites.bounds.unwrap())?;
+        }
+        let count = self.one(Op::WrapAdd(rest, one))?;
+        self.one(Op::Select(none, zero, count))
+    }
+
+    fn real(
+        &mut self,
+        frame: &Frame<'_>,
+        math: Math,
+        operands: [usize; 2],
+        output: ValueId,
+    ) -> Result<(), Error> {
+        let zero_divisor = self.sites.arithmetic.unwrap();
+        let overflow = self.sites.accumulation.unwrap();
+        let n = self.one(Op::Len(output))?;
+        let cells = operands.map(|slot| (frame.primal(slot), frame.slot(slot)));
+        for (cells, _) in cells {
+            if let Cells::Buffer(buffer) = cells {
+                self.exact_len(buffer, n)?;
+            }
+        }
+        self.repeat(n, |b, i| {
+            let mut read = |(cells, scalar)| {
+                let value = b.read(cells, i)?;
+                if scalar == Scalar::I64 {
+                    b.one(Op::I64ToF64(value))
+                } else {
+                    Ok(value)
+                }
+            };
+            let [left, right] = [read(cells[0])?, read(cells[1])?];
+            if math == Math::Div {
+                let zero = b.number(Scalar::F64, 0.)?;
+                let bad = b.one(Op::Compare(Compare::Eq, right, zero))?;
+                b.guard(bad, zero_divisor, Some(i))?;
+            }
+            let value = b.calc(math, left, right, overflow)?;
+            b.put(output, i, value)
+        })
+    }
+
+    /// Each window's cells are added in order. When no partial sum can
+    /// overflow, overlapping windows slide instead.
+    fn window_sums(
+        &mut self,
+        x: ValueId,
+        output: ValueId,
+        width: i64,
+        step: i64,
+    ) -> Result<(), Error> {
+        let site = self.sites.arithmetic.unwrap();
+        let count = self.windows(x, width, step)?;
+        self.exact_len(output, count)?;
+        let [zero, one] = [self.int(0)?, self.int(1)?];
+        let [cells, stride] = [self.int(width)?, self.int(step)?];
+        let direct = |b: &mut Self| {
+            b.repeat(count, |b, i| {
+                let base = b.one(Op::WrapMul(i, stride))?;
+                let sum = b.total(cells, Type::I64, zero, |b, j, sum| {
+                    let at = b.one(Op::WrapAdd(base, j))?;
+                    let value = b.get(x, at)?;
+                    b.calc(Math::Add, sum, value, site)
+                })?;
+                b.put(output, i, sum)
+            })
+        };
+        if step != 1 || width == 1 {
+            return direct(self);
+        }
+        let n = self.one(Op::Len(x))?;
+        let start = [(Type::I64, zero); 2];
+        let range = self.folds(n, &start, |b, i, range| {
+            let value = b.get(x, i)?;
+            b.widen([range[0], range[1]], value).map(Vec::from)
+        })?;
+        let (most, known) = self.magnitude([range[0], range[1]])?;
+        let safe = self.fits(known, &[most, cells])?;
+        self.choose(
+            safe,
+            Type::I64,
+            |b| {
+                let nonempty = b.one(Op::Compare(Compare::Gt, count, zero))?;
+                let before = b.one(Op::WrapSub(cells, one))?;
+                let head = b.one(Op::Select(nonempty, before, zero))?;
+                let sum = b.total(head, Type::I64, zero, |b, i, sum| {
+                    let value = b.get(x, i)?;
+                    b.one(Op::WrapAdd(sum, value))
+                })?;
+                b.total(count, Type::I64, sum, |b, i, sum| {
+                    let end = b.one(Op::WrapAdd(i, before))?;
+                    let new = b.get(x, end)?;
+                    let sum = b.one(Op::WrapAdd(sum, new))?;
+                    b.put(output, i, sum)?;
+                    let old = b.get(x, i)?;
+                    b.one(Op::WrapSub(sum, old))
+                })
+            },
+            |b| direct(b).map(|()| zero),
+        )
+        .map(drop)
+    }
+
+    /// Sum the expression over every index tuple. Power sums replace the
+    /// loops when stock's bound proves that no partial result can overflow;
+    /// otherwise the reference loops run and report their first failure.
+    fn indexed(
+        &mut self,
+        program: &indexed::Program,
+        x: ValueId,
+        sites: &[SiteId],
+    ) -> Result<ValueId, Error> {
+        let reduction = program.reduction();
+        let n = self.one(Op::Len(x))?;
+        let zero = self.int(0)?;
+        let term = |b: &mut Self, sum, cells: [ValueId; 2], at: [ValueId; 2]| {
+            let mut values = Vec::with_capacity(reduction.operations.len());
+            let checked = |b: &mut Self, math, left, right, site| {
+                let (value, failed) = b.attempt(math, left, right)?;
+                b.guard_pair(failed, site, at)?;
+                Ok::<_, Error>(value)
+            };
+            for (operation, &site) in reduction.operations.iter().zip(sites) {
+                let (math, left, right) = match *operation {
+                    indexed::Op::Read(axis) => {
+                        values.push(cells[axis]);
+                        continue;
+                    }
+                    indexed::Op::Add(l, r) => (Math::Add, l, r),
+                    indexed::Op::Sub(l, r) => (Math::Sub, l, r),
+                    indexed::Op::Mul(l, r) => (Math::Mul, l, r),
+                };
+                let value = checked(b, math, values[left], values[right], site)?;
+                values.push(value);
+            }
+            let last = *values.last().expect("nonempty indexed expression");
+            checked(b, Math::Add, sum, last, *sites.last().unwrap())
+        };
+        let direct = |b: &mut Self| {
+            b.total(n, Type::I64, zero, |b, i, sum| {
+                let left = b.get(x, i)?;
+                if reduction.axes == 1 {
+                    return term(b, sum, [left; 2], [i, zero]);
+                }
+                b.total(n, Type::I64, sum, |b, j, sum| {
+                    let right = b.get(x, j)?;
+                    term(b, sum, [left, right], [i, j])
+                })
+            })
+        };
+        let Some(plan) = program.plan() else {
+            return direct(self);
+        };
+        let field = &plan.fields[0];
+        let scale = i64::try_from(field.scale).expect("indexed expansion bounds its scale");
+        // Least and greatest value, then wrapping sums of each power.
+        let start = vec![(Type::I64, zero); 2 + plan.max_power];
+        let state = self.folds(n, &start, |b, i, state| {
+            let value = b.get(x, i)?;
+            let mut next = b.widen([state[0], state[1]], value)?.to_vec();
+            let mut power = value;
+            for (at, &sum) in state[2..].iter().enumerate() {
+                if at != 0 {
+                    power = b.one(Op::WrapMul(power, value))?;
+                }
+                next.push(b.one(Op::WrapAdd(sum, power))?);
+            }
+            Ok(next)
+        })?;
+        let (most, known) = self.magnitude([state[0], state[1]])?;
+        let mut factors = vec![self.int(scale)?];
+        factors.extend(std::iter::repeat_n(most, field.degree));
+        factors.extend(std::iter::repeat_n(n, field.axes));
+        let safe = self.fits(known, &factors)?;
+        let sums: Vec<_> = [n].into_iter().chain(state[2..].iter().copied()).collect();
+        self.choose(
+            safe,
+            Type::I64,
+            |b| {
+                let mut total = zero;
+                for (&(left, right), &coefficient) in &field.terms {
+                    let coefficient = b.int(coefficient)?;
+                    let mut value = b.one(Op::WrapMul(coefficient, sums[left]))?;
+                    if field.axes == 2 {
+                        value = b.one(Op::WrapMul(value, sums[right]))?;
+                    }
+                    total = b.one(Op::WrapAdd(total, value))?;
+                }
+                Ok(total)
+            },
+            direct,
+        )
+    }
+
+    fn guard_pair(
+        &mut self,
+        failed: ValueId,
+        site: SiteId,
+        lanes: [ValueId; 2],
+    ) -> Result<(), Error> {
+        let [bad, next] = [self.block(&[])?, self.block(&[])?];
+        self.end(Terminator::Branch(
+            failed,
+            Edge::new(bad, []),
+            Edge::new(next, []),
+        ))?;
+        self.current = bad;
+        self.end(Terminator::FailPair { site, lanes })?;
+        self.current = next;
+        Ok(())
+    }
+
+    /// Count keys into rows ordered by first occurrence. `table` maps a
+    /// bucket to one more than its row. Values that span fewer integers than
+    /// the table has buckets index it directly, as stock does; others hash
+    /// with linear probing. If probing exceeds its budget, the table is
+    /// rebuilt with another multiplier and twice the budget, so patterned
+    /// keys cannot make this quadratic by accident and it always ends.
+    fn frequencies(&mut self, x: ValueId, rows: ValueId, table: ValueId) -> Result<ValueId, Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let n = self.one(Op::Len(x))?;
+        let [low, zero, one, two] = [self.int(-1)?, self.int(0)?, self.int(1)?, self.int(2)?];
+        let buckets = self.calc(Math::Mul, n, two, bounds)?;
+        self.exact_len(table, buckets)?;
+        self.exact_len(rows, buckets)?;
+        let [least, most] = [self.int(i64::MIN)?, self.int(i64::MAX)?];
+        let start = [(Type::I64, most), (Type::I64, least)];
+        let range = self.folds(n, &start, |b, i, range| {
+            let value = b.get(x, i)?;
+            b.widen([range[0], range[1]], value).map(Vec::from)
+        })?;
+        let (span, wide) = self.attempt(Math::Sub, range[1], range[0])?;
+        let near = self.one(Op::Compare(Compare::Lt, span, buckets))?;
+        let no = self.one(Op::Const(Constant::Bool(false)))?;
+        let direct = self.one(Op::Select(wide, no, near))?;
+        // Hashes are nonnegative; dividing by this puts them in a bucket.
+        let empty = self.one(Op::Compare(Compare::Eq, buckets, zero))?;
+        let divisor = self.one(Op::Select(empty, one, buckets))?;
+        let share = self.calc(Math::Div, most, divisor, bounds)?;
+        let share = self.one(Op::WrapAdd(share, one))?;
+        let multiplier = self.int(0x9e37_79b9_7f4a_7c15u64 as i64)?;
+        let [allowance, base] = [self.int(16)?, self.int(64)?];
+        let budget = self.one(Op::WrapMul(n, allowance))?;
+        let budget = self.one(Op::WrapAdd(budget, base))?;
+
+        let attempt = self.block(&[Type::I64; 2])?;
+        let head = self.block(&[Type::I64; 3])?;
+        let work = self.block(&[])?;
+        let done = self.block(&[])?;
+        let probe = self.block(&[Type::I64; 2])?;
+        let advance = self.block(&[Type::I64; 2])?;
+        self.end(Terminator::Jump(Edge::new(attempt, [multiplier, budget])))?;
+        self.current = attempt;
+        let &[multiplier, budget] = self.b.params(attempt)? else {
+            unreachable!()
+        };
+        self.end(Terminator::Jump(Edge::new(head, [zero, zero, zero])))?;
+
+        self.current = head;
+        let &[i, distinct, spent] = self.b.params(head)? else {
+            unreachable!()
+        };
+        let more = self.one(Op::Compare(Compare::Lt, i, n))?;
+        self.end(Terminator::Branch(
+            more,
+            Edge::new(work, []),
+            Edge::new(done, []),
+        ))?;
+        self.current = work;
+        let key = self.get(x, i)?;
+        let bucket = self.choose(
+            direct,
+            Type::I64,
+            |b| b.one(Op::WrapSub(key, range[0])),
+            |b| {
+                let hash = b.one(Op::WrapMul(key, multiplier))?;
+                let flipped = b.one(Op::WrapSub(low, hash))?;
+                let negative = b.one(Op::Compare(Compare::Lt, hash, zero))?;
+                let hash = b.one(Op::Select(negative, flipped, hash))?;
+                b.calc(Math::Div, hash, share, bounds)
+            },
+        )?;
+        self.end(Terminator::Jump(Edge::new(probe, [bucket, spent])))?;
+
+        self.current = probe;
+        let &[bucket, spent] = self.b.params(probe)? else {
+            unreachable!()
+        };
+        let [fresh, taken, hit, miss] = [
+            self.block(&[])?,
+            self.block(&[])?,
+            self.block(&[])?,
+            self.block(&[])?,
+        ];
+        let entry = self.get(table, bucket)?;
+        let vacant = self.one(Op::Compare(Compare::Eq, entry, zero))?;
+        self.end(Terminator::Branch(
+            vacant,
+            Edge::new(fresh, []),
+            Edge::new(taken, []),
+        ))?;
+        self.current = fresh;
+        let row = self.one(Op::WrapMul(distinct, two))?;
+        let count = self.one(Op::WrapAdd(row, one))?;
+        let next = self.one(Op::WrapAdd(distinct, one))?;
+        self.put(rows, row, key)?;
+        self.put(rows, count, one)?;
+        self.put(table, bucket, next)?;
+        self.end(Terminator::Jump(Edge::new(advance, [next, spent])))?;
+
+        self.current = taken;
+        let row = self.one(Op::WrapSub(entry, one))?;
+        let row = self.one(Op::WrapMul(row, two))?;
+        let other = self.get(rows, row)?;
+        let same = self.one(Op::Compare(Compare::Eq, other, key))?;
+        self.end(Terminator::Branch(
+            same,
+            Edge::new(hit, []),
+            Edge::new(miss, []),
+        ))?;
+        self.current = hit;
+        let count = self.one(Op::WrapAdd(row, one))?;
+        let old = self.get(rows, count)?;
+        let new = self.one(Op::WrapAdd(old, one))?;
+        self.put(rows, count, new)?;
+        self.end(Terminator::Jump(Edge::new(advance, [distinct, spent])))?;
+
+        self.current = miss;
+        let retry = self.block(&[])?;
+        let next = self.one(Op::WrapAdd(bucket, one))?;
+        let wrap = self.one(Op::Compare(Compare::Eq, next, buckets))?;
+        let next = self.one(Op::Select(wrap, zero, next))?;
+        let spent = self.one(Op::WrapAdd(spent, one))?;
+        let over = self.one(Op::Compare(Compare::Gt, spent, budget))?;
+        self.end(Terminator::Branch(
+            over,
+            Edge::new(retry, []),
+            Edge::new(probe, [next, spent]),
+        ))?;
+        self.current = retry;
+        self.repeat(buckets, |b, i| b.put(table, i, zero))?;
+        let factor = self.int(0x5851_f42d_4c95_7f2d)?;
+        let mixed = self.one(Op::WrapMul(multiplier, factor))?;
+        let mixed = self.one(Op::WrapMul(mixed, two))?;
+        let mixed = self.one(Op::WrapAdd(mixed, one))?;
+        let budget = self.one(Op::WrapMul(budget, two))?;
+        self.end(Terminator::Jump(Edge::new(attempt, [mixed, budget])))?;
+
+        self.current = advance;
+        let &[distinct_now, spent] = self.b.params(advance)? else {
+            unreachable!()
+        };
+        let next = self.one(Op::WrapAdd(i, one))?;
+        self.end(Terminator::Jump(Edge::new(
+            head,
+            [next, distinct_now, spent],
+        )))?;
+        self.current = done;
+        Ok(distinct)
+    }
+
+    /// Fill `heap` with the smallest of `n` keys, ascending. A heap as long
+    /// as the input sorts all of it.
+    fn smallest(
+        &mut self,
+        heap: ValueId,
+        n: ValueId,
+        key: impl Fn(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<(), Error> {
+        let zero = self.int(0)?;
+        let m = self.one(Op::Len(heap))?;
+        let excess = self.one(Op::Compare(Compare::Gt, m, n))?;
+        self.guard(excess, self.sites.bounds.unwrap(), None)?;
+        self.repeat(m, |b, i| {
+            let value = key(b, i)?;
+            b.put(heap, i, value)
+        })?;
+        self.heapify(heap, m)?;
+        let rest = self.one(Op::WrapSub(n, m))?;
+        let empty = self.one(Op::Compare(Compare::Eq, m, zero))?;
+        let rest = self.one(Op::Select(empty, zero, rest))?;
+        self.repeat(rest, |b, i| {
+            let at = b.one(Op::WrapAdd(m, i))?;
+            let value = key(b, at)?;
+            let top = b.get(heap, zero)?;
+            let smaller = b.one(Op::Compare(Compare::Lt, value, top))?;
+            let [replace, next] = [b.block(&[])?, b.block(&[])?];
+            b.end(Terminator::Branch(
+                smaller,
+                Edge::new(replace, []),
+                Edge::new(next, []),
+            ))?;
+            b.current = replace;
+            b.put(heap, zero, value)?;
+            b.sift(heap, zero, m)?;
+            b.end(Terminator::Jump(Edge::new(next, [])))?;
+            b.current = next;
+            Ok(())
+        })?;
+        self.drain_heap(heap, m)
+    }
+
+    /// Order rows by one word, count first and then row number, so that ties
+    /// keep their order; then replace each word by its row's key.
+    fn keys_by_count(
+        &mut self,
+        table: ValueId,
+        output: ValueId,
+        descending: bool,
+    ) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let [one, two, half] = [self.int(1)?, self.int(2)?, self.int(HALF)?];
+        let limit = self.int(HALF / 2)?;
+        let cells = self.one(Op::Len(table))?;
+        let rows = self.calc(Math::Div, cells, two, bounds)?;
+        let large = self.one(Op::Compare(Compare::Ge, rows, limit))?;
+        self.guard(large, bounds, None)?;
+        self.smallest(output, rows, |b, row| {
+            let at = b.one(Op::WrapMul(row, two))?;
+            let at = b.one(Op::WrapAdd(at, one))?;
+            let count = b.get(table, at)?;
+            let large = b.one(Op::Compare(Compare::Ge, count, limit))?;
+            b.guard(large, bounds, None)?;
+            let rank = if descending {
+                b.one(Op::WrapSub(limit, count))?
+            } else {
+                count
+            };
+            let word = b.one(Op::WrapMul(rank, half))?;
+            b.one(Op::WrapAdd(word, row))
+        })?;
+        let m = self.one(Op::Len(output))?;
+        self.repeat(m, |b, i| {
+            let word = b.get(output, i)?;
+            let rank = b.calc(Math::Div, word, half, bounds)?;
+            let high = b.one(Op::WrapMul(rank, half))?;
+            let row = b.one(Op::WrapSub(word, high))?;
+            let at = b.one(Op::WrapMul(row, two))?;
+            let key = b.get(table, at)?;
+            b.put(output, i, key)
+        })
+    }
+}

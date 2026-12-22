@@ -471,6 +471,12 @@ impl Program {
         self.evaluate_checked(xs, cache).map_err(|e| e.to_string())
     }
 
+    /// Whether the interpreter evaluates this program with the graph's own
+    /// selected operations. Its pair distance has different overflow text.
+    fn runs_as_graph(&self) -> bool {
+        self.graph.output_layout.is_some() || self.has_contracts()
+    }
+
     fn evaluate_checked(
         &self,
         xs: &[i64],
@@ -485,7 +491,7 @@ impl Program {
             return self.run_dims_with_failure(xs, "", false);
         }
         self.check_input(xs)?;
-        if self.graph.output_layout.is_some() || self.has_contracts() {
+        if self.runs_as_graph() {
             return self
                 .graph
                 .run_with_failure(xs.to_vec(), false, ToString::to_string)

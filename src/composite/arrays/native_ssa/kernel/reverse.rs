@@ -170,8 +170,9 @@ pub(in super::super) fn compile(
                 element,
                 ranks,
                 roles: &roles,
+                mixed: None,
             },
-            |b, frame| b.pull(frame, pull, first),
+            |b, frame| b.pull(frame, pull, first).map(|()| vec![]),
         )?;
         leaves.push((function, roles));
         sites.push(leaf_sites);
@@ -205,7 +206,7 @@ pub(in super::super) fn compile(
             })?;
             b.current = success;
         }
-        Ok(())
+        Ok(vec![])
     })?;
     Ok(Ok(Tape {
         driver: function,

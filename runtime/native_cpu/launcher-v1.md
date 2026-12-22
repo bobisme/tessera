@@ -315,9 +315,11 @@ Limits of the pure launcher:
   of F32 token IDs. The result extent is bounded first; then every ID is
   checked in order, including for zero-width rows, and a fractional,
   negative or too-large ID fails as `bounds`. Gradients through `embedding`
-  refuse. Vector support is the unrefined integer
-  `positive`/`sum`/`length`/checked pointwise subset plus checked `take`
-  prefix views and `sort` (an SSA heap sort into private staging).
+  refuse. Integer vectors support every stage the language has: filters,
+  maps, windows, scans, products, indexed sums, frequency tables, ordering,
+  checked `take` prefix views, and Real arithmetic and sums over them. A
+  vector input may have a fixed length and an element range such as `UInt8`;
+  the launcher checks length, then range, before any stage.
   Top-level `requires`/`ensures` clauses on integer vectors are checked by
   the launcher with the interpreter's own predicates
   (`src/contract_rules.rs`): preconditions after input admission and before
@@ -340,8 +342,11 @@ Limits of the pure launcher:
   one fresh zeroed allocation per buffer, and the extents. The first buffers
   are results; the rest are scratch and are dropped. Action 20 publishes
   another result of an earlier action-19 stage. The decoder rejects a stage
-  that names a later slot, or one hidden inside a fused region. Action 11 is
-  retired.
+  that names a later slot, or one hidden inside a fused region. In integer
+  vector programs an extent can also be a window count or a bounded prefix
+  length, and the metadata says whether result cells hold integers, binary64
+  values or key/count rows, whether the kernel returns a row count, and how
+  many indices each failure names. Actions 11 and 17 are retired.
 - Scalar `--max-work` and `--require-termination` are still unsupported;
   this launcher does not implement the stock scalar source-step meter.
 - Private metadata is capped at 4 MiB. Ordinary fallible staging allocation

@@ -52,7 +52,15 @@ impl NativeArray<'_> {
                 )
             }
             Source::Vector(graph, input) => {
-                if let Some(len) = input.len {
+                if let Some((lo, hi)) = input.range {
+                    bytes.extend([3, u8::from(input.len.is_some())]);
+                    if let Some(len) = input.len {
+                        bytes.extend_from_slice(&(len as u64).to_le_bytes());
+                    }
+                    bytes.extend_from_slice(&lo.to_le_bytes());
+                    bytes.extend_from_slice(&hi.to_le_bytes());
+                    append_text(&mut bytes, &input.element())?;
+                } else if let Some(len) = input.len {
                     bytes.push(2);
                     bytes.extend_from_slice(&(len as u64).to_le_bytes());
                 } else {
@@ -61,8 +69,8 @@ impl NativeArray<'_> {
                 let mut failure =
                     ExecutionFailure::new(FailureClass::Precondition, "input", array_wire::DETAIL);
                 // Typed graph admission uses the declared input span, if
-                // present. Untyped graphs have no fixed-length admission.
-                if input.len.is_some() {
+                // present. Untyped graphs only parse their input.
+                if input.len.is_some() || input.range.is_some() {
                     failure.declaration = graph.span(1).map(Box::new);
                 }
                 (
@@ -196,13 +204,29 @@ impl NativeArray<'_> {
                     slots(&mut bytes, &stage.operands)?;
                     layout(&mut bytes, &stage.layout)?;
                     append_count(&mut bytes, stage.failures.len())?;
-                    for (site, failure) in &stage.failures {
+                    for ((site, failure), lanes) in stage.failures.iter().zip(&stage.layout.lanes) {
                         append_count(&mut bytes, site.0)?;
-                        template(&mut bytes, failure, "")?;
+                        let sample = usize::MAX.to_string();
+                        let marker = match lanes {
+                            0 => "",
+                            1 => &sample,
+                            _ => array_wire::DETAIL,
+                        };
+                        template(&mut bytes, failure, marker)?;
                     }
                     bytes.push(1);
-                    let failure =
-                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL));
+                    let failure = match self.source {
+                        Source::Ranked(_) => {
+                            self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL))
+                        }
+                        Source::Vector(..) => {
+                            let class = FailureClass::Bounds;
+                            let operation = self.site(index).0;
+                            let failure =
+                                ExecutionFailure::new(class, operation, array_wire::DETAIL);
+                            self.vector_failure(index, failure)
+                        }
+                    };
                     template(&mut bytes, &failure, array_wire::DETAIL)?;
                     continue;
                 }
@@ -227,7 +251,6 @@ impl NativeArray<'_> {
             };
             let action = match stage.kernel {
                 Kernel::Positive => Action::Filter,
-                Kernel::Sort => Action::Sort,
                 Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
                 Kernel::Sum => Action::Sum,
                 Kernel::SumAxis { .. } => Action::SumAxis,
@@ -379,12 +402,22 @@ fn slots(bytes: &mut Vec<u8>, slots: &[usize]) -> Result<(), ExecutionFailure> {
 
 fn shape(bytes: &mut Vec<u8>, shape: &[Extent]) -> Result<(), ExecutionFailure> {
     append_count(bytes, shape.len())?;
-    shape.iter().try_for_each(|&axis| {
-        let axis = match axis {
-            Extent::Fixed(value) => calls::Extent::Fixed(value),
-            Extent::Axis(slot, axis) => calls::Extent::Axis(slot, axis),
-        };
-        extent(bytes, axis)
+    shape.iter().try_for_each(|&axis| match axis {
+        Extent::Fixed(value) => extent(bytes, calls::Extent::Fixed(value)),
+        Extent::Axis(slot, axis) => extent(bytes, calls::Extent::Axis(slot, axis)),
+        Extent::Windows { slot, width, step } => {
+            bytes.push(2);
+            append_count(bytes, slot)?;
+            bytes.extend_from_slice(&(width as u64).to_le_bytes());
+            bytes.extend_from_slice(&(step as u64).to_le_bytes());
+            Ok(())
+        }
+        Extent::AtMost { slot, limit } => {
+            bytes.push(3);
+            append_count(bytes, slot)?;
+            bytes.extend_from_slice(&(limit as u64).to_le_bytes());
+            Ok(())
+        }
     })
 }
 
@@ -407,6 +440,11 @@ fn layout(bytes: &mut Vec<u8>, layout: &Layout<'_>) -> Result<(), ExecutionFailu
                 shape(bytes, axes)?;
                 shape(bytes, reduced)?;
             }
+            Check::Equal(left, right) => {
+                bytes.push(4);
+                append_count(bytes, *left)?;
+                append_count(bytes, *right)?;
+            }
         }
     }
     append_count(bytes, layout.buffers.len())?;
@@ -414,7 +452,11 @@ fn layout(bytes: &mut Vec<u8>, layout: &Layout<'_>) -> Result<(), ExecutionFailu
     for buffer in &layout.buffers {
         shape(bytes, buffer)?;
     }
-    shape(bytes, &layout.extents)
+    shape(bytes, &layout.extents)?;
+    bytes.extend([layout.cells as u8, u8::from(layout.measured)]);
+    append_count(bytes, layout.lanes.len())?;
+    bytes.extend_from_slice(&layout.lanes);
+    Ok(())
 }
 
 fn extent(bytes: &mut Vec<u8>, extent: calls::Extent) -> Result<(), ExecutionFailure> {

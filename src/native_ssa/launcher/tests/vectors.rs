@@ -1,0 +1,213 @@
+//! Vector layout stages: metadata, and emitted executables against the
+//! interpreter.
+use super::*;
+use array_wire::{Action, Array, Cells, Check, Extent};
+
+fn linked(dir: &Path, name: &str, source: &str) -> crate::modules::Linked {
+    let entry = dir.join(name);
+    fs::write(&entry, source).unwrap();
+    Project::load(&entry).unwrap().link().unwrap()
+}
+
+#[test]
+fn emitted_vector_layouts_match_the_interpreter() {
+    let dir = tempfile::tempdir().unwrap();
+    let clang = Clang::discover().ok();
+    if clang.is_none() && !cfg!(feature = "native-cranelift") {
+        return;
+    }
+    let launcher = distribution_launcher(dir.path());
+    // The multiplier's inverse sends these keys to one hash bucket.
+    let clash = 0xf1de_83e1_9937_733du64 as i64;
+    let crowded: Vec<_> = (1..200).map(|i| clash.wrapping_mul(i)).collect();
+    let inputs: Vec<Vec<i64>> = vec![
+        vec![],
+        vec![0],
+        vec![7],
+        vec![3, 1, 3, 2, 1, 3, -4, -4],
+        vec![5; 9],
+        (-20..20).rev().collect(),
+        vec![i64::MAX, 1, 2, 3],
+        vec![1, 2, i64::MIN, 3],
+        vec![i64::MIN, i64::MAX, 0, i64::MIN],
+        vec![1 << 62, 1 << 62, -(1 << 62), 1],
+        // Each square fits, but not the sum of four.
+        vec![1 << 31; 4],
+        vec![0, 255],
+        vec![255, 256],
+        crowded,
+    ];
+    let mut failures = std::collections::BTreeSet::new();
+    for (name, source) in [
+        (
+            "ranks.tes",
+            "main(x) ←\n  c ← x → frequencies\n  ⟨c: c ∥ top: c → keysByCount(desc) ∥ rare: c → keysByCount(asc)\n   \
+             low: x → sort → take 1 ∥ high: x → sort → reverse → take 1 ∥ all: x → sort → reverse⟩\n",
+        ),
+        (
+            "stages.tes",
+            "main(x) ←\n  ⟨w: x → windowSum 3 ∥ l: x → lagDiff 2 ∥ g: x → sign⟩\n",
+        ),
+        // Kernels must read a view of the input, not its whole root.
+        (
+            "views.tes",
+            "main(x) ←\n  y ← x → take 3\n  ⟨s: y → sort ∥ w: y → windowSum 2 ∥ c: y → frequencies ∥ q: y ÷ length y⟩\n",
+        ),
+        ("energy.tes", "main(x) ← ∑i x[i]²\n"),
+        ("rows.tes", "main(x) ← x → rowSum 4\n"),
+        ("scan.tes", "main(x) ← x → scanSum\n"),
+        (
+            "reals.tes",
+            "main(x) ←\n  m ← sum x ÷ length x\n  ⟨m: m ∥ d: x - m ∥ e: sum ((x - m)²) ∥ q: x ÷ (x → reverse)⟩\n",
+        ),
+        ("pairs.tes", "main(x) ← ∑i,j (x[i] - x[j])² × x[i]\n"),
+        ("size.tes", "main(x) ← (x → abs → product) + ∑i x[i]²\n"),
+        (
+            "byte.tes",
+            "main(x) : Vec UInt8 n → Vec Int n ← x → reverse\n",
+        ),
+    ] {
+        let linked = linked(dir.path(), name, source);
+        let reference = linked.composite_program().unwrap();
+        for executable in application(dir.path(), &launcher, &linked, clang.as_ref(), false) {
+            for xs in &inputs {
+                let text: Vec<_> = xs.iter().map(ToString::to_string).collect();
+                let mut command = Command::new(&executable);
+                command.arg("--json");
+                let output = invoke(&mut command, text.join(" ").as_bytes());
+                match reference.run_with_failure(xs, false) {
+                    Ok(expected) => {
+                        assert!(output.status.success(), "{name} {xs:?}: {output:?}");
+                        assert_eq!(
+                            String::from_utf8(output.stdout).unwrap(),
+                            format!("{expected}\n"),
+                            "{name} {xs:?}"
+                        );
+                    }
+                    Err(expected) => {
+                        assert_eq!(output.status.code(), Some(1), "{name} {xs:?}: {output:?}");
+                        assert!(output.stdout.is_empty());
+                        let actual: serde_json::Value =
+                            serde_json::from_slice(&output.stderr).unwrap();
+                        let expected = linked.execution_failure(expected);
+                        assert_eq!(actual, serde_json::to_value(&expected).unwrap(), "{name}");
+                        failures.insert((name, expected.operation.unwrap()));
+                    }
+                }
+            }
+        }
+    }
+    let failed = |name| failures.iter().filter(|(at, _)| *at == name).count();
+    assert!(failed("stages.tes") >= 2, "{failures:?}");
+    for name in [
+        "ranks.tes",
+        "views.tes",
+        "energy.tes",
+        "rows.tes",
+        "scan.tes",
+        "reals.tes",
+        "pairs.tes",
+        "size.tes",
+        "byte.tes",
+    ] {
+        assert!(failed(name) >= 1, "{name}: {failures:?}");
+    }
+}
+
+#[test]
+fn only_a_sole_take_bounds_an_ordering_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, expected) in [
+        ("x → sort → take 3", Some(3)),
+        ("x → sort → reverse → take 3", Some(3)),
+        ("x → frequencies → keysByCount(asc) → take 2", Some(2)),
+        ("x → sort", None),
+        ("x → sort → reverse", None),
+        ("(x → sort → take 3) + (x → sort → reverse → sum)", Some(3)),
+    ] {
+        let linked = linked(dir.path(), "main.tes", &format!("main(x) ← {source}\n"));
+        linked
+            .with_native_array_launcher(|_, launcher| {
+                let program = Array::decode(&launcher.bytes).unwrap();
+                let limit = program
+                    .boundaries
+                    .iter()
+                    .filter_map(|boundary| boundary.stage.as_ref()?.layout.as_ref())
+                    .find_map(|layout| match layout.buffers[0][..] {
+                        [Extent::AtMost { limit, .. }] => Some(limit),
+                        _ => None,
+                    });
+                assert_eq!(limit, expected, "{source}");
+            })
+            .unwrap();
+    }
+    // A second reader needs every row, so nothing may be dropped.
+    let shared = "main(x) ←\n  y ← x → sort\n  ⟨a: y → take 2 ∥ b: y⟩\n";
+    linked(dir.path(), "main.tes", shared)
+        .with_native_array_launcher(|_, launcher| {
+            let program = Array::decode(&launcher.bytes).unwrap();
+            let stage = program.boundaries[0].stage.as_ref().unwrap();
+            let layout = stage.layout.as_ref().unwrap();
+            assert_eq!(layout.buffers, [vec![Extent::Axis(0, 0)]]);
+        })
+        .unwrap();
+}
+
+#[test]
+fn vector_layout_metadata_rejects_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        "main(x) ←\n  c ← x → frequencies → keysByCount(desc)\n  ⟨q: x ÷ (x → rowSum 3) ∥ c: c⟩\n";
+    linked(dir.path(), "main.tes", source)
+        .with_native_array_launcher(|_, launcher| {
+            let bytes = &launcher.bytes;
+            let program = Array::decode(bytes).unwrap();
+            let layouts: Vec<_> = program
+                .boundaries
+                .iter()
+                .filter_map(|boundary| boundary.stage.as_ref())
+                .inspect(|stage| assert!(matches!(stage.action, Action::Layout)))
+                .map(|stage| stage.layout.as_ref().unwrap())
+                .collect();
+            let [table, _, rows, quotient] = layouts.as_slice() else {
+                panic!("four layout stages");
+            };
+            assert!(table.measured && table.cells == Cells::Counts);
+            assert_eq!(quotient.cells, Cells::Real);
+            assert_eq!(quotient.lanes, [1, 0]);
+            assert!(matches!(quotient.checks[..], [Check::Equal(0, 3)]));
+            let windows = Extent::Windows {
+                slot: 0,
+                width: 3,
+                step: 3,
+            };
+            assert_eq!(rows.buffers, [vec![windows]]);
+            let resolve = |n: usize| windows.resolve(&[vec![n]]);
+            assert_eq!([0, 2, 3, 5, 6].map(resolve), [0, 0, 1, 1, 2].map(Some));
+
+            let find = |pattern: &[u8]| {
+                let mut found = bytes.windows(pattern.len()).enumerate();
+                let at = found.find(|(_, window)| *window == pattern).unwrap().0;
+                assert!(found.all(|(_, window)| window != pattern), "{pattern:?}");
+                at
+            };
+            let three = 3u64.to_le_bytes();
+            let step = find(&[&three[..], &three[..]].concat()) + 8;
+            // No extents, then cells, measured, the site count and lanes.
+            let counts = find(&[0, 0, 0, 0, 2, 1, 0, 0, 0, 0]) + 4;
+            let real = find(&[0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0]) + 4;
+            for (why, at, value) in [
+                ("zero step", step, 0),
+                ("unknown cells", counts, 3),
+                ("unknown measured flag", counts + 1, 2),
+                ("rows of a rank-one buffer", real, 2),
+                ("three failure indices", real + 6, 3),
+                ("missing lane", real + 2, 1),
+            ] {
+                let mut corrupt = bytes.clone();
+                corrupt[at] = value;
+                assert!(Array::decode(&corrupt).is_none(), "{why}");
+            }
+        })
+        .unwrap();
+}

@@ -332,3 +332,137 @@ fn stock_array_failures_keep_source_lines_across_helper_instances() {
         }
     }
 }
+
+/// Stock builds print the interpreter's JSON diagnostic for vector stages,
+/// and keep their shorter plain text.
+#[test]
+fn stock_vector_failures_match_the_interpreter_exactly() {
+    let cli = env!("CARGO_BIN_EXE_tessera");
+    let dir = tempfile::tempdir().unwrap();
+    let huge = "2147483648 2147483648";
+    let min = "0 -9223372036854775808";
+    let max = "1 9223372036854775807";
+    let pairs = "spread(v) ← ∑i,j ((v[i] - v[j]) × v[i] + v[j])\nf(x) ← ⟨a: spread(x → abs) ∥ b: spread(x)⟩\n";
+    let reals = "f(x) ←\n  y ← x ÷ (x ÷ x)\n  sum ((((((y²)²)²)²)²) × y)\n";
+    let nested = "f(x) ← ⟨a: ⟨d: ∑i,j (x[i] - x[j])²⟩⟩\n";
+    let rank = "pub main(x)\n  spec\n    requires length x ≥ 0\n  ← x → selectRank(1/2, lower)\n";
+    let cases: &[(&str, &[(&str, &str, &str)])] = &[
+        (
+            pairs,
+            &[
+                (
+                    min,
+                    "absolute value overflow",
+                    "absolute value overflow (from %0)",
+                ),
+                (
+                    max,
+                    "indexed sum overflow (i64)",
+                    "integer overflow at %4 (i=1, j=0) (from %1)",
+                ),
+            ],
+        ),
+        (
+            "f(x) ← ∑i x[i]\n",
+            &[(
+                max,
+                "indexed sum overflow (i64)",
+                "sum overflow at (i=1, j=0) (from %0)",
+            )],
+        ),
+        (
+            "f(x) ← (x → lagDiff 1) + (x → reverse → windowSum 2)\n",
+            &[
+                (
+                    "-2 9223372036854775807",
+                    "lagDiff 1 overflow (i64)",
+                    "lagDiff 1 overflow (i64) (from %0)",
+                ),
+                (
+                    max,
+                    "windowSum 2 overflow (i64)",
+                    "windowSum 2 overflow (i64) (from %2)",
+                ),
+            ],
+        ),
+        (
+            "f(x) ← x → scanSum → rowSum 2 → product\n",
+            &[
+                (
+                    max,
+                    "scanSum overflow (i64)",
+                    "scanSum overflow (i64) (from %0)",
+                ),
+                (
+                    "9223372036854775807 0",
+                    "rowSum 2 overflow (i64)",
+                    "rowSum 2 overflow (i64) (from %1)",
+                ),
+                (
+                    "4294967296 0 0 0",
+                    "product overflow (i64)",
+                    "product overflow (i64) (from %2)",
+                ),
+            ],
+        ),
+        (
+            reals,
+            &[(
+                huge,
+                "non-finite result",
+                "line 3: non-finite real result (from %8)",
+            )],
+        ),
+        (
+            nested,
+            &[
+                (
+                    "1 -9223372036854775808",
+                    "indexed sum overflow (i64)",
+                    "distance difference overflow (from %0)",
+                ),
+                (
+                    max,
+                    "indexed sum overflow (i64)",
+                    "distance energy overflow (from %0)",
+                ),
+            ],
+        ),
+        (
+            rank,
+            &[(
+                "",
+                "rank selection requires nonempty input",
+                "rank selection requires nonempty input (from %0)",
+            )],
+        ),
+    ];
+    for (index, (source, inputs)) in cases.iter().enumerate() {
+        let path = dir.path().join(format!("case{index}.tes"));
+        let binary = dir.path().join(format!("case{index}"));
+        std::fs::write(&path, source).unwrap();
+        let built = Command::new(cli)
+            .arg("build")
+            .arg(&path)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        for (input, plain, located) in *inputs {
+            let reference = failure_json(with_input(
+                Command::new(cli)
+                    .arg("run")
+                    .arg(&path)
+                    .args(["-", "--json"]),
+                input,
+            ));
+            let message = reference["message"].as_str().unwrap();
+            assert!(message.ends_with(located), "{source}: {message}");
+            let stock = failure_json(with_input(Command::new(&binary).arg("--json"), input));
+            assert_eq!(stock, reference, "{source}");
+            let stderr = with_input(&mut Command::new(&binary), input).stderr;
+            assert_eq!(String::from_utf8(stderr).unwrap(), format!("{plain}\n"));
+        }
+    }
+}

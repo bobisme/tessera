@@ -113,19 +113,30 @@ pub(super) struct BoundLayout {
     pub extents: Vec<usize>,
 }
 
+/// The cell count of a buffer. Integer vectors have no element limit in the
+/// reference; only a count that cannot be represented fails.
+pub(super) fn cell_count(shape: &[usize], vector: bool) -> TensorResult<usize> {
+    if !vector {
+        return volume_checked(shape);
+    }
+    shape
+        .iter()
+        .try_fold(1usize, |count, &extent| count.checked_mul(extent))
+        .ok_or(TensorFailure::Overflow)
+}
+
 /// Run the ordered shape checks, then size the private buffers. The outer
 /// `None` is malformed metadata; an inner error is the operation's failure.
+/// The launcher reports `Equal` itself, with the vector diagnostic.
 pub(super) fn bind_layout(
     layout: &Layout<'_>,
     shapes: &[Vec<usize>],
+    vector: bool,
 ) -> Option<TensorResult<BoundLayout>> {
     let resolve = |extents: &[Extent]| {
         extents
             .iter()
-            .map(|extent| match *extent {
-                Extent::Fixed(value) => Some(value),
-                Extent::Axis(slot, axis) => shapes.get(slot)?.get(axis).copied(),
-            })
+            .map(|extent| extent.resolve(shapes))
             .collect::<Option<Vec<_>>>()
     };
     for check in &layout.checks {
@@ -133,7 +144,7 @@ pub(super) fn bind_layout(
             Check::Nonempty(shape, detail) if resolve(shape)?.contains(&0) => {
                 Err(TensorFailure::bounds(*detail))
             }
-            Check::Nonempty(..) => Ok(0),
+            Check::Nonempty(..) | Check::Equal(..) => Ok(0),
             Check::Volume(shape) => volume_checked(&resolve(shape)?),
             Check::Terms(shape, reduced) => {
                 let reduced = resolve(reduced)?;
@@ -155,7 +166,7 @@ pub(super) fn bind_layout(
         .collect::<Option<Vec<_>>>()?;
     if let Err(error) = buffers
         .iter()
-        .try_for_each(|shape| volume_checked(shape).map(drop))
+        .try_for_each(|shape| cell_count(shape, vector).map(drop))
     {
         return Some(Err(error));
     }

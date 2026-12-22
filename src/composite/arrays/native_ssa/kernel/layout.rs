@@ -6,7 +6,7 @@
 //! loan or misses a bounds check.
 use super::nest::{Axis, Cells};
 use super::*;
-use crate::native_ssa::storage::{Contract, Contracts, Param};
+use crate::native_ssa::storage::{Contract, Contracts, Param, ResultMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum Arg {
@@ -42,14 +42,29 @@ pub(in super::super) fn extents(slots: &[usize], ranks: &[usize]) -> Roles {
         .collect()
 }
 
+/// Slot types of a program whose 64-bit cells mix integers and reals.
+#[derive(Clone, Copy)]
+pub(in super::super) struct Mixed<'a> {
+    pub(in super::super) slots: &'a [Scalar],
+    pub(in super::super) output: Scalar,
+    /// The kernel returns how many rows of the output it filled.
+    pub(in super::super) measured: bool,
+}
+
 pub(super) struct Frame<'a> {
     /// Ranks of every slot.
     ranks: &'a [usize],
     pub(super) element: Scalar,
+    mixed: Option<Mixed<'a>>,
     args: Vec<(Arg, ValueId)>,
 }
 
 impl Frame<'_> {
+    /// The scalar type of a slot's cells.
+    pub(super) fn slot(&self, slot: usize) -> Scalar {
+        self.mixed.map_or(self.element, |mixed| mixed.slots[slot])
+    }
+
     pub(super) fn value(&self, arg: Arg) -> ValueId {
         self.args
             .iter()
@@ -94,14 +109,16 @@ pub(in super::super) struct Definition<'a> {
     pub(in super::super) element: Scalar,
     pub(in super::super) ranks: &'a [usize],
     pub(in super::super) roles: &'a Roles,
+    pub(in super::super) mixed: Option<Mixed<'a>>,
 }
 
-/// Define a function and record the storage contract its roles imply.
+/// Define a function and record the storage contract its roles imply. The
+/// body returns the values of the function's results.
 pub(super) fn define(
     module: &mut Module,
     contracts: &mut Contracts,
     definition: Definition<'_>,
-    body: impl FnOnce(&mut LoopBuilder<'_, '_>, &Frame<'_>) -> Result<(), Error>,
+    body: impl FnOnce(&mut LoopBuilder<'_, '_>, &Frame<'_>) -> Result<Vec<ValueId>, Error>,
 ) -> Result<(FunctionId, Sites), Error> {
     let Definition {
         name,
@@ -110,6 +127,7 @@ pub(super) fn define(
         element,
         ranks,
         roles,
+        mixed,
     } = definition;
     let origin = module.add_origin(origin);
     let mut site = |class, message: Option<&str>| {
@@ -129,19 +147,25 @@ pub(super) fn define(
         )?),
         token: None,
     };
+    let cell = |arg: &Arg| match (mixed, arg) {
+        (Some(mixed), Arg::Primal(slot)) => mixed.slots[*slot],
+        (Some(mixed), Arg::Output) => mixed.output,
+        _ => element,
+    };
     let params = roles
         .iter()
         .map(|(arg, mode)| match (arg, mode) {
             (Arg::Extent(..), _) => Type::I64,
-            (_, Param::Scalar) => Type::Scalar(element),
-            _ => Type::Buffer(element),
+            (_, Param::Scalar) => Type::Scalar(cell(arg)),
+            _ => Type::Buffer(cell(arg)),
         })
         .collect();
+    let results = usize::from(mixed.is_some_and(|mixed| mixed.measured));
     let function = module.declare(
         name,
         Signature {
             params,
-            results: vec![],
+            results: vec![Type::I64; results],
             effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
             can_fail: true,
         },
@@ -150,7 +174,7 @@ pub(super) fn define(
         function,
         Contract {
             params: roles.iter().map(|&(_, mode)| mode).collect(),
-            results: vec![],
+            results: vec![ResultMode::Scalar; results],
         },
     );
     let metadata = Metadata {
@@ -173,10 +197,11 @@ pub(super) fn define(
         let frame = Frame {
             ranks,
             element,
+            mixed,
             args,
         };
-        body(&mut builder, &frame)?;
-        builder.end(Terminator::Return(vec![]))
+        let results = body(&mut builder, &frame)?;
+        builder.end(Terminator::Return(results))
     })?;
     Ok((function, sites))
 }
@@ -206,19 +231,22 @@ pub(in super::super) fn compile(
     definition: Definition<'_>,
     forward: Forward<'_>,
 ) -> Result<(FunctionId, Sites), Error> {
-    define(module, contracts, definition, |b, frame| match forward {
-        Forward::Contract {
-            slots,
-            labels,
-            keys,
-            kept,
-        } => b.contract(frame, slots, labels, (keys, kept)),
-        Forward::Normalize {
-            source,
-            axis,
-            layer,
-        } => b.normalize(frame, source, axis, layer),
-        Forward::Attention(slots) => b.attention(frame, slots),
+    define(module, contracts, definition, |b, frame| {
+        match forward {
+            Forward::Contract {
+                slots,
+                labels,
+                keys,
+                kept,
+            } => b.contract(frame, slots, labels, (keys, kept)),
+            Forward::Normalize {
+                source,
+                axis,
+                layer,
+            } => b.normalize(frame, source, axis, layer),
+            Forward::Attention(slots) => b.attention(frame, slots),
+        }
+        .map(|()| vec![])
     })
 }
 

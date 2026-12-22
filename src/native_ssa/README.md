@@ -400,8 +400,22 @@ square root, `checked.hypot` calls the C library function that `f64::hypot`
 binds, and `sign.bit` separates the two signed zeros; `layerNorm` needs all
 three. Fusion treats each of these stages as a region barrier.
 
-Integer vectors also admit `sort`, an allocation-free heap sort that copies
-its operand into the private staging buffer. Fusion treats it as a region
+Integer vectors use the same kernel form for everything except `positive`,
+`sum`, `length`, `take` and integer arithmetic. Each kernel uses the
+algorithm stock Rust does, up to a constant factor:
+
+- `windowSum` slides when `max|x| × width` fits `i64`. `∑` uses power sums
+  when stock's bound proves that no partial result overflows. Both otherwise
+  replay the reference loops, which find the first failure.
+- `frequencies` indexes a table directly when the keys span fewer integers
+  than it has buckets, and hashes with linear probing otherwise. It changes
+  the multiplier and restarts if probing exceeds a budget linear in the input.
+- `sort` and `keysByCount` select into a heap. When `take k` is the only
+  reader, directly or through `reverse`, the heap holds `k` cells. A full sort
+  is a heap sort, about three times slower than stock at a million elements.
+
+Real cells are `f64`, an integer operand is converted first, and sums start
+at -0 as the reference does. Fusion treats each of these stages as a region
 barrier. Top-level contract clauses are not lowered to SSA: they are
 entry-boundary checks in the packaged launcher, evaluated by the same
 `contract_rules` source as the interpreter and stock Rust. A promised slot

@@ -121,7 +121,7 @@ pub(super) fn verify_kernels(
         .verify()
         .map_err(invalid_ssa)?
         .verify_storage(&contracts)
-        .map_err(|error| unsupported("grad", format!("native array storage check: {error}")))?;
+        .map_err(|error| unsupported("storage", format!("native array storage check: {error}")))?;
     Ok(())
 }
 
@@ -247,11 +247,12 @@ impl NativeArray<'_> {
             element: self.element,
             ranks: &ranks,
             roles: &roles,
+            mixed: None,
         };
         let (function, sites) =
             kernel::layout::compile(&mut self.module, &mut self.storage, definition, forward)
                 .map_err(invalid_ssa)?;
-        let failures = [sites.arithmetic, sites.accumulation]
+        let failures: Vec<_> = [sites.arithmetic, sites.accumulation]
             .into_iter()
             .flatten()
             .zip(reasons)
@@ -270,6 +271,8 @@ impl NativeArray<'_> {
                 buffers,
                 results: 1,
                 extents,
+                lanes: vec![0; failures.len()],
+                ..Layout::default()
             },
             failures,
             bounds: sites.bounds.into_iter().collect(),
@@ -312,6 +315,7 @@ impl NativeArray<'_> {
             element: self.element,
             ranks: &ranks,
             roles: &vec![],
+            mixed: None,
         };
         let site = |slot: usize| (self.site(slot - 1).0, self.origin(slot - 1));
         // `site` borrows `self`, so build into a copy of the module.
@@ -376,6 +380,8 @@ impl NativeArray<'_> {
                 buffers,
                 results: targets.len(),
                 extents,
+                lanes: vec![0; failures.len()],
+                ..Layout::default()
             },
             failures,
             bounds,

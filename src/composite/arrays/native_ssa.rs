@@ -19,6 +19,7 @@ mod reshape;
 pub(crate) mod retained;
 #[cfg(test)]
 mod tests;
+mod vector;
 #[path = "../../../runtime/native_cpu/launcher_views.rs"]
 mod view_ops;
 
@@ -38,7 +39,6 @@ enum Kernel {
         axis: usize,
     },
     Positive,
-    Sort,
     Matmul,
     /// Copy the weight row named by each integer-valued F32 token ID.
     Embedding,
@@ -88,7 +88,7 @@ enum StepAction {
     },
     Run(Stage),
     /// A kernel with metadata-described buffers: contraction, normalization,
-    /// attention or a whole reverse pass.
+    /// attention, a whole reverse pass, or most vector operations.
     Layout(gradient::LayoutStage),
     /// Another gradient computed by the `Layout` stage of an earlier step.
     Result {
@@ -261,12 +261,6 @@ impl<'a> NativeArray<'a> {
         linked: Option<&'a Linked>,
     ) -> Result<Self, ExecutionFailure> {
         let fields = published_fields(&graph.outputs, graph.output_layout.as_ref(), "vectors")?;
-        if input.range.is_some() {
-            return Err(unsupported(
-                "entry",
-                "native vectors require unrefined inputs",
-            ));
-        }
         let mut entry = Self::new(
             Source::Vector(graph, input),
             linked,
@@ -301,9 +295,8 @@ impl<'a> NativeArray<'a> {
             }
             let (kernel, args) = match node.op {
                 Op::Positive => (Kernel::Positive, vec![src]),
-                Op::Sort => (Kernel::Sort, vec![src]),
                 Op::Length => (Kernel::Length, vec![src]),
-                Op::Sum => (Kernel::Sum, vec![src]),
+                Op::Sum if node.ty == Ty::Int => (Kernel::Sum, vec![src]),
                 Op::Binary(op, rhs) if matches!(node.ty, Ty::Int | Ty::Vector) => {
                     let math = match op {
                         crate::Binary::Add => ssa::Math::Add,
@@ -315,9 +308,15 @@ impl<'a> NativeArray<'a> {
                     let rank = usize::from(node.ty == Ty::Vector);
                     (Kernel::Binary { math, dense, rank }, vec![src, rhs])
                 }
-                _ => return Err(entry.refuse(index, "outside the native vector subset")),
+                _ => {
+                    entry.vector_layout(graph, index)?;
+                    continue;
+                }
             };
             entry.add_stage(index, kernel, args, false)?;
+        }
+        if !entry.storage.is_empty() {
+            gradient::verify_kernels(&entry.module, &entry.storage)?;
         }
         Ok(entry)
     }
@@ -421,6 +420,19 @@ impl<'a> NativeArray<'a> {
             return Err(unsupported(
                 "contract",
                 "the in-process kernel runner does not check contract clauses",
+            ));
+        }
+        if let Source::Vector(_, input) = self.source
+            && (input.range.is_some()
+                || self
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step, StepAction::Layout(_))))
+        {
+            return Err(unsupported(
+                "run",
+                "the in-process kernel runner does not check refined inputs \
+                 or run vector layout stages",
             ));
         }
         let binding = match self.source {
@@ -569,10 +581,6 @@ impl<'a> NativeArray<'a> {
         let mut scalars = vec![];
         let (shape, capacity) = match stage.kernel {
             Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
-            Kernel::Sort => {
-                let len = shapes[stage.operands[0]][0];
-                (vec![len], Some(len))
-            }
             Kernel::SumAxis { axis } => {
                 let input = &shapes[stage.operands[0]];
                 let mut shape = input.clone();
@@ -783,7 +791,7 @@ impl BoundArray<'_, '_> {
                     (values.len() - 1, vec![*count])
                 }
                 StepAction::Layout(stage) => {
-                    let bound = view_ops::bind_layout(&stage.layout, &shapes)
+                    let bound = view_ops::bind_layout(&stage.layout, &shapes, false)
                         .ok_or_else(protocol_error)?
                         .map_err(|error| entry.array_failure(index, error))?;
                     let call = Invocation {

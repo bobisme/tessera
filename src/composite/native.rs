@@ -414,6 +414,7 @@ if use{src} {{for &x in v{src}.iter() {{
         let mut ordering = false;
         let mut streaming = false;
         let mut filtering = false;
+        let mut distance = false;
         if typed {
             code.push_str("\npub fn run(v0:&[i64])->Result<String,NativeFailure>{");
             if let Some(n) = self.input.len {
@@ -611,7 +612,11 @@ if use{src} {{for &x in v{src}.iter() {{
                         let suffix = format!(" (from %{a})");
                         writeln!(code, "if len{a}<{k}{{return Err({site}.fail(FailureClass::Bounds,format!(\"take {k} requires length ≥ {k}, got {{}}\",len{a})).with_counts(\"elements\",len{a},{k}).with_json_message_affixes({prefix:?},{suffix:?}))}}")
                     }
-                    Op::SelectRank(_) => writeln!(code, "if len{a}==0{{return Err({site}.fail(FailureClass::Bounds,\"rank selection requires nonempty input\").with_counts(\"elements\",0,1))}}"),
+                    Op::SelectRank(_) => {
+                        let prefix = sites.line_prefix(node.line);
+                        let suffix = format!(" (from %{a})");
+                        writeln!(code, "if len{a}==0{{return Err({site}.fail(FailureClass::Bounds,\"rank selection requires nonempty input\").with_counts(\"elements\",0,1).with_json_message_affixes({prefix:?},{suffix:?}))}}")
+                    }
                     Op::Binary(op, b) if a != b && vector(self.graph.ty(a)) && vector(self.graph.ty(b)) => {
                         // JSON carries the interpreter's located message, as for `sum`.
                         let prefix = format!("{}{op:?} %{a} %{b}: ", sites.line_prefix(node.line));
@@ -640,21 +645,39 @@ if use{src} {{for &x in v{src}.iter() {{
                         | Op::Take(_)
                         | Op::SelectRank(_)
                 ) {
-                    let diagnostic = if node.op == Op::Sum && node.ty != Ty::Real {
-                        let prefix = sites.line_prefix(node.line);
-                        let suffix = format!(" (from %{a})");
-                        format!(".with_json_message_affixes({prefix:?},{suffix:?})")
-                    } else if let Op::Binary(op, r) = node.op
-                        && !(lazy && matches!(node.ty, Ty::Reals))
-                    {
-                        let prefix = format!("{}{op:?} %{a} %{r}: ", sites.line_prefix(node.line));
-                        let suffix = format!(" (from %{a})");
-                        let detail = self.binary_detail(node, op, r, lazy);
-                        format!(
-                            ".with_json_message([{prefix:?},&{detail},{suffix:?}].concat())"
-                        )
-                    } else {
-                        String::new()
+                    let prefix = sites.line_prefix(node.line);
+                    let suffix = format!(" (from %{a})");
+                    let diagnostic = match node.op {
+                        // Plain stderr keeps its shorter text.
+                        Op::Sum if node.ty == Ty::Real => format!(
+                            ".with_json_message({:?})",
+                            format!("{prefix}non-finite real result{suffix}")
+                        ),
+                        Op::Sum | Op::Stage(_) | Op::Product | Op::Abs => {
+                            format!(".with_json_message_affixes({prefix:?},{suffix:?})")
+                        }
+                        Op::Binary(op, r) if !(lazy && matches!(node.ty, Ty::Reals)) => {
+                            let prefix = format!("{prefix}{op:?} %{a} %{r}: ");
+                            let detail = self.binary_detail(node, op, r, lazy);
+                            format!(
+                                ".with_json_message([{prefix:?},&{detail},{suffix:?}].concat())"
+                            )
+                        }
+                        Op::Indexed(ref p) => {
+                            // This kernel runs only after the fast one failed,
+                            // so its loops can name the failing indices.
+                            let (prefix, value) = if p.is_distance() && self.runs_as_graph() {
+                                distance = true;
+                                (prefix, format!("indexed_distance::distance(&v{a})"))
+                            } else {
+                                let name = p.reduction().name;
+                                let loops = p.located_rust(a);
+                                (format!("{prefix}{name}: "), format!("Ok({loops})"))
+                            };
+                            writeln!(code, "let v{id}=(||->Result<i64,String>{{{value}}})().map_err(|detail|{site}.fail(FailureClass::Arithmetic,{message:?}).with_json_message([{prefix:?},&detail,{suffix:?}].concat()))?;").unwrap();
+                            continue;
+                        }
+                        _ => String::new(),
                     };
                     writeln!(code, "let v{id}=(|| -> Option<_>{{Some({expr})}})().ok_or_else(||{site}.fail(FailureClass::Arithmetic,{message:?}){diagnostic})?;").unwrap();
                 } else {
@@ -697,6 +720,15 @@ if use{src} {{for &x in v{src}.iter() {{
                 filtering,
                 "vector_filter",
                 &[include_str!("vector_filter_runtime.rs")][..],
+            ),
+            (
+                distance,
+                "indexed_distance",
+                &[
+                    "\nmod indexed_distance {\n",
+                    include_str!("../indexed/distance.rs"),
+                    "\n}\n",
+                ][..],
             ),
         ] {
             if needed && !artifact.runtime_components.contains(component) {

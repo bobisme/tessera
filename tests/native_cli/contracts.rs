@@ -111,7 +111,7 @@ pub(super) fn verify(
             &["3 1 2", "1", "5 5 1", HALF],
             [
                 &["runtime-reuse=refused reason=Unsupported"],
-                &["fusion=selected regions=1", "reason=sort"],
+                &["fusion=selected regions=1", "reason=whole-buffer-kernel"],
             ],
         ),
         (
@@ -143,7 +143,7 @@ pub(super) fn verify(
             ],
             [
                 &[" sort kernel=fn0"],
-                &["fusion=no-eligible-region", "reason=sort"],
+                &["fusion=no-eligible-region", "reason=whole-buffer-kernel"],
             ],
         ),
     ];

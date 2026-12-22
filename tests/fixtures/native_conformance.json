@@ -176,7 +176,7 @@
   ],
   "unsupported": [
     {"name": "to-byte", "source": "f(n) : Int → Int ← toByte(n)\n", "reason": "outside the native scalar subset"},
-    {"name": "reachable-frequencies", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← xs → take 3 → frequencies\n", "reason": "native SSA does not lower 'frequencies'"},
+    {"name": "reachable-nested-record", "source": "unselected(xs) ← frequencies xs\n\nmain(xs) ← ⟨a: ⟨b: xs → take 3⟩⟩\n", "reason": "native vectors require one flat result"},
     {"name": "effects", "source": "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n", "reason": "ordered host effects are not supported by native SSA"},
     {
       "name": "ordered-effects",

@@ -40,8 +40,7 @@ pub enum Action {
     Take = 15,
     /// Checked Real `exp` over a canonical dense operand.
     Exp = 16,
-    /// Ascending integer-vector sort into private staging.
-    Sort = 17,
+    // 17 was the full integer sort; `Layout` runs every ordering kernel.
     /// Gather one weight row per integer-valued F32 token ID.
     Embedding = 18,
     /// A kernel whose private buffers and extents `Layout` describes.
@@ -68,7 +67,6 @@ impl Action {
             14 => Self::SumAxis,
             15 => Self::Take,
             16 => Self::Exp,
-            17 => Self::Sort,
             18 => Self::Embedding,
             19 => Self::Layout,
             20 => Self::Result,
@@ -103,6 +101,17 @@ impl<'a> Diagnostic<'a> {
 pub enum Extent {
     Fixed(usize),
     Axis(usize, usize),
+    /// How many windows of `width` cells, `step` apart, fit in a vector slot.
+    Windows {
+        slot: usize,
+        width: usize,
+        step: usize,
+    },
+    /// The length of a vector slot, or a smaller limit.
+    AtMost {
+        slot: usize,
+        limit: usize,
+    },
 }
 
 impl Extent {
@@ -110,7 +119,32 @@ impl Extent {
         match cursor.byte()? {
             0 => Some(Self::Fixed(cursor.wide()?)),
             1 => Some(Self::Axis(cursor.number()?, usize::from(cursor.byte()?))),
+            2 => Some(Self::Windows {
+                slot: cursor.number()?,
+                width: cursor.wide()?,
+                step: cursor.wide().filter(|&step| step != 0)?,
+            }),
+            3 => Some(Self::AtMost {
+                slot: cursor.number()?,
+                limit: cursor.wide()?,
+            }),
             _ => None,
+        }
+    }
+
+    /// The extent for these slot shapes; `None` for malformed metadata.
+    pub fn resolve(&self, shapes: &[Vec<usize>]) -> Option<usize> {
+        match *self {
+            Self::Fixed(value) => Some(value),
+            Self::Axis(slot, axis) => shapes.get(slot)?.get(axis).copied(),
+            Self::Windows { slot, width, step } => {
+                let len = *shapes.get(slot)?.first()?;
+                Some(match len.checked_sub(width) {
+                    Some(rest) => rest.checked_div(step)?.checked_add(1)?,
+                    None => 0,
+                })
+            }
+            Self::AtMost { slot, limit } => Some(limit.min(*shapes.get(slot)?.first()?)),
         }
     }
 }
@@ -127,7 +161,9 @@ impl Extent {
     fn slot(&self) -> Option<usize> {
         match *self {
             Self::Fixed(_) => None,
-            Self::Axis(slot, _) => Some(slot),
+            Self::Axis(slot, _) | Self::Windows { slot, .. } | Self::AtMost { slot, .. } => {
+                Some(slot)
+            }
         }
     }
 }
@@ -141,11 +177,26 @@ pub enum Check<'a> {
     Volume(Vec<Extent>),
     /// Bound the reduced axes, unless either shape is empty.
     Terms(Vec<Extent>, Vec<Extent>),
+    /// Two vector operands must have equal lengths.
+    Equal(usize, usize),
+}
+
+/// What the result cells of a `Layout` kernel hold.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cells {
+    /// The program's own element type.
+    #[default]
+    Element = 0,
+    /// Binary64 values in the 64-bit cells of an integer program.
+    Real = 1,
+    /// Rows of a key and its count.
+    Counts = 2,
 }
 
 /// Everything a `Layout` kernel receives after its read-only operands. The
 /// kernel derives strides from `extents` and checks every buffer length.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Layout<'a> {
     pub checks: Vec<Check<'a>>,
     /// Fresh zeroed private buffers, disjoint from each other and from every
@@ -154,6 +205,12 @@ pub struct Layout<'a> {
     pub results: usize,
     /// Trailing `i64` arguments.
     pub extents: Vec<Extent>,
+    pub cells: Cells,
+    /// The kernel returns how many leading rows of its one result it filled.
+    pub measured: bool,
+    /// How many indices each arithmetic site reports, in site order. One is
+    /// printed as a number and two as `i=I, j=J`.
+    pub lanes: Vec<u8>,
 }
 
 impl<'a> Layout<'a> {
@@ -167,6 +224,7 @@ impl<'a> Layout<'a> {
                     1 => Check::Nonempty(Extent::list(cursor)?, cursor.text()?),
                     2 => Check::Volume(Extent::list(cursor)?),
                     3 => Check::Terms(Extent::list(cursor)?, Extent::list(cursor)?),
+                    4 => Check::Equal(cursor.number()?, cursor.number()?),
                     _ => return None,
                 })
             })
@@ -179,11 +237,36 @@ impl<'a> Layout<'a> {
         let buffers = (0..count)
             .map(|_| Extent::list(cursor).filter(|shape| shape.len() <= 8))
             .collect::<Option<Vec<_>>>()?;
+        let extents = Extent::list(cursor)?;
+        let cells = match cursor.byte()? {
+            0 => Cells::Element,
+            1 => Cells::Real,
+            2 => Cells::Counts,
+            _ => return None,
+        };
+        let measured = match cursor.byte()? {
+            0 => false,
+            1 if results == 1 && !buffers[0].is_empty() => true,
+            _ => return None,
+        };
+        if matches!(cells, Cells::Counts) && buffers[0].len() != 2 {
+            return None;
+        }
+        let sites = cursor.number()?;
+        if sites > cursor.0.len() {
+            return None;
+        }
+        let lanes = (0..sites)
+            .map(|_| cursor.byte().filter(|&lanes| lanes <= 2))
+            .collect::<Option<Vec<_>>>()?;
         Some(Self {
             checks,
             buffers,
             results,
-            extents: Extent::list(cursor)?,
+            extents,
+            cells,
+            measured,
+            lanes,
         })
     }
 
@@ -194,6 +277,8 @@ impl<'a> Layout<'a> {
             .flat_map(|check| match check {
                 Check::Nonempty(shape, _) | Check::Volume(shape) => [shape.as_slice(), &[]],
                 Check::Terms(shape, reduced) => [shape.as_slice(), reduced],
+                // Both are operands, which every caller already counts.
+                Check::Equal(..) => [&[] as &[Extent], &[]],
             })
             .chain([self.extents.as_slice()])
             .chain(self.buffers.iter().map(Vec::as_slice))
@@ -267,6 +352,8 @@ pub struct Array<'a> {
     pub element: Kind,
     pub vector: bool,
     pub vector_len: Option<usize>,
+    /// Inclusive element bounds of a refined vector input, and its type name.
+    pub vector_range: Option<(i64, i64, &'a str)>,
     pub result: usize,
     pub label: &'a str,
     /// Published `(name, slot)` pairs in source order. A single field is the
@@ -289,10 +376,21 @@ impl<'a> Array<'a> {
         if !matches!(element, Kind::I64 | Kind::F32 | Kind::F64) {
             return None;
         }
+        let mut vector_range = None;
         let (vector, vector_len) = match cursor.byte()? {
             0 => (false, None),
             1 => (true, None),
             2 => (true, Some(cursor.wide()?)),
+            3 if element == Kind::I64 => {
+                let len = match cursor.byte()? {
+                    0 => None,
+                    1 => Some(cursor.wide()?),
+                    _ => return None,
+                };
+                let [lo, hi] = [cursor.wide()? as i64, cursor.wide()? as i64];
+                vector_range = Some((lo, hi, cursor.text()?));
+                (true, len)
+            }
             _ => return None,
         };
         let result = cursor.number()?;
@@ -355,8 +453,7 @@ impl<'a> Array<'a> {
                     return None;
                 }
                 if matches!(action, Action::Slice) && operands != 3
-                    || matches!(action, Action::Exp | Action::Sort | Action::Result)
-                        && operands != 1
+                    || matches!(action, Action::Exp | Action::Result) && operands != 1
                     || matches!(action, Action::Embedding) && operands != 2
                     || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
                         && operands != 0
@@ -435,6 +532,18 @@ impl<'a> Array<'a> {
                 };
                 if count > if layout.is_some() { cursor.0.len() } else { 2 } {
                     return None;
+                }
+                if let Some(layout) = &layout {
+                    let checked = layout.checks.iter().all(|check| match check {
+                        Check::Equal(a, b) => operands.contains(a) && operands.contains(b),
+                        _ => true,
+                    });
+                    if layout.lanes.len() != count
+                        || !checked
+                        || !(vector && element == Kind::I64) && layout.cells != Cells::Element
+                    {
+                        return None;
+                    }
                 }
                 let arithmetic = (0..count)
                     .map(|_| Some((cursor.number()?, Diagnostic::decode(&mut cursor)?)))
@@ -584,6 +693,7 @@ impl<'a> Array<'a> {
             element,
             vector,
             vector_len,
+            vector_range,
             result,
             label,
             fields,

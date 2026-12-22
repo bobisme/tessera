@@ -55,10 +55,9 @@ fn contract_metadata_decodes_in_order_and_rejects_corruption() {
                 .collect::<Vec<_>>();
             assert!(matches!(
                 stages.as_slice(),
-                [array_wire::Action::Sort, array_wire::Action::Take]
+                [array_wire::Action::Layout, array_wire::Action::Take]
             ));
-            assert_eq!(array_wire::Action::Sort as u8, 17);
-            // Sort and take views are outside the verified reuse model.
+            // Layout stages and take views are outside the verified reuse model.
             assert!(matches!(
                 reuse::plan(&program),
                 Err(reuse::Refusal::Unsupported)

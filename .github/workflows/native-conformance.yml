@@ -73,6 +73,9 @@ jobs:
             --row refuse-open-file --row open-file-absent \
             --row refuse-scoped-file-tasks --row scoped-file-absent \
             --row refuse-print-error --row refuse-restore-tenant \
+            --row analyze-mixed --row prefixes-mixed --row prefixes-too-few-positives \
+            --row overlap-windows --row overlap-window-overflow --row dispersion-pair-overflow \
+            --row stats-empty --row typed-rows --row typed-out-of-range \
             > "$RUNNER_TEMP/native-conformance/packaged-subset.json"
       - name: Upload replay inputs and diagnostics
         if: always()

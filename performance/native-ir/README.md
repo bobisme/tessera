@@ -24,6 +24,18 @@ build invokes Rust or Cargo. Both use GCC to link a prebuilt C driver;
 LLVM also runs clang. Executables target the build CPU, use system libraries
 and need neither Tessera nor CUDA. Text executables also need libjson-c.
 
+## Which examples build
+
+`survey.py` builds every program under `examples/` with stock Rust and the
+two packaged production backends, and groups the refusals by reason. It uses
+the CLI, not the trial compiler. `--native-only` skips the Rust builds, which
+take most of the time.
+
+```sh
+cargo build --features native-cranelift --bin tessera --example native-runtime-distribution
+python3 -B performance/native-ir/survey.py
+```
+
 ## Lowering and ABI
 
 `src/ir.rs` builds typed basic blocks with explicit edge arguments. Loops

@@ -1,4 +1,6 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
+mod distance;
+pub(crate) use distance::distance;
 mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod gaps;
@@ -26,7 +28,7 @@ pub use state::{WindowRules, WindowState};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Op {
+pub(crate) enum Op {
     Read(usize),
     Add(usize, usize),
     Sub(usize, usize),
@@ -44,7 +46,25 @@ pub struct Program {
     fields: Vec<(String, Reduction)>,
 }
 
+/// One reduction as its reference loops evaluate it.
+pub(crate) struct Loops<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) axes: usize,
+    /// Each operation's result has its position as its number.
+    pub(crate) operations: &'a [Op],
+}
+
 impl Program {
+    /// The only field of an embedded reduction.
+    pub(crate) fn reduction(&self) -> Loops<'_> {
+        let (name, reduction) = &self.fields[0];
+        Loops {
+            name,
+            axes: reduction.axes.len(),
+            operations: &reduction.nodes,
+        }
+    }
+
     // Only this exact indexed tree has a scalar report certificate.
     pub(crate) fn is_distance(&self) -> bool {
         matches!(self.fields.as_slice(), [(_,r)] if r.axes.len()==2 &&
@@ -56,30 +76,6 @@ impl Program {
             fields: programs.flat_map(|p| p.fields.iter().cloned()).collect(),
         }
     }
-}
-
-// Center on the first element. The running sum of squares is a prefix
-// of a single row, so overflow there implies failure of the full sum.
-pub(crate) fn distance(xs: &[i64]) -> Result<i64, String> {
-    let Some(&origin) = xs.first() else {
-        return Ok(0);
-    };
-    let mut sum = 0i128;
-    let mut energy = 0i64;
-    for &x in xs {
-        let d = x
-            .checked_sub(origin)
-            .ok_or("distance difference overflow")?;
-        energy = d
-            .checked_mul(d)
-            .and_then(|q| energy.checked_add(q))
-            .ok_or("distance energy overflow")?;
-        sum += i128::from(d);
-    }
-    // sum² ≤ n * energy by Cauchy-Schwarz. Both fit i128 for any
-    // addressable i64 slice, including the final factor of two.
-    let result = 2 * (xs.len() as i128 * i128::from(energy) - sum * sum);
-    i64::try_from(result).map_err(|_| "distance overflow (i64)".into())
 }
 
 impl Reduction {
@@ -143,22 +139,50 @@ fn distance_trial() {
 impl Program {
     /// Emit the original evaluation order for an embedded one-field reduction.
     pub(crate) fn direct_rust(&self, src: usize) -> String {
+        self.loops_rust(src, false)
+    }
+
+    /// The same loops, failing with the text `Reduction::direct` gives.
+    pub(crate) fn located_rust(&self, src: usize) -> String {
+        self.loops_rust(src, true)
+    }
+
+    fn loops_rust(&self, src: usize, located: bool) -> String {
         let r = &self.fields[0].1;
-        let mut body = format!("{{let mut acc=0i64; for &x in v{src}.iter() {{\n");
-        if r.axes.len() == 2 {
-            writeln!(body, "for &y in v{src}.iter() {{").unwrap();
+        let pairs = r.axes.len() == 2;
+        let each = |x: &str, i: &str| {
+            if located {
+                format!("for ({i},&{x}) in v{src}.iter().enumerate() {{\n")
+            } else {
+                format!("for &{x} in v{src}.iter() {{\n")
+            }
+        };
+        let fail = |what: String| {
+            if located {
+                let j = if pairs { "{j}" } else { "0" };
+                format!(".ok_or_else(||format!(\"{what} (i={{i}}, j={j})\"))?")
+            } else {
+                "?".into()
+            }
+        };
+        let mut body = format!("{{let mut acc=0i64; {}", each("x", "i"));
+        if pairs {
+            body.push_str(&each("y", "j"));
         }
         for (i, op) in r.nodes.iter().enumerate() {
+            let overflow = || fail(format!("integer overflow at %{i}"));
             let value = match *op {
                 Op::Read(k) => ["x", "y"][k].to_owned(),
-                Op::Add(a, b) => format!("a{a}.checked_add(a{b})?"),
-                Op::Sub(a, b) => format!("a{a}.checked_sub(a{b})?"),
-                Op::Mul(a, b) => format!("a{a}.checked_mul(a{b})?"),
+                Op::Add(a, b) => format!("a{a}.checked_add(a{b}){}", overflow()),
+                Op::Sub(a, b) => format!("a{a}.checked_sub(a{b}){}", overflow()),
+                Op::Mul(a, b) => format!("a{a}.checked_mul(a{b}){}", overflow()),
             };
             writeln!(body, "let a{i}={value};").unwrap();
         }
-        writeln!(body, "acc=acc.checked_add(a{})?; }}", r.nodes.len() - 1).unwrap();
-        if r.axes.len() == 2 {
+        let last = r.nodes.len() - 1;
+        let overflow = fail("sum overflow at".into());
+        writeln!(body, "acc=acc.checked_add(a{last}){overflow}; }}").unwrap();
+        if pairs {
             body.push('}');
         }
         body.push_str(" acc }");
