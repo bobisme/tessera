@@ -35,10 +35,11 @@ describes tested cases and limitations.
 Build the compiler and runtime distribution with a current stable Rust/Cargo
 toolchain, `cc`, `nm`, and the system linker and binutils. The Cranelift
 emitter requires the Cargo feature `native-cranelift`; LLVM emission requires
-`clang-23` on `PATH`. Both application builds need `cc`, assembler, linker and
-`readelf`. No CUDA toolkit is needed for this CPU workflow. Cargo may need
-network access to fetch dependencies when preparing the compiler; `--locked`
-uses the checked-in lockfile.
+`clang-23` on `PATH`. Application builds with either backend need only `cc` and
+a linker: Tessera writes the metadata object and checks the linked file itself,
+so they run neither an assembler nor `readelf`. No CUDA toolkit is needed for
+this CPU workflow. Cargo may need network access to fetch dependencies when
+preparing the compiler; `--locked` uses the checked-in lockfile.
 
 ## Prepare a fresh local distribution
 
@@ -68,6 +69,26 @@ from an untrusted manifest does not establish compatibility or authenticity.
 Keep the package and requirement immutable while validating and linking. See
 the [runtime package design](native-runtime-package.md) for identity, component
 and trust limitations.
+
+## Choose the linker
+
+`--linker` selects what `cc` links with:
+
+- `auto`, the default, uses [mold](https://github.com/rui314/mold) if `ld.mold`
+  is on `PATH` and `cc` can run it, and otherwise the system linker.
+- `mold` requires mold. If `cc` cannot run it, the build fails and writes
+  nothing.
+- `system` uses the linker that `cc` uses by default.
+
+mold links a small program in about half the time. On a heavily overloaded
+machine its slowest links can take longer than the system linker's.
+
+If mold runs but cannot link the program, the build fails with mold's message
+in every mode; `auto` does not try the system linker. The success message and
+the `linker` field of `--dependency-inventory` name the linker that was used.
+Both give the same program behavior, but the files differ, and GNU ld lists
+`ld-linux-x86-64.so.2` as a direct library where mold does not. Pass an explicit
+choice where a build must be reproducible on another host.
 
 ## Build, inspect, compare
 

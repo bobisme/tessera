@@ -269,15 +269,13 @@ application build or runtime.
 The native build driver selects the launcher metadata from the checked
 entry plan. The scalar callback is `(Verified, FunctionId, Launcher)` and the
 array/vector callback is `(Verified, Launcher)`. Both callbacks receive the
-verified module for object emission plus the matching `Launcher`. Assemble
-`Launcher::assembly()`
-that text with the ordinary system
-assembler (`cc -c metadata.s -o metadata.o`); link the kernel, `metadata.o`,
-and the distributed `launcher-v1.o` with the existing object linker.
+verified module for object emission plus the matching `Launcher`.
+`Launcher::object()` returns the metadata object, `metadata.o`, without an
+assembler. Link the kernel, `metadata.o` and the distributed `launcher-v1.o`
+with the existing object linker.
 There is no generated Rust/C code at application build:
 
 ```sh
-cc -c metadata.s -o metadata.o
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 

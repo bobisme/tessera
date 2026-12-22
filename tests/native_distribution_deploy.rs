@@ -40,10 +40,31 @@ fn ok(result: &Output) {
     );
 }
 
+/// `TESSERA_TEST_LINKER` selects `auto` (the default), `mold`, `system`, or
+/// with `absent` a build namespace whose tools do not include mold.
+fn linker() -> String {
+    std::env::var("TESSERA_TEST_LINKER").unwrap_or_else(|_| "auto".into())
+}
+
+/// The value of `--linker`, and the linker that must run.
+fn linker_choice() -> (&'static str, &'static str) {
+    match linker().as_str() {
+        "auto" if Path::new("/usr/bin/ld.mold").exists() => ("auto", "mold"),
+        "auto" | "absent" => ("auto", "system"),
+        "mold" => ("mold", "mold"),
+        "system" => ("system", "system"),
+        name => panic!("unknown TESSERA_TEST_LINKER {name:?}"),
+    }
+}
+
 fn toolbin(root: &Path) -> PathBuf {
     let tools = root.join("tools");
     fs::create_dir(&tools).unwrap();
-    for name in ["cc", "as", "ld", "readelf", "clang-23"] {
+    let mut names = vec!["cc", "ld", "clang-23"];
+    if linker() != "absent" && Path::new("/usr/bin/ld.mold").exists() {
+        names.push("ld.mold");
+    }
+    for name in names {
         let path = Path::new("/usr/bin").join(name);
         assert!(path.is_file(), "release gate requires {}", path.display());
         symlink(path, tools.join(name)).unwrap();
@@ -140,6 +161,8 @@ fn build(root: &Path, backend: &str, input: &str, output: &str) -> Output {
             "--runtime-requirement",
             "/config/requirement.json",
             "--dependency-inventory",
+            "--linker",
+            linker_choice().0,
         ]),
         b"",
     )
@@ -175,6 +198,8 @@ fn traced_profile(
         "--runtime-requirement",
         "/config/requirement.json",
         "--dependency-inventory",
+        "--linker",
+        linker_choice().0,
     ]);
     sandbox.args(flags);
     let trace_path = root
@@ -189,11 +214,23 @@ fn traced_profile(
     let result = run(&mut trace, b"");
     ok(&result);
     let log = fs::read_to_string(&trace_path).expect("strace must record subprocesses");
-    for tool in ["cc", "readelf"] {
-        assert!(
-            log.contains(&format!("execve(\"/tools/{tool}\"")),
-            "{backend}: missing {tool}: {log}"
-        );
+    assert!(
+        log.contains("execve(\"/tools/cc\""),
+        "{backend}: missing cc: {log}"
+    );
+    let ran = |name: &str| {
+        let end = format!("/{name}\", ");
+        log.lines()
+            .any(|line| line.contains(&end) && line.ends_with(" = 0"))
+    };
+    let mold = linker_choice().1 == "mold";
+    assert_eq!(
+        (ran("ld.mold"), ran("ld")),
+        (mold, !mold),
+        "{backend}: {log}"
+    );
+    for tool in ["as", "readelf"] {
+        assert!(!ran(tool), "{backend}: unexpected {tool}: {log}");
     }
     assert_eq!(
         log.contains("execve(\"/tools/clang-23\""),
@@ -247,6 +284,7 @@ fn inventory_with_launcher(
     assert_eq!(report["os"], "linux");
     assert_eq!(report["arch"], "x86_64");
     assert_eq!(report["target_cpu"], "x86-64-baseline");
+    assert_eq!(report["linker"], linker_choice().1);
     assert_eq!(report["backend"], backend);
     assert_eq!(report["launcher"], launcher);
     assert_eq!(report["runtime_components"], json!(components));
@@ -1193,6 +1231,8 @@ fn provider_build(root: &Path, backend: &str, name: &str) -> Output {
             "/config/requirement.json",
             "--native-effects",
             "--json",
+            "--linker",
+            linker_choice().0,
         ]),
         b"",
     )

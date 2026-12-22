@@ -108,10 +108,10 @@ fn malformed_variants_publish_nothing_and_release_once() {
         .replace("Some(Ok(x))", "Some(x)")
         .replace("  Some(Err(s)) → Err(s)\n", "")
         .replace("  None → Ok((Hollow(), []))", "  None → Err(\"none\")");
-    let (assembly, id) = launcher(root, &source, |entry, launcher| {
-        (launcher.assembly(), entry.0)
+    let (metadata, id) = launcher(root, &source, |entry, launcher| {
+        (launcher.object().unwrap(), entry.0)
     });
-    fs::write(root.join("metadata.s"), assembly).unwrap();
+    fs::write(root.join("metadata.o"), metadata).unwrap();
     // Lanes: Result tag, T tag, Text(ptr, n), Both(ptr, n, Int), Seq Int, Err.
     fs::write(
         root.join("kernel.c"),
@@ -159,7 +159,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     checked(
         Command::new("cc")
             .current_dir(root)
-            .args(["-Wl,--wrap=free", "kernel.c", "metadata.s"])
+            .args(["-Wl,--wrap=free", "kernel.c", "metadata.o"])
             .arg(&archive)
             .arg("-o")
             .arg(&executable),

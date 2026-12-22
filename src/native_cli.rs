@@ -3,6 +3,7 @@ use tessera::{
     ExecutionFailure,
     modules::Linked,
     native_build::{self, Backend},
+    native_link::LinkerChoice,
 };
 mod tasks;
 
@@ -16,6 +17,7 @@ pub(super) struct Options {
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
+    linker: LinkerChoice,
 }
 
 impl Options {
@@ -35,6 +37,21 @@ impl Options {
         let runtime_dir = super::build_option(args, "--runtime-dir")?;
         let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
         let dump_ssa = super::build_option(args, "--dump-ssa")?;
+        let linker = super::build_option(args, "--linker")?;
+        if linker.is_some() && backend.is_none() {
+            return Err("--linker requires --backend cranelift or llvm".into());
+        }
+        let linker = match linker.as_deref() {
+            None => LinkerChoice::default(),
+            Some("auto") => LinkerChoice::Auto,
+            Some("mold") => LinkerChoice::Mold,
+            Some("system") => LinkerChoice::System,
+            Some(name) => {
+                return Err(
+                    format!("unknown linker {name:?}; expected auto, mold or system").into(),
+                );
+            }
+        };
         let timings = args.extract_if(.., |arg| arg == "--build-timings").count();
         let fuse = args.extract_if(.., |arg| arg == "--native-fusion").count();
         let snapshots = args
@@ -81,6 +98,7 @@ impl Options {
             runtime_dir,
             runtime_requirement,
             dump_ssa,
+            linker,
             timings: timings == 1,
             fuse: fuse == 1,
             snapshots: snapshots == 1,
@@ -139,6 +157,7 @@ impl Options {
                 runtime_requirement: Path::new(runtime_requirement),
                 dump_ssa: self.dump_ssa.as_deref().map(Path::new),
                 source_root: root.as_deref(),
+                linker: self.linker,
             },
         )?;
         if self.timings {
@@ -150,13 +169,16 @@ impl Options {
                     ("runtime_validate", duration.runtime_validate),
                     ("toolchain_probe", duration.toolchain_probe),
                     ("object_emit", duration.object_emit),
-                    ("metadata_assemble", duration.metadata_assemble),
+                    ("metadata_write", duration.metadata_write),
                     ("link_publish", duration.link_publish),
                 ],
             );
         }
         if !inventory {
-            return Ok(format!("Built {destination}"));
+            return Ok(format!(
+                "Built {destination} with the {} linker",
+                report.linker.name()
+            ));
         }
         let mut inventory = serde_json::json!({
             "version": 1,
@@ -167,6 +189,7 @@ impl Options {
             "arch": "x86_64",
             "target_cpu": "x86-64-baseline",
             "profile": "production",
+            "linker": report.linker.name(),
             "runtime_components": report.runtime_components,
             "launcher": if self.tasks {
                 native_build::TASK_LAUNCHER_COMPONENT

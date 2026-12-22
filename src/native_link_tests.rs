@@ -102,6 +102,7 @@ int main(void) { uint64_t in=41,out=0,fail[3]={0}; return tessera_fn_0(&in,&out,
         runtime_requirement: &requirement,
         destination: &root.join("app"),
         cc: Path::new("cc"),
+        linker: super::LinkerChoice::Auto,
     })
     .unwrap();
     assert!(Command::new(root.join("app")).status().unwrap().success());

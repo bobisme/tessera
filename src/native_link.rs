@@ -5,6 +5,8 @@
 //! an existing destination. The emitted-object CPU policy is an attestation by
 //! its producer; ELF headers cannot prove which x86 instructions it contains.
 
+#[path = "native_link_elf.rs"]
+mod executable;
 #[path = "native_runtime_package.rs"]
 pub mod runtime_package;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -17,10 +19,10 @@ use object::{
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fs::{self, File},
-    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -29,6 +31,34 @@ pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 pub enum CpuPolicy {
     /// The caller attests that its emitter and launcher use the x86-64 baseline.
     X86_64Baseline,
+}
+
+/// The linker to run through the C driver.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkerChoice {
+    /// mold if the driver can run it, otherwise the driver's own linker.
+    #[default]
+    Auto,
+    /// mold, or an error if the driver cannot run it.
+    Mold,
+    /// The driver's own linker.
+    System,
+}
+
+/// The linker that wrote an executable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Linker {
+    Mold,
+    System,
+}
+
+impl Linker {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mold => "mold",
+            Self::System => "system",
+        }
+    }
 }
 
 pub struct LinkRequest<'a> {
@@ -43,12 +73,14 @@ pub struct LinkRequest<'a> {
     pub destination: &'a Path,
     /// A trusted host C linker driver, such as `cc`.
     pub cc: &'a Path,
+    pub linker: LinkerChoice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkReport {
     pub target: String,
     pub cpu_policy: CpuPolicy,
+    pub linker: Linker,
     pub runtime_components: BTreeSet<String>,
     /// Host capabilities selected by a verified launcher profile.
     pub host_effects: Vec<&'static str>,
@@ -58,11 +90,8 @@ pub struct LinkReport {
 }
 
 fn run(program: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
+    let output = driver(program)
         .args(args)
-        .env("LC_ALL", "C")
-        .env_remove("LD_PRELOAD")
-        .env_remove("LD_LIBRARY_PATH")
         .output()
         .map_err(|e| format!("cannot execute {}: {e}", program.display()))?;
     if !output.status.success() {
@@ -182,103 +211,110 @@ fn generated_symbol(name: &str) -> bool {
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn inspect(path: &Path, request: &LinkRequest<'_>) -> Result<LinkReport, String> {
-    let mut header = [0u8; 64];
-    File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(|e| format!("linked executable has no ELF header: {e}"))?;
-    if &header[..4] != b"\x7fELF"
-        || header[4..7] != [2, 1, 1]
-        || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-        || u16::from_le_bytes([header[18], header[19]]) != 62
-        || u64::from_le_bytes(header[24..32].try_into().unwrap()) == 0
-        || u16::from_le_bytes([header[56], header[57]]) == 0
-    {
-        return Err("linked executable has incompatible ELF type, entry or target".into());
-    }
-    let output = Command::new("readelf")
-        .args([
-            "--wide",
-            "--file-header",
-            "--program-headers",
-            "--dynamic",
-            "--",
-        ])
-        .arg(path)
+/// A linker name on `PATH`, where every C driver looks for it.
+pub(crate) fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+/// A driver invocation that sees no loader or linker overrides.
+fn driver(cc: &Path) -> Command {
+    let mut command = Command::new(cc);
+    command
         .env("LC_ALL", "C")
         .env_remove("LD_PRELOAD")
         .env_remove("LD_LIBRARY_PATH")
-        .output()
-        .map_err(|e| format!("dependency inspection requires readelf: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "readelf failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        .env_remove("LIBRARY_PATH");
+    command
+}
+
+const USE_MOLD: &str = "-fuse-ld=mold";
+
+/// Why the driver cannot run mold after a link with it failed or did not leave
+/// its mark, or `None` if mold does run.
+fn mold_problem(cc: &Path, link: &Output) -> Option<String> {
+    let probe = driver(cc).args([USE_MOLD, "-Wl,--version"]).output();
+    let probe = probe.ok().filter(|probe| probe.status.success());
+    let stderr = String::from_utf8_lossy(&link.stderr);
+    if let Some(probe) = probe {
+        let mut lines = probe.stdout.split(|&byte| byte == b'\n');
+        if lines.any(|line| line.starts_with(b"mold ")) {
+            return None;
+        }
+    } else if !link.status.success() && !stderr.trim().is_empty() {
+        return Some(stderr.trim().to_owned());
     }
-    let text = std::str::from_utf8(&output.stdout).map_err(|e| format!("readelf: {e}"))?;
-    if !text.contains("Advanced Micro Devices X86-64")
-        || !text.contains("2's complement, little endian")
-        || !text.contains("ELF64")
-    {
-        return Err("linked executable has incompatible ELF target".into());
-    }
-    let mut interpreter = None;
-    let mut libraries = BTreeSet::new();
-    for line in text.lines().map(str::trim) {
-        if [
-            "(RPATH)",
-            "(RUNPATH)",
-            "(AUDIT)",
-            "(DEPAUDIT)",
-            "(FILTER)",
-            "(AUXILIARY)",
-        ]
-        .iter()
-        .any(|tag| line.contains(tag))
+    Some(format!("{} does not run it", cc.display()))
+}
+
+/// Run the chosen linker and return the one that wrote `binary`.
+///
+/// A link with mold is its own availability check, so it needs no process
+/// before it. After a failure, mold is asked for its version. If it answers,
+/// the failure is a link error and is reported. Only a mold that cannot run at
+/// all lets an automatic choice continue with the system linker.
+fn run_linker(
+    request: &LinkRequest<'_>,
+    binary: &Path,
+    arguments: &[OsString],
+) -> Result<(Linker, Vec<u8>), String> {
+    let run = |linker: Linker| {
+        let mut command = driver(request.cc);
+        if linker == Linker::Mold {
+            // These inputs are small: more threads cost more than they save,
+            // and a background process would outlive the build.
+            command.args([USE_MOLD, "-Wl,--thread-count=1", "-Wl,--no-fork"]);
+        }
+        command
+            .args(arguments)
+            .output()
+            .map_err(|e| format!("cannot launch linker {}: {e}", request.cc.display()))
+    };
+    let read = || {
+        fs::read(binary).map_err(|e| format!("the linker reported success but wrote nothing: {e}"))
+    };
+    let failed = |linker: Linker, output: &Output| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut message = format!("link failed ({} linker", linker.name());
+        // A crash leaves no message of its own.
+        if stderr.trim().is_empty() {
+            message += &format!(", {}", output.status);
+        }
+        format!("{message}): {}", stderr.trim())
+    };
+    let mold = match request.linker {
+        LinkerChoice::Auto => on_path("ld.mold"),
+        LinkerChoice::Mold => true,
+        LinkerChoice::System => false,
+    };
+    if mold {
+        let output = run(Linker::Mold)?;
+        let written = output.status.success().then(read).transpose();
+        if let Ok(Some(data)) = &written
+            && executable::linked_by_mold(data)
         {
-            return Err(format!("unsafe ELF dynamic entry: {line}"));
+            return Ok((Linker::Mold, written?.unwrap_or_default()));
         }
-        if let Some(value) = line.strip_prefix("[Requesting program interpreter: ") {
-            let value = value.strip_suffix(']').ok_or("invalid ELF interpreter")?;
-            if interpreter.replace(value.to_owned()).is_some() {
-                return Err("multiple ELF interpreters".into());
-            }
+        let Some(problem) = mold_problem(request.cc, &output) else {
+            return match written? {
+                Some(data) => Ok((Linker::Mold, data)),
+                None => Err(failed(Linker::Mold, &output)),
+            };
+        };
+        if request.linker == LinkerChoice::Mold {
+            return Err(format!("the mold linker is unavailable: {problem}"));
         }
-        if let Some((_, needed)) = line.split_once("(NEEDED)") {
-            let name = needed
-                .trim()
-                .strip_prefix("Shared library: [")
-                .and_then(|value| value.strip_suffix(']'))
-                .ok_or("invalid ELF dependency")?;
-            let lower = name.to_ascii_lowercase();
-            if [
-                "libcuda",
-                "libcudart",
-                "libcublas",
-                "libcudnn",
-                "libcufft",
-                "libcurand",
-                "libcusolver",
-                "libcusparse",
-                "libnv",
-            ]
-            .iter()
-            .any(|prefix| lower.starts_with(prefix))
-            {
-                return Err(format!("CPU artifact unexpectedly depends on {name}"));
-            }
-            libraries.insert(name.to_owned());
+        if let Err(error) = fs::remove_file(binary)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("cannot discard an incomplete link: {error}"));
         }
     }
-    Ok(LinkReport {
-        target: request.target.into(),
-        cpu_policy: request.cpu_policy,
-        runtime_components: request.runtime_requirement.components.clone(),
-        host_effects: Vec::new(),
-        elf_interpreter: interpreter,
-        system_libraries: libraries,
-    })
+    let output = run(Linker::System)?;
+    if !output.status.success() {
+        return Err(failed(Linker::System, &output));
+    }
+    Ok((Linker::System, read()?))
 }
 
 /// Link one emitter object, caller-selected launchers and validated runtime.
@@ -381,31 +417,20 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     } else {
         &[]
     };
-    let output = Command::new(request.cc)
-        .args([
-            "-Wl,--no-undefined",
-            "-Wl,--gc-sections",
-            "-Wl,-z,noexecstack",
-            "-o",
-        ])
-        .arg(&binary)
-        .arg(emitter)
-        .args(launchers)
-        .args(&runtime)
-        .args(math)
-        .env("LC_ALL", "C")
-        .env_remove("LD_PRELOAD")
-        .env_remove("LD_LIBRARY_PATH")
-        .env_remove("LIBRARY_PATH")
-        .output()
-        .map_err(|e| format!("cannot launch linker {}: {e}", request.cc.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "link failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let report = inspect(&binary, request)?;
+    let mut arguments: Vec<OsString> = [
+        "-Wl,--no-undefined",
+        "-Wl,--gc-sections",
+        "-Wl,-z,noexecstack",
+        "-o",
+    ]
+    .map(OsString::from)
+    .into();
+    arguments.push(binary.clone().into());
+    arguments.push(emitter.into());
+    arguments.extend(launchers.into_iter().chain(runtime).map(OsString::from));
+    arguments.extend(math.iter().map(OsString::from));
+    let (linker, data) = run_linker(request, &binary, &arguments)?;
+    let found = executable::inspect(&data)?;
     File::open(&binary)
         .and_then(|f| f.sync_all())
         .map_err(|e| format!("cannot sync staged executable: {e}"))?;
@@ -415,5 +440,13 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
             request.destination.display()
         )
     })?;
-    Ok(report)
+    Ok(LinkReport {
+        target: request.target.into(),
+        cpu_policy: request.cpu_policy,
+        linker,
+        runtime_components: request.runtime_requirement.components.clone(),
+        host_effects: Vec::new(),
+        elf_interpreter: found.interpreter,
+        system_libraries: found.libraries,
+    })
 }

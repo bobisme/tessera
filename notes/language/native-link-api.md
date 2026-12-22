@@ -11,7 +11,8 @@ CLI changes. `LinkRequest` contains:
 - `runtime_requirement`: an independently trusted
   `native_link::runtime_package::Requirement` carrying the expected package
   identity, selected components and available system capabilities;
-- `destination` and a trusted C linker driver path `cc`.
+- `destination` and a trusted C linker driver path `cc`;
+- `linker`: `LinkerChoice::Auto`, `Mold` or `System`.
 
 For callers that only need package validation/discovery,
 `native_link::runtime_package::verified_components(directory, &requirement)`
@@ -28,10 +29,22 @@ the runtime manifest and all component hashes, checks the C driver's target,
 and lets the system linker reject unresolved or conflicting symbols and
 unsupported relocations. It checks defined external ELF symbols in-process,
 including weak and common names and duplicates in each object. It uses `cc`
-and `readelf`, but does not invoke `nm`, Rust, Cargo, CUDA or a network service
-while linking an application.
+and the linker that `cc` runs, but does not invoke `readelf`, `nm`, Rust,
+Cargo, CUDA or a network service while linking an application.
 
-The returned `LinkReport` contains target, policy, selected runtime component
+`Auto` tries mold only if `ld.mold` is on `PATH`. A link with mold is its own
+availability check, so a working mold costs no extra process. If the link
+fails, `cc -fuse-ld=mold -Wl,--version` decides what the failure means. If mold
+answers, the failure is a link error, and it is returned. If mold does not
+answer, `Auto` links again with the system linker and `Mold` returns an error.
+mold runs with one thread and without its background process.
+
+The linked file is read in-process, through its program headers, as a loader
+would read it. A file with damaged, overlapping or out-of-range headers or
+segments is an error. So is an interpreter not named `ld-linux-x86-64.so.2`, or
+a missing or executable stack segment.
+
+The returned `LinkReport` contains target, policy, linker, selected runtime component
 names, ELF interpreter, and **direct** `DT_NEEDED` shared-library names. It
 rejects runtime search paths, audit/filter entries and known direct CUDA/NVIDIA
 dependencies. It does not inspect transitive dependencies, validate the C

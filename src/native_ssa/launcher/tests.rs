@@ -363,7 +363,8 @@ fn checked(command: &mut Command) {
 fn distribution_launcher(root: &Path) -> PathBuf {
     let object = root.join("launcher-v1.o");
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
-    let (mut command, archive) = launcher_build::archive(&runtime, &launcher_build::shared().join("accounting"));
+    let (mut command, archive) =
+        launcher_build::archive(&runtime, &launcher_build::shared().join("accounting"));
     command.args(["--cfg", "tessera_launcher_test_allocations", "-Dwarnings"]);
     checked(&mut command);
     checked(
@@ -387,16 +388,8 @@ fn application(
     let mut destinations = Vec::new();
     linked
         .with_native_launcher(fuse, false, |module, launcher, _| {
-            let metadata = root.join("metadata.s");
             let metadata_object = root.join("metadata.o");
-            fs::write(&metadata, launcher.assembly()).unwrap();
-            checked(
-                Command::new("cc")
-                    .arg("-c")
-                    .arg(metadata)
-                    .arg("-o")
-                    .arg(&metadata_object),
-            );
+            fs::write(&metadata_object, launcher.object().unwrap()).unwrap();
 
             let mut kernels = Vec::new();
             if let Some(clang) = clang {

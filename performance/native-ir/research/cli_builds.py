@@ -152,7 +152,7 @@ def summarize(path):
               f"{100*mad/med:.2f}", max(r["rss_kib"] for r in samples),
               statistics.median(r["size"] for r in samples),
               *(f"{statistics.median(r['stages_ns'][stage] for r in samples)/1e6:.3f}"
-                for stage in ("runtime_validate", "object_emit", "metadata_assemble", "link_publish")),
+                for stage in ("runtime_validate", "object_emit", "metadata_write", "link_publish")),
               wins if linker != "bfd" else "-")
 
 

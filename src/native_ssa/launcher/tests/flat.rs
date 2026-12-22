@@ -143,10 +143,10 @@ fn malformed_kernel_results_publish_nothing_and_release_once() {
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
-    let (assembly, id) = linked
-        .with_native_ssa_launcher(|_, entry, launcher| (launcher.assembly(), entry.0))
+    let (metadata, id) = linked
+        .with_native_ssa_launcher(|_, entry, launcher| (launcher.object().unwrap(), entry.0))
         .unwrap();
-    fs::write(root.join("metadata.s"), assembly).unwrap();
+    fs::write(root.join("metadata.o"), metadata).unwrap();
     fs::write(
         root.join("kernel.c"),
         format!(
@@ -205,7 +205,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     checked(
         Command::new("cc")
             .current_dir(root)
-            .args(["-Wl,--wrap=free", "kernel.c", "metadata.s"])
+            .args(["-Wl,--wrap=free", "kernel.c", "metadata.o"])
             .arg(&launcher)
             .arg("-o")
             .arg(&executable),
@@ -269,10 +269,10 @@ fn malformed_rows_publish_nothing_and_release_what_they_describe() {
     let entry = root.join("main.tes");
     fs::write(&entry, source).unwrap();
     let linked = Project::load(entry).unwrap().link().unwrap();
-    let (assembly, id) = linked
-        .with_native_ssa_launcher(|_, entry, launcher| (launcher.assembly(), entry.0))
+    let (metadata, id) = linked
+        .with_native_ssa_launcher(|_, entry, launcher| (launcher.object().unwrap(), entry.0))
         .unwrap();
-    fs::write(root.join("metadata.s"), assembly).unwrap();
+    fs::write(root.join("metadata.o"), metadata).unwrap();
     fs::write(
         root.join("kernel.c"),
         format!(
@@ -340,7 +340,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     checked(
         Command::new("cc")
             .current_dir(root)
-            .args(["-Wl,--wrap=free", "kernel.c", "metadata.s"])
+            .args(["-Wl,--wrap=free", "kernel.c", "metadata.o"])
             .arg(&launcher)
             .arg("-o")
             .arg(&executable),

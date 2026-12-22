@@ -7,10 +7,9 @@ use crate::composite::scalars::native_ssa::continuations::{
 };
 use crate::native_ssa::{
     Signature, SiteId, Terminator, Type,
-    launcher::{append_count, append_text, json, metadata_assembly, wire},
+    launcher::{append_count, append_text, json, object, wire},
     storage::{Param, ResultMode},
 };
-use std::fmt::Write;
 
 #[path = "../../../runtime/native_cpu/launcher_task_wire.rs"]
 #[allow(dead_code)] // Compiler validates the wire; the launcher reads its fields.
@@ -159,26 +158,9 @@ impl TaskLauncher {
         Ok(Self { bytes, kernels })
     }
 
-    pub(crate) fn assembly(&self) -> String {
-        let mut out = String::from(concat!(
-            ".text\n.globl main\n.type main,@function\nmain:\n",
-            "  jmp tessera_task_launcher_main_v1\n.size main,.-main\n",
-            ".section .rodata\n.balign 8\n.globl tessera_task_entry_count_v1\n",
-            ".type tessera_task_entry_count_v1,@object\n",
-            ".size tessera_task_entry_count_v1,8\ntessera_task_entry_count_v1:\n",
-        ));
-        writeln!(out, "  .quad {}", self.kernels).unwrap();
-        out.push_str(concat!(
-            ".section .data.rel.ro,\"aw\",@progbits\n.balign 8\n",
-            ".globl tessera_task_entries_v1\n.type tessera_task_entries_v1,@object\n",
-            "tessera_task_entries_v1:\n",
-        ));
-        for id in 0..self.kernels {
-            writeln!(out, "  .quad tessera_fn_{id}").unwrap();
-        }
-        out.push_str(".size tessera_task_entries_v1,.-tessera_task_entries_v1\n");
-        metadata_assembly(&mut out, &self.bytes);
-        out
+    /// The object that links this metadata, the entry table and `main`.
+    pub(crate) fn object(&self) -> Result<Vec<u8>, String> {
+        object::write(object::Shim::Tasks(self.kernels), &self.bytes)
     }
 }
 

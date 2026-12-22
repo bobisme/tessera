@@ -2,6 +2,7 @@
 use super::*;
 use crate::modules::{EffectBindings, EffectGrants, OrderedPlan, Project, VirtualProvider};
 use serde_json::{Value, json};
+use std::process::Command;
 use std::{
     io::Write,
     process::{Output, Stdio},
@@ -38,11 +39,14 @@ fn stage_host(
         Backend::Cranelift => {
             #[cfg(feature = "native-cranelift")]
             {
-                let bytes = crate::native_ssa::clif::emit(module, &admitted).map_err(|e| stage(&e))?;
+                let bytes =
+                    crate::native_ssa::clif::emit(module, &admitted).map_err(|e| stage(&e))?;
                 fs::write(object, bytes).map_err(|e| stage(&e))?;
             }
             #[cfg(not(feature = "native-cranelift"))]
-            return Err(backend.unavailable("compiler was built without the native-cranelift feature"));
+            return Err(
+                backend.unavailable("compiler was built without the native-cranelift feature")
+            );
         }
     }
     kernels.include_runtime(&mut host);

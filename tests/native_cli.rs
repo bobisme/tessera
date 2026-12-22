@@ -41,11 +41,29 @@ fn tool(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// `TESSERA_TEST_LINKER` passes `auto`, `mold` or `system` to every packaged
+/// build here, or with `absent` runs `auto` as on a host without mold. Without
+/// it they use the default linker.
+fn test_linker() -> &'static str {
+    match std::env::var("TESSERA_TEST_LINKER").as_deref() {
+        Err(_) => "default",
+        Ok("auto") => "auto",
+        Ok("mold") => "mold",
+        Ok("system") => "system",
+        Ok("absent") => "absent",
+        Ok(name) => panic!("unknown TESSERA_TEST_LINKER {name:?}"),
+    }
+}
+
+/// The driver and linkers that a native build may use, and nothing else.
 fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
     let directory = root.join(name);
     fs::create_dir(&directory).unwrap();
-    for tool_name in ["cc", "as", "ld", "readelf"] {
+    for tool_name in ["cc", "ld"] {
         symlink(tool(tool_name).unwrap(), directory.join(tool_name)).unwrap();
+    }
+    if let Some(mold) = tool("ld.mold").filter(|_| test_linker() != "absent") {
+        symlink(mold, directory.join("ld.mold")).unwrap();
     }
     if clang {
         symlink(tool("clang-23").unwrap(), directory.join("clang-23")).unwrap();
@@ -53,7 +71,7 @@ fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
     let found = Command::new("/bin/sh")
         .args([
             "-c",
-            "! command -v rustc && ! command -v cargo && ! command -v nm",
+            "! command -v rustc && ! command -v cargo && ! command -v nm && ! command -v as && ! command -v readelf",
         ])
         .env("PATH", &directory)
         .status()
@@ -93,6 +111,7 @@ fn success(result: &Output) {
 fn stock_text_build_uses_rustc_without_cargo() {
     let dir = tempfile::tempdir().unwrap();
     let path = tool_path(dir.path(), "rustc-only", false);
+    symlink(tool("readelf").unwrap(), path.join("readelf")).unwrap();
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()
@@ -372,6 +391,11 @@ impl Packaged {
             .arg(self.root().join("requirement.json"))
             .env("PATH", path)
             .env("CUDA_VISIBLE_DEVICES", "");
+        match test_linker() {
+            "default" => {}
+            "absent" => drop(command.args(["--linker", "auto"])),
+            linker => drop(command.args(["--linker", linker])),
+        }
         command
     }
 }
@@ -402,6 +426,7 @@ macro_rules! on_each_backend {
 on_each_backend! {
     flat_collections,
     general_values,
+    linkers,
     value_equality,
     value_flow,
     nested_values,
@@ -427,6 +452,109 @@ fn on_backend(backend: &str, check: fn(&Packaged, &str, &Path)) {
     let packaged = Packaged::new();
     if let Some(path) = packaged.tools(backend) {
         check(&packaged, backend, path);
+    }
+}
+
+/// One program for each kind of launcher and each kind of metadata object, with
+/// each linker: the same output and dependencies, and an accurate report.
+fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
+    let root = packaged.root();
+    let build = |source: &Path, linker: &str, tools: &Path, flags: &[&str]| {
+        let output = root.join("linked");
+        fs::remove_file(&output).ok();
+        let mut command = Command::new(TESSERA);
+        command.arg("build").arg(source).arg("-o").arg(&output);
+        command.args(["--backend", backend, "--runtime-dir"]);
+        command
+            .arg(root.join("runtime"))
+            .arg("--runtime-requirement");
+        command
+            .arg(root.join("requirement.json"))
+            .env("PATH", tools);
+        command.args(["--linker", linker]).args(flags);
+        (command.output().unwrap(), output)
+    };
+    let without = root.join(format!("{backend}-without-mold"));
+    fs::create_dir(&without).unwrap();
+    for name in ["cc", "ld", "clang-23"] {
+        if path.join(name).exists() {
+            symlink(path.join(name), without.join(name)).unwrap();
+        }
+    }
+    fs::write(
+        root.join("exponent.tes"),
+        "main(xs) : Vec Real n → Vec Real n ← exp xs\n",
+    )
+    .unwrap();
+    let task = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks");
+    for (source, flags, input) in [
+        (root.join("main.tes"), &[][..], "6 3"),
+        (root.join("main.tes"), &["--native-snapshots"], "1 0"),
+        (root.join("matrix.tes"), &[], "[[[1,2]],[[3,4]]]"),
+        (root.join("text.tes"), &[], r#"["abcx"]"#),
+        (root.join("exponent.tes"), &[], "[1.5,-2.0]"),
+        (root.join("effect.tes"), &["--native-effects"], r#"["a"]"#),
+        (
+            task.join("concurrent-pair.tes"),
+            &["--native-tasks"],
+            "[[4,-3,2]]",
+        ),
+    ] {
+        let flags = [flags, &["--dependency-inventory"]].concat();
+        let run = |linker: &str, used: &str, tools: &Path| {
+            let (result, output) = build(&source, linker, tools, &flags);
+            success(&result);
+            let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(report["linker"], used, "{source:?} {linker}");
+            let output = call(Command::new(&output).arg("--json"), tools, input);
+            // The direct dependencies may differ only in the loader itself,
+            // which GNU ld lists and mold leaves to the interpreter.
+            let mut libraries = report["system_libraries"].as_array().unwrap().clone();
+            libraries.retain(|name| name != "ld-linux-x86-64.so.2");
+            let interpreter = report["elf_interpreter"].clone();
+            (output, interpreter, libraries)
+        };
+        let expected = run("system", "system", path);
+        assert!(!expected.0.stdout.is_empty() || !expected.0.stderr.is_empty());
+        assert_eq!(run("auto", "system", &without), expected, "{source:?}");
+        if tool("ld.mold").is_some() && test_linker() != "absent" {
+            assert_eq!(run("mold", "mold", path), expected, "{source:?}");
+            assert_eq!(run("auto", "mold", path), expected, "{source:?}");
+        }
+    }
+    let source = root.join("main.tes");
+    let output = root.join("linked");
+    fs::remove_file(&output).ok();
+    let mut default = Command::new(TESSERA);
+    default.arg("build").arg(&source).arg("-o").arg(&output);
+    default.args(["--backend", backend, "--runtime-dir"]);
+    default
+        .arg(root.join("runtime"))
+        .arg("--runtime-requirement");
+    default.arg(root.join("requirement.json")).env("PATH", path);
+    let result = default.output().unwrap();
+    success(&result);
+    let used = if path.join("ld.mold").exists() {
+        "mold"
+    } else {
+        "system"
+    };
+    let text = format!("Built {} with the {used} linker\n", output.display());
+    assert_eq!(String::from_utf8_lossy(&result.stdout), text);
+    for (linker, flags, message) in [
+        ("mold", &[][..], "the mold linker is unavailable: "),
+        (
+            "lld",
+            &[],
+            "unknown linker \"lld\"; expected auto, mold or system",
+        ),
+        ("auto", &["--linker", "mold"], "--linker"),
+    ] {
+        let (result, output) = build(&source, linker, &without, flags);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && !output.exists(), "{linker}");
+        assert!(stderr.contains(message), "{linker}: {stderr}");
+        assert!(result.stdout.is_empty());
     }
 }
 
@@ -593,6 +721,12 @@ fn scalar_programs_and_snapshots() {
         success(&result);
         let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(inventory["backend"], backend);
+        let expected = match test_linker() {
+            "mold" => "mold",
+            "default" | "auto" if path.join("ld.mold").exists() => "mold",
+            _ => "system",
+        };
+        assert_eq!(inventory["linker"], expected);
         assert_eq!(inventory["target_cpu"], "x86-64-baseline");
         assert_eq!(inventory["launcher"], "native-launcher-v1");
         assert_eq!(
@@ -617,7 +751,7 @@ fn scalar_programs_and_snapshots() {
             "runtime_validate",
             "toolchain_probe",
             "object_emit",
-            "metadata_assemble",
+            "metadata_write",
             "link_publish",
         ] {
             assert!(timing["stages_ns"][stage].is_u64(), "{timing}");

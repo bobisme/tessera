@@ -4,7 +4,9 @@ use crate::{
     ExecutionFailure,
     composite::TaskLauncher,
     modules::Linked,
-    native_link::{self, CpuPolicy, LinkReport, LinkRequest, TARGET, runtime_package},
+    native_link::{
+        self, CpuPolicy, LinkReport, LinkRequest, LinkerChoice, TARGET, runtime_package,
+    },
     native_ssa::{
         Verified,
         launcher::{Launcher, explain::FusionBarrier},
@@ -15,7 +17,6 @@ use std::{
     collections::BTreeSet,
     fs,
     path::Path,
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -82,6 +83,7 @@ pub struct Options<'a> {
     pub runtime_requirement: &'a Path,
     pub dump_ssa: Option<&'a Path>,
     pub source_root: Option<&'a Path>,
+    pub linker: LinkerChoice,
 }
 
 #[derive(Default)]
@@ -90,7 +92,7 @@ pub struct Timings {
     pub runtime_validate: Duration,
     pub toolchain_probe: Duration,
     pub object_emit: Duration,
-    pub metadata_assemble: Duration,
+    pub metadata_write: Duration,
     pub link_publish: Duration,
 }
 
@@ -313,30 +315,15 @@ fn build_entry(
         timings.object_emit = start.elapsed();
 
         let start = Instant::now();
-        let metadata = scratch.join("metadata.s");
         let metadata_object = scratch.join("metadata.o");
-        let (assembly, host_effects) = match launcher {
-            BuildLauncher::Stock(launcher) => (launcher.assembly(), launcher.host_effects()),
-            BuildLauncher::Tasks(launcher) => (launcher.assembly(), Vec::new()),
+        let (object, host_effects) = match launcher {
+            BuildLauncher::Stock(launcher) => (launcher.object(), launcher.host_effects()),
+            BuildLauncher::Tasks(launcher) => (launcher.object(), Vec::new()),
         };
-        fs::write(&metadata, assembly).map_err(|e| stage("stage metadata", &e))?;
-        let cc = Path::new("cc");
-        let result = Command::new(cc)
-            .args(["-c", "-x", "assembler", "-o"])
-            .arg(&metadata_object)
-            .arg(&metadata)
-            .env("LC_ALL", "C")
-            .output()
-            .map_err(|e| stage("launch metadata assembler (cc)", &e))?;
-        if !result.status.success() {
-            return Err(scratch_error(
-                "assemble metadata",
-                &String::from_utf8_lossy(&result.stderr).trim(),
-            )
-            .into());
-        }
+        let object = object.map_err(|e| stage("write metadata", &e))?;
+        fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
         launcher_objects.push(metadata_object);
-        timings.metadata_assemble = start.elapsed();
+        timings.metadata_write = start.elapsed();
 
         let start = Instant::now();
         let mut report = native_link::link(&LinkRequest {
@@ -347,7 +334,8 @@ fn build_entry(
             runtime_directory: options.runtime_directory,
             runtime_requirement: &requirement,
             destination: options.destination,
-            cc,
+            cc: Path::new("cc"),
+            linker: options.linker,
         })
         .map_err(|e| scratch_error("link", &e))?;
         report.host_effects = host_effects;

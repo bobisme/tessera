@@ -2,12 +2,12 @@
 //! source or generated Rust is needed to link the metadata to a verified body.
 use super::*;
 use crate::{ExecutionFailure, modules::Linked};
-use std::fmt::Write;
 
 #[path = "../../runtime/native_cpu/launcher_array_wire.rs"]
 pub(crate) mod array_wire;
 pub(crate) mod explain;
 pub(crate) mod flat;
+pub(crate) mod object;
 #[path = "../../runtime/native_cpu/provider_wire.rs"]
 pub(crate) mod provider_wire;
 #[path = "../../runtime/native_cpu/launcher_reuse.rs"]
@@ -284,74 +284,14 @@ impl Launcher {
         self.provider.clone().unwrap_or_default()
     }
 
-    /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).
-    /// All program data is numeric byte literals; only the verified dense
-    /// entry ID can appear in assembler syntax or symbol names.
-    pub(crate) fn assembly(&self) -> String {
-        let mut out = String::from(concat!(
-            ".text\n.globl tessera_launcher_entry_v1\n",
-            ".type tessera_launcher_entry_v1,@function\n",
-            "tessera_launcher_entry_v1:\n",
-        ));
-        match self.array_functions {
-            None => writeln!(out, "  jmp tessera_fn_{}", self.entry.0).unwrap(),
-            Some(0) => out.push_str("  mov $2,%eax\n  ret\n"),
-            Some(count) => {
-                writeln!(
-                    out,
-                    concat!(
-                        "  mov (%rdi),%rax\n  cmp ${},%rax\n  jae .Lbad\n",
-                        "  add $8,%rdi\n  lea .Ldispatch(%rip),%r8\n",
-                        "  movslq (%r8,%rax,4),%rax\n  add %r8,%rax\n  jmp *%rax\n",
-                        ".Lbad:\n  mov $2,%eax\n  ret\n.balign 4\n.Ldispatch:",
-                    ),
-                    count
-                )
-                .unwrap();
-                for id in 0..count {
-                    writeln!(out, "  .long .Lfn{id}-.Ldispatch").unwrap();
-                }
-                for id in 0..count {
-                    writeln!(out, ".Lfn{id}:\n  jmp tessera_fn_{id}").unwrap();
-                }
-            }
-        }
-        out.push_str(".size tessera_launcher_entry_v1,.-tessera_launcher_entry_v1\n");
-        metadata_assembly(&mut out, &self.bytes);
-        out
+    /// The object that links this metadata and its entry shim to a kernel.
+    pub(crate) fn object(&self) -> Result<Vec<u8>, String> {
+        let shim = match self.array_functions {
+            None => object::Shim::Entry(self.entry.0),
+            Some(count) => object::Shim::Select(count),
+        };
+        object::write(shim, &self.bytes)
     }
-}
-
-pub(crate) fn metadata_assembly(out: &mut String, bytes: &[u8]) {
-    writeln!(
-        out,
-        concat!(
-            ".section .rodata\n.balign 8\n",
-            ".globl tessera_launcher_metadata_size_v1\n",
-            ".type tessera_launcher_metadata_size_v1,@object\n",
-            "tessera_launcher_metadata_size_v1:\n  .quad {}\n",
-            ".size tessera_launcher_metadata_size_v1,8\n",
-            ".globl tessera_launcher_metadata_v1\n",
-            ".type tessera_launcher_metadata_v1,@object\n",
-            "tessera_launcher_metadata_v1:",
-        ),
-        bytes.len()
-    )
-    .unwrap();
-    for chunk in bytes.chunks(24) {
-        out.push_str("  .byte ");
-        for (index, byte) in chunk.iter().enumerate() {
-            if index != 0 {
-                out.push(',');
-            }
-            write!(out, "{byte}").unwrap();
-        }
-        out.push('\n');
-    }
-    out.push_str(concat!(
-        ".size tessera_launcher_metadata_v1,.-tessera_launcher_metadata_v1\n",
-        ".section .note.GNU-stack,\"\",@progbits\n",
-    ));
 }
 
 fn unsupported(message: &str) -> ExecutionFailure {
