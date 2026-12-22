@@ -2,6 +2,7 @@
 import Site from "../layouts/Site.astro";
 import Mosaic from "../components/Mosaic.astro";
 import Example from "../components/Example.astro";
+import Notes from "../components/Notes.astro";
 import Playground from "../components/Playground.astro";
 import FeatureGroups from "../components/FeatureGroups.astro";
 import d from "../data/frozen.json";
@@ -26,6 +27,13 @@ const schema = {
         <p class="actions"><a href="/docs/first-program/">Write a first program</a><a href="/playground/">Open the playground</a></p>
       </div>
       <Mosaic />
+    </section>
+
+    <section class="band">
+      <h2>What the compiler knows about a program</h2>
+      <p>This one summarizes a list of times. It looks fine, but it can fail in four ways. Limit the input, and the compiler rules three of them out.</p>
+      <Notes />
+      <p>The overflow is still possible, so the program checks for it and stops with an error instead of returning a wrong total. <a href="/playground/#notes">Edit this program in the playground</a></p>
     </section>
 
     <section class="band">

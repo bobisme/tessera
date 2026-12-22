@@ -1060,9 +1060,9 @@
  {
   "name": "filter",
   "glyphs": [],
-  "signature": "(Seq Bool | Vec Bool _, Seq T | Vec T _) → Seq T | Vec T _",
+  "signature": "((T → Bool) | Seq Bool | Vec Bool _, Seq T | Vec T _) → Seq T | Vec T _",
   "laws": [
-   "Keep elements at true mask positions. The mask and input must have the same length."
+   "Keep the elements for which a function returns true, or those at true positions of a mask. A mask must have the same length as the input."
   ],
   "failures": [
    "precondition"

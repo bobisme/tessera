@@ -1,42 +1,15 @@
-import { DAY1, REPORT, examples } from "../examples/examples.mjs";
+import { DAY1, NOTES as TIMES, REPORT, examples } from "../examples/examples.mjs";
+import { highlight } from "./highlight.mjs";
+import { notesHtml, parseNotes } from "./notes.mjs";
 import { busy, el, press, supported, tessera, textOf, timeText } from "./runtime.mjs";
 import { linkTrace, parseTrace, traceHtml } from "./trace.mjs";
-
-/* ---------- Highlighting ---------- */
-
-const TOKENS = [
-  ["comment", /#.*/y],
-  ["string", /f?"(?:[^"\\\n]|\\.)*"?/y],
-  ["number", /\b\d[\d_]*(?:\.\d+)?/y],
-  ["keyword", /\b(?:use|as|pub|type|spec|effects|requires|ensures|match|if|then|else|test|property|assert|for|in|and|or|not)\b/y],
-  ["number", /\b(?:true|false|asc|desc|upper|lower|Some|None|Ok|Err)\b/y],
-  ["builtin", /\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|windowSum|lagDiff|scanSum|rowSum|abs|sign|sqrt|count|map|fold)\b|[∑∏↑⍖⍏⊕⧻]/y],
-  ["string", /\b\p{Lu}[\p{L}\p{N}_]*/uy],
-  ["operator", /[←→↦⇒×÷*/+=≠²≥≤∈<>|?-]/y],
-  ["", /[\p{L}_][\p{L}\p{N}_]*|\s+|[^]/uy],
-];
-
-function highlight(source) {
-  const out = document.createDocumentFragment();
-  let at = 0;
-  while (at < source.length) {
-    for (const [kind, pattern] of TOKENS) {
-      pattern.lastIndex = at;
-      const match = pattern.exec(source);
-      if (!match) continue;
-      out.append(kind ? el("span", `tok-${kind}`, match[0]) : match[0]);
-      at += match[0].length;
-      break;
-    }
-  }
-  return out;
-}
 
 /* ---------- Programs to start from ---------- */
 
 const TRACE = { label: "Trace", args: ["inspect", "program.tes"], input: true };
 const RUN = { label: "Run", args: ["run", "program.tes"], input: true };
 const PLAN = { label: "Plan", args: ["plan", "program.tes"] };
+const NOTES = { label: "Notes", args: ["check", "program.tes", "--find-failure", "--no-lean"] };
 const BREAK = { label: "Find a failure", args: ["check", "program.tes", "--find-failure", "--no-lean"] };
 
 const PRESETS = {
@@ -45,6 +18,12 @@ const PRESETS = {
     input: "5 -2 9 1 7",
     note: "Point at a number to see everywhere it goes. Then try Plan: the pair sum becomes three running totals, and the top three never sorts the whole list.",
     source: REPORT,
+  },
+  notes: {
+    commands: [NOTES, TRACE, RUN, PLAN],
+    input: "61 58 64 58 60",
+    note: "Everything the compiler knows, beside the line it's about. Change the program and the notes change with it.",
+    source: TIMES,
   },
   glyph: {
     commands: [TRACE, RUN, PLAN],
@@ -110,7 +89,7 @@ export function playground(root) {
 
   const repaint = () => {
     // The trailing space keeps the last empty line as tall as the textarea's.
-    paint.replaceChildren(highlight(source.value), " ");
+    paint.innerHTML = `${highlight(source.value)} `;
   };
 
   async function run() {
@@ -121,6 +100,23 @@ export function playground(root) {
       const result = await tessera(command.args, { ...preset.files, "program.tes": source.value }, command.input ? input.value : "");
       if (mine !== turn) return;
       const text = textOf(result);
+      if (command === NOTES) {
+        const effects = await tessera(["effects", "program.tes"], { "program.tes": source.value });
+        if (mine !== turn) return;
+        const report = parseNotes(source.value, text, effects.stdout);
+        if (report) {
+          const drawn = el("div", "notes");
+          drawn.innerHTML = notesHtml(report);
+          output.replaceChildren(drawn);
+        } else {
+          // Not a mistake in the program: check has no notes for its kind yet.
+          const uncovered = /unsupported for composite graphs|requires an explicit host provider|indexed operations require/.test(text);
+          if (uncovered) output.replaceChildren(el("p", "playground-note", "There are no notes for this kind of program yet. They cover calculations over one list of whole numbers."));
+          else output.replaceChildren(drawText(text, result.code !== 0));
+        }
+        status.textContent = `tessera check and effects · ${timeText(result.ms + effects.ms)} in your browser`;
+        return;
+      }
       const trace = command === TRACE && result.code === 0 && parseTrace(text);
       if (trace) {
         const drawn = el("div", "trace");
@@ -186,8 +182,12 @@ export function playground(root) {
 
   // The page already shows the first program's recorded trace, so there is
   // something to explore before the compiler has been downloaded.
-  open("report", false);
-  linkTrace(output.querySelector(".trace"));
-  status.textContent = "Recorded output. Edit anything and it runs here.";
+  const linked = root.closest("[data-linkable]") && location.hash.slice(1);
+  if (Object.hasOwn(PRESETS, linked)) open(linked);
+  else {
+    open("report", false);
+    linkTrace(output.querySelector(".trace"));
+    status.textContent = "Recorded output. Edit anything and it runs here.";
+  }
   for (const node of root.querySelectorAll("[hidden][data-live]")) node.hidden = false;
 }

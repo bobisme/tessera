@@ -284,6 +284,193 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+/* ---------- Notes: a program with what the compiler knows beside it ---------- */
+
+.notes {
+  --code: 1.15rem;
+  container-type: inline-size;
+  margin: 1.75rem 0;
+  border: 1px solid var(--grout);
+  border-radius: 2px;
+  background: var(--slab);
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  details {
+    border-top: 1px solid var(--grout);
+  }
+
+  summary {
+    padding: 0.6rem var(--code);
+    color: var(--ink-soft);
+    font: 0.8125rem/1.4 var(--mono);
+    cursor: pointer;
+  }
+
+  .out {
+    padding: 0.2rem var(--code) 1rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.notes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem 2rem;
+  padding: 0.9rem var(--code);
+  border-bottom: 1px solid var(--grout);
+
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1.2rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-size: 0.9375rem;
+  }
+
+  legend {
+    float: left;
+    margin-right: 1.2rem;
+    padding: 0;
+    color: var(--ink-soft);
+  }
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+
+  input {
+    width: 1.05rem;
+    height: 1.05rem;
+    margin: 0;
+    accent-color: var(--note);
+  }
+}
+
+:is(.note, .notes-bar label) {
+  &.is-fails { --note: var(--terracotta); }
+  &.is-gone,
+  &.is-result { --note: var(--verdigris); }
+  &.is-sped { --note: var(--lapis); }
+}
+
+/* Read out when a button changes the program; sighted readers can see it. */
+.notes-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.notes-code {
+  padding: 0.8rem 0;
+}
+
+.notes-row {
+  padding: 0.1rem var(--code);
+
+  &.is-breaking {
+    background: color-mix(in oklab, var(--terracotta) 11%, transparent);
+  }
+
+  /* A long line wraps to just inside its own indent. */
+  code {
+    display: block;
+    padding: 0 0 0 var(--in);
+    text-indent: calc(-1 * var(--in));
+    background: none;
+    color: var(--ink);
+    font: 0.875rem / 1.7 var(--mono);
+    font-variant-ligatures: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  ul {
+    padding: 0.1rem 0 0.5rem 1.6rem;
+  }
+}
+
+.note {
+  margin: 0;
+  color: var(--ink);
+  font: 0.9375rem / 1.6 var(--sans);
+
+  b {
+    color: var(--note);
+    font-weight: 600;
+  }
+
+  &.is-gone {
+    color: var(--ink-soft);
+  }
+}
+
+.notes[data-show] {
+  &:not([data-show~="fails"]) :is(.note.is-fails, .note.is-gone),
+  &:not([data-show~="result"]) .note.is-result,
+  &:not([data-show~="sped"]) .note.is-sped {
+    display: none;
+  }
+}
+
+.notes-rest {
+  padding: 0 var(--code) 0.8rem !important;
+}
+
+.notes-about {
+  padding: 0.8rem var(--code);
+  border-top: 1px solid var(--grout);
+  font-size: 0.9375rem;
+
+  p {
+    margin: 0;
+    padding: 0.15rem 0;
+  }
+
+  b {
+    font-weight: 600;
+  }
+
+  code {
+    padding: 0.1rem 0.45rem;
+    background: color-mix(in oklab, var(--ochre) 32%, var(--slab));
+    font: 0.875rem/1.5 var(--mono);
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Side by side once there is room for the code and a sentence. */
+@container (min-width: 58rem) {
+  .notes-row {
+    display: grid;
+    grid-template-columns: 33rem minmax(0, 1fr);
+    gap: 1.5rem;
+
+    ul {
+      padding: 0 0 0.3rem;
+    }
+  }
+}
+
+.playground-out .notes {
+  margin: 1rem 0;
+}
+
 /* ---------- Playground ---------- */
 
 .playground {

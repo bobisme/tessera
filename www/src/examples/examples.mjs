@@ -24,6 +24,18 @@ const SPEC = (extra, body) => `pub podium(times)
 ${extra}  ← ${body}
 `;
 const ORDERED = "    ensures result nondecreasing\n";
+// The annotated program on the landing page, with clauses added to its spec.
+const TIMES = (...clauses) => {
+  const body = `  total ← sum times
+  ⟨ average: total ÷ length times
+    fastest: times → sort → take 3
+    common: frequencies times → keysByCount(desc) → take 3 ⟩
+`;
+  if (!clauses.length) return `report(times) ←\n${body}`;
+  return `report(times)\n  spec\n${clauses.map((clause) => `    requires times ${clause}\n`).join("")}  ←\n${body.replace(/^/gm, "  ").trimEnd()}\n`;
+};
+export const NOTES = TIMES();
+const noted = (...clauses) => ({ files: { "report.tes": TIMES(...clauses) }, args: "check report.tes --find-failure --no-lean", exit: 1 });
 export const DAY1 = `solve(xs) ←
   counts ← frequencies xs
   ⟨ most:  counts → keysByCount(desc) → take 3 → product
@@ -357,6 +369,11 @@ property "a sorted prefix is never longer than the input"
     },
     args: "test average.tes",
   },
+  notes: noted(),
+  "notes-length": noted("length ≥ 3"),
+  "notes-distinct": noted("distinct-count ≥ 3"),
+  "notes-both": noted("length ≥ 3", "distinct-count ≥ 3"),
+  "notes-effects": { files: { "report.tes": NOTES }, args: "effects report.tes" },
   mutate: {
     files: {
       "postage.tes": `pub postage(grams: Int) → Int ←

@@ -588,6 +588,27 @@ impl Linked {
         Some((origin.file.as_deref()?, origin.line))
     }
 
+    /// Rewrite the first `line N` on each line of a report about `source` to
+    /// where that code was written. Lines outside `file` also name their file.
+    pub fn original_lines(&self, file: &std::path::Path, report: &str) -> String {
+        let rewrite = |text: &str| {
+            let (before, rest) = text.split_once("line ")?;
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let (path, line) = self.origin(rest[..digits].parse().ok()?)?;
+            let place = if path == file {
+                String::new()
+            } else {
+                format!("{}:", path.display())
+            };
+            Some(format!("{before}{place}line {line}{}", &rest[digits..]))
+        };
+        report
+            .split('\n')
+            .map(|text| rewrite(text).unwrap_or_else(|| text.to_owned()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub(crate) fn observation_span(&self, span: &SourceSpan) -> Option<SourceSpan> {
         if let Some(file) = &self.standalone {
             let mut span = span.clone();

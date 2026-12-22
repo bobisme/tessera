@@ -37,6 +37,8 @@ bun run record
 
 Set `TESSERA` to use another binary. Examples marked `lean: true` need Lean 4.36.0 on `PATH`; without it they keep their last recording.
 
+The notes beside the program on the landing page come from the `notes…` examples. `src/live/notes.mjs` puts the compiler's conditions in plainer words, and shows any it doesn't know as they are.
+
 ## Before publishing
 
 ```sh

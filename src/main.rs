@@ -45,11 +45,17 @@ fn load(path: &str) -> Result<tessera::Graph, String> {
     tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))
 }
 
+/// What `check` runs on each program: its label, graph, whether it is the
+/// selected entry, its source ID and edition, and a function that turns line
+/// numbers in a report into those of the file it was written in.
+type CheckedProgram<'a> =
+    dyn FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str, &dyn Fn(&str) -> String) + 'a;
+
 fn check_sources(
     path: &str,
     requested: Option<&str>,
     require_entry: bool,
-    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str),
+    check: &mut CheckedProgram,
 ) -> Result<(), String> {
     use tessera::modules::{Project, Workspace};
     let file = std::path::Path::new(path);
@@ -82,7 +88,7 @@ fn check_sources(
                 requested.unwrap_or(tessera::modules::EDITION),
             )?;
             let id = tessera::modules::standalone_source_id(edition, &text);
-            check(path, graph, true, id, edition);
+            check(path, graph, true, id, edition, &str::to_owned);
             return Ok(());
         }
     }
@@ -98,7 +104,7 @@ fn check_sources(
 fn check_project(
     project: &tessera::modules::Project,
     require_entry: bool,
-    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str),
+    check: &mut CheckedProgram,
     mut note: impl FnMut(&str),
 ) -> Result<(), String> {
     let mut incomplete = vec![];
@@ -285,6 +291,7 @@ fn check_project(
                 selected,
                 project.verification_id(&target)?,
                 resolved.module.edition,
+                &|report| linked.original_lines(source, report),
             );
         }
     }
@@ -402,9 +409,12 @@ fn check(args: &[String]) -> Result<(), String> {
             path,
             edition,
             input.is_some() || reference.is_some() || find_failure,
-            |path, graph, selected, source_id, edition| {
+            &mut |path, graph, selected, source_id, edition, original| {
                 ui.file(path);
-                let analysis = graph.analyze();
+                let mut analysis = graph.analyze();
+                for text in analysis.guards.iter_mut().chain(&mut analysis.contracts) {
+                    *text = original(text);
+                }
                 ui.analysis(&graph, &analysis);
                 let mut failed =
                     analysis.safety == tessera::Safety::Impossible || analysis.unresolved > 0;
@@ -412,7 +422,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     match graph.find_failure() {
                         Ok(message) => ui.success(&message),
                         Err(message) => {
-                            ui.failure(&message);
+                            ui.failure(&original(&message));
                             failed = true;
                         }
                     }
@@ -421,7 +431,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     match graph.run_output(xs.clone(), false) {
                         Ok(value) => ui.sample(&value),
                         Err(e) => {
-                            ui.failure(&format!("Sample failed: {e}"));
+                            ui.failure(&original(&format!("Sample failed: {e}")));
                             failed = true;
                         }
                     }

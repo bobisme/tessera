@@ -24,7 +24,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         crate::check_project(
             project,
             false,
-            |label, graph, _, source_id, edition| {
+            &mut |label, graph, _, source_id, edition, _| {
                 let analysis = graph.analyze();
                 if analysis.safety == Safety::Impossible || analysis.unresolved != 0 {
                     failures.push(format!("{label}: impossible or unresolved graph"));

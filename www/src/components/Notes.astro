@@ -1,0 +1,67 @@
+---
+// A program with everything the compiler knows about it beside each line. The
+// buttons add clauses to its spec. Every combination is recorded output, so
+// nothing has to download before they work.
+import outputs from "../examples/outputs.json";
+import { examples } from "../examples/examples.mjs";
+import { notesHtml, parseNotes } from "../live/notes.mjs";
+
+const recorded = outputs as Record<string, string>;
+const ids = ["notes", "notes-length", "notes-distinct", "notes-both"];
+const reports = ids.map((id) => {
+  const report = parseNotes((examples as Record<string, any>)[id].files["report.tes"], recorded[id], recorded["notes-effects"]);
+  if (!report) throw new Error(`can't draw the notes for ${id}`);
+  return report;
+});
+---
+
+<figure class="notes" data-notes data-show="fails">
+  <div class="notes-bar" data-controls hidden>
+    <div class="buttons" role="group" aria-label="Limit the input" data-fixes>
+      <button type="button" aria-pressed="false" data-fix="1">Require 3 or more times</button>
+      <button type="button" aria-pressed="false" data-fix="2">Require 3 different times</button>
+    </div>
+    <fieldset data-layers>
+      <legend>Show</legend>
+      <label class="is-fails"><input type="checkbox" value="fails" checked /> Can fail</label>
+      <label class="is-result"><input type="checkbox" value="result" checked /> True of the result</label>
+      <label class="is-sped"><input type="checkbox" value="sped" checked /> Made faster</label>
+    </fieldset>
+  </div>
+  <p class="notes-status" role="status" data-status></p>
+  <div>
+    {
+      reports.map((report, i) => (
+        <div data-state={i} hidden={i > 0}>
+          <Fragment set:html={notesHtml(report, i ? reports[0] : undefined)} />
+          <details>
+            <summary>The compiler’s own report</summary>
+            <pre class="out" tabindex="0">{`$ tessera ${(examples as Record<string, any>)[ids[i]].args}\n${recorded[ids[i]]}`}</pre>
+          </details>
+        </div>
+      ))
+    }
+  </div>
+</figure>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-notes]").forEach((root) => {
+    const controls = root.querySelector<HTMLElement>("[data-controls]")!;
+    const fixes = [...root.querySelectorAll<HTMLButtonElement>("[data-fix]")];
+    const layers = [...root.querySelectorAll<HTMLInputElement>("[data-layers] input")];
+    const draw = () => {
+      const chosen = fixes.reduce((sum, node) => sum + (node.ariaPressed === "true" ? Number(node.dataset.fix) : 0), 0);
+      for (const node of root.querySelectorAll<HTMLElement>("[data-state]")) node.hidden = Number(node.dataset.state) !== chosen;
+      root.dataset.show = layers.filter((node) => node.checked).map((node) => node.value).join(" ");
+    };
+    for (const node of fixes)
+      node.addEventListener("click", () => {
+        node.ariaPressed = String(node.ariaPressed !== "true");
+        draw();
+        root.querySelector("[data-status]")!.textContent = root.querySelector("[data-state]:not([hidden]) .notes-witness")?.textContent ?? "";
+      });
+    for (const node of layers) node.addEventListener("change", draw);
+    draw();
+    controls.hidden = false;
+  });
+</script>

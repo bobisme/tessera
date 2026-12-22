@@ -205,3 +205,51 @@ fn batch_lean_and_recovery() {
     assert_eq!(out.matches("Status: failed").count(), 1);
     assert!(out.ends_with("Status: requested checks passed\n"));
 }
+
+#[test]
+fn reports_lines_as_written_below_a_spec() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.tes");
+    let source = "\
+# A comment, so that nothing starts on line 1.
+pub report(xs)
+  spec
+    requires xs length ≥ 3
+    requires xs nonempty
+  ←
+    total ← sum xs
+    ⟨ total: total
+      counts: frequencies xs → keysByCount(desc) → take 3 ⟩
+";
+    std::fs::write(&file, source).unwrap();
+    let result = cli()
+        .args(["--no-lean", "--find-failure"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let out = String::from_utf8(result.stdout).unwrap();
+    for expected in [
+        "assumed: line 4: requires input length ≥ 3",
+        "assumed: line 5: requires input nonempty",
+        "\n  line 7, %1: Sum of",
+        "\n  line 9, %",
+        "Failure witness: [0, 0, 0]\n  line 9: take 3",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
+fn names_the_file_of_a_condition_in_an_imported_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("totals.tes"),
+        "# Totals\n\npub total(xs) ← sum xs\n",
+    )
+    .unwrap();
+    let file = dir.path().join("report.tes");
+    std::fs::write(&file, "use totals (total)\n\npub report(xs) ← total(xs)\n").unwrap();
+    let result = cli().arg("--no-lean").arg(&file).output().unwrap();
+    let out = String::from_utf8(result.stdout).unwrap();
+    assert!(out.contains("totals.tes:line 3, %1: Sum of"), "{out}");
+}
