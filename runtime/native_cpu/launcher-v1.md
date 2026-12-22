@@ -237,6 +237,12 @@ The `bytes-extend` feature adds `nc_bytes_extend_v1`, which takes an owner of
 bytes and appends to it. `bytes_layout.rs` gives the allocation of an owner,
 so only `nc_bytes_release_v1` may free one.
 
+The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
+which exchange an owned collection with the one in a lane of a block. They
+take both owners and return both, also when they refuse. A lane may afterwards
+hold the address of a separate allocation, which only the helpers of the same
+package can read and release.
+
 The `text-extend` feature adds `nc_utf8_extend_v1`, the same for text. An owner
 of text has the allocation of an owner of bytes, and `nc_utf8_release_v1` frees
 it.

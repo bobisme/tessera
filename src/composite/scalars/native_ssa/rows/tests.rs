@@ -611,6 +611,51 @@ fn tables_keep_first_positions_and_last_values() {
     );
 }
 
+/// Values leave their map for an update and come back. Refusing each allocation
+/// in turn covers those between the two, where the map has a hole. A value of
+/// 100 items has its own block, and one of a few items does not.
+#[test]
+fn moved_values_are_released_once_after_every_refusal() {
+    let program =
+        "type G ← ⟨name: String ∥ items: Seq Int ∥ words: Seq String ∥ inner: Map Int (Seq Int)⟩
+none() : () → Seq Int ← []
+one(x) : Int → Seq Int ← [x]
+word(s) : String → Seq String ← [s]
+long(n) : Int → Seq Int ← iterate(s ↦ seq.append(s, one(n)), n, none())
+push(m, k, n) : Map String G × String × Int → Map String G ←
+  g ← c.mapGet(k, m)
+  items ← seq.append(g.items, long(3))
+  inner ← c.mapUpdate(items[n], o ↦ Some(seq.append(getOr(o, none()), long(4))), g.inner)
+  c.mapInsert(k, ⟨g ∥ items: items ∥ words: seq.append(g.words, word(g.name)) ∥ inner: inner⟩, m)
+main(k, n) : String × Int → ⟨a: Seq Int ∥ b: Seq String ∥ c: Seq Int ∥ d: Int⟩ ←
+  g ← ⟨name: k ∥ items: long(n) ∥ words: word(k) ∥ inner: c.mapFromEntries([(n, long(n))])⟩
+  m ← iterate(m ↦ push(m, k, n - 1), 3, c.mapFromEntries([(\"a\", g), (\"b\", g)]))
+  end ← c.mapGet(\"a\", m)
+  ⟨a: end.items ∥ b: end.words ∥ c: c.mapGet(n, end.inner) ∥ d: length(c.mapGet(\"b\", m).items)⟩
+";
+    for n in [2, 100] {
+        compare_in(
+            true,
+            &format!("{HEAD}{program}"),
+            &["String", "Int"],
+            &[
+                ("⟨a: ", "Seq Int"),
+                (", b: ", "Seq String"),
+                (", c: ", "Seq Int"),
+                (", d: ", "Int"),
+            ],
+            "⟩",
+            // An absent key, a failure while the value is out, and success.
+            &[
+                json!(["z", n]),
+                json!(["a", 0]),
+                json!(["b", n]),
+                json!(["a", n]),
+            ],
+        );
+    }
+}
+
 /// Mutate every point where an owner or a borrow changes hands. The verifier
 /// alone, without running anything, must reject each result.
 #[test]

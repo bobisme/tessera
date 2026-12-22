@@ -221,6 +221,7 @@ impl<'a> Lowering<'a> {
                 let mut args = vec![source];
                 args.extend(self.key(builder, *block, item, key, metadata)?);
                 let found = builder.emit(*block, Op::Call(callee, args), metadata.clone())?;
+                self.found_row(found[0], key);
                 let Some(absent) = value else {
                     return Ok(vec![found[1]]);
                 };
@@ -473,14 +474,14 @@ impl<'a> Lowering<'a> {
         refused: SiteId,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let table = self.value(self.plan.steps[index].src);
+        let mut table = self.value(self.plan.steps[index].src);
         let shape = self.layouts().shape(item);
         // The key comes first; a table's value is the rest of its row.
         let (_, value_shape) = match shape {
             Shape::Product(fields) => (&fields[0], &fields[1]),
             _ => (shape, &Shape::Empty),
         };
-        let (value, tag) = match update {
+        let (mut value, tag) = match update {
             Update::Remove => (None, None),
             Update::Insert(None) => (Some(vec![]), None),
             Update::Insert(Some(slot)) => (
@@ -502,7 +503,21 @@ impl<'a> Lowering<'a> {
         };
         let mut others = value.clone().unwrap_or_default();
         others.push(self.value(key));
-        let owner = self.takes(builder, table, &others, self.after(index));
+        let at = self.after(index);
+        let opened = self.opened(table, index);
+        let mut owner = opened.or_else(|| self.takes(builder, table, &others, at));
+        if owner.is_none() && self.replaces(builder, table, &others, at) {
+            let mut live = vec![table];
+            live.append(&mut others);
+            if self.move_out(builder, block, &mut live, 0, at, true, refused, metadata)? {
+                table = live[0];
+                others = live.split_off(1);
+                if let Some(value) = &mut value {
+                    value.copy_from_slice(&others[..others.len() - 1]);
+                }
+                owner = self.takes(builder, table, &others, at);
+            }
+        }
         if owner.is_none() && self.layouts().small(item) {
             let Schema::Small(schema) = self.layouts().schema(item) else {
                 unreachable!("small layout")
@@ -550,6 +565,12 @@ impl<'a> Lowering<'a> {
             self.collection_owners[owner].1 = result;
             return Ok(vec![result]);
         };
+        // A new value for a lane that was moved out moves in.
+        let moved: Vec<_> = if opened.is_some() {
+            self.moves_in(builder, table, &value, &others, at)
+        } else {
+            vec![None; value.len()]
+        };
         let place = |this: &Self, builder: &mut Builder<'_>, block: &mut BlockId| {
             let mut args = vec![taken];
             args.extend(this.schema(builder, *block, item, metadata)?);
@@ -558,16 +579,42 @@ impl<'a> Lowering<'a> {
             let result = builder.emit(*block, call, metadata.clone())?;
             guard(builder, block, result[2], refused, metadata)?;
             let sites = [refused, refused];
-            let [table, row] = [result[0], result[1]];
-            this.write_lanes(
-                builder, block, table, shape, 1, row, &value, sites, metadata,
-            )?;
-            Ok::<_, Error>(table)
+            let [mut table, row] = [result[0], result[1]];
+            // The table, and what is left in place of each value it took.
+            let mut results = vec![];
+            for (at, (cell, moved)) in value.chunks(1).zip(&moved).enumerate() {
+                if moved.is_some() {
+                    let lane = int(builder, *block, at as i64 + 1, metadata)?;
+                    let place = [table, row, lane, cell[0]];
+                    let swapped = this.swap(builder, block, place, refused, metadata)?;
+                    table = swapped[0];
+                    results.push(swapped[1]);
+                } else {
+                    this.write_lanes(
+                        builder,
+                        block,
+                        table,
+                        shape,
+                        at + 1,
+                        row,
+                        cell,
+                        sites,
+                        metadata,
+                    )?;
+                }
+            }
+            results.insert(0, table);
+            Ok::<_, Error>(results)
         };
+        let owners: Vec<_> = std::iter::once(owner)
+            .chain(moved.iter().copied().flatten())
+            .collect();
         let Some(tag) = tag else {
-            let result = place(self, builder, block)?;
-            self.collection_owners[owner].1 = result;
-            return Ok(vec![result]);
+            let results = place(self, builder, block)?;
+            for (&owner, &result) in owners.iter().zip(&results) {
+                self.collection_owners[owner].1 = result;
+            }
+            return Ok(results[..1].to_vec());
         };
         let zero = int(builder, *block, 0, metadata)?;
         let present = one(
@@ -578,22 +625,29 @@ impl<'a> Lowering<'a> {
         )?;
         let mut yes = builder.block(&[], metadata.clone())?;
         let mut no = builder.block(&[], metadata.clone())?;
-        let join = builder.block(&[Type::ROWS], metadata.clone())?;
+        let types: Vec<_> = owners
+            .iter()
+            .map(|&at| self.collection_owners[at].0)
+            .collect();
+        let join = builder.block(&types, metadata.clone())?;
         builder.terminate(
             *block,
             Terminator::Branch(present, Edge::new(yes, []), Edge::new(no, [])),
             metadata.clone(),
         )?;
         let inserted = place(self, builder, &mut yes)?;
-        let removed = remove(builder, &mut no, nested)?;
-        for (end, result) in [(yes, inserted), (no, removed)] {
-            let jump = Terminator::Jump(Edge::new(join, [result]));
+        let mut removed = vec![remove(builder, &mut no, nested)?];
+        removed.extend(owners[1..].iter().map(|&at| self.collection_owners[at].1));
+        for (end, results) in [(yes, inserted), (no, removed)] {
+            let jump = Terminator::Jump(Edge::new(join, results));
             builder.terminate(end, jump, metadata.clone())?;
         }
         *block = join;
-        let result = builder.params(join)?[0];
-        self.collection_owners[owner].1 = result;
-        Ok(vec![result])
+        let results = builder.params(join)?.to_vec();
+        for (&owner, &result) in owners.iter().zip(&results) {
+            self.collection_owners[owner].1 = result;
+        }
+        Ok(results[..1].to_vec())
     }
 
     /// Concatenate a static list of parts: into the first one when nothing
@@ -606,9 +660,28 @@ impl<'a> Lowering<'a> {
         spec: &Concat<'_>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let parts: Vec<_> = spec.parts.iter().map(|&slot| self.value(slot)).collect();
+        let mut parts: Vec<_> = spec.parts.iter().map(|&slot| self.value(slot)).collect();
+        let at = self.after(index);
+        let takes = |this: &Self, builder: &Builder<'_>, parts: &[ValueId]| {
+            this.takes(builder, parts[0], &parts[1..], at)
+        };
+        let mut owner = takes(self, builder, &parts);
+        if owner.is_none()
+            && self.replaces(builder, parts[0], &parts[1..], at)
+            && self.move_out(
+                builder,
+                block,
+                &mut parts,
+                0,
+                at,
+                true,
+                spec.refused,
+                metadata,
+            )?
+        {
+            owner = takes(self, builder, &parts);
+        }
         let (first, rest) = parts.split_first().expect("a list of parts");
-        let owner = self.takes(builder, *first, rest, self.after(index));
         if owner.is_none()
             && let Some(flatten) = spec.flatten
         {

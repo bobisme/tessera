@@ -75,10 +75,13 @@ pub(crate) enum Helper {
     OrderSpan,
     Pick,
     PickSpan,
+    /// Exchange an owned collection with the one in a lane.
+    Swap,
+    SwapSpan,
 }
 
 impl Helper {
-    const ALL: [Self; 51] = [
+    const ALL: [Self; 53] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -130,6 +133,8 @@ impl Helper {
         Self::OrderSpan,
         Self::Pick,
         Self::PickSpan,
+        Self::Swap,
+        Self::SwapSpan,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -341,6 +346,23 @@ impl Helper {
                 &[WORDS, FLAG],
                 BUILD,
             ),
+            Self::Swap => (
+                "nc_rows_swap_v1",
+                &[TAKEN, INT, INT, TAKEN],
+                &[OWNER, OWNER, FLAG],
+                WRITE,
+            ),
+            Self::SwapSpan => (
+                "nc_rows_swap_span_v1",
+                &[
+                    TAKEN,
+                    INT,
+                    INT,
+                    (super::sequence::BUFFER, Param::Take(Owner::Unique)),
+                ],
+                &[OWNER, WORDS, FLAG],
+                WRITE,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -425,22 +447,33 @@ pub(crate) fn uses_nested(module: Verified<'_>) -> bool {
         .iter()
         .position(|helper| *helper == Helper::Make)
         .expect("listed helper");
-    let names: Vec<_> = Helper::ALL[first..].iter().map(|h| h.spec().0).collect();
-    let nested: Vec<_> = module
+    let mut names: Vec<_> = Helper::ALL[first..].iter().map(|h| h.spec().0).collect();
+    names.push("nc_seq_i64_extend_v1");
+    calls(module, &names)
+}
+
+/// Whether the module moves a nested collection out of its block.
+pub(crate) fn uses_moves(module: Verified<'_>) -> bool {
+    calls(
+        module,
+        &[Helper::Swap, Helper::SwapSpan].map(|h| h.spec().0),
+    )
+}
+
+/// Whether the module calls one of these helpers. The value profile declares
+/// some of them without a call.
+fn calls(module: Verified<'_>, names: &[&str]) -> bool {
+    let named: Vec<_> = module
         .functions
         .iter()
-        .map(|f| {
-            let name = f.name.as_str();
-            f.body.is_none() && (name == "nc_seq_i64_extend_v1" || names.contains(&name))
-        })
+        .map(|f| f.body.is_none() && names.contains(&f.name.as_str()))
         .collect();
-    // The value profile declares these helpers whether or not it calls them.
     module.functions.iter().any(|f| {
         f.body.iter().flat_map(|body| &body.blocks).any(|block| {
             block
                 .instructions
                 .iter()
-                .any(|i| matches!(i.op, super::Op::Call(callee, _) if nested[callee.0]))
+                .any(|i| matches!(i.op, super::Op::Call(callee, _) if named[callee.0]))
         })
     })
 }

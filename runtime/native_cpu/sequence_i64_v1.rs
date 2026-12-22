@@ -78,6 +78,18 @@ fn layout(capacity: u64) -> Option<alloc::Layout> {
     alloc::Layout::array::<i64>(words).ok()
 }
 
+/// Copy a span into an owner with room for as many items again:
+/// `(address, count, refused)`.
+#[allow(dead_code)] // Some fixtures link this file alone.
+pub(super) unsafe fn copy_to_grow([address, len]: [u64; 2]) -> [u64; 3] {
+    let [copy, _, refused] = unsafe { allocate(len.saturating_mul(2)) };
+    if refused != 0 || len == 0 {
+        return [0, 0, refused];
+    }
+    unsafe { copy_words(address, copy, len) };
+    [copy, len, 0]
+}
+
 unsafe fn release(address: u64, len: u64) {
     if len != 0 {
         let start = unsafe { (address as *mut u64).sub(1) };

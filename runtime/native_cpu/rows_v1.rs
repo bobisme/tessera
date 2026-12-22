@@ -16,6 +16,12 @@
 //! The distance survives a move, so the address of those words and the count
 //! are a borrowed handle that every reader accepts.
 //!
+//! A large nested collection that an update moved into a block keeps its own
+//! allocation. Its lane then holds the address, marked by [`APART`], and the
+//! block releases it. Only [`nc_rows_swap_v1`] and its twin make such lanes,
+//! and only in the rows of a root. A copy always lays them out in its arena, so
+//! two blocks never share storage.
+//!
 //! A table's rows are followed by its hash index: `slots` words, a power of
 //! two of at least twice the row capacity, each zero or a row number plus one,
 //! found by linear probing. The index is part of the block, so it has the same
@@ -51,6 +57,12 @@ const NESTED_HEADER: usize = 2;
 const TABLE: u64 = 1 << 62;
 /// Schema bit of a collection inside another one's arena.
 const NESTED: u64 = 1 << 63;
+/// Schema bit of a root block that may hold collections apart.
+const HOLDS: u64 = 1 << 61;
+/// Bit of the first word of a lane whose collection has its own allocation.
+const APART: u64 = 1 << 63;
+/// A nested collection below this many bytes moves into the arena.
+const SMALL: usize = 512;
 const INT: u64 = 1;
 pub(super) const RUNE: u64 = 2;
 pub(super) const STRING: u64 = 3;
@@ -83,7 +95,7 @@ fn kinds(schema: u64) -> [u64; 2] {
 }
 
 fn entry(schema: u64) -> Option<u64> {
-    let entry = schema & !(TABLE | NESTED);
+    let entry = schema & !(TABLE | NESTED | HOLDS);
     (entry >= 16).then_some(entry)
 }
 
@@ -270,6 +282,8 @@ pub(super) struct Rows<'a> {
     /// Arena bytes in use; zero for a nested collection, which cannot tell.
     used: usize,
     nested: bool,
+    /// Whether some lanes may be [`APART`].
+    holds: bool,
     borrow: PhantomData<&'a [u64]>,
 }
 
@@ -285,6 +299,7 @@ impl<'a> Rows<'a> {
             arena: ptr::null(),
             used: 0,
             nested: false,
+            holds: false,
             borrow: PhantomData,
         };
         if count == 0 {
@@ -307,7 +322,8 @@ impl<'a> Rows<'a> {
         }
         let [_, arena, used, _, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
         Self {
-            schema,
+            schema: schema & !HOLDS,
+            holds: schema & HOLDS != 0,
             len,
             capacity: capacity as usize,
             cells: unsafe { block.add(HEADER) },
@@ -328,6 +344,7 @@ impl<'a> Rows<'a> {
             arena: ptr::null(),
             used: 0,
             nested: true,
+            holds: false,
             borrow: PhantomData,
         }
     }
@@ -388,11 +405,40 @@ impl<'a> Rows<'a> {
     fn handle(self, row: usize, at: usize) -> [u64; 2] {
         match self.word(row, at + 1) {
             0 => [0, 0],
-            count => {
-                let start = self.word(row, at) as usize;
-                [unsafe { self.arena.add(start) } as u64, count]
-            }
+            count => match self.word(row, at) {
+                apart if apart & APART != 0 => [apart & !APART, count],
+                start => [unsafe { self.arena.add(start as usize) } as u64, count],
+            },
         }
+    }
+
+    /// Whether this lane holds a collection with its own allocation.
+    fn apart(self, row: usize, lane: Lane) -> bool {
+        self.holds
+            && matches!(lane.kind, SPAN | SEQUENCE | INDEXED)
+            && self.word(row, lane.at) & APART != 0
+    }
+
+    /// Release the collections of a row that have their own allocation.
+    #[cold]
+    unsafe fn release_apart(self, row: usize) {
+        for lane in lanes(self.schema).filter(|&lane| self.apart(row, lane)) {
+            unsafe { release_nested(lane.kind, self.handle(row, lane.at)) };
+        }
+    }
+
+    /// Arena bytes that this lane occupies, with their padding.
+    fn stored_bytes(self, row: usize, lane: Lane) -> usize {
+        if self.apart(row, lane) {
+            0
+        } else {
+            self.lane_bytes(row, lane)
+        }
+    }
+
+    fn stored(self, row: usize) -> usize {
+        let bytes = |lane| self.stored_bytes(row, lane);
+        lanes(self.schema).map(bytes).sum()
     }
 
     fn child(self, row: usize, at: usize) -> Self {
@@ -511,6 +557,15 @@ impl<'a> Rows<'a> {
     }
 }
 
+unsafe fn release_nested(kind: u64, handle: [u64; 2]) {
+    let release = if kind == SPAN {
+        sequence_i64_v1::nc_seq_i64_release_v1
+    } else {
+        nc_rows_release_v1
+    };
+    unsafe { release(handle.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+}
+
 /// Reserved arena space under construction.
 struct Arena {
     base: *mut u8,
@@ -623,6 +678,7 @@ unsafe fn index_rows(
         arena,
         used: 0,
         nested: true,
+        holds: false,
         borrow: PhantomData,
     };
     // The index follows the cells that `rows` borrows.
@@ -696,7 +752,7 @@ impl Block {
         }
         let [found, arena, used, bytes, capacity, _] =
             unsafe { (address as *const [u64; HEADER]).read() };
-        let plain = found & !TABLE;
+        let plain = found & !(TABLE | HOLDS);
         let known = if schema == 0 {
             plain & NESTED == 0 && entry(plain).is_some()
         } else {
@@ -796,7 +852,8 @@ impl Block {
         let old = block_layout(rows.schema, rows.capacity).expect("runtime-owned extent");
         let words = rows.len * row_width(schema);
         let [_, arena, used, bytes, _, waste] = *self.header();
-        *grown.header() = [schema, arena, used, bytes, capacity as u64, waste];
+        let holds = if rows.holds { HOLDS } else { 0 };
+        *grown.header() = [schema | holds, arena, used, bytes, capacity as u64, waste];
         unsafe {
             ptr::copy_nonoverlapping(rows.cells, grown.cells(), words);
             alloc::dealloc(self.0[0] as *mut u8, old);
@@ -823,14 +880,23 @@ impl Block {
         if waste as usize <= (used as usize / 2).max(rows.len * width * 8) {
             return true;
         }
-        let bytes = rows.payload();
+        let bytes = lanes(rows.schema)
+            .filter(|lane| cell_width(lane.kind) == 2)
+            .map(|lane| {
+                let bytes = |row| rows.stored_bytes(row, lane);
+                (0..rows.len).map(bytes).sum::<usize>()
+            })
+            .sum();
         let Some(base) = (unsafe { resize_arena(ptr::null_mut(), 0, bytes) }) else {
             return false;
         };
         let mut arena = Arena { base, used: 0 };
         let cells = self.cells();
         for row in 0..rows.len {
-            for lane in lanes(rows.schema).filter(|lane| cell_width(lane.kind) == 2) {
+            for lane in lanes(rows.schema) {
+                if cell_width(lane.kind) != 2 || rows.apart(row, lane) {
+                    continue;
+                }
                 unsafe {
                     let cell = cells.add(row * width + lane.at);
                     arena.lane(cell, lane, rows, row, lane.at);
@@ -847,14 +913,100 @@ impl Block {
     }
 
     /// A lane of this exclusively held block and where to write it, after
-    /// counting the arena bytes of its present value as waste.
+    /// counting the arena bytes of its present value as waste. A value with its
+    /// own allocation is released and leaves an empty lane.
     fn replace(&mut self, row: usize, index: usize) -> Option<(*mut u64, Lane)> {
         let rows = self.view();
         let lane = rows.lane(row, index)?;
-        let waste = rows.lane_bytes(row, lane);
-        self.header()[5] += waste as u64;
         let cell = unsafe { self.cells().add(row * row_width(rows.schema) + lane.at) };
+        if rows.apart(row, lane) {
+            unsafe {
+                release_nested(lane.kind, rows.handle(row, lane.at));
+                cell.cast::<[u64; 2]>().write([0, 0]);
+            }
+        } else {
+            self.header()[5] += rows.lane_bytes(row, lane) as u64;
+        }
         Some((cell, lane))
+    }
+
+    /// Put an owned collection into a lane and return the one that was there
+    /// as an owner. `None` changes nothing and leaves both where they were.
+    fn swap(&mut self, row: usize, index: usize, value: [u64; 2]) -> Option<[u64; 2]> {
+        let lane = self.view().lane(row, index)?;
+        match lane.kind {
+            SPAN => self.exchange::<true>(row, lane, value),
+            SEQUENCE | INDEXED => self.exchange::<false>(row, lane, value),
+            _ => None,
+        }
+    }
+
+    fn exchange<const WORDS: bool>(
+        &mut self,
+        row: usize,
+        lane: Lane,
+        value: [u64; 2],
+    ) -> Option<[u64; 2]> {
+        let rows = self.view();
+        let cell = unsafe { self.cells().add(row * row_width(rows.schema) + lane.at) };
+        let present = rows.handle(row, lane.at);
+        let apart = rows.apart(row, lane);
+        let taken = if apart || present[1] == 0 {
+            present
+        } else if WORDS {
+            let [address, count, refused] = unsafe { sequence_i64_v1::copy_to_grow(present) };
+            if refused != 0 {
+                return None;
+            }
+            [address, count]
+        } else {
+            let child = rows.child(row, lane.at);
+            ManuallyDrop::new(Self::copy(child, child.len)?).0
+        };
+        // Whether the value goes into the arena, and its bytes there.
+        let bytes = if value[1] == 0 {
+            None
+        } else if WORDS {
+            Some(value[1] as usize * 8).filter(|&bytes| bytes < SMALL)
+        } else {
+            let given = unsafe { Rows::read(value[0], value[1]) };
+            let table = lane.kind == INDEXED;
+            // A table that came without its index has to be laid out again.
+            if table && given.schema & TABLE == 0 {
+                Some(given.nested_bytes(table))
+            } else if given.len < SMALL / 8 {
+                Some(given.nested_bytes(table)).filter(|&bytes| bytes < SMALL)
+            } else {
+                None
+            }
+        };
+        // Growing the arena would move what `rows` views.
+        let waste = rows.stored_bytes(row, lane);
+        if bytes.is_some_and(|bytes| !self.reserve(bytes + 7)) {
+            if !apart {
+                unsafe { release_nested(lane.kind, taken) };
+            }
+            return None;
+        }
+        self.header()[5] += waste as u64;
+        let words = if bytes.is_some() {
+            let words = self.write(|arena| unsafe {
+                if WORDS {
+                    arena.span(value)
+                } else {
+                    arena.collection(lane, Rows::read(value[0], value[1]))
+                }
+            });
+            unsafe { release_nested(lane.kind, value) };
+            words
+        } else if value[1] == 0 {
+            [0, 0]
+        } else {
+            self.header()[0] |= HOLDS;
+            [value[0] | APART, value[1]]
+        };
+        unsafe { cell.cast::<[u64; 2]>().write(words) };
+        Some(taken)
     }
 
     /// Copy a value into a lane of this exclusively held block.
@@ -990,12 +1142,19 @@ impl Block {
 
     /// Copy a whole collection, with room for `spare` more rows.
     fn copy(rows: Rows<'_>, spare: usize) -> Option<Self> {
-        if rows.nested {
-            return Self::gather(rows.schema, rows, 0..rows.len);
-        }
         let capacity = rows.len.checked_add(spare)?;
         let mut block = Self::with_capacity(rows.schema, rows.len, capacity)?;
         if rows.len == 0 {
+            return Some(block);
+        }
+        if rows.nested || rows.holds {
+            if spare != 0 && !block.reserve(rows.payload().checked_mul(2)?) {
+                return None;
+            }
+            if !block.append(0, rows, 0..rows.len) {
+                return None;
+            }
+            block.fill_index(0);
             return Some(block);
         }
         if !block.reserve(rows.used) {
@@ -1065,8 +1224,15 @@ impl Block {
             *self = Self([0, 0]);
             return;
         }
-        let waste = rows.row_bytes(row);
+        let waste = if rows.holds {
+            rows.stored(row)
+        } else {
+            rows.row_bytes(row)
+        };
         self.header()[5] += waste as u64;
+        if rows.holds {
+            unsafe { rows.release_apart(row) };
+        }
         let width = row_width(rows.schema);
         let cells = self.cells();
         let [words, slots] = extents(rows.schema, rows.capacity).expect("runtime-owned extent");
@@ -1309,6 +1475,15 @@ pub unsafe extern "C" fn nc_rows_release_v1(args: *const u64, _: *mut u64, _: *m
         let block = address as *mut u64;
         let [schema, arena, _, bytes, capacity, _] =
             unsafe { block.cast::<[u64; HEADER]>().read() };
+        if schema & HOLDS != 0 {
+            let rows = unsafe { Rows::read(address, count) };
+            for lane in lanes(rows.schema) {
+                for row in (0..rows.len).filter(|&row| rows.apart(row, lane)) {
+                    unsafe { release_nested(lane.kind, rows.handle(row, lane.at)) };
+                }
+            }
+        }
+        let schema = schema & !HOLDS;
         unsafe { resize_arena(arena as *mut u8, bytes as usize, 0) };
         let layout = block_layout(schema, capacity as usize).expect("runtime-owned extent");
         unsafe { alloc::dealloc(block.cast(), layout) };
@@ -1935,6 +2110,7 @@ macro_rules! typed_lanes {
 
 typed_lanes! {
     nc_rows_span_v1 = nc_rows_child_v1;
+    nc_rows_swap_span_v1 = nc_rows_swap_v1;
     nc_rows_f32_v1 = nc_rows_word_v1;
     nc_rows_f64_v1 = nc_rows_word_v1;
     nc_rows_set_span_v1 = nc_rows_set_child_v1;
@@ -1997,6 +2173,23 @@ pub unsafe extern "C" fn nc_rows_remove_v1(args: *const u64, out: *mut u64, _: *
         out.cast::<[u64; 3]>()
             .write([address, count, (!stored).into()])
     };
+    0
+}
+
+/// Take a block and a nested collection, and exchange that collection with the
+/// one in a lane: `(address, count, previous address, previous count,
+/// refused)`. A refusal returns both owners unchanged.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_swap_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, row, lane, value, items] = unsafe { args.cast::<[u64; 6]>().read() };
+    let mut block = ManuallyDrop::new(Block([address, count]));
+    let value = [value, items];
+    let previous = block.swap(row as usize, lane as usize, value);
+    let [address, count] = block.0;
+    let refused = previous.is_none().into();
+    let [previous, items] = previous.unwrap_or(value);
+    let result = [address, count, previous, items, refused];
+    unsafe { out.cast::<[u64; 5]>().write(result) };
     0
 }
 

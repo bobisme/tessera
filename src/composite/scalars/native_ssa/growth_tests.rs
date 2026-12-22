@@ -208,6 +208,112 @@ main(n) : Int → Int ←
     );
 }
 
+/// The sequence of one key in a map grows without copying what it holds.
+#[test]
+fn values_grow_inside_a_map() {
+    let start = "start() : () → Map Int (Seq Int) ← c.mapFromEntries([(0, one(1))])
+";
+    linear(
+        &format!(
+            "{start}main(n) : Int → Int ←
+  m ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m), n, start())
+  length(c.mapGet(0, m))
+"
+        ),
+        60,
+        |n| n + 1,
+    );
+    // Through an Option, for a key that may be absent, and with many keys. A
+    // value below 512 bytes is copied out of the arena and back, and the arena
+    // is copied when it grows or is compacted: at most twice that each.
+    for (keys, bytes) in [(1, 700), (1000, 2 * 2 * 512)] {
+        linear(
+            &format!(
+                "{start}push(m, i) : Map Int (Seq Int) × Int → Map Int (Seq Int) ←
+  c.mapUpdate(i - quotient(i, {keys}) × {keys}, o ↦ Some(seq.append(getOr(o, none()), one(i))), m)
+main(n) : Int → Int ←
+  s ← iterate(s ↦ (push(s.0, s.1), s.1 + 1), n, (start(), 0))
+  length(c.mapGet(0, s.0)) × 1000 + length(s.0)
+"
+            ),
+            bytes,
+            |n| (n / keys + 1) * 1000 + keys,
+        );
+    }
+}
+
+#[test]
+fn values_grow_in_records_in_a_map() {
+    // The other collection and the text of the record are not copied again,
+    // except that a text is copied once out and once back.
+    linear(
+        "type Group ← ⟨name: String ∥ items: Seq String ∥ old: Seq Int ∥ n: Int⟩
+word() : () → Seq String ← [\"word\"]
+push(s, i) : ⟨m: Map String Group ∥ n: Int⟩ × Int → ⟨m: Map String Group ∥ n: Int⟩ ←
+  g ← c.mapGet(\"key\", s.m)
+  next ← ⟨g ∥ items: seq.append(g.items, word()) ∥ n: g.n + 1⟩
+  ⟨s ∥ m: c.mapInsert(\"key\", next, s.m) ∥ n: s.n + i⟩
+main(n) : Int → Int ←
+  old ← iterate(s ↦ seq.append(s, one(1)), 1000, none())
+  ones ← iterate(s ↦ seq.append(s, one(1)), n, none())
+  start ← ⟨m: c.mapFromEntries([(\"key\", ⟨name: \"abc\" ∥ items: word() ∥ old: old ∥ n: 0⟩)]) ∥ n: 0⟩
+  s ← fold(push, start, ones)
+  g ← c.mapGet(\"key\", s.m)
+  length(g.items) + length(g.name) + length(g.old) + g.n + s.n
+",
+        700,
+        |n| 3 * n + 1004,
+    );
+}
+
+#[test]
+fn values_grow_in_a_map_in_a_map() {
+    let start = "type Inner ← Map Int (Seq Int)
+start() : () → Map Int Inner ← c.mapFromEntries([(1, c.mapFromEntries([(2, one(0))]))])
+";
+    linear(
+        &format!(
+            "{start}push(m) : Map Int Inner → Map Int Inner ←
+  inner ← c.mapGet(1, m)
+  c.mapInsert(1, c.mapInsert(2, seq.append(c.mapGet(2, inner), one(1)), inner), m)
+main(n) : Int → Int ←
+  m ← iterate(push, n, start())
+  length(c.mapGet(2, c.mapGet(1, m)))
+"
+        ),
+        700,
+        |n| n + 1,
+    );
+    linear(
+        &format!(
+            "{start}none2() : () → Inner ← c.mapFromEntries([(9, none())])
+inner(o) : Option Inner → Option Inner ←
+  Some(c.mapUpdate(2, p ↦ Some(seq.append(getOr(p, none()), one(1))), getOr(o, none2())))
+main(n) : Int → Int ←
+  m ← iterate(m ↦ c.mapUpdate(1, inner, m), n, start())
+  length(c.mapGet(2, c.mapGet(1, m)))
+"
+        ),
+        700,
+        |n| n + 1,
+    );
+}
+
+/// An older map, or the older value, is still read after the update.
+#[test]
+fn a_value_stays_in_a_map_that_is_read_again() {
+    copies(
+        "next(m) : Map Int (Seq Int) → Map Int (Seq Int) ←
+  t ← c.mapInsert(0, seq.append(c.mapGet(0, m), one(1)), m)
+  if length(c.mapGet(0, m)) > 1000000 then m else t
+main(n) : Int → Int ←
+  length(c.mapGet(0, iterate(next, n, c.mapFromEntries([(0, one(1))]))))
+",
+        8,
+        |n| n + 1,
+    );
+}
+
 #[test]
 fn an_old_value_read_after_its_update_is_copied() {
     // The next state is the longer of both, so the old one is still needed.
@@ -272,6 +378,16 @@ fn a_missed_read_refuses_the_build() {
         "main(n) : Int → Int ←\n  iterate(s ↦ (seq.append(s.0, one(s.1)), s.1 + length(s.0)), n, (none(), 0)).1\n",
         // A table, through an arm.
         "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, 1)])\n  t ← if n > 1 then c.mapInsert(2, 2, m) else m\n  length(c.mapEntries(t)) + length(c.mapEntries(m))\n",
+        // A value moved out of a map that is read after the update.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapInsert(n, seq.append(c.mapGet(n, m), one(2)), m)\n  length(c.mapGet(n, t)) + length(c.mapGet(n, m))\n",
+        // The same key is read between the move and the update.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← seq.append(c.mapGet(n, m), one(2))\n  t ← c.mapInsert(n, seq.append(s, c.mapGet(n, m)), m)\n  length(c.mapGet(n, t))\n",
+        // The moved value itself is read again.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  s ← c.mapGet(n, m)\n  t ← c.mapInsert(n, seq.append(s, one(2)), m)\n  length(c.mapGet(n, t)) + sum(s)\n",
+        // Another lane of the row is read again.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, (one(1), one(2)))])\n  p ← c.mapGet(n, m)\n  t ← c.mapInsert(n, (seq.append(p.0, one(2)), one(3)), m)\n  length(c.mapGet(n, t).0) + sum(p.1)\n",
+        // Moved out in one arm, and the map is read after the join.
+        "main(n) : Int → Int ←\n  m ← c.mapFromEntries([(n, one(1))])\n  t ← c.mapUpdate(n, o ↦ Some(seq.append(getOr(o, none()), one(2))), m)\n  length(c.mapGet(n, t)) + length(m)\n",
     ] {
         if let Err(refusal) = lowered(body) {
             panic!("{body}\n{refusal}");

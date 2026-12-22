@@ -108,6 +108,21 @@ main(xs, k) : Seq (String, {i}) × String → (Map String ({s}), Option ({s}), M
   (m, seen, n, c.mapRemove(k, n), m = c.multimapFromEntries(xs), c.mapInsert(k, nil(), m) = c.mapInsert(k, nil(), n), c.mapEntries(n))
 ";
 
+/// Values that grow inside a map: under one key, a new one and another one,
+/// from a map that is read again, by themselves, and past the size from which
+/// a value has its own block.
+const MOVE: &str = "push(m, k, v) : Map Int ({s}) × Int × {i} → Map Int ({s}) ←
+  c.mapUpdate(k, o ↦ Some(seq.append(getOr(o, nil()), one(v))), m)
+main(xs, y, n) : {s} × {i} × Int → (Map Int ({s}), Map Int ({s}), Map Int ({s}), {s}, Map Int ({s}), Bool, {i}) ←
+  a ← c.mapFromEntries([(0, xs), (1, nil())])
+  b ← iterate(m ↦ push(m, 0, y), n, a)
+  d ← push(push(b, 2, y), 0, y)
+  e ← iterate(m ↦ c.mapInsert(1, seq.append(c.mapGet(0, m), one(y)), m), 2, b)
+  f ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), c.mapGet(0, m)), m), 2, d)
+  g ← iterate(m ↦ c.mapInsert(0, seq.append(c.mapGet(0, m), one(c.mapGet(0, m)[0])), m), n, d)
+  (a, d, c.mapRemove(0, f), c.mapGet(1, e), g, b = d, c.mapGet(0, f)[n])
+";
+
 fn matrix(part: &str) -> Vec<(String, String, Vec<String>)> {
     let mut programs = Vec::new();
     for (name, item, [a, b, c]) in ITEMS {
@@ -136,6 +151,7 @@ fn matrix(part: &str) -> Vec<(String, String, Vec<String>)> {
             ("alias", ALIAS, calls([(a, 0), (c, 3), (b, -1)])),
             ("later", LATER, calls([(a, 0), (c, 1), (b, 3)])),
             ("table", TABLE, tables.collect()),
+            ("move", MOVE, calls([(a, 0), (c, 3), (b, 90)])),
         ] {
             if program == part {
                 let source = [COMMON, source]

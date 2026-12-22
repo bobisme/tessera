@@ -154,6 +154,8 @@ pub(super) struct Nested {
     pub(super) extend_span: FunctionId,
     pub(super) place: FunctionId,
     pub(super) remove: FunctionId,
+    pub(super) swap: FunctionId,
+    pub(super) swap_span: FunctionId,
 }
 
 impl Nested {
@@ -172,6 +174,8 @@ impl Nested {
             extend: declare(Helper::Extend)?,
             place: declare(Helper::Place)?,
             remove: declare(Helper::Remove)?,
+            swap: declare(Helper::Swap)?,
+            swap_span: declare(Helper::SwapSpan)?,
             extend_span: sequence::declare(sequence::Helper::Extend, module, contracts)?,
         })
     }

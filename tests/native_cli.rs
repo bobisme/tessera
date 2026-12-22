@@ -17,6 +17,8 @@ mod effects;
 mod files;
 #[path = "native_cli/flat.rs"]
 mod flat;
+#[path = "native_cli/moves.rs"]
+mod moves;
 #[path = "native_cli/nested.rs"]
 mod nested;
 #[path = "native_cli/programs.rs"]
@@ -442,6 +444,8 @@ on_each_backend! {
     value_flow,
     nested_values,
     nested_aliases,
+    nested_moves,
+    moved_values,
     nested_later_reads,
     nested_tables,
     contract_programs,
@@ -673,6 +677,17 @@ fn nested_values(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     nested::verify(packaged.root(), backend, path, &build);
+}
+
+fn nested_moves(packaged: &Packaged, backend: &str, path: &Path) {
+    nested_matrix(packaged, backend, path, "move");
+}
+
+fn moved_values(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    moves::verify(packaged.root(), backend, path, &build);
 }
 
 fn nested_aliases(packaged: &Packaged, backend: &str, path: &Path) {

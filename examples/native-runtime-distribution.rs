@@ -204,6 +204,7 @@ fn build_in(
             tessera::native_build::FLAT_TEXT_FEATURE.into(),
             tessera::native_build::FLAT_VALUES_FEATURE.into(),
             tessera::native_build::FLAT_NESTED_FEATURE.into(),
+            tessera::native_build::FLAT_MOVES_FEATURE.into(),
             tessera::native_build::FLAT_BYTES_FEATURE.into(),
             tessera::native_build::BYTES_EXTEND_FEATURE.into(),
             tessera::native_build::TEXT_EXTEND_FEATURE.into(),

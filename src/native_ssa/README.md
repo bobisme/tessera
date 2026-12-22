@@ -457,6 +457,26 @@ read that the analysis missed is a verification error and the build is
 refused. Programs that need nested rows or an update in place require a
 package with `flat-nested`.
 
+### Values that move out of a map
+
+`mapGet` returns a view into its map, so changing the found value would copy
+it out and `mapInsert` would copy it back. Instead `nc_rows_swap_v1` exchanges
+it with an empty owner, the update extends it in place, and a second exchange
+stores the result. A value of at least 512 bytes then has its own allocation,
+which its map releases; a smaller one is copied into the arena as before. A copy
+of the map always copies the content, so two maps never share storage.
+
+`lower/moves.rs` allows this only if every later read of the map is a
+`mapInsert` or `storeOptionalEntry` under the same key, at most one of them
+runs, and none is in a loop or guard that the move is outside of. Two keys
+are the same if they are one slot, equal constants, or the same field of the
+same value. Other fields of the row that are still needed move too, and a
+String is copied, since it has no room to grow. Anything else copies as before.
+
+The exchange takes the map. The one with the hole has no name in the program,
+so a read that the analysis missed refuses the build. The verifier does not
+check that the keys are the same. These programs require `flat-moves`.
+
 ## Ordered array reference path
 
 `Program::native_array` lowers the ranked plan or integer vector graph

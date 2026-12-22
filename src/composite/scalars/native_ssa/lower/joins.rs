@@ -9,7 +9,7 @@
 //! that nothing reads again. An update leaves its result in the owner's place;
 //! a join leaves an empty owner there. Slots that named the taken owner keep
 //! the dead name, so a read that `Uses` missed fails storage verification.
-use super::{Builder, Lowering, sequence};
+use super::{Builder, Lowering, moves::Moves, sequence};
 use crate::composite::scalars::native_ssa::uses::{Point, Uses};
 use crate::native_ssa::{
     BlockId, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
@@ -33,7 +33,7 @@ pub(super) struct Join {
 #[derive(Default)]
 pub(super) struct Ownership<'a> {
     /// Present in the profile whose updates and joins take owners.
-    uses: Option<&'a Uses>,
+    pub(super) uses: Option<&'a Uses>,
     contracts: Option<&'a Contracts>,
     /// The first name of an owner that an edge renamed.
     identity: BTreeMap<ValueId, ValueId>,
@@ -42,7 +42,9 @@ pub(super) struct Ownership<'a> {
     holders: BTreeMap<ValueId, Vec<(usize, usize)>>,
     /// Owners below this position belong to an enclosing region that needs
     /// them unchanged, such as the next iteration of a loop.
-    floor: usize,
+    pub(super) floor: usize,
+    /// Tables that a value was moved out of; see `moves.rs`.
+    pub(super) moves: Moves,
     /// The edges of each join that is not finished yet.
     open: BTreeMap<BlockId, Vec<Arrival>>,
 }
@@ -85,7 +87,7 @@ impl<'a> Lowering<'a> {
         self.ownership.uses.map(|uses| uses.end(step, block))
     }
 
-    fn identity(&self, value: ValueId) -> ValueId {
+    pub(super) fn identity(&self, value: ValueId) -> ValueId {
         *self.ownership.identity.get(&value).unwrap_or(&value)
     }
 
@@ -98,6 +100,7 @@ impl<'a> Lowering<'a> {
     }
 
     pub(super) fn restore_collection_owners(&mut self, owners: &[(Type, ValueId)]) {
+        self.restore_moved(owners);
         self.collection_owners.truncate(owners.len());
         self.name_collection_owners(owners.iter().map(|&(_, value)| value).collect());
     }
@@ -131,7 +134,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The slot lanes that may hold this owner or a view of it.
-    fn holders(&self, owner: ValueId) -> impl Iterator<Item = (usize, usize, ValueId)> {
+    pub(super) fn holders(&self, owner: ValueId) -> impl Iterator<Item = (usize, usize, ValueId)> {
         let holders = self.ownership.holders.get(&owner).into_iter().flatten();
         holders.filter_map(|&(slot, lane)| {
             let value = self.slots[slot].as_ref()?.get(lane)?;
@@ -182,7 +185,7 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    fn reads(&self, builder: &Builder<'_>, value: ValueId, owner: ValueId) -> bool {
+    pub(super) fn reads(&self, builder: &Builder<'_>, value: ValueId, owner: ValueId) -> bool {
         if !matches!(builder.ty(value), Type::Buffer(_)) {
             return false;
         }
@@ -274,6 +277,19 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<(), Error> {
         if let Some(copy) = join.copy {
+            for lane in 0..values.len() {
+                // Nothing in a slot follows an owner that an edge moves.
+                self.move_out(
+                    builder,
+                    &mut end,
+                    &mut values,
+                    lane,
+                    at,
+                    false,
+                    copy.refused(),
+                    metadata,
+                )?;
+            }
             let mut moved = BTreeSet::new();
             for (value, ty) in span_lanes(&mut values, &join.types, copy) {
                 let owner = self

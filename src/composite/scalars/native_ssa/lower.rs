@@ -18,6 +18,7 @@ mod byte_values;
 mod effects;
 mod elementwise;
 mod joins;
+mod moves;
 mod rows;
 mod sequences;
 mod sorting;

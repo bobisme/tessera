@@ -9,8 +9,9 @@
 //! state slot is bound anew by each iteration.
 use super::{
     super::{
-        Block, Plan, ScalarOp, Step, Sum, flow,
+        Block, Plan, ScalarOp, Step, Sum, TextOp, flow,
         patterns::{Projection, SumCase},
+        tables::TableOp,
     },
     aggregate::{Case, Shape},
 };
@@ -29,10 +30,15 @@ struct Region {
     step: usize,
     /// Whether no other region of that step runs after this one.
     exclusive: bool,
+    /// Whether the region leaves owners from outside it in place, because it
+    /// may run again or another region may follow.
+    held: bool,
 }
 
 struct Read {
     at: Point,
+    /// The step that reads, unless a region returns the value.
+    step: Option<usize>,
     lanes: Vec<bool>,
 }
 
@@ -81,6 +87,7 @@ impl Uses {
                     parent: None,
                     step: count,
                     exclusive: false,
+                    held: false,
                 }],
                 after: vec![start; count],
                 entry: vec![start; count],
@@ -112,22 +119,96 @@ impl Uses {
         if MISS_READS.get() {
             return false;
         }
-        self.reads[slot].iter().any(|read| {
+        self.later(slot, lane, point).next().is_some()
+    }
+
+    /// Whether an evaluation that has reached `point` may still read a lane,
+    /// or `None` if it may do so after leaving the region of `point`.
+    pub(super) fn read_within(&self, slot: usize, lane: usize, point: Point) -> Option<bool> {
+        if !self.read_after(slot, lane, point) {
+            return Some(false);
+        }
+        let mut later = self.later(slot, lane, point);
+        later
+            .all(|read| self.path(read.at.region).contains(&point.region))
+            .then_some(true)
+    }
+
+    fn later(&self, slot: usize, lane: usize, point: Point) -> impl Iterator<Item = &Read> {
+        self.reads[slot].iter().filter(move |read| {
             read.at.time > point.time
                 && read.lanes[lane]
                 && !self.exclusive(point.region, read.at.region)
         })
     }
 
+    /// The updates that store a value in the table held by a lane, if nothing
+    /// else reads the table after `point` and each update may take an owner
+    /// that is live there. Reads that only regroup lanes are followed.
+    pub(super) fn updates<'a>(
+        &self,
+        plan: &'a Plan,
+        shape: &dyn Fn(usize) -> &'a Shape,
+        slot: usize,
+        lane: usize,
+        point: Point,
+    ) -> Option<Vec<usize>> {
+        let mut updates = Vec::new();
+        let mut work = vec![(slot, lane, point)];
+        while let Some((slot, lane, from)) = work.pop() {
+            for read in self.later(slot, lane, from) {
+                let step = read
+                    .step
+                    .filter(|_| self.may_take(point.region, read.at.region));
+                if let Some(step) = step {
+                    if stored(&plan.steps[step], slot).is_some() {
+                        updates.push(step);
+                        continue;
+                    }
+                    if let Some(lanes) = regrouped(plan, step, shape, slot, lane) {
+                        work.extend(lanes.into_iter().map(|lane| (step + 1, lane, read.at)));
+                        continue;
+                    }
+                }
+                #[cfg(test)]
+                if MISS_READS.get() {
+                    continue;
+                }
+                return None;
+            }
+        }
+        Some(updates)
+    }
+
+    /// Whether no evaluation runs two of these steps.
+    pub(super) fn alternatives(&self, steps: &[usize]) -> bool {
+        steps.iter().enumerate().all(|(at, &step)| {
+            let region = self.after[step].region;
+            steps[..at]
+                .iter()
+                .all(|&earlier| self.exclusive(self.after[earlier].region, region))
+        })
+    }
+
+    /// Whether an owner that is live in the region `from` may be taken in
+    /// `to`, which `from` can reach.
+    fn may_take(&self, from: usize, to: usize) -> bool {
+        let from = self.path(from);
+        let entered = self.path(to).into_iter().filter(|at| !from.contains(at));
+        !entered.into_iter().any(|region| self.regions[region].held)
+    }
+
+    /// A region and those around it, from the outermost.
+    fn path(&self, region: usize) -> Vec<usize> {
+        let mut path: Vec<_> =
+            std::iter::successors(Some(region), |&at| self.regions[at].parent).collect();
+        path.reverse();
+        path
+    }
+
     /// Whether running `from` rules out running the later region `to`.
     fn exclusive(&self, from: usize, to: usize) -> bool {
-        let path = |region: usize| {
-            let mut path: Vec<_> =
-                std::iter::successors(Some(region), |&at| self.regions[at].parent).collect();
-            path.reverse();
-            path
-        };
-        let (from, to) = (path(from), path(to));
+        let (from, to) = (self.path(from), self.path(to));
         let split = from.iter().zip(&to).find(|(a, b)| a != b);
         split.is_some_and(|(&a, &b)| {
             self.regions[a].step == self.regions[b].step && self.regions[a].exclusive
@@ -144,16 +225,16 @@ impl Walk<'_> {
         }
     }
 
-    fn read(&mut self, slot: usize, lanes: Vec<bool>, region: usize) {
+    fn read(&mut self, slot: usize, lanes: Vec<bool>, region: usize, step: Option<usize>) {
         let at = self.tick(region);
         if lanes.contains(&true) {
-            self.uses.reads[slot].push(Read { at, lanes });
+            self.uses.reads[slot].push(Read { at, step, lanes });
         }
     }
 
     fn read_all(&mut self, slot: usize, region: usize) {
         let lanes = vec![true; (self.shape)(slot).width()];
-        self.read(slot, lanes, region);
+        self.read(slot, lanes, region, None);
     }
 
     fn region(&mut self, range: Range<usize>, region: usize) {
@@ -167,7 +248,7 @@ impl Walk<'_> {
         let blocks = step.op.nested();
         if blocks.is_empty() {
             for (slot, lanes) in reads(self.plan, index, self.shape, &self.needed[index + 1]) {
-                self.read(slot, lanes, region);
+                self.read(slot, lanes, region, Some(index));
             }
         } else {
             for slot in outer(step) {
@@ -179,6 +260,7 @@ impl Walk<'_> {
                     parent: Some(region),
                     step: index,
                     exclusive: exclusive(&step.op, at),
+                    held: held(&step.op, at),
                 });
                 let inner = self.uses.regions.len() - 1;
                 if step.op.repeats_region() {
@@ -202,6 +284,86 @@ fn exclusive(op: &ScalarOp, block: usize) -> bool {
         ScalarOp::Match(_) => block % 2 == 1,
         _ => false,
     }
+}
+
+/// Whether the lowering holds outer owners in place during this region.
+fn held(op: &ScalarOp, block: usize) -> bool {
+    match op {
+        ScalarOp::Match(_) => block.is_multiple_of(2),
+        ScalarOp::Select { .. } | ScalarOp::Boundary(_) => false,
+        _ => true,
+    }
+}
+
+/// The key slot of a step that stores a value in the table of `slot`.
+pub(super) fn stored(step: &Step, slot: usize) -> Option<usize> {
+    match step.op {
+        ScalarOp::Text(
+            TextOp::Table(TableOp::MapInsert | TableOp::StoreOptionalEntry),
+            [Some(key), Some(value)],
+        ) if step.src == slot && key != slot && value != slot => Some(key),
+        _ => None,
+    }
+}
+
+/// Whether two slots of one evaluation hold the same value: the same constant,
+/// or the same field of the same value.
+pub(super) fn same(plan: &Plan, a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    let step = |slot: usize| slot.checked_sub(1).and_then(|at| plan.steps.get(at));
+    let field = |step: &Step| match &step.op {
+        ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
+            plan.slots[step.src].field(key).map(|(at, _)| at)
+        }
+        _ => None,
+    };
+    let Some((a, b)) = step(a).zip(step(b)) else {
+        return false;
+    };
+    match (&a.op, &b.op) {
+        (ScalarOp::Constant(a, _), ScalarOp::Constant(b, _)) => a == b,
+        _ => field(a).is_some() && field(a) == field(b) && same(plan, a.src, b.src),
+    }
+}
+
+/// The result lanes that are this lane of an operand, if the step does
+/// nothing but regroup lanes.
+fn regrouped<'a>(
+    plan: &Plan,
+    index: usize,
+    shape: &dyn Fn(usize) -> &'a Shape,
+    slot: usize,
+    lane: usize,
+) -> Option<Vec<usize>> {
+    let regroups = match &plan.steps[index].op {
+        ScalarOp::Field(_)
+        | ScalarOp::MatchProject(_)
+        | ScalarOp::Product(..)
+        | ScalarOp::RecordUpdate(_)
+        | ScalarOp::Sum(Sum::Some | Sum::Ok | Sum::Err) => true,
+        ScalarOp::Construct(ctor, _) => ctor.checked_payload.is_empty(),
+        _ => false,
+    };
+    let width = shape(index + 1).width();
+    let mut found = Vec::new();
+    for result in (0..width).filter(|_| regroups) {
+        let mut needed = vec![false; width];
+        needed[result] = true;
+        let mut sources = Vec::new();
+        for (slot, lanes) in reads(plan, index, shape, &needed) {
+            let lanes = lanes.iter().enumerate().filter(|&(_, &lane)| lane);
+            sources.extend(lanes.map(|(lane, _)| (slot, lane)));
+        }
+        if sources.contains(&(slot, lane)) {
+            if sources.len() != 1 {
+                return None;
+            }
+            found.push(result);
+        }
+    }
+    regroups.then_some(found)
 }
 
 /// Operands that a step with regions reads before it enters the first one.

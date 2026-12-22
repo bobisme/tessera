@@ -28,6 +28,7 @@ pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STR
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
 pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_FEATURE;
 pub const FLAT_NESTED_FEATURE: &str = crate::native_ssa::launcher::flat::NESTED_FEATURE;
+pub const FLAT_MOVES_FEATURE: &str = crate::native_ssa::launcher::flat::MOVES_FEATURE;
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
@@ -201,6 +202,11 @@ fn build_entry(
                         launcher.uses_flat_nested() || crate::native_ssa::rows::uses_nested(module),
                         FLAT_NESTED_FEATURE,
                         "nested collections and updates in place",
+                    ),
+                    (
+                        crate::native_ssa::rows::uses_moves(module),
+                        FLAT_MOVES_FEATURE,
+                        "nested values that move out of their collection",
                     ),
                     (
                         launcher.uses_flat_bytes()

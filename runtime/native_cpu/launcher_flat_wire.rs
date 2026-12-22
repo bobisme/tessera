@@ -24,6 +24,8 @@ pub const NESTED_FEATURE: &str = "flat-nested";
 pub const BYTES_FEATURE: &str = "flat-bytes";
 /// The helper that appends to an owner of bytes in place.
 pub const BUILDER_FEATURE: &str = "bytes-extend";
+/// The helpers that move a nested collection out of its block and back.
+pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.
 pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 /// Result tag of a value described by a trailing layout.

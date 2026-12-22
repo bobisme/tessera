@@ -829,6 +829,11 @@ impl Publication {
         })
     }
 
+    /// The site of a refused copy.
+    pub(super) fn refused(self) -> SiteId {
+        self.allocation
+    }
+
     /// Whether a lane of this type needs an independent owner to leave its
     /// scope. Text keeps its own rules outside the rows profile.
     pub(super) fn copies(self, ty: Type) -> bool {
