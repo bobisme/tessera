@@ -3440,6 +3440,11 @@ impl<'a> Parser<'a> {
             {
                 return Err(format!("line {line}: {name} is not a function"));
             }
+            if extra == "[" && self.scalars.is_none() && self.pos > 0 {
+                return Err(format!(
+                    "line {line}: cannot read one item of a Vec here; declare the input as a Seq, such as `Seq Real`"
+                ));
+            }
             return Err(format!("line {line}: unexpected '{extra}'"));
         }
         Ok(())

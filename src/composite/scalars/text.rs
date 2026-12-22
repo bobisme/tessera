@@ -249,6 +249,10 @@ impl TextOp {
                 Self::Normalize => "unicodeNormalize expects an Int form".into(),
                 Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
                 Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
+                Self::Index | Self::Slice => format!(
+                    "{} expects Int offsets; divide whole numbers with quotient(a, b), since ÷ returns a Real",
+                    self.name()
+                ),
                 _ => format!("{} expects Int offsets", self.name()),
             });
         }

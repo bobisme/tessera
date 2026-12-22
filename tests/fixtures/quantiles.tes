@@ -1,0 +1,9 @@
+use std.stats (median, quantile)
+
+type Column ← ⟨quantiles: Seq Real ∥ median: Real⟩
+
+column(ps, xs) : Seq Real × Seq Real → Column ←
+  ⟨quantiles: map(p ↦ quantile(xs, p), ps) ∥ median: median(xs)⟩
+
+main(ps, columns) : Seq Real × Seq (Seq Real) → Seq Column ←
+  map(xs ↦ column(ps, xs), columns)

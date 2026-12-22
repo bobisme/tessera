@@ -15,3 +15,33 @@ pub variance(xs) ←
 ## Population standard deviation of a nonempty floating-point vector.
 ## Preserves F32 or Real (F64) precision.
 pub stddev(xs) ← math.sqrt (variance xs)
+
+## The value a fraction `p` of the way through the sorted input, as a Real.
+## Interpolates linearly between the two nearest items: type 7, the default in
+## NumPy and R. Fails with an index error if `xs` is empty or `p` is outside 0..1.
+pub quantile(xs, p) ←
+  sorted ← sort(xs)
+  position ← p × (length(sorted) - 1)
+  below ← wholeBelow(position)
+  between(sorted, below, position - below)
+
+## The middle item, or halfway between the two middle items: `quantile(xs, 0.5)`.
+pub median(xs) ← quantile(xs, 0.5)
+
+between(sorted, at, weight) ←
+  low ← toReal(sorted[at])
+  if weight = 0 then low else interpolate(low, toReal(sorted[at+1]), weight)
+
+# Measure from the nearer end, as NumPy does. If `high - low` would overflow,
+# weigh the two ends instead.
+interpolate(low, high, weight) : Real × Real × Real → Real ←
+  match ()
+    _ if high ÷ 2 - low ÷ 2 > 8e307 → low × (1 - weight) + high × weight
+    _ if weight < 0.5 → low + (high - low) × weight
+    _ → high - (high - low) × (1 - weight)
+
+# Workaround for bn-1byy: there is no floor. Adding 2^52 + 2^51 rounds to a
+# whole number. Exact between -2^51 and 2^51.
+wholeBelow(x) : Real → Int ←
+  nearest ← x + 6755399441055744.0 - 6755399441055744.0
+  toInt(if nearest > x then nearest - 1 else nearest)

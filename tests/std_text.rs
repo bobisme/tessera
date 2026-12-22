@@ -468,3 +468,41 @@ fn json_numbers_convert_with_the_same_rules() {
         assert_eq!(run("json-numbers", json!([input])), expected);
     }
 }
+
+/// JSON input must reach the program as the nearest Real. The default parser in
+/// serde_json was off by one unit in the last place for about one in six values.
+#[test]
+fn json_input_reads_reals_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(&file, "main(xs) : Seq Real → Seq Real ← xs\n").unwrap();
+    let mut texts = vec![
+        "6.55288592398131e-22".to_owned(),
+        "4.4462105605076063e-13".into(),
+    ];
+    texts.extend(
+        number_inputs()
+            .into_iter()
+            .filter(|text| serde_json::from_str::<Value>(text).is_ok_and(|x| x.is_f64()))
+            .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite)),
+    );
+    assert!(texts.len() > 1000);
+    let expected: Vec<String> = texts
+        .iter()
+        .map(|text| text.parse::<f64>().unwrap().to_string())
+        .collect();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(&file)
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "[[{}]]", texts.join(",")).unwrap();
+    let output = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(
+        output.trim(),
+        format!("⟨result: [{}]⟩", expected.join(", "))
+    );
+}

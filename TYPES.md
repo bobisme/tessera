@@ -192,6 +192,11 @@ use std.stats (mean)
 deviations(xs) : Seq Real → Seq Real ← xs - mean(xs)
 ```
 
+`quantile(xs, p)` and `median(xs)` accept a `Seq` of `Int` or `Real` and return a
+`Real`. Between two items they interpolate linearly, like the default in NumPy and
+R (type 7). An empty sequence, or `p` outside 0 to 1, fails with an index error.
+Tessera has no NaN or infinite values, so there is no special case for them.
+
 `+`, `-`, `×`, `÷` and `²` work on each item, with a number or with another
 sequence of the same length. Different lengths fail when the program runs. To mix a
 `Seq` with an array, convert it with `stack`.
