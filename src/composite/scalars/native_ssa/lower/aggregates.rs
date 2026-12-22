@@ -170,7 +170,9 @@ impl<'a> Lowering<'a> {
         at: Option<Point>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
-        let join = self.begin_join(builder, shape.types(), copy, metadata)?;
+        let join = self
+            .begin_join(builder, shape.types(), copy, metadata)?
+            .lending();
         let outer = self
             .boundary
             .replace(ResultBoundary::Join(join.clone(), shape));
@@ -202,7 +204,10 @@ impl<'a> Lowering<'a> {
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
         let (tag, payload, range) = self.shape(source).alternative(&self.present(source));
-        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+        let copy = self.steps[index].join;
+        let join = self
+            .begin_join(builder, shape.types(), copy, metadata)?
+            .lending();
         let selected = Emit {
             builder,
             block: *block,
@@ -300,7 +305,10 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, Error> {
         let metadata = &self.steps[index].metadata;
         let shape = &self.steps[index].shape;
-        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+        let copy = self.steps[index].join;
+        let join = self
+            .begin_join(builder, shape.types(), copy, metadata)?
+            .lending();
         self.match_arms(
             builder,
             *block,

@@ -181,6 +181,10 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
             for instruction in &block.instructions {
                 if let Op::Call(callee, args) = &instruction.op {
                     let name = &declarations[callee.0].0;
+                    if name == super::bytes::ENCODE {
+                        lowering.encode(args[0], instruction.results[0]);
+                        continue;
+                    }
                     if let Some(access) = LaneAccess::of(name) {
                         lowering.lane(access, args, &instruction.results);
                         continue;

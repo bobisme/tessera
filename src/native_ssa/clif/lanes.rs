@@ -17,6 +17,14 @@ impl Lowering<'_, '_> {
         after
     }
 
+    /// Text already has the storage of its bytes. The empty handle is zero.
+    pub(super) fn encode(&mut self, text: ValueId, bytes: ValueId) {
+        let (address, count) = self.value(text).buffer();
+        let none = self.builder.ins().iconst(I64, 0);
+        let address = self.builder.ins().select(count, address, none);
+        self.values[bytes.1] = Some(Repr::Buffer(address, count));
+    }
+
     /// The results are those of the helper: zero and false outside the rows.
     pub(super) fn lane(&mut self, access: LaneAccess, args: &[ValueId], results: &[ValueId]) {
         let (block, count) = self.value(args[0]).buffer();

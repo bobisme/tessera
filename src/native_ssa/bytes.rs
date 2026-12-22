@@ -19,6 +19,10 @@ pub(crate) fn same_storage(a: &Type, b: &Type) -> bool {
     )
 }
 
+/// The helper that both backends replace, because text has the storage of its
+/// bytes.
+pub(crate) const ENCODE: &str = "nc_bytes_encode_v1";
+
 #[derive(Clone, Copy)]
 pub(crate) enum Helper {
     Copy,
@@ -80,7 +84,7 @@ impl Helper {
                 &[FLAG],
                 &[Effect::ReadMemory],
             ),
-            Self::Encode => ("nc_bytes_encode_v1", &[TEXT], &[VIEW], &[]),
+            Self::Encode => (ENCODE, &[TEXT], &[VIEW], &[]),
             Self::Decode => (
                 "nc_bytes_decode_v1",
                 &[LOAN],

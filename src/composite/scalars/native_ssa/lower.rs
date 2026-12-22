@@ -665,7 +665,10 @@ impl<'a> Lowering<'a> {
                 .map(|(yes, no)| one(builder, *block, Op::Select(condition, yes, no), metadata))
                 .collect();
         }
-        let join = self.begin_join(builder, shape.types(), self.steps[index].join, metadata)?;
+        let copy = self.steps[index].join;
+        let join = self
+            .begin_join(builder, shape.types(), copy, metadata)?
+            .lending();
         self.select_arms(
             builder,
             *block,

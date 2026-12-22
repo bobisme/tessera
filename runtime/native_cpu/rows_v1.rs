@@ -167,6 +167,32 @@ fn lanes(schema: u64) -> impl Iterator<Item = Lane> {
     (0..lane_count(schema)).filter_map(move |index| lane(schema, index))
 }
 
+/// Where the texts of a row are, if it has few and no nested collections.
+struct Texts {
+    at: [usize; 8],
+    count: usize,
+}
+
+impl Texts {
+    fn of(schema: u64) -> Option<Self> {
+        let mut texts = Self {
+            at: [0; 8],
+            count: 0,
+        };
+        for lane in lanes(schema) {
+            match lane.kind {
+                STRING => {
+                    *texts.at.get_mut(texts.count)? = lane.at;
+                    texts.count += 1;
+                }
+                SPAN | SEQUENCE | INDEXED => return None,
+                _ => {}
+            }
+        }
+        Some(texts)
+    }
+}
+
 /// At most half the slots are used, so a probe always meets a free one.
 fn slots(count: usize) -> Option<usize> {
     if count == 0 {
@@ -1092,13 +1118,28 @@ impl Block {
         if count == 0 || bytes != 0 && !block.reserve(bytes) {
             return (count == 0).then_some(block);
         }
-        let fields = lane_count(schema);
-        for (at, row) in rows.enumerate() {
-            for (field, &value) in row[..fields].iter().enumerate() {
-                if !block.set(at, field, value) {
-                    return None;
-                }
-            }
+        let width = row_width(schema);
+        let lanes = [0, 1].map(|index| lane(schema, index));
+        let cells = block.cells();
+        let stored = block.write(|arena| {
+            rows.enumerate().all(|(at, row)| {
+                lanes.iter().zip(row).all(|(lane, value)| {
+                    let Some(lane) = lane else { return true };
+                    let cell = unsafe { cells.add(at * width + lane.at) };
+                    match (cell_width(lane.kind), value) {
+                        (2, Cell::Text(text)) if lane.kind == STRING => unsafe {
+                            let start = arena.bytes(text.as_ptr(), text.len());
+                            cell.cast::<[u64; 2]>().write([start, text.len() as u64]);
+                        },
+                        (1, Cell::Word(word)) => unsafe { cell.write(word as u64) },
+                        _ => return false,
+                    }
+                    true
+                })
+            })
+        });
+        if !stored {
+            return None;
         }
         block.fill_index(0);
         Some(block)
@@ -1128,6 +1169,9 @@ impl Block {
         source: Rows<'_>,
         picks: impl Iterator<Item = usize> + Clone,
     ) -> bool {
+        if let Some(texts) = Texts::of(source.schema) {
+            return self.append_flat(first, source, picks, &texts);
+        }
         let bytes = picks.clone().try_fold(0usize, |bytes, row| {
             bytes.checked_add(source.row_bytes(row))
         });
@@ -1141,6 +1185,46 @@ impl Block {
                 unsafe {
                     let cells = cells.add((first + at) * row_width(schema));
                     arena.row(cells, schema, source, row);
+                }
+            }
+        });
+        true
+    }
+
+    /// [`Self::append`] for rows without nested collections: copy the words of
+    /// a row, then the bytes of its texts.
+    fn append_flat(
+        &mut self,
+        first: usize,
+        source: Rows<'_>,
+        picks: impl Iterator<Item = usize> + Clone,
+        texts: &Texts,
+    ) -> bool {
+        let width = row_width(source.schema);
+        let texts = &texts.at[..texts.count];
+        let bytes = picks.clone().try_fold(0usize, |bytes, row| {
+            let cells = unsafe { source.cells.add(row * width) };
+            texts.iter().try_fold(bytes, |bytes, &at| {
+                bytes.checked_add(unsafe { cells.add(at + 1).read() } as usize)
+            })
+        });
+        if !bytes.is_some_and(|bytes| self.reserve(bytes)) {
+            return false;
+        }
+        let cells = self.cells();
+        self.write(|arena| {
+            for (at, row) in picks.enumerate() {
+                unsafe {
+                    let from = source.cells.add(row * width);
+                    let to = cells.add((first + at) * width);
+                    ptr::copy_nonoverlapping(from, to, width);
+                    #[cfg(test)]
+                    accounting::copied((width - texts.len() * 2) * 8);
+                    for &at in texts {
+                        let text = source.arena.wrapping_add(from.add(at).read() as usize);
+                        let start = arena.bytes(text, from.add(at + 1).read() as usize);
+                        to.add(at).write(start);
+                    }
                 }
             }
         });

@@ -184,6 +184,43 @@ impl Uses {
         Some(updates)
     }
 
+    /// Whether every later read of a lane leaves its value in place, so that
+    /// a view of it costs nothing. An update would have to copy the value
+    /// while the view is live. Reads that only regroup lanes are followed.
+    pub(super) fn only_viewed<'a>(
+        &self,
+        plan: &'a Plan,
+        shape: &dyn Fn(usize) -> &'a Shape,
+        slot: usize,
+        lane: usize,
+        point: Point,
+    ) -> bool {
+        let mut work = vec![(slot, lane, point)];
+        while let Some((slot, lane, from)) = work.pop() {
+            for read in self.later(slot, lane, from) {
+                let Some(step) = read.step else {
+                    return false;
+                };
+                if views(&plan.steps[step], slot) {
+                    continue;
+                }
+                // An ascription that checks no extent is the same value.
+                if matches!(plan.steps[step].op, ScalarOp::Ascribe(..))
+                    && !plan.slots[step + 1].has_shape()
+                    && shape(slot) == shape(step + 1)
+                {
+                    work.push((step + 1, lane, read.at));
+                    continue;
+                }
+                let Some(lanes) = regrouped(plan, step, shape, slot, lane) else {
+                    return false;
+                };
+                work.extend(lanes.into_iter().map(|lane| (step + 1, lane, read.at)));
+            }
+        }
+        true
+    }
+
     /// Whether no evaluation runs two of these steps.
     pub(super) fn alternatives(&self, steps: &[usize]) -> bool {
         steps.iter().enumerate().all(|(at, &step)| {
@@ -237,8 +274,12 @@ impl Walk<'_> {
     }
 
     fn read_all(&mut self, slot: usize, region: usize) {
+        self.read_whole(slot, region, None);
+    }
+
+    fn read_whole(&mut self, slot: usize, region: usize, step: Option<usize>) {
         let lanes = vec![true; (self.shape)(slot).width()];
-        self.read(slot, lanes, region, None);
+        self.read(slot, lanes, region, step);
     }
 
     fn region(&mut self, range: Range<usize>, region: usize) {
@@ -256,7 +297,7 @@ impl Walk<'_> {
             }
         } else {
             for slot in outer(step) {
-                self.read_all(slot, region);
+                self.read_whole(slot, region, Some(index));
             }
             self.uses.entry[index] = self.tick(region);
             for (at, block) in blocks.iter().enumerate() {
@@ -268,7 +309,7 @@ impl Walk<'_> {
                 });
                 let inner = self.uses.regions.len() - 1;
                 if step.op.repeats_region() {
-                    self.read_all(step.src, inner);
+                    self.read_whole(step.src, inner, Some(index));
                 }
                 self.region(block.steps.clone(), inner);
                 self.read_all(block.result, inner);
@@ -280,6 +321,33 @@ impl Walk<'_> {
             self.read_all(slot, region);
         }
         self.uses.after[index] = self.tick(region);
+    }
+}
+
+/// Whether a step reads this operand without a wish to take it over.
+fn views(step: &Step, slot: usize) -> bool {
+    match &step.op {
+        ScalarOp::Text(op, _) => matches!(
+            op,
+            TextOp::Encode
+                | TextOp::ToRunes
+                | TextOp::RuneIds
+                | TextOp::Words
+                | TextOp::ScalarOffsets
+                | TextOp::SplitLiteral
+                | TextOp::RealFromDecimal
+                | TextOp::Length
+                | TextOp::Index
+                | TextOp::Slice
+                | TextOp::Sort
+                | TextOp::SortBy
+                | TextOp::Distinct
+                | TextOp::Reduce(_)
+        ),
+        ScalarOp::Unary(_) | ScalarOp::Binary(..) | ScalarOp::Map { .. } => true,
+        ScalarOp::TryFold { seed, .. } => *seed != slot,
+        ScalarOp::Repeat(repeat) => repeat.seed != Some(slot),
+        _ => false,
     }
 }
 

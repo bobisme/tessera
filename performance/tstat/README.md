@@ -56,6 +56,17 @@ file, on a machine busy enough to slow all three programs:
 | wide | 0.085 s | 0.288 s | 0.256 s | 3.0 |
 | groups | 0.181 s | 0.486 s | 0.450 s | 2.5 |
 
+Passing a borrowed text through a conditional instead of a copy, and working out
+the layout of a row once per copy (`bn-1gsm`), same day, 400,000 rows, on a
+quieter machine:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 0.026 s | 0.140 s | 0.105 s | 4.0 |
+| quoted | 0.032 s | 0.223 s | 0.187 s | 5.9 |
+| wide | 0.065 s | 0.198 s | 0.154 s | 2.4 |
+| groups | 0.162 s | 0.366 s | 0.354 s | 2.2 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

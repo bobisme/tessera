@@ -505,6 +505,47 @@ main(n) : Int → Int ←
     );
 }
 
+/// A conditional lends a view of a text that a step only reads, and copies one
+/// from a sequence that a later step extends in place.
+#[test]
+fn conditionals_lend_views_unless_their_owner_grows() {
+    let names = "upTo(n) : Int → Seq Int ← iterate(s ↦ seq.append(s, one(length(s))), n, none())
+names() : () → Seq String ← map(n ↦ f\"0123456789{n}\", upTo(100))
+get(all, i) : Seq String × Int → Result String String ←
+  match i - quotient(i, 200) × 200
+    at if at < 100 → Ok(all[at])
+    _ → Ok(\"01234567890\")
+";
+    // The numbers of the loop cost 40 bytes each, as above.
+    linear(
+        &format!(
+            "{names}main(n) : Int → Int ←
+  all ← names()
+  fold((sum, i) ↦ count(all, sum, i), 0, upTo(n))
+count(all, sum, i) : Seq String × Int × Int → Int ←
+  match get(all, i)
+    Ok(name) → if length(name) > 0 then sum + 1 else sum
+    Err(_) → 0
+"
+        ),
+        40,
+        |n| n,
+    );
+    linear(
+        &format!(
+            "{names}main(n) : Int → Int ←
+  s ← iterate(s ↦ grow(s), n, names())
+  length(s)
+grow(s) : Seq String → Seq String ←
+  last ← if length(s) > 5 then s[length(s) - 1] else \"\"
+  seq.append(s, [last])
+"
+        ),
+        200,
+        |n| n + 100,
+    );
+}
+
 /// A text that a loop appends to grows in place, wherever it is kept.
 #[test]
 fn texts_grow_in_place() {

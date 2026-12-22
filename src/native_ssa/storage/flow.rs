@@ -10,6 +10,9 @@ struct Handle {
     /// static text or compiler-created empty padding. It cannot depend on a
     /// local owner.
     stable_text: bool,
+    /// Static text or empty padding, which stays valid whatever is released.
+    /// It may stand in for a view of any owner.
+    constant: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -125,10 +128,22 @@ impl State {
         self.handles.retain(|id, old| {
             if let Some(new) = incoming.handles.get(id)
                 && (old.root == new.root && old.writable == new.writable
-                    || old.stable_text && new.stable_text)
+                    || old.stable_text && new.stable_text
+                    || !old.writable && !new.writable && (old.constant || new.constant))
             {
-                if old.root != new.root && old.root != *id {
+                // A view of an owner replaces a constant, and dies with that
+                // owner on both paths.
+                if old.constant != new.constant && !(old.stable_text && new.stable_text) {
+                    if old.constant {
+                        old.root = new.root;
+                        changed = true;
+                    }
+                } else if old.root != new.root && old.root != *id {
                     old.root = *id;
+                    changed = true;
+                }
+                if old.constant && !new.constant {
+                    old.constant = false;
                     changed = true;
                 }
                 if old.length.is_some() && old.length != new.length {
@@ -207,6 +222,7 @@ pub(super) fn walk(
                         length: None,
                         stable_text: param == Param::Read
                             && matches!(body.value_types[id.1], Type::TEXT | Type::ROWS),
+                        constant: false,
                     },
                 );
                 if let Param::Take(owner) = param {
@@ -426,6 +442,7 @@ impl Flow<'_> {
                         writable: false,
                         length: (!matches!(instruction.op, Op::Text(_))).then_some(0),
                         stable_text: !matches!(instruction.op, Op::EmptySpan | Op::EmptyBytes),
+                        constant: true,
                     },
                 );
             }
@@ -442,6 +459,7 @@ impl Flow<'_> {
                         writable: true,
                         length: Some(0),
                         stable_text: false,
+                        constant: false,
                     },
                 );
             }
@@ -460,16 +478,20 @@ impl Flow<'_> {
                 let mut handle = state.handle(left, at)?;
                 let other = state.handle(right, at)?;
                 if handle.root != other.root {
-                    if !(handle.stable_text && other.stable_text) {
+                    if handle.constant || other.constant {
+                        handle.root = if handle.constant { other } else { handle }.root;
+                    } else if handle.stable_text && other.stable_text {
+                        handle.root = instruction.results[0];
+                    } else {
                         return Err(error(
                             at,
                             StorageProblem::AmbiguousView(instruction.results[0]),
                         ));
                     }
-                    handle.root = instruction.results[0];
                 }
                 handle.writable = false;
                 handle.stable_text &= other.stable_text;
+                handle.constant &= other.constant;
                 if handle.length != other.length {
                     handle.length = None;
                 }
@@ -537,6 +559,8 @@ impl Flow<'_> {
         {
             let (handle, owner) = match mode {
                 ResultMode::Scalar => continue,
+                // A view of a constant is one too, so that a later path into
+                // this block can still show it to be a view of an owner.
                 ResultMode::View(arg) => (
                     Handle {
                         root: state.handle(args[arg], at)?.root,
@@ -546,6 +570,7 @@ impl Flow<'_> {
                             self.body.value_types[result.1],
                             Type::TEXT | Type::ROWS
                         ) && state.handle(args[arg], at)?.stable_text,
+                        constant: state.handle(args[arg], at)?.constant,
                     },
                     None,
                 ),
@@ -555,6 +580,7 @@ impl Flow<'_> {
                         writable: owner != Owner::Shared,
                         length: length.map(i64::from),
                         stable_text: false,
+                        constant: false,
                     },
                     Some(owner),
                 ),

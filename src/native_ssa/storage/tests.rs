@@ -935,6 +935,111 @@ fn moved_view(owner: Type, view: Type, owned: ResultMode, early: bool) -> Fixtur
     f
 }
 
+/// A constant may meet a view at a join. The result is then a view of that
+/// owner, whichever edge comes first, and views of two owners have no result.
+#[test]
+fn a_constant_meets_a_view_and_lives_as_long_as_its_owner() {
+    for (swapped, constant) in [
+        (false, Op::EmptyText),
+        (true, Op::EmptyText),
+        (false, Op::Text("some".into())),
+        (true, Op::Text("some".into())),
+    ] {
+        let mut f = Fixture::default();
+        let owner = Owner::Unique;
+        let allocate = f.declare(
+            "allocate",
+            vec![],
+            vec![Type::ROWS],
+            vec![],
+            vec![ResultMode::Allocate {
+                owner,
+                length: None,
+            }],
+            false,
+        );
+        let text = f.declare(
+            "text",
+            vec![Type::ROWS],
+            vec![Type::TEXT],
+            vec![Param::Read],
+            vec![ResultMode::View(0)],
+            false,
+        );
+        let read = f.declare(
+            "read",
+            vec![Type::TEXT],
+            vec![],
+            vec![Param::Read],
+            vec![],
+            false,
+        );
+        let release = f.declare(
+            "release",
+            vec![Type::ROWS],
+            vec![],
+            vec![Param::Release(owner)],
+            vec![],
+            false,
+        );
+        let id = f.declare(
+            "caller",
+            vec![Type::BOOL],
+            vec![],
+            vec![Param::Scalar],
+            vec![],
+            false,
+        );
+        let mut values = None;
+        f.module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let condition = b.params(entry)?[0];
+                let first = one(b, entry, Op::Call(allocate, vec![]))?;
+                let second = one(b, entry, Op::Call(allocate, vec![]))?;
+                let field = one(b, entry, Op::Call(text, vec![first]))?;
+                let other = one(b, entry, Op::Call(text, vec![second]))?;
+                let constant = one(b, entry, constant.clone())?;
+                let next = b.block(&[Type::TEXT], plain())?;
+                let lent = b.params(next)?[0];
+                values = Some((lent, other));
+                let mut edges = [Edge::new(next, [field]), Edge::new(next, [constant])];
+                if swapped {
+                    edges.swap(0, 1);
+                }
+                let [yes, no] = edges;
+                end(b, entry, Terminator::Branch(condition, yes, no))?;
+                b.emit(next, Op::Call(release, vec![second]), plain())?;
+                b.emit(next, Op::Call(read, vec![lent]), plain())?;
+                b.emit(next, Op::Call(release, vec![first]), plain())?;
+                end(b, next, Terminator::Return(vec![]))
+            })
+            .unwrap();
+        f.verify().unwrap();
+        let (lent, other) = values.unwrap();
+        let dead = StorageProblem::DeadBuffer(lent);
+
+        // Its owner ends first.
+        f.body(id).blocks[1].instructions.swap(1, 2);
+        assert_eq!(f.verify().unwrap_err().kind, dead);
+        f.body(id).blocks[1].instructions.swap(1, 2);
+        // The other path views another owner, which is live or not.
+        for released in [false, true] {
+            let Terminator::Branch(_, yes, no) =
+                &mut f.body(id).blocks[0].exit.as_mut().unwrap().term
+            else {
+                unreachable!()
+            };
+            let edge = if swapped { yes } else { no };
+            edge.args[0] = other;
+            if released {
+                f.body(id).blocks[1].instructions.swap(0, 1);
+            }
+            assert_eq!(f.verify().unwrap_err().kind, dead);
+        }
+    }
+}
+
 #[test]
 fn text_and_bytes_view_each_other_until_their_owner_ends() {
     let (text, bytes) = (

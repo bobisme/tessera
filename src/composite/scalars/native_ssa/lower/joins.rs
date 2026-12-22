@@ -9,7 +9,11 @@
 //! that nothing reads again. An update leaves its result in the owner's place;
 //! a join leaves an empty owner there. Slots that named the taken owner keep
 //! the dead name, so a read that `Uses` missed fails storage verification.
-use super::{Builder, Lowering, moves::Moves, sequence};
+//!
+//! A conditional whose arms all view the same older owner, or a constant, lends
+//! that view onward instead of a copy, unless a later step might update the
+//! owner in place.
+use super::{Builder, Lowering, is_empty, moves::Moves, sequence};
 use crate::composite::scalars::native_ssa::uses::{Point, Uses};
 use crate::native_ssa::{
     BlockId, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
@@ -28,6 +32,24 @@ pub(super) struct Join {
     /// Present when a result lane is a span: every arm then supplies an
     /// independent owner, copying a borrowed value.
     copy: Option<sequence::Publication>,
+    /// Whether a result lane may be a view of an older owner. A loop owns its
+    /// state.
+    lends: bool,
+}
+
+impl Join {
+    pub(super) fn lending(mut self) -> Self {
+        self.lends = self.copy.is_some();
+        self
+    }
+}
+
+/// What a lane would view if its join lends it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loan {
+    Constant,
+    /// The position of an owner that is older than the join.
+    Owner(usize),
 }
 
 #[derive(Default)]
@@ -45,6 +67,9 @@ pub(super) struct Ownership<'a> {
     pub(super) floor: usize,
     /// Tables that a value was moved out of; see `moves.rs`.
     pub(super) moves: Moves,
+    /// The identity of the owner that a lent join result views, or nothing for
+    /// a constant.
+    lent: BTreeMap<ValueId, Option<ValueId>>,
     /// The edges of each join that is not finished yet.
     open: BTreeMap<BlockId, Vec<Arrival>>,
 }
@@ -55,6 +80,9 @@ struct Arrival {
     /// What this path calls each owner that was live before the conditional.
     owners: Vec<ValueId>,
     values: Vec<ValueId>,
+    /// The lanes that still need a copy unless the join lends them.
+    loans: BTreeMap<usize, Loan>,
+    at: Option<Point>,
     metadata: Metadata,
 }
 
@@ -180,7 +208,8 @@ impl<'a> Lowering<'a> {
                 }
                 _ => (),
             }
-            roots.push(self.identity(value));
+            let owner = self.ownership.lent.get(&value).copied().flatten();
+            roots.push(owner.unwrap_or_else(|| self.identity(value)));
             return;
         }
     }
@@ -248,6 +277,7 @@ impl<'a> Lowering<'a> {
                 .collect(),
             types,
             copy,
+            lends: false,
         })
     }
 
@@ -276,6 +306,7 @@ impl<'a> Lowering<'a> {
         at: Option<Point>,
         metadata: &Metadata,
     ) -> Result<(), Error> {
+        let mut loans = BTreeMap::new();
         if let Some(copy) = join.copy {
             for lane in 0..values.len() {
                 // Nothing in a slot follows an owner that an edge moves.
@@ -291,16 +322,29 @@ impl<'a> Lowering<'a> {
                 )?;
             }
             let mut moved = BTreeSet::new();
-            for (value, ty) in span_lanes(&mut values, &join.types, copy) {
+            let mut lent = Vec::new();
+            for lane in 0..values.len() {
+                let (value, ty) = (&mut values[lane], &join.types[lane]);
+                if !copy.copies(*ty) {
+                    continue;
+                }
                 let owner = self
                     .collection_owners
                     .iter()
                     .position(|&(_, owner)| owner == *value);
                 let moves = owner.is_some_and(|owner| {
                     !moved.contains(value)
-                        && (owner >= join.owners || self.takes(builder, *value, &[], at).is_some())
+                        && (owner >= join.owners
+                            || self.takes(builder, *value, &lent, at).is_some())
                 });
                 if !moves {
+                    // An edge transfers an owner that it names.
+                    let loan = self.loan(builder, *value, join, at);
+                    if let Some(loan) = loan.filter(|_| owner.is_none()) {
+                        lent.push(*value);
+                        loans.insert(lane, loan);
+                        continue;
+                    }
                     *value = copy.emit(builder, &mut end, *value, *ty, metadata)?;
                     continue;
                 }
@@ -322,9 +366,87 @@ impl<'a> Lowering<'a> {
             end,
             owners: self.collection_owners.iter().map(|&(_, v)| v).collect(),
             values,
+            loans,
+            at,
             metadata: metadata.clone(),
         });
         Ok(())
+    }
+
+    /// What a value that is no owner of this path views, if a join can lend it.
+    fn loan(
+        &self,
+        builder: &Builder<'_>,
+        value: ValueId,
+        join: &Join,
+        at: Option<Point>,
+    ) -> Option<Loan> {
+        if !join.lends || at.is_none() {
+            return None;
+        }
+        if constant(builder, value) || self.ownership.lent.get(&value) == Some(&None) {
+            return Some(Loan::Constant);
+        }
+        let mut roots = Vec::new();
+        self.roots(builder, value, &mut roots);
+        roots.dedup();
+        let &[root] = &roots[..] else {
+            return None;
+        };
+        let mut owners = self.collection_owners[..join.owners].iter();
+        let owner = owners.position(|&(_, owner)| self.identity(owner) == root)?;
+        Some(Loan::Owner(owner))
+    }
+
+    /// Decide which lanes of a join are views, and of which owner. The other
+    /// arms copy theirs now.
+    fn settle_loans(
+        &self,
+        builder: &mut Builder<'_>,
+        join: &Join,
+        edges: &mut [Arrival],
+        carried: &[usize],
+    ) -> Result<BTreeMap<usize, Option<ValueId>>, Error> {
+        let mut lent = BTreeMap::new();
+        let Some(copy) = join.copy.filter(|_| join.lends) else {
+            return Ok(lent);
+        };
+        for (lane, &ty) in join.types.iter().enumerate() {
+            let loans: Option<Vec<_>> = edges.iter().map(|e| e.loans.get(&lane).copied()).collect();
+            let owner = loans.and_then(|loans| {
+                let mut owners = loans.into_iter().filter(|loan| *loan != Loan::Constant);
+                let Some(first) = owners.next() else {
+                    return Some(None);
+                };
+                let Loan::Owner(at) = first else {
+                    unreachable!("constants are filtered")
+                };
+                let same = owners.all(|other| other == first) && !carried.contains(&at);
+                let owner = self.identity(edges[0].owners[at]);
+                let last = edges.last().and_then(|edge| edge.at);
+                (same && self.only_viewed(owner, last)).then_some(Some(owner))
+            });
+            if let Some(owner) = owner {
+                lent.insert(lane, owner);
+                continue;
+            }
+            for edge in edges.iter_mut().filter(|e| e.loans.contains_key(&lane)) {
+                let value = edge.values[lane];
+                edge.values[lane] = copy.emit(builder, &mut edge.end, value, ty, &edge.metadata)?;
+            }
+        }
+        Ok(lent)
+    }
+
+    /// Whether nothing after `at` might update this owner in place.
+    fn only_viewed(&self, owner: ValueId, at: Option<Point>) -> bool {
+        let Some((uses, at)) = self.ownership.uses.zip(at) else {
+            return false;
+        };
+        let shape = |slot| self.shape(slot);
+        self.holders(owner)
+            .filter(|&(.., value)| self.identity(value) == owner)
+            .all(|(slot, lane, _)| uses.only_viewed(self.plan, &shape, slot, lane, at))
     }
 
     /// Write the edges of a join and continue after it.
@@ -334,11 +456,12 @@ impl<'a> Lowering<'a> {
         join: Join,
     ) -> Result<Vec<ValueId>, Error> {
         let edges = self.ownership.open.remove(&join.block);
-        let edges = edges.expect("a join finishes once");
+        let mut edges = edges.expect("a join finishes once");
         let mut owners = edges[0].owners.clone();
         let carried: Vec<_> = (0..join.owners)
             .filter(|&at| edges.iter().any(|edge| edge.owners[at] != owners[at]))
             .collect();
+        let lent = self.settle_loans(builder, &join, &mut edges, &carried)?;
         let mut types: Vec<_> = carried
             .iter()
             .map(|&at| self.collection_owners[at].0)
@@ -346,7 +469,7 @@ impl<'a> Lowering<'a> {
         types.extend(&join.types);
         builder.set_params(join.block, &types)?;
         let (params, values) = builder.params(join.block)?.split_at(carried.len());
-        let (params, values) = (params.to_vec(), values.to_vec());
+        let (params, mut values) = (params.to_vec(), values.to_vec());
         for (&at, &param) in carried.iter().zip(&params) {
             owners[at] = param;
         }
@@ -358,6 +481,13 @@ impl<'a> Lowering<'a> {
             }
         }
         self.rebind_collection_owners(owners);
+        for &lane in lent.keys() {
+            // Stay known to be empty.
+            if edges.iter().all(|e| is_empty(builder, e.values[lane])) {
+                let op = empty(join.types[lane]);
+                values[lane] = builder.emit(join.block, op, Metadata::default())?[0];
+            }
+        }
         for edge in edges {
             let mut args: Vec<_> = carried.iter().map(|&at| edge.owners[at]).collect();
             args.extend(edge.values);
@@ -365,13 +495,15 @@ impl<'a> Lowering<'a> {
             builder.terminate(edge.end, jump, edge.metadata)?;
         }
         if let Some(copy) = join.copy {
-            self.collection_owners.extend(
-                values
-                    .iter()
-                    .zip(&join.types)
-                    .filter(|(_, ty)| copy.copies(**ty))
-                    .map(|(&value, &ty)| (ty, value)),
-            );
+            for (lane, (&value, &ty)) in values.iter().zip(&join.types).enumerate() {
+                match lent.get(&lane) {
+                    _ if !copy.copies(ty) => {}
+                    Some(&owner) => {
+                        self.ownership.lent.insert(value, owner);
+                    }
+                    None => self.collection_owners.push((ty, value)),
+                }
+            }
         }
         Ok(values)
     }
@@ -402,6 +534,27 @@ impl<'a> Lowering<'a> {
         }
         builder.terminate(block, Terminator::Return(values), metadata.clone())
     }
+}
+
+/// A view of nothing.
+fn empty(ty: Type) -> Op {
+    match ty {
+        Type::TEXT => Op::EmptyText,
+        Type::ROWS => Op::EmptyRows,
+        Type::BYTES => Op::EmptyBytes,
+        _ => Op::EmptySpan,
+    }
+}
+
+/// Whether a value reads storage that no owner holds.
+fn constant(builder: &Builder<'_>, value: ValueId) -> bool {
+    let definition = builder.definition(value);
+    definition.is_some_and(|(op, _)| {
+        matches!(
+            op,
+            Op::Text(_) | Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes
+        )
+    })
 }
 
 fn span_lanes<'a>(

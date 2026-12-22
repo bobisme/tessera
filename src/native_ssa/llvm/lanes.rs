@@ -1,7 +1,10 @@
 //! Lanes of rows without a call, as functions that LLVM always inlines.
 //! `LaneAccess` lists the helpers that they replace, and
 //! `runtime/native_cpu/rows_v1.rs` describes the storage.
-use super::super::rows::{LaneAccess, NESTED_HEADER, ROOT_HEADER, releases_buffer};
+use super::super::{
+    bytes::ENCODE,
+    rows::{LaneAccess, NESTED_HEADER, ROOT_HEADER, releases_buffer},
+};
 use std::fmt::Write;
 
 /// The function to call for a declared symbol.
@@ -25,6 +28,21 @@ pub(super) fn declare(ir: &mut String, symbol: &str) {
         ir.push_str("  %count.ptr = getelementptr i64, ptr %args, i64 1\n");
         ir.push_str("  %count = load i64, ptr %count.ptr, align 8\n");
     };
+    if symbol == ENCODE {
+        define(ir, symbol);
+        ir.push_str(
+            "  %address = load i64, ptr %args, align 8
+  %empty = icmp eq i64 %count, 0
+  %found = select i1 %empty, i64 0, i64 %address
+  store i64 %found, ptr %out, align 8
+  %out.1 = getelementptr i64, ptr %out, i64 1
+  store i64 %count, ptr %out.1, align 8
+  ret i32 0
+}
+",
+        );
+        return;
+    }
     let Some(access) = LaneAccess::of(symbol) else {
         writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
         if releases_buffer(symbol) {

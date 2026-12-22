@@ -147,8 +147,12 @@ readLine(step, value, state, piece) ←
   fields ← (if ends or not state.wrapped then splitLine(state, piece, ends) else Ok(noNames()))?
   if ends then readRow(step, value, state, state.held + size(piece), fields) else keepOpen(value, state, piece)
 
+# Most rows are one whole line, which needs no copy.
 splitLine(state: State, piece: String, ends: Bool) → Result (Seq String) Error ←
-  row ← (if state.held = 0 and size(piece) ≤ state.limits.row then Ok(piece) else heldRow(state, piece))?
+  if ends and state.held = 0 and size(piece) ≤ state.limits.row then splitRow(state, piece) else splitHeld(state, piece, ends)
+
+splitHeld(state: State, piece: String, ends: Bool) → Result (Seq String) Error ←
+  row ← heldRow(state, piece)?
   splitRow(state, if ends then row else closed(row))
 
 heldRow(state: State, piece: String) → Result String Error ←
@@ -208,8 +212,7 @@ endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row) 
 
 # The fields of a row without errors.
 quickFields(row: String) → Option (Seq String) ←
-  segments ← pieces(row, "\"")
-  if length(segments) = 1 then Some(pieces(row, ",")) else joinSegments(segments)
+  if quotes(row) = 0 then Some(pieces(row, ",")) else joinSegments(pieces(row, "\""))
 
 # `field` is the quoted field being read, and `at` counts segments.
 type Joined ← ⟨done: Seq String ∥ field: String ∥ at: Int ∥ valid: Bool⟩
