@@ -36,9 +36,9 @@ Set `TESSERA` to use another binary. Examples marked `lean: true` need Lean 4.36
 
 ```sh
 bun run wasm     # if the language changed
-bun run deploy   # runs `check` first, then uploads to Cloudflare Pages
+bun run deploy   # runs `check` first, then uploads to Cloudflare
 ```
 
-`check` runs every example again and fails if an output changed, then builds the site and checks its links. The site lives at `https://tessera.bob.cx`, and `dist/` is all it needs. Set `SITE` to build for another address; it has to be the top of a domain.
+`check` runs every example again and fails if an output changed, then builds the site and checks its links. The site lives at `https://tessera.bob.cx` as plain files on Cloudflare Workers, set up in `wrangler.jsonc`. Set `SITE` to build for another address; it has to be the top of a domain.
 
 `src/data/frozen.json` comes from `bun scripts/bench.mjs`. The other numbers on the benchmarks page are typed into `src/pages/benchmarks.astro` with the revision they came from.

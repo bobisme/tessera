@@ -8,3 +8,4 @@ src/content/docs/docs/reference/
 # Built by `bun run wasm`
 public/wasm/
 src/data/wasm.json
+.wrangler/

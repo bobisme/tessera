@@ -10,7 +10,7 @@
     "record": "bun scripts/record.mjs",
     "wasm": "bun scripts/build-wasm.mjs",
     "check": "bun scripts/record.mjs --check && bun run build && bun scripts/check-links.mjs",
-    "deploy": "bun run check && wrangler pages deploy ./dist --project-name=tessera"
+    "deploy": "bun run check && wrangler deploy"
   },
   "dependencies": {
     "@astrojs/mdx": "^8.2.1",
