@@ -36,7 +36,7 @@ fn cases(source: &str) -> Vec<(String, String)> {
 }
 
 const HELPERS: &str = r#"
-use std.test (assertNear)
+use std.test (assertNear, expectFailure)
 type Shape ← Dot | Box(⟨w: Int ∥ h: Int⟩)
 
 area(shape) : Shape → Int ←
@@ -149,13 +149,75 @@ fn mistakes_name_the_problem() {
     for (body, expected) in [
         ("assert first([\"a\"]) = 3", "got Option String and Int"),
         (
-            "assertNear(1.0, if first([\"a\"]) = None() then 0.0 else 1.0, 0.1, 0.1)",
-            "std.test.assertNear is unavailable",
+            "assertNear(first([\"a\"]), 1, 0, 0)",
+            "assertNear compares two numbers or two lists of numbers, got Option String and Int",
+        ),
+        (
+            "expectFailure(Overflow, () ↦ first([\"a\"]))",
+            "unknown checked failure class",
         ),
     ] {
         let found = cases(&format!("test \"wrong\"\n  {body}\n"));
         assert_eq!(found[0].0, "failed");
         assert!(found[0].1.contains(expected), "{found:?}");
+    }
+}
+
+#[test]
+fn near_and_expected_failures_work_with_typed_code() {
+    let found = cases(
+        r#"
+at(words, index) : Seq String × Int → String ← words[index]
+share(words) : Seq String → Seq Real ← map(word ↦ length(word) ÷ 3, words)
+
+test "near"
+  assertNear(share(["a", "bb"]), [0.333, 0.667], 0.001, 0)
+  assertNear(length("abc"), 3.01, 0, 0.01)
+
+test "expected"
+  expectFailure(Bounds, () ↦ at(["a"], 1))
+  expectFailure(Bounds, at, () ↦ at(["a"], 1))
+  expectFailure(Precondition, grow, () ↦ grow(length("")))
+  word ← at(["a"], 0)
+  assert word = "a"
+
+property "out of range"
+  for words: Seq String, past: Int
+    requires past ≥ 0
+    requires past < 1000
+    expectFailure(Bounds, () ↦ at(words, length(words) + past))
+"#,
+    );
+    assert_eq!(found, vec![("passed".into(), String::new()); 3]);
+}
+
+#[test]
+fn near_and_expected_failures_explain_a_mismatch() {
+    for (body, message) in [
+        (
+            "assertNear(sizes([\"a\", \"bb\"]), [1, 3], 0.5, 0)",
+            "values differ at index [1]: actual 2, expected 3",
+        ),
+        (
+            "assertNear(sizes([\"a\"]), [1, 3], 0.5, 0)",
+            "lists have 1 and 2 items",
+        ),
+        (
+            "expectFailure(Bounds, () ↦ first([\"a\"]))",
+            "expected Bounds, but the expression returned",
+        ),
+        (
+            "expectFailure(Bounds, () ↦ grow(length(\"\")))",
+            "expected Bounds, got Precondition: precondition was false",
+        ),
+        (
+            "expectFailure(Precondition, area, () ↦ grow(length(\"\")))",
+            "Precondition came from a different declaration: precondition was false",
+        ),
+    ] {
+        let found = cases(&format!("test \"wrong\"\n  {body}\n"));
+        assert_eq!(found[0].0, "failed", "{body}");
+        assert!(found[0].1.contains(message), "{body}: {found:?}");
     }
 }
 

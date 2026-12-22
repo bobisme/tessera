@@ -132,13 +132,9 @@ impl Project {
             .map(|r| &r.target)
             .chain(&case.target)
         {
-            if let Some(name) = stdlib::test_intrinsic(target) {
-                return Err(format!(
-                    "{}: std.test.{name} is unavailable in a test that uses text, variants, typed helpers or providers",
-                    super::resolve::location(&case.file, &case.site),
-                ));
+            if stdlib::test_intrinsic(target).is_none() {
+                reachable.extend(self.reachable(target));
             }
-            reachable.extend(self.reachable(target));
         }
         for target in &reachable {
             let def = self.definition(target).unwrap();

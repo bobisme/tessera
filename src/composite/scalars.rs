@@ -34,6 +34,7 @@ mod crypto;
 mod data_plan;
 mod durable;
 mod error_sets;
+mod expectations;
 mod flow;
 mod folding;
 pub(crate) mod generate;
@@ -827,6 +828,18 @@ pub(crate) enum ScalarOp {
     Sum(Sum),
     Stream(StreamOp),
     Boundary(Block),
+    /// `std.test.assertNear`. Only tests contain these two.
+    Near {
+        expected: usize,
+        absolute: f64,
+        relative: f64,
+    },
+    /// `std.test.expectFailure`. The origin is the lines of a declaration.
+    ExpectFailure {
+        class: FailureClass,
+        origin: Option<std::ops::RangeInclusive<usize>>,
+        body: Block,
+    },
     Contract {
         predicate: Block,
         result: Option<usize>,
@@ -994,6 +1007,7 @@ impl ScalarOp {
             Self::Task(_, body) => body.as_slice(),
             Self::TaskGroup(group) => &group.bodies,
             Self::Boundary(block)
+            | Self::ExpectFailure { body: block, .. }
             | Self::Contract {
                 predicate: block, ..
             }
@@ -1030,6 +1044,7 @@ impl ScalarOp {
             Self::WithFile { body, .. } => extra[0] = Some(body.result),
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result), None],
             Self::Contract { result, .. } => extra[0] = *result,
+            Self::Near { expected, .. } => extra[0] = Some(*expected),
             Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result), repeat.offsets],
             _ => {}
         }
@@ -1306,6 +1321,11 @@ impl ScalarOp {
             Self::Sum(op) => op.kind(&slots[src], slots)?,
             Self::Stream(ref op) => op.kind(&slots[src], slots)?,
             Self::Boundary(_) | Self::FoldState => slots[src].clone(),
+            Self::Near { expected, .. } => {
+                expectations::near_kind(&slots[src], &slots[expected])?;
+                Kind::Unit
+            }
+            Self::ExpectFailure { .. } => Kind::Unit,
             Self::Contract { result, .. } => {
                 slots[src].require_bool(if result.is_some() {
                     "ensures"
@@ -1437,6 +1457,8 @@ impl ScalarOp {
                 result: Some(_), ..
             } => "ensures",
             Self::Contract { result: None, .. } => "requires",
+            Self::Near { .. } => "assertNear",
+            Self::ExpectFailure { .. } => "expectFailure",
             Self::MapErrInput | Self::MapItem | Self::FoldItem | Self::FoldState => {
                 "callback argument"
             }
@@ -3415,6 +3437,19 @@ impl Plan {
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
             ScalarOp::Stream(_) => return self.eval_stream::<RECORD>(i, run, record),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
+            ScalarOp::Near {
+                expected,
+                absolute,
+                relative,
+            } => expectations::near(&values[step.src], &values[*expected], *absolute, *relative),
+            ScalarOp::ExpectFailure {
+                class,
+                origin,
+                body,
+            } => {
+                let outcome = self.evaluate_steps::<RECORD>(body.steps.clone(), run, record);
+                expectations::expected_failure(*class, origin.as_ref(), outcome)?
+            }
             ScalarOp::Contract { predicate, result } => {
                 if RECORD
                     && let Some(result) = result
@@ -3634,7 +3669,9 @@ pub(crate) fn shown(value: &Scalar) -> String {
 impl ScalarOp {
     fn failure_class(&self) -> FailureClass {
         match self {
-            ScalarOp::Unary(Unary::Assert | Unary::Require) => FailureClass::Diagnostic,
+            ScalarOp::Unary(Unary::Assert | Unary::Require)
+            | ScalarOp::Near { .. }
+            | ScalarOp::ExpectFailure { .. } => FailureClass::Diagnostic,
             ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
             ScalarOp::Text(TextOp::ErrorOffset | TextOp::Random(_), _) => {
                 FailureClass::Precondition
@@ -4572,6 +4609,7 @@ impl Plan {
                 ScalarOp::Match(_) => {
                     self.rust_match(i, code, functions, sites, boundary);
                 }
+                ScalarOp::Near { .. } | ScalarOp::ExpectFailure { .. } => unreachable!("tests are not compiled"),
                 ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. } | ScalarOp::MapErr { .. }
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
                 | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) | ScalarOp::Origin(_)

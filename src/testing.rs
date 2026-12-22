@@ -733,6 +733,11 @@ fn number(value: &Value) -> f64 {
     }
 }
 
+/// Compare numbers, or lists of numbers, with a tolerance.
+pub(crate) fn near(a: &Value, b: &Value, absolute: f64, relative: f64) -> Result<(), String> {
+    equal(a, b, Some((absolute, relative)))
+}
+
 fn numeric_order(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),

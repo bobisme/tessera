@@ -1784,7 +1784,9 @@ revision.
 For a runnable example, see [native-tests.tes](examples/native-tests.tes).
 `std.test.assertNear` accepts explicit absolute and relative tolerances;
 `std.test.expectFailure` checks a failure class and optionally the declaration
-where it arose. A failed assertion, compilation error or exhausted work budget
+where it arose, as in `expectFailure(Bounds, prefix, () ↦ prefix([]))`. The
+classes are `Arithmetic`, `Bounds`, `Precondition`, `Postcondition` and
+`PredicateEvaluation`. A failed assertion, compilation error or exhausted work budget
 fails that case and sets the exit status to 1. Each case has a fresh budget.
 Use `tessera test PATH --seed 123` to repeat a run. The runner aims for 100
 valid trials. Exhausting the rejection budget makes a run inconclusive
@@ -1816,9 +1818,8 @@ Put the expected value on the right, where a literal takes its type from the
 left: `sizes(words) = [1, 2]` works when `sizes` returns a `Seq Int`.
 
 Such cases run in the interpreter that `tessera run` uses; numeric cases
-keep the integer-vector evaluator. The interpreted cases have no work budget,
-cannot use `std.test.assertNear` or `std.test.expectFailure`, and are left out
-of mutation testing and coverage. A unit test cannot read files, print or use
+keep the integer-vector evaluator. The interpreted cases have no work budget
+and are left out of mutation testing and coverage. A unit test cannot read files, print or use
 any other provider.
 Simulation is unavailable in this runner.
 

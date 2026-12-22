@@ -475,22 +475,82 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn test_tolerance(&mut self, line: usize) -> Result<f64, String> {
+        self.expect(",")?;
+        match self.test_number()? {
+            Value::Int(n) if n >= 0 => Ok(n as f64),
+            Value::Real(n) if n >= 0.0 => Ok(n),
+            _ => Err(format!("line {line}: tolerance must be nonnegative")),
+        }
+    }
+
+    /// `assertNear` in a test that the scalar interpreter runs.
+    pub(super) fn value_near(&mut self, span: SourceSpan) -> Result<Operand, String> {
+        self.expect("(")?;
+        let actual = self.pipeline()?;
+        let actual = self.scalar_value(actual, &span)?;
+        self.expect(",")?;
+        let expected = self.pipeline()?;
+        let expected = self.scalar_value(expected, &span)?.slot(span.line)?;
+        let near = ScalarOp::Near {
+            expected,
+            absolute: self.test_tolerance(span.line)?,
+            relative: self.test_tolerance(span.line)?,
+        };
+        self.expect(")")?;
+        self.scalar(actual, near, span)
+    }
+
+    /// `expectFailure` in a test that the scalar interpreter runs.
+    pub(super) fn value_failure(&mut self, span: SourceSpan) -> Result<Operand, String> {
+        let line = span.line;
+        self.expect("(")?;
+        let class = failure_class(self.name()?)
+            .ok_or_else(|| format!("line {line}: unknown checked failure class"))?;
+        self.expect(",")?;
+        let origin = if self.current().0 == "(" {
+            None
+        } else {
+            let name = self.name()?;
+            let definition = self.defs.get(name).ok_or_else(|| {
+                format!("line {line}: expected a resolved declaration as failure origin")
+            })?;
+            let first = definition.contracts.start.min(definition.body);
+            let len = self.tokens[definition.body..]
+                .iter()
+                .position(|token| token.0.is_empty())
+                .unwrap_or(1);
+            let last = definition.body + len.max(1) - 1;
+            self.expect(",")?;
+            Some(self.tokens[first].1..=self.tokens[last].1)
+        };
+        for token in ["(", ")", "↦"] {
+            self.expect(token)?;
+        }
+        let body = self.lazy_block(|parser| {
+            let value = parser.pipeline()?;
+            parser.scalar_value(value, &span)
+        })?;
+        self.expect(")")?;
+        self.scalar(
+            Operand::Slot(0),
+            ScalarOp::ExpectFailure {
+                class,
+                origin,
+                body,
+            },
+            span,
+        )
+    }
+
     fn test_near(&mut self) -> Result<Check, String> {
         let line = self.current().1;
         self.expect("(")?;
         let actual = self.pipeline()?.slot(line)?;
         self.expect(",")?;
         let expected = self.pipeline()?.slot(line)?;
-        let mut tolerance = || -> Result<f64, String> {
-            self.expect(",")?;
-            match self.test_number()? {
-                Value::Int(n) if n >= 0 => Ok(n as f64),
-                Value::Real(n) if n >= 0.0 => Ok(n),
-                _ => Err(format!("line {line}: tolerance must be nonnegative")),
-            }
-        };
-        let absolute = tolerance()?;
-        let relative = tolerance()?;
+        let absolute = self.test_tolerance(line)?;
+        let relative = self.test_tolerance(line)?;
         self.expect(")")?;
         if !matches!(
             (self.graph.ty(actual), self.graph.ty(expected)),

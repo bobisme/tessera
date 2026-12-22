@@ -3815,14 +3815,20 @@ impl<'a> Parser<'a> {
                 let condition = self.scalar_value(condition, &span)?;
                 last_assertion =
                     Some(self.scalar(condition, ScalarOp::Unary(Unary::Assert), span)?);
+            } else if self.eat("assertNear") {
+                last_assertion = Some(self.value_near(span)?);
+            } else if self.eat("expectFailure") {
+                last_assertion = Some(self.value_failure(span)?);
             } else if self.binding_head() {
                 self.binding()?;
             } else {
-                return Err(format!("line {}: expected a binding or assert", span.line));
+                return Err(format!(
+                    "line {}: expected a binding, assert, assertNear or expectFailure",
+                    span.line
+                ));
             }
         }
-        let assertion =
-            last_assertion.ok_or("an integration test must contain an explicit assertion")?;
+        let assertion = last_assertion.ok_or("a test must contain an explicit assertion")?;
         self.graph
             .outputs
             .push(("result".into(), assertion.slot(1)?));

@@ -1582,7 +1582,9 @@ impl Project {
             if Some(target) == order.last()
                 && let Some(test) = test
             {
-                test.push_body(&mut out, |target| ids[target].as_str());
+                test.push_body(&mut out, |target| {
+                    super::stdlib::test_intrinsic(target).unwrap_or_else(|| ids[target].as_str())
+                });
                 continue;
             }
             let refs = &self.files[file].references[&def.name.text];

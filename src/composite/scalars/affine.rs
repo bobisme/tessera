@@ -234,7 +234,9 @@ impl Check<'_> {
                     self.take(i, src, floor, moves)?;
                     self.block(i, mapper, floor, true, moves)?;
                 }
-                ScalarOp::WithFile { body, .. } | ScalarOp::Boundary(body) => {
+                ScalarOp::WithFile { body, .. }
+                | ScalarOp::Boundary(body)
+                | ScalarOp::ExpectFailure { body, .. } => {
                     self.block(i, body, floor, true, moves)?;
                 }
                 ScalarOp::Logical { rhs, .. } => self.block(i, rhs, floor, false, moves)?,
