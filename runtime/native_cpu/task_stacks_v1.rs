@@ -1,0 +1,879 @@
+//! Structured tasks and channels of a packaged program. Each task has its own
+//! stack and one runs at a time: a task runs until it must wait, and an owner
+//! that waits runs its children from its own stack. The interpreter schedules
+//! in the same order, with the same `Scope` and `Fifo`.
+//!
+//! A suspended task is never dropped, because its frames own values. Cancelling
+//! it resumes the call it waits in, which reports the cancellation; the body
+//! then leaves through its own failure path and releases what it owns.
+use super::{
+    Invocation, Report, Success,
+    rows_v1::{self, Block},
+    wire::{Diagnostic, Op},
+};
+use corosensei::{
+    Coroutine, CoroutineResult, Yielder,
+    stack::{Stack, StackPointer},
+};
+use fifo::{Fifo, Receive, Send};
+use scope::{Path, Scope, Ticket, Wait};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    mem::ManuallyDrop,
+    num::NonZeroUsize,
+    ptr,
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed},
+};
+
+#[path = "../../src/task/fifo.rs"]
+#[allow(dead_code)]
+mod fifo;
+#[allow(dead_code)] // Also serves the interpreter's timers and task groups.
+mod scope {
+    use super::Fault as ExecutionFailure;
+    use std::{
+        collections::{BTreeMap, VecDeque},
+        fmt,
+    };
+    type Timer = u64;
+    pub(super) enum FailureClass {
+        ResourceLimit,
+        Precondition,
+    }
+    include!("../../src/task/path.rs");
+    task_path!();
+    include!("../../src/task/scope.rs");
+}
+
+unsafe extern "C" {
+    /// The first argument selects the body of a task; the invocation context
+    /// and its captured values follow.
+    fn tessera_task_entry_v1(args: *const u64, results: *mut u64, failure: *mut u64) -> u32;
+}
+
+const MAX_ACTIVE: usize = 64;
+const MAX_CHANNELS: usize = 256;
+const MAX_CAPACITY: u64 = 4096;
+/// Generated code and Rust touch every page of a large frame in order. C
+/// library frames do not, so the guard is larger than any of those.
+const GUARD: usize = 64 << 10;
+/// Address space for one stack and its guard. Only touched pages use memory,
+/// and it is too small for a huge page.
+/// Source has no recursion and nests at most 64 calls, so this holds a frame
+/// of 15 KiB for each; a thousand live collections make one about that large.
+const SPACE: usize = 1 << 20;
+/// Bits of a ticket that hold the child's position in its scope.
+const SLOT: u32 = 20;
+
+/// Why a task stops before its result.
+pub(super) enum Stop {
+    /// A failure elsewhere, or its owner, cancelled it. Nothing to report.
+    Cancelled,
+    Failed(Report),
+}
+
+/// A failure in the shared scope state machine: one of a site's static checks,
+/// by message, until its diagnostic is known.
+pub(super) enum Fault {
+    Check(&'static str),
+    Report(Report),
+}
+
+impl Fault {
+    fn new(_: scope::FailureClass, _: &str, message: &'static str) -> Self {
+        Self::Check(message)
+    }
+
+    fn annotate_task(&mut self, path: &Path) {
+        if let Self::Report(report) = self {
+            report.annotate(&format!(" [task {path}]"));
+        }
+    }
+
+    fn secondary_task(&mut self, path: &Path, failure: Self) {
+        if let (Self::Report(report), Self::Report(failure)) = (self, failure) {
+            report.secondary(&path.to_string(), failure);
+        }
+    }
+
+    fn push_cleanup(&mut self, failure: Self) {
+        if let (Self::Report(report), Self::Report(failure)) = (self, failure) {
+            report.cleanup.push(failure);
+        }
+    }
+}
+
+/// One stack above its guard. A finished task leaves it to the next one, and
+/// it stays mapped until the process ends.
+struct Memory(ptr::NonNull<c_void>);
+
+impl Memory {
+    fn new() -> Option<Self> {
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | libc::MAP_STACK;
+        let access = libc::PROT_READ | libc::PROT_WRITE;
+        let start = unsafe { libc::mmap(ptr::null_mut(), SPACE, access, flags, -1, 0) };
+        if start == libc::MAP_FAILED {
+            return None;
+        }
+        if unsafe { libc::mprotect(start, GUARD, libc::PROT_NONE) } != 0 {
+            unsafe { libc::munmap(start, SPACE) };
+            return None;
+        }
+        ptr::NonNull::new(start).map(Self)
+    }
+}
+
+// SAFETY: the mapping is private to this value, and its lowest pages are a
+// guard that no access is allowed to touch.
+unsafe impl Stack for Memory {
+    fn base(&self) -> StackPointer {
+        self.0.addr().checked_add(SPACE).expect("a mapping")
+    }
+
+    fn limit(&self) -> StackPointer {
+        self.0.addr()
+    }
+}
+
+/// The lowest address of the running task's stack, or zero.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+/// The text for a task that runs out of stack.
+static EXHAUSTED: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+static EXHAUSTED_LEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Runs on its own stack and calls only async-signal-safe functions.
+unsafe extern "C" fn fault(_: i32, info: *mut libc::siginfo_t, _: *mut c_void) {
+    let at = unsafe { (*info).si_addr() } as usize;
+    let low = RUNNING.load(Relaxed);
+    if low != 0 && (low..low + GUARD).contains(&at) {
+        unsafe {
+            let text = EXHAUSTED.load(Relaxed);
+            libc::write(2, text.cast(), EXHAUSTED_LEN.load(Relaxed));
+            libc::write(2, c"\n".as_ptr().cast(), 1);
+            libc::_exit(1);
+        }
+    }
+    // Not ours: return to the faulting access without this handler.
+    unsafe { libc::signal(libc::SIGSEGV, libc::SIG_DFL) };
+}
+
+fn catch_exhaustion() {
+    static HANDLER_STACK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+    if !HANDLER_STACK.load(Relaxed).is_null() {
+        return;
+    }
+    unsafe {
+        let size = 64 << 10;
+        let space = libc::malloc(size);
+        HANDLER_STACK.store(space, Relaxed);
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = fault as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+        let stack = libc::stack_t {
+            ss_sp: space,
+            ss_flags: 0,
+            ss_size: size,
+        };
+        // Without a handler the guard still stops the process.
+        if !space.is_null() && libc::sigaltstack(&stack, ptr::null_mut()) == 0 {
+            libc::sigaction(libc::SIGSEGV, &action, ptr::null_mut());
+        }
+    }
+}
+
+type Ended = Result<Option<Block>, Report>;
+type Body = Coroutine<(), (), Ended, Memory>;
+
+struct Job {
+    /// The step that spawned it.
+    site: usize,
+    next_child: u64,
+    state: Progress,
+}
+
+enum Progress {
+    /// The number of its body and its captured values.
+    Fresh(u64, Block),
+    Suspended(Started),
+}
+
+struct Started {
+    body: Body,
+    yielder: *const Yielder<(), ()>,
+    /// The lowest address of its stack.
+    limit: usize,
+}
+
+enum Park {
+    Channel(Wait),
+}
+
+struct Channel {
+    scope: u64,
+    receiver: Option<Ticket>,
+    fifo: Fifo<Block>,
+}
+
+struct Actor {
+    path: Path,
+    next_child: u64,
+    /// The child that runs, unless it is the entry.
+    running: Option<Ticket>,
+    /// Scopes this task has open, and the steps that opened them.
+    owned: Vec<(u64, usize)>,
+    park: Option<Park>,
+    yielder: *const Yielder<(), ()>,
+    /// Set to resume a suspended task that must leave.
+    cancelled: bool,
+}
+
+impl Default for Actor {
+    fn default() -> Self {
+        Self {
+            path: Path::default(),
+            next_child: 0,
+            running: None,
+            owned: Vec::new(),
+            park: None,
+            yielder: ptr::null(),
+            cancelled: false,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Tasks {
+    actor: Actor,
+    /// Open scopes and running tasks, each of which holds a stack frame.
+    active: usize,
+    next_scope: u64,
+    scopes: BTreeMap<u64, Scope<Job, Block>>,
+    /// The child whose task opened a scope.
+    parents: BTreeMap<u64, Ticket>,
+    next_channel: u64,
+    channels: BTreeMap<u64, Channel>,
+    /// Receivers captured by the next task.
+    receivers: BTreeSet<u64>,
+    /// Stacks of finished tasks, for the next ones.
+    stacks: Vec<Memory>,
+}
+
+impl Tasks {
+    pub(super) fn idle(&self) -> bool {
+        self.actor.owned.is_empty()
+    }
+
+    fn owned(&self) -> Option<u64> {
+        self.actor.owned.last().map(|&(scope, _)| scope)
+    }
+
+    fn current(&self) -> Option<u64> {
+        self.owned().or(self.actor.running.map(|ticket| ticket.0))
+    }
+
+    fn cancelled(&self) -> bool {
+        let mut running = self.actor.running;
+        while let Some(Ticket(scope, slot)) = running {
+            if self.scopes[&scope].cancelled(slot) {
+                return true;
+            }
+            running = self.parents.get(&scope).copied();
+        }
+        self.actor.cancelled
+            || self
+                .owned()
+                .is_some_and(|scope| self.scopes[&scope].failed())
+    }
+
+    fn check_cancelled(&self) -> Result<(), Stop> {
+        if self.cancelled() {
+            Err(Stop::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn scope(&mut self, id: u64) -> &mut Scope<Job, Block> {
+        self.scopes.get_mut(&id).expect("an open scope")
+    }
+
+    fn wake(&mut self, scope: u64) {
+        let channels = &self.channels;
+        let ready = |wait: Wait| {
+            channels
+                .get(&wait.channel)
+                .is_some_and(|channel| ready(&channel.fifo, wait))
+        };
+        self.scopes
+            .get_mut(&scope)
+            .expect("an open scope")
+            .wake(ready);
+    }
+
+    /// Nothing can receive what a finished receiver left in its channels.
+    fn receiver_exit(&mut self, ticket: Ticket) {
+        let channels = self.channels.values_mut();
+        for channel in channels.filter(|channel| channel.receiver == Some(ticket)) {
+            drop(channel.fifo.close_receive());
+        }
+    }
+}
+
+fn ready(fifo: &Fifo<Block>, wait: Wait) -> bool {
+    if wait.send {
+        fifo.send_ready()
+    } else {
+        fifo.receive_ready()
+    }
+}
+
+fn ticket(word: u64) -> Ticket {
+    Ticket(word >> SLOT, (word & ((1 << SLOT) - 1)) as usize)
+}
+
+/// Another task may run inside a call, and it calls the same invocation. Every
+/// borrow of the invocation therefore ends before a switch.
+#[derive(Clone, Copy)]
+pub(super) struct Runtime(pub(super) *mut Invocation);
+
+impl Runtime {
+    fn with<T>(self, call: impl FnOnce(&mut Tasks) -> T) -> T {
+        // SAFETY: the invocation outlives every task, one of which runs at a
+        // time, and `call` does not switch.
+        call(unsafe { &mut (*self.0).tasks })
+    }
+
+    fn check(self, site: usize, message: &'static str) -> Stop {
+        Stop::Failed(self.report(site, message))
+    }
+
+    /// The diagnostic of a check, which the compiler wrote for this step.
+    fn report(self, site: usize, message: &'static str) -> Report {
+        let found = self.diagnostic(site, message);
+        found.map_or_else(Report::protocol, Report::check)
+    }
+
+    fn diagnostic(self, site: usize, message: &'static str) -> Option<Diagnostic<'static>> {
+        let site = unsafe { &(*self.0).metadata.sites }.get(site)?.as_ref()?;
+        let at = site
+            .op
+            .task_checks()
+            .iter()
+            .position(|&(_, text)| text == message)?;
+        site.checks.get(at).copied()
+    }
+
+    fn fault(self, site: usize) -> impl Fn(Fault) -> Stop {
+        move |fault| match fault {
+            Fault::Check(message) => self.check(site, message),
+            Fault::Report(report) => Stop::Failed(report),
+        }
+    }
+
+    fn owned(self, site: usize) -> Result<u64, Stop> {
+        let scope = self.with(|tasks| tasks.owned());
+        scope.ok_or_else(|| self.check(site, Op::NOT_OWNED))
+    }
+
+    /// Run the next ready child of a scope until it waits or ends.
+    fn turn(self, id: u64) -> bool {
+        let next = self.with(|tasks| tasks.scope(id).next());
+        let Some((slot, path, job)) = next else {
+            return false;
+        };
+        let Job {
+            site,
+            next_child,
+            state,
+        } = job;
+        let started = match state {
+            Progress::Suspended(started) => started,
+            Progress::Fresh(body, captures) => match self.stack(site) {
+                Ok(stack) => {
+                    let run = move |yielder: &Yielder<(), ()>, ()| {
+                        self.with(|tasks| tasks.actor.yielder = yielder);
+                        self.body(body, captures)
+                    };
+                    Started {
+                        limit: stack.limit().get(),
+                        body: Coroutine::with_stack(stack, run),
+                        yielder: ptr::null(),
+                    }
+                }
+                Err(report) => {
+                    self.finish(Ticket(id, slot), Err(report));
+                    return true;
+                }
+            },
+        };
+        let actor = Actor {
+            path,
+            next_child,
+            running: Some(Ticket(id, slot)),
+            yielder: started.yielder,
+            ..Actor::default()
+        };
+        let (left, ended) = self.resume(site, started, actor);
+        match ended {
+            Err(started) => {
+                let job = Job {
+                    site,
+                    next_child: left.next_child,
+                    state: Progress::Suspended(started),
+                };
+                let Some(Park::Channel(wait)) = left.park else {
+                    unreachable!("a suspended task names what it waits for")
+                };
+                self.with(|tasks| tasks.scope(id).park(slot, job, wait));
+            }
+            Ok(outcome) => self.finish(Ticket(id, slot), outcome),
+        }
+        true
+    }
+
+    fn finish(self, ticket: Ticket, outcome: Ended) {
+        let Ticket(id, slot) = ticket;
+        self.with(|tasks| {
+            tasks.receiver_exit(ticket);
+            let outcome = outcome.map_err(Fault::Report);
+            tasks.scope(id).complete(slot, outcome);
+        });
+        self.drain(id);
+        self.with(|tasks| tasks.wake(id));
+    }
+
+    fn stack(self, site: usize) -> Result<Memory, Report> {
+        let spare = self.with(|tasks| tasks.stacks.pop());
+        spare.or_else(Memory::new).ok_or_else(|| {
+            // The process may be out of mappings or address space.
+            self.report(site, Op::NO_STACK)
+        })
+    }
+
+    /// Switch to a task until it waits or ends.
+    fn resume(
+        self,
+        site: usize,
+        mut started: Started,
+        actor: Actor,
+    ) -> (Actor, Result<Ended, Started>) {
+        catch_exhaustion();
+        let (message, json) = self
+            .diagnostic(site, Op::EXHAUSTED)
+            .unwrap_or(("a task ran out of stack", ""));
+        let text = if unsafe { (*self.0).json } {
+            json
+        } else {
+            message
+        };
+        let caller = self.with(|tasks| {
+            tasks.active += 1;
+            std::mem::replace(&mut tasks.actor, actor)
+        });
+        let outer = [
+            RUNNING.load(Relaxed),
+            EXHAUSTED.load(Relaxed) as usize,
+            EXHAUSTED_LEN.load(Relaxed),
+        ];
+        // An overflow between these stores still finds a whole message.
+        EXHAUSTED_LEN.store(0, Relaxed);
+        EXHAUSTED.store(text.as_ptr().cast_mut(), Relaxed);
+        EXHAUSTED_LEN.store(text.len(), Relaxed);
+        RUNNING.store(started.limit, Relaxed);
+        let result = started.body.resume(());
+        EXHAUSTED_LEN.store(0, Relaxed);
+        RUNNING.store(outer[0], Relaxed);
+        EXHAUSTED.store(outer[1] as *mut u8, Relaxed);
+        EXHAUSTED_LEN.store(outer[2], Relaxed);
+        let left = self.with(|tasks| {
+            tasks.active -= 1;
+            std::mem::replace(&mut tasks.actor, caller)
+        });
+        let ended = match result {
+            CoroutineResult::Yield(()) => {
+                started.yielder = left.yielder;
+                Err(started)
+            }
+            CoroutineResult::Return(outcome) => {
+                let stack = started.body.into_stack();
+                self.with(|tasks| tasks.stacks.push(stack));
+                Ok(outcome)
+            }
+        };
+        (left, ended)
+    }
+
+    /// The whole life of a task on its own stack.
+    fn body(self, body: u64, captures: Block) -> Ended {
+        let context = unsafe { &raw const (*self.0).context } as u64;
+        let [address, count] = captures.handle();
+        let args = [body, context, address, count];
+        let mut value = [0; 2];
+        let mut failure = [0; 4];
+        let status = unsafe {
+            tessera_task_entry_v1(args.as_ptr(), value.as_mut_ptr(), failure.as_mut_ptr())
+        };
+        drop(captures);
+        let stop = match status {
+            0 => match unsafe { Block::admit(0, false, value) } {
+                Some(value) => return Ok(Some(value)),
+                None => Stop::Failed(Report::protocol()),
+            },
+            1 => unsafe { (*self.0).stopped(failure) },
+            _ => Stop::Failed(Report::protocol()),
+        };
+        match self.unwind(stop) {
+            Stop::Cancelled => Ok(None),
+            Stop::Failed(report) => Err(report),
+        }
+    }
+
+    /// Close the scopes that a stopped task left open, from the innermost.
+    pub(super) fn unwind(self, mut stop: Stop) -> Stop {
+        while let Some((_, site)) = self.with(|tasks| tasks.actor.owned.last().copied()) {
+            stop = match self.close(site, Some(stop)) {
+                Err(stop) => stop,
+                Ok(()) => unreachable!("a stopped scope stays stopped"),
+            };
+        }
+        stop
+    }
+
+    /// Run every child of the innermost scope to its end and close it.
+    fn close(self, site: usize, stop: Option<Stop>) -> Result<(), Stop> {
+        let id = self.owned(site)?;
+        let stopped = stop.is_some();
+        self.with(|tasks| match stop {
+            Some(Stop::Failed(report)) => tasks.scope(id).owner_failed(Fault::Report(report)),
+            Some(Stop::Cancelled) => tasks.scope(id).cancel_all(),
+            None => {}
+        });
+        while self.turn(id) {}
+        if self.with(|tasks| tasks.scope(id).waiting()) {
+            let deadlock = self.report(site, Op::DEADLOCK);
+            self.with(|tasks| tasks.scope(id).owner_failed(Fault::Report(deadlock)));
+        }
+        self.drain(id);
+        let (scope, channels) = self.with(|tasks| {
+            tasks.parents.remove(&id);
+            let mut closed = Vec::new();
+            let open = std::mem::take(&mut tasks.channels);
+            for (number, channel) in open {
+                if channel.scope == id {
+                    closed.push(channel);
+                } else {
+                    tasks.channels.insert(number, channel);
+                }
+            }
+            tasks.actor.owned.pop();
+            tasks.active -= 1;
+            (tasks.scopes.remove(&id), closed)
+        });
+        drop(channels);
+        let scope = scope.expect("an open scope");
+        scope.finish().map_err(self.fault(site))?;
+        if stopped {
+            Err(Stop::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Unwind each cancelled child that has started, and release the captured
+    /// values of the others.
+    fn drain(self, id: u64) {
+        let jobs = self.with(|tasks| tasks.scope(id).take_cancelled_jobs());
+        for (slot, path, job) in jobs {
+            let ticket = Ticket(id, slot);
+            if let Progress::Suspended(started) = job.state {
+                let actor = Actor {
+                    path,
+                    next_child: job.next_child,
+                    running: Some(ticket),
+                    yielder: started.yielder,
+                    cancelled: true,
+                    ..Actor::default()
+                };
+                let (_, ended) = self.resume(job.site, started, actor);
+                assert!(ended.is_ok(), "a cancelled task leaves without waiting");
+            }
+            self.with(|tasks| tasks.receiver_exit(ticket));
+        }
+    }
+
+    /// Wait for a channel. An owner runs its children meanwhile; any other
+    /// task suspends.
+    fn wait(self, site: usize, scope: u64, wait: Wait) -> Result<(), Stop> {
+        loop {
+            let (ready, owner) = self.with(|tasks| {
+                let fifo = &tasks.channels[&wait.channel].fifo;
+                (ready(fifo, wait), !tasks.actor.owned.is_empty())
+            });
+            if ready {
+                return Ok(());
+            }
+            if !owner {
+                let yielder = self.with(|tasks| {
+                    tasks.actor.park = Some(Park::Channel(wait));
+                    tasks.actor.yielder
+                });
+                // SAFETY: the yielder lives in the first frame of this stack.
+                unsafe { &*yielder }.suspend(());
+            } else if !self.turn(scope) {
+                return Err(self.check(site, Op::DEADLOCK));
+            }
+            self.with(|tasks| tasks.check_cancelled())?;
+        }
+    }
+
+    /// The scope whose channel this is, if the task may use it.
+    fn endpoint(self, site: usize, channel: u64) -> Result<u64, Stop> {
+        let scope = self.with(|tasks| {
+            let owner = tasks.channels.get(&channel)?.scope;
+            tasks.current().filter(|&scope| scope == owner)
+        });
+        scope.ok_or_else(|| self.check(site, Op::OTHER_SCOPE))
+    }
+
+    fn fifo<T>(self, scope: u64, channel: u64, call: impl FnOnce(&mut Fifo<Block>) -> T) -> T {
+        self.with(|tasks| {
+            let channel = tasks.channels.get_mut(&channel).expect("a checked channel");
+            let result = call(&mut channel.fifo);
+            tasks.wake(scope);
+            result
+        })
+    }
+
+    /// Operations on words alone.
+    pub(super) fn control(self, op: Op, site: usize, args: [u64; 3]) -> Result<Success, Stop> {
+        let [phase, word, _] = args;
+        let result = match (op, phase) {
+            (Op::Scope, 0) => {
+                let opened = self.with(|tasks| {
+                    if tasks.active >= MAX_ACTIVE {
+                        return false;
+                    }
+                    tasks.active += 1;
+                    let id = tasks.next_scope;
+                    tasks.next_scope += 1;
+                    if let Some(parent) = tasks.actor.running {
+                        tasks.parents.insert(id, parent);
+                    }
+                    let scope = Scope::new(id, tasks.actor.path.clone());
+                    tasks.scopes.insert(id, scope);
+                    tasks.actor.owned.push((id, site));
+                    true
+                });
+                if !opened {
+                    return Err(self.check(site, Op::TOO_MANY_ACTIVE));
+                }
+                0
+            }
+            (Op::Scope, 1) => {
+                self.close(site, None)?;
+                0
+            }
+            (Op::Spawn, 0) => {
+                self.with(|tasks| tasks.receivers.insert(word));
+                0
+            }
+            (Op::Cancel, 0) => {
+                let id = self.owned(site)?;
+                let ticket = ticket(word);
+                self.with(|tasks| {
+                    let path = tasks.actor.path.clone();
+                    tasks.scope(id).cancel(&path, ticket)
+                })
+                .map_err(self.fault(site))?;
+                self.with(|tasks| tasks.receiver_exit(ticket));
+                self.drain(id);
+                self.with(|tasks| tasks.wake(id));
+                0
+            }
+            (Op::Yield, 0) => {
+                if let Some(id) = self.with(|tasks| tasks.current()) {
+                    if self.with(|tasks| tasks.active) >= MAX_ACTIVE {
+                        return Err(self.check(site, Op::TOO_MANY_ACTIVE));
+                    }
+                    self.turn(id);
+                    self.with(|tasks| tasks.check_cancelled())?;
+                }
+                0
+            }
+            (Op::Channel, 0) => {
+                let scope = self.owned(site)?;
+                let capacity = Some(word)
+                    .filter(|word| (1..=MAX_CAPACITY).contains(word))
+                    .and_then(|word| NonZeroUsize::new(word as usize))
+                    .ok_or_else(|| self.check(site, Op::CAPACITY))?;
+                self.with(|tasks| {
+                    if tasks.channels.len() >= MAX_CHANNELS {
+                        return None;
+                    }
+                    let id = tasks.next_channel;
+                    tasks.next_channel += 1;
+                    let channel = Channel {
+                        scope,
+                        receiver: None,
+                        fifo: Fifo::new(capacity),
+                    };
+                    tasks.channels.insert(id, channel);
+                    Some(id)
+                })
+                .ok_or_else(|| self.check(site, Op::TOO_MANY_CHANNELS))?
+            }
+            (Op::CloseSend, 0) => {
+                let scope = self.endpoint(site, word)?;
+                self.fifo(scope, word, Fifo::close_send);
+                0
+            }
+            (Op::CloseReceive, 0) => {
+                let scope = self.endpoint(site, word)?;
+                self.fifo(scope, word, |fifo| drop(fifo.close_receive()));
+                0
+            }
+            _ => return Err(Stop::Failed(Report::protocol())),
+        };
+        Ok(Success::Word(result))
+    }
+
+    /// Take a value: captured values for a new task, or a message. A closed
+    /// channel returns the message with payload one.
+    pub(super) fn give(
+        self,
+        op: Op,
+        site: usize,
+        word: u64,
+        value: Block,
+    ) -> Result<(u64, [u64; 2]), Stop> {
+        match op {
+            Op::Spawn => {
+                let id = self.owned(site)?;
+                let receivers = self.with(|tasks| std::mem::take(&mut tasks.receivers));
+                let path = self.with(|tasks| {
+                    let path = tasks.actor.path.child(tasks.actor.next_child);
+                    tasks.actor.next_child += u64::from(path.is_some());
+                    path
+                });
+                let path = path.ok_or_else(|| self.check(site, Op::TOO_DEEP))?;
+                let job = Job {
+                    site,
+                    next_child: 0,
+                    state: Progress::Fresh(word, value),
+                };
+                let ticket = self
+                    .with(|tasks| tasks.scope(id).spawn(path, job))
+                    .map_err(self.fault(site))?;
+                let assigned = self.with(|tasks| {
+                    receivers.into_iter().all(|receiver| {
+                        let channel = tasks.channels.get_mut(&receiver);
+                        let free = channel
+                            .filter(|channel| channel.scope == id && channel.receiver.is_none());
+                        free.map(|channel| channel.receiver = Some(ticket))
+                            .is_some()
+                    })
+                });
+                if !assigned {
+                    return Err(self.check(site, Op::RECEIVER_TAKEN));
+                }
+                Ok((ticket.0 << SLOT | ticket.1 as u64, [0; 2]))
+            }
+            Op::Send => {
+                let scope = self.endpoint(site, word)?;
+                let wait = Wait {
+                    channel: word,
+                    send: true,
+                };
+                self.wait(site, scope, wait)?;
+                match self.fifo(scope, word, |fifo| fifo.send(value)) {
+                    Send::Committed => Ok((0, [0; 2])),
+                    Send::Closed(value) => Ok((1, ManuallyDrop::new(value).handle())),
+                    Send::Full(_) => unreachable!("a ready channel has room"),
+                }
+            }
+            _ => Err(Stop::Failed(Report::protocol())),
+        }
+    }
+
+    /// Return a task's result or a message with payload one. If there is none,
+    /// return a zero row of the same schema, which reads as inert lanes.
+    pub(super) fn take(
+        self,
+        op: Op,
+        site: usize,
+        word: u64,
+        schema: u64,
+    ) -> Result<(u64, [u64; 2]), Stop> {
+        let value = match op {
+            Op::Join => {
+                let id = self.owned(site)?;
+                loop {
+                    let joined = self.with(|tasks| {
+                        let path = tasks.actor.path.clone();
+                        tasks.scope(id).join(&path, ticket(word))
+                    });
+                    if let Some(value) = joined.map_err(self.fault(site))? {
+                        break value;
+                    }
+                    if !self.turn(id) {
+                        return Err(self.check(site, Op::DEADLOCK));
+                    }
+                    self.with(|tasks| tasks.check_cancelled())?;
+                }
+            }
+            Op::Receive => {
+                let scope = self.endpoint(site, word)?;
+                let claimed = self.with(|tasks| {
+                    let caller = tasks.actor.running.filter(|ticket| ticket.0 == scope);
+                    let channel = tasks.channels.get_mut(&word).expect("a checked channel");
+                    let free = channel.receiver.is_none() || channel.receiver == caller;
+                    if free {
+                        channel.receiver = caller;
+                    }
+                    free
+                });
+                if !claimed {
+                    return Err(self.check(site, Op::OTHER_RECEIVER));
+                }
+                let wait = Wait {
+                    channel: word,
+                    send: false,
+                };
+                self.wait(site, scope, wait)?;
+                match self.fifo(scope, word, Fifo::receive) {
+                    Receive::Value(value) => Some(value),
+                    Receive::End => None,
+                    Receive::Empty => unreachable!("a ready channel has a message or an end"),
+                }
+            }
+            _ => return Err(Stop::Failed(Report::protocol())),
+        };
+        let present = value.is_some().into();
+        let value = value.or_else(|| Block::allocate(schema, 1));
+        // The interpreter's allocations also end the process.
+        let value = value
+            .unwrap_or_else(|| std::alloc::handle_alloc_error(std::alloc::Layout::new::<u64>()));
+        Ok((present, ManuallyDrop::new(value).handle()))
+    }
+
+    /// Check the rights of the next task. Each must name a capability; a
+    /// program without effects has nothing to delegate.
+    pub(super) fn rights(self, site: usize, rights: [u64; 2]) -> Result<Success, Stop> {
+        self.owned(site)?;
+        let rights = unsafe { rows_v1::Rows::read(rights[0], rights[1]) };
+        for row in 0..rights.len() {
+            let Some(rows_v1::Cell::Text(name)) = rights.cell(row, 0) else {
+                return Err(Stop::Failed(Report::protocol()));
+            };
+            let known = unsafe { &(*self.0).metadata.capabilities };
+            if !known.contains(&name) {
+                let mut report = self.report(site, Op::UNKNOWN_CAPABILITY);
+                report.fill(name);
+                return Err(Stop::Failed(report));
+            }
+        }
+        self.with(|tasks| tasks.receivers.clear());
+        Ok(Success::Word(0))
+    }
+}

@@ -88,7 +88,7 @@ pub(crate) fn emit(
         if let Some(body) = &function.body {
             writeln!(
                 ir,
-                "\ndefine i32 @{symbol}(ptr %args, ptr %results, ptr %failure) {{"
+                "\ndefine i32 @{symbol}(ptr %args, ptr %results, ptr %failure) \"probe-stack\"=\"inline-asm\" {{"
             )
             .unwrap();
             FunctionEmitter {

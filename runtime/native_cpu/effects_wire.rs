@@ -17,6 +17,14 @@ pub(crate) const DECODE: u64 = 7;
 /// An I/O failure in; two status words and an owner of its text out.
 pub(crate) const ERROR_TEXT: u64 = 8;
 
+/// A word and an owner of rows in: the captured values of a task, or a message.
+/// Two status words and an owner of what was not taken out.
+pub(crate) const GIVE: u64 = 9;
+/// A word and a row schema in; two status words and an owner of one row out.
+pub(crate) const TAKE: u64 = 10;
+/// The rights of the next task in; two status words out.
+pub(crate) const RIGHTS: u64 = 11;
+
 /// Phases of [`CONTROL`] that no operation owns: a source step, and whether
 /// two I/O failures hold the same error.
 pub(crate) const STEP: u64 = 2;

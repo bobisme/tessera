@@ -1,5 +1,5 @@
 //! Versioned metadata for effect-free native task applications.
-use super::plan::{Group, OwnerAction, Program};
+use super::plan::Group;
 use super::wire::{Cursor, MAX_METADATA_BYTES};
 
 pub(crate) const MAGIC: &[u8; 8] = b"TSLAUK01";
@@ -7,7 +7,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"TSLAUK01";
 pub(crate) const FEATURE: &str = "task-continuations";
 
 pub(crate) struct Metadata<'a> {
-    pub(crate) program: Program,
+    pub(crate) program: Group,
     pub(crate) literals: Vec<String>,
     pub(crate) declaration: &'a str,
     pub(crate) sites: Vec<(&'a str, &'a str)>,
@@ -41,45 +41,6 @@ fn group(cursor: &mut Cursor<'_>, kernels: usize, depth: usize) -> Option<Group>
     })
 }
 
-fn scope(cursor: &mut Cursor<'_>, kernels: usize) -> Option<Program> {
-    let result = cursor.number()?;
-    let single_yielding_child = match cursor.byte()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let count = cursor.number()?;
-    if count > cursor.0.len() / 5 {
-        return None;
-    }
-    let mut actions = Vec::with_capacity(count);
-    let mut live = Vec::new();
-    let mut joins = 0;
-    for _ in 0..count {
-        let tag = cursor.byte()?;
-        let word = cursor.number()?;
-        actions.push(match tag {
-            0 if word < kernels && live.len() < 256 => {
-                live.push(true);
-                OwnerAction::Spawn(word)
-            }
-            1 if word == 0 => OwnerAction::Yield,
-            2 if live.get(word) == Some(&true) => OwnerAction::Cancel(word),
-            3 if live.get(word) == Some(&true) => {
-                live[word] = false;
-                joins += 1;
-                OwnerAction::Join(word)
-            }
-            _ => return None,
-        });
-    }
-    (result < joins && (!single_yielding_child || live.len() == 1)).then_some(Program::Scope {
-        actions,
-        result,
-        single_yielding_child,
-    })
-}
-
 impl<'a> Metadata<'a> {
     pub(crate) fn decode(bytes: &'a [u8], kernels: usize) -> Option<Self> {
         if bytes.len() > MAX_METADATA_BYTES || !(1..=MAX_METADATA_BYTES).contains(&kernels) {
@@ -102,8 +63,7 @@ impl<'a> Metadata<'a> {
             .map(|_| Some((cursor.text()?, cursor.text()?)))
             .collect::<Option<Vec<_>>>()?;
         let program = match cursor.byte()? {
-            0 => Program::Group(group(&mut cursor, kernels, 0)?),
-            1 => scope(&mut cursor, kernels)?,
+            0 => group(&mut cursor, kernels, 0)?,
             _ => return None,
         };
         cursor.0.is_empty().then_some(Self {

@@ -92,6 +92,12 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
     flags.set("opt_level", "speed").map_err(codegen)?;
     flags.set("is_pic", "true").map_err(codegen)?;
     flags.set("enable_verifier", "true").map_err(codegen)?;
+    // A frame larger than a page touches each page in order, so that a stack
+    // that runs out always reaches its guard.
+    flags.set("enable_probestack", "true").map_err(codegen)?;
+    flags
+        .set("probestack_strategy", "inline")
+        .map_err(codegen)?;
     let target = "x86_64-unknown-linux-gnu"
         .parse()
         .expect("fixed target triple");

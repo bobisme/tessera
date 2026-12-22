@@ -22,34 +22,47 @@ pub(super) fn verify(
     let cancel_app = deployed.join("cancel");
     let rejected = stage.join("must-not-exist");
 
-    let build_task = |source: &Path, app: &Path| {
-        let dump = app.with_extension("ssa");
-        let output = build(backend, source, app, tools)
-            .args([
-                "--native-tasks",
-                "--dependency-inventory",
-                "--require-first-failure",
-                "--dump-ssa",
-            ])
-            .arg(&dump)
-            .output()
-            .unwrap();
-        success(&output);
-        let inventory: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(inventory["backend"], backend);
-        assert_eq!(inventory["launcher"], "native-task-launcher-v1");
-        assert_eq!(
-            inventory["runtime_components"],
-            json!(["cpu-core-v1", "native-task-launcher-v1"])
-        );
-        assert_eq!(inventory["storage"], json!([]));
-        assert_eq!(inventory["external_services"], json!([]));
-        assert!(inventory.get("host_effects").is_none());
-        assert!(fs::read_to_string(&dump).unwrap().contains("task_resume_0"));
-        fs::remove_file(dump).unwrap();
-    };
-    build_task(&pair, &pair_app);
-    build_task(&cancel, &cancel_app);
+    let build_task =
+        |source: &Path, app: &Path, launcher: &str, components: &[&str], body: &str| {
+            let dump = app.with_extension("ssa");
+            let output = build(backend, source, app, tools)
+                .args([
+                    "--native-tasks",
+                    "--dependency-inventory",
+                    "--require-first-failure",
+                    "--dump-ssa",
+                ])
+                .arg(&dump)
+                .output()
+                .unwrap();
+            success(&output);
+            let inventory: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(inventory["backend"], backend);
+            assert_eq!(inventory["launcher"], launcher);
+            assert_eq!(inventory["runtime_components"], json!(components));
+            assert_eq!(inventory["storage"], json!([]));
+            assert_eq!(inventory["external_services"], json!([]));
+            assert!(inventory.get("host_effects").is_none());
+            assert!(fs::read_to_string(&dump).unwrap().contains(body));
+            fs::remove_file(dump).unwrap();
+        };
+    let map = "native-task-launcher-v1";
+    build_task(
+        &pair,
+        &pair_app,
+        map,
+        &["cpu-core-v1", map],
+        "task_resume_0",
+    );
+    // A scope needs stacks; see `channels.rs`.
+    let provider = "native-provider-v1";
+    build_task(
+        &cancel,
+        &cancel_app,
+        provider,
+        &["cpu-core-v1"],
+        "task body ",
+    );
 
     let reference = |source: &Path, input: &str| {
         call(

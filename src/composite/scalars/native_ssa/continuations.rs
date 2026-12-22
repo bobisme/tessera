@@ -1,10 +1,11 @@
-//! Lower the effect-free task profile from linked typed regions. The owner
-//! plan drives scopes; every runnable body is a verified scheduler-v1 entry.
+//! Lower effect-free task groups over an entry's Seq Int from linked typed
+//! regions. Every runnable body is a verified scheduler-v1 entry. Scopes use
+//! `concurrency.rs` instead.
 #![allow(dead_code)] // The packaged launcher does not select this profile yet.
 
 use super::*;
 use crate::modules::{ChannelOp, TaskOp};
-use crate::native_ssa::{BlockId, Edge, Op, Terminator, ValueId, builder::Builder};
+use crate::native_ssa::{BlockId, Op, Terminator, ValueId, builder::Builder};
 use std::collections::BTreeMap;
 
 #[path = "../../../../runtime/native_cpu/task_plan_v1.rs"]
@@ -15,13 +16,12 @@ mod runtime;
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod tests;
 
-use plan::{Group, OwnerAction, Program};
+use plan::Group;
 
 const FINISH: i64 = 0;
-const YIELD: i64 = 1;
 
 pub(crate) struct Continuations {
-    pub(crate) program: Program,
+    pub(crate) program: Group,
     pub(crate) module: Module,
     pub(crate) contracts: Contracts,
     pub(crate) literals: Vec<String>,
@@ -88,24 +88,10 @@ impl Plan {
             steps: 0..self.steps.len(),
             result,
         };
-        let program = match self.inputs.as_slice() {
-            [Kind::Seq(item)] if **item == Kind::INT => Program::Group(compiler.group(&root, 0)?),
-            [] => {
-                let index = compiler.result_step(&root)?;
-                let ScalarOp::Task(TaskOp::Scope, Some(body)) = &self.steps[index].op else {
-                    return Err(
-                        compiler.refuse(index, "an input-free entry must return task.scope")
-                    );
-                };
-                compiler.owner(body)?
-            }
-            _ => {
-                return Err(unsupported(
-                    "entry",
-                    "expected Seq Int input or a closed task scope",
-                ));
-            }
-        };
+        if !matches!(self.inputs.as_slice(), [Kind::Seq(item)] if **item == Kind::INT) {
+            return Err(unsupported("entry", "expected Seq Int input"));
+        }
+        let program = compiler.group(&root, 0)?;
         compiler
             .module
             .verify()
@@ -242,7 +228,7 @@ impl Compiler<'_> {
                         ));
                     }
                 };
-                let (kernel, _) = self.integer_body(worker, Some(item))?;
+                let kernel = self.integer_body(worker, item)?;
                 Ok(Group::Map {
                     kernel: kernel.0,
                     limit,
@@ -250,74 +236,6 @@ impl Compiler<'_> {
             }
             _ => Err(self.refuse(index, "unsupported task group continuation")),
         }
-    }
-
-    fn owner(&mut self, block: &Block) -> Result<Program, ExecutionFailure> {
-        let mut actions = Vec::new();
-        let mut tasks = BTreeMap::<usize, usize>::new();
-        let mut next_task = 0;
-        let mut next_join = 0;
-        let mut joins = BTreeMap::new();
-        let mut yielding_child = None;
-        for index in self.source.block_steps(block.steps.clone()) {
-            let step = &self.source.steps[index];
-            let lookup = || {
-                tasks
-                    .get(&step.src)
-                    .copied()
-                    .ok_or_else(|| self.refuse(index, "expected a live ticket from this scope"))
-            };
-            let action = match &step.op {
-                ScalarOp::Task(TaskOp::Spawn, Some(worker)) if self.empty_rights(step.src) => {
-                    let (kernel, yields) = self.integer_body(worker, None)?;
-                    if yields {
-                        yielding_child = Some(index);
-                    }
-                    // Spawn ordinals never recycle, even after join.
-                    if next_task == 256 {
-                        return Err(self.refuse(index, "scope exceeds the static task limit"));
-                    }
-                    tasks.insert(index + 1, next_task);
-                    next_task += 1;
-                    OwnerAction::Spawn(kernel.0)
-                }
-                ScalarOp::Task(TaskOp::Yield, None) => OwnerAction::Yield,
-                ScalarOp::Task(TaskOp::Cancel, None) => OwnerAction::Cancel(lookup()?),
-                ScalarOp::Task(TaskOp::Join, None) => {
-                    let task = lookup()?;
-                    tasks.remove(&step.src);
-                    joins.insert(index + 1, next_join);
-                    next_join += 1;
-                    OwnerAction::Join(task)
-                }
-                ScalarOp::Ascribe(_, None)
-                    if matches!(&self.source.slots[index + 1], Kind::Option(kind) if **kind == Kind::INT)
-                        && self.source.slots[index + 1] == self.source.slots[step.src] =>
-                {
-                    let joined = joins.get(&step.src).copied().ok_or_else(|| {
-                        self.refuse(index, "expected an ascription of a local join")
-                    })?;
-                    joins.insert(index + 1, joined);
-                    continue;
-                }
-                _ if self.is_constant(index) => continue,
-                _ => return Err(self.refuse(index, "unsupported operation in a closed task scope")),
-            };
-            actions.push(action);
-        }
-        if let Some(index) = yielding_child
-            && next_task != 1
-        {
-            return Err(self.refuse(index, "a yielding scope worker must be the only child"));
-        }
-        Ok(Program::Scope {
-            actions,
-            result: joins
-                .get(&block.result)
-                .copied()
-                .ok_or_else(|| unsupported("scope", "closed scope must return a local join"))?,
-            single_yielding_child: yielding_child.is_some(),
-        })
     }
 
     fn declare(&mut self, can_fail: bool) -> Result<FunctionId, ExecutionFailure> {
@@ -351,14 +269,9 @@ impl Compiler<'_> {
         Ok(id)
     }
 
-    fn integer_body(
-        &mut self,
-        body: &Block,
-        item: Option<usize>,
-    ) -> Result<(FunctionId, bool), ExecutionFailure> {
+    fn integer_body(&mut self, body: &Block, item: usize) -> Result<FunctionId, ExecutionFailure> {
         let mut steps = Vec::new();
         let mut live = std::collections::BTreeSet::new();
-        let mut suspension = None;
         let mut can_fail = false;
         for index in self.source.block_steps(body.steps.clone()) {
             let step = &self.source.steps[index];
@@ -372,15 +285,9 @@ impl Compiler<'_> {
             };
             let slot = index + 1;
             let instruction = match &step.op {
-                ScalarOp::MapItem if item == Some(slot) => Integer::Item,
+                ScalarOp::MapItem if item == slot => Integer::Item,
                 ScalarOp::Constant(Scalar::Unit, _) => continue,
                 ScalarOp::Ascribe(_, None) if self.unit_ascription(index) => continue,
-                ScalarOp::Task(TaskOp::Yield, None)
-                    if item.is_none() && steps.is_empty() && suspension.is_none() =>
-                {
-                    suspension = Some(self.metadata(index));
-                    continue;
-                }
                 _ => match self
                     .source
                     .native_step(index, step, false, false, false, false)
@@ -445,21 +352,6 @@ impl Compiler<'_> {
             .define(function, Default::default(), |b| {
                 let mut block = b.entry();
                 let pc = b.params(block)?[0];
-                if let Some(metadata) = &suspension {
-                    let zero = constant(b, block, 0, metadata)?;
-                    let first =
-                        b.emit(block, Op::Compare(Compare::Eq, pc, zero), metadata.clone())?[0];
-                    let suspend = b.block(&[], metadata.clone())?;
-                    let resume = b.block(&[], metadata.clone())?;
-                    b.terminate(
-                        block,
-                        Terminator::Branch(first, Edge::new(suspend, []), Edge::new(resume, [])),
-                        metadata.clone(),
-                    )?;
-                    let next = constant(b, suspend, 1, metadata)?;
-                    reply(b, suspend, YIELD, next, metadata)?;
-                    block = resume;
-                }
                 let mut values = BTreeMap::new();
                 for step in steps {
                     let metadata = &step.metadata;
@@ -482,7 +374,7 @@ impl Compiler<'_> {
                 reply(b, block, FINISH, values[&body.result], &Metadata::default())
             })
             .map_err(invalid_ssa)?;
-        Ok((function, suspension.is_some()))
+        Ok(function)
     }
 }
 

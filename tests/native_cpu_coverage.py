@@ -93,6 +93,9 @@ def inventory():
         if "native_tasks" in row and (row["native_tasks"] is not True
                                       or row.get("native_effects") or row.get("run_args")):
             raise ValueError(f"expected an effect-free task row in {name}")
+        if "launcher" in row and (row["launcher"] != "native-provider-v1"
+                                  or "native_tasks" not in row):
+            raise ValueError(f"only a row that opens a task scope names its launcher in {name}")
         if "probe" not in row and "control" not in row and row.get("parity") != "excluded":
             if "input" not in row or "expected" not in row:
                 raise ValueError(f"no executable expectation in {name}")
@@ -293,11 +296,11 @@ def build_backend(tessera, row, source, backend, destination, package):
     if identified and backend in PACKAGED:
         launcher = "native-provider-v1" if provider else "native-launcher-v1"
         if tasks:
-            launcher = "native-task-launcher-v1"
+            launcher = row.get("launcher", "native-task-launcher-v1")
         identified = (artifact_inventory.get("backend") == backend
                       and artifact_inventory.get("launcher") == launcher
                       and artifact_inventory.get("runtime_components")
-                      == (["cpu-core-v1", "native-task-launcher-v1"] if tasks
+                      == (["cpu-core-v1", launcher] if launcher == "native-task-launcher-v1"
                           else ["cpu-core-v1"]))
         if provider:
             identified = (identified and artifact_inventory.get("host_effects")

@@ -82,6 +82,8 @@ pub struct LinkReport {
     pub cpu_policy: CpuPolicy,
     pub linker: Linker,
     pub runtime_components: BTreeSet<String>,
+    /// The runtime component with the program's `main`, if the caller names it.
+    pub launcher: &'static str,
     /// Host capabilities selected by a verified launcher profile.
     pub host_effects: Vec<&'static str>,
     pub elf_interpreter: Option<String>,
@@ -445,6 +447,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         cpu_policy: request.cpu_policy,
         linker,
         runtime_components: request.runtime_requirement.components.clone(),
+        launcher: "",
         host_effects: Vec::new(),
         elf_interpreter: found.interpreter,
         system_libraries: found.libraries,

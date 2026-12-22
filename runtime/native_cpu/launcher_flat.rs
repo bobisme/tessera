@@ -23,7 +23,7 @@ use std::{
 #[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
 pub(super) trait Host {
     /// The hidden argument that follows the entry's own.
-    fn context(&mut self) -> u64;
+    fn context(&mut self, metadata: &Metadata<'static>) -> u64;
 
     /// Check that a successful entry left no failure or open scope.
     fn complete(&mut self) -> Result<(), Rejection<'static>>;
@@ -127,7 +127,7 @@ pub(super) fn run(
     }
 
     if let Some(host) = &mut host {
-        args.push(host.context());
+        args.push(host.context(&metadata));
     }
     let mut result = vec![0; metadata.result.words()];
     // Range diagnostics use a second lane, the fourth word.
@@ -631,7 +631,8 @@ fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> 
     Ok(())
 }
 
-fn diagnostic(
+#[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
+pub(super) fn diagnostic(
     metadata: &Metadata<'static>,
     failure: [u64; 4],
 ) -> Result<Rejection<'static>, Failure<'static>> {

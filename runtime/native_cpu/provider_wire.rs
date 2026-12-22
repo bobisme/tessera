@@ -14,6 +14,8 @@ pub(crate) const BINDINGS: usize = 16;
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. No earlier provider payload is decoded.
 pub(crate) const FEATURE: &str = "ordered-values-v1";
+/// Structured tasks and channels, each task on its own stack.
+pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -94,9 +96,99 @@ pub(crate) enum Op {
     Length,
     Args,
     Decode,
+    Scope,
+    Spawn,
+    Join,
+    Cancel,
+    Yield,
+    Channel,
+    Send,
+    Receive,
+    CloseSend,
+    CloseReceive,
 }
 
+/// The class of a static check of a task operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Class {
+    Precondition,
+    Resource,
+    Diagnostic,
+}
+
+/// Stands for the name in [`Op::UNKNOWN_CAPABILITY`]. JSON escapes it, so no
+/// source text can hold it.
+pub(crate) const NAME: char = '\u{1}';
+
 impl Op {
+    pub(crate) const NOT_OWNED: &'static str = "requires a scope owned by the current task";
+    pub(crate) const TOO_MANY_ACTIVE: &'static str =
+        "task scopes and yields permit at most 64 active task frames";
+    pub(crate) const DEADLOCK: &'static str = "task scope cannot make progress: no runnable tasks";
+    pub(crate) const UNKNOWN_CAPABILITY: &'static str = "unknown task capability '\u{1}'";
+    pub(crate) const TOO_DEEP: &'static str = "task path exceeds depth 64";
+    pub(crate) const TOO_MANY_SPAWNS: &'static str = "task scope permits at most 256 spawns";
+    pub(crate) const RECEIVER_TAKEN: &'static str =
+        "channel receiver already has an owner or belongs to a different scope";
+    /// The next two have no counterpart in the interpreter.
+    pub(crate) const NO_STACK: &'static str = "no memory for the stack of another task";
+    pub(crate) const EXHAUSTED: &'static str = "this task used all of its 1 MiB stack";
+    pub(crate) const OTHER_TICKET: &'static str =
+        "task ticket belongs to a different scope or has already been joined";
+    pub(crate) const CAPACITY: &'static str = "channel capacity must be in 1..4096";
+    pub(crate) const TOO_MANY_CHANNELS: &'static str =
+        "at most 256 channels may be open in this run";
+    pub(crate) const OTHER_SCOPE: &'static str =
+        "channel endpoint belongs to a different task scope";
+    pub(crate) const OTHER_RECEIVER: &'static str = "channel receiver belongs to another task";
+
+    /// The checks of a task operation, in `Site::checks` order. The name of
+    /// the operation comes before [`Self::NOT_OWNED`].
+    pub(crate) fn task_checks(self) -> &'static [(Class, &'static str)] {
+        use Class::{Diagnostic, Precondition, Resource};
+        match self {
+            Self::Scope => &[
+                (Resource, Self::TOO_MANY_ACTIVE),
+                (Diagnostic, Self::DEADLOCK),
+            ],
+            Self::Spawn => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::UNKNOWN_CAPABILITY),
+                (Resource, Self::TOO_DEEP),
+                (Resource, Self::TOO_MANY_SPAWNS),
+                (Precondition, Self::RECEIVER_TAKEN),
+                (Resource, Self::NO_STACK),
+                (Resource, Self::EXHAUSTED),
+            ],
+            Self::Join => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::OTHER_TICKET),
+                (Diagnostic, Self::DEADLOCK),
+            ],
+            Self::Cancel => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::OTHER_TICKET),
+            ],
+            Self::Yield => &[(Resource, Self::TOO_MANY_ACTIVE)],
+            Self::Channel => &[
+                (Precondition, Self::NOT_OWNED),
+                (Precondition, Self::CAPACITY),
+                (Resource, Self::TOO_MANY_CHANNELS),
+            ],
+            Self::Send => &[
+                (Precondition, Self::OTHER_SCOPE),
+                (Diagnostic, Self::DEADLOCK),
+            ],
+            Self::Receive => &[
+                (Precondition, Self::OTHER_SCOPE),
+                (Precondition, Self::OTHER_RECEIVER),
+                (Diagnostic, Self::DEADLOCK),
+            ],
+            Self::CloseSend | Self::CloseReceive => &[(Precondition, Self::OTHER_SCOPE)],
+            _ => &[],
+        }
+    }
+
     fn decode(tag: u8) -> Option<Self> {
         use Op::*;
         [
@@ -113,6 +205,16 @@ impl Op {
             Length,
             Args,
             Decode,
+            Scope,
+            Spawn,
+            Join,
+            Cancel,
+            Yield,
+            Channel,
+            Send,
+            Receive,
+            CloseSend,
+            CloseReceive,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -135,7 +237,7 @@ impl Op {
             | Self::TryReadBytes
             | Self::StreamFile => FILES,
             Self::Args => ARGS,
-            Self::TakeUpTo | Self::CancelStream | Self::Length | Self::Decode => 0,
+            _ => 0,
         }
     }
 
@@ -147,7 +249,7 @@ impl Op {
             Self::WithFile | Self::ReadUpTo | Self::StreamFile => "fs.readFile",
             Self::ReadBytes | Self::TryReadBytes => "fs.read",
             Self::Args => "cli.args",
-            Self::TakeUpTo | Self::CancelStream | Self::Length | Self::Decode => return None,
+            _ => return None,
         })
     }
 
@@ -164,7 +266,7 @@ impl Op {
             | Self::Decode => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
-            Self::TakeUpTo | Self::CancelStream | Self::Length => &[],
+            _ => &[],
         }
     }
 
@@ -173,7 +275,7 @@ impl Op {
         match self {
             Self::ReadUpTo | Self::StreamFile | Self::CancelStream => 1,
             Self::TakeUpTo => 2, // the bound, then the consumed stream
-            _ => 0,
+            _ => self.task_checks().len(),
         }
     }
 }
@@ -209,6 +311,8 @@ pub(crate) struct Provider<'a> {
     pub(crate) preflight: Vec<Diagnostic<'a>>,
     pub(crate) entry_error: EntryError<'a>,
     pub(crate) sites: Vec<Option<Site<'a>>>,
+    /// Every capability that a task may be given, if some step spawns one.
+    pub(crate) capabilities: Vec<&'a str>,
 }
 
 fn diagnostic<'a>(cursor: &mut Cursor<'a>) -> Option<Diagnostic<'a>> {
@@ -303,12 +407,20 @@ impl<'a> Provider<'a> {
                 checks,
             }));
         }
+        let mut capabilities = Vec::new();
+        let mut present = sites.iter().flatten();
+        if present.any(|site: &Site<'_>| site.op == Op::Spawn) {
+            for _ in 0..cursor.number()? {
+                capabilities.push(cursor.text()?);
+            }
+        }
         cursor.0.is_empty().then_some(Self {
             allowed,
             packages,
             preflight,
             entry_error,
             sites,
+            capabilities,
         })
     }
 }

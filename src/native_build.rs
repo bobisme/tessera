@@ -41,6 +41,8 @@ pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW
 pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MAPS_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
+/// Advertised by a provider launcher that runs structured tasks and channels.
+pub const TASK_STACK_FEATURE: &str = crate::native_ssa::launcher::provider_wire::TASK_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
@@ -249,6 +251,11 @@ fn build_entry(
                         ERROR_SET_FEATURE,
                         "error sets that contain IOError",
                     ),
+                    (
+                        launcher.uses_tasks(),
+                        TASK_STACK_FEATURE,
+                        "structured tasks and channels",
+                    ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {
                         return Err(backend.unavailable(format!(
@@ -369,9 +376,18 @@ fn build_entry(
 
         let start = Instant::now();
         let metadata_object = scratch.join("metadata.o");
-        let (object, host_effects) = match launcher {
-            BuildLauncher::Stock(launcher) => (launcher.object(), launcher.host_effects()),
-            BuildLauncher::Tasks(launcher) => (launcher.object(), Vec::new()),
+        let (object, name, host_effects) = match launcher {
+            BuildLauncher::Stock(launcher) => {
+                let name = if launcher.uses_provider() {
+                    PROVIDER_COMPONENT
+                } else {
+                    LAUNCHER_COMPONENT
+                };
+                (launcher.object(), name, launcher.host_effects())
+            }
+            BuildLauncher::Tasks(launcher) => {
+                (launcher.object(), TASK_LAUNCHER_COMPONENT, Vec::new())
+            }
         };
         let object = object.map_err(|e| stage("write metadata", &e))?;
         fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
@@ -391,6 +407,7 @@ fn build_entry(
             linker: options.linker,
         })
         .map_err(|e| scratch_error("link", &e))?;
+        report.launcher = name;
         report.host_effects = host_effects;
         timings.link_publish = start.elapsed();
         Ok((report, timings))

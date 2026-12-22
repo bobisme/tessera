@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod aggregates;
 mod byte_values;
+mod concurrency;
 mod effects;
 mod elementwise;
 mod extents;
@@ -203,6 +204,21 @@ impl<'a> Lowering<'a> {
             returns: Default::default(),
             checked: BTreeSet::new(),
         }
+    }
+
+    /// The body of a spawned task, which gets only the invocation context.
+    pub(super) fn task(
+        plan: &'a Plan,
+        steps: &'a [Prepared<'a>],
+        inputs: &'a [Shape],
+        calls: &'a BTreeMap<usize, Call>,
+        context: ValueId,
+    ) -> Self {
+        let mut lowering = Self::new(plan, steps, &[], calls, &[]);
+        lowering.inputs = inputs;
+        lowering.params = vec![vec![]; plan.inputs.len()];
+        lowering.params.push(vec![context]);
+        lowering
     }
 
     /// Compare the declared extents of the result before each return.
@@ -407,6 +423,7 @@ impl<'a> Lowering<'a> {
                 }
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
                 Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
+                Operation::Task(ref op) => self.concurrency(builder, &mut block, index, op)?,
                 Operation::Contract { predicate, .. } => {
                     block = self.region_steps(builder, block, predicate.steps.clone())?;
                     let Prepared {
@@ -558,6 +575,7 @@ impl<'a> Lowering<'a> {
             | Operation::Value(_)
             | Operation::Literal(_)
             | Operation::Effect(_)
+            | Operation::Task(_)
             | Operation::Contract { .. }
             | Operation::Text(_) => {
                 unreachable!("handled by the region lowering")

@@ -6,7 +6,39 @@ use object::{
 };
 use std::{fmt::Write as _, fs, path::Path, process::Command};
 
-fn assembly(shim: Shim, metadata: &[u8]) -> String {
+/// Jump to the function that the first argument word selects.
+fn dispatch(out: &mut String, prefix: &str, functions: &[usize]) {
+    let count = functions.len();
+    if count == 0 {
+        return out.push_str("  mov $2,%eax\n  ret\n");
+    }
+    write!(
+        out,
+        "  mov (%rdi),%rax
+  cmp ${count},%rax
+  jae .L{prefix}bad
+  add $8,%rdi
+  lea .L{prefix}dispatch(%rip),%r8
+  movslq (%r8,%rax,4),%rax
+  add %r8,%rax
+  jmp *%rax
+.L{prefix}bad:
+  mov $2,%eax
+  ret
+.balign 4
+.L{prefix}dispatch:
+"
+    )
+    .unwrap();
+    for id in functions {
+        writeln!(out, "  .long .L{prefix}fn{id}-.L{prefix}dispatch").unwrap();
+    }
+    for id in functions {
+        writeln!(out, ".L{prefix}fn{id}:\n  jmp tessera_fn_{id}").unwrap();
+    }
+}
+
+fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
     let mut out = String::from(".text\n");
     let name = if let Shim::Tasks(_) = shim {
         "main"
@@ -17,35 +49,19 @@ fn assembly(shim: Shim, metadata: &[u8]) -> String {
     match shim {
         Shim::Entry(id) => writeln!(out, "  jmp tessera_fn_{id}").unwrap(),
         Shim::Tasks(_) => out.push_str("  jmp tessera_task_launcher_main_v1\n"),
-        Shim::Select(0) => out.push_str("  mov $2,%eax\n  ret\n"),
-        Shim::Select(count) => {
-            write!(
-                out,
-                "  mov (%rdi),%rax
-  cmp ${count},%rax
-  jae .Lbad
-  add $8,%rdi
-  lea .Ldispatch(%rip),%r8
-  movslq (%r8,%rax,4),%rax
-  add %r8,%rax
-  jmp *%rax
-.Lbad:
-  mov $2,%eax
-  ret
-.balign 4
-.Ldispatch:
-"
-            )
-            .unwrap();
-            for id in 0..count {
-                writeln!(out, "  .long .Lfn{id}-.Ldispatch").unwrap();
-            }
-            for id in 0..count {
-                writeln!(out, ".Lfn{id}:\n  jmp tessera_fn_{id}").unwrap();
-            }
-        }
+        Shim::Select(count) => dispatch(&mut out, "", &(0..count).collect::<Vec<_>>()),
     }
     writeln!(out, ".size {name},.-{name}").unwrap();
+    if let Some(bodies) = bodies {
+        let name = "tessera_task_entry_v1";
+        write!(
+            out,
+            ".balign 4,0\n.globl {name}\n.type {name},@function\n{name}:\n"
+        )
+        .unwrap();
+        dispatch(&mut out, "task", bodies);
+        writeln!(out, ".size {name},.-{name}").unwrap();
+    }
     let mut object = |section: &str, name: &str, body: String| {
         write!(
             out,
@@ -84,8 +100,8 @@ fn checked(command: &mut Command) {
     assert!(output.status.success(), "{command:?}: {output:?}");
 }
 
-fn assemble(root: &Path, shim: Shim, metadata: &[u8]) -> Vec<u8> {
-    fs::write(root.join("a.s"), assembly(shim, metadata)).unwrap();
+fn assemble(root: &Path, shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> Vec<u8> {
+    fs::write(root.join("a.s"), assembly(shim, bodies, metadata)).unwrap();
     checked(Command::new("cc").current_dir(root).args(["-c", "a.s"]));
     fs::read(root.join("a.o")).unwrap()
 }
@@ -178,6 +194,7 @@ fn describe(data: &[u8]) -> Vec<String> {
 fn written_objects_equal_assembled_objects() {
     let dir = tempfile::tempdir().unwrap();
     let bytes: Vec<u8> = (0..100_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    let many: Vec<_> = (1000..1200).collect();
     let shims = [
         Shim::Entry(0),
         Shim::Entry(41),
@@ -194,14 +211,16 @@ fn written_objects_equal_assembled_objects() {
     for (at, shim) in shims.into_iter().enumerate() {
         for size in [0, 1, 7 + at, 256] {
             let metadata = &bytes[at..at + size];
-            let expected = describe(&assemble(dir.path(), shim, metadata));
-            let actual = describe(&write(shim, metadata).unwrap());
-            assert_eq!(actual, expected, "{shim:?} {size}");
+            let all = [None, Some(&[][..]), Some(&[1007]), Some(&many)];
+            let bodies = all[(at + size) % all.len()];
+            let expected = describe(&assemble(dir.path(), shim, bodies, metadata));
+            let actual = describe(&write(shim, bodies, metadata).unwrap());
+            assert_eq!(actual, expected, "{shim:?} {bodies:?} {size}");
         }
     }
     let shim = Shim::Entry(3);
-    let expected = describe(&assemble(dir.path(), shim, &bytes));
-    assert_eq!(describe(&write(shim, &bytes).unwrap()), expected);
+    let expected = describe(&assemble(dir.path(), shim, None, &bytes));
+    assert_eq!(describe(&write(shim, None, &bytes).unwrap()), expected);
 }
 
 /// The remaining differences between the two objects do not reach a program:
@@ -230,7 +249,10 @@ int main(void) {
     uint64_t a[][2] = {{0, 3}, {1, 3}, {2, 3}, {-1, 3}}; int n = 0, want[] = {4, 13, 2, 2};
     for (int i = 0; i < 4; i++) n |= tessera_launcher_entry_v1(a[i]) != want[i];
 #else
+    extern int tessera_task_entry_v1(const uint64_t *);
     uint64_t a = 3; int n = tessera_launcher_entry_v1(&a) != 13;
+    uint64_t b[][2] = {{0, 3}, {1, 3}, {2, 3}}; int want[] = {13, 4, 2};
+    for (int i = 0; i < 3; i++) n |= tessera_task_entry_v1(b[i]) != want[i];
 #endif
 #endif
     return n | tessera_launcher_metadata_size_v1 != 5 | tessera_launcher_metadata_v1[4] != 9;
@@ -240,10 +262,10 @@ int main(void) {
     // As from the kernel emitters, there is no processor feature note.
     let mut linkers = vec![None];
     linkers.extend(crate::native_link::on_path("ld.mold").then_some(Some("-fuse-ld=mold")));
-    for (shim, define) in [
-        (Shim::Entry(1), "-DENTRY"),
-        (Shim::Select(2), "-DSELECT"),
-        (Shim::Tasks(2), "-DTASKS"),
+    for (shim, bodies, define) in [
+        (Shim::Entry(1), Some(&[1, 0][..]), "-DENTRY"),
+        (Shim::Select(2), None, "-DSELECT"),
+        (Shim::Tasks(2), None, "-DTASKS"),
     ] {
         checked(Command::new("cc").current_dir(root).args([
             "-c",
@@ -265,8 +287,8 @@ int main(void) {
                 checked(&mut Command::new(root.join("app")));
                 fs::read(root.join("app")).unwrap()
             };
-            let expected = link(assemble(root, shim, &metadata));
-            let actual = link(write(shim, &metadata).unwrap());
+            let expected = link(assemble(root, shim, bodies, &metadata));
+            let actual = link(write(shim, bodies, &metadata).unwrap());
             assert!(actual == expected, "{shim:?} {linker:?}");
         }
     }

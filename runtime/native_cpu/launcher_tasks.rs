@@ -9,7 +9,7 @@ mod task_wire;
 use super::{
     Failure, Options, Rejection, launch, metadata, read_input, snapshot_unavailable, wire,
 };
-use plan::{Program, Value};
+use plan::Value;
 use std::{
     ffi::{c_char, c_int},
     fmt::Write,
@@ -54,19 +54,8 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         unsafe { slice::from_raw_parts((&raw const tessera_task_entries_v1).cast(), count) };
     let raw = read_input(options.input.unwrap_or("-"))?;
     let input = admit(&metadata, &raw)?;
-    // The continuation driver intersects this physical cap with each
-    // declared map limit. Ordinary scope owner turns still execute serially.
-    let width = std::thread::available_parallelism().map_or(1, |n| n.get().min(64));
-    let result = unsafe {
-        runtime::run(
-            &metadata.program,
-            entries,
-            &metadata.literals,
-            &input,
-            width,
-        )
-    }
-    .map_err(|error| task_failure(&metadata, error))?;
+    let result = unsafe { runtime::run(&metadata.program, entries, &metadata.literals, &input) }
+        .map_err(|error| task_failure(&metadata, error))?;
     let mut output = String::from("⟨result: ");
     format_value(&mut output, result);
     output.push_str("⟩\n");
@@ -78,16 +67,6 @@ fn admit(metadata: &Metadata<'static>, raw: &str) -> Result<Vec<i64>, Failure<'s
         declaration: metadata.declaration,
         ..Failure::new("precondition", "input", message)
     };
-    if matches!(metadata.program, Program::Scope { .. }) {
-        let count = raw.split_whitespace().count();
-        return if count == 0 {
-            Ok(vec![])
-        } else {
-            Err(precondition(format!(
-                "expected 0 scalar arguments, got {count}"
-            )))
-        };
-    }
     let args: Vec<serde_json::Value> = serde_json::from_str(raw)
         .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
     let [arg] = args.as_slice() else {
@@ -167,7 +146,5 @@ fn format_value(output: &mut String, result: Value) {
             format_value(output, *other);
             output.push(')');
         }
-        Value::Joined(Some(value)) => write!(output, "Some({value})").unwrap(),
-        Value::Joined(None) => output.push_str("None"),
     }
 }

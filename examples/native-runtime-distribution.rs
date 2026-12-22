@@ -146,6 +146,7 @@ fn build_in(
         source.with_file_name("task_plan_v1.rs"),
         source.with_file_name("task_continuations_v1.rs"),
         source.with_file_name("scheduler_v1.rs"),
+        source.with_file_name("task_stacks_v1.rs"),
         runtime_dir.join("../../src/task/path.rs"),
         runtime_dir.join("../../src/task/scope.rs"),
         runtime_dir.join("../../src/task/fifo.rs"),
@@ -240,6 +241,7 @@ fn build_in(
             tessera::native_build::EFFECTS_FEATURE.into(),
             tessera::native_build::ERROR_SET_FEATURE.into(),
             TASK_CONTINUATION_FEATURE.into(),
+            tessera::native_build::TASK_STACK_FEATURE.into(),
         ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(

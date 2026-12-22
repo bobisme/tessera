@@ -16,6 +16,10 @@ pub(super) struct Provided<'a> {
     pub(super) payload: &'a [u8],
     /// Slots of the typed plan, which number its steps.
     pub(super) slots: usize,
+    /// The functions of spawned tasks, by number.
+    pub(super) bodies: Vec<usize>,
+    /// Whether the entry needs the task scheduler.
+    pub(super) tasks: bool,
 }
 
 fn refuse(why: impl Into<String>) -> ExecutionFailure {
@@ -326,7 +330,9 @@ impl Plan {
             })
             .err()
             .map(|failure| linked.execution_failure(failure));
-        Launcher::flat(
+        let tasks = provided.as_ref().filter(|provided| provided.tasks);
+        let tasks = tasks.map(|provided| provided.bodies.clone());
+        let launcher = Launcher::flat(
             verified,
             entry,
             linked,
@@ -335,6 +341,7 @@ impl Plan {
             admission,
             memory_refusal,
             provided.map(|provided| (provided.payload, provided.slots)),
-        )
+        )?;
+        Ok(launcher.with_tasks(tasks))
     }
 }

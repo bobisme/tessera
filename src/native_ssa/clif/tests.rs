@@ -10,7 +10,12 @@ pub(in crate::native_ssa) fn run_object(object: &[u8], functions: &[FunctionId],
     run_object_with(object, functions, c_main, &[]);
 }
 
-fn run_object_with(object: &[u8], functions: &[FunctionId], c_main: &str, libraries: &[&str]) {
+pub(in crate::native_ssa) fn run_object_with(
+    object: &[u8],
+    functions: &[FunctionId],
+    c_main: &str,
+    libraries: &[&str],
+) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = String::from("#include <assert.h>\n#include <stdint.h>\n#include <stddef.h>\n");
     for &FunctionId(id) in functions {

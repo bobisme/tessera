@@ -389,7 +389,8 @@ return, inside products, tagged values, sequences and map values, and against
 an extent that an input names. `mapInsert` compares the value it stores. A
 fixed extent inside a nested value is still refused in an ascription, a
 constructor, a record update and loop state, and so is an entry whose inputs
-share a named extent (bn-f3xbs).
+share a named extent (bn-f3xbs). A program with a channel whose item type fixes
+an extent is refused too, since `send` compares nothing (bn-153bj).
 
 An interpolation that starts with a String, such as `f"{all}{line}"`, appends
 the other parts to that text in place if no later step reads it, so building a

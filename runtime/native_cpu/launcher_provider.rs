@@ -2,15 +2,16 @@
 //! stream, argument and file grants, scoped reads and one-shot file streams.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, SAME, STEP, TEXT, TEXT_WORD,
+    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, SAME, STEP, TAKE, TEXT,
+    TEXT_WORD,
 };
 use super::modules::{
     DirectoryProvider, EffectProvider, IoError, ProviderError, ReadOutput, ReadRequest, ScopedFile,
 };
 use super::{
-    Failure, Options, Rejection,
+    Failure, Options, Rejection, flat,
     flat::Host,
-    flat_wire::Kind,
+    flat_wire::{self, Kind},
     provider_wire::{self as wire, Diagnostic, EntryError, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
@@ -26,6 +27,10 @@ use std::{
     path::Path,
     slice,
 };
+
+#[path = "task_stacks_v1.rs"]
+mod tasks;
+use tasks::{Runtime, Stop, Tasks};
 
 type Rejected = Rejection<'static>;
 
@@ -119,6 +124,76 @@ impl Report {
 
     fn check(diagnostic: Diagnostic<'_>) -> Self {
         Self::new(diagnostic)
+    }
+
+    fn fixed(rejection: Rejected) -> Self {
+        match rejection {
+            Rejection::Static { message, json } => Self::new((message, json)),
+            Rejection::Formatted { message, json } => Self::new((message, json)),
+            Rejection::Runtime(failure) => {
+                let json = failure.json();
+                Self::new((failure.message, json))
+            }
+        }
+    }
+
+    /// Change the fields of the structured form.
+    fn edit(&mut self, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) {
+        let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&self.json) else {
+            *self = Self::protocol();
+            return;
+        };
+        change(&mut fields);
+        self.json = serde_json::Value::Object(fields).to_string();
+    }
+
+    fn annotate(&mut self, text: &str) {
+        self.message.push_str(text);
+        let message = self.message.clone();
+        self.edit(|fields| {
+            fields.insert("message".into(), message.into());
+        });
+    }
+
+    /// Name the capability in a check that has a place for it.
+    fn fill(&mut self, name: &str) {
+        self.message = self.message.replace(wire::NAME, name);
+        let message = self.message.clone();
+        self.edit(|fields| {
+            fields.insert("message".into(), message.into());
+        });
+    }
+
+    /// Add a failure of another task of the same scope.
+    fn secondary(&mut self, path: &str, failure: Self) {
+        let mut other = None;
+        let mut copy = failure.clone();
+        copy.edit(|fields| other = Some(std::mem::take(fields)));
+        let mut other = other.unwrap_or_default();
+        let class = other.get("class").and_then(|class| class.as_str());
+        let class = class.unwrap_or_default().to_owned();
+        self.annotate(&format!(
+            "\nsecondary task failure at {path} ({class}): {}",
+            failure.message
+        ));
+        self.edit(|fields| {
+            let mut related = match fields.remove("related") {
+                Some(serde_json::Value::Array(related)) => related,
+                _ => Vec::new(),
+            };
+            related.extend(
+                ["declaration", "call"]
+                    .iter()
+                    .filter_map(|key| other.remove(*key)),
+            );
+            if let Some(serde_json::Value::Array(more)) = other.remove("related") {
+                related.extend(more);
+            }
+            if !related.is_empty() {
+                fields.insert("related".into(), related.into());
+            }
+        });
+        self.cleanup.push(failure);
     }
 
     fn protocol() -> Self {
@@ -332,8 +407,13 @@ pub(super) struct Invocation {
     values: Vec<Value>,
     /// Unfreed handles, each with the last step that can use it.
     live: Vec<(usize, usize)>,
-    failure: Option<(usize, Report)>,
+    failure: Option<(usize, Stop)>,
     context: Context,
+    tasks: Tasks,
+    /// Whether failures are reported as JSON.
+    json: bool,
+    /// The entry's failure sites, while it runs.
+    diagnostics: *const flat_wire::Metadata<'static>,
 }
 
 impl Invocation {
@@ -393,12 +473,16 @@ impl Invocation {
                 state: std::ptr::null_mut(),
                 dispatch,
             },
+            tasks: Tasks::default(),
+            json: options.json,
+            diagnostics: std::ptr::null(),
         }))
     }
 }
 
 impl Host for Invocation {
-    fn context(&mut self) -> u64 {
+    fn context(&mut self, metadata: &flat_wire::Metadata<'static>) -> u64 {
+        self.diagnostics = metadata;
         // The invocation stays in its box, and is not otherwise borrowed,
         // until the synchronous entry returns.
         self.context.state = (&raw mut *self).cast();
@@ -406,7 +490,7 @@ impl Host for Invocation {
     }
 
     fn complete(&mut self) -> Result<(), Rejected> {
-        if self.failure.is_none() && self.scopes.is_empty() {
+        if self.failure.is_none() && self.scopes.is_empty() && self.tasks.idle() {
             Ok(())
         } else {
             Err(self.unwind(Report::protocol()).render())
@@ -414,17 +498,16 @@ impl Host for Invocation {
     }
 
     fn fail(&mut self, site: usize, primary: Rejected) -> Rejected {
-        let primary = match self.failure.take() {
-            Some((expected, report)) if expected == site => report,
-            Some(_) => Report::protocol(),
-            None => match primary {
-                Rejection::Static { message, json } => Report::new((message, json)),
-                Rejection::Formatted { message, json } => Report::new((message, json)),
-                Rejection::Runtime(failure) => {
-                    let json = failure.json();
-                    Report::new((failure.message, json))
-                }
-            },
+        let stop = match self.failure.take() {
+            Some((expected, stop)) if expected == site => stop,
+            Some(_) => Stop::Failed(Report::protocol()),
+            None => Stop::Failed(Report::fixed(primary)),
+        };
+        // Children of an open scope run on their own stacks and call back.
+        let primary = match Runtime(&raw mut *self).unwind(stop) {
+            Stop::Failed(report) => report,
+            // Only a scope cancels the entry, and closing it names the cause.
+            Stop::Cancelled => Report::protocol(),
         };
         self.unwind(primary).render()
     }
@@ -500,6 +583,27 @@ impl Invocation {
         primary
     }
 
+    /// Why a body failed: what a call recorded, or the site's own diagnostic.
+    fn stopped(&mut self, failure: [u64; 4]) -> Stop {
+        match self.failure.take() {
+            Some((expected, stop)) if expected as u64 == failure[0] => stop,
+            Some(_) => Stop::Failed(Report::protocol()),
+            None => {
+                // SAFETY: the entry borrows this metadata while any task runs.
+                let metadata = unsafe { &*self.diagnostics };
+                let found = flat::diagnostic(metadata, failure);
+                Stop::Failed(Report::fixed(found.unwrap_or_else(Rejection::from)))
+            }
+        }
+    }
+
+    /// Record why the step fails and return the status that ends the call.
+    fn stop(&mut self, index: usize, stop: Stop) -> [u64; 4] {
+        let site = self.metadata.sites.get(index).and_then(Option::as_ref);
+        self.failure = site.map(|site| (site.failure, stop));
+        [2, 0, 0, 0]
+    }
+
     /// Returns a status, a payload and, for some transports, a value: an
     /// owner, or a view of the argument. A failure returns an empty value.
     unsafe fn dispatch(&mut self, transport: u64, args: *const u64) -> [u64; 4] {
@@ -529,6 +633,7 @@ impl Invocation {
         match unsafe { self.call(index, transport, args) } {
             Ok(Success::Word(word)) => [0, word, 0, 0],
             Ok(Success::Value([address, len])) => [0, 0, address, len],
+            Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
             Err(Exit::Modeled(failure)) => {
                 let known = self.errors.iter().position(|error| *error == failure);
                 let id = known.unwrap_or_else(|| {
@@ -537,11 +642,7 @@ impl Invocation {
                 });
                 [1, id as u64 + 1, 0, 0]
             }
-            Err(Exit::Abort(report)) => {
-                let site = self.metadata.sites.get(index).and_then(Option::as_ref);
-                self.failure = site.map(|site| (site.failure, report));
-                [2, 0, 0, 0]
-            }
+            Err(Exit::Abort(report)) => self.stop(index, Stop::Failed(report)),
         }
     }
 
@@ -720,6 +821,7 @@ enum Success {
     Word(u64),
     /// The words of an owner, or of a view of the argument.
     Value([u64; 2]),
+    Both((u64, [u64; 2])),
 }
 
 /// Pull at most `bound` chunks. The file opens on the first pull and is
@@ -806,13 +908,64 @@ unsafe fn read_text<'a>(words: *const u64) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
+fn task_op(invocation: &Invocation, index: usize) -> Option<Op> {
+    let site = invocation.metadata.sites.get(index)?.as_ref()?;
+    (!site.op.task_checks().is_empty()).then_some(site.op)
+}
+
+/// A task operation may switch stacks and run other calls, so it holds no
+/// borrow of the invocation.
+unsafe fn task_call(state: *mut Invocation, op: Op, transport: u64, args: *const u64) -> [u64; 4] {
+    let runtime = Runtime(state);
+    let site = unsafe { args.read() } as usize;
+    let args = unsafe { args.add(1) };
+    let result = match transport {
+        CONTROL => runtime.control(op, site, unsafe { args.cast::<[u64; 3]>().read() }),
+        RIGHTS => runtime.rights(site, unsafe { args.cast::<[u64; 2]>().read() }),
+        GIVE => {
+            let [word, address, count] = unsafe { args.cast::<[u64; 3]>().read() };
+            match unsafe { Block::admit(0, false, [address, count]) } {
+                Some(value) => runtime.give(op, site, word, value).map(Success::Both),
+                None => Err(Stop::Failed(Report::protocol())),
+            }
+        }
+        TAKE => {
+            let [word, descriptor, bytes, entry] = unsafe { args.cast::<[u64; 4]>().read() };
+            // A small schema has no descriptor.
+            let schema = if bytes == 0 {
+                entry
+            } else {
+                descriptor + entry
+            };
+            runtime.take(op, site, word, schema).map(Success::Both)
+        }
+        _ => Err(Stop::Failed(Report::protocol())),
+    };
+    match result {
+        Ok(Success::Word(word)) => [0, word, 0, 0],
+        Ok(Success::Value([address, len])) => [0, 0, address, len],
+        Ok(Success::Both((word, [address, len]))) => [0, word, address, len],
+        Err(stop) => unsafe { (*state).stop(site, stop) },
+    }
+}
+
 unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u64, out: *mut u64) {
-    let invocation = unsafe { &mut *state.cast::<Invocation>() };
-    let [status, payload, address, len] = unsafe { invocation.dispatch(transport, args) };
+    let state = state.cast::<Invocation>();
+    let result = unsafe {
+        let task = task_op(&*state, args.read() as usize);
+        task.map_or_else(
+            || (*state).dispatch(transport, args),
+            |op| task_call(state, op, transport, args),
+        )
+    };
+    let [status, payload, address, len] = result;
     unsafe {
         out.cast::<[u64; 2]>().write([status, payload]);
         // The other transports declare two result words.
-        if matches!(transport, BYTES | ARGUMENTS | DECODE | ERROR_TEXT) {
+        if matches!(
+            transport,
+            BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE
+        ) {
             out.add(2).cast::<[u64; 2]>().write([address, len]);
         }
     }

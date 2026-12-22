@@ -7,13 +7,13 @@ use super::{
 use crate::modules::{EffectBindings, OrderedPlan, ProcessOp};
 use crate::native_ssa::{Effect, Verified, storage::StorageVerified};
 
+#[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
+mod bytes_layout;
 mod runtime;
 mod standalone;
 #[allow(dead_code)] // The in-process host has no native arguments.
 #[path = "../../../../runtime/native_cpu/effects_wire.rs"]
 mod wire;
-#[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
-mod bytes_layout;
 
 pub(super) use wire::{SAME as SAME_ERROR, STEP as METER_STEP};
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -74,7 +74,7 @@ impl Action {
 }
 
 #[derive(Clone, Copy)]
-enum Helper {
+pub(super) enum Helper {
     Text,
     TwoTexts,
     TextWord,
@@ -84,10 +84,15 @@ enum Helper {
     Arguments,
     Decode,
     ErrorText,
+    /// Hand over the captured values of a task, or a message.
+    Give,
+    /// Take the result of a task, or a message.
+    Take,
+    Rights,
 }
 
 impl Helper {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 12] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -97,6 +102,9 @@ impl Helper {
         Self::Arguments,
         Self::Decode,
         Self::ErrorText,
+        Self::Give,
+        Self::Take,
+        Self::Rights,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -124,12 +132,26 @@ impl Helper {
                 &[WORD],
                 Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
+            Self::Give => (
+                "nc_task_give_v1",
+                &[WORD, Type::ROWS],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::Take => (
+                "nc_task_take_v1",
+                &[WORD, Type::TEXT, WORD],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::Rights => ("nc_task_rights_v1", &[Type::ROWS], None),
         };
         // Every call starts with the invocation context and the step.
         let params: Vec<_> = [WORD, WORD].iter().chain(params).copied().collect();
         let modes = params.iter().map(|&ty| {
             if matches!(ty, Type::Buffer(_)) {
-                Param::Read
+                match self {
+                    Self::Give => Param::Take(crate::native_ssa::storage::Owner::Unique),
+                    _ => Param::Read,
+                }
             } else {
                 Param::Scalar
             }
@@ -153,7 +175,7 @@ impl Helper {
         (name, signature, contract)
     }
 
-    fn declare(
+    pub(super) fn declare(
         self,
         module: &mut Module,
         contracts: &mut Contracts,

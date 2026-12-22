@@ -1,4 +1,5 @@
-//! Package selection for effect-free task continuations.
+//! Package selection for effect-free task entries. An entry that opens a scope
+//! uses the ordered provider; a group over a Seq Int uses the task launcher.
 use super::*;
 use crate::composite::TaskLauncher;
 
@@ -9,7 +10,12 @@ pub fn build_tasks(
     linked: &Linked,
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
-    build_entry(linked, options, Mode::Tasks)
+    let mode = if linked.opens_task_scope()? {
+        Mode::Provider
+    } else {
+        Mode::Tasks
+    };
+    build_entry(linked, options, mode)
 }
 
 pub(super) fn select(

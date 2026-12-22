@@ -111,7 +111,6 @@ fn scalar(value: plan::Value) -> Scalar {
         plan::Value::Pair(label, other) => {
             Scalar::Tuple([Scalar::String(label.into()), scalar(*other)].into())
         }
-        plan::Value::Joined(value) => Scalar::Option(value.map(|word| Scalar::Int(word).into())),
     }
 }
 
@@ -166,20 +165,15 @@ fn compare_fixture(linked: &Linked, rows: &[(String, Vec<i64>)]) {
                     assert!(warnings.is_empty());
                     output
                 });
-            for width in [1, 2, 8] {
-                let actual = unsafe {
-                    runtime::run(&compiled.program, entries, &compiled.literals, items, width)
-                }
-                .map(|output| format!("⟨result: {}⟩", scalar(output)))
-                .map_err(|failure| diagnostic(&compiled, failure));
-                assert_eq!(
-                    actual.map_err(|failure| serde_json::to_value(failure).unwrap()),
-                    expected
-                        .clone()
-                        .map_err(|failure| serde_json::to_value(failure).unwrap()),
-                    "{backend}, width {width}, input {raw}",
-                );
-            }
+            let actual =
+                unsafe { runtime::run(&compiled.program, entries, &compiled.literals, items) }
+                    .map(|output| format!("⟨result: {}⟩", scalar(output)))
+                    .map_err(|failure| diagnostic(&compiled, failure));
+            assert_eq!(
+                actual.map_err(|failure| serde_json::to_value(failure).unwrap()),
+                expected.map_err(|failure| serde_json::to_value(failure).unwrap()),
+                "{backend}, input {raw}",
+            );
         }
     });
 }
@@ -210,31 +204,7 @@ fn source_map_is_lowered_without_a_literal_pair() {
 }
 
 #[test]
-fn source_cancels_a_ready_worker_and_joins_without_a_result() {
-    compare_fixture(
-        &fixture("native-continuation-cancel.tes"),
-        &[(String::new(), vec![])],
-    );
-}
-
-#[test]
-fn yielding_scope_worker_resumes_during_the_owner_turn() {
-    let fixture =
-        include_str!("../../../../../tests/fixtures/tasks/native-continuation-cancel.tes");
-    let fixture = fixture.replace(
-        "  _ ← task.cancel(child)",
-        "  _ ← task.yield()\n  _ ← task.cancel(child)",
-    );
-    let (_dir, linked) = source(&fixture);
-    compare_fixture(&linked, &[(String::new(), vec![])]);
-
-    let failing = fixture.replace("  42\n", "  9223372036854775807 + 1\n");
-    let (_dir, linked) = source(&failing);
-    compare_fixture(&linked, &[(String::new(), vec![])]);
-}
-
-#[test]
-fn continuation_admission_refuses_provider_calls_and_yielding_peers() {
+fn continuation_admission_refuses_provider_calls() {
     let (_dir, linked) = source(
         "use std.task as task\n\
          use std.time (monotonicNow)\n\
@@ -249,17 +219,4 @@ fn continuation_admission_refuses_provider_calls_and_yielding_peers() {
     };
     assert_eq!(failure.class, crate::FailureClass::UnsupportedTarget);
     assert_eq!(failure.operation.as_deref(), Some("monotonicNow"));
-
-    let fixture =
-        include_str!("../../../../../tests/fixtures/tasks/native-continuation-cancel.tes");
-    let fixture = fixture.replace(
-        "  _ ← task.cancel(child)",
-        "  _ ← task.spawn(worker, [])\n  _ ← task.cancel(child)",
-    );
-    let (_dir, linked) = source(&fixture);
-    let plan = linked.scalar_plan().unwrap();
-    let Err(failure) = plan.scalar_plan().lower_continuations(&linked) else {
-        panic!("a yielding worker with peers was admitted");
-    };
-    assert!(failure.message.contains("must be the only child"));
 }

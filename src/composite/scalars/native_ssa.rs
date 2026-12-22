@@ -18,6 +18,7 @@ mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
 mod byte_values;
+mod concurrency;
 pub(crate) mod continuations;
 pub(crate) mod effects;
 mod elementwise;
@@ -89,6 +90,7 @@ enum Operation<'a> {
     Aggregate,
     Text(text::Operation<'a>),
     Effect(effects::Action),
+    Task(concurrency::Operation<'a>),
     Contract {
         predicate: &'a Block,
         postcondition: bool,
@@ -554,6 +556,10 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
+                // Every slot, since an endpoint may be passed on.
+                if concurrency::uncompared(&self.slots[index + 1]) {
+                    return Err(refuse(concurrency::UNCOMPARED));
+                }
                 if self.array_reads.contains(&index)
                     && super::joined_operands(step, index, &self.slots)
                         .any(|(kind, id)| !values::shares_cells(&kind, &self.slots[id]))
@@ -711,6 +717,20 @@ impl Plan {
                     Operation::Table(op)
                 } else if let Some(op) = seq_op {
                     Operation::Sequence(op)
+                } else if let Some(op) = host
+                    .map(|_| {
+                        concurrency::operation(
+                            self, step, index, &origin, &layouts, access, &mut module,
+                            &mut contracts,
+                        )
+                    })
+                    .transpose()?
+                    .flatten()
+                {
+                    if !enclosing.is_empty() {
+                        return Err(refuse("a contract predicate must be pure"));
+                    }
+                    Operation::Task(op.map_err(refuse)?)
                 } else if let Some(op) = host
                     .map(|host| host.operation(index, &origin, &mut module, &mut contracts))
                     .transpose()?
@@ -1070,6 +1090,38 @@ impl Plan {
                 Ok(())
             })
             .map_err(invalid_ssa)?;
+        for step in &steps {
+            let Operation::Task(concurrency::Operation::Spawn { body, .. }) = &step.op else {
+                continue;
+            };
+            let lanes = |slot| lower::Lowering::slot_shape(&input_shapes, &steps, slot).types();
+            if let Some(why) = concurrency::mismatch(body, &layouts, lanes) {
+                return Err(signature_error(why.into()));
+            }
+            let (signature, contract) =
+                concurrency::signature(&module.functions[entry.0].signature.effects);
+            module.functions[body.function.0].signature = signature;
+            contracts.insert(body.function, contract);
+        }
+        for step in &steps {
+            let Operation::Task(concurrency::Operation::Spawn { body, .. }) = &step.op else {
+                continue;
+            };
+            module
+                .define(body.function, step.metadata.clone(), |builder| {
+                    let context = builder.params(builder.entry())?[0];
+                    let mut lowering =
+                        lower::Lowering::task(self, &steps, &input_shapes, &calls, context);
+                    if let Some(access) = access {
+                        lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
+                    }
+                    lowering.task_body(builder, body, &step.metadata)?;
+                    scope_ends.append(&mut lowering.scope_ends());
+                    written.1.append(&mut lowering.written().1);
+                    Ok(())
+                })
+                .map_err(invalid_ssa)?;
+        }
         let body = module.functions[entry.0].body.as_ref();
         // Nothing above may have skipped a comparison that a step or the entry
         // needs.
@@ -1087,7 +1139,8 @@ impl Plan {
             failure.class = crate::FailureClass::Diagnostic;
             return Err(failure);
         }
-        if let Some(refusal) = body.and_then(|body| cleanup::too_large(body.blocks.len())) {
+        let mut bodies = module.functions.iter().filter_map(|f| f.body.as_ref());
+        if let Some(refusal) = bodies.find_map(|body| cleanup::too_large(body.blocks.len())) {
             return Err(signature_error(refusal));
         }
         if with_arrays || aggregates || with_text || !calls.is_empty() {

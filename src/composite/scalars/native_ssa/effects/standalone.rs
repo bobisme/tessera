@@ -8,7 +8,7 @@ use crate::composite::scalars::{
     resources::{at, modeled},
     streams::CONSUMED_STREAM,
 };
-use crate::modules::{Capability, EffectGrants, EffectProvider, IoError};
+use crate::modules::{Capability, ChannelOp, EffectGrants, EffectProvider, IoError, TaskOp};
 use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
@@ -34,6 +34,8 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::InvalidText, wire::IoError::InvalidText),
     (IoError::DiskFull, wire::IoError::DiskFull),
 ];
+
+const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield and channels of values without effects";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -84,11 +86,25 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         }
         // The transform that owns this callback input is refused below.
         ScalarOp::Stream(StreamOp::Item | StreamOp::State) => return Ok(None),
-        ScalarOp::WithFile { .. }
-        | ScalarOp::Stream(_)
-        | ScalarOp::Task(..)
-        | ScalarOp::TaskGroup(_)
-        | ScalarOp::Channel(..) => return Err(()),
+        ScalarOp::Task(op, _) => match op {
+            TaskOp::Scope => wire::Op::Scope,
+            TaskOp::Spawn => wire::Op::Spawn,
+            TaskOp::Join => wire::Op::Join,
+            TaskOp::Cancel => wire::Op::Cancel,
+            TaskOp::Yield => wire::Op::Yield,
+            _ => return Err(()),
+        },
+        ScalarOp::Channel(op, _) => match op {
+            ChannelOp::Channel => wire::Op::Channel,
+            ChannelOp::Send => wire::Op::Send,
+            ChannelOp::Receive => wire::Op::Receive,
+            ChannelOp::CloseSend => wire::Op::CloseSend,
+            ChannelOp::CloseReceive => wire::Op::CloseReceive,
+            _ => return Err(()),
+        },
+        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::TaskGroup(_) => {
+            return Err(());
+        }
         _ => return Ok(None),
     }))
 }
@@ -132,7 +148,18 @@ impl OrderedPlan<'_> {
         let linked = self.linked();
         let source = self.scalar_plan();
         let refuse = |step: &Step| {
-            let mut failure = unsupported(step.op.name(), REFUSAL);
+            let concurrent = match step.op {
+                ScalarOp::TaskGroup(_) => true,
+                // Opening a file is a task operation that needs no scope.
+                ScalarOp::Task(..) | ScalarOp::Channel(..) => source.opens_task_scope(),
+                _ => false,
+            };
+            let why = if concurrent {
+                UNSUPPORTED_TASKS
+            } else {
+                REFUSAL
+            };
+            let mut failure = unsupported(step.op.name(), why);
             failure.declaration = step.origin.clone().map(Box::new);
             failure.call = step.call.clone().map(Box::new);
             linked.execution_failure(failure)
@@ -142,6 +169,15 @@ impl OrderedPlan<'_> {
             .iter()
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
+        let concurrent = |op: &Option<wire::Op>| op.is_some_and(|op| !op.task_checks().is_empty());
+        if operations.iter().any(concurrent)
+            && let Some((step, _)) = (source.steps.iter().zip(&operations))
+                .find(|(_, op)| op.is_some() && !concurrent(op))
+        {
+            let mut failure = refuse(step);
+            failure.message = failure.message.replace(REFUSAL, UNSUPPORTED_TASKS);
+            return Err(failure);
+        }
         let mut payload = Vec::new();
         let (_, slots) = source.launcher_admission(linked)?;
         self.check_disclosure(false)?;
@@ -256,6 +292,24 @@ impl OrderedPlan<'_> {
                         Some(linked.execution_failure(failure))
                     })?;
                 }
+                for &(class, message) in op.task_checks() {
+                    let class = match class {
+                        wire::Class::Precondition => FailureClass::Precondition,
+                        wire::Class::Resource => FailureClass::ResourceLimit,
+                        wire::Class::Diagnostic => FailureClass::Diagnostic,
+                    };
+                    let message = if message == wire::Op::NOT_OWNED {
+                        format!("{} {message}", step.op.name())
+                    } else {
+                        message.into()
+                    };
+                    let failure = ExecutionFailure::new(class, step.op.name(), message);
+                    let failure = linked.execution_failure(at(step, step.op.name(), failure));
+                    append_diagnostic(&mut payload, Some(&failure))?;
+                }
+                if !op.task_checks().is_empty() {
+                    continue;
+                }
                 let checks: &[&str] = match op {
                     wire::Op::ReadUpTo => &["readUpTo expects a nonnegative byte count"],
                     wire::Op::StreamFile => &["streamFile needs a positive chunk size"],
@@ -274,9 +328,17 @@ impl OrderedPlan<'_> {
                     append_diagnostic(&mut payload, Some(&failure))?;
                 }
             }
+            if operations.contains(&Some(wire::Op::Spawn)) {
+                append_count(&mut payload, Capability::ALL.len())?;
+                for capability in Capability::ALL {
+                    append_text(&mut payload, capability.name())?;
+                }
+            }
             let provided = Provided {
                 payload: &payload,
                 slots,
+                bodies: concurrency::bodies(&module),
+                tasks: operations.iter().any(concurrent),
             };
             let launcher = source.flat_launcher(linked, verified, entry, Some(provided))?;
             Ok(consume(module, launcher))

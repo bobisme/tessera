@@ -66,17 +66,40 @@ printf '[[3, -2, 4]]\n' | "$stage/tasks"
 ```
 
 Use `--backend llvm` for the same profile. The runtime
-requirement must advertise `task-continuations`, and the verified inventory
-selects `native-task-launcher-v1` and `cpu-core-v1`. Application compilation
-emits machine kernels and a data/entry-table object; the task launcher and
-scheduler are prebuilt.
+requirement must advertise `task-continuations` for a group and
+`task-stacks-v1` for an entry that opens a scope. Application compilation
+emits machine kernels and a data/entry-table object; the launchers and
+schedulers are prebuilt.
 
-The profile admits effect-free integer maps, an ordered pair with a total
-String-literal left arm and a supported group on the right, and closed
-integer scopes with supported spawn, yield, cancel and join actions. Group
-inputs are JSON argument arrays containing one `Seq Int`; closed scopes
-take no arguments. Checked child failures preserve the source location
-and logical task path. Without `--native-tasks`, the explicit machine
+**Groups.** `native-task-launcher-v1` runs an effect-free integer map,
+one item at a time, alone or as the right arm of a pair whose left arm is a String
+literal. Its input is a JSON argument array containing one `Seq Int`.
+
+**Scopes and channels.** `native-provider-v1` runs an entry that opens a
+`task.scope`, with `spawn`, `join`, `cancel`, `yield` and channels, and any
+arguments an entry may have. Captured values, messages and results may be of
+any type that a native collection can hold; that excludes `Bytes`, `IOError`
+and streams. Effects, groups and deadlines in such an entry are refused.
+
+- Each task has its own stack and one task runs at a time, in the order that
+  `tessera run` uses. Output, failures and task paths are therefore the same.
+- A cancelled task resumes in the call where it waits, which fails. The task
+  leaves by its ordinary failure path, so it releases everything it owns.
+- A stack takes 1 MiB of address space, of which the lowest 64 KiB are a
+  guard. Only touched pages use memory, about 8 KiB for a small task, and the
+  next task reuses the stack of a finished one. A frame larger than a page
+  touches its pages in order, so it cannot step over the guard.
+- Two failures have no counterpart in `tessera run`, both `resource_limit`: a
+  task that uses up its stack, and a process that may map no more stacks.
+  15,000 waiting tasks need about 30,000 mappings; Linux usually allows 65,530.
+- Thousands of tasks that all wait at once are slower than in a stock Rust
+  build: 15,000 took 108 ms and 126 MB, against 24 ms and 19 MB (`bn-2qopj`).
+- A task that uses up its stack ends the process at once, after the failure is
+  written. Nothing else is cleaned up. That is safe only because these tasks
+  have no effects.
+
+Checked child failures preserve the source location and logical task path.
+Without `--native-tasks`, the explicit machine
 backends still refuse task source. This flag cannot be combined with
 fusion, snapshots or native effects, and the task executable refuses
 execution-limit options.
@@ -494,7 +517,8 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, and
 `length` of the bytes or chunks read. File writes, `openFile`, text reads,
 stream transforms, `Path` keys, tasks, other host capabilities, fusion,
-snapshots and execution limits are refused. When `main` returns an error set
+snapshots and execution limits are refused. An entry whose tasks have no
+effects is admitted; see above. When `main` returns an error set
 whose member holds one `IOError`, the report names where that error came from,
 as `run` does.
 

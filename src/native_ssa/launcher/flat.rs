@@ -281,6 +281,7 @@ impl Launcher {
                     .any(|detail| !matches!(detail, Detail::Static | Detail::Index)),
             error_set: host_effects.as_ref().is_some_and(|&(_, wraps)| wraps),
             provider: host_effects.map(|(effects, _)| effects),
+            tasks: None,
             bytes,
         };
         if let Some((payload, slots)) = provider {

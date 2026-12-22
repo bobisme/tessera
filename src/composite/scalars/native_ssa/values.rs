@@ -548,6 +548,8 @@ pub(super) fn joins(op: &ScalarOp) -> bool {
             | ScalarOp::TryFold { .. }
             | ScalarOp::Repeat(_)
             | ScalarOp::WithFile { .. }
+            | ScalarOp::Task(crate::modules::TaskOp::Scope, _)
+            | ScalarOp::Channel(crate::modules::ChannelOp::Send, _)
             | ScalarOp::Sum(Sum::GetOr(_))
             | ScalarOp::Text(TextOp::GetOr, _)
     )

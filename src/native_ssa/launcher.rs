@@ -33,6 +33,8 @@ pub(crate) struct Launcher {
     /// The flat metadata uses a structured layout or a two-lane diagnostic.
     structured: bool,
     provider: Option<Vec<&'static str>>,
+    /// The functions of spawned tasks, by number, if the entry has scopes.
+    tasks: Option<Vec<usize>>,
     /// The entry returns an error set that may wrap an I/O error.
     error_set: bool,
     bytes: Vec<u8>,
@@ -243,6 +245,7 @@ impl Launcher {
             flat: false,
             structured: false,
             provider: None,
+            tasks: None,
             error_set: false,
         })
     }
@@ -265,6 +268,7 @@ impl Launcher {
             flat: false,
             structured: false,
             provider: None,
+            tasks: None,
             error_set: false,
         })
     }
@@ -297,6 +301,14 @@ impl Launcher {
         self.provider.is_some()
     }
 
+    pub(crate) fn with_tasks(self, tasks: Option<Vec<usize>>) -> Self {
+        Self { tasks, ..self }
+    }
+
+    pub(crate) fn uses_tasks(&self) -> bool {
+        self.tasks.is_some()
+    }
+
     pub(crate) fn host_effects(&self) -> Vec<&'static str> {
         self.provider.clone().unwrap_or_default()
     }
@@ -307,7 +319,10 @@ impl Launcher {
             None => object::Shim::Entry(self.entry.0),
             Some(count) => object::Shim::Select(count),
         };
-        object::write(shim, &self.bytes)
+        // The provider launcher always refers to the bodies of tasks.
+        let bodies = self.tasks.as_deref().unwrap_or_default();
+        let bodies = self.uses_provider().then_some(bodies);
+        object::write(shim, bodies, &self.bytes)
     }
 }
 

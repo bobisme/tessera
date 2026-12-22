@@ -191,13 +191,7 @@ impl Options {
             "profile": "production",
             "linker": report.linker.name(),
             "runtime_components": report.runtime_components,
-            "launcher": if self.tasks {
-                native_build::TASK_LAUNCHER_COMPONENT
-            } else if self.effects {
-                native_build::PROVIDER_COMPONENT
-            } else {
-                native_build::LAUNCHER_COMPONENT
-            },
+            "launcher": report.launcher,
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],

@@ -72,6 +72,13 @@ pub(super) struct Demand<'a> {
 }
 
 /// Every comparison that a step makes before or after its own work.
+///
+/// Most of the operations that compare nothing return a value under the type
+/// it already had: `spawn`, `join` and `scope` too, whose types come from the
+/// result of their body. `send` does not. It accepts a message of an unknown
+/// extent where the type of the channel fixes one, and `receive` returns that
+/// message under the channel's type. A program with such a channel is refused
+/// (`concurrency::uncompared`) until `send` compares it, which is bn-153bj.
 pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
     let step = &plan.steps[index];
     let result = &plan.slots[index + 1];

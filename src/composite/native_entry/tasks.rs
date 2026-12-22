@@ -3,7 +3,7 @@
 use super::*;
 use crate::composite::scalars::native_ssa::continuations::{
     Continuations,
-    plan::{self, Group, OwnerAction, Program},
+    plan::{self, Group},
 };
 use crate::native_ssa::{
     Signature, SiteId, Type,
@@ -21,6 +21,11 @@ pub(crate) struct TaskLauncher {
 }
 
 impl Linked {
+    pub(crate) fn opens_task_scope(&self) -> Result<bool, ExecutionFailure> {
+        let ordered = self.scalar_plan()?;
+        Ok(ordered.scalar_plan().opens_task_scope())
+    }
+
     pub(crate) fn with_task_launcher<T>(
         &self,
         consume: impl FnOnce(Verified<'_>, TaskLauncher) -> T,
@@ -117,32 +122,8 @@ impl TaskLauncher {
             append_text(&mut bytes, &failure.to_string())?;
             append_text(&mut bytes, &json(failure)?)?;
         }
-        match &compiled.program {
-            Program::Group(root) => {
-                bytes.push(0);
-                encode_group(&mut bytes, root)?;
-            }
-            Program::Scope {
-                actions,
-                result,
-                single_yielding_child,
-            } => {
-                bytes.push(1);
-                append_count(&mut bytes, *result)?;
-                bytes.push(u8::from(*single_yielding_child));
-                append_count(&mut bytes, actions.len())?;
-                for action in actions {
-                    let (tag, word) = match *action {
-                        OwnerAction::Spawn(kernel) => (0, kernel),
-                        OwnerAction::Yield => (1, 0),
-                        OwnerAction::Cancel(task) => (2, task),
-                        OwnerAction::Join(task) => (3, task),
-                    };
-                    bytes.push(tag);
-                    append_count(&mut bytes, word)?;
-                }
-            }
-        }
+        bytes.push(0);
+        encode_group(&mut bytes, &compiled.program)?;
         let kernels = module.functions.len();
         if task_wire::Metadata::decode(&bytes, kernels).is_none() {
             return Err(unsupported(
@@ -155,7 +136,7 @@ impl TaskLauncher {
 
     /// The object that links this metadata, the entry table and `main`.
     pub(crate) fn object(&self) -> Result<Vec<u8>, String> {
-        object::write(object::Shim::Tasks(self.kernels), &self.bytes)
+        object::write(object::Shim::Tasks(self.kernels), None, &self.bytes)
     }
 }
 

@@ -15,9 +15,10 @@ icu_casemap = "=2.4.0"
 icu_locale_core = "=2.4.0"
 writeable = "=0.6.4"
 libc = { version = "=0.2.191", default-features = false, optional = true }
+corosensei = { version = "=0.3.4", default-features = false, optional = true }
 
 [features]
-ordered-provider = ["dep:libc"]
+ordered-provider = ["dep:libc", "dep:corosensei"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }

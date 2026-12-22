@@ -4,6 +4,8 @@
 mod builders;
 #[path = "native_cli/bytes.rs"]
 mod bytes;
+#[path = "native_cli/channels.rs"]
+mod channels;
 #[path = "native_cli/contracts.rs"]
 mod contracts;
 #[path = "native_cli/csv.rs"]
@@ -446,6 +448,10 @@ on_each_backend! {
     nested_tables,
     contract_programs,
     task_programs,
+    task_channels,
+    task_failures,
+    task_stacks,
+    task_refusals,
     ordered_provider,
     file_effects,
     effect_kinds,
@@ -732,6 +738,27 @@ fn task_programs(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     tasks::verify(packaged.root(), backend, path, &build);
+}
+
+fn task_channels(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    channels::verify(packaged.root(), path, build, &["ordered", "nested", "many"]);
+}
+
+fn task_failures(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    let entries = ["competing", "scopes", "checks"];
+    channels::verify(packaged.root(), path, build, &entries);
+}
+
+fn task_stacks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    channels::exhausted(packaged.root(), build);
+}
+
+fn task_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    channels::refused(packaged.root(), build);
 }
 
 fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {

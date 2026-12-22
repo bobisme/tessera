@@ -231,6 +231,90 @@ fn checked_internal_calls_transport_lane_and_results_in_both_emitters() {
     assert_eq!(recursive.verify().unwrap_err().kind, Problem::RecursiveCall);
 }
 
+#[test]
+fn a_frame_larger_than_the_guard_still_faults_in_the_guard() {
+    const VALUES: usize = 2_500;
+    let mut module = Module::default();
+    let signature = Signature {
+        params: vec![Type::I64],
+        results: vec![Type::I64],
+        effects: [Effect::Host].into(),
+        can_fail: false,
+    };
+    let helper = module
+        .declare("fixture_helper_v1", signature.clone())
+        .unwrap();
+    let wide = module.declare("wide", signature).unwrap();
+    module
+        .define(wide, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            // Each result waits on the stack until every call has returned.
+            let mut waiting = Vec::new();
+            for _ in 0..VALUES {
+                waiting.extend(b.emit(entry, Op::Call(helper, vec![input]), plain())?);
+            }
+            let mut sum = input;
+            for value in waiting {
+                sum = one(b, entry, Op::WrapAdd(sum, value))?;
+            }
+            end(b, entry, Terminator::Return(vec![sum]))
+        })
+        .unwrap();
+    let fixture = r#"
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
+enum { BELOW = 1 << 20, GUARD = 1 << 13, STACK = 1 << 12 };
+uint32_t tessera_fn_1(const uint64_t *, uint64_t *, uint64_t *);
+static unsigned char *base;
+static ucontext_t back, task;
+uint32_t fixture_helper_v1(const uint64_t *args, uint64_t *out, uint64_t *fail) {
+    (void)fail;
+    out[0] = args[0] * 3;
+    return 0;
+}
+static void fault(int number, siginfo_t *info, void *context) {
+    (void)number;
+    (void)context;
+    unsigned char *at = info->si_addr;
+    for (int i = 0; i < BELOW; i++)
+        if (base[i]) _exit(2);
+    _exit(at >= base + BELOW && at < base + BELOW + GUARD ? 0 : 3);
+}
+static void run(void) {
+    uint64_t args[1] = {7}, out[1], fail[4];
+    tessera_fn_1(args, out, fail);
+}
+int main(void) {
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+    base = mmap(NULL, BELOW + GUARD + STACK, PROT_READ | PROT_WRITE, flags, -1, 0);
+    if (base == MAP_FAILED || mprotect(base + BELOW, GUARD, PROT_NONE)) return 4;
+    stack_t other = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16};
+    struct sigaction action = {.sa_sigaction = fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    if (sigaltstack(&other, NULL) || sigaction(SIGSEGV, &action, NULL)) return 5;
+    getcontext(&task);
+    task.uc_stack.ss_sp = base + BELOW + GUARD;
+    task.uc_stack.ss_size = STACK;
+    task.uc_link = &back;
+    makecontext(&task, run, 0);
+    swapcontext(&back, &task);
+    return 6; /* the frame fitted, so this proves nothing */
+}
+"#;
+    let verified = module.verify().unwrap();
+    let runtime = [("fixture_helper_v1", &module.functions[helper.0].signature)];
+    let object = crate::native_ssa::clif::emit(verified, &runtime).unwrap();
+    crate::native_ssa::clif::tests::run_object_with(&object, &[], fixture, &["-D_GNU_SOURCE"]);
+    with_llvm(tempfile::tempdir().unwrap().path(), &module, fixture);
+}
+
 fn arithmetic(module: &mut Module, ty: Type) -> FunctionId {
     let id = module
         .declare(

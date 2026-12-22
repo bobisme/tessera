@@ -29,7 +29,8 @@ the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
 The builder prints a JSON consumer requirement. The manifest includes:
 
 - target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
-  package features, including `ordered-values-v1` and `task-continuations`;
+  package features, including `ordered-values-v1`, `task-stacks-v1` and
+  `task-continuations`;
 - `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
   ID, the distribution tools, their versions, runtime and launcher sources,
   compiler target and fixed flags;
@@ -37,7 +38,9 @@ The builder prints a JSON consumer requirement. The manifest includes:
   `native-task-launcher-v1`, their sizes and SHA-256 digests, and their
   `x86_64-linux-gnu-sysv` system requirement. The printed requirement selects
   the default components. The compiler selects the provider launcher for
-  `--native-effects` and the task launcher for `--native-tasks`.
+  `--native-effects`. For `--native-tasks` it selects the provider launcher if
+  the entry opens a task scope, and otherwise the task launcher, which runs a
+  group over a `Seq Int`.
 
 If a [LLVM helper](native-backend-guide.md#build-the-llvm-helper) has been
 built, the package also has the feature `llvm-helper-v1`, the program

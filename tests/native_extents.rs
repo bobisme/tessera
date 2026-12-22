@@ -180,16 +180,108 @@ main(xs) : Seq (Vec Int _) → Seq Int ← map(x ↦ sum(two(x)), xs)\n",
     ),
 ];
 
+/// A task runs in a function of its own, and its values cross between tasks.
+const TASKS: &[Case] = &[
+    (
+        // The body of the second task fails, on its own stack.
+        "task-body",
+        "use std.task as task
+two(a) : Vec Int _ → Vec Int 2 ← a
+work(xs, k, unit) ← (f\"task {k} holds a text\", sum(two(xs[k])))
+run(xs, unit) ←
+  a ← task.spawn(work(xs, 0), [])
+  b ← task.spawn(work(xs, 1), [])
+  x ← task.join(a)
+  y ← task.join(b)
+  (x, y)
+main(xs) : Seq (Vec Int _) → (Option (String, Int), Option (String, Int)) ← task.scope(run(xs))\n",
+        &[
+            ("[[[1,2],[3,4]]]", None),
+            (
+                "[[[1,2],[3]]]",
+                Some((
+                    "type ascription",
+                    "shape [1] does not match expected [2] [task root/1]",
+                )),
+            ),
+            ("[[[],[3]]]", Some(("type ascription", "[task root/0]"))),
+        ],
+    ),
+    (
+        // Counted as a comparison of a step, which an ascription is not.
+        "task-insert",
+        "use std.task as task
+work(m, xs, unit) ← mapInsert(\"k\", xs[0], m)
+run(m, xs, unit) ←
+  h ← task.spawn(work(m, xs), [])
+  task.join(h)
+main(m, xs) : Map String (Vec Int 2) × Seq (Vec Int _) → Option (Map String (Vec Int 2)) ← task.scope(run(m, xs))\n",
+        &[
+            (r#"[[["j",[5,6]]],[[1,2]]]"#, None),
+            (
+                r#"[[["j",[5,6]]],[[1]]]"#,
+                Some((
+                    "mapInsert",
+                    "shape [1] does not match expected [2] [task root/0]",
+                )),
+            ),
+        ],
+    ),
+    (
+        "task-join",
+        "use std.task as task
+work(xs, unit) ← xs[0]
+run(xs, unit) ←
+  h ← task.spawn(work(xs), [])
+  task.join(h)
+main(xs) : Seq (Vec Int _) → Option (Vec Int 2) ← task.scope(run(xs))\n",
+        &[
+            ("[[[1,2]]]", None),
+            (
+                "[[[1]]]",
+                result("result: shape [1] does not match expected [2]"),
+            ),
+            ("[[[]]]", result("shape [0]")),
+        ],
+    ),
+    (
+        "task-scope",
+        "use std.task as task
+inner(xs, unit) ← xs[0]
+two(xs) : Seq (Vec Int _) → Vec Int 2 ← task.scope(inner(xs))
+main(xs) : Seq (Vec Int _) → Int ← sum(two(xs))\n",
+        &[
+            ("[[[1,2]]]", None),
+            ("[[[1]]]", Some(("type ascription", "shape [1]"))),
+        ],
+    ),
+    (
+        // The type of this channel fixes nothing, so only the result does.
+        "task-channel",
+        "use std.task as task
+run(xs, unit) ←
+  c ← task.channel(1, xs[0])
+  _ ← discard(task.send(c.sender, xs[1]))
+  task.receive(c.receiver)
+main(xs) : Seq (Vec Int _) → Option (Vec Int 2) ← task.scope(run(xs))\n",
+        &[
+            ("[[[1],[1,2]]]", None),
+            ("[[[1,2],[1]]]", result("shape [1]")),
+        ],
+    ),
+];
+
 fn verify(cases: &[Case]) {
     let packaged = Packaged::new();
     each(cases, |(name, source, inputs)| {
-        check(&packaged, name, source, inputs, false);
+        check(&packaged, name, source, inputs, None);
     });
 }
 
-fn check(packaged: &Packaged, name: &str, source: &str, inputs: &[Input], effects: bool) {
+/// With `printed`, build for effects and require that output first.
+fn check(packaged: &Packaged, name: &str, source: &str, inputs: &[Input], printed: Option<&str>) {
     let mut program = packaged.program(name, source);
-    program.effects = effects;
+    program.effects = printed.is_some();
     let cases: Vec<_> = inputs.iter().map(|&(input, _)| ("", input)).collect();
     for ((input, expected), run) in inputs.iter().zip(packaged.compare(&program, &cases)) {
         let context = format!("{name} {input}: {run:?}");
@@ -200,8 +292,8 @@ fn check(packaged: &Packaged, name: &str, source: &str, inputs: &[Input], effect
             let reported = failure["message"].as_str().unwrap();
             assert!(reported.contains(message), "{context}");
         }
-        if effects {
-            assert!(text(&run.stdout).starts_with("one\ntwo"), "{context}");
+        if let Some(printed) = printed {
+            assert!(text(&run.stdout).starts_with(printed), "{context}");
         }
     }
 }
@@ -232,7 +324,69 @@ main(p) : ⟨a: Vec Int _ ∥ s: String⟩ → ⟨a: Vec Int 2 ∥ s: String⟩ 
             result("shape [1]"),
         ),
     ];
-    check(&packaged, "effects", source, inputs, true);
+    check(&packaged, "effects", source, inputs, Some("one\ntwo"));
+}
+
+#[test]
+fn tasks_keep_their_declared_extents() {
+    let packaged = Packaged::new();
+    each(TASKS, |(name, source, inputs)| {
+        check(&packaged, name, source, inputs, Some(""));
+    });
+}
+
+/// `send` compares nothing, so the type of such a channel is no proof
+/// (bn-153bj). The type checker keeps an endpoint's type as it was made.
+#[test]
+fn channels_with_a_fixed_extent_are_refused() {
+    const WHY: &str = "nothing compares a message with the fixed length in its channel's type (bn-153bj); give the channel a sample whose length the type does not fix";
+    let packaged = Packaged::new();
+    let program = |ty: &str, sample: &str, message: &str, result: &str| {
+        format!(
+            "use std.task as task
+put(s, xs, unit) ← discard(task.send(s, {message}))
+run(k, xs, unit) ←
+  c ← task.channel(2, {sample})
+  _ ← task.spawn(put(c.sender, xs), [])
+  {result}
+main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, xs))\n"
+        )
+    };
+    let receive = "task.receive(c.receiver)";
+    let cases = [
+        (
+            "sent",
+            program("Option (Vec Int 2)", "[7, 8]", "xs[0]", receive),
+        ),
+        (
+            "sent-items",
+            program("Option (Seq (Vec Int 2))", "k", "xs", receive),
+        ),
+        (
+            "sent-nested",
+            program(
+                "Option (String, Option (Vec Int 2))",
+                "(\"\", Some([7, 8]))",
+                "(\"m\", Some(xs[0]))",
+                receive,
+            ),
+        ),
+        (
+            // `send` returns a refused message under that type too.
+            "returned",
+            program(
+                "Result Unit (Vec Int 2)",
+                "[7, 8]",
+                "xs[0]",
+                "task.send(c.sender, xs[0])",
+            ),
+        ),
+    ];
+    each(&cases, |(name, source)| {
+        let mut program = packaged.program(name, source);
+        program.effects = true;
+        packaged.refuses(&program, ("", "[[[5,6]],[[1,2]]]"), ("channel", WHY));
+    });
 }
 
 /// Native builds cannot make these comparisons yet, so they are refused.

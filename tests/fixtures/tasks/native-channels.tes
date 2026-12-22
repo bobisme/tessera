@@ -1,0 +1,193 @@
+use std.task as task
+
+pub type Part ← Word(String) | Table(Seq (Seq String)) | Gap
+
+overflowAt(k, at) : Int × Int → Int ← if k = at then 9223372036854775807 + 1 else 0
+
+## Two producers share a queue of one, and the owner relays to a consumer.
+produce(s, name, unit) ←
+  a ← task.send(s, f"{name}1")
+  b ← task.send(s, f"{name}2")
+  _ ← task.yield()
+  c ← task.send(s, f"{name}3")
+  sent ← [a, b, c]
+  sent
+
+collect(r, unit) ←
+  a ← task.receive(r)
+  b ← task.receive(r)
+  c ← task.receive(r)
+  d ← task.receive(r)
+  seen ← [a, b, c, d]
+  seen
+
+relay(k, unit) ←
+  left ← task.channel(1, "")
+  right ← task.channel(k, "")
+  x ← task.spawn(produce(left.sender, "x"), [])
+  y ← task.spawn(produce(left.sender, "y"), [])
+  z ← task.spawn(collect(right.receiver), [])
+  a ← getOr(task.receive(left.receiver), "none")
+  s ← task.send(right.sender, a)
+  b ← getOr(task.receive(left.receiver), "none")
+  t ← task.send(right.sender, b)
+  c ← getOr(task.receive(left.receiver), "none")
+  u ← task.send(right.sender, c)
+  _ ← task.closeSend(right.sender)
+  _ ← task.closeReceive(left.receiver)
+  sent ← task.join(x)
+  other ← task.join(y)
+  seen ← task.join(z)
+  (sent, other, seen, [s, t, u])
+
+pub ordered(k) : Int → (Option (Seq (Result Unit String)), Option (Seq (Result Unit String)), Option (Seq (Option String)), Seq (Result Unit String)) ←
+  task.scope(relay(k))
+
+## Owners stay live in three nested calls while a task waits, whether it then
+## goes on, is cancelled, or loses a peer that fails.
+inner(s, rows, k) ←
+  own ← map(row ↦ f"{row}/{k}", rows)
+  sent ← task.send(s, Table([own, rows]))
+  _ ← overflowAt(k, 3)
+  (sent, own)
+
+middle(s, k) ←
+  rows ← [f"m{k}", "n"]
+  got ← inner(s, rows, k)
+  (got, rows)
+
+outer(s, k, unit) ←
+  word ← f"o{k}"
+  _ ← discard(task.send(s, Word(word)))
+  got ← middle(s, k)
+  (got, word)
+
+peer(k, unit) ←
+  _ ← task.yield()
+  overflowAt(k, 4)
+
+hold(k, unit) ←
+  c ← task.channel(1, Gap)
+  h ← task.spawn(outer(c.sender, k), [])
+  p ← task.spawn(peer(k), [])
+  _ ← task.yield()
+  _ ← task.yield()
+  _ ← (if k = 1 then task.cancel(h) else ())
+  _ ← (if k = 2 then task.closeReceive(c.receiver) else ())
+  first ← task.receive(c.receiver)
+  next ← (if k = 5 then task.receive(c.receiver) else None)
+  done ← task.join(h)
+  last ← task.join(p)
+  (first, next, done, last)
+
+pub nested(k) : Int → (Option Part, Option Part, Option (((Result Unit Part, Seq String), Seq String), String), Option Int) ←
+  task.scope(hold(k))
+
+## Every child would fail; the order of turns decides which one is reported.
+fails(r, k, at, unit) ←
+  _ ← (if k > at then task.yield() else ())
+  got ← (if k = 7 then task.receive(r) else None)
+  own ← [f"{at}", "kept"]
+  _ ← 9223372036854775807 + at + 1
+  (got, own)
+
+contest(k, unit) ←
+  c ← task.channel(1, "")
+  _ ← discard(task.send(c.sender, "left in the queue"))
+  _ ← task.spawn(fails(c.receiver, k, 0), [])
+  d ← task.channel(1, "")
+  h ← task.spawn(fails(d.receiver, k, 1), [])
+  _ ← (if k = 5 then task.cancel(h) else ())
+  _ ← task.yield()
+  e ← task.join(h)
+  _ ← overflowAt(k, 6)
+  e
+
+pub competing(k) : Int → Option (Option String, Seq String) ← task.scope(contest(k))
+
+## A child that owns a scope of waiting children finishes, fails or never runs.
+waits(r, tag, unit) ←
+  own ← [tag, f"{tag}{tag}"]
+  got ← task.receive(r)
+  (got, own)
+
+parent(k, unit) ←
+  c ← task.channel(1, 0)
+  d ← task.channel(1, 0)
+  a ← task.spawn(waits(c.receiver, "a"), [])
+  b ← task.spawn(waits(d.receiver, "b"), [])
+  _ ← task.yield()
+  _ ← overflowAt(k, 1)
+  _ ← (if k = 3 then () else task.closeSend(c.sender))
+  _ ← task.closeSend(d.sender)
+  x ← task.join(a)
+  y ← task.join(b)
+  (x, y)
+
+family(k, unit) ←
+  h ← task.spawn(unit ↦ task.scope(parent(k)), [])
+  _ ← (if k = 2 then task.cancel(h) else ())
+  _ ← task.yield()
+  task.join(h)
+
+pub scopes(k) : Int → Option (Option (Option Int, Seq String), Option (Option Int, Seq String)) ←
+  task.scope(family(k))
+
+## The runtime's own checks, by number.
+quiet(r, unit) ← task.receive(r)
+
+again(r) ←
+  _ ← task.spawn(quiet(r), [])
+  ()
+
+misuse(k, unit) ←
+  c ← task.channel((if k = 0 then 0 else if k = 1 then 4097 else 1), 0)
+  h ← task.spawn(quiet(c.receiver), [])
+  _ ← (if k = 2 then again(c.receiver) else ())
+  x ← (if k = 3 then task.receive(c.receiver) else None)
+  _ ← (if k = 4 then task.closeSend(c.sender) else ())
+  a ← task.join(h)
+  b ← (if k = 4 then task.join(h) else None)
+  (x, a, b)
+
+pub checks(k) : Int → (Option Int, Option (Option Int), Option (Option Int)) ← task.scope(misuse(k))
+
+## A thousand tasks wait at once, in nested scopes.
+blocked(s, i, unit) ←
+  own ← [i, i + 1]
+  match task.send(s, i)
+    Ok(_) → own[0]
+    Err(v) → v + own[1]
+
+start(s, n, i) ←
+  _ ← task.spawn(blocked(s, i), [])
+  n + 1
+
+turn(n, i) ←
+  _ ← task.yield()
+  n + i
+
+level3(xs, unit) ←
+  c ← task.channel(1, 0)
+  a ← fold(start(c.sender), 0, xs)
+  _ ← fold(turn, 0, xs)
+  _ ← task.closeReceive(c.receiver)
+  a
+
+level2(xs, unit) ←
+  c ← task.channel(1, 0)
+  a ← fold(start(c.sender), 0, xs)
+  _ ← fold(turn, 0, xs)
+  r ← task.scope(level3(xs))
+  _ ← task.closeReceive(c.receiver)
+  a + r
+
+level1(xs, unit) ←
+  c ← task.channel(1, 0)
+  a ← fold(start(c.sender), 0, xs)
+  _ ← fold(turn, 0, xs)
+  r ← task.scope(level2(xs))
+  _ ← task.closeReceive(c.receiver)
+  a + r
+
+pub many(xs) : Seq Int → Int ← task.scope(level1(xs))

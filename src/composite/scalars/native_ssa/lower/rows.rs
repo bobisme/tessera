@@ -312,7 +312,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The descriptor and entry of a layout.
-    fn schema(
+    pub(super) fn schema(
         &self,
         builder: &mut Builder<'_>,
         block: BlockId,

@@ -75,7 +75,13 @@ impl Writer {
     }
 }
 
-pub(crate) fn write(shim: Shim, metadata: &[u8]) -> Result<Vec<u8>, String> {
+/// `bodies` are the functions of spawned tasks, which the first argument word
+/// of a second symbol selects.
+pub(crate) fn write(
+    shim: Shim,
+    bodies: Option<&[usize]>,
+    metadata: &[u8],
+) -> Result<Vec<u8>, String> {
     let object = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
     let mut out = Writer(object);
     let section =
@@ -110,6 +116,25 @@ pub(crate) fn write(shim: Shim, metadata: &[u8]) -> Result<Vec<u8>, String> {
     for (offset, target) in jumps {
         let target = out.undefined(&target);
         out.relocate(text, offset, target, elf::R_X86_64_PLT32);
+    }
+
+    if let Some(bodies) = bodies {
+        let (code, jumps) = match bodies.len() {
+            0 => (INVALID.to_vec(), Vec::new()),
+            count => select(count)?,
+        };
+        let at = out.0.append_section_data(text, &code, 4);
+        out.define(
+            "tessera_task_entry_v1",
+            SymbolKind::Text,
+            text,
+            at,
+            code.len(),
+        );
+        for (offset, &id) in jumps.into_iter().zip(bodies) {
+            let target = out.undefined(&function(id));
+            out.relocate(text, at as usize + offset, target, elf::R_X86_64_PLT32);
+        }
     }
 
     if let Shim::Tasks(count) = shim {

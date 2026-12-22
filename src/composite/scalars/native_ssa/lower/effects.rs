@@ -199,7 +199,7 @@ impl Lowering<'_> {
     }
 
     /// The invocation, passed after the arguments of the entry.
-    fn context(&self) -> ValueId {
+    pub(super) fn context(&self) -> ValueId {
         self.params[self.plan.inputs.len()][0]
     }
 
@@ -286,7 +286,7 @@ impl Lowering<'_> {
     }
 }
 
-fn integer(
+pub(super) fn integer(
     builder: &mut Builder<'_>,
     block: BlockId,
     value: usize,
@@ -300,7 +300,7 @@ fn integer(
     )
 }
 
-fn call(
+pub(super) fn call(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     op: Op,
@@ -316,7 +316,7 @@ fn call(
 }
 
 /// Fail at `site` if the provider ended the invocation.
-fn aborted(
+pub(super) fn aborted(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     status: ValueId,

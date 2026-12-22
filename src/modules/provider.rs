@@ -51,31 +51,32 @@ pub enum Capability {
 
 impl Capability {
     pub fn named(name: &str) -> Option<Self> {
-        [
-            Self::ReadText,
-            Self::ReadFile,
-            Self::WriteText,
-            Self::Rename,
-            Self::Stdin,
-            Self::ReplaceFileAtomic,
-            Self::Stdout,
-            Self::Stderr,
-            Self::Arguments,
-            Self::Environment,
-            Self::RandomSystem,
-            Self::CryptoEntropy,
-            Self::MonotonicClock,
-            Self::WallClock,
-            Self::Timer,
-            Self::NetResolve,
-            Self::NetConnect,
-            Self::NetListen,
-            Self::NetStream,
-            Self::TenantRestore,
-        ]
-        .into_iter()
-        .find(|capability| capability.name() == name)
+        let mut all = Self::ALL.into_iter();
+        all.find(|capability| capability.name() == name)
     }
+
+    pub(crate) const ALL: [Self; 20] = [
+        Self::ReadText,
+        Self::ReadFile,
+        Self::WriteText,
+        Self::Rename,
+        Self::Stdin,
+        Self::ReplaceFileAtomic,
+        Self::Stdout,
+        Self::Stderr,
+        Self::Arguments,
+        Self::Environment,
+        Self::RandomSystem,
+        Self::CryptoEntropy,
+        Self::MonotonicClock,
+        Self::WallClock,
+        Self::Timer,
+        Self::NetResolve,
+        Self::NetConnect,
+        Self::NetListen,
+        Self::NetStream,
+        Self::TenantRestore,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
