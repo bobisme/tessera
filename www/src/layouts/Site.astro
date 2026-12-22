@@ -7,12 +7,18 @@ import Logo from "../components/Logo.astro";
 import { LINKS } from "../components/links";
 import { cardMeta } from "../social/cards";
 import { ICONS } from "../social/icons.mjs";
+import serif from "@fontsource/young-serif/files/young-serif-latin-400-normal.woff2?url";
+import sans from "@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2?url";
 
 interface Props {
-  title?: string;
+  title: string;
   description: string;
+  /** The title already says Tessera, so don't add it. */
+  wholeTitle?: boolean;
+  /** schema.org data for search engines. */
+  schema?: object;
 }
-const { title, description } = Astro.props;
+const { title, description, wholeTitle, schema } = Astro.props;
 const address = new URL(Astro.url.pathname, Astro.site);
 const card = await cardMeta(Astro.url.pathname, Astro.site);
 const here = (href: string) => (Astro.url.pathname.startsWith(href) ? (Astro.url.pathname === href ? "page" : "true") : undefined);
@@ -23,9 +29,9 @@ const here = (href: string) => (Astro.url.pathname.startsWith(href) ? (Astro.url
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title ? `${title} | Tessera` : "Tessera"}</title>
+    <title>{wholeTitle ? title : `${title} | Tessera`}</title>
     <meta name="description" content={description} />
-    <meta property="og:title" content={title ?? "Tessera"} />
+    <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={address} />
@@ -33,7 +39,9 @@ const here = (href: string) => (Astro.url.pathname.startsWith(href) ? (Astro.url
     <meta property="og:locale" content="en" />
     <meta name="twitter:card" content="summary_large_image" />
     {card.map((attrs) => <meta {...attrs} />)}
+    {schema && <script is:inline type="application/ld+json" set:html={JSON.stringify(schema).replaceAll("<", "\\u003c")} />}
     <link rel="canonical" href={address} />
+    {[serif, sans].map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
     <link rel="sitemap" href="/sitemap-index.xml" />
     {ICONS.map(({ tag: Tag, attrs }) => <Tag {...attrs} />)}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

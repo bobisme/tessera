@@ -14,10 +14,10 @@ const out = join(www, "src/content/docs/docs/reference");
 const BLOB = "https://github.com/bobisme/tessera/blob/main/";
 
 const SOURCES = [
-  { file: "GUIDE.md", slug: "guide", intro: "Using the command line" },
-  { file: "TYPES.md", slug: "types", intro: "Types and shapes" },
-  { file: "ARRAYS.md", slug: "arrays", intro: "Shape-polymorphic arrays" },
-  { file: "GPU.md", slug: "gpu", intro: "GPU compilation" },
+  { file: "GUIDE.md", slug: "guide", intro: "Using the command line", about: "How to run, check, test, inspect and generate Tessera programs from the command line." },
+  { file: "TYPES.md", slug: "types", intro: "Types and shapes", about: "How Tessera infers types, sizes and ranges, and how to write them down where they matter." },
+  { file: "ARRAYS.md", slug: "arrays", intro: "Shape-polymorphic arrays", about: "Arrays with named dimensions in Tessera: matrix products, broadcasting, contractions and gradients." },
+  { file: "GPU.md", slug: "gpu", intro: "GPU compilation", about: "Compile Tessera programs to NVIDIA GPU code, and see which programs are supported." },
 ];
 
 /** Split Markdown at its headings, ignoring "#" lines inside code blocks. */
@@ -55,6 +55,21 @@ for (const source of SOURCES) {
   }
 }
 
+/** The start of a page's first paragraph, for search results and link previews. */
+function summary(markdown, title) {
+  const prose = markdown.replace(/^\s*(`{3,}|~{3,})[\s\S]*?^\s*\1\s*$/gm, "\n");
+  const first = prose.split(/\n\s*\n/).map((part) => part.trim()).find((part) => /^[\p{L}`[*]/u.test(part) && !/^\* /.test(part));
+  const text = (first ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*]/g, "").replace(/\s+/g, " ");
+  const lead = `${title}: `;
+  const room = 155 - lead.length;
+  if (!text) return `${title}, from the Tessera reference.`;
+  if (text.length <= room) return lead + text.replace(/(?<=[.?!]) [^.?!]*:$/, "").replace(/:$/, ".");
+  // Prefer whole sentences, unless that leaves very little.
+  const whole = text.slice(0, room + 1).match(/^.*[.?!](?= )/)?.[0];
+  if (whole?.length >= 50) return lead + whole;
+  return `${lead}${text.slice(0, room).replace(/[\s,;:(]+\S*$/, "")}…`;
+}
+
 const missing = [];
 function link(target, from) {
   if (/^[a-z]+:/.test(target)) return target;
@@ -87,7 +102,8 @@ for (const { source, part, order, path } of pages) {
       i % 2 && !all[i + 1]?.startsWith("](") ? piece : piece.replace(/\]\(([^)\s]+)\)/g, (_, target) => `](${link(target, source.file)})`),
     ).join("");
   });
-  await write(path, plain(part.title ?? source.intro), order, body.join("\n"), `${BLOB}${source.file}`);
+  const title = plain(part.title ?? source.intro);
+  await write(path, title, order, body.join("\n"), `${BLOB}${source.file}`, part.title ? summary(body.join("\n"), title) : source.about);
 }
 
 // The standard library: public definitions with the ## comment above them.
@@ -101,10 +117,10 @@ for (const [order, file] of modules.entries()) {
   for (const [i, line] of lines.entries()) {
     if (line.startsWith("##")) docs.push(line.replace(/^## ?/, ""));
     else {
-      const found = line.match(/^pub (type )?(?!use\b)([\p{L}_][\p{L}\p{N}_]*)(.*)$/u);
+      const found = line.match(/^pub ((?:opaque )?type )?(?!use\b)([\p{L}_][\p{L}\p{N}_]*)(.*)$/u);
       if (found) {
-        // Print the signature: everything before the body's ←, or the whole type.
-        const head = found[1] ? line.slice(4) : line.slice(4).replace(/\s*←.*$/, "");
+        // Print the signature: everything before the ←, or the whole type unless it is opaque.
+        const head = found[1] === "type " ? line.slice(4) : line.slice(4).replace(/\s*←.*$/, "");
         items.push({ name: found[2], head, docs: docs.join("\n"), line: i + 1 });
       }
       docs = [];
@@ -116,7 +132,7 @@ for (const [order, file] of modules.entries()) {
     `\`\`\`tessera\nuse std.${name} (${items[0].name})\n\`\`\``,
     ...items.map((item) => `## \`${item.name}\`\n\n\`\`\`tessera\n${item.head}\n\`\`\`\n\n${item.docs || "_Not documented yet._"}\n\n[Source](${BLOB}stdlib/1/${file}#L${item.line})`),
   ].join("\n\n");
-  await write(join(out, "stdlib", `${name.toLowerCase()}.md`), `std.${name}`, order + 1, body, `${BLOB}stdlib/1/${file}`, `Public definitions in std.${name}.`);
+  await write(join(out, "stdlib", `${name.toLowerCase()}.md`), `std.${name}`, order + 1, body, `${BLOB}stdlib/1/${file}`, `Signatures and notes for Tessera's std.${name} module, including ${items.slice(0, 3).map((item) => item.name).join(", ")}.`);
 }
 await write(
   join(out, "stdlib", "index.md"),
@@ -124,6 +140,7 @@ await write(
   0,
   `The library ships inside Tessera, so importing it needs no download. These pages are built from the comments in its source.\n\n| Module | Definitions | Including |\n|---|---:|---|\n${listed.map((m) => `| [\`std.${m.name}\`](/docs/reference/stdlib/${m.name.toLowerCase()}/) | ${m.count} | ${m.first} |`).join("\n")}`,
   `${BLOB}stdlib/1`,
+  "Every module in Tessera's standard library, with the signatures and notes for its public definitions.",
 );
 
 if (missing.length) console.warn(`links to headings that don't exist:\n  ${missing.join("\n  ")}`);

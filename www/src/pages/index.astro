@@ -5,9 +5,19 @@ import Example from "../components/Example.astro";
 import Playground from "../components/Playground.astro";
 import FeatureGroups from "../components/FeatureGroups.astro";
 import d from "../data/frozen.json";
+
+const description = "A programming language for code that agents write and people don’t have to read. See what a program promises, what it can touch and what an edit changed.";
+const url = new URL("/", Astro.site).href;
+const schema = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": `${url}#website`, name: "Tessera", url, description, inLanguage: "en", about: { "@id": `${url}#language` } },
+    { "@type": "ComputerLanguage", "@id": `${url}#language`, name: "Tessera", url, description, image: `${url}og/home.png`, sameAs: "https://github.com/bobisme/tessera" },
+  ],
+};
 ---
 
-<Site description="A language for code that agents write and people don’t have to read. See what a program promises, what it can touch, what an edit changed and how each claim was checked.">
+<Site title="Tessera: a programming language for agent-written code" wholeTitle description={description} schema={schema}>
   <div class="wrap">
     <section class="hero">
       <div>
