@@ -1,5 +1,6 @@
 use super.bytes as bytes
 use super.math (floor, remainder)
+use super.seq as seq
 
 pub use super.bytes (Error as BytesError, Span as ByteSpan)
 pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, joinRunes as fromRunes)
@@ -101,6 +102,22 @@ pub span(predicate: (Rune → Bool), text: String) → (String, String) ←
   runes ← toRunes(text)
   count ← foldWhile((n, rune) ↦ if predicate(rune) then Continue(n + 1) else Stop(n), 0, runes)
   (slice(0, count, text), slice(count, length(text), text))
+
+## The pieces between matches of `separator`, including empty ones.
+## An empty separator matches at both ends and between runes; `split` refuses it.
+pub splitOn(text: String, separator: String) → Seq String ← unicodeSplitLiteral(separator, text)
+
+## All pieces in order, with `separator` between them.
+## For untrusted sizes, `join` takes a limit.
+pub joinWith(separator: String, pieces: Seq String) → String ←
+  between ← encodeUtf8(separator)
+  joined ← seq.concat(map(piece ↦ seq.append(between, encodeUtf8(piece)), pieces))
+  if length(pieces) = 0 then "" else decodeUtf8Lossy(slice(length(between), length(joined), joined))
+
+## `text` with every match of `needle` replaced. Does not search inserted text.
+## An empty needle matches at both ends and between runes. For untrusted sizes, `replace` takes a limit.
+pub replaceAll(text: String, needle: String, replacement: String) → String ←
+  joinWith(replacement, splitOn(text, needle))
 
 ## Split at exact, left-to-right nonoverlapping matches. Keep all empty pieces.
 pub split(text, separator) : String × String → Result (Seq String) Error ←

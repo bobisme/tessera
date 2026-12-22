@@ -4158,8 +4158,11 @@ normalization data.
 | `removePrefix(text, prefix)` / `removeSuffix(text, suffix)` | The text without it, or unchanged if it is not there. |
 | `cut(text, separator)` / `cutLast(text, separator)` | `Some((before, after))` around the first or last match, or `None`. |
 | `span(test, text)` | The longest start whose runes all pass, and the rest. |
-| `split(text, separator)` | Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
-| `replace(capacity, text, needle, replacement)` | Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
+| `splitOn(text, separator)` | The `Seq String` of pieces between exact matches, including empty ones. An empty separator matches at both ends and between runes. |
+| `joinWith(separator, pieces)` | All pieces in order, with the separator between them. |
+| `replaceAll(text, needle, replacement)` | Replaces every match, found as in `splitOn`. |
+| `split(text, separator)` | As `splitOn`, for a separator that may be empty. Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
+| `replace(capacity, text, needle, replacement)` | As `replaceAll`, but returns an error if the result would exceed `capacity` UTF-8 bytes. Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
 | `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
 | `formatFixed(value, places)` | Write a Real with 0 to 15 decimals, like Python's `{:.2f}`. Rounds the exact value, ties to even. |
 | `padStart(text, width, fill)` | Repeat a rune before the text until it has `width` scalars. |

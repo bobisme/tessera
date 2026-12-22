@@ -2579,7 +2579,10 @@ impl<'a> Parser<'a> {
         } else if self.arity(name).is_some() {
             self.application(Callee::Named(name), vec![], None, start, None)?
         } else {
-            return Err(format!("line {line}: unknown binding {name}"));
+            return Err(match crate::modules::std_alternative(name) {
+                Some(hint) => format!("line {line}: {hint}"),
+                None => format!("line {line}: unknown binding {name}"),
+            });
         };
         Ok(id)
     }

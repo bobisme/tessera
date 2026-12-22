@@ -95,6 +95,16 @@ pub(super) fn exporter(name: &str) -> Option<&'static str> {
         .map(|(module, _)| module)
 }
 
+/// Where to find a function for other values that shares its name with a
+/// built-in operation on arrays.
+pub(crate) fn std_alternative(name: &str) -> Option<String> {
+    let module = exporter(name).filter(|_| crate::names::builtin(name))?;
+    let short = module.strip_prefix("std.")?;
+    Some(format!(
+        "the built-in '{name}' does not apply here; for the library function of that name, write `use {module} as {short}` and call `{short}.{name}`"
+    ))
+}
+
 pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
         Some("text.tes") => matches!(

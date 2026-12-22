@@ -79,6 +79,13 @@ fn text() {
                 r#"("ab", "")"#,
             ),
             (r#"text.span(r ↦ r ≠ ';', "é&;x")"#, r#"("é&", ";x")"#),
+            (r#"text.splitOn(",é,", ",")"#, r#"["", "é", ""]"#),
+            (r#"text.joinWith(", ", ["a", "é", ""])"#, "a, é, "),
+            (r#"text.joinWith("", ["a", "b"])"#, "ab"),
+            (r#"text.replaceAll("éa", "", "-")"#, "-é-a-"),
+            (r#"text.joinWith(", ", text.splitOn("a", ","))"#, "a"),
+            (r#"text.replaceAll("aXbX", "X", "éX")"#, "aéXbéX"),
+            (r#"text.replaceAll("aXbX", "X", "")"#, "ab"),
             (r#"text.span(r ↦ true, "ab")"#, r#"("ab", "")"#),
         ],
     );
@@ -133,6 +140,29 @@ fn numbers() {
             ("math.clamp(xs[0], 0, 5)", "4"),
         ],
     );
+}
+
+/// The built-in names cover some array programs, so say where the library ones are.
+#[test]
+fn an_array_name_used_on_other_values_names_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, expected) in [
+        ("main(x: Int) → Int ← abs(x)", "`math.abs`"),
+        ("main(x: Real) → Int ← sign(x)", "`math.sign`"),
+        ("main(x: Seq Int) → Seq Int ← take(2, x)", "`seq.take`"),
+    ] {
+        fs::write(dir.path().join("main.tes"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(dir.path())
+            .args(["check", "main.tes", "--no-lean"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(
+            !output.status.success() && text.contains(expected),
+            "{text}"
+        );
+    }
 }
 
 #[test]

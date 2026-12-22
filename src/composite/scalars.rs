@@ -2272,6 +2272,9 @@ impl Plan {
                 Op::Sum => ScalarOp::Text(TextOp::Reduce(Binary::Add), [None; 2]),
                 Op::Reverse => ScalarOp::Text(TextOp::Reverse, [None; 2]),
                 Op::Product => ScalarOp::Text(TextOp::Reduce(Binary::Mul), [None; 2]),
+                ref op if let Some(hint) = crate::modules::std_alternative(op.operation()) => {
+                    return Err(format!("line {}: {hint}", node.line));
+                }
                 _ => {
                     return Err(format!(
                         "line {}: unsupported scalar operation {}",

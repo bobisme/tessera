@@ -199,7 +199,7 @@ enum Op {
 }
 
 impl Op {
-    fn operation(&self) -> &'static str {
+    pub(crate) fn operation(&self) -> &'static str {
         match self {
             Self::Test(_) => "test",
             Self::Stage(s) => s.law().name,
