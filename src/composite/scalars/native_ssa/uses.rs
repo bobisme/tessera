@@ -1,0 +1,328 @@
+//! Later reads of each lane of a plan slot. An update may take over an owner
+//! only when nothing reads it afterwards. The storage verifier checks the
+//! emitted program independently: a missed read is a use of a consumed owner,
+//! which refuses the build.
+//!
+//! Reads are counted for each lane, because a record update reads the whole
+//! old record but drops the lanes it replaces. Loops need no rule here: the
+//! lowering never takes an owner acquired outside the loop it is in, and the
+//! state slot is bound anew by each iteration.
+use super::{
+    super::{
+        Block, Plan, ScalarOp, Step, Sum, flow,
+        patterns::{Projection, SumCase},
+    },
+    aggregate::{Case, Shape},
+};
+use std::{collections::BTreeMap, ops::Range};
+
+/// A moment of one evaluation. Every read has its own time.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Point {
+    time: usize,
+    region: usize,
+}
+
+struct Region {
+    parent: Option<usize>,
+    /// The step that evaluates this region.
+    step: usize,
+    /// Whether no other region of that step runs after this one.
+    exclusive: bool,
+}
+
+struct Read {
+    at: Point,
+    lanes: Vec<bool>,
+}
+
+pub(super) struct Uses {
+    reads: Vec<Vec<Read>>,
+    regions: Vec<Region>,
+    /// Just after each step.
+    after: Vec<Point>,
+    /// After the operands of a step and before its first region.
+    entry: Vec<Point>,
+    /// After the result of each region of a step.
+    end: BTreeMap<(usize, usize), Point>,
+}
+
+struct Walk<'a> {
+    plan: &'a Plan,
+    shape: &'a dyn Fn(usize) -> &'a Shape,
+    /// The lanes of each slot that some later step needs.
+    needed: Vec<Vec<bool>>,
+    time: usize,
+    uses: Uses,
+}
+
+impl Uses {
+    pub(super) fn new<'a>(
+        plan: &'a Plan,
+        shape: &'a dyn Fn(usize) -> &'a Shape,
+        results: &[usize],
+    ) -> Self {
+        let start = Point { time: 0, region: 0 };
+        let count = plan.steps.len();
+        let mut walk = Walk {
+            plan,
+            shape,
+            needed: needed(plan, shape, results),
+            time: 0,
+            uses: Self {
+                reads: (0..=count).map(|_| Vec::new()).collect(),
+                regions: vec![Region {
+                    parent: None,
+                    step: count,
+                    exclusive: false,
+                }],
+                after: vec![start; count],
+                entry: vec![start; count],
+                end: BTreeMap::new(),
+            },
+        };
+        walk.region(0..count, 0);
+        for &slot in results {
+            walk.read_all(slot, 0);
+        }
+        walk.uses
+    }
+
+    pub(super) fn after(&self, step: usize) -> Point {
+        self.after[step]
+    }
+
+    pub(super) fn entry(&self, step: usize) -> Point {
+        self.entry[step]
+    }
+
+    pub(super) fn end(&self, step: usize, block: usize) -> Point {
+        self.end[&(step, block)]
+    }
+
+    /// Whether an evaluation that has reached `point` may still read a lane.
+    pub(super) fn read_after(&self, slot: usize, lane: usize, point: Point) -> bool {
+        self.reads[slot].iter().any(|read| {
+            read.at.time > point.time
+                && read.lanes[lane]
+                && !self.exclusive(point.region, read.at.region)
+        })
+    }
+
+    /// Whether running `from` rules out running the later region `to`.
+    fn exclusive(&self, from: usize, to: usize) -> bool {
+        let path = |region: usize| {
+            let mut path: Vec<_> =
+                std::iter::successors(Some(region), |&at| self.regions[at].parent).collect();
+            path.reverse();
+            path
+        };
+        let (from, to) = (path(from), path(to));
+        let split = from.iter().zip(&to).find(|(a, b)| a != b);
+        split.is_some_and(|(&a, &b)| {
+            self.regions[a].step == self.regions[b].step && self.regions[a].exclusive
+        })
+    }
+}
+
+impl Walk<'_> {
+    fn tick(&mut self, region: usize) -> Point {
+        self.time += 1;
+        Point {
+            time: self.time,
+            region,
+        }
+    }
+
+    fn read(&mut self, slot: usize, lanes: Vec<bool>, region: usize) {
+        let at = self.tick(region);
+        if lanes.contains(&true) {
+            self.uses.reads[slot].push(Read { at, lanes });
+        }
+    }
+
+    fn read_all(&mut self, slot: usize, region: usize) {
+        let lanes = vec![true; (self.shape)(slot).width()];
+        self.read(slot, lanes, region);
+    }
+
+    fn region(&mut self, range: Range<usize>, region: usize) {
+        for index in self.plan.block_steps(range).collect::<Vec<_>>() {
+            self.step(index, region);
+        }
+    }
+
+    fn step(&mut self, index: usize, region: usize) {
+        let step = &self.plan.steps[index];
+        let blocks = step.op.nested();
+        if blocks.is_empty() {
+            for (slot, lanes) in reads(self.plan, index, self.shape, &self.needed[index + 1]) {
+                self.read(slot, lanes, region);
+            }
+        } else {
+            for slot in outer(step) {
+                self.read_all(slot, region);
+            }
+            self.uses.entry[index] = self.tick(region);
+            for (at, block) in blocks.iter().enumerate() {
+                self.uses.regions.push(Region {
+                    parent: Some(region),
+                    step: index,
+                    exclusive: exclusive(&step.op, at),
+                });
+                let inner = self.uses.regions.len() - 1;
+                if step.op.repeats_region() {
+                    self.read_all(step.src, inner);
+                }
+                self.region(block.steps.clone(), inner);
+                self.read_all(block.result, inner);
+                let end = self.tick(inner);
+                self.uses.end.insert((index, at), end);
+            }
+        }
+        self.uses.after[index] = self.tick(region);
+    }
+}
+
+/// Whether the evaluation leaves the step after this region.
+fn exclusive(op: &ScalarOp, block: usize) -> bool {
+    match op {
+        ScalarOp::Select { .. } => true,
+        // A guard may fail and pass control to the next arm.
+        ScalarOp::Match(_) => block % 2 == 1,
+        _ => false,
+    }
+}
+
+/// Operands that a step with regions reads before it enters the first one.
+fn outer(step: &Step) -> Vec<usize> {
+    match &step.op {
+        // Patterns test only tags and scalars; projections read the rest.
+        ScalarOp::Match(_) | ScalarOp::Boundary(_) => vec![],
+        ScalarOp::Repeat(repeat) => [Some(step.src), repeat.seed, repeat.offsets]
+            .into_iter()
+            .flatten()
+            .collect(),
+        ScalarOp::TryFold { seed, .. } => vec![step.src, *seed],
+        _ => vec![step.src],
+    }
+}
+
+/// The lanes of its operands that a step without regions reads. A step that
+/// only regroups lanes reads those that its own result needs.
+fn reads<'a>(
+    plan: &Plan,
+    index: usize,
+    shape: &dyn Fn(usize) -> &'a Shape,
+    needed: &[bool],
+) -> Vec<(usize, Vec<bool>)> {
+    let step = &plan.steps[index];
+    let source = step.src;
+    let all = |slot: usize| (slot, vec![true; shape(slot).width()]);
+    // A value stored under a wider shape is not tracked lane by lane.
+    let part = |slot: usize, field: &Shape, lanes: &[bool]| {
+        if shape(slot) == field {
+            (slot, lanes.to_vec())
+        } else {
+            all(slot)
+        }
+    };
+    let within = |range: Range<usize>| {
+        let mut lanes = vec![false; shape(source).width()];
+        lanes[range].copy_from_slice(needed);
+        vec![(source, lanes)]
+    };
+    let result = shape(index + 1);
+    match &step.op {
+        // These name their source; the enclosing step reads it.
+        ScalarOp::MapItem
+        | ScalarOp::LoopInput { .. }
+        | ScalarOp::MapErrInput
+        | ScalarOp::FoldItem
+        | ScalarOp::FoldState => vec![],
+        ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
+            let (field, _) = plan.slots[source].field(key).expect("typed product field");
+            within(shape(source).field(field).1)
+        }
+        ScalarOp::MatchProject(Projection::Payload(ctor, at)) => {
+            let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
+            let (_, payload, range) = shape(source).alternative(&case);
+            let (_, field) = payload.field(*at);
+            within(range.start + field.start..range.start + field.end)
+        }
+        ScalarOp::MatchProject(Projection::SumPayload(case)) => {
+            within(shape(source).alternative(&Case::Sum(*case)).2)
+        }
+        ScalarOp::RecordUpdate(updates) => {
+            let mut kept = needed.to_vec();
+            let mut found = Vec::new();
+            for (key, slot) in updates {
+                let (field, _) = plan.slots[source].field(key).expect("typed update");
+                let (field, range) = result.field(field);
+                // A repeated field takes its last value.
+                found.push(part(*slot, field, &needed[range.clone()]));
+                kept[range].fill(false);
+            }
+            found.push(if shape(source) == result {
+                (source, kept)
+            } else {
+                all(source)
+            });
+            found
+        }
+        ScalarOp::Construct(ctor, args) if ctor.checked_payload.is_empty() => {
+            let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
+            let (_, payload, range) = result.alternative(&case);
+            let field = |(at, &slot): (usize, &usize)| {
+                let (field, lanes) = payload.field(at);
+                let lanes = range.start + lanes.start..range.start + lanes.end;
+                part(slot, field, &needed[lanes])
+            };
+            args.iter().enumerate().map(field).collect()
+        }
+        ScalarOp::Sum(sum @ (Sum::Some | Sum::Ok | Sum::Err)) => {
+            let case = match sum {
+                Sum::Some => SumCase::Some,
+                Sum::Ok => SumCase::Ok,
+                _ => SumCase::Err,
+            };
+            let (_, payload, range) = result.alternative(&Case::Sum(case));
+            vec![part(source, payload, &needed[range])]
+        }
+        _ => flow::operands(step).map(all).collect(),
+    }
+}
+
+/// The lanes of each slot that any later step needs, from last to first.
+/// Results that cross a region keep every lane.
+fn needed<'a>(
+    plan: &Plan,
+    shape: &dyn Fn(usize) -> &'a Shape,
+    results: &[usize],
+) -> Vec<Vec<bool>> {
+    let mut needed: Vec<_> = (0..=plan.steps.len())
+        .map(|slot| vec![false; shape(slot).width()])
+        .collect();
+    for &slot in results {
+        needed[slot].fill(true);
+    }
+    for index in (0..plan.steps.len()).rev() {
+        let step = &plan.steps[index];
+        let blocks: &[Block] = step.op.nested();
+        if blocks.is_empty() {
+            for (slot, lanes) in reads(plan, index, shape, &needed[index + 1]) {
+                for (known, lane) in needed[slot].iter_mut().zip(lanes) {
+                    *known |= lane;
+                }
+            }
+            continue;
+        }
+        for slot in outer(step)
+            .into_iter()
+            .chain(blocks.iter().map(|b| b.result))
+        {
+            needed[slot].fill(true);
+        }
+    }
+    needed
+}

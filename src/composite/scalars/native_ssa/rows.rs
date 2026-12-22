@@ -1,7 +1,8 @@
 //! Admit tables, and sequences with String or Rune fields. Each is one
 //! `buffer<rows>` owner that holds copies of its elements, and a table's index; see `runtime/native_cpu/rows_v1.rs`.
 use super::{
-    sequence::{self, REFUSED},
+    layouts::Layouts,
+    sequence::{self, Cell, REFUSED},
     *,
 };
 use crate::{
@@ -101,11 +102,11 @@ pub(super) fn row(kind: &Kind) -> Option<Row> {
 }
 
 pub(super) fn is_table(kind: &Kind) -> bool {
-    matches!(kind, Kind::Map(..) | Kind::Set(_)) && row(kind).is_some()
+    matches!(kind, Kind::Map(..) | Kind::Set(_))
 }
 
 fn is_sequence(kind: &Kind) -> bool {
-    matches!(kind, Kind::Seq(_)) && row(kind).is_some()
+    matches!(kind, Kind::Seq(_) | Kind::Dense(..))
 }
 
 pub(super) fn held(kind: &Kind) -> bool {
@@ -123,6 +124,8 @@ pub(super) fn owned(shape: &aggregate::Shape) -> bool {
 /// Element access shared by every loop over rows.
 #[derive(Clone, Copy)]
 pub(super) struct Access {
+    /// Helpers of rows with a descriptor, in the general value profile.
+    pub(super) nested: Option<Nested>,
     pub(super) text: FunctionId,
     pub(super) word: FunctionId,
     pub(super) set_text: FunctionId,
@@ -133,11 +136,52 @@ pub(super) struct Access {
     pub(super) bytes: Option<[FunctionId; 2]>,
 }
 
+/// Access to the lanes that only rows with a descriptor have, and updates in
+/// place.
+#[derive(Clone, Copy)]
+pub(super) struct Nested {
+    pub(super) make: FunctionId,
+    pub(super) child: FunctionId,
+    pub(super) span: FunctionId,
+    pub(super) f32: FunctionId,
+    pub(super) f64: FunctionId,
+    pub(super) set_child: FunctionId,
+    pub(super) set_span: FunctionId,
+    pub(super) set_f32: FunctionId,
+    pub(super) set_f64: FunctionId,
+    pub(super) extend: FunctionId,
+    pub(super) extend_span: FunctionId,
+    pub(super) place: FunctionId,
+    pub(super) remove: FunctionId,
+}
+
+impl Nested {
+    fn new(module: &mut Module, contracts: &mut Contracts) -> Result<Self, ExecutionFailure> {
+        let mut declare = |helper| self::declare(helper, module, contracts);
+        Ok(Self {
+            make: declare(Helper::Make)?,
+            child: declare(Helper::Child)?,
+            span: declare(Helper::Span)?,
+            f32: declare(Helper::F32)?,
+            f64: declare(Helper::F64)?,
+            set_child: declare(Helper::SetChild)?,
+            set_span: declare(Helper::SetSpan)?,
+            set_f32: declare(Helper::SetF32)?,
+            set_f64: declare(Helper::SetF64)?,
+            extend: declare(Helper::Extend)?,
+            place: declare(Helper::Place)?,
+            remove: declare(Helper::Remove)?,
+            extend_span: sequence::declare(sequence::Helper::Extend, module, contracts)?,
+        })
+    }
+}
+
 impl Access {
     pub(super) fn new(
         module: &mut Module,
         contracts: &mut Contracts,
         metadata: &Metadata,
+        values: bool,
         with_bytes: bool,
     ) -> Result<Self, ExecutionFailure> {
         use crate::native_ssa::bytes::Helper as BytesHelper;
@@ -145,6 +189,7 @@ impl Access {
             helper.declare(module, contracts).map_err(invalid_ssa)
         };
         Ok(Self {
+            nested: values.then(|| Nested::new(module, contracts)).transpose()?,
             bytes: if with_bytes {
                 Some([
                     bytes(BytesHelper::Copy, module, contracts)?,
@@ -193,13 +238,13 @@ pub(super) enum Operation<'a> {
     Length,
     Index {
         offset: usize,
-        row: Row,
+        item: usize,
         failure: SiteId,
         invalid: SiteId,
     },
     Literal {
         items: &'a [usize],
-        row: Row,
+        item: usize,
         refused: SiteId,
         invalid: SiteId,
     },
@@ -209,6 +254,12 @@ pub(super) enum Operation<'a> {
         /// The schema of a table built from words, which do not carry one.
         schema: Option<i64>,
         result: Type,
+        refused: SiteId,
+    },
+    /// The table from each key to the sequence of its values.
+    Group {
+        callee: FunctionId,
+        item: usize,
         refused: SiteId,
     },
     Split {
@@ -230,7 +281,7 @@ pub(super) enum Operation<'a> {
     },
     Change {
         callee: FunctionId,
-        row: Row,
+        item: usize,
         key: usize,
         update: tables::Update,
         refused: SiteId,
@@ -238,7 +289,7 @@ pub(super) enum Operation<'a> {
     /// Whether the key is present, or its value with the site of its absence.
     Find {
         callee: FunctionId,
-        row: Row,
+        item: usize,
         key: usize,
         value: Option<SiteId>,
     },
@@ -261,6 +312,7 @@ pub(super) fn operation<'a>(
     index: usize,
     origin: &Origin,
     values: bool,
+    layouts: &Layouts<'_>,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -283,15 +335,59 @@ pub(super) fn operation<'a>(
         }))
     };
     let table = is_table(input);
+    if let ScalarOp::Text(TextOp::ConcatSeq, _) = step.op
+        && values
+    {
+        // Parts are already stored as their concatenation.
+        if parts::Parts::feeds(plan, step.src) {
+            return Ok(Some(Operation::Alias));
+        }
+        let Some(Cell::Row(_)) = layouts.cell(input) else {
+            return Ok(None);
+        };
+        if sequence::is_nested(input)
+            && step
+                .src
+                .checked_sub(1)
+                .is_some_and(|at| sequence::flattens(plan, at, layouts))
+        {
+            return Ok(None);
+        }
+        return match layouts.cell(result) {
+            Some(Cell::Row(_)) => build(Helper::Flatten, Type::ROWS, module, contracts),
+            Some(_) => build(Helper::FlattenSpan, sequence::BUFFER, module, contracts),
+            None => Ok(None),
+        };
+    }
+    if let ScalarOp::Text(TextOp::Table(TableOp::GroupEntries), _) = step.op
+        && values
+        && let (Some(entries), Some(Cell::Row(item))) = (layouts.cell(input), layouts.cell(result))
+    {
+        let helper = if entries.is_words() {
+            Helper::GroupInts
+        } else {
+            Helper::Group
+        };
+        return Ok(Some(Operation::Group {
+            callee: declare(helper, module, contracts)?,
+            item,
+            refused: refused(module)?,
+        }));
+    }
     Ok(match &step.op {
         ScalarOp::Collection(items) if is_sequence(result) => {
-            let row = row(result).expect("admitted rows");
-            if !items.iter().all(|&item| row.accepts(&plan.slots[item])) {
+            let Some(Cell::Row(item)) = layouts.cell(result) else {
+                return Ok(None);
+            };
+            if !items
+                .iter()
+                .all(|&item| layouts.fills(result, &plan.slots[item]))
+            {
                 return Ok(None);
             }
             Some(Operation::Literal {
                 items,
-                row,
+                item,
                 refused: refused(module)?,
                 invalid: invalid(module)?,
             })
@@ -356,15 +452,16 @@ pub(super) fn operation<'a>(
                 })
             }
             _ => {
-                let Some(row) = row(input) else {
+                let Some(Cell::Row(item)) = layouts.cell(input) else {
                     return Ok(None);
                 };
+                let small = row(input);
                 match (op, args) {
                     (TextOp::Length, _) => Some(Operation::Length),
                     (TextOp::Index, [Some(offset), None]) if is_sequence(input) => {
                         Some(Operation::Index {
                             offset,
-                            row,
+                            item,
                             failure: site(module, FailureClass::Bounds, None)?,
                             invalid: invalid(module)?,
                         })
@@ -388,7 +485,9 @@ pub(super) fn operation<'a>(
                         })
                     }
                     (TextOp::Table(op), args) => match (op, args) {
-                        (TableOp::Frequencies, _) if row.value.is_none() && !table => {
+                        (TableOp::Frequencies, _)
+                            if !table && small.is_some_and(|row| row.value.is_none()) =>
+                        {
                             build(Helper::Frequencies, Type::ROWS, module, contracts)?
                         }
                         (TableOp::MapFromEntries | TableOp::SetFromItems, _)
@@ -398,27 +497,29 @@ pub(super) fn operation<'a>(
                         }
                         // Int items are a word span; others are the same rows.
                         (TableOp::MapEntries | TableOp::SetItems, _)
-                            if table && self::row(result).is_none() =>
+                            if table && layouts.cell(result).is_some_and(Cell::is_words) =>
                         {
                             build(Helper::ToInts, sequence::BUFFER, module, contracts)?
                         }
-                        (TableOp::MapEntries | TableOp::SetItems, _) if table => {
+                        (TableOp::MapEntries | TableOp::SetItems, _)
+                            if table && layouts.cell(result) == Some(Cell::Row(item)) =>
+                        {
                             Some(Operation::Alias)
                         }
-                        (TableOp::SerializeSorted, _) if table => {
+                        (TableOp::SerializeSorted, _) if table && small.is_some() => {
                             build(Helper::Sorted, Type::TEXT, module, contracts)?
                         }
                         (TableOp::ContainsKey, [Some(key), None]) if table => {
                             Some(Operation::Find {
                                 callee: declare(Helper::Find, module, contracts)?,
-                                row,
+                                item,
                                 key,
                                 value: None,
                             })
                         }
                         (TableOp::MapGet, [Some(key), None]) if table => Some(Operation::Find {
                             callee: declare(Helper::Find, module, contracts)?,
-                            row,
+                            item,
                             key,
                             value: Some(site(
                                 module,
@@ -442,7 +543,7 @@ pub(super) fn operation<'a>(
                             };
                             Some(Operation::Change {
                                 callee: declare(Helper::Change, module, contracts)?,
-                                row,
+                                item,
                                 key,
                                 update,
                                 refused: refused(module)?,

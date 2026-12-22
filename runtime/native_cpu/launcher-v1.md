@@ -216,6 +216,17 @@ interpreter's message, since only a program can construct them. The feature
 also adds the extent-mismatch diagnostic and the text helpers for trimming,
 splitting and interpolation.
 
+The `flat-nested` feature adds collections with elements of any layout above.
+Tag 29 holds a sequence (0) or map (1) and the layout of its element, which
+for a map is the pair of key and value. Tag 30 names an enclosing variant by
+its distance, and is valid only if a collection lies between. Tag 31 is
+`Seq Bool`. Each collection is one lane, a `buffer<rows>` block whose schema
+is the address of a descriptor (`rows_v1.rs`). The launcher writes the
+descriptors of arguments itself and keeps them until it exits, because a
+result may contain copies of argument rows. It formats a result block by the
+layout, reading only lanes that the block's own descriptor declares. The
+feature also covers the helpers that update an owner in place.
+
 The `flat-bytes` feature adds Bytes to entries without effects, as an argument
 (a JSON array of integers from 0 to 255) or a result, and tag 18 for
 `Utf8Error`, one word that holds a byte offset. It also adds the helpers that

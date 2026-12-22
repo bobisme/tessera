@@ -28,8 +28,8 @@ fn frequency_owner_is_released_after_lookup_and_on_each_checked_exit() {
             };
             let absent = site(FailureClass::Precondition, "mapGet");
             let allocation = site(FailureClass::HostAbort, "frequencies");
-            // Four header words, two rows of two words, and four index slots.
-            let block = 8 * (4 + 4 + 4);
+            // Six header words, two rows of two words, and four index slots.
+            let block = 8 * (6 + 4 + 4);
             let code = format!(
                 r#"
 use sequence_i64_v1::accounting;

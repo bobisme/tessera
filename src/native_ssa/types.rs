@@ -206,6 +206,9 @@ pub(crate) enum Op {
     EmptySpan,
     /// Inert, non-owning padding for an inactive rows lane.
     EmptyRows,
+    /// An owner of an empty collection or text, which holds no storage. It
+    /// stands where an owner was before its value moved elsewhere.
+    EmptyOwner(Type),
     /// Inert, non-owning padding for an inactive bytes lane.
     EmptyBytes,
     /// Immutable static text, valid for the whole program and never owned.
@@ -369,7 +372,7 @@ impl Location {
         }
     }
 
-    pub(super) fn block(block: BlockId) -> Self {
+    pub(crate) fn block(block: BlockId) -> Self {
         Self {
             function: Some(block.0),
             block: Some(block),
@@ -384,7 +387,7 @@ impl Location {
         }
     }
 
-    pub(super) fn error(self, kind: Problem) -> Error {
+    pub(crate) fn error(self, kind: Problem) -> Error {
         Error {
             location: self,
             kind,
@@ -429,6 +432,8 @@ pub(crate) enum Problem {
     ExternalTryCall(FunctionId),
     RecursiveCall,
     UndeclaredFailure,
+    /// A sound program that the backend does not lower.
+    Unsupported(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,6 +495,7 @@ impl fmt::Display for Error {
             }
             Problem::RecursiveCall => f.write_str("recursive native call cycle is unsupported"),
             Problem::UndeclaredFailure => f.write_str("failure not declared by signature"),
+            Problem::Unsupported(why) => f.write_str(why),
         }
     }
 }

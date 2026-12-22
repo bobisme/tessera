@@ -5,6 +5,9 @@
 //! storage and returns `(value, present)`, with zero for a missing value.
 //! Allocation and copy return `(address, count, refused)`; release consumes
 //! such an owner exactly once. Every helper returns transport status zero.
+//!
+//! The word before an owner's first item is its capacity in items, so that
+//! `extend` can append in place. A loan may have no such word.
 use std::{alloc, ptr, slice};
 
 #[unsafe(no_mangle)]
@@ -48,7 +51,7 @@ unsafe fn allocate(len: u64) -> [u64; 3] {
     if len == 0 {
         return [0, 0, 0];
     }
-    let Ok(layout) = alloc::Layout::array::<i64>(len as usize) else {
+    let Some(layout) = layout(len) else {
         return [0, 0, 1];
     };
     #[cfg(test)]
@@ -64,8 +67,68 @@ unsafe fn allocate(len: u64) -> [u64; 3] {
         return [0, 0, 1];
     }
     #[cfg(test)]
-    accounting::acquire(layout.size());
-    [address as u64, len, 0]
+    accounting::acquire(layout.size() - 8);
+    unsafe { address.cast::<u64>().write(len) };
+    [address as u64 + 8, len, 0]
+}
+
+/// Layout of the capacity word and the items.
+fn layout(capacity: u64) -> Option<alloc::Layout> {
+    let words = usize::try_from(capacity.checked_add(1)?).ok()?;
+    alloc::Layout::array::<i64>(words).ok()
+}
+
+unsafe fn release(address: u64, len: u64) {
+    if len != 0 {
+        let start = unsafe { (address as *mut u64).sub(1) };
+        let layout = layout(unsafe { start.read() }).expect("runtime-owned extent");
+        unsafe { alloc::dealloc(start.cast(), layout) };
+        #[cfg(test)]
+        accounting::release(layout.size() - 8);
+    }
+}
+
+unsafe fn copy_words(from: u64, to: u64, words: u64) {
+    if words != 0 {
+        let words = words as usize;
+        unsafe { ptr::copy_nonoverlapping(from as *const i64, to as *mut i64, words) };
+        #[cfg(test)]
+        accounting::copied(words * 8);
+    }
+}
+
+/// Take an owner and append a borrowed span that does not lie in it:
+/// `(address, count, refused)`. A full allocation doubles. A refusal returns
+/// the taken owner unchanged.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_seq_i64_extend_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [mut address, len, part, items] = unsafe { args.cast::<[u64; 4]>().read() };
+    let capacity = if len == 0 {
+        0
+    } else {
+        unsafe { (address as *const u64).sub(1).read() }
+    };
+    let mut result = [address, len, 1];
+    // Two live lengths cannot overflow a word.
+    let count = len + items;
+    let mut fits = count <= capacity;
+    if !fits {
+        let [grown, _, refused] = unsafe { allocate(count.max(capacity * 2)) };
+        fits = refused == 0;
+        if fits {
+            unsafe {
+                copy_words(address, grown, len);
+                release(address, len);
+            }
+            address = grown;
+        }
+    }
+    if fits {
+        unsafe { copy_words(part, address + len * 8, items) };
+        result = [address, count, 0];
+    }
+    unsafe { out.cast::<[u64; 3]>().write(result) };
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -79,11 +142,7 @@ pub unsafe extern "C" fn nc_seq_i64_alloc_v1(args: *const u64, out: *mut u64, _:
 pub unsafe extern "C" fn nc_seq_i64_copy_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, len] = unsafe { args.cast::<[u64; 2]>().read() };
     let result = unsafe { allocate(len) };
-    if result[1] != 0 {
-        unsafe {
-            ptr::copy_nonoverlapping(address as *const i64, result[0] as *mut i64, len as usize)
-        };
-    }
+    unsafe { copy_words(address, result[0], result[1]) };
     unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out, 3) };
     0
 }
@@ -107,12 +166,7 @@ pub unsafe extern "C" fn nc_seq_i64_release_v1(args: *const u64, _: *mut u64, _:
     let [address, len] = unsafe { args.cast::<[u64; 2]>().read() };
     #[cfg(test)]
     accounting::release_call();
-    if len != 0 {
-        let layout = alloc::Layout::array::<i64>(len as usize).expect("runtime-owned extent");
-        unsafe { alloc::dealloc(address as *mut u8, layout) };
-        #[cfg(test)]
-        accounting::release(layout.size());
-    }
+    unsafe { release(address, len) };
     0
 }
 
@@ -125,6 +179,7 @@ pub mod accounting {
         static STATE: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
         static PEAK_BYTES: Cell<usize> = const { Cell::new(0) };
         static RELEASE_CALLS: Cell<usize> = const { Cell::new(0) };
+        static TRAFFIC: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static DENY_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
@@ -162,7 +217,20 @@ pub mod accounting {
         }
     }
 
+    /// Bytes copied out of existing values, and bytes ever allocated. A loop
+    /// in generated code shows only in the second.
+    pub fn traffic() -> (usize, usize) {
+        TRAFFIC.get()
+    }
+
+    pub fn copied(bytes: usize) {
+        let (copied, allocated) = TRAFFIC.get();
+        TRAFFIC.set((copied + bytes, allocated));
+    }
+
     pub fn acquire(bytes: usize) {
+        let (copied, allocated) = TRAFFIC.get();
+        TRAFFIC.set((copied, allocated + bytes));
         let (allocations, frees, live) = STATE.get();
         let live = live
             .checked_add(bytes)

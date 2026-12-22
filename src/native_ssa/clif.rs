@@ -501,7 +501,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let scalar = |id: ValueId| get(id.1).scalar();
         let mut flag = None;
         let value = match *op {
-            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes => {
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes | Op::EmptyOwner(_) => {
                 let zero = self.builder.ins().iconst(I64, 0);
                 self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
                 return;

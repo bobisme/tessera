@@ -404,6 +404,9 @@ pub(super) fn unsupported(operation: &str, message: impl Into<String>) -> Execut
 }
 
 pub(super) fn invalid_ssa(error: native_ssa::Error) -> ExecutionFailure {
+    if let native_ssa::Problem::Unsupported(why) = error.kind {
+        return unsupported("native SSA", why);
+    }
     ExecutionFailure::new(FailureClass::Diagnostic, "native SSA", error.to_string())
 }
 

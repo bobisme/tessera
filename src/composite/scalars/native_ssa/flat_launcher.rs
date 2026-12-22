@@ -34,6 +34,13 @@ struct Layouts<'a> {
     types: &'a LinkedTypes,
     /// Arguments name their source types and check refined bounds.
     argument: bool,
+    /// The enclosing variants, from the innermost.
+    variants: Option<&'a Enclosing<'a>>,
+}
+
+struct Enclosing<'a> {
+    kind: &'a Kind,
+    outer: Option<&'a Enclosing<'a>>,
 }
 
 impl Layouts<'_> {
@@ -68,6 +75,14 @@ impl Layouts<'_> {
                 self.variant(kind, std::slice::from_ref(id), depth)?
             }
             Kind::ErrorSet(ids) => self.variant(kind, ids, depth)?,
+            Kind::Seq(item) => Value::Collection(Container::Sequence, child(item)?.into()),
+            Kind::Dense(item, shape) if shape.len() == 1 && !self.argument => {
+                Value::Collection(Container::Sequence, child(item)?.into())
+            }
+            Kind::Map(key, value) => {
+                let entry = Value::Tuple(vec![child(key)?, child(value)?]);
+                Value::Collection(Container::Map, entry.into())
+            }
             _ => return Err(unsupported_type(kind)),
         };
         Ok(if self.argument {
@@ -83,10 +98,20 @@ impl Layouts<'_> {
         ids: &[Nominal],
         depth: usize,
     ) -> Result<Value<'static>, ExecutionFailure> {
+        let enclosing = |kind: &Option<&Enclosing<'_>>| kind.is_some_and(|e| e.kind == instance);
+        let chain = std::iter::successors(self.variants, |e| e.outer);
+        if let Some(up) = chain.map(Some).position(|e| enclosing(&e)) {
+            return Ok(Value::Recursive(up));
+        }
+        let here = Enclosing {
+            kind: instance,
+            outer: self.variants,
+        };
         // A variant argument is refused before its payload is read.
-        let payload = Self {
+        let payload = Layouts {
+            types: self.types,
             argument: false,
-            ..self
+            variants: Some(&here),
         };
         let mut cases = Vec::new();
         for id in ids {
@@ -157,6 +182,7 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::Rune => WireKind::Rune,
         Kind::Seq(_) if sequence::is_sequence(kind) => WireKind::Sequence,
         Kind::Seq(_) if tables::is_pairs(kind) => WireKind::Pairs,
+        Kind::Seq(item) if **item == Kind::Bool => WireKind::Mask,
         Kind::String => WireKind::STRING,
         Kind::Bytes => WireKind::Bytes,
         Kind::IoError => WireKind::IoError,
@@ -188,6 +214,7 @@ impl Plan {
         let layouts = Layouts {
             types,
             argument: false,
+            variants: None,
         };
         let mut kinds = self.output_kinds.iter();
         let mut slots = Vec::new();
@@ -285,6 +312,7 @@ impl Plan {
         let layouts = Layouts {
             types,
             argument: true,
+            variants: None,
         };
         let params = self
             .inputs

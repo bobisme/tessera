@@ -19,6 +19,7 @@ pub(super) fn remap(
             | Op::EmptySpan
             | Op::EmptyRows
             | Op::EmptyBytes
+            | Op::EmptyOwner(_)
             | Op::Text(_) => {}
             Op::I64ToF64(a)
             | Op::CheckedExp(a)

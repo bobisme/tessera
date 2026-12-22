@@ -291,9 +291,12 @@ fn evaluate(
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
         // Opaque UTF-8 cannot be loaded or measured by a core instruction.
-        Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes | Op::Text(_) => {
-            Results::One(Value::Buffer(usize::MAX))
-        }
+        Op::EmptyText
+        | Op::EmptySpan
+        | Op::EmptyRows
+        | Op::EmptyBytes
+        | Op::EmptyOwner(_)
+        | Op::Text(_) => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::CheckedExp(value) => checked_real(real(get(*value)).exp()),
         Op::CheckedSqrt(value) => match get(*value) {

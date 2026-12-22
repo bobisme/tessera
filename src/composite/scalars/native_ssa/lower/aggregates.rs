@@ -1,4 +1,4 @@
-use super::{Builder, Lowering, Publication, ResultBoundary, sequence};
+use super::{Builder, Lowering, Point, Publication, ResultBoundary, sequence};
 use crate::composite::scalars::{
     Block, Scalar, ScalarOp, Sum, TextOp,
     native_ssa::aggregate::{Case, Emit, Shape},
@@ -90,7 +90,8 @@ impl<'a> Lowering<'a> {
                     .filter(|call| call.environment_words.is_none())
                 else {
                     let copy = prepared.join;
-                    return self.result_boundary(builder, block, body, shape, copy, metadata);
+                    let at = self.region_end(index, 0);
+                    return self.boundary(builder, block, body, shape, copy, at, metadata);
                 };
                 self.outlined_call(builder, block, index, call)
             }
@@ -105,7 +106,7 @@ impl<'a> Lowering<'a> {
                 .tag_test(self.value(source), ok)?;
                 Ok(vec![holds])
             }
-            ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, source, metadata),
+            ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, index, metadata),
             ScalarOp::Sum(Sum::GetOr(fallback)) => {
                 let (tag, payload, range) = self.shape(source).alternative(&self.present(source));
                 if prepared.join.is_some() {
@@ -152,6 +153,21 @@ impl<'a> Lowering<'a> {
         copy: Option<sequence::Publication>,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
+        self.boundary(builder, block, body, shape, copy, None, metadata)
+    }
+
+    /// Evaluate a region that may leave early with Err. `at` is its end.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn boundary(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        body: &Block,
+        shape: &'a Shape,
+        copy: Option<sequence::Publication>,
+        at: Option<Point>,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
         let join = self.begin_join(builder, shape.types(), copy, metadata)?;
         let outer = self
             .boundary
@@ -159,7 +175,7 @@ impl<'a> Lowering<'a> {
         let end = self.region_steps(builder, *block, body.steps.clone())?;
         self.boundary = outer;
         let normal = self.widen(builder, end, body.result, shape, metadata)?;
-        self.enter_join(builder, end, &join, normal, metadata)?;
+        self.enter_join(builder, end, &join, normal, at, metadata)?;
         *block = join.block;
         self.finish_join(builder, join)
     }
@@ -205,10 +221,11 @@ impl<'a> Lowering<'a> {
             metadata,
         }
         .widen(payload, shape, &self.values(source)[range])?;
-        self.enter_join(builder, yes, &join, kept, metadata)?;
+        let at = self.after(index);
+        self.enter_join(builder, yes, &join, kept, at, metadata)?;
         self.collection_owners = owners;
         let other = self.widen(builder, no, fallback, shape, metadata)?;
-        self.enter_join(builder, no, &join, other, metadata)?;
+        self.enter_join(builder, no, &join, other, at, metadata)?;
         *block = join.block;
         self.finish_join(builder, join)
     }
@@ -217,9 +234,10 @@ impl<'a> Lowering<'a> {
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        source: usize,
+        index: usize,
         metadata: &Metadata,
     ) -> Result<Vec<ValueId>, Error> {
+        let source = self.plan.steps[index].src;
         let boundary = self
             .boundary
             .clone()
@@ -256,7 +274,8 @@ impl<'a> Lowering<'a> {
         match boundary {
             ResultBoundary::Join(join, _) => {
                 let owners = self.collection_owners.clone();
-                self.enter_join(builder, early, &join, result, metadata)?;
+                let at = self.after(index);
+                self.enter_join(builder, early, &join, result, at, metadata)?;
                 self.collection_owners = owners;
             }
             ResultBoundary::Publish(Publication::Sequence(copy, types), _) => {
@@ -285,9 +304,9 @@ impl<'a> Lowering<'a> {
             *block,
             index,
             branch,
-            |lowering, builder, end, slot| {
+            |lowering, builder, end, slot, at| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
-                lowering.enter_join(builder, end, &join, result, metadata)
+                lowering.enter_join(builder, end, &join, result, at, metadata)
             },
         )?;
         *block = join.block;
@@ -300,12 +319,18 @@ impl<'a> Lowering<'a> {
         mut current: BlockId,
         index: usize,
         branch: &Match,
-        mut finish: impl FnMut(&mut Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+        mut finish: impl FnMut(
+            &mut Self,
+            &mut Builder<'_>,
+            BlockId,
+            usize,
+            Option<Point>,
+        ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let source = self.plan.steps[index].src;
         let metadata = &self.steps[index].metadata;
         let mut owners = self.collection_owners.clone();
-        for (index, (arm, [bindings, body])) in branch
+        for (which, (arm, [bindings, body])) in branch
             .arms
             .iter()
             .zip(branch.blocks.as_chunks::<2>().0)
@@ -313,7 +338,7 @@ impl<'a> Lowering<'a> {
         {
             // The frontend proved exhaustiveness, so an unguarded last arm
             // matches if all preceding arms failed.
-            let last = index + 1 == branch.arms.len();
+            let last = which + 1 == branch.arms.len();
             let always = if arm.guarded {
                 irrefutable(&arm.pattern)
             } else {
@@ -331,7 +356,10 @@ impl<'a> Lowering<'a> {
                 emit.pattern(&arm.pattern, self.shape(source), self.values(source), miss)?;
                 (emit.block, Some(miss))
             };
+            // A rejected guard passes the owners on as they were.
+            let floor = self.hold(owners.len());
             let bound = self.region_steps(builder, entry, bindings.steps.clone())?;
+            self.unhold(floor);
             // Bindings project the subject, so only guard temporaries end here.
             self.end_scope(bound, owners.len(), &[]);
             let selected = if arm.guarded {
@@ -371,13 +399,15 @@ impl<'a> Lowering<'a> {
                 bound
             };
             let end = self.region_steps(builder, selected, body.steps.clone())?;
-            finish(self, builder, end, body.result)?;
+            let at = self.region_end(index, 2 * which + 1);
+            finish(self, builder, end, body.result, at)?;
             self.restore_collection_owners(&owners);
             if let Some(miss) = miss {
                 current = miss;
                 let params = builder.params(miss)?.to_vec();
                 if !params.is_empty() {
                     for (owner, param) in owners.iter_mut().zip(params) {
+                        self.rename(owner.1, param);
                         owner.1 = param;
                     }
                     self.restore_collection_owners(&owners);

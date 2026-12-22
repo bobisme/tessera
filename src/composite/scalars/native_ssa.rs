@@ -18,12 +18,16 @@ mod byte_values;
 pub(crate) mod continuations;
 pub(crate) mod effects;
 mod flat_launcher;
+mod layouts;
 mod lower;
+mod parts;
 mod rows;
 mod sequence;
 mod tables;
 pub(crate) use sequence::Dynamic;
 pub(in crate::composite) use sequence::failure as sequence_failure;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod growth_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod retention_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -33,6 +37,7 @@ pub(super) mod tasks;
 #[cfg(test)]
 mod tests;
 pub(in crate::composite) mod text;
+mod uses;
 mod values;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod values_tests;
@@ -291,19 +296,19 @@ impl Plan {
         } else {
             aggregate::Leaves::Plain
         };
+        let layouts = layouts::Layouts::new(types, leaves);
         let shape_of = |kind: &Kind| {
             if with_sequence && sequence::is_span(kind, with_tables) {
                 Ok(Shape::Leaf(sequence::BUFFER))
-            } else if with_rows && rows::row(kind).is_some() {
-                Ok(Shape::rows(kind))
             } else {
                 if with_sequence
+                    && !with_rows
                     && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_))
                     && !(host.is_some() && effects::held(kind))
                 {
                     return Err(COLLECTIONS);
                 }
-                let shape = Shape::of_profile(kind, types, leaves)?;
+                let shape = layouts.shape(kind)?;
                 if matches!(profile, Profile::Sequence) && shape.types().contains(&Type::TEXT) {
                     return Err("native Seq Int lowering does not admit String values");
                 }
@@ -312,7 +317,7 @@ impl Plan {
         };
         // Masks are private words; they never cross the entry boundary.
         let boundary_shape = |kind: &Kind| {
-            if with_sequence && sequence::holds_mask(kind) {
+            if with_sequence && !with_values && sequence::holds_mask(kind) {
                 return Err(
                     "native collections require admitted flat Int layouts; Seq Bool masks are private to one kernel",
                 );
@@ -463,7 +468,15 @@ impl Plan {
                     shape_of(kind).is_ok_and(|shape| shape.types().contains(&Type::BYTES))
                 });
         let access = with_rows
-            .then(|| rows::Access::new(&mut module, &mut contracts, &entry_metadata, with_bytes))
+            .then(|| {
+                rows::Access::new(
+                    &mut module,
+                    &mut contracts,
+                    &entry_metadata,
+                    with_values,
+                    with_bytes,
+                )
+            })
             .transpose()?;
         // Checked host plans evaluate contracts. Inner clauses precede outer ones.
         let clauses: Vec<_> = self
@@ -506,10 +519,18 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                let nested = with_sequence && sequence::is_nested(&self.slots[index + 1]);
+                // Outside the value profile, a nested value must be flattened.
+                let nested = with_sequence
+                    && sequence::is_nested(&self.slots[index + 1])
+                    && (!with_values || sequence::flattens(self, index, &layouts));
+                let concat = with_values
+                    .then(|| parts::Parts::of(self, index))
+                    .flatten();
                 let shape = if nested {
                     // Admitted below only as an eagerly flattened span.
                     Shape::Leaf(sequence::BUFFER)
+                } else if let Some(parts) = &concat {
+                    shape_of(parts.kind).map_err(refuse)?
                 } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?
                 } else {
@@ -525,6 +546,7 @@ impl Plan {
                         index,
                         &origin,
                         with_values,
+                        &layouts,
                         &mut module,
                         &mut contracts,
                     )?
@@ -541,7 +563,9 @@ impl Plan {
                     if !with_values {
                         return Ok(None);
                     }
-                    values::operation(self, step, index, &origin, &shape_of, module, contracts)
+                    values::operation(
+                        self, step, index, &origin, &shape_of, &layouts, concat, module, contracts,
+                    )
                 };
                 let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)
                     if matches!(repeat.kind, Repetition::Fold)
@@ -563,13 +587,16 @@ impl Plan {
                         index,
                         &origin,
                         with_rows,
+                        &layouts,
                         &mut module,
                         &mut contracts,
                     )?
                 } else {
                     None
                 };
+                let value_nested = matches!(value_op, Some(values::Operation::Concat(_)));
                 if nested
+                    && !value_nested
                     && !matches!(
                         seq_op,
                         Some(sequence::Operation::Flatten(_) | sequence::Operation::Alias)
@@ -595,7 +622,10 @@ impl Plan {
                         .transpose()
                         .map_err(refuse)?
                         .is_some_and(|shape| owned(&shape));
-                    if conditional && (owned(&shape) || owned_state) {
+                    let copies = with_values
+                        && (matches!(rows_op, Some(rows::Operation::Change { .. }))
+                            || matches!(value_op, Some(values::Operation::Concat(_))));
+                    if copies || conditional && (owned(&shape) || owned_state) {
                         join = Some(sequence::Publication::new(
                             &mut module,
                             &mut contracts,
@@ -766,6 +796,9 @@ impl Plan {
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
+        let layouts = layouts
+            .finish()
+            .ok_or_else(|| signature_error("a row layout exceeds the descriptor limits".into()))?;
         let uses_text = params.contains(&Type::TEXT)
             || result_types.contains(&Type::TEXT)
             || steps
@@ -902,6 +935,19 @@ impl Plan {
         } else {
             module.declare(name, signature).map_err(invalid_ssa)?
         };
+        let uses = with_values.then(|| {
+            let shape = |slot| match slot {
+                // A program without parameters has no argument.
+                0 if input_shapes.is_empty() => &Shape::Empty,
+                slot => lower::Lowering::slot_shape(&input_shapes, &steps, slot),
+            };
+            let mut slots = Vec::new();
+            let _: Result<_, std::convert::Infallible> = self.result_layout.try_map(&mut |&slot| {
+                slots.push(slot);
+                Ok(())
+            });
+            uses::Uses::new(self, &shape, &slots)
+        });
         let mut scope_ends = Default::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
@@ -920,7 +966,7 @@ impl Plan {
                     builder.params(start)?,
                 );
                 if let Some(access) = access {
-                    lowering.enable_rows(access);
+                    lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
                 }
                 if let Some(collectors) = &collectors {
                     lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;

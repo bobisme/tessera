@@ -2,13 +2,21 @@
 //! collections. Kernel execution stays in the verified emitted object.
 use super::{
     Failure, Options, Rejection,
-    flat_wire::{Container, Detail, Kind, Metadata, Output, RowField, Value as Layout},
+    flat_wire::{
+        Container, Detail, Kind, Metadata, Output, RowField, Value as Layout,
+        descriptor::{self, Child, Lane},
+    },
     format_result, parse, read_input,
-    rows_v1::{Block, Cell},
+    rows_v1::{self, Block, Cell, Rows},
     sequence_i64_v1, snapshot_unavailable, tessera_launcher_entry_v1, utf8_v1, wire,
 };
 use serde_json::Value;
-use std::{alloc, collections::HashSet, fmt::Write as _, ptr, slice};
+use std::{
+    alloc,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    ptr, slice,
+};
 
 /// The invocation behind an entry with effects. It owns every value that the
 /// entry's words only name.
@@ -78,7 +86,7 @@ pub(super) fn run(
         )
     };
     let mut args = Vec::new();
-    let mut spans = Vec::new();
+    let mut spans = Inputs::default();
     let mut values = Vec::new();
     let arity = |actual| {
         let expected = metadata.params.len();
@@ -186,6 +194,143 @@ enum Input {
     Words(Vec<i64>),
     Rows(Block),
     Bytes(Vec<u8>),
+}
+
+#[derive(Default)]
+struct Inputs {
+    held: Vec<Input>,
+    /// The schema of each nested collection layout, by its address.
+    schemas: HashMap<usize, u64>,
+}
+
+impl Inputs {
+    fn push(&mut self, input: Input) {
+        self.held.push(input);
+    }
+
+    /// The schema of rows that hold `item`. Its descriptor outlives the call,
+    /// because the result may contain copies of these rows.
+    fn schema(&mut self, item: &Layout<'_>) -> Result<u64, String> {
+        let address = ptr::from_ref(item) as usize;
+        if let Some(&schema) = self.schemas.get(&address) {
+            return Ok(schema);
+        }
+        let mut entries = Vec::new();
+        describe(item, &mut entries);
+        let (text, offsets) = descriptor::encode(&entries).ok_or("a row layout is too large")?;
+        let bytes: &'static mut [u64] = vec![0; text.len().div_ceil(8) + 2].leak();
+        let start = bytes.as_mut_ptr().cast::<u8>();
+        unsafe { ptr::copy_nonoverlapping(text.as_ptr(), start, text.len()) };
+        let schema = start as u64 + offsets[0] as u64;
+        self.schemas.insert(address, schema);
+        Ok(schema)
+    }
+}
+
+/// Add the row layout of an element and of every collection inside it.
+fn describe(item: &Layout<'_>, entries: &mut Vec<Vec<Lane>>) -> usize {
+    let at = entries.len();
+    entries.push(Vec::new());
+    let mut lanes = Vec::new();
+    describe_lanes(item, &mut lanes, entries);
+    entries[at] = lanes;
+    at
+}
+
+fn describe_lanes(layout: &Layout<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<Vec<Lane>>) {
+    match layout {
+        Layout::Collection(container, item) => {
+            let child = Child::Entry(describe(item, entries));
+            lanes.push(Lane::Rows(*container != Container::Sequence, child));
+        }
+        Layout::Tuple(items) => {
+            for item in items {
+                describe_lanes(item, lanes, entries);
+            }
+        }
+        Layout::Record(fields) => {
+            for (_, item) in fields {
+                describe_lanes(item, lanes, entries);
+            }
+        }
+        Layout::Option(item) => {
+            lanes.push(Lane::Word);
+            describe_lanes(item, lanes, entries);
+        }
+        Layout::Result(cases) => {
+            lanes.push(Lane::Word);
+            for case in cases.iter() {
+                describe_lanes(case, lanes, entries);
+            }
+        }
+        Layout::Typed(_, layout) => describe_lanes(layout, lanes, entries),
+        // An argument with a variant is refused before it is read.
+        layout => layout.lanes(&mut |kind| {
+            lanes.push(match kind {
+                Some(Kind::Scalar(wire::Kind::String)) => Lane::Text,
+                Some(Kind::Scalar(wire::Kind::F32)) => Lane::F32,
+                Some(Kind::Scalar(wire::Kind::F64)) => Lane::F64,
+                Some(Kind::Rows(container, key, value)) => {
+                    let child = Child::Small(schema(key, value) as usize);
+                    Lane::Rows(container != Container::Sequence, child)
+                }
+                Some(kind) if kind.is_span() => Lane::Span,
+                _ => Lane::Word,
+            });
+        }),
+    }
+}
+
+/// Copy the elements of a nested collection into one block.
+fn admit_collection(
+    container: Container,
+    item: &Layout<'_>,
+    value: &Value,
+    args: &mut Vec<u64>,
+    spans: &mut Inputs,
+    expected: impl Fn() -> String,
+) -> Result<(), String> {
+    let Some(input) = value.as_array() else {
+        return Err(if container == Container::Map {
+            "expected a JSON array of map entries".into()
+        } else {
+            expected()
+        });
+    };
+    let schema = spans.schema(item)?;
+    let start = spans.held.len();
+    let refuse = || -> ! { alloc::handle_alloc_error(alloc::Layout::new::<u64>()) };
+    let Some(mut block) = Block::allocate(schema, input.len()) else {
+        refuse()
+    };
+    let mut words = Vec::new();
+    for (i, value) in input.iter().enumerate() {
+        let at = i + 1;
+        words.clear();
+        if let (Container::Map, Layout::Tuple(fields)) = (container, item) {
+            let entry = pair(value, || {
+                format!("map entry {at} must be a [key, value] pair")
+            })?;
+            for ((field, value), role) in fields.iter().zip(entry).zip(["key", "value"]) {
+                admit_value(field, value, &mut words, spans)
+                    .map_err(|why| format!("map entry {at} {role}: {why}"))?;
+            }
+        } else {
+            admit_value(item, value, &mut words, spans)
+                .map_err(|why| format!("element {at}: {why}"))?;
+        }
+        if !block.fill(i, &words) {
+            refuse();
+        }
+        // The row holds copies.
+        spans.held.truncate(start);
+    }
+    if container == Container::Map {
+        block = Block::index(block.rows()).unwrap_or_else(|| refuse());
+    }
+    args.extend(block.handle());
+    spans.push(Input::Rows(block));
+    Ok(())
 }
 
 fn cell(field: RowField, value: &Value) -> Result<Cell<'_>, String> {
@@ -305,7 +450,7 @@ fn admit_value(
     layout: &Layout<'_>,
     value: &Value,
     args: &mut Vec<u64>,
-    spans: &mut Vec<Input>,
+    spans: &mut Inputs,
 ) -> Result<(), String> {
     let (name, layout) = typed(layout);
     let expected = || format!("expected {name}");
@@ -370,6 +515,9 @@ fn admit_value(
                 admit_value(error, item, args, spans)?;
             }
         }
+        (Layout::Collection(container, item), value) => {
+            admit_collection(*container, item, value, args, spans, expected)?;
+        }
         (Layout::Variant(_), _) => {
             return Err(format!(
                 "{name} must be constructed inside a Tessera program"
@@ -380,12 +528,7 @@ fn admit_value(
     Ok(())
 }
 
-fn admit(
-    kind: Kind,
-    value: &Value,
-    args: &mut Vec<u64>,
-    spans: &mut Vec<Input>,
-) -> Result<(), String> {
+fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> Result<(), String> {
     let expected = || format!("expected {}", kind.stock_name());
     match kind {
         Kind::Scalar(wire::Kind::String) => {
@@ -438,6 +581,11 @@ fn admit(
                                 .map_err(|why| format!("element {at}: member 2: {why}"))?,
                         );
                     }
+                    Kind::Mask => words.push(
+                        item.as_bool()
+                            .ok_or_else(|| format!("element {at}: expected Bool"))?
+                            .into(),
+                    ),
                     _ => words.push(integer(item).map_err(|why| format!("element {at}: {why}"))?),
                 }
             }
@@ -510,27 +658,28 @@ impl Owner {
     }
 
     fn words(&self) -> &[i64] {
-        let [address, count] = self.0;
-        if count == 0 {
-            &[]
-        } else {
-            unsafe { slice::from_raw_parts(address as *const i64, count as usize) }
-        }
+        span(self.0)
+    }
+}
+
+fn span<'a>([address, count]: [u64; 2]) -> &'a [i64] {
+    if count == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(address as *const i64, count as usize) }
     }
 }
 
 fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     match kind {
         Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
-        Kind::Bytes => Some(format!("{:?}", TextOwner::admit(result)?.bytes())),
+        Kind::Bytes => Some(format!("{:?}", text_bytes(TextOwner::admit(result)?.0))),
         Kind::Rune => format_rune(result[0]),
         Kind::Utf8Error => Some(format_utf8_error(result[0])),
-        Kind::Rows(container, key, value) => format_rows(
-            container,
-            key,
-            value,
-            &rows_owner(container, key, value, result)?,
-        ),
+        Kind::Rows(container, key, value) => {
+            let block = rows_owner(container, key, value, result)?;
+            format_rows(container, key, value, block.rows())
+        }
         Kind::Scalar(kind) => format_result(kind, result[0]),
         Kind::OptionalInt => match result {
             [0, 0] => Some("None".into()),
@@ -558,19 +707,22 @@ impl TextOwner {
         valid.then(|| Self([address, bytes]))
     }
 
-    fn bytes(&self) -> &[u8] {
-        let [address, bytes] = self.0;
-        if bytes == 0 {
-            &[]
-        } else {
-            unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }
-        }
-    }
-
     fn format(&self) -> Option<String> {
-        let text = str::from_utf8(self.bytes()).ok()?;
-        Some(format!("{text:?}"))
+        format_text(self.0)
     }
+}
+
+fn text_bytes<'a>([address, bytes]: [u64; 2]) -> &'a [u8] {
+    if bytes == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }
+    }
+}
+
+fn format_text(words: [u64; 2]) -> Option<String> {
+    let text = str::from_utf8(text_bytes(words)).ok()?;
+    Some(format!("{text:?}"))
 }
 
 fn rows_owner(
@@ -597,9 +749,9 @@ fn format_rows(
     container: Container,
     key: RowField,
     value: Option<RowField>,
-    block: &Block,
+    rows: Rows<'_>,
 ) -> Option<String> {
-    let format = |row, at, field| match (field, block.cell(row, at)?) {
+    let format = |row, at, field| match (field, rows.cell(row, at)?) {
         (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
         (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
         (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
@@ -610,7 +762,7 @@ fn format_rows(
         Container::Map => "Map [",
         Container::Set => "Set [",
     });
-    for row in 0..block.handle()[1] as usize {
+    for row in 0..rows.len() {
         if row > 0 {
             out.push_str(", ");
         }
@@ -625,15 +777,24 @@ fn format_rows(
     Some(out)
 }
 
-/// One leaf of a structured result: a scalar word, or an owner unless its
-/// words were invalid.
+/// One lane of a value: a scalar word, or a buffer. The lanes of a result own
+/// their buffers, and the lanes of a row borrow theirs from the collection.
 enum Leaf {
     Word(u64),
-    Span(Option<Owner>),
-    Text(Option<TextOwner>),
-    Rows(Option<Block>),
+    Text([u64; 2]),
+    Span([u64; 2]),
+    Rows([u64; 2]),
     /// A value named by a word, unless the word was invalid.
     Shown(Option<String>),
+    /// Words that cannot describe an owner.
+    Invalid,
+}
+
+#[allow(dead_code)] // Held only until the value is formatted.
+enum Held {
+    Span(Owner),
+    Text(TextOwner),
+    Rows(Block),
 }
 
 impl Leaf {
@@ -642,25 +803,26 @@ impl Leaf {
             (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
             (Self::Word(word), Kind::Rune) => format_rune(*word),
             (Self::Word(word), Kind::Utf8Error) => Some(format_utf8_error(*word)),
-            (Self::Text(owner), Kind::STRING) => owner.as_ref()?.format(),
-            (Self::Text(owner), Kind::Bytes) => Some(format!("{:?}", owner.as_ref()?.bytes())),
+            (Self::Text(words), Kind::STRING) => format_text(*words),
+            (Self::Text(words), Kind::Bytes) => Some(format!("{:?}", text_bytes(*words))),
             (Self::Shown(text), _) => text.clone(),
-            (Self::Rows(owner), Kind::Rows(container, key, value)) => {
-                format_rows(container, key, value, owner.as_ref()?)
+            (Self::Rows([address, count]), Kind::Rows(container, key, value)) => {
+                let rows = unsafe { Rows::read(*address, *count) };
+                format_rows(container, key, value, rows)
             }
-            (Self::Span(owner), kind) => format_span(kind, owner.as_ref()?.words()),
+            (Self::Span(words), Kind::Sequence | Kind::Pairs | Kind::Mask) => {
+                format_span(kind, span(*words))
+            }
             _ => None,
         }
     }
 
-    /// Padding of an absent payload: a zero word or an empty owner.
+    /// Padding of an absent payload: a zero word or an empty buffer.
     fn inert(&self) -> bool {
         match self {
             Self::Word(word) => *word == 0,
-            Self::Shown(_) => false,
-            Self::Span(owner) => owner.as_ref().is_some_and(|owner| owner.words().is_empty()),
-            Self::Text(owner) => owner.as_ref().is_some_and(|owner| owner.0 == [0, 0]),
-            Self::Rows(owner) => owner.as_ref().is_some_and(|owner| owner.handle() == [0, 0]),
+            Self::Text(words) | Self::Span(words) | Self::Rows(words) => *words == [0, 0],
+            Self::Shown(_) | Self::Invalid => false,
         }
     }
 }
@@ -679,6 +841,7 @@ fn structured(
     let mut words = result.iter().copied();
     let mut addresses = HashSet::new();
     let mut leaves = Vec::with_capacity(kinds.len());
+    let mut held = Vec::new();
     for kind in &kinds {
         let word = words.next()?;
         let Some(kind) = kind.filter(|kind| kind.words() == 2) else {
@@ -692,13 +855,31 @@ fn structured(
         // Two fields never share one owner.
         let distinct = count == 0 || addresses.insert(word);
         let handle = distinct.then_some([word, count]);
+        let mut hold = |owner: Option<Held>| {
+            owner.map_or(Leaf::Invalid, |owner| {
+                let leaf = match &owner {
+                    Held::Rows(block) => Leaf::Rows(block.handle()),
+                    Held::Text(text) => Leaf::Text(text.0),
+                    Held::Span(span) => Leaf::Span(span.0),
+                };
+                held.push(owner);
+                leaf
+            })
+        };
         leaves.push(match kind {
-            Kind::Rows(container, key, value) => {
-                Leaf::Rows(handle.and_then(|words| rows_owner(container, key, value, words)))
-            }
+            Kind::Rows(container, key, value) => hold(
+                handle
+                    .and_then(|words| rows_owner(container, key, value, words))
+                    .map(Held::Rows),
+            ),
+            Kind::Nested(table) => hold(
+                handle
+                    .and_then(|words| unsafe { Block::admit(0, table, words) })
+                    .map(Held::Rows),
+            ),
             // Bytes have the storage of text.
-            Kind::STRING | Kind::Bytes => Leaf::Text(handle.and_then(TextOwner::admit)),
-            _ => Leaf::Span(handle.and_then(Owner::admit)),
+            Kind::STRING | Kind::Bytes => hold(handle.and_then(TextOwner::admit).map(Held::Text)),
+            _ => hold(handle.and_then(Owner::admit).map(Held::Span)),
         });
     }
     let mut leaves = leaves.as_slice();
@@ -707,19 +888,59 @@ fn structured(
         for (i, (name, value)) in fields.iter().enumerate() {
             let separator = if i == 0 { "" } else { ", " };
             write!(out, "{separator}{name}: ").unwrap();
-            render(value, &mut leaves, &mut out)?;
+            render(value, &mut leaves, &mut Vec::new(), &mut out)?;
         }
     } else {
         out.push_str("result: ");
-        render(output.values().next()?, &mut leaves, &mut out)?;
+        render(
+            output.values().next()?,
+            &mut leaves,
+            &mut Vec::new(),
+            &mut out,
+        )?;
     }
     Some(out)
 }
 
-/// Consume the lanes of an alternative that the tag did not select.
-fn absent(layout: &Layout<'_>, leaves: &mut &[Leaf]) -> Option<()> {
+/// The variants around a layout, from the outermost one.
+type Scope<'a> = Vec<&'a Layout<'a>>;
+
+/// The variant that a recursive reference names.
+fn recursive<'a>(up: usize, scope: &[&'a Layout<'a>]) -> Option<(usize, &'a Layout<'a>)> {
+    let at = scope.len().checked_sub(up + 1)?;
+    Some((at, scope[at]))
+}
+
+/// The number of lanes of a layout, whose references `scope` resolves.
+fn lane_count(layout: &Layout<'_>, scope: &Scope<'_>) -> Option<usize> {
     let mut count = 0;
-    layout.lanes(&mut |_| count += 1);
+    match layout {
+        Layout::Recursive(up) => recursive(*up, scope)?.1.lanes(&mut |_| count += 1),
+        Layout::Tuple(items) => {
+            for item in items {
+                count += lane_count(item, scope)?;
+            }
+        }
+        Layout::Record(fields) => {
+            for (_, item) in fields {
+                count += lane_count(item, scope)?;
+            }
+        }
+        Layout::Option(item) => count = 1 + lane_count(item, scope)?,
+        Layout::Result(cases) => {
+            count = 1 + lane_count(&cases[0], scope)? + lane_count(&cases[1], scope)?;
+        }
+        Layout::Typed(_, layout) => count = lane_count(layout, scope)?,
+        // The lanes of a nested variant hold no reference to an outer one
+        // outside a collection.
+        layout => layout.lanes(&mut |_| count += 1),
+    }
+    Some(count)
+}
+
+/// Consume the lanes of an alternative that the tag did not select.
+fn absent(layout: &Layout<'_>, leaves: &mut &[Leaf], scope: &Scope<'_>) -> Option<()> {
+    let count = lane_count(layout, scope)?;
     let (lanes, rest) = leaves.split_at_checked(count)?;
     *leaves = rest;
     lanes.iter().all(Leaf::inert).then_some(())
@@ -733,7 +954,12 @@ fn next<'a>(leaves: &mut &'a [Leaf]) -> Option<&'a Leaf> {
 
 /// Render the interpreter's text of one value. Every inactive lane must be
 /// inert; the leaves keep their owners until all of them are formatted.
-fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option<()> {
+fn render<'a>(
+    layout: &'a Layout<'a>,
+    leaves: &mut &[Leaf],
+    scope: &mut Scope<'a>,
+    out: &mut String,
+) -> Option<()> {
     let tag = |leaves: &mut &[Leaf]| match next(leaves)? {
         Leaf::Word(tag) => usize::try_from(*tag).ok(),
         _ => None,
@@ -745,10 +971,10 @@ fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option
             out.push_str(&next(leaves)?.format(Kind::Scalar(wire::Kind::I64))?);
         }
         Layout::Vector(_) => out.push_str(&next(leaves)?.format(Kind::Sequence)?),
-        Layout::Typed(_, layout) => render(layout, leaves, out)?,
+        Layout::Typed(_, layout) => render(layout, leaves, scope, out)?,
         Layout::Tuple(items) => {
             out.push('(');
-            render_list(items, leaves, out)?;
+            render_list(items, leaves, scope, out)?;
             out.push_str(if items.len() == 1 { ",)" } else { ")" });
         }
         Layout::Record(fields) => {
@@ -756,18 +982,18 @@ fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option
             for (i, (name, field)) in fields.iter().enumerate() {
                 let separator = if i == 0 { "" } else { " ∥ " };
                 write!(out, "{separator}{name}: ").unwrap();
-                render(field, leaves, out)?;
+                render(field, leaves, scope, out)?;
             }
             out.push('⟩');
         }
         Layout::Option(item) => match tag(leaves)? {
             0 => {
-                absent(item, leaves)?;
+                absent(item, leaves, scope)?;
                 out.push_str("None");
             }
             1 => {
                 out.push_str("Some(");
-                render(item, leaves, out)?;
+                render(item, leaves, scope, out)?;
                 out.push(')');
             }
             _ => return None,
@@ -780,10 +1006,10 @@ fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option
             for (i, (case, name)) in cases.iter().zip(["Ok(", "Err("]).enumerate() {
                 if i == selected {
                     out.push_str(name);
-                    render(case, leaves, out)?;
+                    render(case, leaves, scope, out)?;
                     out.push(')');
                 } else {
-                    absent(case, leaves)?;
+                    absent(case, leaves, scope)?;
                 }
             }
         }
@@ -792,32 +1018,77 @@ fn render(layout: &Layout<'_>, leaves: &mut &[Leaf], out: &mut String) -> Option
             if selected >= cases.len() {
                 return None;
             }
+            scope.push(layout);
             for (i, case) in cases.iter().enumerate() {
                 if i != selected {
                     for field in &case.fields {
-                        absent(field, leaves)?;
+                        absent(field, leaves, scope)?;
                     }
                 } else if case.opaque {
                     // Read the hidden fields, but publish only the type.
-                    render_list(&case.fields, leaves, &mut String::new())?;
+                    render_list(&case.fields, leaves, scope, &mut String::new())?;
                     write!(out, "<opaque {}>", case.name).unwrap();
                 } else {
                     write!(out, "{}(", case.name).unwrap();
-                    render_list(&case.fields, leaves, out)?;
+                    render_list(&case.fields, leaves, scope, out)?;
                     out.push(')');
                 }
             }
+            scope.pop();
+        }
+        Layout::Recursive(up) => {
+            // The variant sees only the variants around it.
+            let (at, layout) = recursive(*up, scope)?;
+            let inner = scope.split_off(at);
+            render(layout, leaves, scope, out)?;
+            scope.extend(inner);
+        }
+        Layout::Collection(container, item) => {
+            let Leaf::Rows([address, count]) = *next(leaves)? else {
+                return None;
+            };
+            let rows = unsafe { Rows::read(address, count) };
+            out.push_str(if *container == Container::Map {
+                "Map ["
+            } else {
+                "["
+            });
+            for row in 0..rows.len() {
+                if row > 0 {
+                    out.push_str(", ");
+                }
+                let lanes: Vec<_> = rows
+                    .lanes(row)
+                    .map(|(kind, words)| match kind {
+                        rows_v1::STRING => Leaf::Text(words),
+                        rows_v1::SPAN => Leaf::Span(words),
+                        rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
+                        _ => Leaf::Word(words[0]),
+                    })
+                    .collect();
+                let mut lanes = lanes.as_slice();
+                render(item, &mut lanes, scope, out)?;
+                if !lanes.is_empty() {
+                    return None;
+                }
+            }
+            out.push(']');
         }
     }
     Some(())
 }
 
-fn render_list(layouts: &[Layout<'_>], leaves: &mut &[Leaf], out: &mut String) -> Option<()> {
+fn render_list<'a>(
+    layouts: &'a [Layout<'a>],
+    leaves: &mut &[Leaf],
+    scope: &mut Scope<'a>,
+    out: &mut String,
+) -> Option<()> {
     for (i, layout) in layouts.iter().enumerate() {
         if i != 0 {
             out.push_str(", ");
         }
-        render(layout, leaves, out)?;
+        render(layout, leaves, scope, out)?;
     }
     Some(())
 }
@@ -836,6 +1107,12 @@ fn format_span(kind: Kind, words: &[i64]) -> Option<String> {
         }
         if let [key, value] = entry {
             write!(out, "({key}, {value})").unwrap();
+        } else if kind == Kind::Mask {
+            out.push_str(match entry[0] {
+                0 => "false",
+                1 => "true",
+                _ => return None,
+            });
         } else {
             write!(out, "{}", entry[0]).unwrap();
         }

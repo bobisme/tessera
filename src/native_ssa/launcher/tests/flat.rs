@@ -165,10 +165,12 @@ __attribute__((destructor)) static void report(void) {{
     fprintf(stderr, "freed %d %d %d\n", freed[0], freed[1], freed[2]);
 }}
 static uint64_t span(int i, int n) {{
-    int64_t *p = calloc(n, 8);
-    for (int j = 0; j < n; j++) p[j] = j + 1;
+    /* A capacity word, then the items. */
+    int64_t *p = calloc(1 + n, 8);
+    p[0] = n;
+    for (int j = 0; j < n; j++) p[1 + j] = j + 1;
     spans[i] = p;
-    return (uint64_t)p;
+    return (uint64_t)(p + 1);
 }}
 int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     int64_t mode = (int64_t)args[0];
@@ -295,19 +297,19 @@ static uint64_t bytes(int i, const char *text) {{
     owners[i] = p;
     return (uint64_t)p;
 }}
-/* [schema, arena, used, capacity], one row of (offset, length, count), and
-   for a table two index slots. */
+/* [schema, arena, used, capacity, rows, waste], one row of (offset, length,
+   count), and for a table two index slots. */
 static uint64_t *block(int i, uint64_t schema, const char *text, int cells) {{
-    uint64_t *p = calloc(4 + cells, 8);
+    uint64_t *p = calloc(6 + cells, 8), *row = p + 6;
     owners[i] = p;
-    p[0] = schema; p[1] = bytes(i + 1, text); p[2] = p[3] = strlen(text);
-    p[4] = 0; p[5] = strlen(text);
-    if (cells == 5) p[6] = 7, p[7] = 1;
+    p[0] = schema; p[1] = bytes(i + 1, text); p[2] = p[3] = strlen(text); p[4] = 1;
+    row[1] = strlen(text);
+    if (cells == 5) row[2] = 7, row[3] = 1;
     return p;
 }}
 int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     int mode = args[1] ? *(const char *)args[0] : 0;
-    uint64_t *a = block(0, 3, "x\xc3\xa9", 2), *m = block(2, 23, "k", 5);
+    uint64_t *a = block(0, 3, "x\xc3\xa9", 2), *m = block(2, 7 | 1ull << 62, "k", 5);
     out[0] = 1; out[1] = (uint64_t)a; out[2] = 1;
     out[3] = (uint64_t)m; out[4] = 1;
     out[5] = bytes(4, "t"); out[6] = 1;
@@ -316,14 +318,15 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     case 'b': out[0] = 0; break;                  // payload under None
     case 'c': out[3] = out[1]; out[4] = 1; break; // one owner, two fields
     case 'd': a[0] = 7; break;                    // the schema of another type
-    case 'e': a[5] = 4; break;                    // a field past the arena
-    case 'f': a[4] = UINT64_MAX; break;           // an offset that wraps
+    case 'e': a[7] = 4; break;                    // a field past the arena
+    case 'f': a[6] = UINT64_MAX; break;           // an offset that wraps
     case 'g': a[2] = 9; break;                    // more bytes than capacity
     case 'h': out[1] += 4; break;                 // misaligned block
     case 'i': out[2] = 0; break;                  // address without rows
     case 'j': out[2] = UINT64_MAX; break;         // impossible extent
     case 'k': out[6] = 0; break;                  // address without bytes
     case 'm': m[0] = 7; break;                    // a table without its index
+    case 'n': a[4] = 0; break;                    // more rows than capacity
     case 'l': *(char *)out[5] = (char)0xff; break; // not UTF-8
     }}
     return 0;
@@ -376,6 +379,7 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
         ("k", "11110"),
         ("l", "11111"),
         ("m", "11001"),
+        ("n", "00111"),
     ] {
         let (status, stdout, stderr) = run(mode);
         assert_eq!((status, stdout.as_str()), (Some(1), ""), "{mode}: {stderr}");

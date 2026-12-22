@@ -14,26 +14,6 @@ const STOCK: &[&str] = &[
     "collections-inside",
 ];
 
-/// Values whose elements own storage need element owners inside a collection,
-/// which `bn-2od6` leaves to a separate design. They publish no artifact.
-const REFUSED: &[(&str, &str, &str)] = &[
-    (
-        "nested-map",
-        "main(m) : Map String (Seq Int) → Int ← length(m)\n",
-        "native SSA input type Map String (Seq Int): native collections require admitted flat",
-    ),
-    (
-        "option-items",
-        "main(xs) : Seq (Option String) → Int ← length(xs)\n",
-        "native SSA input type Seq (Option String): native collections require admitted flat",
-    ),
-    (
-        "variant-items",
-        "type T ← A(Int) | B\nmain(xs) : Seq Int → Seq T ← map(x ↦ A(x), xs)\n",
-        "Seq T",
-    ),
-];
-
 /// Three distinct values of every field kind, as JSON.
 const FIELDS: [(&str, [&str; 3]); 3] = [
     ("Int", ["7", "-1", "3"]),
@@ -225,34 +205,38 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     assert_eq!(cases.iter().filter(|case| case.1).count(), STOCK.len());
     flat::compare(root, backend, tools, build, &cases);
 
-    for (name, source, message) in REFUSED {
-        let binary = root.join(format!("{backend}-{name}"));
-        let refused = build(backend, &program(name, source, root), &binary, tools)
-            .arg("--json")
-            .output()
-            .unwrap();
-        assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
-        assert!(refused.stdout.is_empty() && !binary.exists(), "{name}");
-        let diagnostic: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
-        assert_eq!(diagnostic["class"], "unsupported_target", "{diagnostic}");
-        let actual = diagnostic["message"].as_str().unwrap();
-        assert!(actual.contains(message), "{name}: {actual}");
-    }
-    older_package(root, backend, tools);
+    older_package(
+        root,
+        backend,
+        tools,
+        ("flat-values", "variants, Result and nested values"),
+        // A variant result, a nested input, and an extent in a diagnostic.
+        &["nested-variant", "deep-in", "vector-extents"],
+        "main(xs, s) : Seq Int × String → (Int, String) ← (length(xs), s)\n",
+        "⟨result: (2, \"é\")⟩\n",
+    );
 }
 
-/// A package from before general values cannot decode their layouts. It
-/// refuses them before a link, and still serves the layouts it knows.
-fn older_package(root: &Path, backend: &str, tools: &Path) {
+/// A package from before a feature cannot decode its layouts, or lacks its
+/// helpers. It refuses those programs before a link, and still serves `plain`.
+pub fn older_package(
+    root: &Path,
+    backend: &str,
+    tools: &Path,
+    (feature, description): (&str, &str),
+    missing: &[&str],
+    plain: &str,
+    expected: &str,
+) {
     let runtime = root.join("runtime");
-    let older = root.join(format!("{backend}-before-values-runtime"));
-    let request = root.join("without-values.json");
+    let older = root.join(format!("{backend}-before-{feature}-runtime"));
+    let request = root.join(format!("without-{feature}.json"));
     let without = |path: &Path| {
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         let features = value["identity"]["features"].as_array_mut().unwrap();
         let count = features.len();
-        features.retain(|feature| feature != "flat-values");
+        features.retain(|name| name != feature);
         assert_eq!(features.len() + 1, count, "{path:?}");
         value
     };
@@ -266,7 +250,7 @@ fn older_package(root: &Path, backend: &str, tools: &Path) {
     }
     fs::write(older.join("runtime-manifest.json"), manifest.to_string()).unwrap();
 
-    let scratch = root.join(format!("{backend}-values-missing"));
+    let scratch = root.join(format!("{backend}-{feature}-missing"));
     fs::create_dir(&scratch).unwrap();
     let output = scratch.join("app");
     let compile = |source: &Path, request: &Path| {
@@ -284,14 +268,10 @@ fn older_package(root: &Path, backend: &str, tools: &Path) {
             .unwrap()
     };
     let current = root.join("requirement.json");
-    let missing = "does not advertise variants, Result and nested values";
-    for (name, request, message) in [
-        // A variant result, a nested input, and an extent in a diagnostic.
-        ("nested-variant", &request, missing),
-        ("deep-in", &request, missing),
-        ("vector-extents", &request, missing),
-        ("nested-variant", &current, "runtime features mismatch"),
-    ] {
+    let message = format!("does not advertise {description}");
+    let refusals = missing.iter().map(|name| (name, &request, &*message));
+    let mismatch = (&missing[0], &current, "runtime features mismatch");
+    for (name, request, message) in refusals.chain([mismatch]) {
         let failed = compile(&root.join(format!("{name}.tes")), request);
         assert!(!failed.status.success() && failed.stdout.is_empty());
         let written: Vec<_> = fs::read_dir(&scratch).unwrap().collect();
@@ -299,12 +279,8 @@ fn older_package(root: &Path, backend: &str, tools: &Path) {
         let stderr = String::from_utf8_lossy(&failed.stderr);
         assert!(stderr.contains(message), "{name}: {stderr}");
     }
-    let plain = program(
-        "values-plain",
-        "main(xs, s) : Seq Int × String → (Int, String) ← (length(xs), s)\n",
-        root,
-    );
+    let plain = program(&format!("{feature}-plain"), plain, root);
     success(&compile(&plain, &request));
     let run = call(&mut Command::new(&output), tools, "[[7,-3],\"é\"]");
-    assert_eq!(run.stdout, "⟨result: (2, \"é\")⟩\n".as_bytes());
+    assert_eq!(run.stdout, expected.as_bytes());
 }

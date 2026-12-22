@@ -13,6 +13,8 @@ mod effects;
 mod files;
 #[path = "native_cli/flat.rs"]
 mod flat;
+#[path = "native_cli/nested.rs"]
+mod nested;
 #[path = "native_cli/provider.rs"]
 mod provider;
 #[path = "native_cli/snapshots.rs"]
@@ -402,6 +404,10 @@ on_each_backend! {
     general_values,
     value_equality,
     value_flow,
+    nested_values,
+    nested_aliases,
+    nested_later_reads,
+    nested_tables,
     contract_programs,
     task_programs,
     ordered_provider,
@@ -451,6 +457,32 @@ fn value_matrix(packaged: &Packaged, backend: &str, path: &Path, part: &str) {
         packaged.build(backend, input, destination, path)
     };
     values::verify_matrix(packaged.root(), backend, path, &build, part);
+}
+
+fn nested_values(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    nested::verify(packaged.root(), backend, path, &build);
+}
+
+fn nested_aliases(packaged: &Packaged, backend: &str, path: &Path) {
+    nested_matrix(packaged, backend, path, "alias");
+}
+
+fn nested_later_reads(packaged: &Packaged, backend: &str, path: &Path) {
+    nested_matrix(packaged, backend, path, "later");
+}
+
+fn nested_tables(packaged: &Packaged, backend: &str, path: &Path) {
+    nested_matrix(packaged, backend, path, "table");
+}
+
+fn nested_matrix(packaged: &Packaged, backend: &str, path: &Path, part: &str) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    nested::verify_matrix(packaged.root(), backend, path, &build, part);
 }
 
 fn contract_programs(packaged: &Packaged, backend: &str, path: &Path) {

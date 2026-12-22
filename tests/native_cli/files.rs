@@ -63,6 +63,50 @@ mixed(file, outer) ←
   Ok(length(first) + 10 × length(second) + 100 × length(outer))
 ";
 
+/// Nested state that grows across reads, is kept from before the scope, and is
+/// owned when a read, an open or a later division fails.
+const COLLECTED: &str = "use std.collections as c
+use std.fs as fs
+use std.io (printOrFail)
+use std.seq as seq
+
+type Log ← ⟨sizes: Seq (Int, String) ∥ seen: Map Int (Seq Int) ∥ kept: Seq (Seq String)⟩
+
+main(path, n) : String × Int → Result (Log, Log, Int) IOError ←
+  begun ← note(start(n), 0)
+  _ ← printOrFail(\"begun\")
+  log ← fs.withFile(path, ReadOnly, file ↦ pump(file, n, begun))?
+  _ ← printOrFail(log.sizes[0].1)
+  total ← fold((all, entry) ↦ all + entry.0, 0, log.sizes)
+  Ok((log, begun, quotient(100, total - 8)))
+
+nothing() : () → Seq (Int, String) ← []
+groups() : () → Seq (Int, Seq Int) ← []
+start(n) : Int → Log ← ⟨sizes: nothing() ∥ seen: c.mapFromEntries(groups()) ∥ kept: [[f\"{n}\"], []]⟩
+
+alone(n) : Int → Seq Int ← [n]
+one(size) : Int → Seq (Int, String) ← [(size, f\"read {size}\")]
+
+note(log, size) : Log × Int → Log ←
+  old ← if c.containsKey(size, log.seen) then c.mapGet(size, log.seen) else alone(size)
+  ⟨sizes: seq.append(log.sizes, one(size)) ∥ seen: c.mapInsert(size, seq.append(old, alone(length(log.sizes))), log.seen) ∥ kept: log.kept⟩
+
+pump(file, n, begun) ←
+  match loopFuel(state ↦ advance(file, n, state), 6, first(begun))
+    Ok(state) → state
+    Err(state) → state
+
+first(log) : Log → Result Log IOError ← Ok(log)
+
+advance(file, n, state) ←
+  match state
+    Err(error) → Stop(Err(error))
+    Ok(log) →
+      match fs.readUpTo(n, file)
+        Err(error) → Stop(Err(error))
+        Ok(chunk) → if length(chunk) = 0 then Stop(Ok(log)) else Continue(Ok(note(log, length(chunk))))
+";
+
 struct Fixture<'a> {
     backend: &'a str,
     tools: &'a Path,
@@ -376,6 +420,18 @@ pub(super) fn verify(
         fixture.compare(&source, &binary, &grants, input);
     }
     success(&fixture.compare(&source, &binary, &grants, "1"));
+
+    let (source, binary) = compiled("collected", COLLECTED, &["io.stdout", "fs.readFile"]);
+    for input in [
+        r#"["data",1]"#,
+        r#"["data",3]"#,
+        r#"["data",-1]"#,
+        r#"["absent",3]"#,
+        "[1]",
+    ] {
+        fixture.compare(&source, &binary, &grants, input);
+    }
+    success(&fixture.compare(&source, &binary, &grants, r#"["data",1]"#));
 
     // 64 reads of 2 MiB fit in a 64 MiB address space: a value is freed once
     // no later step can use it.

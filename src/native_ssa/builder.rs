@@ -57,6 +57,7 @@ impl Module {
             module: self,
             function,
             body: Body::default(),
+            definitions: Default::default(),
         };
         builder.block(&declaration.signature.params, metadata)?;
         build(&mut builder)?;
@@ -77,9 +78,22 @@ pub(crate) struct Builder<'a> {
     module: &'a Module,
     function: FunctionId,
     body: Body,
+    /// The instruction that defines each value; block parameters have none.
+    definitions: std::collections::BTreeMap<ValueId, (usize, usize)>,
 }
 
 impl Builder<'_> {
+    /// The instruction that defines a value, and its results.
+    pub(crate) fn definition(&self, value: ValueId) -> Option<(&Op, &[ValueId])> {
+        let &(block, at) = self.definitions.get(&value)?;
+        let instruction = &self.body.blocks[block].instructions[at];
+        Some((&instruction.op, &instruction.results))
+    }
+
+    pub(crate) fn ty(&self, value: ValueId) -> Type {
+        self.body.value_types[value.1]
+    }
+
     pub(crate) fn entry(&self) -> BlockId {
         BlockId(self.function, 0)
     }
@@ -114,6 +128,9 @@ impl Builder<'_> {
         check::origin(self.module, metadata.origin, location)?;
         let types = self.local_check(location).operation(&op)?;
         let results = self.values(&types);
+        let at = self.body.blocks[block.1].instructions.len();
+        self.definitions
+            .extend(results.iter().map(|&value| (value, (block.1, at))));
         self.body.blocks[block.1].instructions.push(Instruction {
             op,
             results: results.clone(),

@@ -1,21 +1,213 @@
 //! Ownership across conditional regions. A join carries every live owner as a
 //! block parameter, because a loop inside one arm rebinds them. Owners that an
 //! arm acquired either leave as a result lane or end with the arm.
+//!
+//! In the general value profile an update or a join also takes an older owner
+//! that nothing reads again. An update leaves its result in the owner's place;
+//! a join leaves an empty owner there. Slots that named the taken owner keep
+//! the dead name, so a read that `Uses` missed fails storage verification.
 use super::{Builder, Lowering, sequence};
-use crate::native_ssa::{BlockId, Edge, Error, Metadata, Terminator, Type, ValueId};
+use crate::composite::scalars::native_ssa::uses::{Point, Uses};
+use crate::native_ssa::{
+    BlockId, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
+    storage::{Contracts, ResultMode},
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 pub(super) struct Join {
     pub(super) block: BlockId,
     /// Owners that were live before the conditional.
     pub(super) owners: usize,
+    /// The identity of each of those owners.
+    before: Vec<ValueId>,
     types: Vec<Type>,
     /// Present when a result lane is a span: every arm then supplies an
     /// independent owner, copying a borrowed value.
     copy: Option<sequence::Publication>,
 }
 
-impl Lowering<'_> {
+#[derive(Default)]
+pub(super) struct Ownership<'a> {
+    /// Present in the profile whose updates and joins take owners.
+    uses: Option<&'a Uses>,
+    contracts: Option<&'a Contracts>,
+    /// The first name of an owner that an edge renamed.
+    identity: BTreeMap<ValueId, ValueId>,
+    /// The slot lanes that hold each owner or a view of it, by the owner's
+    /// identity. A slot that was defined again leaves earlier entries behind.
+    holders: BTreeMap<ValueId, Vec<(usize, usize)>>,
+    /// Owners below this position belong to an enclosing region that needs
+    /// them unchanged, such as the next iteration of a loop.
+    floor: usize,
+    /// For each open join, the carried positions whose owner some arm took.
+    taken: BTreeMap<BlockId, BTreeSet<usize>>,
+}
+
+impl<'a> Lowering<'a> {
+    pub(super) fn enable_ownership(&mut self, contracts: &'a Contracts, uses: Option<&'a Uses>) {
+        self.ownership.contracts = Some(contracts);
+        self.ownership.uses = uses;
+    }
+
+    /// Keep the first `owners` owners in place until `unhold`.
+    pub(super) fn hold(&mut self, owners: usize) -> usize {
+        let floor = self.ownership.floor;
+        self.ownership.floor = floor.max(owners);
+        floor
+    }
+
+    pub(super) fn unhold(&mut self, floor: usize) {
+        self.ownership.floor = floor;
+    }
+
+    pub(super) fn after(&self, step: usize) -> Option<Point> {
+        self.ownership.uses.map(|uses| uses.after(step))
+    }
+
+    pub(super) fn entry(&self, step: usize) -> Option<Point> {
+        self.ownership.uses.map(|uses| uses.entry(step))
+    }
+
+    pub(super) fn region_end(&self, step: usize, block: usize) -> Option<Point> {
+        self.ownership.uses.map(|uses| uses.end(step, block))
+    }
+
+    fn identity(&self, value: ValueId) -> ValueId {
+        *self.ownership.identity.get(&value).unwrap_or(&value)
+    }
+
+    /// Record that `new` is the same owner as `old`.
+    pub(super) fn rename(&mut self, old: ValueId, new: ValueId) {
+        let identity = self.identity(old);
+        if identity != new {
+            self.ownership.identity.entry(new).or_insert(identity);
+        }
+    }
+
+    pub(super) fn restore_collection_owners(&mut self, owners: &[(Type, ValueId)]) {
+        self.collection_owners.truncate(owners.len());
+        self.name_collection_owners(owners.iter().map(|&(_, value)| value).collect());
+    }
+
+    pub(super) fn rebind_collection_owners(&mut self, owners: impl IntoIterator<Item = ValueId>) {
+        let owners: Vec<_> = owners.into_iter().collect();
+        for (at, &new) in owners.iter().enumerate() {
+            if let Some(&(_, old)) = self.collection_owners.get(at) {
+                self.rename(old, new);
+            }
+        }
+        self.name_collection_owners(owners);
+    }
+
+    /// Set the values of a slot.
+    pub(super) fn define(&mut self, builder: &Builder<'_>, slot: usize, values: Vec<ValueId>) {
+        let mut roots = Vec::new();
+        for (lane, &value) in values.iter().enumerate() {
+            if !matches!(builder.ty(value), Type::Buffer(_)) {
+                continue;
+            }
+            self.roots(builder, value, &mut roots);
+            for root in roots.drain(..) {
+                let holders = self.ownership.holders.entry(root).or_default();
+                if holders.last() != Some(&(slot, lane)) {
+                    holders.push((slot, lane));
+                }
+            }
+        }
+        self.slots[slot] = Some(values);
+    }
+
+    /// The slot lanes that may hold this owner or a view of it.
+    fn holders(&self, owner: ValueId) -> impl Iterator<Item = (usize, usize, ValueId)> {
+        let holders = self.ownership.holders.get(&owner).into_iter().flatten();
+        holders.filter_map(|&(slot, lane)| {
+            let value = self.slots[slot].as_ref()?.get(lane)?;
+            Some((slot, lane, *value))
+        })
+    }
+
+    /// Name each owner, here and in every slot that holds it.
+    fn name_collection_owners(&mut self, owners: Vec<ValueId>) {
+        for &owner in &owners {
+            let identity = self.identity(owner);
+            let named: Vec<_> = self
+                .holders(identity)
+                .filter(|&(.., value)| value != owner && self.identity(value) == identity)
+                .collect();
+            for (slot, lane, _) in named {
+                self.slots[slot].as_mut().expect("a held value")[lane] = owner;
+            }
+        }
+        for ((_, old), new) in self.collection_owners.iter_mut().zip(owners) {
+            *old = new;
+        }
+    }
+
+    /// The owners whose storage a value may read.
+    fn roots(&self, builder: &Builder<'_>, value: ValueId, roots: &mut Vec<ValueId>) {
+        let mut value = value;
+        loop {
+            match builder.definition(value) {
+                Some((Op::Call(callee, args), results)) => {
+                    let contract = self.ownership.contracts.and_then(|all| all.get(callee));
+                    let at = results.iter().position(|&result| result == value);
+                    let mode = contract.zip(at).and_then(|(c, at)| c.results.get(at));
+                    if let Some(&ResultMode::View(arg)) = mode {
+                        value = args[arg];
+                        continue;
+                    }
+                }
+                Some((&Op::Select(_, yes, no), _)) => {
+                    self.roots(builder, yes, roots);
+                    value = no;
+                    continue;
+                }
+                _ => (),
+            }
+            roots.push(self.identity(value));
+            return;
+        }
+    }
+
+    fn reads(&self, builder: &Builder<'_>, value: ValueId, owner: ValueId) -> bool {
+        if !matches!(builder.ty(value), Type::Buffer(_)) {
+            return false;
+        }
+        let mut roots = Vec::new();
+        self.roots(builder, value, &mut roots);
+        roots.contains(&owner)
+    }
+
+    /// Whether an evaluation that has reached `at` may still read this owner
+    /// or a view of it.
+    fn read_later(&self, builder: &Builder<'_>, owner: ValueId, at: Option<Point>) -> bool {
+        let Some((uses, at)) = self.ownership.uses.zip(at) else {
+            return true;
+        };
+        self.holders(owner).any(|(slot, lane, value)| {
+            uses.read_after(slot, lane, at) && self.reads(builder, value, owner)
+        })
+    }
+
+    /// The position of an owner that an update may take: `value` is a whole
+    /// owner, no other argument reads it, and nothing reads it after `at`.
+    pub(super) fn takes(
+        &self,
+        builder: &Builder<'_>,
+        value: ValueId,
+        others: &[ValueId],
+        at: Option<Point>,
+    ) -> Option<usize> {
+        let owner = self.identity(value);
+        self.collection_owners
+            .iter()
+            .position(|&(_, owned)| owned == value)
+            .filter(|&position| position >= self.ownership.floor)
+            .filter(|_| !others.iter().any(|&arg| self.reads(builder, arg, owner)))
+            .filter(|_| !self.read_later(builder, owner, at))
+    }
+
     pub(in crate::composite::scalars::native_ssa) fn scope_ends(
         &mut self,
     ) -> crate::native_ssa::storage::cleanup::ScopeEnds {
@@ -34,6 +226,11 @@ impl Lowering<'_> {
         Ok(Join {
             block: builder.block(&params, metadata.clone())?,
             owners: self.collection_owners.len(),
+            before: self
+                .collection_owners
+                .iter()
+                .map(|&(_, owner)| self.identity(owner))
+                .collect(),
             types,
             copy,
         })
@@ -62,32 +259,56 @@ impl Lowering<'_> {
         }
     }
 
+    /// Leave `end` for a join. Nothing on this path reads an older owner
+    /// after `at`; without it, only owners acquired since the join began move.
     pub(super) fn enter_join(
         &mut self,
         builder: &mut Builder<'_>,
         mut end: BlockId,
         join: &Join,
         mut values: Vec<ValueId>,
+        at: Option<Point>,
         metadata: &Metadata,
     ) -> Result<(), Error> {
         if let Some(copy) = join.copy {
-            // Arms must agree on destruction order, so an owner may move only
-            // if it was acquired after the owner in the previous lane.
+            // Without `Uses`, arms agree on destruction order only if an owner
+            // moves after the owner in the previous lane was acquired.
+            let ordered = self.ownership.uses.is_none();
             let mut last = join.owners.checked_sub(1);
+            let mut moved = BTreeSet::new();
             for (value, ty) in span_lanes(&mut values, &join.types, copy) {
                 let owner = self
                     .collection_owners
                     .iter()
                     .position(|&(_, owner)| owner == *value);
-                if owner > last {
-                    last = owner;
+                let moves = if ordered {
+                    owner > last
                 } else {
+                    owner.is_some_and(|owner| {
+                        !moved.contains(value)
+                            && (owner >= join.owners
+                                || self.takes(builder, *value, &[], at).is_some())
+                    })
+                };
+                if !moves {
                     *value = copy.emit(builder, &mut end, *value, *ty, metadata)?;
                     last = Some(usize::MAX);
+                    continue;
+                }
+                last = owner;
+                moved.insert(*value);
+                if let Some(owner) = owner.filter(|&owner| owner < join.owners) {
+                    let empty = builder.emit(end, Op::EmptyOwner(*ty), metadata.clone())?[0];
+                    self.collection_owners[owner].1 = empty;
                 }
             }
         }
         self.end_scope(end, join.owners, &values);
+        let taken: Vec<_> = (0..join.owners)
+            .filter(|&at| self.identity(self.collection_owners[at].1) != join.before[at])
+            .collect();
+        let open = &mut self.ownership.taken;
+        open.entry(join.block).or_default().extend(taken);
         let edge = self.join_edge(join, values);
         builder.terminate(end, Terminator::Jump(edge), metadata.clone())
     }
@@ -99,6 +320,10 @@ impl Lowering<'_> {
         join: Join,
     ) -> Result<Vec<ValueId>, Error> {
         let (carried, values) = builder.params(join.block)?.split_at(join.owners);
+        // No slot names what an arm left in place of an owner it took.
+        for at in self.ownership.taken.remove(&join.block).unwrap_or_default() {
+            self.collection_owners[at].1 = carried[at];
+        }
         self.rebind_collection_owners(carried.iter().copied());
         if let Some(copy) = join.copy {
             self.collection_owners.extend(

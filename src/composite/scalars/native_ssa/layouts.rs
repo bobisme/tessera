@@ -1,0 +1,268 @@
+//! Row layouts of the collections stored as `buffer<rows>`. Each element kind
+//! has one layout, named by number, whatever collection holds it: a row is the
+//! element's lanes in SSA order. Two kinds share a layout only if every lane
+//! agrees, so a value never changes its collection type without the storage
+//! under it being the same.
+use super::{
+    super::LinkedTypes,
+    Kind, Type,
+    aggregate::{Lane, Leaves, Shape},
+    rows,
+    sequence::{self, Cell},
+    tables,
+};
+use crate::native_ssa::launcher::flat::descriptor;
+use std::cell::RefCell;
+
+/// Why a value cannot take a collection type that its rows do not have.
+pub(super) const CONVERT: &str =
+    "a collection would need every element converted to a wider element type";
+
+pub(super) struct Item {
+    /// The schema number of one or two Int, Rune or String fields. Others use
+    /// an entry of the module's descriptor.
+    pub(super) small: Option<i64>,
+    pub(super) shape: Shape,
+}
+
+enum Slot {
+    /// Its element kind contains itself, as in `Array(Seq Json)`.
+    Open,
+    Known(Item),
+    Refused(&'static str),
+}
+
+pub(super) struct Layouts<'a> {
+    types: &'a LinkedTypes,
+    leaves: Leaves,
+    items: RefCell<Vec<(Kind, Slot)>>,
+}
+
+impl<'a> Layouts<'a> {
+    pub(super) fn new(types: &'a LinkedTypes, leaves: Leaves) -> Self {
+        Self {
+            types,
+            leaves,
+            items: RefCell::default(),
+        }
+    }
+
+    /// Whether any admitted value may be an element.
+    pub(super) fn values(&self) -> bool {
+        matches!(self.leaves, Leaves::Spans { values: true, .. })
+    }
+
+    pub(super) fn shape(&self, kind: &Kind) -> Result<Shape, &'static str> {
+        Shape::of_profile(kind, self.types, self.leaves, Some(self))
+    }
+
+    /// How a collection stores one item, if this profile admits it.
+    pub(super) fn cell(&self, kind: &Kind) -> Option<Cell> {
+        if sequence::is_flat(kind) {
+            Some(Cell::Int)
+        } else if sequence::is_mask(kind) {
+            Some(Cell::Bool)
+        } else if tables::is_pairs(kind) {
+            Some(Cell::Pair)
+        } else {
+            self.rows(kind).ok().map(Cell::Row)
+        }
+    }
+
+    /// Whether one item of a `collection` can be written from this kind.
+    pub(super) fn fills(&self, collection: &Kind, kind: &Kind) -> bool {
+        match (self.cell(collection), collection) {
+            (Some(Cell::Row(_)), Kind::Seq(item) | Kind::Dense(item, _)) => rows::row(collection)
+                .map_or_else(
+                    || super::values::same_state(item, kind),
+                    |row| row.accepts(kind),
+                ),
+            (Some(cell), _) => cell.accepts(kind),
+            (None, _) => false,
+        }
+    }
+
+    /// The layout of the rows of a table or sequence. Outside the general
+    /// value profile only small rows have one.
+    pub(super) fn rows(&self, kind: &Kind) -> Result<usize, &'static str> {
+        let small = rows::row(kind).map(rows::Row::schema);
+        if small.is_none() && !self.values() {
+            return Err(super::COLLECTIONS);
+        }
+        let element = match kind {
+            Kind::Seq(item) => canonical(item),
+            Kind::Dense(item, shape) if shape.len() == 1 => canonical(item),
+            Kind::Set(key) => canonical(table_key(key)?),
+            Kind::Map(key, value) => {
+                table_key(key)?;
+                Kind::Tuple([canonical(key), canonical(value)].into())
+            }
+            _ => return Err(super::COLLECTIONS),
+        };
+        let known = self
+            .items
+            .borrow()
+            .iter()
+            .position(|(kind, _)| *kind == element);
+        if let Some(id) = known {
+            return match &self.items.borrow()[id].1 {
+                Slot::Refused(why) => Err(why),
+                _ => Ok(id),
+            };
+        }
+        let id = self.items.borrow().len();
+        self.items.borrow_mut().push((element.clone(), Slot::Open));
+        let shape = self.shape(&element).and_then(storable);
+        let slot = match &shape {
+            Ok(shape) => Slot::Known(Item {
+                small,
+                shape: shape.clone(),
+            }),
+            Err(why) => Slot::Refused(why),
+        };
+        self.items.borrow_mut()[id].1 = slot;
+        shape.map(|_| id)
+    }
+
+    /// Whether the rows have a small schema.
+    pub(super) fn small(&self, id: usize) -> bool {
+        matches!(&self.items.borrow()[id].1, Slot::Known(item) if item.small.is_some())
+    }
+
+    /// Every layout with its schema. `None` beyond the descriptor's limits.
+    pub(super) fn finish(self) -> Option<Table> {
+        let items: Vec<_> = self
+            .items
+            .into_inner()
+            .into_iter()
+            .map(|(_, slot)| match slot {
+                Slot::Known(item) => Some(item),
+                Slot::Open | Slot::Refused(_) => None,
+            })
+            .collect();
+        // Small rows need no entry.
+        let mut entries = vec![None; items.len()];
+        let mut described = Vec::new();
+        for (id, item) in items.iter().enumerate() {
+            if item.as_ref().is_some_and(|item| item.small.is_none()) {
+                entries[id] = Some(described.len());
+                described.push(id);
+            }
+        }
+        let lanes: Vec<Vec<_>> = described
+            .iter()
+            .map(|&id| {
+                let mut lanes = Vec::new();
+                let shape = &items[id].as_ref().expect("described layout").shape;
+                shape.lanes(&mut |ty, kind| lanes.push(lane(ty, kind, &items, &entries)));
+                lanes.into_iter().collect::<Option<_>>()
+            })
+            .collect::<Option<_>>()?;
+        let (text, offsets) = descriptor::encode(&lanes)?;
+        Some(Table {
+            schemas: items
+                .iter()
+                .zip(&entries)
+                .map(|(item, entry)| match (item, entry) {
+                    (Some(Item { small: Some(n), .. }), _) => Schema::Small(*n),
+                    (_, Some(entry)) => Schema::Entry(offsets[*entry] as i64),
+                    _ => Schema::Small(0),
+                })
+                .collect(),
+            items,
+            descriptor: text,
+        })
+    }
+}
+
+/// Rows hold and compare plain storage. Bytes have no lane there, a handle is
+/// used once, and equality of an I/O error ignores part of its word.
+fn storable(shape: Shape) -> Result<Shape, &'static str> {
+    let mut plain = true;
+    shape.lanes(&mut |ty, lane| {
+        plain &= ty != Type::BYTES && !matches!(lane, Lane::Error | Lane::Handle);
+    });
+    if plain {
+        Ok(shape)
+    } else {
+        Err("native collections cannot hold Bytes, IOError or streams")
+    }
+}
+
+fn lane(
+    ty: Type,
+    lane: Lane,
+    items: &[Option<Item>],
+    entries: &[Option<usize>],
+) -> Option<descriptor::Lane> {
+    use descriptor::Lane as Stored;
+    Some(match (ty, lane) {
+        (_, Lane::Rows { table, item: id }) => {
+            let child = match (items[id].as_ref()?.small, entries[id]) {
+                (Some(small), _) => descriptor::Child::Small(small as usize),
+                (None, entry) => descriptor::Child::Entry(entry?),
+            };
+            Stored::Rows(table, child)
+        }
+        (Type::TEXT, _) => Stored::Text,
+        (Type::F32, _) => Stored::F32,
+        (Type::F64, _) => Stored::F64,
+        (sequence::BUFFER, _) => Stored::Span,
+        _ => Stored::Word,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Schema {
+    Small(i64),
+    /// The offset of an entry in the descriptor.
+    Entry(i64),
+}
+
+/// The finished layouts of one module.
+pub(super) struct Table {
+    items: Vec<Option<Item>>,
+    schemas: Vec<Schema>,
+    pub(super) descriptor: String,
+}
+
+impl Table {
+    pub(super) fn shape(&self, id: usize) -> &Shape {
+        &self.items[id].as_ref().expect("admitted layout").shape
+    }
+
+    pub(super) fn small(&self, id: usize) -> bool {
+        matches!(self.schemas[id], Schema::Small(_))
+    }
+
+    pub(super) fn schema(&self, id: usize) -> Schema {
+        self.schemas[id]
+    }
+}
+
+fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
+    if matches!(kind, Kind::Rune | Kind::String) || *kind == Kind::INT {
+        Ok(kind)
+    } else {
+        Err("native tables need Int, Rune or String keys")
+    }
+}
+
+/// Forget what does not change the storage of an element: the bounds of an
+/// Int lane and the extent of an Int vector.
+fn canonical(kind: &Kind) -> Kind {
+    match kind {
+        Kind::Int(_) => Kind::INT,
+        Kind::Dense(..) if sequence::is_vector(kind) => Kind::seq(Kind::INT),
+        Kind::Tuple(items) => Kind::Tuple(items.iter().map(canonical).collect()),
+        Kind::Record(fields) => Kind::Record(
+            fields
+                .iter()
+                .map(|(name, kind)| (name.clone(), canonical(kind)))
+                .collect(),
+        ),
+        Kind::Option(item) => Kind::Option(canonical(item).into()),
+        Kind::Result(ok, error) => Kind::Result(canonical(ok).into(), canonical(error).into()),
+        kind => kind.clone(),
+    }
+}

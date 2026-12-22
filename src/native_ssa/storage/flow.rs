@@ -371,6 +371,22 @@ impl Flow<'_> {
                     },
                 );
             }
+            Op::EmptyOwner(_) => {
+                let result = instruction.results[0];
+                state.owners.insert(result, Owner::Unique);
+                if let Some(order) = &mut state.order {
+                    order.push(result);
+                }
+                state.handles.insert(
+                    result,
+                    Handle {
+                        root: result,
+                        writable: true,
+                        length: Some(0),
+                        stable_text: false,
+                    },
+                );
+            }
             Op::Len(buffer) => {
                 state.handle(buffer, at)?;
             }
@@ -468,8 +484,10 @@ impl Flow<'_> {
                         root: state.handle(args[arg], at)?.root,
                         writable: false,
                         length: None,
-                        stable_text: self.body.value_types[result.1] == Type::TEXT
-                            && state.handle(args[arg], at)?.stable_text,
+                        stable_text: matches!(
+                            self.body.value_types[result.1],
+                            Type::TEXT | Type::ROWS
+                        ) && state.handle(args[arg], at)?.stable_text,
                     },
                     None,
                 ),
@@ -603,17 +621,21 @@ impl Flow<'_> {
                 }
             }
         }
-        // Carry the destruction order through parallel argument moves,
-        // including swaps. Do not rebuild it from destination IDs.
+        // Owners moved by one edge take the order of its parameters, so that
+        // paths which acquired them in different orders can meet. Order only
+        // schedules releases, and each owner is independent of the others.
         let order = state.order.take().map(|mut order| {
+            let mut next = params
+                .iter()
+                .filter(|&param| renames.values().any(|renamed| renamed == param));
             for root in &mut order {
-                if let Some(&param) = renames.get(root) {
-                    *root = param;
+                if renames.contains_key(root) {
+                    *root = *next.next().expect("one parameter for each moved owner");
                 }
             }
             order
         });
-        // Immutable text and byte views follow the owner they read. The
+        // Immutable views follow the owner whose text, bytes or rows they read. The
         // storage is the same; only the name of its owner changes.
         let views: Vec<_> = state
             .handles
@@ -621,7 +643,8 @@ impl Flow<'_> {
             .filter(|&(value, handle)| {
                 moved.contains(&handle.root)
                     && *value != handle.root
-                    && matches!(self.body.value_types[value.1], Type::TEXT | Type::BYTES)
+                    && (matches!(self.body.value_types[value.1], Type::TEXT | Type::BYTES)
+                        || self.body.value_types[handle.root.1] == Type::ROWS)
             })
             .map(|(&value, &handle)| (value, handle))
             .collect();

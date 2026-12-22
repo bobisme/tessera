@@ -1,0 +1,232 @@
+//! Repeated updates copy a bounded number of bytes for each item, and a value
+//! that is read again after its update is copied. The runtime helpers count
+//! copied bytes; allocated bytes also show a copy made by generated code.
+use crate::{
+    modules::Project,
+    native_ssa::{self, FunctionId, clif, storage::StorageVerified},
+};
+use std::{fmt::Write, fs, path::Path, process::Command};
+
+const HEAD: &str = "use std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
+
+#[derive(Debug)]
+struct Traffic {
+    result: i64,
+    copied: usize,
+    allocated: usize,
+    nanos: u128,
+}
+
+/// Run an `Int → Int` entry on the Cranelift object for each size.
+fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("entry.tes");
+    fs::write(&entry, format!("{HEAD}{body}")).unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let consume = |checked: StorageVerified<'_>, entry: FunctionId| {
+        let module = checked.ssa();
+        let mut admitted = native_ssa::sequence::admitted(module);
+        admitted.extend(native_ssa::text::admitted(module));
+        admitted.extend(native_ssa::rows::admitted(module));
+        fs::write(
+            root.join("kernel.o"),
+            clif::emit(module, &admitted).unwrap(),
+        )
+        .unwrap();
+        entry
+    };
+    let entry = linked
+        .with_native_values(consume)
+        .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
+    let mut fixture = String::from("#![allow(dead_code)]\n");
+    for name in ["sequence_i64_v1", "utf8_v1", "rows_v1"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("runtime/native_cpu")
+            .join(format!("{name}.rs"));
+        writeln!(fixture, "#[path={path:?}] mod {name};").unwrap();
+    }
+    writeln!(
+        fixture,
+        r#"unsafe extern "C" {{ fn tessera_fn_{0}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}
+use sequence_i64_v1::accounting as blocks;
+use utf8_v1::accounting as texts;
+fn main() {{
+    for n in std::env::args().skip(1) {{
+        let n: i64 = n.parse().unwrap();
+        let before = (blocks::traffic(), texts::copied());
+        let (mut out, mut failure) = ([0u64; 1], [0u64; 4]);
+        let start = std::time::Instant::now();
+        let status = unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }};
+        let nanos = start.elapsed().as_nanos();
+        assert_eq!(status, 0, "{{failure:?}}");
+        let (after, text) = (blocks::traffic(), texts::copied() - before.1);
+        println!("{{}} {{}} {{}} {{nanos}}", out[0] as i64, after.0 - before.0.0 + text, after.1 - before.0.1 + text);
+        let (made, freed, live) = blocks::counts();
+        assert_eq!((made, live, texts::bytes().0), (freed, 0, 0));
+        assert_eq!(texts::counts().0, texts::counts().1);
+    }}
+}}"#,
+        entry.0
+    )
+    .unwrap();
+    fs::write(root.join("fixture.rs"), fixture).unwrap();
+    let run = |command: &mut Command| {
+        let output = command.output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{body}\n{error}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(Command::new("rustc").current_dir(root).args([
+        "--edition=2024",
+        "-Copt-level=2",
+        "--cfg",
+        "test",
+        "-Cpanic=abort",
+        "-Clink-arg=kernel.o",
+        "fixture.rs",
+    ]));
+    run(Command::new(root.join("fixture")).args(sizes.iter().map(i64::to_string)))
+        .lines()
+        .map(|line| {
+            let mut words = line.split(' ');
+            let mut next = || words.next().unwrap();
+            Traffic {
+                result: next().parse().unwrap(),
+                copied: next().parse().unwrap(),
+                allocated: next().parse().unwrap(),
+                nanos: next().parse().unwrap(),
+            }
+        })
+        .collect()
+}
+
+const TEN_K: i64 = 10_000;
+
+/// Copied bytes for each item stay below `bytes` from 10k to 1M items, and
+/// time does not grow with the square of the size.
+fn linear(body: &str, bytes: usize, result: impl Fn(i64) -> i64) {
+    let sizes = [TEN_K, 10 * TEN_K, 100 * TEN_K];
+    let runs = traffic(body, &sizes);
+    for (&n, run) in sizes.iter().zip(&runs) {
+        assert_eq!(run.result, result(n), "{body}");
+        assert!(run.copied <= bytes * n as usize, "{n}: {run:?}\n{body}");
+        assert!(
+            run.allocated <= 4 * bytes * n as usize,
+            "{n}: {run:?}\n{body}"
+        );
+    }
+    // 100 times the items; a quadratic loop would take 10,000 times as long.
+    let [small, .., large] = runs.as_slice() else {
+        unreachable!()
+    };
+    assert!(
+        large.nanos < 1_500 * small.nanos.max(20_000),
+        "{runs:?}\n{body}"
+    );
+}
+
+/// The old value is read after its update, so each update copies it.
+fn copies(body: &str, bytes: usize, result: impl Fn(i64) -> i64) {
+    let sizes = [500, 1000];
+    for (n, run) in sizes.into_iter().zip(traffic(body, &sizes)) {
+        assert_eq!(run.result, result(n), "{body}");
+        let square = (n * n) as usize;
+        assert!(run.allocated >= bytes * square / 2, "{n}: {run:?}\n{body}");
+    }
+}
+
+#[test]
+fn appending_items_and_blocks_is_linear() {
+    linear(
+        "main(n) : Int → Int ← length(iterate(s ↦ seq.append(s, one(length(s))), n, none()))\n",
+        40,
+        |n| n,
+    );
+    linear(
+        "block(i) : Int → Seq Int ← [i, 1, 2, 3, 4, 5, 6, 7]
+main(n) : Int → Int ←
+  s ← iterate(s ↦ seq.append(s, block(length(s))), n, none())
+  length(s) + s[length(s) - 8]
+",
+        8 * 40,
+        |n| 8 * n + 8 * (n - 1),
+    );
+    linear(
+        "empty() : () → Seq String ← []
+word(x) : Int → Seq String ← [f\"w{x}\"]
+main(n) : Int → Int ←
+  s ← iterate(s ↦ seq.append(s, word(1)), n, empty())
+  length(s) + length(s[length(s) - 1])
+",
+        120,
+        |n| n + 2,
+    );
+}
+
+#[test]
+fn table_updates_are_linear() {
+    linear(
+        "main(n) : Int → Int ←
+  m ← iterate(m ↦ c.mapInsert(length(m), 1, m), n, c.mapFromEntries([(0, 0)]))
+  length(m) + c.mapGet(n, m)
+",
+        80,
+        |n| n + 2,
+    );
+    // Replaced text becomes waste, which compaction bounds.
+    linear(
+        "main(n) : Int → Int ←
+  m ← iterate(m ↦ c.mapInsert(0, \"abcdefgh\", m), n, c.mapFromEntries([(0, \"\")]))
+  length(c.mapGet(0, m))
+",
+        80,
+        |_| 8,
+    );
+}
+
+#[test]
+fn unchanged_state_fields_are_not_copied() {
+    // Fields `a`, `b` and `c` hold 1,000 items and never change.
+    linear(
+        "type State ← ⟨a: Seq Int ∥ b: Seq String ∥ c: String ∥ d: Seq Int ∥ n: Int⟩
+step(s, i) : State × Int → Result State String ←
+  if s.n < 0 then Err(\"stop\") else Ok(⟨s ∥ d: seq.append(s.d, one(i)) ∥ n: s.n + 1⟩)
+main(n) : Int → Int ←
+  xs ← iterate(s ↦ seq.append(s, one(1)), 1000, none())
+  b ← map(x ↦ \"abc\", xs)
+  items ← iterate(s ↦ seq.append(s, one(1)), n, none())
+  start ← ⟨a: xs ∥ b: b ∥ c: \"abc\" ∥ d: none() ∥ n: 0⟩
+  match tryFold(step, start, items)
+    Ok(s) → s.n + length(s.a) + length(s.b) + length(s.c) + length(s.d)
+    Err(_) → -1
+",
+        100,
+        |n| 2 * n + 2003,
+    );
+}
+
+#[test]
+fn an_old_value_read_after_its_update_is_copied() {
+    // The next state is the longer of both, so the old one is still needed.
+    copies(
+        "next(s) : Seq Int → Seq Int ←
+  t ← seq.append(s, one(1))
+  if length(s) > 1000000 then s else t
+main(n) : Int → Int ← length(iterate(next, n, none()))
+",
+        8,
+        |n| n,
+    );
+    copies(
+        "type Pair ← ⟨old: Map Int Int ∥ new: Map Int Int⟩
+next(p) : Pair → Pair ← ⟨old: p.new ∥ new: c.mapInsert(length(p.new), 1, p.new)⟩
+main(n) : Int → Int ←
+  m ← c.mapFromEntries([(0, 0)])
+  p ← iterate(next, n, ⟨old: m ∥ new: m⟩)
+  1000 * length(p.new) + length(p.old)
+",
+        16,
+        |n| 1000 * (n + 1) + n,
+    );
+}

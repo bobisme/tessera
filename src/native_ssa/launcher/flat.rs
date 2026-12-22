@@ -11,8 +11,8 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, Output, RowField,
-    STRUCTURED_FEATURE, TEXT_FEATURE, VALUES_FEATURE, Value,
+    BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, NESTED_FEATURE, Output, RowField,
+    STRUCTURED_FEATURE, TEXT_FEATURE, VALUES_FEATURE, Value, descriptor,
 };
 
 pub(crate) fn admitted(
@@ -34,7 +34,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
         Kind::Rune | Kind::IoError | Kind::Chunks | Kind::Utf8Error => Type::I64,
         Kind::Bytes => Type::BYTES,
-        Kind::Rows(..) => Type::ROWS,
+        Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
         _ => sequence::BUFFER,
     }
 }
@@ -76,6 +76,10 @@ impl Launcher {
 
     pub(crate) fn uses_flat_values(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_values())
+    }
+
+    pub(crate) fn uses_flat_nested(&self) -> bool {
+        self.flat_metadata().is_some_and(|flat| flat.needs_nested())
     }
 
     pub(crate) fn flat(

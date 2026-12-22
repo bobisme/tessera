@@ -55,10 +55,26 @@ pub(crate) enum Helper {
     FormatReal,
     /// Hold a precision warning until the entry succeeds.
     WarnInexact,
+    Make,
+    Child,
+    Span,
+    F32,
+    F64,
+    SetChild,
+    SetSpan,
+    SetF32,
+    SetF64,
+    Extend,
+    Place,
+    Remove,
+    Flatten,
+    FlattenSpan,
+    Group,
+    GroupInts,
 }
 
 impl Helper {
-    const ALL: [Self; 31] = [
+    const ALL: [Self; 47] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -90,6 +106,22 @@ impl Helper {
         Self::FormatF32,
         Self::FormatReal,
         Self::WarnInexact,
+        Self::Make,
+        Self::Child,
+        Self::Span,
+        Self::F32,
+        Self::F64,
+        Self::SetChild,
+        Self::SetSpan,
+        Self::SetF32,
+        Self::SetF64,
+        Self::Extend,
+        Self::Place,
+        Self::Remove,
+        Self::Flatten,
+        Self::FlattenSpan,
+        Self::Group,
+        Self::GroupInts,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -106,6 +138,8 @@ impl Helper {
         const REAL: (Type, Param) = (Type::F64, Param::Scalar);
         const BUILD: &[Effect] = &[Effect::ReadMemory, Effect::Host];
         const READ: &[Effect] = &[Effect::ReadMemory];
+        const TAKEN: (Type, Param) = (Type::ROWS, Param::Take(Owner::Unique));
+        const WORDS: (Type, ResultMode) = (super::sequence::BUFFER, super::sequence::OWNED);
         const WRITE: &[Effect] = &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host];
         let (name, params, results, effects): (_, &[_], &[_], &[_]) = match self {
             Self::Allocate => (
@@ -213,6 +247,83 @@ impl Helper {
                 WRITE,
             ),
             Self::WarnInexact => ("nc_warn_inexact_v1", &[TEXT, INT], &[], BUILD),
+            // A schema is a descriptor and the offset of its entry.
+            Self::Make => ("nc_rows_make_v1", &[INT, TEXT, INT], &[OWNER, FLAG], BUILD),
+            Self::Child => (
+                "nc_rows_child_v1",
+                &[LOAN, INT, INT],
+                &[(Type::ROWS, ResultMode::View(0)), FLAG],
+                READ,
+            ),
+            Self::Span => (
+                "nc_rows_span_v1",
+                &[LOAN, INT, INT],
+                &[(super::sequence::BUFFER, ResultMode::View(0)), FLAG],
+                READ,
+            ),
+            Self::F32 => (
+                "nc_rows_f32_v1",
+                &[LOAN, INT, INT],
+                &[(Type::F32, ResultMode::Scalar), FLAG],
+                READ,
+            ),
+            Self::F64 => (
+                "nc_rows_f64_v1",
+                &[LOAN, INT, INT],
+                &[(Type::F64, ResultMode::Scalar), FLAG],
+                READ,
+            ),
+            Self::SetChild => (
+                "nc_rows_set_child_v1",
+                &[STAGING, INT, INT, LOAN],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::SetSpan => (
+                "nc_rows_set_span_v1",
+                &[STAGING, INT, INT, SPAN],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::SetF32 => (
+                "nc_rows_set_f32_v1",
+                &[STAGING, INT, INT, F32],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::SetF64 => (
+                "nc_rows_set_f64_v1",
+                &[STAGING, INT, INT, REAL],
+                &[FLAG],
+                WRITE,
+            ),
+            Self::Extend => ("nc_rows_extend_v1", &[TAKEN, LOAN], &[OWNER, FLAG], WRITE),
+            Self::Place => (
+                "nc_rows_place_v1",
+                &[TAKEN, TEXT, INT, TEXT, INT],
+                &[OWNER, NUMBER, FLAG],
+                WRITE,
+            ),
+            Self::Remove => (
+                "nc_rows_remove_v1",
+                &[TAKEN, TEXT, INT],
+                &[OWNER, FLAG],
+                WRITE,
+            ),
+            Self::Flatten => ("nc_rows_flatten_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::FlattenSpan => ("nc_rows_flatten_span_v1", &[LOAN], &[WORDS, FLAG], BUILD),
+            Self::Group => (
+                "nc_rows_group_v1",
+                &[LOAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
+            Self::GroupInts => (
+                "nc_rows_group_i64_v1",
+                &[SPAN, TEXT, INT],
+                &[OWNER, FLAG],
+                BUILD,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -287,5 +398,32 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
             && (texts.contains(&f.name.as_str())
                 || f.name == same
                 || names.contains(&f.name.as_str()))
+    })
+}
+
+/// Whether the module calls a helper that packages without `flat-nested` lack:
+/// one that updates its owner in place, or that reads or writes nested rows.
+pub(crate) fn uses_nested(module: Verified<'_>) -> bool {
+    let first = Helper::ALL
+        .iter()
+        .position(|helper| *helper == Helper::Make)
+        .expect("listed helper");
+    let names: Vec<_> = Helper::ALL[first..].iter().map(|h| h.spec().0).collect();
+    let nested: Vec<_> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let name = f.name.as_str();
+            f.body.is_none() && (name == "nc_seq_i64_extend_v1" || names.contains(&name))
+        })
+        .collect();
+    // The value profile declares these helpers whether or not it calls them.
+    module.functions.iter().any(|f| {
+        f.body.iter().flat_map(|body| &body.blocks).any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|i| matches!(i.op, super::Op::Call(callee, _) if nested[callee.0]))
+        })
     })
 }

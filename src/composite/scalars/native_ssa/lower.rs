@@ -1,7 +1,7 @@
 use super::aggregate::{Emit, Shape, result_types};
 use super::aggregate_calls::Call;
 use super::aggregate_publish;
-use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text};
+use super::{BinaryOp, Block, Operation, Plan, Prepared, sequence, text, uses::Point};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::snapshot::Collectors;
 use crate::native_ssa::{
@@ -112,6 +112,8 @@ pub(super) struct Lowering<'a> {
     scope_ends: ScopeEnds,
     /// Set in the profile of collections with String or Rune fields.
     rows: Option<super::rows::Access>,
+    layouts: Option<&'a super::layouts::Table>,
+    ownership: joins::Ownership<'a>,
 }
 
 impl<'a> Lowering<'a> {
@@ -146,6 +148,8 @@ impl<'a> Lowering<'a> {
             collection_owners: vec![],
             scope_ends: ScopeEnds::new(),
             rows: None,
+            layouts: None,
+            ownership: Default::default(),
         }
     }
 
@@ -179,6 +183,8 @@ impl<'a> Lowering<'a> {
             collection_owners: vec![],
             scope_ends: ScopeEnds::new(),
             rows: None,
+            layouts: None,
+            ownership: Default::default(),
         }
     }
 
@@ -266,7 +272,7 @@ impl<'a> Lowering<'a> {
         {
             let index = slot - 1;
             let op = &self.plan.steps[index].op;
-            let publish = |lowering: &mut Self, builder: &mut Builder<'_>, end, value| {
+            let publish = |lowering: &mut Self, builder: &mut Builder<'_>, end, value, _| {
                 let values = lowering.widen(builder, end, value, dest, &metadata)?;
                 lowering.finish_return(builder, end, values, publication, &metadata)
             };
@@ -294,7 +300,7 @@ impl<'a> Lowering<'a> {
             Ok(())
         })?;
         if let Some(exit) = end {
-            self.enter_join(builder, block, &exit, flattened, &metadata)?;
+            self.enter_join(builder, block, &exit, flattened, None, &metadata)?;
             block = exit.block;
             flattened = self.finish_join(builder, exit)?;
         }
@@ -351,7 +357,7 @@ impl<'a> Lowering<'a> {
         for index in statements.into_iter().rev() {
             if let Some(call) = self.closure_at(index, &range) {
                 let values = self.outlined_call(builder, &mut block, index, call)?;
-                self.slots[index + 1] = Some(values);
+                self.define(builder, index + 1, values);
                 continue;
             }
             if let Some((control, failure)) = self.steps[index].meter {
@@ -414,7 +420,7 @@ impl<'a> Lowering<'a> {
                     &self.steps[index].metadata,
                 )?;
             }
-            self.slots[index + 1] = Some(values);
+            self.define(builder, index + 1, values);
         }
         Ok(block)
     }
@@ -663,9 +669,9 @@ impl<'a> Lowering<'a> {
             index,
             arms,
             lazy,
-            |lowering, builder, end, slot| {
+            |lowering, builder, end, slot, at| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
-                lowering.enter_join(builder, end, &join, result, metadata)
+                lowering.enter_join(builder, end, &join, result, at, metadata)
             },
         )?;
         *block = join.block;
@@ -681,7 +687,13 @@ impl<'a> Lowering<'a> {
         index: usize,
         arms: &[Block; 2],
         lazy: bool,
-        mut finish: impl FnMut(&mut Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+        mut finish: impl FnMut(
+            &mut Self,
+            &mut Builder<'_>,
+            BlockId,
+            usize,
+            Option<Point>,
+        ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let metadata = &self.steps[index].metadata;
         let condition = self.value(self.plan.steps[index].src);
@@ -693,13 +705,14 @@ impl<'a> Lowering<'a> {
             metadata.clone(),
         )?;
         let owners = self.collection_owners.clone();
-        for (arm, entry) in arms.iter().zip([yes, no]) {
-            let end = if lazy {
-                self.region_steps(builder, entry, arm.steps.clone())?
+        for (which, (arm, entry)) in arms.iter().zip([yes, no]).enumerate() {
+            let (end, at) = if lazy {
+                let end = self.region_steps(builder, entry, arm.steps.clone())?;
+                (end, self.region_end(index, which))
             } else {
-                entry
+                (entry, self.after(index))
             };
-            finish(self, builder, end, arm.result)?;
+            finish(self, builder, end, arm.result, at)?;
             self.restore_collection_owners(&owners);
         }
         Ok(())
@@ -717,6 +730,8 @@ impl<'a> Lowering<'a> {
         metadata: &Metadata,
     ) -> Result<ValueId, Error> {
         let join = self.begin_join(builder, vec![Type::BOOL], None, metadata)?;
+        // Every way out passes the owners as they were.
+        let floor = self.hold(join.owners);
         for part in parts {
             let entry = builder.block(&[], Metadata::default())?;
             let next = Edge::new(entry, []);
@@ -735,6 +750,7 @@ impl<'a> Lowering<'a> {
             condition = self.value(part.result);
             self.end_scope(*block, join.owners, &[]);
         }
+        self.unhold(floor);
         let stop = self.join_edge(&join, vec![condition]);
         builder.terminate(*block, Terminator::Jump(stop), metadata.clone())?;
         *block = join.block;

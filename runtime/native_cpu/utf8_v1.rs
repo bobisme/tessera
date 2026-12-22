@@ -183,6 +183,11 @@ pub mod accounting {
         // Payload only: allocation metadata and the borrowed source are excluded.
         static BYTES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static DENY_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+        static COPIED: Cell<usize> = const { Cell::new(0) };
+    }
+    /// Bytes ever copied into an independent string.
+    pub fn copied() -> usize {
+        COPIED.get()
     }
     pub fn counts() -> (usize, usize) {
         COUNTS.get()
@@ -213,6 +218,7 @@ pub mod accounting {
         }
     }
     pub(super) fn acquire(bytes: usize) {
+        COPIED.set(COPIED.get() + bytes);
         let (a, r) = COUNTS.get();
         COUNTS.set((a + 1, r));
         let (live, peak) = BYTES.get();

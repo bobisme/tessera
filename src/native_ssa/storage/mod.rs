@@ -20,7 +20,9 @@ pub(crate) enum Param {
     Read,
     /// Synchronous, nonescaping loan of exclusive private staging.
     Write,
-    /// Transfer one full owner to a defined callee, including on failure.
+    /// Transfer one full owner to a defined callee, including on failure, or
+    /// to an approved external helper that always returns a unique owner of
+    /// the same type: the value updated, or unchanged after a refusal.
     Take(Owner),
     /// Infallible destruction of a full owner. Only an approved external helper.
     Release(Owner),
@@ -30,8 +32,9 @@ pub(crate) enum Param {
 pub(crate) enum ResultMode {
     Scalar,
     /// A read-only view tied to the root of the indicated read argument.
-    /// The helper supplies a validated dense subview, a text field of
-    /// borrowed rows, the bytes of a text, or bytes that are valid text.
+    /// The helper supplies a validated dense subview, a text field or nested
+    /// collection of borrowed rows, the bytes of a text, or bytes that are
+    /// valid text.
     View(usize),
     /// One new independent obligation, with initialized dense storage.
     /// An external helper may guarantee an exact logical length.
@@ -226,6 +229,18 @@ fn check_contract(
     if external && signature.can_fail {
         return Err(invalid("fallible external helper has no SSA failure edge"));
     }
+    // Pair the taken owners of a type with the owners returned of that type.
+    let returns = |ty: &Type, owner| {
+        let taken = contract.params.iter().zip(&signature.params);
+        let taken = taken.filter(|&(mode, other)| other == ty && matches!(mode, Param::Take(_)));
+        let made = contract.results.iter().zip(&signature.results);
+        let unique = ResultMode::Allocate {
+            owner: Owner::Unique,
+            length: None,
+        };
+        let made = made.filter(|&(mode, other)| other == ty && *mode == unique);
+        owner == Owner::Unique && made.count() >= taken.count()
+    };
     for (&param, ty) in contract.params.iter().zip(&signature.params) {
         if is_buffer(ty) == (param == Param::Scalar) {
             return Err(invalid("parameter mode must match the SSA type"));
@@ -235,12 +250,13 @@ fn check_contract(
                 return Err(invalid("release requires an approved external host helper"));
             }
             Param::Take(owner)
-                if external
-                    || owner == Owner::Scratch
-                    || !signature.effects.contains(&Effect::Host) =>
+                if owner == Owner::Scratch || !signature.effects.contains(&Effect::Host) =>
             {
+                return Err(invalid("owner transfer requires a host-effect function"));
+            }
+            Param::Take(owner) if external && !returns(ty, owner) => {
                 return Err(invalid(
-                    "owner transfer requires a defined host-effect function",
+                    "an external helper must return a unique owner for each one it takes",
                 ));
             }
             Param::Write if *ty == Type::TEXT => {
@@ -262,12 +278,12 @@ fn check_contract(
                     || contract.params.get(arg) != Some(&Param::Read)
                     || !signature.params.get(arg).is_some_and(|source| {
                         source == ty
-                            || (*source, *ty) == (Type::ROWS, Type::TEXT)
+                            || *source == Type::ROWS && within_rows(ty)
                             || super::bytes::same_storage(source, ty)
                     }) =>
             {
                 return Err(invalid(
-                    "view must refer to a same-type read loan of an external helper, be text in a rows loan, or exchange text and bytes",
+                    "view must refer to a same-type read loan of an external helper, lie in a rows loan, or exchange text and bytes",
                 ));
             }
             ResultMode::Allocate { owner, length } => {
@@ -298,6 +314,11 @@ fn check_contract(
         }
     }
     Ok(())
+}
+
+/// Rows hold text, word spans and nested rows.
+fn within_rows(ty: &Type) -> bool {
+    matches!(*ty, Type::TEXT | Type::ROWS | Type::Buffer(Scalar::I64))
 }
 
 fn is_buffer(ty: &Type) -> bool {

@@ -151,6 +151,15 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             Op::EmptyText => vec![Type::TEXT],
             Op::EmptySpan => vec![super::sequence::BUFFER],
             Op::EmptyRows => vec![Type::ROWS],
+            Op::EmptyOwner(ty) => {
+                if !matches!(
+                    *ty,
+                    Type::TEXT | Type::ROWS | Type::BYTES | super::sequence::BUFFER
+                ) {
+                    return Err(self.error(Problem::TextScalar));
+                }
+                vec![*ty]
+            }
             Op::EmptyBytes => vec![Type::BYTES],
             Op::Text(_) => vec![Type::TEXT],
             Op::Checked(_, lhs, rhs) => {

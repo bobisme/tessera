@@ -3,18 +3,13 @@
 use super::{Builder, Lowering, guard, one, sequences::guard_pair};
 use crate::composite::scalars::native_ssa::{
     aggregate::{Case, Emit, Shape},
-    rows::{Field, Row},
+    rows::Field,
     sequence::{Cell, Map},
     values::{Advance, Operation, Part, Repeat, Same},
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Metadata, Op, SiteId, Terminator, Type, ValueId,
-};
-
-const STRING: Row = Row {
-    key: Field::String,
-    value: None,
 };
 
 impl<'a> Lowering<'a> {
@@ -173,8 +168,10 @@ impl<'a> Lowering<'a> {
                 refused,
             } => {
                 let count = int(builder, *block, parts.len() as i64, metadata)?;
-                let pieces =
-                    self.allocate_rows(builder, block, STRING, count, *refused, metadata)?;
+                let schema = int(builder, *block, Field::String as i64, metadata)?;
+                let call = Op::Call(self.access().allocate, vec![count, schema]);
+                self.build(builder, block, call, Type::ROWS, *refused, metadata)?;
+                let pieces = self.collection_owners.len() - 1;
                 let set_text = self.access().set_text;
                 for (at, part) in parts.iter().enumerate() {
                     let at = int(builder, *block, at as i64, metadata)?;
@@ -202,6 +199,7 @@ impl<'a> Lowering<'a> {
                 let call = Op::Call(*concat, vec![self.collection_owners[pieces].1]);
                 self.build(builder, block, call, Type::TEXT, *refused, metadata)
             }
+            Operation::Concat(spec) => self.concat(builder, block, index, spec, metadata),
             Operation::MapErr { input, mapper } => {
                 let from = self.shape(source);
                 let values = self.values(source).to_vec();
@@ -230,10 +228,11 @@ impl<'a> Lowering<'a> {
                 };
                 let kept = emit.widen(payload, shape.alternative(&ok).1, &values[range])?;
                 let kept = emit.tagged(shape, &ok, kept)?;
-                self.enter_join(builder, yes, &join, kept, metadata)?;
+                let at = self.entry(index);
+                self.enter_join(builder, yes, &join, kept, at, metadata)?;
                 self.restore_collection_owners(&owners);
                 let (_, _, range) = from.alternative(&error);
-                self.slots[*input] = Some(values[range].to_vec());
+                self.define(builder, *input, values[range].to_vec());
                 let end = self.region_steps(builder, no, mapper.steps.clone())?;
                 let target = shape.alternative(&error).1;
                 let mapped = self.widen(builder, end, mapper.result, target, metadata)?;
@@ -243,7 +242,8 @@ impl<'a> Lowering<'a> {
                     metadata,
                 }
                 .tagged(shape, &error, mapped)?;
-                self.enter_join(builder, end, &join, mapped, metadata)?;
+                let at = self.region_end(index, 0);
+                self.enter_join(builder, end, &join, mapped, at, metadata)?;
                 *block = join.block;
                 self.finish_join(builder, join)
             }
@@ -283,11 +283,14 @@ impl<'a> Lowering<'a> {
         if let Some((_, seed)) = spec.state {
             enter.extend(self.widen(builder, *block, seed, state, metadata)?);
         }
-        self.enter_join(builder, *block, &header, enter, metadata)?;
+        let at = self.entry(index);
+        self.enter_join(builder, *block, &header, enter, at, metadata)?;
         let top = header.block;
         let values = self.finish_join(builder, header.clone())?;
         let (lane, current) = (values[0], &values[1..]);
         let owners = self.collection_owners.clone();
+        // The next iteration reads whatever this loop did not acquire.
+        let floor = self.hold(header.owners);
         let count = match spec.items {
             Some((cell, _)) => self.item_count(builder, top, source, cell, metadata)?,
             None => self.value(source),
@@ -325,7 +328,7 @@ impl<'a> Lowering<'a> {
             (spec.advance == Advance::Try).then_some(&ok)
         };
         let result = finish(builder, done, last, current)?;
-        self.enter_join(builder, done, &exit, result, metadata)?;
+        self.enter_join(builder, done, &exit, result, None, metadata)?;
         self.collection_owners.clone_from(&owners);
 
         if let Some((cell, item)) = spec.items {
@@ -341,11 +344,11 @@ impl<'a> Lowering<'a> {
             self.bind_item(builder, &mut work, &map, lane, spec.invalid, metadata)?;
         }
         if let Some((slot, _)) = spec.state {
-            self.slots[slot] = Some(current.to_vec());
+            self.define(builder, slot, current.to_vec());
         }
         let next = if spec.advance == Advance::Try {
-            let values =
-                self.result_boundary(builder, &mut work, spec.body, shape, copy, metadata)?;
+            let at = self.region_end(index, 0);
+            let values = self.boundary(builder, &mut work, spec.body, shape, copy, at, metadata)?;
             let (tag, payload, range) = shape.alternative(&ok);
             let good = Emit {
                 builder,
@@ -362,7 +365,7 @@ impl<'a> Lowering<'a> {
                 metadata,
             }
             .widen(payload, state, &values[range])?;
-            self.enter_join(builder, stop, &exit, values, metadata)?;
+            self.enter_join(builder, stop, &exit, values, None, metadata)?;
             self.collection_owners = before;
             widened
         } else {
@@ -389,7 +392,7 @@ impl<'a> Lowering<'a> {
                     work = self.leave(builder, work, go, stop, metadata)?;
                     let before = self.collection_owners.clone();
                     let result = finish(builder, stop, spec.fuel.then_some(&ok), &next)?;
-                    self.enter_join(builder, stop, &exit, result, metadata)?;
+                    self.enter_join(builder, stop, &exit, result, None, metadata)?;
                     self.collection_owners = before;
                     next
                 }
@@ -400,7 +403,8 @@ impl<'a> Lowering<'a> {
         // The header proved lane < count, so lane + 1 cannot wrap.
         let mut back = vec![one(builder, work, Op::WrapAdd(lane, step), metadata)?];
         back.extend(next);
-        self.enter_join(builder, work, &header, back, metadata)?;
+        self.enter_join(builder, work, &header, back, None, metadata)?;
+        self.unhold(floor);
         // Header parameters dominate the exit.
         self.rebind_collection_owners(owners[..exit.owners].iter().map(|&(_, owner)| owner));
         *block = exit.block;

@@ -1,9 +1,12 @@
 //! Private SSA layouts for fixed, by-value aggregates. Tagged layouts reserve
 //! typed lanes for each alternative; inactive lanes contain inert padding.
-use super::scalar_type;
+use super::{
+    layouts::{CONVERT, Layouts},
+    scalar_type,
+};
 use crate::composite::scalars::{Kind, LinkedTypes, Nominal, patterns::SumCase};
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId,
+    BlockId, Compare, Constant, Error, Location, Metadata, Op, Problem, Type, ValueId,
     builder::Builder,
     storage::{Owner, Param},
 };
@@ -61,9 +64,12 @@ pub(super) enum Case {
 pub(super) enum Shape {
     Empty,
     Leaf(Type),
-    /// The rows of a map or set, whose order carries no meaning. A sequence of
-    /// rows is a `Leaf`: both have one lane type, but not one equality.
-    Table,
+    /// A collection stored as `buffer<rows>` and the layout of its rows. The
+    /// order of a table's rows carries no meaning.
+    Rows {
+        table: bool,
+        item: usize,
+    },
     /// An interned I/O failure. Equality compares its error, not its site.
     Error,
     /// A stream or byte sequence held by the invocation. It has no equality.
@@ -93,7 +99,7 @@ pub(super) enum Leaves {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lane {
     Value,
-    Table,
+    Rows { table: bool, item: usize },
     Error,
     Handle,
 }
@@ -103,8 +109,9 @@ impl Shape {
         kind: &Kind,
         types: &LinkedTypes,
         leaves: Leaves,
+        layouts: Option<&Layouts<'_>>,
     ) -> Result<Self, &'static str> {
-        let shape = Self::for_kind(kind, types, 0, &Cell::new(512), leaves)?;
+        let shape = Self::for_kind(kind, types, 0, &Cell::new(512), leaves, layouts)?;
         if shape.width() > 256 {
             return Err("aggregate layout exceeds 256 SSA values");
         }
@@ -117,6 +124,7 @@ impl Shape {
         depth: usize,
         budget: &Cell<usize>,
         leaves: Leaves,
+        layouts: Option<&Layouts<'_>>,
     ) -> Result<Self, &'static str> {
         if depth == 32 {
             return Err("recursive or deeply nested aggregate layout");
@@ -128,11 +136,12 @@ impl Shape {
         budget.set(remaining);
         let host = matches!(leaves, Leaves::Spans { host: true, .. });
         let rows = matches!(leaves, Leaves::Spans { rows: true, .. });
-        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves);
+        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, leaves, layouts);
         // Outside the value profile no span owner enters a variant payload.
         let values = matches!(leaves, Leaves::Spans { values: true, .. });
         let payload_leaves = if values { leaves } else { Leaves::Plain };
-        let payload = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves);
+        let payload =
+            |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, payload_leaves, layouts);
         let nominal = |ids: &[Nominal]| {
             let mut cases = Vec::new();
             for id in ids {
@@ -159,7 +168,11 @@ impl Shape {
             _ if matches!(leaves, Leaves::Spans { tables, .. } if super::sequence::is_span(kind, tables)) => {
                 Self::Leaf(super::sequence::BUFFER)
             }
-            _ if rows && super::rows::row(kind).is_some() => Self::rows(kind),
+            _ if host && super::effects::held(kind) => Self::Handle,
+            Kind::Seq(_) | Kind::Dense(..) | Kind::Map(..) | Kind::Set(_) if rows => Self::Rows {
+                table: matches!(kind, Kind::Map(..) | Kind::Set(_)),
+                item: layouts.ok_or(super::COLLECTIONS)?.rows(kind)?,
+            },
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
             // Any argument that is not UTF-8 has an injective text form.
@@ -168,7 +181,6 @@ impl Shape {
             // The offset of the first invalid byte.
             Kind::Utf8Error if values => Self::Leaf(Type::I64),
             Kind::IoError if host => Self::Error,
-            _ if host && super::effects::held(kind) => Self::Handle,
             Kind::Tuple(fields) => {
                 Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?)
             }
@@ -191,26 +203,14 @@ impl Shape {
             Kind::Transition(state) if values => {
                 Self::Product(vec![Self::Leaf(Type::BOOL), child(state)?])
             }
-            Kind::Seq(_) | Kind::Map(..) | Kind::Set(_) if values => {
-                return Err(super::COLLECTIONS);
-            }
             _ => Self::Leaf(scalar_type(kind).ok_or("unsupported native aggregate leaf")?),
         })
-    }
-
-    /// The lane of a collection stored as `buffer<rows>`.
-    pub(super) fn rows(kind: &Kind) -> Self {
-        if super::rows::is_table(kind) {
-            Self::Table
-        } else {
-            Self::Leaf(Type::ROWS)
-        }
     }
 
     pub(super) fn width(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Leaf(_) | Self::Table | Self::Error | Self::Handle => 1,
+            Self::Leaf(_) | Self::Rows { .. } | Self::Error | Self::Handle => 1,
             Self::Product(fields) => fields.iter().map(Self::width).sum(),
             Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
         }
@@ -272,7 +272,10 @@ impl Shape {
         match self {
             Self::Empty => (),
             Self::Leaf(ty) => lane(*ty, Lane::Value),
-            Self::Table => lane(Type::ROWS, Lane::Table),
+            Self::Rows { table, item } => {
+                let (table, item) = (*table, *item);
+                lane(Type::ROWS, Lane::Rows { table, item });
+            }
             Self::Error => lane(Type::I64, Lane::Error),
             Self::Handle => lane(Type::I64, Lane::Handle),
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
@@ -415,7 +418,8 @@ impl Emit<'_, '_> {
                 }
                 Ok(result)
             }
-            _ => unreachable!("widening is checked against typed slots"),
+            // The kinds agree, but the rows under them do not.
+            _ => Err(Location::block(self.block).error(Problem::Unsupported(CONVERT))),
         }
     }
 }

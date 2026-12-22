@@ -189,7 +189,7 @@ impl Lowering<'_> {
                 // callback's value, whose owners end here.
                 let [closed, failed] = self.on_success(builder, end, status, metadata)?;
                 let owners = self.collection_owners.clone();
-                self.enter_join(builder, closed, &join, value, metadata)?;
+                self.enter_join(builder, closed, &join, value, None, metadata)?;
                 self.collection_owners = owners;
                 self.reject(builder, failed, shape, error, &join, metadata)?;
                 *block = join.block;
@@ -242,7 +242,7 @@ impl Lowering<'_> {
             metadata,
         }
         .tagged(shape, &Case::Sum(SumCase::Err), vec![error])?;
-        self.enter_join(builder, block, join, value, metadata)
+        self.enter_join(builder, block, join, value, None, metadata)
     }
 
     /// Whether two interned I/O failures hold the same error.

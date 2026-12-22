@@ -16,6 +16,9 @@ pub const TEXT_FEATURE: &str = "flat-text";
 /// Variants, Result, nested products and refined Int at either side of the
 /// entry, the shape diagnostic, and the text helpers that build such values.
 pub const VALUES_FEATURE: &str = "flat-values";
+/// Collections with elements of any published layout, recursive variants, and
+/// helpers that update an owner in place.
+pub const NESTED_FEATURE: &str = "flat-nested";
 /// Bytes on either side of an entry without effects, Bytes arguments,
 /// Utf8Error, and the helpers between String and Bytes.
 pub const BYTES_FEATURE: &str = "flat-bytes";
@@ -39,6 +42,9 @@ const FIELDS: u8 = 25;
 const RESULT: u8 = 26;
 const VARIANT: u8 = 27;
 const TYPED: u8 = 28;
+const COLLECTION: u8 = 29;
+const RECURSIVE: u8 = 30;
+const MASK: u8 = 31;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 80;
 /// Set in the tag of [`Kind::Rows`] only.
@@ -88,8 +94,12 @@ pub enum Kind {
     Pairs,
     OptionalInt,
     Rune,
+    /// Seq Bool, a word for each item.
+    Mask,
     /// `buffer<rows>`: a table, or a sequence with a Rune or String field.
     Rows(Container, RowField, Option<RowField>),
+    /// The lane of a [`Value::Collection`], which has no tag of its own.
+    Nested(bool),
     /// One owner of raw bytes.
     Bytes,
     /// An I/O failure interned by the invocation.
@@ -110,6 +120,8 @@ impl Kind {
             Self::Pairs => 7,
             Self::OptionalInt => 10,
             Self::Rune => RUNE,
+            Self::Mask => MASK,
+            Self::Nested(_) => COLLECTION,
             Self::Bytes => BYTES,
             Self::IoError => IO_ERROR,
             Self::Chunks => CHUNKS,
@@ -126,6 +138,7 @@ impl Kind {
             7 => Self::Pairs,
             10 => Self::OptionalInt,
             RUNE => Self::Rune,
+            MASK => Self::Mask,
             BYTES => Self::Bytes,
             IO_ERROR => Self::IoError,
             CHUNKS => Self::Chunks,
@@ -169,6 +182,8 @@ impl Kind {
             Self::Sequence => "Seq Int",
             Self::Pairs => "Seq (Int, Int)",
             Self::OptionalInt => "Option Int",
+            Self::Mask => "Seq Bool",
+            Self::Nested(_) => "Seq",
             Self::Bytes => "Bytes",
             Self::IoError => "IOError",
             Self::Chunks => "Seq Bytes",
@@ -186,7 +201,10 @@ impl Kind {
     }
 
     pub fn is_span(self) -> bool {
-        matches!(self, Self::Sequence | Self::Pairs | Self::Rows(..))
+        matches!(
+            self,
+            Self::Sequence | Self::Pairs | Self::Mask | Self::Rows(..) | Self::Nested(_)
+        )
     }
 
     /// Whether only an invocation with effects makes this value.
@@ -230,6 +248,12 @@ pub enum Value<'a> {
     /// Ok is 0 and Err is 1.
     Result(Box<[Self; 2]>),
     Variant(Vec<Case<'a>>),
+    /// `buffer<rows>` whose rows hold the lanes of this element, with a
+    /// descriptor. A map's element is the pair of its key and value.
+    Collection(Container, Box<Self>),
+    /// The variant this many variants further out. A collection lies between,
+    /// so the lanes of a value stay finite.
+    Recursive(usize),
     /// The source type of an argument, which its diagnostics name.
     Typed(Cow<'a, str>, Box<Self>),
 }
@@ -243,7 +267,8 @@ pub struct Case<'a> {
 }
 
 impl<'a> Value<'a> {
-    /// Every lane in order; `None` is a tag word.
+    /// Every lane in order; `None` is a tag word. A recursive reference occurs
+    /// only below a collection, which is one lane.
     pub fn lanes(&self, lane: &mut dyn FnMut(Option<Kind>)) {
         match self {
             Self::Unit => {}
@@ -267,6 +292,27 @@ impl<'a> Value<'a> {
                 }
             }
             Self::Typed(_, value) => value.lanes(lane),
+            Self::Collection(container, _) => {
+                lane(Some(Kind::Nested(*container != Container::Sequence)));
+            }
+            Self::Recursive(_) => {}
+        }
+    }
+
+    /// Whether only a launcher with [`NESTED_FEATURE`] decodes this layout.
+    fn needs_nested(&self) -> bool {
+        match self {
+            Self::Leaf(kind) => *kind == Kind::Mask,
+            Self::Unit | Self::Range(..) | Self::Vector(_) => false,
+            Self::Collection(..) | Self::Recursive(_) => true,
+            Self::Tuple(items) => items.iter().any(Self::needs_nested),
+            Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_nested()),
+            Self::Option(item) | Self::Typed(_, item) => item.needs_nested(),
+            Self::Result(cases) => cases.iter().any(Self::needs_nested),
+            Self::Variant(cases) => cases
+                .iter()
+                .flat_map(|case| &case.fields)
+                .any(Self::needs_nested),
         }
     }
 
@@ -361,6 +407,14 @@ impl<'a> Value<'a> {
                 text(bytes, name);
                 value.encode_nested(bytes);
             }
+            Self::Collection(container, item) => {
+                bytes.extend([COLLECTION, *container as u8]);
+                item.encode_nested(bytes);
+            }
+            Self::Recursive(up) => {
+                bytes.push(RECURSIVE);
+                count(bytes, *up);
+            }
         }
     }
 
@@ -369,16 +423,16 @@ impl<'a> Value<'a> {
         if nested {
             cursor.byte()?;
         }
-        let value = Self::decode_nested(cursor, 0, &mut { MAX_NODES })?;
+        let value = Self::decode_nested(cursor, 0, &mut Limits::default())?;
         // One encoding for each layout.
         (value.needs_values() == nested).then_some(value)
     }
 
-    fn decode_nested(cursor: &mut Cursor<'a>, depth: usize, budget: &mut usize) -> Option<Self> {
+    fn decode_nested(cursor: &mut Cursor<'a>, depth: usize, budget: &mut Limits) -> Option<Self> {
         if depth > MAX_DEPTH {
             return None;
         }
-        *budget = budget.checked_sub(1)?;
+        budget.nodes = budget.nodes.checked_sub(1)?;
         Some(match cursor.byte()? {
             UNIT => Self::Unit,
             RANGE => Self::Range(decode_word(cursor)? as i64, decode_word(cursor)? as i64),
@@ -398,7 +452,29 @@ impl<'a> Value<'a> {
                 let error = Self::decode_nested(cursor, depth + 1, budget)?;
                 Self::Result([ok, error].into())
             }
+            COLLECTION => {
+                let container = match cursor.byte()? {
+                    0 => Container::Sequence,
+                    1 => Container::Map,
+                    _ => return None,
+                };
+                let outer = budget.variants.clone();
+                budget.variants.iter_mut().for_each(|below| *below = true);
+                let item = Self::decode_nested(cursor, depth + 1, budget)?;
+                budget.variants = outer;
+                let pair = matches!(&item, Self::Tuple(items) if items.len() == 2);
+                if container == Container::Map && !pair {
+                    return None;
+                }
+                Self::Collection(container, item.into())
+            }
+            RECURSIVE => {
+                let up = cursor.number()?;
+                let below = budget.variants.iter().rev().nth(up).copied()?;
+                below.then_some(Self::Recursive(up))?
+            }
             VARIANT => {
+                budget.variants.push(false);
                 let mut cases = Vec::new();
                 for _ in 0..cursor.number()? {
                     let name = cursor.text()?;
@@ -414,6 +490,7 @@ impl<'a> Value<'a> {
                         fields,
                     });
                 }
+                budget.variants.pop();
                 Self::Variant(cases)
             }
             TYPED => {
@@ -427,10 +504,29 @@ impl<'a> Value<'a> {
         })
     }
 
-    fn decode_list(cursor: &mut Cursor<'a>, depth: usize, budget: &mut usize) -> Option<Vec<Self>> {
+    fn decode_list(
+        cursor: &mut Cursor<'a>,
+        depth: usize,
+        budget: &mut Limits,
+    ) -> Option<Vec<Self>> {
         (0..cursor.number()?)
             .map(|_| Self::decode_nested(cursor, depth + 1, budget))
             .collect()
+    }
+}
+
+struct Limits {
+    nodes: usize,
+    /// For each enclosing variant, whether a collection lies below it.
+    variants: Vec<bool>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            nodes: MAX_NODES,
+            variants: Vec::new(),
+        }
     }
 }
 
@@ -636,7 +732,7 @@ impl<'a> Metadata<'a> {
         let params = tags
             .iter()
             .map(|&tag| match tag {
-                VALUES => Value::decode_nested(&mut cursor, 0, &mut { MAX_NODES })
+                VALUES => Value::decode_nested(&mut cursor, 0, &mut Limits::default())
                     .filter(|value| !matches!(value, Value::Leaf(_))),
                 tag => Kind::decode(tag)
                     .filter(|kind| kind.is_leaf())
@@ -717,6 +813,13 @@ impl<'a> Metadata<'a> {
                 .any(|site| matches!(site.detail, Detail::Shape | Detail::Overflow))
     }
 
+    /// Whether a launcher without [`NESTED_FEATURE`] would reject it.
+    pub fn needs_nested(&self) -> bool {
+        self.params.iter().any(Value::needs_nested)
+            || self.result.values().any(Value::needs_nested)
+            || self.result == Output::Single(Kind::Mask)
+    }
+
     pub fn site_count(&self) -> usize {
         self.site_count
     }
@@ -742,4 +845,86 @@ fn read_site<'a>(cursor: &mut Cursor<'a>) -> Option<Site<'a>> {
         message,
         json,
     })
+}
+
+/// Row layouts for `buffer<rows>`, in the encoding that `rows_v1.rs` reads.
+pub mod descriptor {
+    /// The layout of a nested collection's rows: a small schema number, or an
+    /// entry of the same descriptor, possibly the one that contains it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Child {
+        Small(usize),
+        Entry(usize),
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Lane {
+        Word,
+        Text,
+        F32,
+        F64,
+        Span,
+        /// Whether the rows are a table, and their layout.
+        Rows(bool, Child),
+    }
+
+    impl Lane {
+        fn kind(self) -> usize {
+            match self {
+                Self::Word => 1,
+                Self::Text => 3,
+                Self::F32 => 4,
+                Self::F64 => 5,
+                Self::Span => 6,
+                Self::Rows(false, _) => 7,
+                Self::Rows(true, _) => 8,
+            }
+        }
+
+        fn words(self) -> usize {
+            match self {
+                Self::Word | Self::F32 | Self::F64 => 1,
+                _ => 2,
+            }
+        }
+    }
+
+    const BIAS: usize = 1 << 20;
+
+    /// The descriptor and the offset of each entry. Its bytes are ASCII, so it
+    /// can be a text constant. `None` if a number does not fit.
+    pub fn encode(entries: &[Vec<Lane>]) -> Option<(String, Vec<usize>)> {
+        let mut offsets = Vec::with_capacity(entries.len());
+        let mut size = 0;
+        for lanes in entries {
+            offsets.push(size);
+            size += 4 + lanes.len() * 6;
+        }
+        let mut text = String::with_capacity(size);
+        let mut push = |value: usize, groups: usize| {
+            text.extend((0..groups).map(|i| char::from((value >> (7 * i) & 127) as u8)));
+            (value >> (7 * groups) == 0).then_some(())
+        };
+        for (lanes, &start) in entries.iter().zip(&offsets) {
+            push(lanes.len(), 2)?;
+            push(lanes.iter().map(|lane| lane.words()).sum(), 2)?;
+            let mut at = 0;
+            for lane in lanes {
+                push(lane.kind(), 1)?;
+                push(at, 2)?;
+                push(
+                    match lane {
+                        Lane::Rows(_, Child::Small(schema)) => *schema,
+                        Lane::Rows(_, Child::Entry(entry)) => {
+                            (BIAS + offsets[*entry]).checked_sub(start)?
+                        }
+                        _ => 0,
+                    },
+                    3,
+                )?;
+                at += lane.words();
+            }
+        }
+        Some((text, offsets))
+    }
 }

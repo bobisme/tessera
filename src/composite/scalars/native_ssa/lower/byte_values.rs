@@ -113,7 +113,14 @@ impl Lowering<'_> {
                 )?;
                 let owners = self.collection_owners.clone();
                 for (arm, value) in [(no, fallback), (yes, decoded)] {
-                    self.enter_join(builder, arm, &join, vec![value], metadata)?;
+                    self.enter_join(
+                        builder,
+                        arm,
+                        &join,
+                        vec![value],
+                        self.after(index),
+                        metadata,
+                    )?;
                     self.restore_collection_owners(&owners);
                 }
                 *block = join.block;

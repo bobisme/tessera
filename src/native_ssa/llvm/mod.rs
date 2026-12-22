@@ -397,12 +397,14 @@ impl FunctionEmitter<'_, '_> {
                 .unwrap();
                 self.texts.push(text.clone());
             }
-            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes => writeln!(
-                self.ir,
-                "  {} = insertvalue {BUFFER} zeroinitializer, i64 0, 0",
-                Name(results[0])
-            )
-            .unwrap(),
+            Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes | Op::EmptyOwner(_) => {
+                writeln!(
+                    self.ir,
+                    "  {} = insertvalue {BUFFER} zeroinitializer, i64 0, 0",
+                    Name(results[0])
+                )
+                .unwrap()
+            }
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
             Op::CheckedExp(x) => {
                 self.real_call(&format!("@{EXP_SYMBOL}(double {}) #0", Name(*x)), results)

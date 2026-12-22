@@ -3,6 +3,7 @@
 use super::{
     super::{Interpolation, Sum, repetition::Repetition},
     aggregate::Lane,
+    layouts::Layouts,
     sequence::{self, Cell, REFUSED},
     *,
 };
@@ -59,6 +60,9 @@ pub(super) enum Operation<'a> {
         concat: FunctionId,
         refused: SiteId,
     },
+    /// The concatenation of a static list of sequences. It extends the first
+    /// one in place when nothing reads that again.
+    Concat(Concat<'a>),
     /// The checked sum or product of a sequence of Int.
     Reduce {
         op: Math,
@@ -71,6 +75,14 @@ pub(super) enum Operation<'a> {
     },
     Repeat(Repeat<'a>),
     Bytes(byte_values::Operation),
+}
+
+#[derive(Clone)]
+pub(super) struct Concat<'a> {
+    pub(super) parts: Vec<usize>,
+    /// Copies every part of an Int sequence when no owner can be taken.
+    pub(super) flatten: Option<sequence::Flatten<'a>>,
+    pub(super) refused: SiteId,
 }
 
 /// How two values of one lane compare. The kind decides this at compile time:
@@ -154,6 +166,8 @@ pub(super) fn operation<'a>(
     index: usize,
     origin: &Origin,
     shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
+    layouts: &Layouts<'_>,
+    concat: Option<super::parts::Parts<'a>>,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -183,6 +197,20 @@ pub(super) fn operation<'a>(
         let message = Some(sequence::INVALID_CURSOR);
         site(module, FailureClass::Diagnostic, message)
     };
+    if let Some(parts) = concat {
+        if parts.slots.is_empty() {
+            return Ok(None);
+        }
+        let flatten = sequence::is_nested(result)
+            .then(|| sequence::flatten(plan, step, origin, layouts, module, contracts))
+            .transpose()?
+            .flatten();
+        return Ok(Some(Operation::Concat(Concat {
+            parts: parts.slots,
+            flatten,
+            refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
+        })));
+    }
     Ok(Some(match &step.op {
         ScalarOp::Ascribe(..) if result.accepts(input) && result.has_shape() => {
             let extent = extents(result, input).ok_or_else(|| refuse(EXTENT))?;
@@ -212,7 +240,7 @@ pub(super) fn operation<'a>(
             return Ok(None);
         }
         ScalarOp::Collection(items)
-            if let Some(cell @ (Cell::Pair | Cell::Bool)) = Cell::of(result)
+            if let Some(cell @ (Cell::Pair | Cell::Bool)) = layouts.cell(result)
                 && items.iter().all(|&item| cell.accepts(&plan.slots[item])) =>
         {
             Operation::Literal {
@@ -263,7 +291,7 @@ pub(super) fn operation<'a>(
                                 .map_err(invalid_ssa)?,
                         ),
                         Type::ROWS => {
-                            let helper = if lane == Lane::Table {
+                            let helper = if matches!(lane, Lane::Rows { table: true, .. }) {
                                 RowsHelper::Equal
                             } else {
                                 RowsHelper::Same
@@ -290,7 +318,7 @@ pub(super) fn operation<'a>(
                 lanes,
             }
         }
-        ScalarOp::Text(TextOp::Reduce(op), _) if Cell::of(input) == Some(Cell::Int) => {
+        ScalarOp::Text(TextOp::Reduce(op), _) if layouts.cell(input) == Some(Cell::Int) => {
             Operation::Reduce {
                 op: match op {
                     Binary::Mul => Math::Mul,
@@ -355,7 +383,7 @@ pub(super) fn operation<'a>(
             arguments: [state, item],
             body,
         } => {
-            let Some(cell) = Cell::of(input) else {
+            let Some(cell) = layouts.cell(input) else {
                 return Err(refuse(ITEMS));
             };
             if !matches!(result, Kind::Result(ok, _) if same_state(&plan.slots[*seed], ok)) {
@@ -405,7 +433,7 @@ pub(super) fn operation<'a>(
                 let class = FailureClass::Precondition;
                 (None, Some(site(module, class, Some(what))?))
             } else {
-                let cell = Cell::of(input).ok_or_else(|| refuse(ITEMS))?;
+                let cell = layouts.cell(input).ok_or_else(|| refuse(ITEMS))?;
                 (Some((cell, repeat.item.expect("typed loop item"))), None)
             };
             Operation::Repeat(Repeat {
@@ -428,7 +456,7 @@ pub(super) fn operation<'a>(
 const ITEMS: &str =
     "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
 
-fn same_state(seed: &Kind, next: &Kind) -> bool {
+pub(super) fn same_state(seed: &Kind, next: &Kind) -> bool {
     matches!(extents(seed, next), Some(None))
 }
 

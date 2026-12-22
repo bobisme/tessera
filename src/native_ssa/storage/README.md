@@ -8,8 +8,10 @@ core `Verified` still certifies structure and types only.
 Contracts annotate the storage meaning of calls and returns without changing
 the instruction set. Each buffer input is a read-only loan, an exclusive loan
 of private staging, or the owner consumed by an explicit release helper. An
-external helper may also return text that views a `buffer<rows>` loan, or
-text and bytes that view each other. A
+external helper may also return text, rows or a word span that views a
+`buffer<rows>` loan, or text and bytes that view each other. It may take a
+unique owner if it returns a unique owner of the same type, which also holds
+when the helper refuses. A
 buffer input to a defined host-effect function can instead transfer a full
 owner, including on a checked failure. A buffer result is a read-only view of
 a designated input, or a full initialized owner with one release obligation.
@@ -38,7 +40,8 @@ remaining owners. Text joins may combine immutable caller loans and empty
 padding; that rule does not apply to views dependent on local ownership.
 Several span results need no mode of their own: every lane is a full owner,
 and a lowering copies the non-owning `EmptySpan` padding of an absent payload
-into an empty one.
+into an empty one. `EmptyOwner` is a full owner of no storage, which a
+lowering leaves where it moved an owner away.
 
 Loads and stores need an index proven nonnegative and strictly below the
 length of that exact buffer: a constant in a trusted fixed extent, or facts

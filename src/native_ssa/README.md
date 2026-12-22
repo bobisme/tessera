@@ -307,9 +307,9 @@ record. Unsupported layouts and execution limits are rejected before invocation.
 
 Every `Map` and `Set` of Int, Rune or String fields, and every `Seq` with at
 least one Rune or String field, is one `buffer<rows>` value: a block address
-and a row count, or two zeros when empty. The block holds a four-word header
-(schema, arena address, bytes used, capacity) and the rows, then for a table
-its hash index. An Int or Rune cell is one word; a String cell is an offset
+and a row count, or two zeros when empty. The block holds a six-word header
+(schema, arena address, bytes used and allocated, bytes replaced, rows
+allocated) and the rows, then for a table its hash index. An Int or Rune cell is one word; a String cell is an offset
 and a length into the arena. The block and its arena are one owner, released
 by `nc_rows_release_v1`, and rows hold no pointers. Sequences of Int alone
 keep their word spans, so mixed programs use both.
@@ -318,8 +318,8 @@ The index is a power of two of word slots, at least twice the row count, each
 zero or a row number plus one, probed linearly. It shares the block's single
 allocation and owner, so the verifier needs no new rule for it, and the rows
 keep insertion order. Lookup, `containsKey` and each key of a table comparison
-take constant expected time. An insert, update or remove is persistent and
-copies the block, so it stays linear, as on the stock backend. Keys come from
+take constant expected time. An insert, update or remove copies the block,
+unless it takes the old owner (see below). Keys come from
 callers, so slots use SipHash under a random key chosen once per process: a
 caller cannot prepare colliding keys. Keys that did collide would still be
 told apart, with a lookup visiting every row at worst.
@@ -346,10 +346,9 @@ no Unicode normalization; tables keep first positions and last values, and
 sort by UTF-8 bytes. A packaged build that uses any of these collections needs
 the `flat-text` runtime-package feature.
 
-No profile admits collection elements that are collections themselves,
-such as `Seq (Seq Int)` (other than the `concatSeq` operand above),
-`Seq (Seq String)` or `Map Int (Seq Int)`, or other field types, such as
-`Seq (String, Bool)`. A borrowed flat span
+Elements that are collections themselves, such as `Seq (Seq String)` or
+`Map Int (Seq Int)`, and other field types, such as `Seq (String, Bool)`,
+need the general value profile below. A borrowed flat span
 must be copied before publication; an already independent owner can instead
 transfer. The storage verifier rejects both returning a loan and dropping a
 live owner on a checked exit. The test accounting measures only payload bytes
@@ -396,8 +395,45 @@ characters and offsets into Bytes count bytes. `bytePushChunk` and
 which waits for `bn-3ivv`. A package must advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 
-`Seq` or `Map` elements that own storage beyond one String are still refused,
-as are recursive variants and interpolation of composite values. The packaged runtime must advertise `flat-values`.
+Table keys other than Int, Rune and String are refused, as is
+`serializeSorted` of values that own more than one String. The packaged
+runtime must advertise `flat-values`.
+
+### Elements that own storage
+
+A sequence or map may have elements of any admitted type. A row is the
+element's lanes in order: a word for a scalar or tag, and an offset and a
+length for a String or a collection, whose rows lie in the same arena. The
+whole value is still one block with one owner, however deep it is. A nested
+collection that is read is an ordinary two-word handle that borrows from the
+block, and storing one copies its rows in.
+
+The schema of such a block is the address of a descriptor in the module's
+static data, which gives the kind of each lane and the descriptor of each
+nested collection. The language allows a variant to contain itself only below
+a `Seq` or `Map`, and its descriptor then refers back to itself.
+Helpers copy and compare rows by descriptor. Generated code picks the
+comparison from the type, as above.
+
+### Updates in place
+
+`seq.append`, `concatSeq` of a literal, `mapInsert`, `mapRemove`, `setInsert`
+and `setRemove` take the old owner when nothing reads it, or a view of it,
+afterwards. The helper extends that block and returns it. Rows and arena
+double when they are full, so building a collection one item at a time copies
+linearly many bytes. Replaced bytes are dropped once they fill half the
+arena. A read that may still follow makes the update copy instead.
+
+`uses.rs` finds the last read of each lane in the plan. Reads in another arm
+of the same branch do not count. An owner from outside a loop, a guard or a
+short-circuit is not taken inside it, and an argument is never taken. A join
+likewise moves an owner from before the branch into its result, and leaves an
+empty owner in its place.
+
+The storage verifier does not trust that analysis. A taken owner is dead, so a
+read that the analysis missed is a verification error and the build is
+refused. Programs that need nested rows or an update in place require a
+package with `flat-nested`.
 
 ## Ordered array reference path
 

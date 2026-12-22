@@ -54,6 +54,7 @@ jobs:
             --row unicode-lower-table --row flat-text-callback-failure \
             --row flat-text-table-updated --row flat-text-record \
             --row app-text-values --row app-records --row app-checked-payload \
+            --row app-ordered-collections --row app-http-oversized \
             --row effect-failure-order --row effect-arguments-later --row effect-pipeline-first \
             --row tasks --row task-overflow --row task-cancel \
             --row helpers --row products --row products-overflow --row products-empty \

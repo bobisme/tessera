@@ -712,7 +712,7 @@ fn index(table: &Block, width: usize) -> &[u64] {
     }
     let slots = (count as usize * 2).next_power_of_two();
     unsafe {
-        let cells = (address as *const u64).add(4);
+        let cells = (address as *const u64).add(6);
         std::slice::from_raw_parts(cells.add(count as usize * width), slots)
     }
 }

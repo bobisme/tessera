@@ -361,6 +361,31 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
             "use std.text (lower)\nmain(table, text) : Map Int Int × String → Int ← length(lower(text)) + length(table)\n",
             &[r#"[[],""]"#, r#"[[[7,23]],"AΣ İ AΣA"]"#],
         ),
+        (
+            "flat-nested-length",
+            "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
+            &["[[]]", "[[1,2]]"],
+        ),
+        (
+            "flat-nested-result",
+            "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
+            &["[[1,2,3],2]", "[[1,2,3],0]", "[[],1]"],
+        ),
+        (
+            "text-nested",
+            "main(m) : Map String (Seq String) → Int ← length(m)\n",
+            &["[[]]", r#"[[["a",["b"]],["a",[]]]]"#, r#"[[["a",[1]]]]"#],
+        ),
+        (
+            "text-bool-field",
+            "main(xs) : Seq String → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
+            &["[[]]", r#"[["é",""]]"#],
+        ),
+        (
+            "flat-mask-result",
+            "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
+            &["[[]]", "[[1,-1]]"],
+        ),
     ];
     let flat = cases.iter().map(|&case| (case, false));
     let compared = SEQUENCE_OPERATIONS
@@ -371,33 +396,23 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     let cases: Vec<_> = flat.chain(compared).collect();
     compare(root, backend, tools, build, &cases);
 
-    // Nested collections and masks still refuse
-    // before any artifact is published.
+    // Other keys, and sorted text of nested values, still refuse before any
+    // artifact is published.
     for (name, source, fragment) in [
         (
-            "flat-nested-length",
-            "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
-            "nested Seq Int values are admitted only as the operand of concatSeq",
+            "tuple-keys",
+            "main(xs) : Seq ((Int, Int), String) → Int ← length(mapFromEntries(xs))\n",
+            "native tables need Int, Rune or String keys",
         ),
         (
-            "flat-nested-result",
-            "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
-            "result type Result (Seq (Seq Int)) Int: native collections require admitted flat",
+            "bool-keys",
+            "main(xs) : Seq (Bool, String) → Int ← length(mapFromEntries(xs))\n",
+            "native tables need Int, Rune or String keys",
         ),
         (
-            "text-nested",
-            "main(m) : Map String (Seq String) → Int ← length(m)\n",
-            "input type Map String (Seq String): native collections require admitted flat",
-        ),
-        (
-            "text-bool-field",
-            "main(xs) : Seq String → Seq (String, Bool) ← map(w ↦ (w, true), xs)\n",
-            "result type Seq (String, Bool): native collections require admitted flat",
-        ),
-        (
-            "flat-mask-result",
-            "main(xs) : Seq Int → Seq Bool ← map(x ↦ x > 0, xs)\n",
-            "Seq Bool masks are private to one kernel",
+            "nested-sort",
+            "main(m) : Map String (Seq Int) → String ← serializeSorted(m)\n",
+            "'serializeSorted': operation is outside the native scalar subset",
         ),
     ] {
         let source_path = root.join(format!("{name}.tes"));
@@ -642,7 +657,7 @@ pub fn compare<S: AsRef<str> + Sync>(
             }
         }
         // Variants cannot be arguments.
-        let refused = name == "variant-in";
+        let refused = matches!(name, "variant-in" | "tree-argument");
         assert_eq!(passed, !refused, "{name}: successful inputs");
     };
     // Each case has its own files, and most of its time is a stock build.

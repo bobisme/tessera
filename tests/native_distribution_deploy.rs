@@ -384,7 +384,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     .unwrap();
     fs::write(
         root.join("inputs/unsupported.tes"),
-        "f(n) : Int → Seq (Seq Int) ← [[n]]\n",
+        "f(n) : Int → Map (Int, Int) Int ← frequencies([(n, 1)])\n",
     )
     .unwrap();
     fs::write(
@@ -926,7 +926,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         );
         assert!(
             String::from_utf8_lossy(&rejected.stderr)
-                .contains("native collections require admitted flat")
+                .contains("native tables need Int, Rune or String keys")
         );
     }
     let requirement_path = root.join("requirement.json");

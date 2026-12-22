@@ -1,6 +1,6 @@
 //! Admit only flat i64 spans and lexical callbacks. A span holds Int items,
 //! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
-use super::*;
+use super::{layouts::Layouts, *};
 use crate::FailureClass;
 use crate::composite::scalars::{TextOp, flow, repetition::Repetition, value_ops};
 use crate::native_ssa::{BlockId, Op, ValueId, Verified, builder::Builder};
@@ -66,29 +66,24 @@ pub(super) enum Cell {
     Int,
     Bool,
     Pair,
-    /// A row of `buffer<rows>`, reached only through runtime helpers.
-    Row(rows::Row),
+    /// A row of `buffer<rows>` with this layout, reached only through runtime
+    /// helpers.
+    Row(usize),
 }
 
 impl Cell {
-    pub(super) fn of(kind: &Kind) -> Option<Self> {
-        if is_flat(kind) {
-            Some(Self::Int)
-        } else if is_mask(kind) {
-            Some(Self::Bool)
-        } else if tables::is_pairs(kind) {
-            Some(Self::Pair)
-        } else {
-            rows::row(kind).map(Self::Row)
-        }
+    /// Whether items lie in an i64 span.
+    pub(super) fn is_words(self) -> bool {
+        !matches!(self, Self::Row(_))
     }
 
-    /// Whether a callback result of this kind fills the cell.
+    /// Whether a callback result of this kind fills a word cell. `Layouts`
+    /// decides for rows.
     pub(super) fn accepts(self, kind: &Kind) -> bool {
         match self {
             Self::Int => kind.integer(),
             Self::Bool => *kind == Kind::Bool,
-            Self::Row(row) => row.accepts(kind),
+            Self::Row(_) => false,
             Self::Pair => {
                 matches!(kind, Kind::Tuple(items) if items.len() == 2 && items.iter().all(Kind::integer))
             }
@@ -217,6 +212,25 @@ fn refuse(step: &Step, origin: &Origin, reason: &str) -> ExecutionFailure {
     failure
 }
 
+/// The flattened form of a nested Int sequence, which copies every part.
+pub(super) fn flatten<'a>(
+    plan: &'a Plan,
+    step: &'a Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Flatten<'a>>, ExecutionFailure> {
+    let Some(producer) = producer(plan, step, layouts) else {
+        return Ok(None);
+    };
+    Ok(Some(Flatten {
+        producer,
+        allocation: allocation(step, origin, module, contracts)?,
+        invalid_cursor: invalid_cursor(step, origin, module)?,
+    }))
+}
+
 pub(super) fn allocation(
     step: &Step,
     origin: &Origin,
@@ -301,6 +315,7 @@ pub(super) fn operation<'a>(
     index: usize,
     origin: &Origin,
     with_rows: bool,
+    layouts: &Layouts<'_>,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Operation<'a>>, ExecutionFailure> {
@@ -339,12 +354,20 @@ pub(super) fn operation<'a>(
             return Ok(Some(Operation::Alias));
         }
         ScalarOp::Text(TextOp::ConcatSeq, _)
-            if is_sequence(result) && is_nested(&plan.slots[step.src]) =>
+            if is_sequence(result)
+                && is_nested(&plan.slots[step.src])
+                && (!layouts.values()
+                    || step
+                        .src
+                        .checked_sub(1)
+                        .is_some_and(|at| flattens(plan, at, layouts))) =>
         {
             return Ok(Some(Operation::Alias));
         }
-        ScalarOp::Collection(_) | ScalarOp::Map { .. } if is_nested(result) => {
-            let producer = producer(plan, step)
+        ScalarOp::Collection(_) | ScalarOp::Map { .. }
+            if is_nested(result) && (!layouts.values() || flattens(plan, index, layouts)) =>
+        {
+            let producer = producer(plan, step, layouts)
                 .filter(|_| flattened(plan, index))
                 .ok_or_else(|| refuse(step, origin, NESTED))?;
             return Ok(Some(Operation::Flatten(Flatten {
@@ -383,10 +406,10 @@ pub(super) fn operation<'a>(
         }
         _ => {}
     }
-    let Some(cell) = Cell::of(&plan.slots[step.src]) else {
+    let Some(cell) = layouts.cell(&plan.slots[step.src]) else {
         return Ok(None);
     };
-    let output = Cell::of(result);
+    let output = layouts.cell(result);
     let (item, state, body, output) = match &step.op {
         ScalarOp::Text(TextOp::Length, _) if cell != Cell::Pair => {
             return Ok(Some(Operation::Length));
@@ -413,7 +436,7 @@ pub(super) fn operation<'a>(
             let state = repeat.state.expect("typed fold state");
             let item = repeat.item.expect("typed fold item");
             let emits = repeat.kind == Repetition::Scan;
-            if emits && !matches!(Cell::of(result), Some(Cell::Int | Cell::Row(_))) {
+            if emits && !matches!(output, Some(Cell::Int | Cell::Row(_))) {
                 return Ok(None);
             }
             (
@@ -437,7 +460,11 @@ pub(super) fn operation<'a>(
             && *returned == plan.slots[state]
     });
     let scalar_body = (text_state && output.is_none()
-        || output.unwrap_or(Cell::Int).accepts(returned))
+        || if output.is_some() {
+            layouts.fills(result, returned)
+        } else {
+            returned.integer()
+        })
         && state.is_none_or(|(state, seed)| {
             text_state || plan.slots[seed].integer() && plan.slots[state] == Kind::INT
         })
@@ -454,8 +481,13 @@ pub(super) fn operation<'a>(
     }
     let output = output
         .map(|cell| {
-            let (allocate, refused) = if let Cell::Row(_) = cell {
-                let allocate = rows::declare(rows::Helper::Allocate, module, contracts)?;
+            let (allocate, refused) = if let Cell::Row(item) = cell {
+                let helper = if layouts.small(item) {
+                    rows::Helper::Allocate
+                } else {
+                    rows::Helper::Make
+                };
+                let allocate = rows::declare(helper, module, contracts)?;
                 let class = FailureClass::HostAbort;
                 let site = site(module, origin, class, step.op.name(), Some(REFUSED))?;
                 (allocate, site)
@@ -475,23 +507,43 @@ pub(super) fn operation<'a>(
     })))
 }
 
+/// Whether a nested Int sequence is stored as its concatenation: a flattened
+/// producer, or an ascription of one.
+pub(super) fn flattens(plan: &Plan, index: usize, layouts: &Layouts<'_>) -> bool {
+    let step = &plan.steps[index];
+    let source = match step.op {
+        ScalarOp::Ascribe(..) => step
+            .src
+            .checked_sub(1)
+            .is_some_and(|at| is_nested(&plan.slots[step.src]) && flattens(plan, at, layouts)),
+        _ => producer(plan, step, layouts).is_some(),
+    };
+    source && flattened(plan, index)
+}
+
 /// Whether every reader of a nested value only concatenates it. Such a value
 /// can be stored as its concatenation, which loses the part boundaries.
 fn flattened(plan: &Plan, index: usize) -> bool {
     let slot = index + 1;
-    plan.steps.iter().enumerate().all(|(at, step)| {
-        !flow::operands(step)
-            .chain(step.op.nested().iter().map(|block| block.result))
-            .any(|used| used == slot)
-            || match step.op {
-                ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
-                ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]),
-                _ => false,
-            }
-    })
+    !published(plan, slot)
+        && plan.steps.iter().enumerate().all(|(at, step)| {
+            !flow::operands(step)
+                .chain(step.op.nested().iter().map(|block| block.result))
+                .any(|used| used == slot)
+                || match step.op {
+                    ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
+                    ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]) && flattened(plan, at),
+                    _ => false,
+                }
+        })
 }
 
-fn producer<'a>(plan: &'a Plan, step: &'a Step) -> Option<Producer<'a>> {
+/// Whether a slot is part of the program's result.
+pub(super) fn published(plan: &Plan, slot: usize) -> bool {
+    plan.outputs.iter().any(|&(_, output)| output == slot)
+}
+
+fn producer<'a>(plan: &'a Plan, step: &'a Step, layouts: &Layouts<'_>) -> Option<Producer<'a>> {
     match &step.op {
         ScalarOp::Collection(items) => items
             .iter()
@@ -504,7 +556,7 @@ fn producer<'a>(plan: &'a Plan, step: &'a Step) -> Option<Producer<'a>> {
         } => {
             let map = Map {
                 source: step.src,
-                cell: Cell::of(&plan.slots[step.src])?,
+                cell: layouts.cell(&plan.slots[step.src])?,
                 item: *item,
                 body,
             };

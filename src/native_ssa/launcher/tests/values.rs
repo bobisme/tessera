@@ -132,9 +132,9 @@ __attribute__((destructor)) static void report(void) {{
     fprintf(stderr, "freed %d%d\n", freed[0], freed[1]);
 }}
 int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
-    int64_t *items = malloc(16);
-    items[0] = 4; items[1] = -5;
-    owners[0] = strdup("k"); owners[1] = items;
+    int64_t *owner = malloc(24), *items = owner + 1;
+    owner[0] = 2; items[0] = 4; items[1] = -5;
+    owners[0] = strdup("k"); owners[1] = owner;
     memset(out, 0, 11 * sizeof *out);
     out[1] = 1; out[4] = (uint64_t)owners[0]; out[5] = 1; out[6] = 9;
     out[7] = (uint64_t)items; out[8] = 2;

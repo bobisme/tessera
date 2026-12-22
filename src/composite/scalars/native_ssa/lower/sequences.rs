@@ -10,32 +10,6 @@ use crate::native_ssa::{
 };
 
 impl Lowering<'_> {
-    pub(super) fn restore_collection_owners(&mut self, owners: &[(Type, ValueId)]) {
-        self.collection_owners.truncate(owners.len());
-        self.rebind_collection_owners(owners.iter().map(|&(_, value)| value));
-    }
-
-    pub(super) fn rebind_collection_owners(&mut self, owners: impl IntoIterator<Item = ValueId>) {
-        if self.collection_owners.is_empty() {
-            return;
-        }
-        let owners: Vec<_> = owners.into_iter().collect();
-        for slots in self.slots.iter_mut().flatten() {
-            for value in slots {
-                if let Some(index) = self
-                    .collection_owners
-                    .iter()
-                    .position(|(_, owner)| owner == value)
-                {
-                    *value = owners[index];
-                }
-            }
-        }
-        for ((_, old), new) in self.collection_owners.iter_mut().zip(owners) {
-            *old = new;
-        }
-    }
-
     pub(super) fn sequence(
         &mut self,
         builder: &mut Builder<'_>,
@@ -184,7 +158,7 @@ impl Lowering<'_> {
                 if let Some((slot, _)) = spec.state {
                     let state =
                         text_state.map_or_else(|| state[0], |at| this.collection_owners[at].1);
-                    this.slots[slot] = Some(vec![state]);
+                    this.define(builder, slot, vec![state]);
                 }
                 *work = this.region_steps(builder, *work, spec.body.steps.clone())?;
                 if let Some((Cell::Row(row), owner, site)) = output {
@@ -275,7 +249,7 @@ impl Lowering<'_> {
             }
             Cell::Row(row) => self.read_row(builder, work, input, row, lane, invalid, metadata)?,
         };
-        self.slots[map.item] = Some(item);
+        self.define(builder, map.item, item);
         Ok(())
     }
 
@@ -459,7 +433,9 @@ impl Lowering<'_> {
             metadata,
         )?;
         guard(builder, &mut work, negative, invalid, metadata)?;
+        let floor = self.hold(owner_count);
         let next = body(self, builder, &mut work, lane, &scalars[1..])?;
+        self.unhold(floor);
         self.end_scope(work, owner_count, &[]);
         // A valid i64 span has a length below i64::MAX, so lane + 1 fits.
         let advance = one(builder, work, Op::WrapAdd(lane, unit), metadata)?;
@@ -746,7 +722,7 @@ impl Lowering<'_> {
                 items
                     .iter()
                     .map(|&source| {
-                        self.slots[*item] = Some(vec![self.value(source)]);
+                        self.define(builder, *item, vec![self.value(source)]);
                         *block = self.region_steps(builder, *block, body.steps.clone())?;
                         Ok(self.value(body.result))
                     })
@@ -770,7 +746,7 @@ impl Lowering<'_> {
     /// measure every part in order, allocate once, then copy; a callback runs
     /// in both passes, so any failure surfaces in the first pass at the same
     /// item.
-    fn flatten(
+    pub(super) fn flatten(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
