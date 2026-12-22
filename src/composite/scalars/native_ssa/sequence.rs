@@ -845,6 +845,16 @@ impl Publication {
         ty: Type,
         metadata: &Metadata,
     ) -> Result<ValueId, crate::native_ssa::Error> {
+        // The lanes of a variant that a value does not have, for example.
+        let empty = match builder.definition(input) {
+            Some((Op::EmptyText | Op::EmptySpan | Op::EmptyRows | Op::EmptyBytes, _)) => true,
+            Some((Op::Text(text), _)) => text.is_empty(),
+            _ => false,
+        };
+        if empty {
+            let owner = builder.emit(*block, Op::EmptyOwner(ty), metadata.clone())?;
+            return Ok(owner[0]);
+        }
         let copy = match (ty, self.rows) {
             (Type::TEXT, Some((_, text))) => return text.emit(builder, block, input, metadata),
             (Type::ROWS, Some((copy, _))) => copy,
