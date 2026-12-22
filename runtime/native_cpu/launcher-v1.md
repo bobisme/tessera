@@ -297,7 +297,10 @@ each input when its plan slot is reached, runs guards and allocates each
 private output only after predecessors succeed, and retains operand roots
 through each call. Filtering propagates only the initialized prefix. Matrix
 products use the bound batch/row/depth/column dimensions; swaps materialize
-a canonical output. Checked failures validate the site and logical lane
+a canonical output. A matrix product first tries the stock kernels, which are
+already in the launcher: for integers when the largest magnitudes prove that no
+product or sum can overflow, for reals when every resulting cell is finite.
+Otherwise the emitted kernel runs and finds the first failure. Checked failures validate the site and logical lane
 against the selected stage and reconstruct the stock diagnostic, including
 helper origins. Matrix lanes distinguish product from accumulation failures
 through their site IDs; stock matrix diagnostics omit the cell number.

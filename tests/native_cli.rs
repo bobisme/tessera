@@ -944,7 +944,26 @@ fn array_programs() {
         let Some(path) = packaged.tools(backend) else {
             continue;
         };
+        // The stock kernel multiplies 4 rows by 16 columns at a time, narrow
+        // cells only.
+        let cells = |scale: i64| {
+            let cell = |i: i64| (i * 7 % 23 - 11) * if i < 12 { 1 } else { scale };
+            (0..60).map(|i| format!("{} ", cell(i))).collect::<String>()
+        };
+        let (narrow, wide) = (cells(1), cells(1 << 40));
         let matrix_rows: &[(&str, &[&str])] = &[
+            (&narrow, &["--dims", "m=4,k=3,n=16"]),
+            (&wide, &["--dims", "m=4,k=3,n=16"]),
+            // At the bound that proves a product safe, then just past it.
+            ("9223372036854775807 1", &["--dims", "m=1,k=1,n=1"]),
+            ("-9223372036854775808 1", &["--dims", "m=1,k=1,n=1"]),
+            (
+                "4611686018427387904 4611686018427387904 1 -1",
+                &["--dims", "m=1,k=2,n=1"],
+            ),
+            // The first failing cell decides between sum and product.
+            ("9223372036854775807 1 1 2 1 0", &["--dims", "m=1,k=2,n=2"]),
+            ("9223372036854775807 1 2 1 0 1", &["--dims", "m=1,k=2,n=2"]),
             ("1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
             ("", &["--dims", "m=2,k=0,n=3"]),
             ("9223372036854775807 2", &["--dims", "m=1,k=1,n=1"]),

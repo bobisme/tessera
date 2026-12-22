@@ -34,6 +34,43 @@ unsafe trait Cell: Element + Default + FromStr + 'static {
     fn integers(_: &[Self]) -> Option<&[i64]> {
         None
     }
+    /// Multiply contiguous matrices in the stock kernel, and return whether
+    /// that proved that no step of the ordered kernel fails. If not, `out` is
+    /// unspecified and the ordered kernel must run to find the first failure.
+    fn multiply(left: &[Self], right: &[Self], out: &mut [Self], dims: [usize; 3]) -> bool;
+}
+
+/// Row by row, so that each row is one independent loop. Every cell adds the
+/// terms that the ordered kernel adds, in the same order.
+fn float_product<T: Cell + std::ops::AddAssign + std::ops::Mul<Output = T>>(
+    left: &[T],
+    right: &[T],
+    out: &mut [T],
+    [rows, depth, columns]: [usize; 3],
+    finite: impl Fn(&T) -> bool,
+) -> bool {
+    out.fill(T::default());
+    if out.is_empty() || depth == 0 {
+        return true;
+    }
+    for ((left, right), out) in left
+        .chunks_exact(rows * depth)
+        .zip(right.chunks_exact(depth * columns))
+        .zip(out.chunks_exact_mut(rows * columns))
+    {
+        for (left, out) in left.chunks_exact(depth).zip(out.chunks_exact_mut(columns)) {
+            for (&x, right) in left.iter().zip(right.chunks_exact(columns)) {
+                for (sum, &y) in out.iter_mut().zip(right) {
+                    *sum += x * y;
+                }
+            }
+            // Infinity and NaN never become finite again.
+            if !out.iter().all(&finite) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 // SAFETY: a zero word is the integer 0.
@@ -47,6 +84,28 @@ unsafe impl Cell for i64 {
     fn decode(bits: u64) -> Option<Self> {
         Some(bits as i64)
     }
+    fn multiply(left: &[i64], right: &[i64], out: &mut [i64], dims: [usize; 3]) -> bool {
+        let [rows, depth, columns] = dims;
+        out.fill(0);
+        if out.is_empty() || depth == 0 {
+            return true;
+        }
+        // The bound covers every product and every partial sum.
+        let largest = |cells: &[i64]| cells.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+        let (a, b) = (u128::from(largest(left)), u128::from(largest(right)));
+        if a.saturating_mul(b).saturating_mul(depth as u128) > i64::MAX as u128 {
+            return false;
+        }
+        let narrow = a.max(b) <= i32::MAX as u128;
+        for ((left, right), out) in left
+            .chunks_exact(rows * depth)
+            .zip(right.chunks_exact(depth * columns))
+            .zip(out.chunks_exact_mut(rows * columns))
+        {
+            dense_product(left, right, out, depth, columns, narrow, &mut ());
+        }
+        true
+    }
 }
 // SAFETY: a zero word is +0, the default.
 unsafe impl Cell for f32 {
@@ -57,6 +116,9 @@ unsafe impl Cell for f32 {
         let value = Self::from_bits(u32::try_from(bits).ok()?);
         value.is_finite().then_some(value)
     }
+    fn multiply(left: &[Self], right: &[Self], out: &mut [Self], dims: [usize; 3]) -> bool {
+        float_product(left, right, out, dims, |x| x.is_finite())
+    }
 }
 // SAFETY: a zero word is +0, the default.
 unsafe impl Cell for f64 {
@@ -66,6 +128,9 @@ unsafe impl Cell for f64 {
     fn decode(bits: u64) -> Option<Self> {
         let value = Self::from_bits(bits);
         value.is_finite().then_some(value)
+    }
+    fn multiply(left: &[Self], right: &[Self], out: &mut [Self], dims: [usize; 3]) -> bool {
+        float_product(left, right, out, dims, |x| x.is_finite())
     }
 }
 
@@ -1044,6 +1109,19 @@ fn invoke<T: Cell>(
             *allocations += usize::from(logical_limit != 0);
         }
         output.resize(logical_limit, T::default());
+        if let (Action::Matmul, [left, right], [.., rows, columns]) =
+            (&stage.action, operands, &result_shape[..])
+        {
+            let depth = left.shape[left.shape.len() - 1];
+            let dims = [*rows, depth, *columns];
+            if T::multiply(&left.cells, &right.cells, &mut output, dims) {
+                return Ok(Value {
+                    cells: Cow::Owned(output),
+                    shape: result_shape,
+                    kind: Cells::Element,
+                });
+            }
+        }
         push_buffer(&mut args, output.as_mut_ptr(), output.len())?;
         args.extend(coordinates);
     }

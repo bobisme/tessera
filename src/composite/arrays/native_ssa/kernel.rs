@@ -608,6 +608,9 @@ impl LoopBuilder<'_, '_> {
         Ok(())
     }
 
+    /// Store every element and keep the position only for the positive ones,
+    /// so that no branch depends on their signs. The position never passes the
+    /// element's own, so the store stays inside `dest`.
     fn positive(&mut self, source: ValueId, dest: ValueId) -> Result<ValueId, Error> {
         let n = self.one(Op::Len(source))?;
         self.exact_len(dest, n)?;
@@ -617,19 +620,9 @@ impl LoopBuilder<'_, '_> {
             let count = count.unwrap();
             let x = b.load(source, i, i)?;
             let keep = b.one(Op::Compare(Compare::Gt, x, zero))?;
-            let yes = b.block(&[])?;
-            let join = b.block(&[Type::I64])?;
-            b.end(Terminator::Branch(
-                keep,
-                Edge::new(yes, []),
-                Edge::new(join, [count]),
-            ))?;
-            b.current = yes;
             b.store(dest, count, x, i)?;
             let next = b.one(Op::WrapAdd(count, one))?;
-            b.end(Terminator::Jump(Edge::new(join, [next])))?;
-            b.current = join;
-            Ok(Some(b.b.params(join)?[0]))
+            b.one(Op::Select(keep, next, count)).map(Some)
         })?;
         Ok(result.unwrap())
     }
