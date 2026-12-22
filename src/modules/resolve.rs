@@ -115,6 +115,7 @@ pub struct Project {
 pub struct NativeSuite {
     pub project: Project,
     pub cases: Vec<TestCase>,
+    pub benches: Vec<TestCase>,
 }
 
 pub struct IntegrationSuite(pub(crate) NativeSuite);
@@ -562,6 +563,7 @@ impl Project {
             }
         }
         let mut cases = Vec::new();
+        let mut benches = Vec::new();
         for (module, (file, external, tests)) in selected {
             project.visit(&root, &file, external, &mut vec![])?;
             for test in &tests {
@@ -600,7 +602,12 @@ impl Project {
                         });
                     }
                 } else {
-                    cases.push(TestCase {
+                    let list = if matches!(test.id, TestDeclarationId::Bench(_)) {
+                        &mut benches
+                    } else {
+                        &mut cases
+                    };
+                    list.push(TestCase {
                         id: case_id(None),
                         file: file.clone(),
                         site: test.header.clone(),
@@ -611,7 +618,11 @@ impl Project {
             }
             project.files.get_mut(&file).unwrap().module.tests = tests;
         }
-        Ok(NativeSuite { project, cases })
+        Ok(NativeSuite {
+            project,
+            cases,
+            benches,
+        })
     }
 
     /// Identity of the resolved source closure, including exact buffer bytes,

@@ -404,6 +404,19 @@ impl NativeSuite {
     }
 }
 
+impl NativeSuite {
+    /// A native program that times the last line of a `bench` declaration.
+    pub fn bench_program(&self, case: &TestCase) -> Result<crate::composite::CpuArtifact, String> {
+        self.project.compile_bench(case)
+    }
+
+    /// The source lines of a benchmark's body.
+    pub fn bench_lines(&self, case: &TestCase) -> Vec<String> {
+        let body = &self.project.native_declaration(case).body;
+        body.iter().map(|line| line.text.clone()).collect()
+    }
+}
+
 impl IntegrationSuite {
     /// Each case receives a separate virtual filesystem and captured streams.
     /// Fixture contents do not confer read or write authority.

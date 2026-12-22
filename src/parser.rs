@@ -196,6 +196,8 @@ struct Parser<'a> {
     linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
     integration_calls_left: Option<usize>,
+    bench: bool,
+    measured: Option<usize>,
 }
 
 pub(crate) struct Call<'a> {
@@ -229,6 +231,16 @@ pub(crate) struct ScalarLowering {
     pub durable_names: BTreeMap<usize, String>,
     pub calls: Vec<polymorphism::Call>,
     pub closures: BTreeMap<usize, ScalarClosure>,
+    /// First operation of a benchmark's last line.
+    pub measured: Option<usize>,
+}
+
+/// What the entry's lines may contain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryBody {
+    Program,
+    Test,
+    Bench,
 }
 
 /// A statically resolved lambda application in the expanded, typed plan.
@@ -303,7 +315,7 @@ pub(crate) fn lower_scalars<'a>(
     result: &'a str,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked: &'a LinkedTypes,
-    integration: bool,
+    entry: EntryBody,
 ) -> Result<ScalarLowering, String> {
     let (mut parser, header) = tokens(source, true, None, Some(arity))?;
     if !header.is_empty() {
@@ -314,7 +326,8 @@ pub(crate) fn lower_scalars<'a>(
     parser.scalar_result = Some(result);
     parser.track_scalar_effects =
         hosts.is_some_and(|hosts| hosts.values().any(|op| op.capability().is_some()));
-    if integration {
+    parser.bench = entry == EntryBody::Bench;
+    if entry != EntryBody::Program {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
     }
@@ -328,6 +341,7 @@ pub(crate) fn lower_scalars<'a>(
         durable_names: parser.durable_names,
         calls: parser.scalar_calls,
         closures: parser.scalar_closures,
+        measured: parser.measured,
     })
 }
 
@@ -526,6 +540,8 @@ fn tokens(
         linked_types: None,
         test: None,
         integration_calls_left: None,
+        bench: false,
+        measured: None,
     };
     Ok((parser, header))
 }
@@ -3793,7 +3809,36 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Bindings, then the expression to measure.
+    fn bench_body(&mut self) -> Result<(), String> {
+        while self.binding_head() {
+            self.binding()?;
+        }
+        let span = self.token_span(self.pos);
+        if self.current().0.is_empty() {
+            return Err(format!(
+                "line {}: the last line of a bench is the expression to measure",
+                span.line
+            ));
+        }
+        self.measured = Some(self.graph.nodes.len());
+        let value = self.pipeline()?;
+        let value = self.scalar_value(value, &span)?;
+        let unit = self.scalar(value, ScalarOp::Unary(Unary::Measure), span)?;
+        let (token, line) = self.current();
+        if !token.is_empty() {
+            return Err(format!(
+                "line {line}: a bench can have only one expression, and it must come last"
+            ));
+        }
+        self.graph.outputs.push(("result".into(), unit.slot(1)?));
+        Ok(())
+    }
+
     fn integration_body(&mut self) -> Result<(), String> {
+        if self.bench {
+            return self.bench_body();
+        }
         let mut last_assertion = None;
         // Only a property has inputs, so only a property has requirements.
         let mut requirements = self.scalars.is_some_and(|inputs| inputs > 0);

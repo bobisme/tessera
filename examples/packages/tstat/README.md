@@ -35,6 +35,8 @@ tessera build examples/packages/tstat -o tstat
 `tessera run` adds its own `⟨result: Ok(())⟩` line after the table, as does the built program
 (`bn-3k7a`).
 
+`tessera bench examples/packages/tstat` times reading and summarizing 4,096 rows.
+
 | Module | Contents |
 |---|---|
 | [main](src/main.tes) | File and terminal access |

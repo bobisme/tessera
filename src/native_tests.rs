@@ -534,6 +534,7 @@ pub(crate) fn identity(id: &TestCaseId) -> String {
         TestDeclarationId::Test(name) => format!("test {name:?}"),
         TestDeclarationId::Table(name) => format!("test {name}"),
         TestDeclarationId::Property(name) => format!("property {name:?}"),
+        TestDeclarationId::Bench(name) => format!("bench {name:?}"),
     };
     let row = match &id.row {
         Some(TestRowId::Label(name)) => format!(" [{name:?}]"),

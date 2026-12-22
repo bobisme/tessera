@@ -803,6 +803,8 @@ pub(crate) enum Unary {
     Not,
     Assert,
     Require,
+    /// Ends a benchmark's measured expression.
+    Measure,
     ToInt,
     ToByte,
     ToRange(i64, i64),
@@ -823,6 +825,7 @@ impl Unary {
             (Self::Assert, Bool(false)) => Err("assertion was false".into()),
             (Self::Require, Bool(true)) => Ok(Unit),
             (Self::Require, Bool(false)) => Err("requirement was false".into()),
+            (Self::Measure, _) => Ok(Unit),
             (Self::ToInt, Int(x)) => Ok(Int(x)),
             (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
             (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),

@@ -645,6 +645,7 @@ impl Unary {
             Self::Not => "not",
             Self::Assert => "assert",
             Self::Require => REQUIRE,
+            Self::Measure => "measure",
             Self::ToInt => "toInt",
             Self::ToRange(..) => "toInt",
             Self::ToByte => "toByte",
@@ -655,6 +656,9 @@ impl Unary {
     }
 
     fn kind(self, arg: Kind) -> Result<Kind, String> {
+        if matches!(self, Self::Measure) {
+            return Ok(Kind::Unit);
+        }
         if matches!(self, Self::Assert | Self::Require) {
             return arg.require_bool(self.name()).map(|()| Kind::Unit);
         }
@@ -669,7 +673,7 @@ impl Unary {
             return Err(format!("{} needs a number, got {arg}", self.name()));
         }
         Ok(match self {
-            Self::Not | Self::Assert | Self::Require => unreachable!(),
+            Self::Not | Self::Assert | Self::Require | Self::Measure => unreachable!(),
             Self::Neg if arg.integer() => Kind::INT,
             Self::Neg => arg,
             Self::ToInt => Kind::INT,
@@ -1523,6 +1527,8 @@ pub(crate) struct Plan {
     strict_optimization: bool,
     folds: folding::Folds,
     lints: Vec<String>,
+    /// First step of a benchmark's measured expression.
+    measured: Option<usize>,
 }
 
 struct ScalarRust<'a, 'b> {
@@ -1994,16 +2000,25 @@ impl Plan {
         budget: FoldBudget,
         linked: &LinkedTypes,
     ) -> Result<(Graph, Self), String> {
-        Self::parse_mode(source, hosts, budget, linked, false)
+        Self::parse_mode(source, hosts, budget, linked, parser::EntryBody::Program)
     }
 
     pub(crate) fn parse_integration(
         source: &str,
         hosts: &BTreeMap<String, HostOp>,
         linked: &LinkedTypes,
+        entry: parser::EntryBody,
     ) -> Result<Self, String> {
-        Self::parse_mode(source, Some(hosts), FoldBudget::default(), linked, true)
-            .map(|(_, plan)| plan)
+        // Folding a benchmark's inputs would do the measured work in advance.
+        let budget = if entry == parser::EntryBody::Bench {
+            FoldBudget {
+                specializations: 0,
+                ..Default::default()
+            }
+        } else {
+            FoldBudget::default()
+        };
+        Self::parse_mode(source, Some(hosts), budget, linked, entry).map(|(_, plan)| plan)
     }
 
     fn parse_mode(
@@ -2011,7 +2026,7 @@ impl Plan {
         hosts: Option<&BTreeMap<String, HostOp>>,
         budget: FoldBudget,
         linked: &LinkedTypes,
-        integration: bool,
+        entry_body: parser::EntryBody,
     ) -> Result<(Graph, Self), String> {
         let parse = |ty: &str| Kind::parse_at(ty, 0, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
@@ -2065,13 +2080,14 @@ impl Plan {
             durable_names,
             calls,
             closures,
+            measured,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
             ret.trim(),
             hosts,
             linked,
-            integration,
+            entry_body,
         )?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
@@ -2566,6 +2582,7 @@ impl Plan {
             strict_optimization: false,
             folds,
             lints,
+            measured,
         };
         affine::check(&plan, linked)?;
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
@@ -4356,6 +4373,10 @@ impl Plan {
     }
 
     fn number_literal(&self, id: usize) -> Option<String> {
+        // Inputs of a measured expression must not become constants in it.
+        if self.measured.is_some_and(|start| id <= start) {
+            return None;
+        }
         match &self.steps[id.checked_sub(1)?].op {
             ScalarOp::Constant(value @ (Scalar::Int(_) | Scalar::Real(_)), _) => {
                 Some(format!("Scalar::{value:?}"))
@@ -4682,6 +4703,66 @@ impl Plan {
         }
     }
 
+    pub(crate) fn linked_rust(
+        &self,
+        linked: &crate::modules::Linked,
+    ) -> Result<super::native::CpuArtifact, String> {
+        self.rust(&super::native::Sites(Some(linked)))
+    }
+
+    /// Time the steps from `start`. Each call gets its own copy of the values
+    /// bound before it, made outside the timed part and hidden from the
+    /// optimizer. Freeing the result is timed.
+    fn rust_measure(
+        &self,
+        start: usize,
+        code: &mut String,
+        functions: &mut String,
+        emitter: &ScalarRust<'_, '_>,
+    ) {
+        let measure = self.steps.len() - 1;
+        let mut measured = String::new();
+        self.rust_steps(start..measure, &mut measured, functions, emitter, None);
+        let result = self.steps[measure].src;
+        let used: std::collections::BTreeSet<&str> = measured
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .collect();
+        let inputs: Vec<usize> = self
+            .block_steps(0..start)
+            .map(|step| step + 1)
+            .filter(|&id| id == result || used.contains(format!("v{id}").as_str()))
+            .collect();
+        let borrowed = |id: usize| self.rust_borrows(id - 1, emitter.structured);
+        let copies = inputs.iter().map(|&id| {
+            let value = if borrowed(id) { "(*v" } else { "(v" };
+            format!("{value}{id}).clone(), ")
+        });
+        let names = inputs.iter().map(|id| format!("v{id}, "));
+        writeln!(
+            code,
+            "let output = super::bench::samples(|calls| {{
+let copies: Vec<_> = (0..calls).map(|_| ({})).collect();
+let copies = std::hint::black_box(copies);
+let started = std::time::Instant::now();
+for ({}) in copies {{
+let mut warnings: Vec<String> = Vec::new();",
+            copies.collect::<String>(),
+            names.collect::<String>()
+        )
+        .unwrap();
+        for &id in inputs.iter().filter(|&&id| borrowed(id)) {
+            writeln!(code, "let v{id}: &Scalar = &v{id};").unwrap();
+        }
+        writeln!(
+            code,
+            "{measured}std::hint::black_box(&v{result});
+}}
+Ok(started.elapsed().as_nanos() as u64)
+}})?;"
+        )
+        .unwrap();
+    }
+
     pub(super) fn rust(
         &self,
         sites: &super::native::Sites<'_>,
@@ -4792,6 +4873,12 @@ impl Plan {
         artifact.checked_stdio();
         artifact.array_view();
         artifact.include_shared(structured);
+        if self.measured.is_some() {
+            artifact.include(
+                "bench",
+                &["mod bench {\n", include_str!("../bench_runtime.rs"), "}\n"],
+            );
+        }
         for (index, step) in self.steps.iter().enumerate() {
             if let ScalarOp::ArrayCall(call, _) = &step.op {
                 call.rust(&mut artifact, index);
@@ -5012,22 +5099,28 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             writeln!(code, "let v{id} = 'result{entry_label}: {{").unwrap();
         }
         let mut functions = String::new();
+        let emitter = ScalarRust {
+            sites,
+            structured,
+            #[cfg(test)]
+            task_kernels,
+        };
         self.rust_steps(
-            0..self.steps.len(),
+            0..self.measured.unwrap_or(self.steps.len()),
             code,
             &mut functions,
-            &ScalarRust {
-                sites,
-                structured,
-                #[cfg(test)]
-                task_kernels,
-            },
+            &emitter,
             entry_result.map(|_| entry_label),
         );
+        if let Some(start) = self.measured {
+            self.rust_measure(start, code, &mut functions, &emitter);
+        }
         if let Some(id) = entry_result {
             writeln!(code, "v{id}.clone()\n}};").unwrap();
         }
-        self.rust_output(code, sites, &output_kinds, ordered);
+        if self.measured.is_none() {
+            self.rust_output(code, sites, &output_kinds, ordered);
+        }
         if structured {
             writeln!(code, "Ok(output)\n}})\n}}\n{functions}").unwrap();
         } else {

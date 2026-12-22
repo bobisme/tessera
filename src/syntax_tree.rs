@@ -423,7 +423,7 @@ impl Parser<'_> {
     fn starts_declaration(&self, index: usize) -> bool {
         match self.word(index) {
             "pub" | "use" | "type" | "test" | "property" => return true,
-            "sim"
+            "sim" | "bench"
                 if self.tokens.get(index + 1).is_some_and(|next| {
                     next.kind == Kind::Text && next.line == self.tokens[index].line
                 }) =>
@@ -586,7 +586,7 @@ impl Parser<'_> {
             children.push(self.leaf());
         }
         if matches!(self.peek(), "use" | "type" | "test" | "property")
-            || self.peek() == "sim"
+            || matches!(self.peek(), "sim" | "bench")
                 && self.pos + 1 < self.end
                 && self.tokens[self.pos + 1].kind == Kind::Text
             || self.peek() == "opaque" && self.peek_at(1) == "type"

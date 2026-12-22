@@ -3,8 +3,8 @@ use super::{
     TestDeclarationId, stdlib,
 };
 use crate::{
-    composite::scalars,
-    parser::TestHelper,
+    composite::{CpuArtifact, scalars},
+    parser::{EntryBody, TestHelper},
     source,
     testing::{Program, property::Generators},
 };
@@ -162,6 +162,11 @@ impl Project {
             &linked.source,
             &linked.hosts,
             linked.linked_types.as_ref().unwrap(),
+            if matches!(test.id, TestDeclarationId::Bench(_)) {
+                EntryBody::Bench
+            } else {
+                EntryBody::Test
+            },
         )
         .map_err(|error| linked.diagnostic(error))?;
         Ok((linked, plan))
@@ -178,12 +183,30 @@ impl Project {
         let (linked, plan) = self.compile_scalars(case, requirements_only)?;
         if let Some(capability) = plan.replay_capabilities().next() {
             return Err(format!(
-                "{}: a unit test cannot use {}; move it to tests/integration",
+                "{}: {}",
                 super::resolve::location(&case.file, &case.site),
-                capability.name()
+                if matches!(case.id.declaration, TestDeclarationId::Bench(_)) {
+                    format!("a bench cannot use {}", capability.name())
+                } else {
+                    format!(
+                        "a unit test cannot use {}; move it to tests/integration",
+                        capability.name()
+                    )
+                }
             ));
         }
         Ok((linked, plan))
+    }
+
+    /// A native program that times a benchmark's last line.
+    pub(crate) fn compile_bench(&self, case: &TestCase) -> Result<CpuArtifact, String> {
+        let (linked, plan) = self.compile_values(case, false)?;
+        plan.linked_rust(&linked).map_err(|error| {
+            format!(
+                "{}: {error}",
+                super::resolve::location(&case.file, &case.site)
+            )
+        })
     }
 
     /// Whether a case uses text or typed code, so that the interpreter's

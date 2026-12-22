@@ -1883,6 +1883,49 @@ external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
 
+### Benchmark a function
+
+Declare a benchmark beside your tests. Its last line is what gets timed. The
+lines above prepare the inputs and are not timed:
+
+```text
+bench "summarize 4,096 rows"
+  rows ← sampleRows()
+  summarize(rows)
+```
+
+```sh
+tessera bench                    # every bench in the package
+tessera bench --only summarize   # titles containing this text
+tessera bench --save before      # keep these programs as a baseline
+tessera bench --against before   # after an edit, compare with it
+```
+
+```text
+src/summary::bench "summarize 4,096 rows"
+  944 µs  (95% interval 936 µs to 979 µs)
+  before: faster -15.2% (99% interval -19.0% to -11.4%), was 1.13 ms
+```
+
+- Each benchmark is compiled to a native program, as `build` does by default,
+  and run in ten rounds. Every round starts a new process, warms up and times
+  up to ten samples. The time is the median for one call.
+- `--against` runs the saved programs again, taking turns with the new ones, so
+  a slower or busier machine affects both. `faster` and `slower` mean the whole
+  99% interval is on one side of zero. Expect about one false alarm in a hundred
+  comparisons.
+- `noisy` means an interval is wider than 5% of the time. Close other programs or
+  raise `--rounds`.
+- Bind every input above the last line. The compiler may work out a call such as
+  `add(2, 3)` in advance.
+- `--csv FILE` writes one row per sample with columns `bench`, `round` and `ns`,
+  which [tstat](examples/packages/tstat/README.md) can summarize. `--json` prints
+  the report as JSON.
+
+A benchmark must be pure, so it cannot read files or the clock. Baselines are
+stored in `.tessera/bench` and only run on the machine that built them. `tessera
+test` does not run benchmarks.
+
 ### Run integration tests with provider grants
 
 Put provider-backed cases in a package's `tests/integration/` directory.

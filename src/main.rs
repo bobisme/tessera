@@ -13,6 +13,8 @@ mod native_cargo;
 mod native_cli;
 mod native_inventory;
 mod native_tests;
+mod bench_cli;
+mod bench_stats;
 mod plan_test_cli;
 mod random_cli;
 mod replay_cli;
@@ -1068,7 +1070,7 @@ fn build_native(
     requested: Option<&str>,
     json_failure: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
-    use tessera::{ExecutionFailure, FailureClass};
+    use tessera::ExecutionFailure;
     let mut args = args.to_vec();
     let native_options = native_cli::Options::take(&mut args)?;
     let inventory = args
@@ -1308,37 +1310,7 @@ fn build_native(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
     let work = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
-    let file = work.path().join("report.rs");
-    fs::write(&file, code).map_err(|e| e.to_string())?;
-    let (bin, result, compiler) =
-        if let Some((bin, result)) = native_cargo::compile(work.path(), &components)? {
-            (bin, result, "cargo")
-        } else {
-            let bin = work.path().join("report");
-            let mut rustc = std::process::Command::new("rustc");
-            if simulation.is_some() {
-                rustc.args(["--cfg", "tessera_simulation"]);
-            }
-            let result = rustc
-                .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
-                .arg(&file)
-                .arg("-o")
-                .arg(&bin)
-                .output()
-                .map_err(|e| format!("rustc: {e}"))?;
-            (bin, result, "rustc")
-        };
-    if !result.status.success() {
-        let message = String::from_utf8_lossy(&result.stderr).into_owned();
-        if result.status.code().is_none() {
-            return Err(ExecutionFailure::new(
-                FailureClass::HostAbort,
-                compiler,
-                format!("{compiler} terminated ({})\n{message}", result.status),
-            ));
-        }
-        return Err(message.into());
-    }
+    let bin = native_cargo::program(work.path(), &code, &components, simulation.is_some())?;
     let compile_time = start.elapsed();
     let start = std::time::Instant::now();
     let output = if inventory {
@@ -1871,9 +1843,10 @@ fn execute(
         context_cli::USAGE
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera obligations PATH [--only NAME]\n       {}\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera obligations PATH [--only NAME]\n       {}\n       {}\n       {}\n       {}\n       {}\n       {}\n       tessera random --help",
         native_tests::USAGE,
         coverage_cli::USAGE,
+        bench_cli::USAGE,
         simulation_cli::USAGE,
         machine_cli::USAGE,
         assurance_cli::USAGE
@@ -2707,6 +2680,7 @@ fn main() -> ExitCode {
         Some("rename") => rename(&args[1..]),
         Some("check") => check(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("test") => native_tests::run(&args[1..]),
+        Some("bench") => bench_cli::run(&args[1..]),
         Some("case") if args.get(1).is_some_and(|arg| arg == "repair") => {
             case_cli::repair(&args[2..])
         }

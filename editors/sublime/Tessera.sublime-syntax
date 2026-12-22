@@ -168,7 +168,7 @@ contexts:
       scope: storage.modifier.tessera
     - match: '\b(?:type)\b'
       scope: storage.type.tessera
-    - match: '\b(?:spec|effects|test|property)\b'
+    - match: '\b(?:spec|effects|test|property|bench)\b'
       scope: keyword.other.tessera
     - match: '\b(?:if|then|else|match|for|in)\b'
       scope: keyword.control.tessera

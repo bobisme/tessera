@@ -20,6 +20,7 @@ pub enum TestDeclarationId {
     Test(String),
     Table(String),
     Property(String),
+    Bench(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -128,11 +129,11 @@ impl<'a> NativeSource<'a> {
                 Some(first)
             };
             let Some(head) =
-                head.filter(|t| matches!(text(source, t), "test" | "property" | "sim"))
+                head.filter(|t| matches!(text(source, t), "test" | "property" | "sim" | "bench"))
             else {
                 continue;
             };
-            if text(source, head) == "sim"
+            if matches!(text(source, head), "sim" | "bench")
                 && !tokens
                     .get(start + if head == first { 1 } else { 2 })
                     .is_some_and(|title| title.line == head.line && title.kind == Kind::Text)
@@ -218,7 +219,10 @@ impl<'a> NativeSource<'a> {
 /// Keep original line numbers while removing native declarations and their docs.
 pub fn production_source(source: &str) -> Cow<'_, str> {
     // Keep legacy frontends' common, test-free path allocation free.
-    if !source.contains("test") && !source.contains("property") && !source.contains("sim") {
+    if !["test", "property", "sim", "bench"]
+        .iter()
+        .any(|word| source.contains(word))
+    {
         return Cow::Borrowed(source);
     }
     NativeSource::new(source).production()
@@ -373,10 +377,10 @@ fn declaration(
         (word, Kind::Text) if tail.is_empty() => {
             let name = label(source, title)
                 .ok_or_else(|| error(file, title, "expected a nonempty quoted title"))?;
-            if word == "test" {
-                TestDeclarationId::Test(name)
-            } else {
-                TestDeclarationId::Property(name)
+            match word {
+                "test" => TestDeclarationId::Test(name),
+                "bench" => TestDeclarationId::Bench(name),
+                _ => TestDeclarationId::Property(name),
             }
         }
         _ => {

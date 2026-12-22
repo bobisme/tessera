@@ -49,7 +49,8 @@ fn module_syntax(code: &str) -> bool {
     code.lines().any(|l| {
         let first = l.split_whitespace().next();
         (!l.starts_with(char::is_whitespace)
-            && matches!(first, Some("pub" | "use" | "type" | "test" | "property")))
+            && (matches!(first, Some("pub" | "use" | "type" | "test" | "property"))
+                || l.starts_with("bench \"")))
             || (l.starts_with(char::is_whitespace)
                 && (matches!(first, Some("spec" | "effects" | "←"))
                     || first.is_some_and(|w| w.starts_with(':'))))
@@ -383,6 +384,7 @@ fn test_lenses(uri: &str, source: &str, version: i64) -> Vec<Value> {
     for test in &module.tests {
         let id = serde_json::to_value(&test.id).unwrap_or_default();
         let title = match &test.id {
+            TestDeclarationId::Bench(_) => continue,
             TestDeclarationId::Test(name) => format!("test \"{name}\""),
             TestDeclarationId::Table(name) => {
                 let rows = test.rows.len();

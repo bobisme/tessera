@@ -644,6 +644,9 @@ pub fn split(source: &str) -> Result<Source, String> {
                 .copied()
                 .collect::<String>(),
             Some("type") => words.get(after_pub + 1).copied().unwrap_or("").into(),
+            Some("bench") if tokens.get(1).is_some_and(|t| t.kind == Kind::Text) => {
+                text(tokens[1]).trim_matches('"').into()
+            }
             Some("test" | "property") => {
                 let title = tokens.get(after_pub + 1).ok_or_else(detached)?;
                 text(title).trim_matches('"').into()

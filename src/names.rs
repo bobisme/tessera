@@ -260,6 +260,13 @@ fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
             Some(t) if matches!(t.text, "test" | "property") => Block::Test,
             Some(t)
                 if h == 0
+                    && t.text == "bench"
+                    && line.get(1).is_some_and(|t| t.kind == Lex::Text) =>
+            {
+                Block::Test
+            }
+            Some(t)
+                if h == 0
                     && t.text == "sim"
                     && line.get(1).is_some_and(|t| t.kind == Lex::Text) =>
             {
@@ -1862,7 +1869,11 @@ mod tree_agreement {
         lines[..=line]
             .iter()
             .rfind(|text| text.starts_with(|c: char| !c.is_whitespace() && c != '#'))
-            .is_some_and(|text| text.starts_with("test ") || text.starts_with("property "))
+            .is_some_and(|text| {
+                ["test ", "property ", "bench "]
+                    .iter()
+                    .any(|word| text.starts_with(word))
+            })
     }
 
     /// Wherever the shared tree parses a file, the resolver declares the

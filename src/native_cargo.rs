@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+use tessera::{ExecutionFailure, FailureClass};
 
 #[cfg(all(
     test,
@@ -15,6 +16,46 @@ use std::{
 ))]
 #[path = "native_cargo/upgrade_tests.rs"]
 mod upgrade_tests;
+
+/// Compile generated Rust inside `work` and return the program's path.
+pub(crate) fn program(
+    work: &Path,
+    code: &str,
+    components: &BTreeSet<&'static str>,
+    simulation: bool,
+) -> Result<PathBuf, ExecutionFailure> {
+    let file = work.join("report.rs");
+    fs::write(&file, code).map_err(|e| e.to_string())?;
+    let (bin, result, compiler) = if let Some((bin, result)) = compile(work, components)? {
+        (bin, result, "cargo")
+    } else {
+        let bin = work.join("report");
+        let mut rustc = Command::new("rustc");
+        if simulation {
+            rustc.args(["--cfg", "tessera_simulation"]);
+        }
+        let result = rustc
+            .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
+            .arg(&file)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .map_err(|e| format!("rustc: {e}"))?;
+        (bin, result, "rustc")
+    };
+    if !result.status.success() {
+        let message = String::from_utf8_lossy(&result.stderr).into_owned();
+        if result.status.code().is_none() {
+            return Err(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                compiler,
+                format!("{compiler} terminated ({})\n{message}", result.status),
+            ));
+        }
+        return Err(message.into());
+    }
+    Ok(bin)
+}
 
 pub(crate) fn compile(
     work: &Path,

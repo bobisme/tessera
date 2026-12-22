@@ -11,7 +11,7 @@ syntax case match
 syntax iskeyword @,48-57,_,192-255
 
 " Declarations and modules.
-syntax keyword tesKeyword pub type spec effects test property
+syntax keyword tesKeyword pub type spec effects test property bench
 syntax keyword tesInclude use as
 syntax keyword tesNamespace self super package std
 syntax keyword tesConditional if then else match

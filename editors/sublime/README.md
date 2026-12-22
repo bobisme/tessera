@@ -6,7 +6,7 @@
 - comments, and `##` documentation in column one;
 - strings with escapes, `f"…{expr}…"` interpolation, `"""` blocks and runes. A `#` inside a literal is not a comment;
 - decimal, hexadecimal and underscored numbers;
-- `pub`, `use … as`, `type`, `spec`, `effects`, `test`, `property`, `if`/`then`/`else`, `match`, `and`/`or`/`not`;
+- `pub`, `use … as`, `type`, `spec`, `effects`, `test`, `property`, `bench`, `if`/`then`/`else`, `match`, `and`/`or`/`not`;
 - definition names, local bindings, record field keys, `requires`/`ensures` contracts and `← ?` holes;
 - builtin types, constructors, builtin functions and the operators `← → ↦ ⇒ ∑ ⟨ ∥ ⟩`, plus the glyphs.
 
