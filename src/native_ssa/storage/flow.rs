@@ -613,7 +613,7 @@ impl Flow<'_> {
             }
             order
         });
-        // Immutable text views follow the owner whose storage they read. The
+        // Immutable text and byte views follow the owner they read. The
         // storage is the same; only the name of its owner changes.
         let views: Vec<_> = state
             .handles
@@ -621,7 +621,7 @@ impl Flow<'_> {
             .filter(|&(value, handle)| {
                 moved.contains(&handle.root)
                     && *value != handle.root
-                    && self.body.value_types[value.1] == Type::TEXT
+                    && matches!(self.body.value_types[value.1], Type::TEXT | Type::BYTES)
             })
             .map(|(&value, &handle)| (value, handle))
             .collect();

@@ -540,6 +540,8 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
     assert_eq!(run.stdout, "⟨result: Some(-3)⟩\n".as_bytes());
 }
 
+const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
+
 /// Compare each packaged program with the interpreter, and with a stock build
 /// if asked, for text and JSON output.
 pub fn compare<S: AsRef<str> + Sync>(
@@ -571,6 +573,7 @@ pub fn compare<S: AsRef<str> + Sync>(
             );
             stock
         });
+        let mut passed = false;
         for (at, input) in inputs.iter().enumerate() {
             let input = input.as_ref();
             // `--json` only changes how a failure prints, so one success per
@@ -583,6 +586,12 @@ pub fn compare<S: AsRef<str> + Sync>(
                 let mut reference = Command::new(TESSERA);
                 reference.arg("run").arg(&source_path);
                 let mut artifact = Command::new(&binary);
+                // A double or early release fails under a checking allocator.
+                if Path::new(HEAP_CHECK).exists() {
+                    artifact.env("LD_PRELOAD", HEAP_CHECK);
+                    let tunables = "glibc.malloc.check=3:glibc.malloc.perturb=165";
+                    artifact.env("GLIBC_TUNABLES", tunables);
+                }
                 if json {
                     reference.arg("--json");
                     artifact.arg("--json");
@@ -590,6 +599,7 @@ pub fn compare<S: AsRef<str> + Sync>(
                 let expected = call(&mut reference, tools, input);
                 let actual = call(&mut artifact, tools, input);
                 succeeded = expected.status.success();
+                passed |= succeeded;
                 if let Some(stock) = &stock {
                     let mut command = Command::new(stock);
                     if json {
@@ -631,6 +641,9 @@ pub fn compare<S: AsRef<str> + Sync>(
                 );
             }
         }
+        // Variants cannot be arguments.
+        let refused = name == "variant-in";
+        assert_eq!(passed, !refused, "{name}: successful inputs");
     };
     // Each case has its own files, and most of its time is a stock build.
     let next = AtomicUsize::new(0);

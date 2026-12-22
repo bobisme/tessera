@@ -160,6 +160,7 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::String => WireKind::STRING,
         Kind::Bytes => WireKind::Bytes,
         Kind::IoError => WireKind::IoError,
+        Kind::Utf8Error => WireKind::Utf8Error,
         kind if effects::byte_sequence(kind) => WireKind::Chunks,
         kind => WireKind::Scalar(crate::native_ssa::launcher::tag(
             plain_type(kind).ok_or_else(|| {

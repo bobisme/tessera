@@ -57,12 +57,6 @@ impl Lowering<'_> {
             }
         };
         match op {
-            Action::Length => Ok(vec![one(
-                builder,
-                *block,
-                Op::Len(self.value(source)),
-                metadata,
-            )?]),
             Action::Host {
                 function,
                 args,

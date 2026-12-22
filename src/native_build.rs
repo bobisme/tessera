@@ -26,6 +26,7 @@ pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEA
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
 pub const FLAT_TEXT_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_FEATURE;
 pub const FLAT_VALUES_FEATURE: &str = crate::native_ssa::launcher::flat::VALUES_FEATURE;
+pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
@@ -188,6 +189,15 @@ fn build_entry(
                         launcher.uses_flat_values() || crate::native_ssa::rows::uses_values(module),
                         FLAT_VALUES_FEATURE,
                         "variants, Result and nested values",
+                    ),
+                    (
+                        launcher.uses_flat_bytes()
+                            || crate::native_ssa::bytes::uses_extended(
+                                module,
+                                launcher.uses_provider(),
+                            ),
+                        FLAT_BYTES_FEATURE,
+                        "operations between String and Bytes",
                     ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {

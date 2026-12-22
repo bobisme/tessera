@@ -129,7 +129,7 @@ pub(super) struct Access {
     pub(super) set_word: FunctionId,
     pub(super) allocate: FunctionId,
     pub(super) copy_text: text::Publication,
-    /// Copies and releases bytes, which only effects make.
+    /// Copies and releases bytes, if the program holds any.
     pub(super) bytes: Option<[FunctionId; 2]>,
 }
 
@@ -138,14 +138,14 @@ impl Access {
         module: &mut Module,
         contracts: &mut Contracts,
         metadata: &Metadata,
-        host: bool,
+        with_bytes: bool,
     ) -> Result<Self, ExecutionFailure> {
         use crate::native_ssa::bytes::Helper as BytesHelper;
         let bytes = |helper: BytesHelper, module: &mut Module, contracts: &mut Contracts| {
             helper.declare(module, contracts).map_err(invalid_ssa)
         };
         Ok(Self {
-            bytes: if host {
+            bytes: if with_bytes {
                 Some([
                     bytes(BytesHelper::Copy, module, contracts)?,
                     bytes(BytesHelper::Release, module, contracts)?,

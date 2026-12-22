@@ -8,7 +8,8 @@ core `Verified` still certifies structure and types only.
 Contracts annotate the storage meaning of calls and returns without changing
 the instruction set. Each buffer input is a read-only loan, an exclusive loan
 of private staging, or the owner consumed by an explicit release helper. An
-external helper may also return text that views a `buffer<rows>` loan. A
+external helper may also return text that views a `buffer<rows>` loan, or
+text and bytes that view each other. A
 buffer input to a defined host-effect function can instead transfer a full
 owner, including on a checked failure. A buffer result is a read-only view of
 a designated input, or a full initialized owner with one release obligation.
@@ -23,7 +24,7 @@ borrow and bounds facts have to hold on every incoming path. Every cycle
 contains an edge that goes backward in reverse postorder. Those edges may
 only carry owners through block parameters and cannot carry live scratch.
 An explicit release invalidates dependent views. When an edge moves an
-owner, text views of it follow it to its new name, since its storage does not
+owner, text and byte views of it follow it to its new name, since its storage does not
 change; other views of a moved owner end there. Returns consume full owned
 results, and neither a normal nor a checked failure exit can leave an
 unconsumed obligation. `TryCall` can cross its implicit failure exit only

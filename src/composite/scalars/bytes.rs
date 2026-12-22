@@ -85,3 +85,7 @@ fn view_fields(fields: &[(std::string::String, Kind)]) -> bool {
         ("end", &Kind::INT),
     ])
 }
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[path = "bytes/native_tests.rs"]
+mod native_tests;

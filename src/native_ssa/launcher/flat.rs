@@ -11,8 +11,8 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    Case, Container, FEATURE, Kind, MAX_FIELDS, Output, RowField, STRUCTURED_FEATURE, TEXT_FEATURE,
-    VALUES_FEATURE, Value,
+    BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, Output, RowField,
+    STRUCTURED_FEATURE, TEXT_FEATURE, VALUES_FEATURE, Value,
 };
 
 pub(crate) fn admitted(
@@ -21,6 +21,7 @@ pub(crate) fn admitted(
     let mut helpers = sequence::admitted(module);
     helpers.extend(text::admitted(module));
     helpers.extend(rows::admitted(module));
+    helpers.extend(crate::native_ssa::bytes::admitted(module));
     helpers
 }
 
@@ -31,7 +32,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
-        Kind::Rune | Kind::IoError | Kind::Chunks => Type::I64,
+        Kind::Rune | Kind::IoError | Kind::Chunks | Kind::Utf8Error => Type::I64,
         Kind::Bytes => Type::BYTES,
         Kind::Rows(..) => Type::ROWS,
         _ => sequence::BUFFER,
@@ -65,6 +66,12 @@ impl Launcher {
 
     pub(crate) fn uses_flat_text(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_text())
+    }
+
+    pub(crate) fn uses_flat_bytes(&self) -> bool {
+        let provider = self.provider.is_some();
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_bytes(provider))
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {
@@ -228,7 +235,7 @@ impl Launcher {
         let [argument, result_needs] = flat.needs_host();
         if argument || result_needs && provider.is_none() {
             return Err(unsupported(
-                "only an effect makes Bytes, Seq Bytes and IOError values",
+                "only an effect makes Seq Bytes and IOError values",
             ));
         }
         let host_effects = provider

@@ -107,7 +107,7 @@ closure or compatibility with other libc versions.
 The gate targets Linux x86-64 glibc only. Builds select `cpu-core-v1` and
 `native-launcher-v1`, or `native-provider-v1` when ordered stdio is requested.
 The distribution advertises `text`, `snapshot`, `flat-collections`,
-`flat-structured`, `flat-text`, `flat-values` and `ordered-values-v1` for those profiles. Snapshots
+`flat-structured`, `flat-text`, `flat-values`, `flat-bytes` and `ordered-values-v1` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
 other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference

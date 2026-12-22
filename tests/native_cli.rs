@@ -1,5 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 
+#[path = "native_cli/bytes.rs"]
+mod bytes;
 #[path = "native_cli/contracts.rs"]
 mod contracts;
 #[path = "../examples/native-runtime-distribution.rs"]
@@ -408,6 +410,9 @@ on_each_backend! {
     effect_mains,
     effect_values,
     arguments,
+    bytes_and_views,
+    bytes_and_offsets,
+    bytes_programs,
     text_programs,
     refusals,
 }
@@ -494,6 +499,28 @@ fn arguments(packaged: &Packaged, backend: &str, path: &Path) {
     effects::arguments(packaged.root(), backend, path, |source, dest| {
         packaged.build(backend, source, dest, path)
     });
+}
+
+fn bytes_and_views(packaged: &Packaged, backend: &str, path: &Path) {
+    bytes_part(packaged, backend, path, |at| at < 6);
+}
+
+fn bytes_and_offsets(packaged: &Packaged, backend: &str, path: &Path) {
+    bytes_part(packaged, backend, path, |at| at >= 6);
+}
+
+fn bytes_part(packaged: &Packaged, backend: &str, path: &Path, part: fn(usize) -> bool) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    bytes::verify(packaged.root(), backend, path, &build, part);
+}
+
+fn bytes_programs(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    bytes::verify_programs(packaged.root(), backend, path, &build);
 }
 
 #[test]

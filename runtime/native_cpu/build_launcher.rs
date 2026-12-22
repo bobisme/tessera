@@ -21,11 +21,12 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1",
     "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
     "-Wl,-u,nc_rows_format_bool_v1,-u,nc_rows_format_rune_v1,-u,nc_rows_format_f32_v1,-u,nc_rows_format_f64_v1,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1",
+    "-Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1",
+    "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1",
     "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_decode_v1",
-    "-Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1",
 ];
 pub(crate) const TASK_ROOTS: &[&str] = &["-Wl,--gc-sections,-u,tessera_task_launcher_main_v1"];
 

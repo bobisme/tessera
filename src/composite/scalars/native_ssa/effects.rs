@@ -62,17 +62,12 @@ pub(super) enum Action {
         control: FunctionId,
         failure: SiteId,
     },
-    /// The length of an owned value.
-    Length,
 }
 
 impl Action {
     /// Whether the call neither reaches a provider nor consumes a stream.
     pub(super) fn is_pure(self) -> bool {
-        matches!(
-            self,
-            Self::Measure { .. } | Self::Length | Self::Decode { .. }
-        )
+        matches!(self, Self::Measure { .. } | Self::Decode { .. })
     }
 }
 
@@ -304,7 +299,6 @@ impl<'a> EffectPlan<'a> {
                 failure: site(module)?,
                 extra: None,
             },
-            ScalarOp::Text(TextOp::Length, _) if *input == Kind::Bytes => Action::Length,
             ScalarOp::Text(TextOp::Length, _) if byte_sequence(input) => Action::Measure {
                 control: Helper::Control.declare(module, contracts)?,
                 failure: site(module)?,
@@ -404,7 +398,6 @@ fn admitted_helpers(
     static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); Helper::ALL.len()]> =
         std::sync::LazyLock::new(|| Helper::ALL.map(Helper::spec));
     let mut admitted = crate::native_ssa::launcher::flat::admitted(module);
-    admitted.extend(crate::native_ssa::bytes::admitted(module));
     admitted.extend(SPECS.iter().filter_map(|(name, signature, _)| {
         (include(name)
             && module

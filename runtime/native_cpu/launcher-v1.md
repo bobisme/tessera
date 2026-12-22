@@ -216,6 +216,12 @@ interpreter's message, since only a program can construct them. The feature
 also adds the extent-mismatch diagnostic and the text helpers for trimming,
 splitting and interpolation.
 
+The `flat-bytes` feature adds Bytes to entries without effects, as an argument
+(a JSON array of integers from 0 to 255) or a result, and tag 18 for
+`Utf8Error`, one word that holds a byte offset. It also adds the helpers that
+encode, decode, index and slice text and bytes. An entry with effects could
+already return Bytes, and does so without this feature.
+
 The distribution builder uses the locked manifest in `runtime/native_cpu`
 to compile a static launcher archive with the same JSON parser as stock.
 It then partially links the archive, retaining `main` and the approved
@@ -234,6 +240,8 @@ cc -r -Wl,--gc-sections,-u,main \
   -Wl,-u,nc_utf8_compare_v1,-u,nc_rows_alloc_v1,-u,nc_rows_copy_v1,-u,nc_rows_release_v1,-u,nc_rows_text_v1,-u,nc_rows_word_v1 \
   -Wl,-u,nc_rows_set_text_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1 \
   -Wl,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1 \
+  -Wl,-u,nc_bytes_copy_v1,-u,nc_bytes_release_v1,-u,nc_bytes_same_v1,-u,nc_bytes_encode_v1,-u,nc_bytes_decode_v1 \
+  -Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1 \
   -Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1 \
   -Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1 \
   -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
@@ -430,9 +438,8 @@ An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat
 collections cross effects, joins and the entry boundary, and `main` may return
 a `Result` of any of these. `requires` and `ensures` clauses run in source
-order around the effects. The provider adds three kinds of value:
+order around the effects. The provider adds two kinds of value:
 
-- `Bytes` are an owned lane, with the ownership rules of `String`.
 - `IOError` is a word that names an interned failure. A failure is its error
   and the places that reported it, so a loop that fails often interns no more.
 - A file stream, and the `Seq Bytes` that `takeUpTo` returns, are handles into

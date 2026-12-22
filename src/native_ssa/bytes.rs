@@ -1,5 +1,6 @@
 //! Exact private runtime declarations for `buffer<byte>`, one owner of raw
-//! bytes. It has the storage of `buffer<utf8>` without its encoding.
+//! bytes. It has the storage of `buffer<utf8>` without its encoding, so each
+//! may view the other: text as its bytes, and valid bytes as text.
 use super::{
     Effect, FunctionId, Module, Signature, Type, Verified,
     storage::{Contract, Contracts, Owner, Param, ResultMode},
@@ -10,19 +11,52 @@ pub(crate) const OWNED: ResultMode = ResultMode::Allocate {
     length: None,
 };
 
+/// Whether one type is text and the other its bytes.
+pub(crate) fn same_storage(a: &Type, b: &Type) -> bool {
+    matches!(
+        (*a, *b),
+        (Type::TEXT, Type::BYTES) | (Type::BYTES, Type::TEXT)
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Helper {
     Copy,
     Release,
     Same,
+    /// The UTF-8 bytes of a text.
+    Encode,
+    /// A Result tag, the text, and the offset of the first invalid byte.
+    Decode,
+    /// As `Decode`, for a chunk after an unfinished character. The text and
+    /// the new unfinished character are owners.
+    DecodeChunk,
+    Get,
+    Slice,
+    /// The scalar value of one character.
+    Rune,
 }
 
 impl Helper {
-    const ALL: [Self; 3] = [Self::Copy, Self::Release, Self::Same];
+    const ALL: [Self; 9] = [
+        Self::Copy,
+        Self::Release,
+        Self::Same,
+        Self::Encode,
+        Self::Decode,
+        Self::DecodeChunk,
+        Self::Get,
+        Self::Slice,
+        Self::Rune,
+    ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
         const LOAN: (Type, Param) = (Type::BYTES, Param::Read);
+        const TEXT: (Type, Param) = (Type::TEXT, Param::Read);
+        const INT: (Type, Param) = (Type::I64, Param::Scalar);
         const FLAG: (Type, ResultMode) = (Type::BOOL, ResultMode::Scalar);
+        const WORD: (Type, ResultMode) = (Type::I64, ResultMode::Scalar);
+        const VIEW: (Type, ResultMode) = (Type::BYTES, ResultMode::View(0));
         let (name, params, results, effects): (_, &[_], &[_], &[_]) = match self {
             Self::Copy => (
                 "nc_bytes_copy_v1",
@@ -40,6 +74,43 @@ impl Helper {
                 "nc_bytes_same_v1",
                 &[LOAN, LOAN],
                 &[FLAG],
+                &[Effect::ReadMemory],
+            ),
+            Self::Encode => ("nc_bytes_encode_v1", &[TEXT], &[VIEW], &[]),
+            Self::Decode => (
+                "nc_bytes_decode_v1",
+                &[LOAN],
+                &[WORD, (Type::TEXT, ResultMode::View(0)), WORD],
+                &[Effect::ReadMemory],
+            ),
+            Self::DecodeChunk => (
+                "nc_bytes_decode_chunk_v1",
+                &[LOAN, LOAN],
+                &[
+                    WORD,
+                    (Type::TEXT, super::text::OWNED_TEXT),
+                    (Type::BYTES, OWNED),
+                    WORD,
+                    FLAG,
+                ],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::Get => (
+                "nc_bytes_get_v1",
+                &[LOAN, INT],
+                &[WORD, FLAG],
+                &[Effect::ReadMemory],
+            ),
+            Self::Slice => (
+                "nc_bytes_slice_v1",
+                &[LOAN, INT, INT],
+                &[VIEW, FLAG],
+                &[Effect::ReadMemory],
+            ),
+            Self::Rune => (
+                "nc_bytes_rune_v1",
+                &[TEXT, INT],
+                &[WORD, FLAG],
                 &[Effect::ReadMemory],
             ),
         };
@@ -70,6 +141,21 @@ impl Helper {
         contracts.insert(id, contract);
         Ok(id)
     }
+}
+
+/// Whether the module calls a helper that a launcher without `flat-bytes`
+/// lacks. A launcher with effects already had the first three.
+pub(crate) fn uses_extended(module: Verified<'_>, provider: bool) -> bool {
+    Helper::ALL
+        .into_iter()
+        .skip(if provider { 3 } else { 0 })
+        .any(|helper| {
+            let (name, ..) = helper.spec();
+            module
+                .functions
+                .iter()
+                .any(|f| f.body.is_none() && f.name == name)
+        })
 }
 
 /// Admit exact signatures from the fixed runtime registry.

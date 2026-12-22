@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 mod aggregates;
+mod byte_values;
 mod effects;
 mod joins;
 mod rows;

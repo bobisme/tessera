@@ -246,6 +246,7 @@ impl<'a> Lowering<'a> {
                 self.finish_join(builder, join)
             }
             Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
+            &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
         }
     }
 

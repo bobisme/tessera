@@ -14,6 +14,7 @@ use crate::{ExecutionFailure, SourceSpan};
 mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
+mod byte_values;
 pub(crate) mod continuations;
 pub(crate) mod effects;
 mod flat_launcher;
@@ -451,10 +452,13 @@ impl Plan {
             ))),
             reason: None,
         };
+        let with_bytes = host.is_some()
+            || with_values
+                && self.slots.iter().any(|kind| {
+                    shape_of(kind).is_ok_and(|shape| shape.types().contains(&Type::BYTES))
+                });
         let access = with_rows
-            .then(|| {
-                rows::Access::new(&mut module, &mut contracts, &entry_metadata, host.is_some())
-            })
+            .then(|| rows::Access::new(&mut module, &mut contracts, &entry_metadata, with_bytes))
             .transpose()?;
         // Checked host plans evaluate contracts. Inner clauses precede outer ones.
         let clauses: Vec<_> = self

@@ -176,8 +176,7 @@ Native snapshots cannot be combined with ordered host effects.
 
 Effects lower inside the general value profile, so variants, `Result`,
 `Option`, `String` and flat collections cross them. The entry takes one hidden
-word, the invocation context. `Bytes` are `buffer<byte>`, an owned lane with
-the rules of `buffer<utf8>`; a native string is a text lane in an injective
+word, the invocation context. A native string is a text lane in an injective
 form; an I/O error is a word that names an interned failure; and a stream or a
 `Seq Bytes` is a handle into the invocation.
 
@@ -384,6 +383,18 @@ Equality compares each lane of the operands' common kind. The kind picks the
 comparison: maps and sets by key in any order, sequences element by element.
 A block cannot tell which applies, because `mapEntries` and `setItems` return
 the table's own block, index included.
+
+`Bytes` are `buffer<byte>`, an owned lane with the rules of `buffer<utf8>`,
+with or without effects. `Utf8Error` is one word, the offset of the first
+invalid byte. Text and bytes have the same storage, so `encodeUtf8`,
+`decodeUtf8` and every slice return a view of their source and copy nothing.
+A view is copied where it leaves the scope of its source, by the rule above.
+The chunk decoder of `std.bytes` returns two owners instead, because its text
+may join a character carried from the last chunk. Offsets into a String count
+characters and offsets into Bytes count bytes. `bytePushChunk` and
+`byteJoinChunks` are still refused: an append must extend its owner in place,
+which waits for `bn-3ivv`. A package must advertise `flat-bytes` for these
+operations, for Bytes arguments, and for Bytes results without effects.
 
 `Seq` or `Map` elements that own storage beyond one String are still refused,
 as are recursive variants and interpolation of composite values. The packaged runtime must advertise `flat-values`.

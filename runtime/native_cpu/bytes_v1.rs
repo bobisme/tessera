@@ -1,6 +1,6 @@
 //! Private word ABI for owned raw bytes. A handle is an address and a byte
 //! count, both zero when empty, so generated cleanup may always release it.
-use std::{alloc, ptr, slice};
+use std::{alloc, ptr, slice, str};
 
 /// Copy bytes into an independent owner. `None` when the allocator refuses.
 fn own(bytes: &[u8]) -> Option<[u64; 2]> {
@@ -60,5 +60,142 @@ pub unsafe extern "C" fn nc_bytes_release_v1(args: *const u64, _: *mut u64, _: *
 pub unsafe extern "C" fn nc_bytes_same_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [a, b, c, d] = unsafe { args.cast::<[u64; 4]>().read() };
     unsafe { out.write((view([a, b]) == view([c, d])).into()) };
+    0
+}
+
+/// A view of `bytes`, with the empty handle for no bytes.
+fn handle(bytes: &[u8]) -> [u64; 2] {
+    if bytes.is_empty() {
+        [0, 0]
+    } else {
+        [bytes.as_ptr() as u64, bytes.len() as u64]
+    }
+}
+
+/// Text already has the storage of its bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_encode_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    unsafe {
+        let text = view(args.cast::<[u64; 2]>().read());
+        out.cast::<[u64; 2]>().write(handle(text));
+    }
+    0
+}
+
+/// Tag 0 with the text in place, or tag 1 with the first invalid offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_decode_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let bytes = unsafe { view(args.cast::<[u64; 2]>().read()) };
+    let [address, count] = handle(bytes);
+    let result = match str::from_utf8(bytes) {
+        Ok(_) => [0, address, count, 0],
+        Err(error) => [1, 0, 0, error.valid_up_to() as u64],
+    };
+    unsafe { out.cast::<[u64; 4]>().write(result) };
+    0
+}
+
+/// The characters of `chunk` that follow an unfinished one of at most three
+/// bytes, as two parts, and the bytes of a new unfinished one. The offset of
+/// an invalid byte counts from the first byte of `carry`.
+fn decode_chunk<'a>(
+    carry: &[u8],
+    chunk: &'a [u8],
+    joined: &'a mut [u8; 4],
+) -> Result<([&'a [u8]; 2], &'a [u8]), usize> {
+    if carry.len() > 3 {
+        return Err(0);
+    }
+    joined[..carry.len()].copy_from_slice(carry);
+    let mut end = carry.len();
+    let mut rest = chunk;
+    while let Err(error) = str::from_utf8(&joined[..end]) {
+        if error.error_len().is_some() {
+            return Err(0);
+        }
+        let Some((&byte, after)) = rest.split_first() else {
+            return Ok(([&[]; 2], &joined[..end]));
+        };
+        // An unfinished character has at most three bytes.
+        joined[end] = byte;
+        end += 1;
+        rest = after;
+    }
+    let valid = match str::from_utf8(rest) {
+        Ok(_) => rest.len(),
+        Err(error) if error.error_len().is_some() => {
+            return Err(end + error.valid_up_to());
+        }
+        Err(error) => error.valid_up_to(),
+    };
+    let (text, pending) = rest.split_at(valid);
+    Ok(([&joined[..end], text], pending))
+}
+
+/// Tag, text owner, owner of the unfinished character, offset, and whether
+/// the allocator refused.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_decode_chunk_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [chunk, carry] = unsafe { args.cast::<[[u64; 2]; 2]>().read().map(|part| view(part)) };
+    let mut joined = [0; 4];
+    let result = match decode_chunk(carry, chunk, &mut joined) {
+        Err(offset) => [1, 0, 0, 0, 0, offset as u64, 0],
+        Ok((parts, pending)) => {
+            let mut text = Vec::new();
+            let room = text.try_reserve_exact(parts[0].len() + parts[1].len());
+            match room.ok().and_then(|()| own(pending)) {
+                None => [0, 0, 0, 0, 0, 0, 1],
+                Some([pending, unfinished]) => {
+                    parts.iter().for_each(|part| text.extend_from_slice(part));
+                    let [address, count] = take(text);
+                    [0, address, count, pending, unfinished, 0, 0]
+                }
+            }
+        }
+    };
+    unsafe { out.cast::<[u64; 7]>().write(result) };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_get_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, at] = unsafe { args.cast::<[u64; 3]>().read() };
+    // A negative offset is larger than any value.
+    let found = unsafe { view([address, count]) }.get(at as usize);
+    let word = found.map_or(0, |&byte| byte.into());
+    unsafe { out.cast::<[u64; 2]>().write([word, found.is_some().into()]) };
+    0
+}
+
+/// A view of `start..end`, and whether that range lies in the bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_slice_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, start, end] = unsafe { args.cast::<[u64; 4]>().read() };
+    let part = unsafe { view([address, count]) }.get(start as usize..end as usize);
+    let [address, count] = part.map_or([0, 0], handle);
+    let result = [address, count, part.is_some().into()];
+    unsafe { out.cast::<[u64; 3]>().write(result) };
+    0
+}
+
+/// The character at a character offset, and whether there is one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_rune_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, at] = unsafe { args.cast::<[u64; 3]>().read() };
+    let text = unsafe { view([address, count]) };
+    // Read no further than the character, so an early one is cheap in a long
+    // text. Every byte but a continuation starts a character.
+    let mut starts = (0..text.len()).filter(|&at| text[at] & 0xc0 != 0x80);
+    // A negative offset is larger than any text.
+    let found = starts.nth(at as usize).and_then(|start| {
+        let end = starts.next().unwrap_or(text.len());
+        str::from_utf8(&text[start..end]).ok()?.chars().next()
+    });
+    let word = found.map_or(0, |rune| u32::from(rune).into());
+    unsafe { out.cast::<[u64; 2]>().write([word, found.is_some().into()]) };
     0
 }

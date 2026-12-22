@@ -81,9 +81,10 @@ pub(super) enum Leaves {
         tables: bool,
         /// Collections with String or Rune fields, and Rune scalars.
         rows: bool,
-        /// Variant payloads, also of opaque types, hold any admitted lane.
+        /// Variant payloads, also of opaque types, hold any admitted lane,
+        /// including bytes.
         values: bool,
-        /// Bytes, native strings, I/O errors and handles of ordered effects.
+        /// Native strings, I/O errors and handles of ordered effects.
         host: bool,
     },
 }
@@ -163,7 +164,9 @@ impl Shape {
             Kind::String => Self::Leaf(Type::TEXT),
             // Any argument that is not UTF-8 has an injective text form.
             Kind::NativeString if host => Self::Leaf(Type::TEXT),
-            Kind::Bytes if host => Self::Leaf(Type::BYTES),
+            Kind::Bytes if values => Self::Leaf(Type::BYTES),
+            // The offset of the first invalid byte.
+            Kind::Utf8Error if values => Self::Leaf(Type::I64),
             Kind::IoError if host => Self::Error,
             _ if host && super::effects::held(kind) => Self::Handle,
             Kind::Tuple(fields) => {

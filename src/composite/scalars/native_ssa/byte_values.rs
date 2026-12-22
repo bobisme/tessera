@@ -1,0 +1,106 @@
+//! Admit operations between String and Bytes, and the elements and slices of
+//! both. A String counts characters and Bytes counts bytes.
+use super::{sequence, *};
+use crate::{
+    FailureClass,
+    composite::scalars::{ByteOp, TextOp},
+    native_ssa::{bytes::Helper, text::Helper as TextHelper},
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Operation {
+    /// The bytes of a text, which the result borrows.
+    Encode(FunctionId),
+    /// The text that valid bytes hold, which the result borrows.
+    Decode(FunctionId),
+    DecodeChunk {
+        callee: FunctionId,
+        carry: usize,
+        refused: SiteId,
+    },
+    Length,
+    Index {
+        callee: FunctionId,
+        offset: usize,
+        bounds: SiteId,
+    },
+    Slice {
+        callee: FunctionId,
+        range: [usize; 2],
+        bounds: SiteId,
+        /// Set for a String, whose helper also reports invalid UTF-8.
+        invalid: Option<SiteId>,
+    },
+    /// The text of a successful decode, or the fallback.
+    Or(usize),
+    ErrorOffset(SiteId),
+}
+
+pub(super) fn operation(
+    plan: &Plan,
+    step: &Step,
+    origin: &Origin,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Option<Operation>, ExecutionFailure> {
+    let ScalarOp::Text(op, args) = step.op else {
+        return Ok(None);
+    };
+    let input = &plan.slots[step.src];
+    let site = |module: &mut Module, class, message: Option<&str>| {
+        sequence::site(module, origin, class, step.op.name(), message)
+    };
+    let mut declare = |helper: Helper, module: &mut Module| {
+        helper.declare(module, contracts).map_err(invalid_ssa)
+    };
+    Ok(Some(match (op, input, args) {
+        (TextOp::Encode, Kind::String, _) => Operation::Encode(declare(Helper::Encode, module)?),
+        (TextOp::Decode, Kind::Bytes, _) => Operation::Decode(declare(Helper::Decode, module)?),
+        (TextOp::ByteStorage(ByteOp::DecodeChunk), Kind::Bytes, [Some(carry), None]) => {
+            let class = FailureClass::HostAbort;
+            Operation::DecodeChunk {
+                callee: declare(Helper::DecodeChunk, module)?,
+                carry,
+                refused: site(module, class, Some(sequence::REFUSED))?,
+            }
+        }
+        (TextOp::Length, Kind::Bytes, _) => Operation::Length,
+        (TextOp::Index, Kind::String | Kind::Bytes, [Some(offset), None]) => {
+            let helper = if *input == Kind::String {
+                Helper::Rune
+            } else {
+                Helper::Get
+            };
+            Operation::Index {
+                callee: declare(helper, module)?,
+                offset,
+                bounds: site(module, FailureClass::Bounds, None)?,
+            }
+        }
+        (TextOp::Slice, Kind::Bytes, [Some(start), Some(end)]) => Operation::Slice {
+            callee: declare(Helper::Slice, module)?,
+            range: [start, end],
+            bounds: site(module, FailureClass::Bounds, None)?,
+            invalid: None,
+        },
+        (TextOp::Slice, Kind::String, [Some(start), Some(end)]) => Operation::Slice {
+            callee: TextHelper::Slice
+                .declare(module, contracts)
+                .map_err(invalid_ssa)?,
+            range: [start, end],
+            bounds: site(module, FailureClass::Bounds, None)?,
+            invalid: Some(site(
+                module,
+                FailureClass::Precondition,
+                Some("invalid UTF-8 runtime input"),
+            )?),
+        },
+        (TextOp::GetOr, _, [Some(fallback), None]) => Operation::Or(fallback),
+        (TextOp::ErrorOffset, ..) => Operation::ErrorOffset(site(
+            module,
+            step.op.failure_class(),
+            Some("successful UTF-8 decode has no error offset"),
+        )?),
+        _ => return Ok(None),
+    }))
+}

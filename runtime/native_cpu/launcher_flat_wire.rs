@@ -16,6 +16,9 @@ pub const TEXT_FEATURE: &str = "flat-text";
 /// Variants, Result, nested products and refined Int at either side of the
 /// entry, the shape diagnostic, and the text helpers that build such values.
 pub const VALUES_FEATURE: &str = "flat-values";
+/// Bytes on either side of an entry without effects, Bytes arguments,
+/// Utf8Error, and the helpers between String and Bytes.
+pub const BYTES_FEATURE: &str = "flat-bytes";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
@@ -26,6 +29,7 @@ const RUNE: u8 = 14;
 const BYTES: u8 = 15;
 const IO_ERROR: u8 = 16;
 const CHUNKS: u8 = 17;
+const UTF8_ERROR: u8 = 18;
 /// Introduces a general layout, or marks an argument that has one.
 const VALUES: u8 = 21;
 const UNIT: u8 = 22;
@@ -92,6 +96,8 @@ pub enum Kind {
     IoError,
     /// A byte sequence held by the invocation.
     Chunks,
+    /// The offset of the first invalid byte.
+    Utf8Error,
 }
 
 impl Kind {
@@ -107,6 +113,7 @@ impl Kind {
             Self::Bytes => BYTES,
             Self::IoError => IO_ERROR,
             Self::Chunks => CHUNKS,
+            Self::Utf8Error => UTF8_ERROR,
             Self::Rows(container, key, value) => {
                 ROWS | (container as u8) << 4 | value.map_or(0, |v| v as u8) << 2 | key as u8
             }
@@ -122,6 +129,7 @@ impl Kind {
             BYTES => Self::Bytes,
             IO_ERROR => Self::IoError,
             CHUNKS => Self::Chunks,
+            UTF8_ERROR => Self::Utf8Error,
             _ if tag & 0xc0 == ROWS => {
                 let key = RowField::decode(tag & 3)?;
                 let value = match tag >> 2 & 3 {
@@ -164,6 +172,7 @@ impl Kind {
             Self::Bytes => "Bytes",
             Self::IoError => "IOError",
             Self::Chunks => "Seq Bytes",
+            Self::Utf8Error => "Utf8Error",
         })
     }
 
@@ -182,7 +191,7 @@ impl Kind {
 
     /// Whether only an invocation with effects makes this value.
     pub fn needs_host(self) -> bool {
-        matches!(self, Self::Bytes | Self::IoError | Self::Chunks)
+        matches!(self, Self::IoError | Self::Chunks)
     }
 
     /// Whether only a launcher with [`TEXT_FEATURE`] decodes this tag.
@@ -193,7 +202,7 @@ impl Kind {
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
-            Self::Rune | Self::IoError | Self::Chunks => 1,
+            Self::Rune | Self::IoError | Self::Chunks | Self::Utf8Error => 1,
             _ => 2,
         }
     }
@@ -666,19 +675,31 @@ impl<'a> Metadata<'a> {
             }
     }
 
-    /// Whether an argument holds a value that only an effect makes, or a
-    /// result does.
-    pub fn needs_host(&self) -> [bool; 2] {
+    /// Whether an argument, or the result, has a lane that `test` accepts.
+    fn holds(&self, test: impl Fn(Kind) -> bool) -> [bool; 2] {
         let holds = |value: &Value<'_>| {
             let mut found = false;
-            value.lanes(&mut |kind| found |= kind.is_some_and(Kind::needs_host));
+            value.lanes(&mut |kind| found |= kind.is_some_and(&test));
             found
         };
         [
             self.params.iter().any(holds),
-            matches!(self.result, Output::Single(kind) if kind.needs_host())
+            matches!(self.result, Output::Single(kind) if test(kind))
                 || self.result.values().any(holds),
         ]
+    }
+
+    /// Whether an argument holds a value that only an effect makes, or a
+    /// result does.
+    pub fn needs_host(&self) -> [bool; 2] {
+        self.holds(Kind::needs_host)
+    }
+
+    /// Whether a launcher without [`BYTES_FEATURE`] would reject it. With
+    /// effects, such a launcher already publishes Bytes.
+    pub fn needs_bytes(&self, provider: bool) -> bool {
+        let [argument, result] = self.holds(|kind| kind == Kind::Bytes);
+        argument || result && !provider || self.holds(|kind| kind == Kind::Utf8Error) != [false; 2]
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.

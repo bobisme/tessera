@@ -59,6 +59,7 @@ pub(super) enum Operation<'a> {
         mapper: &'a Block,
     },
     Repeat(Repeat<'a>),
+    Bytes(byte_values::Operation),
 }
 
 /// How two values of one lane compare. The kind decides this at compile time:
@@ -390,7 +391,10 @@ pub(super) fn operation<'a>(
                 invalid: invalid(module)?,
             })
         }
-        _ => return Ok(None),
+        _ => {
+            let op = byte_values::operation(plan, step, origin, module, contracts)?;
+            return Ok(op.map(Operation::Bytes));
+        }
     }))
 }
 
@@ -414,5 +418,6 @@ pub(super) fn joins(op: &ScalarOp) -> bool {
             | ScalarOp::Repeat(_)
             | ScalarOp::WithFile { .. }
             | ScalarOp::Sum(Sum::GetOr(_))
+            | ScalarOp::Text(TextOp::GetOr, _)
     )
 }

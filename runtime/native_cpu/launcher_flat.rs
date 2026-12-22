@@ -185,6 +185,7 @@ fn pair(value: &Value, expected: impl FnOnce() -> String) -> Result<&[Value], St
 enum Input {
     Words(Vec<i64>),
     Rows(Block),
+    Bytes(Vec<u8>),
 }
 
 fn cell(field: RowField, value: &Value) -> Result<Cell<'_>, String> {
@@ -395,6 +396,20 @@ fn admit(
             Cell::Word(rune) => rune as u64,
             Cell::Text(_) => return Err(expected()),
         }),
+        Kind::Bytes => {
+            let byte = |item: &Value| u8::try_from(item.as_u64()?).ok();
+            let items = value.as_array().ok_or_else(expected)?;
+            let bytes: Option<Vec<_>> = items.iter().map(byte).collect();
+            let bytes = bytes.ok_or_else(expected)?;
+            args.extend([bytes.as_ptr() as u64, bytes.len() as u64]);
+            spans.push(Input::Bytes(bytes));
+        }
+        Kind::Utf8Error => {
+            let name = kind.stock_name();
+            return Err(format!(
+                "{name} must be constructed inside a Tessera program"
+            ));
+        }
         Kind::Rows(container, key, item) => {
             let block = admit_rows(container, key, item, value).ok_or_else(expected)??;
             args.extend(block.handle());
@@ -509,6 +524,7 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
         Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
         Kind::Bytes => Some(format!("{:?}", TextOwner::admit(result)?.bytes())),
         Kind::Rune => format_rune(result[0]),
+        Kind::Utf8Error => Some(format_utf8_error(result[0])),
         Kind::Rows(container, key, value) => format_rows(
             container,
             key,
@@ -573,6 +589,10 @@ fn format_rune(word: u64) -> Option<String> {
     Some(format!("{rune:?}"))
 }
 
+fn format_utf8_error(offset: u64) -> String {
+    format!("Utf8Error(byteOffset: {offset})")
+}
+
 fn format_rows(
     container: Container,
     key: RowField,
@@ -621,6 +641,7 @@ impl Leaf {
         match (self, kind) {
             (Self::Word(word), Kind::Scalar(kind)) => format_result(kind, *word),
             (Self::Word(word), Kind::Rune) => format_rune(*word),
+            (Self::Word(word), Kind::Utf8Error) => Some(format_utf8_error(*word)),
             (Self::Text(owner), Kind::STRING) => owner.as_ref()?.format(),
             (Self::Text(owner), Kind::Bytes) => Some(format!("{:?}", owner.as_ref()?.bytes())),
             (Self::Shown(text), _) => text.clone(),

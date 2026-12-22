@@ -168,6 +168,25 @@ advance(file, total) ←
 ",
         &["0", "2", "4", "5", "9"],
     ),
+    // Views of text made in this invocation cross printing and failures.
+    (
+        "text-bytes",
+        "main(n) : Int → Result (String, Bytes) String ←
+  made ← f\"é{n}日\"
+  raw ← encodeUtf8(made)
+  part ← slice(n, length(raw), raw)
+  size ← length(part)
+  _ ← mapErr(ignored ↦ \"print\", print(f\"{size}\\n\"))?
+  text ← mapErr(ignored ↦ badAt(part), decodeUtf8(part))?
+  _ ← mapErr(ignored ↦ \"print\", print(text))?
+  Ok((slice(0, 1, text), part))
+
+badAt(part) : Bytes → String ←
+  at ← utf8ErrorOffset(decodeUtf8(part))
+  f\"bad at {at}\"
+",
+        &["0", "1", "2", "3", "6", "7", "-1"],
+    ),
     (
         "inputs",
         "main(s, xs, o) : String × Seq String × Option Int → Result ⟨s: String ∥ xs: Seq String⟩ String ←

@@ -7,7 +7,7 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
-#[cfg(feature = "ordered-provider")]
+#[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
 mod bytes_v1;
 #[cfg(feature = "ordered-provider")]
 #[path = "effects_v1.rs"]

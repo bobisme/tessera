@@ -896,3 +896,76 @@ fn text_borrowed_from_rows_cannot_be_published() {
         StorageProblem::InvalidContract(_)
     ));
 }
+
+/// A module that allocates `owner`, views it as `view`, moves it through a
+/// block edge and reads the view there before or after the release.
+fn moved_view(owner: Type, view: Type, owned: ResultMode, early: bool) -> Fixture {
+    let mut f = Fixture::default();
+    let allocate = f.declare("allocate", vec![], vec![owner], vec![], vec![owned], false);
+    let release = vec![Param::Release(Owner::Unique)];
+    let release = f.declare("release", vec![owner], vec![], release, vec![], false);
+    let results = vec![ResultMode::View(0)];
+    let borrow = f.declare(
+        "view",
+        vec![owner],
+        vec![view],
+        vec![Param::Read],
+        results,
+        false,
+    );
+    let read = f.declare("read", vec![view], vec![], vec![Param::Read], vec![], false);
+    let id = f.declare("move", vec![], vec![], vec![], vec![], false);
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let value = one(b, entry, Op::Call(allocate, vec![]))?;
+            let part = one(b, entry, Op::Call(borrow, vec![value]))?;
+            let next = b.block(&[owner], plain())?;
+            end(b, entry, Terminator::Jump(Edge::new(next, [value])))?;
+            let mut last = [(release, b.params(next)?[0]), (read, part)];
+            if !early {
+                last.reverse();
+            }
+            for (callee, value) in last {
+                b.emit(next, Op::Call(callee, vec![value]), plain())?;
+            }
+            end(b, next, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f
+}
+
+#[test]
+fn text_and_bytes_view_each_other_until_their_owner_ends() {
+    let (text, bytes) = (
+        crate::native_ssa::text::OWNED_TEXT,
+        crate::native_ssa::bytes::OWNED,
+    );
+    for (owner, view, owned) in [
+        (Type::TEXT, Type::BYTES, text),
+        (Type::BYTES, Type::TEXT, bytes),
+        (Type::BYTES, Type::BYTES, bytes),
+    ] {
+        moved_view(owner, view, owned, false).verify().unwrap();
+        assert!(matches!(
+            moved_view(owner, view, owned, true)
+                .verify()
+                .unwrap_err()
+                .kind,
+            StorageProblem::DeadBuffer(_)
+        ));
+    }
+    // Words are neither.
+    for (owner, view, owned) in [
+        (BUFFER, Type::BYTES, crate::native_ssa::sequence::OWNED),
+        (Type::BYTES, Type::ROWS, bytes),
+    ] {
+        assert!(matches!(
+            moved_view(owner, view, owned, false)
+                .verify()
+                .unwrap_err()
+                .kind,
+            StorageProblem::InvalidContract(_)
+        ));
+    }
+}
