@@ -1,0 +1,25 @@
+checkRequiredOptions(requiredOptions: Seq String) → Result Unit String ←
+  if length(requiredOptions) > 0 then Err(missingOptions(requiredOptions)) else Ok(())
+
+missingOptions(requiredOptions: Seq String) → String ←
+  start ← ""
+  fold((buff, option) ↦ f"{buff}{option}", start, requiredOptions)
+
+throwsMissingOption(requiredOptions: Seq String) → Bool ←
+  match checkRequiredOptions(requiredOptions)
+    Ok(_) → false
+    Err(_) → true
+
+test "BugsTest.test13935"
+  directions ← "[-l go left, -r go right]"
+  assert throwsMissingOption([directions])
+  assert not(throwsMissingOption([]))
+
+test "ParseRequiredTest.testWithRequiredOption"
+  assert not(throwsMissingOption([]))
+
+test "ParseRequiredTest.testOptionAndRequiredOption"
+  assert not(throwsMissingOption([]))
+
+test "ParseRequiredTest.testMissingRequiredOption"
+  assert throwsMissingOption(["b"])

@@ -1,0 +1,20 @@
+{
+  "id": "codec-2",
+  "project": "Codec",
+  "url": "https://github.com/apache/commons-codec/commit/b8c2d9d9dc9aab45f83cf49ac93cfa8546e4c08e",
+  "function": "Base64.encode(byte[], int, int)",
+  "summary": "Encoding empty input with a line length wrote a line separator although nothing had been encoded.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The mutable Base64 object is a record passed to and returned from encode. Unused fields (encodeSize, readPos) are left out.",
+    "The byte buffer is an immutable String, since encoded output is ASCII, and pos is its length. Buffer allocation and resizing disappear. Draining the buffer empties the string, which matches pos being reset when Java allocates a new buffer.",
+    "inPos is left out: every caller passes the start of the array, or a block of its own.",
+    "Shifts and masks are quotient, multiplication and remainder. x keeps only its low 24 bits, because Java int overflow is harmless there while Tessera arithmetic is checked.",
+    "Writing one character is the function put, and the padding condition is evaluated once.",
+    "The loop body, the end-of-input branch and the four-character group are separate functions.",
+    "Streams are not ported. Test helpers make the encode calls the streams make: one block, or one byte at a time, drained after each call, then end of input. The decoding and repeated wrapping parts of the stream tests are left out.",
+    "The two input stream helpers are the same, because reading by byte or by chunk makes the same encode calls.",
+    "testEncodeDecodeSmall and testEncodeDecodeRandom use random data and are left out. The first 8 rows of testSingletons complete the 25 cases."
+  ]
+}

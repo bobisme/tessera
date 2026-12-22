@@ -1,0 +1,90 @@
+use std.seq as seq
+
+isLetter(rune: Rune) → Bool ← 'A' ≤ rune ≤ 'Z' or 'a' ≤ rune ≤ 'z'
+isParameter(rune: Rune) → Bool ← rune = ';' or '0' ≤ rune ≤ '9'
+
+# The end of a match of \x1b\[[;\d]*[A-Za-z] that starts at `start`.
+matchAnsi(data: Seq Rune, start: Int) → Option Int ←
+  if start + 1 < length(data) and data[start] = '\u{1b}' and data[start + 1] = '[' then matchTail(data, start + 2) else None()
+
+matchTail(data: Seq Rune, start: Int) → Option Int ←
+  letter ← foldWhile((i, _) ↦ if i < length(data) and isParameter(data[i]) then Continue(i + 1) else Stop(i), start, data)
+  if letter < length(data) and isLetter(data[letter]) then Some(letter + 1) else None()
+
+type Stripping ← ⟨kept: Seq Rune ∥ next: Int ∥ found: Bool⟩
+
+stripRune(data: Seq Rune, state: Stripping, i: Int) → Stripping ←
+  match matchAnsi(data, i)
+    _ if i < state.next → state
+    Some(end) → ⟨state ∥ next: end ∥ found: true⟩
+    None → ⟨state ∥ kept: seq.append(state.kept, slice(i, i + 1, data)) ∥ next: i + 1⟩
+
+strip(data: String) → Stripping ←
+  runes ← toRunes(data)
+  fold((state, i) ↦ stripRune(runes, state, i), ⟨kept: [] ∥ next: 0 ∥ found: false⟩, seq.mapIndexed((i, _) ↦ i, runes))
+
+ansiRemoved(data: String) → Seq Rune ← strip(data).kept
+ansiSearch(data: String) → Bool ← strip(data).found
+
+isWide(ch: Rune) → Bool ←
+  match ()
+    _ if ch < '\u{1100}' → false
+    _ if ch ≤ '\u{115f}' or '\u{2e80}' ≤ ch ≤ '\u{303e}' or '\u{3041}' ≤ ch ≤ '\u{a4cf}' → true
+    _ if '\u{ac00}' ≤ ch ≤ '\u{d7a3}' or '\u{f900}' ≤ ch ≤ '\u{faff}' or '\u{fe30}' ≤ ch ≤ '\u{fe6f}' → true
+    _ if '\u{ff01}' ≤ ch ≤ '\u{ff60}' or '\u{ffe0}' ≤ ch ≤ '\u{ffe6}' → true
+    _ → '\u{1f300}' ≤ ch ≤ '\u{1f64f}' or '\u{1f900}' ≤ ch ≤ '\u{1f9ff}' or '\u{20000}' ≤ ch ≤ '\u{3fffd}'
+
+textWidth(s: Seq Rune) → Int ← sum(map(ch ↦ if isWide(ch) then 2 else 1, s))
+
+## The real on-screen length of a string which may contain
+## ANSI control codes and wide chars.
+dispLen(data: String) → Int ← textWidth(ansiRemoved(data))
+
+# Carefully delete one char at a time.
+dropToWidth(data: String, width: Int) → String ←
+  foldWhile((rest, _) ↦ if dispLen(rest) > width then Continue(slice(0, length(rest) - 1, rest)) else Stop(rest), data, toRunes(data))
+
+## Trim a string which may contain ANSI control characters.
+dispTrim(data: String, width: Int) → String ←
+  if length(data) = dispLen(data) then slice(0, if width < length(data) then width else length(data), data) else trimAnsi(data, width)
+
+trimAnsi(data: String, width: Int) → String ←
+  ansiPresent ← ansiSearch(data)
+  trimmed ← dropToWidth(data, width)
+  # Assume ANSI reset is required.
+  if ansiPresent and ansiSearch(trimmed) then withReset(trimmed) else trimmed
+
+withReset(data: String) → String ←
+  if endsWith(data, "\u{1b}[0m") then data else f"{data}\u{1b}[0m"
+
+endsWith(data: String, suffix: String) → Bool ←
+  length(data) ≥ length(suffix) and slice(length(data) - length(suffix), length(data), data) = suffix
+
+test "format meter"
+  assert dispTrim("desc:   0%|                                | 0/1000 [00:13<?, ?it/s]", 68) = "desc:   0%|                                | 0/1000 [00:13<?, ?it/s]"
+  assert dispTrim(" 23%|###6            | 231/1000 [06:32<21:44,  1.70s/it]", 56) = " 23%|###6            | 231/1000 [06:32<21:44,  1.70s/it]"
+  assert dispTrim("************          $$$$$$$$$$", 10) = "**********"
+  assert dispTrim("************          $$$$$$$$$$", 20) = "************        "
+  assert dispTrim("************          $$$$$$$$$$", 30) = "************          $$$$$$$$"
+
+test "format meter: escape before the trim zone"
+  assert dispTrim("*****\u{1b}[22m****\u{1b}[0m***          $$$$$$$$$$", 10) = "*****\u{1b}[22m****\u{1b}[0m*\u{1b}[0m"
+
+test "format meter: escape at the trim zone"
+  assert dispTrim("*****\u{1b}[22m*****\u{1b}[0m**          $$$$$$$$$$", 10) = "*****\u{1b}[22m*****\u{1b}[0m"
+
+test "format meter: escape after the trim zone"
+  assert dispTrim("*****\u{1b}[22m******\u{1b}[0m*          $$$$$$$$$$", 10) = "*****\u{1b}[22m*****\u{1b}[0m"
+
+test "format meter: bar size"
+  assert dispTrim(" 20%|▏|20/100", 13) = " 20%|▏|20/100"
+  assert dispTrim(" 20%|▍ |20/100", 14) = " 20%|▍ |20/100"
+
+test "format meter: wide characters"
+  assert dispTrim("ｆｕｌｌｗｉｄｔｈ:   0%|                  | 0/1000 [00:13<?, ?it/s]", 68) = "ｆｕｌｌｗｉｄｔｈ:   0%|                  | 0/1000 [00:13<?, ?it/s]"
+  assert dispTrim("ニッポン [ﾆｯﾎﾟﾝ]:   0%|                    | 0/1000 [00:13<?, ?it/s]", 68) = "ニッポン [ﾆｯﾎﾟﾝ]:   0%|                    | 0/1000 [00:13<?, ?it/s]"
+
+test "format meter: one side"
+  assert dispTrim("▍ ", 2) = "▍ "
+  assert dispTrim(" 20%|▍ ", 7) = " 20%|▍ "
+  assert dispTrim("▏|test", 6) = "▏|test"

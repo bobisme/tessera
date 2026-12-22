@@ -1,0 +1,22 @@
+{
+  "id": "youtube-dl-12",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/e118a8794ffe5a3a414afd489726f34d753b0b23",
+  "function": "_build_format_filter",
+  "summary": "A negated string operator returned `not str_op` without calling it, so it rejected every format.",
+  "upstreamTests": 18,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "Python's dynamic values are a variant type; None is Missing. Floats and other types are left out.",
+    "Raised exceptions are returned as Err with a shortened message.",
+    "The unit table's entries are generated in upstream order. A size past 64 bits stops the program instead of giving a big integer. The word-boundary check after a unit is ASCII only.",
+    "_build_format_filter returns a closure; formatFilter takes the filter and the format together.",
+    "The always-true function object in `not str_op` is written as the constant false that it evaluates to.",
+    "Size: about 75 nonblank original lines without the 63 rows of the parse_filesize unit table, which are data.",
+    "Upstream tests run the whole downloader. Here small test helpers, best and all, apply the filters in order and take the last or every remaining format, and ExtractorError is a Missing result.",
+    "Filters are written without spaces and brackets, as the format parser passes them on.",
+    "Five other upstream tests that use filters inside larger format expressions (such as bestvideo[ext=mp4]+bestaudio) are left out, because they need the format parser and selector."
+  ]
+}

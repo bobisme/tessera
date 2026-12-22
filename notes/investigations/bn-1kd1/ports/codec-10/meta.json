@@ -1,0 +1,19 @@
+{
+  "id": "codec-10",
+  "project": "Codec",
+  "url": "https://github.com/apache/commons-codec/commit/41c68e9ef470696009d72133c7f05a20e2728e34",
+  "function": "Caverphone.caverphone",
+  "summary": "The rule for a final \"mb\" was applied at the start of the word instead, so words starting or ending in \"mb\" got the wrong code.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Tessera has no regular expressions. Each replaceAll call is a helper chosen by the shape of its pattern: a literal, \"^literal\", \"literal$\", \"letter+\", \"^[aeiou]\", \"[aeiou]\" or \"[^a-z]\".",
+    "The fix changes the pattern \"^mb\" to \"mb$\", which here changes which helper is called.",
+    "Tessera locals cannot be reassigned, so each assignment to txt has a numbered name.",
+    "The null check is left out, because a String cannot be null. The empty check stays, and the rest of the body is a separate function.",
+    "text.lower uses the default Unicode mapping, as toLowerCase(Locale.ENGLISH) does.",
+    "The commented-out rules of version 1.0 and the \"2.0 only\" notes are left out.",
+    "The upstream comment on step 7 says \"first six characters\" although the code takes ten; the port says ten.",
+    "Tests are the first 25 words of CaverphoneTest in file order."
+  ]
+}

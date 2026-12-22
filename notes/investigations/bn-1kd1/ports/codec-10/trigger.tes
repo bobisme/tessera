@@ -1,0 +1,148 @@
+use std.text as text
+
+caverphone(txt: String) → String ←
+  if length(txt) = 0 then "1111111111" else encodeText(txt)
+
+encodeText(txt: String) → String ←
+  # 1. Convert to lowercase
+  txt1 ← text.lower(txt)
+  # 2. Remove anything not A-Z
+  txt2 ← keepLetters(txt1)
+  # 2.5. Remove final e
+  txt3 ← replaceEnd("e", "", txt2)
+  # 3. Handle various start options
+  txt4 ← replaceStart("cough", "cou2f", txt3)
+  txt5 ← replaceStart("rough", "rou2f", txt4)
+  txt6 ← replaceStart("tough", "tou2f", txt5)
+  txt7 ← replaceStart("enough", "enou2f", txt6)
+  txt8 ← replaceStart("trough", "trou2f", txt7)
+  txt9 ← replaceStart("gn", "2n", txt8)
+  txt10 ← replaceEnd("mb", "m2", txt9)
+  # 4. Handle replacements
+  txt11 ← replaceAll("cq", "2q", txt10)
+  txt12 ← replaceAll("ci", "si", txt11)
+  txt13 ← replaceAll("ce", "se", txt12)
+  txt14 ← replaceAll("cy", "sy", txt13)
+  txt15 ← replaceAll("tch", "2ch", txt14)
+  txt16 ← replaceAll("c", "k", txt15)
+  txt17 ← replaceAll("q", "k", txt16)
+  txt18 ← replaceAll("x", "k", txt17)
+  txt19 ← replaceAll("v", "f", txt18)
+  txt20 ← replaceAll("dg", "2g", txt19)
+  txt21 ← replaceAll("tio", "sio", txt20)
+  txt22 ← replaceAll("tia", "sia", txt21)
+  txt23 ← replaceAll("d", "t", txt22)
+  txt24 ← replaceAll("ph", "fh", txt23)
+  txt25 ← replaceAll("b", "p", txt24)
+  txt26 ← replaceAll("sh", "s2", txt25)
+  txt27 ← replaceAll("z", "s", txt26)
+  txt28 ← replaceStartVowel("A", txt27)
+  txt29 ← replaceVowels("3", txt28)
+  txt30 ← replaceAll("j", "y", txt29)
+  txt31 ← replaceStart("y3", "Y3", txt30)
+  txt32 ← replaceStart("y", "A", txt31)
+  txt33 ← replaceAll("y", "3", txt32)
+  txt34 ← replaceAll("3gh3", "3kh3", txt33)
+  txt35 ← replaceAll("gh", "22", txt34)
+  txt36 ← replaceAll("g", "k", txt35)
+  txt37 ← replaceRuns("s", "S", txt36)
+  txt38 ← replaceRuns("t", "T", txt37)
+  txt39 ← replaceRuns("p", "P", txt38)
+  txt40 ← replaceRuns("k", "K", txt39)
+  txt41 ← replaceRuns("f", "F", txt40)
+  txt42 ← replaceRuns("m", "M", txt41)
+  txt43 ← replaceRuns("n", "N", txt42)
+  txt44 ← replaceAll("w3", "W3", txt43)
+  txt45 ← replaceAll("wh3", "Wh3", txt44)
+  txt46 ← replaceEnd("w", "3", txt45)
+  txt47 ← replaceAll("w", "2", txt46)
+  txt48 ← replaceStart("h", "A", txt47)
+  txt49 ← replaceAll("h", "2", txt48)
+  txt50 ← replaceAll("r3", "R3", txt49)
+  txt51 ← replaceEnd("r", "3", txt50)
+  txt52 ← replaceAll("r", "2", txt51)
+  txt53 ← replaceAll("l3", "L3", txt52)
+  txt54 ← replaceEnd("l", "3", txt53)
+  txt55 ← replaceAll("l", "2", txt54)
+  # 5. Handle removals
+  txt56 ← replaceAll("2", "", txt55)
+  txt57 ← replaceEnd("3", "A", txt56)
+  txt58 ← replaceAll("3", "", txt57)
+  # 6. put ten 1s on the end
+  padded ← f"{txt58}1111111111"
+  # 7. take the first ten characters as the code
+  slice(0, 10, padded)
+
+replaceAll(pattern: String, replacement: String, txt: String) → String ←
+  match text.split(txt, pattern)
+    Ok(parts) → fold((all, part) ↦ f"{all}{replacement}{part}", parts[0], slice(1, length(parts), parts))
+    Err(_) → txt
+
+# Replace the pattern "^start".
+replaceStart(start: String, replacement: String, txt: String) → String ←
+  size ← length(start)
+  if length(txt) ≥ size and slice(0, size, txt) = start then join(replacement, slice(size, length(txt), txt)) else txt
+
+# Replace the pattern "end$".
+replaceEnd(end: String, replacement: String, txt: String) → String ←
+  at ← length(txt) - length(end)
+  if at ≥ 0 and slice(at, length(txt), txt) = end then join(slice(0, at, txt), replacement) else txt
+
+# Replace the pattern "letter+".
+replaceRuns(letter: String, replacement: String, txt: String) → String ←
+  match text.split(txt, letter)
+    Ok(parts) → fold((all, i) ↦ addRunPart(replacement, parts, all, i), parts[0], positions(parts))
+    Err(_) → txt
+
+# An empty piece between two letters continues the run before it.
+addRunPart(replacement: String, parts: Seq String, all: String, i: Int) → String ←
+  match i > 1 and parts[i - 1] = ""
+    true → join(all, parts[i])
+    false → join(join(all, replacement), parts[i])
+
+positions(parts: Seq String) → Seq Int ← scan((i, _) ↦ i + 1, 0, slice(1, length(parts), parts))
+
+replaceStartVowel(replacement: String, txt: String) → String ←
+  if length(txt) > 0 and isVowel(txt[0]) then join(replacement, slice(1, length(txt), txt)) else txt
+
+replaceVowels(replacement: String, txt: String) → String ←
+  fold((all, rune) ↦ if isVowel(rune) then join(all, replacement) else f"{all}{rune}", "", toRunes(txt))
+
+keepLetters(txt: String) → String ←
+  fold((all, rune) ↦ if 'a' ≤ rune ≤ 'z' then f"{all}{rune}" else all, "", toRunes(txt))
+
+isVowel(rune: Rune) → Bool ←
+  rune = 'a' or rune = 'e' or rune = 'i' or rune = 'o' or rune = 'u'
+
+join(left: String, right: String) → String ← f"{left}{right}"
+
+test caverphone
+  "add": "add" ⇒ "AT11111111"
+  "aid": "aid" ⇒ "AT11111111"
+  "at": "at" ⇒ "AT11111111"
+  "art": "art" ⇒ "AT11111111"
+  "eat": "eat" ⇒ "AT11111111"
+  "earth": "earth" ⇒ "AT11111111"
+  "head": "head" ⇒ "AT11111111"
+  "hit": "hit" ⇒ "AT11111111"
+  "hot": "hot" ⇒ "AT11111111"
+  "hold": "hold" ⇒ "AT11111111"
+  "hard": "hard" ⇒ "AT11111111"
+  "heart": "heart" ⇒ "AT11111111"
+  "it": "it" ⇒ "AT11111111"
+  "out": "out" ⇒ "AT11111111"
+  "old": "old" ⇒ "AT11111111"
+  "Stevenson": "Stevenson" ⇒ "STFNSN1111"
+  "Peter": "Peter" ⇒ "PTA1111111"
+  "Cailean": "Cailean" ⇒ "KLN1111111"
+  "Calan": "Calan" ⇒ "KLN1111111"
+  "Calen": "Calen" ⇒ "KLN1111111"
+  "Callahan": "Callahan" ⇒ "KLN1111111"
+  "Callan": "Callan" ⇒ "KLN1111111"
+  "Callean": "Callean" ⇒ "KLN1111111"
+  "Carleen": "Carleen" ⇒ "KLN1111111"
+  "Carlen": "Carlen" ⇒ "KLN1111111"
+
+test "testEndMb"
+  assert caverphone("mb") = "M111111111"
+  assert caverphone("mbmb") = "MPM1111111"

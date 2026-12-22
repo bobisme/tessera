@@ -1,0 +1,73 @@
+use std.text as text
+
+type Summary ← ⟨group: String ∥ count: Int ∥ mean: Real ∥ median: Real ∥ stddev: Real ∥ min: Real ∥ max: Real⟩
+type Change ← ⟨group: String ∥ before: Option Real ∥ after: Option Real⟩
+## A CSV table with one line per group.
+summaryTable(rows) : Seq Summary → String ←
+  table("group,count,mean,median,stddev,min,max", map(summaryLine, rows))
+
+summaryLine(row) : Summary → String ←
+  group ← quoted(row.group)
+  f"{group},{row.count},{row.mean},{row.median},{row.stddev},{row.min},{row.max}"
+
+## A CSV table of medians. `change` is a percentage of the first median. It is
+## empty if either median is missing, or the first is zero.
+changeTable(rows) : Seq Change → String ←
+  table("group,before,after,change,status", map(changeLine, rows))
+
+changeLine(row) : Change → String ←
+  group ← quoted(row.group)
+  match (row.before, row.after)
+    (Some(before), Some(after)) →
+      change ← percent(before, after)
+      f"{group},{before},{after},{change},both"
+    (Some(before), None) → f"{group},{before},,,only before"
+    (None, Some(after)) → f"{group},,{after},,only after"
+    _ → group
+
+percent(before, after) : Real × Real → String ←
+  if before = 0 then "" else shown((after - before) ÷ (if before < 0 then 0 - before else before) × 100)
+
+shown(x) : Real → String ← f"{x}"
+
+table(header, lines) : String × Seq String → String ←
+  fold((all, line) ↦ f"{all}\n{line}", header, lines)
+
+quoted(field) : String → String ←
+  special ← has(field, ",") or has(field, "\"") or has(field, "\n") or has(field, "\r")
+  if special then wrap(split(field, "\"")) else field
+
+wrap(parts) : Seq String → String ←
+  inner ← fold((all, part) ↦ f"{all}\"\"{part}", parts[0], slice(1, length(parts), parts))
+  f"\"{inner}\""
+
+has(field, part) : String × String → Bool ← length(split(field, part)) > 1
+
+# The separators used here are never empty, the only case text.split rejects.
+split(field, separator) : String × String → Seq String ←
+  match text.split(field, separator)
+    Ok(parts) → parts
+    Err(_) → [field]
+
+test summaryTable
+  "no groups": [] ⇒ "group,count,mean,median,stddev,min,max"
+  "one group": [⟨group: "a" ∥ count: 2 ∥ mean: 1.5 ∥ median: 1.5 ∥ stddev: 0.5 ∥ min: 1.25 ∥ max: 1.75⟩] ⇒ "group,count,mean,median,stddev,min,max\na,2,1.5,1.5,0.5,1.25,1.75"
+  "groups keep their order": [⟨group: "b" ∥ count: 1 ∥ mean: 0.5 ∥ median: 0.5 ∥ stddev: 0.25 ∥ min: 0.5 ∥ max: 0.5⟩, ⟨group: "a" ∥ count: 1 ∥ mean: 2.5 ∥ median: 2.5 ∥ stddev: 0.25 ∥ min: 2.5 ∥ max: 2.5⟩] ⇒ "group,count,mean,median,stddev,min,max\nb,1,0.5,0.5,0.25,0.5,0.5\na,1,2.5,2.5,0.25,2.5,2.5"
+
+test changeTable
+  "no groups": [] ⇒ "group,before,after,change,status"
+  "increase": [⟨group: "a" ∥ before: Some(2.5) ∥ after: Some(3.75)⟩] ⇒ "group,before,after,change,status\na,2.5,3.75,50,both"
+  "decrease": [⟨group: "a" ∥ before: Some(2.5) ∥ after: Some(1.25)⟩] ⇒ "group,before,after,change,status\na,2.5,1.25,-50,both"
+  "increase from a negative median": [⟨group: "a" ∥ before: Some(-2.5) ∥ after: Some(-1.25)⟩] ⇒ "group,before,after,change,status\na,-2.5,-1.25,50,both"
+  "no percentage of zero": [⟨group: "a" ∥ before: Some(0.0) ∥ after: Some(1.5)⟩] ⇒ "group,before,after,change,status\na,0,1.5,,both"
+  "only before": [⟨group: "a" ∥ before: Some(1.5) ∥ after: None()⟩] ⇒ "group,before,after,change,status\na,1.5,,,only before"
+  "only after": [⟨group: "a" ∥ before: None() ∥ after: Some(1.5)⟩] ⇒ "group,before,after,change,status\na,,1.5,,only after"
+  "a quoted group": [⟨group: "x,y" ∥ before: Some(1.5) ∥ after: None()⟩] ⇒ "group,before,after,change,status\n\"x,y\",1.5,,,only before"
+
+test quoted
+  "plain": "north west" ⇒ "north west"
+  "empty": "" ⇒ ""
+  "comma": "a,b" ⇒ "\"a,b\""
+  "quotes": "say \"hi\"" ⇒ "\"say \"\"hi\"\"\""
+  "newline": "a\nb" ⇒ "\"a\nb\""
+  "carriage return": "a\rb" ⇒ "\"a\rb\""

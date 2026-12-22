@@ -1,0 +1,73 @@
+use std.seq as seq
+
+hooks() → Seq String ← ["pre_gen_project", "post_gen_project"]
+
+lastIndex(rune: Rune, s: String) → Int ←
+  fold((last, entry) ↦ if entry.1 = rune then entry.0 else last, -1, seq.mapIndexed((i, r) ↦ (i, r), toRunes(s)))
+
+pathBasename(path: String) → String ← slice(lastIndex('/', path) + 1, length(path), path)
+
+# os.path.splitext(filename)[0]. Leading dots do not start an extension.
+stem(filename: String) → String ←
+  dot ← lastIndex('.', filename)
+  leading ← foldWhile((i, r) ↦ if r = '.' then Continue(i + 1) else Stop(i), 0, toRunes(filename))
+  if dot < leading then filename else slice(0, dot, filename)
+
+endsWith(s: String, suffix: String) → Bool ←
+  length(s) ≥ length(suffix) and slice(length(s) - length(suffix), length(s), s) = suffix
+
+member(item: String, items: Seq String) → Bool ← fold((found, x) ↦ found or x = item, false, items)
+
+## Determine if a hook file is valid.
+validHook(hookFile: String, hookName: String) → Bool ←
+  filename ← pathBasename(hookFile)
+  basename ← stem(filename)
+  matchingHook ← basename = hookName
+  supportedHook ← member(basename, hooks())
+  backupFile ← endsWith(filename, "~")
+  matchingHook and supportedHook and not(backupFile)
+
+type Directory ← ⟨path: String ∥ files: Seq String⟩
+type Template ← ⟨path: String ∥ directories: Seq Directory⟩
+
+listdir(template: Template, name: String) → Option (Seq String) ←
+  found ← filter(map(directory ↦ directory.path = name, template.directories), template.directories)
+  if length(found) = 0 then None() else Some(found[0].files)
+
+findHook(template: Template, hookName: String, hooksDir: String) → Option (Seq String) ←
+  match listdir(template, hooksDir)
+    None → None()
+    Some(files) →
+      scripts ← map(hookFile ↦ f"{template.path}/{hooksDir}/{hookFile}", filter(map(hookFile ↦ validHook(hookFile, hookName), files), files))
+      if length(scripts) = 0 then None() else Some(scripts)
+
+## Try to find and execute a hook. Returns the scripts in the order they run.
+runHook(template: Template, hookName: String, hooksDir: String) → Seq String ←
+  match findHook(template, hookName, hooksDir)
+    None → []
+    Some(scripts) → scripts
+
+testRepo() → Template ←
+  ⟨path: "/tests/test-hooks" ∥ directories: [⟨path: "hooks" ∥ files: ["pre_gen_project.py", "post_gen_project.sh"]⟩, ⟨path: "input{{hooks}}" ∥ files: ["README.rst"]⟩]⟩
+
+test "find hook"
+  assert runHook(testRepo(), "pre_gen_project", "hooks")[0] = "/tests/test-hooks/hooks/pre_gen_project.py"
+  assert runHook(testRepo(), "post_gen_project", "hooks")[0] = "/tests/test-hooks/hooks/post_gen_project.sh"
+
+test "no hooks"
+  assert findHook(⟨path: "/tests/fake-repo" ∥ directories: []⟩, "pre_gen_project", "hooks") = None()
+
+test "unknown hooks dir"
+  assert findHook(testRepo(), "pre_gen_project", "hooks_dir") = None()
+
+test "hook not found"
+  assert findHook(testRepo(), "unknown_hook", "hooks") = None()
+
+test "run hook"
+  assert member("/tests/test-hooks/hooks/pre_gen_project.py", runHook(testRepo(), "pre_gen_project", "hooks"))
+  assert member("/tests/test-hooks/hooks/post_gen_project.sh", runHook(testRepo(), "post_gen_project", "hooks"))
+
+test "ignore hook backup files"
+  repo ← ⟨path: "/tmp" ∥ directories: [⟨path: "hooks" ∥ files: ["pre_gen_project.py~", "post_gen_project.py~"]⟩]⟩
+  assert findHook(repo, "pre_gen_project", "hooks") = None()
+  assert findHook(repo, "post_gen_project", "hooks") = None()

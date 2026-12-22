@@ -1,0 +1,149 @@
+use std.collections as collections
+use std.seq as seq
+use std.text as text
+
+type PyError ← TqdmTypeError(String) | TqdmKeyError(String) | PyTypeError(String)
+type Value ← BoolValue(Bool) | IntValue(Int) | FloatValue(Real) | StrValue(String) | ChrValue(Rune)
+
+# The types that the documentation gives for each option.
+optTypes() → Map String String ←
+  mapFromEntries([("desc", "str"), ("total", "int"), ("leave", "bool"), ("ncols", "int"), ("mininterval", "float"), ("maxinterval", "float"), ("miniters", "int"), ("ascii", "bool"), ("disable", "bool"), ("unit", "str"), ("unit_scale", "bool or int or float"), ("dynamic_ncols", "bool"), ("smoothing", "float"), ("bar_format", "str"), ("initial", "int"), ("position", "int"), ("postfix", "dict"), ("unit_divisor", "float"), ("name", "type"), ("delim", "chr"), ("buf_size", "int"), ("bytes", "bool"), ("log", "str")])
+
+typeError(val: String, typ: String) → PyError ← TqdmTypeError(f"{val} : {typ}")
+
+cast(val: String, typ: String) → Result Value PyError ←
+  if typ = "bool or int or float" then firstCast(val, typ, ["bool", "int", "float"]) else castOne(val, typ)
+
+firstCast(val: String, typ: String, types: Seq String) → Result Value PyError ←
+  fold((found, t) ↦ if isOk(found) then found else castOne(val, t), Err(typeError(val, typ)), types) → mapErr(_ ↦ typeError(val, typ))
+
+castOne(val: String, typ: String) → Result Value PyError ←
+  match ()
+    _ if typ = "bool" and (val = "True" or val = "") → Ok(BoolValue(true))
+    _ if typ = "bool" and val = "False" → Ok(BoolValue(false))
+    _ if typ = "int" → castInt(val)
+    _ if typ = "float" → castFloat(val)
+    _ if typ = "str" → Ok(StrValue(unescape(val)))
+    _ if typ = "chr" → castChr(unescape(val))
+    _ → Err(typeError(val, typ))
+
+castInt(val: String) → Result Value PyError ←
+  n ← mapErr(_ ↦ typeError(val, "int"), text.parseInt(text.trim(val)))?
+  Ok(IntValue(n))
+
+castFloat(val: String) → Result Value PyError ←
+  x ← mapErr(_ ↦ typeError(val, "float"), text.parseReal(text.trim(val)))?
+  Ok(FloatValue(x))
+
+castChr(val: String) → Result Value PyError ←
+  if length(val) = 1 then Ok(ChrValue(val[0])) else Err(PyTypeError("ord() expected a character"))
+
+# eval('"' + val + '"') for the escapes that the help text mentions.
+unescape(val: String) → String ←
+  fold((all, escape) ↦ replaceAll(all, escape.0, escape.1), val, [("\\0", "\u{0}"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t")])
+
+replaceAll(all: String, part: String, other: String) → String ←
+  match text.split(all, part)
+    Ok(parts) → joined(other, parts)
+    Err(_) → all
+
+joined(separator: String, parts: Seq String) → String ←
+  fold((all, part) ↦ f"{all}{separator}{part}", parts[0], slice(1, length(parts), parts))
+
+isSpace(rune: Rune) → Bool ← rune = ' ' or '\u{9}' ≤ rune ≤ '\u{d}'
+
+skipSpaces(s: Seq Rune, start: Int) → Int ←
+  foldWhile((i, _) ↦ if i < length(s) and isSpace(s[i]) then Continue(i + 1) else Stop(i), start, s)
+
+type Match ← ⟨start: Int ∥ name: String ∥ end: Int⟩
+
+# A match of RE_SHLEX, \s*--?([^\s=]+)(?:\s*|=|$), whose first hyphen is at `dash`.
+# A match cannot start before `from`.
+matchShlex(s: Seq Rune, from: Int, dash: Int) → Option Match ←
+  match ()
+    _ if s[dash] ≠ '-' → None()
+    _ if dash + 1 < length(s) and s[dash + 1] = '-' and nameEnd(s, dash + 2) > dash + 2 → Some(matchName(s, from, dash, dash + 2))
+    _ if nameEnd(s, dash + 1) > dash + 1 → Some(matchName(s, from, dash, dash + 1))
+    _ → None()
+
+nameEnd(s: Seq Rune, start: Int) → Int ←
+  foldWhile((i, _) ↦ if i < length(s) and s[i] ≠ '=' and not(isSpace(s[i])) then Continue(i + 1) else Stop(i), start, s)
+
+matchName(s: Seq Rune, from: Int, dash: Int, name: Int) → Match ←
+  start ← foldWhile((i, _) ↦ if i > from and isSpace(s[i - 1]) then Continue(i - 1) else Stop(i), dash, s)
+  end ← nameEnd(s, name)
+  ⟨start: start ∥ name: fromRunes(slice(name, end, s)) ∥ end: skipSpaces(s, end)⟩
+
+type Splitting ← ⟨parts: Seq String ∥ from: Int⟩
+
+splitAt(s: Seq Rune, state: Splitting, i: Int) → Splitting ←
+  match if i < state.from then None() else matchShlex(s, state.from, i)
+    None → state
+    Some(found) →
+      between ← fromRunes(slice(state.from, found.start, s))
+      ⟨parts: seq.append(state.parts, [between, found.name]) ∥ from: found.end⟩
+
+# RE_SHLEX.split(line): the text between matches, alternating with their names.
+splitShlex(line: String) → Seq String ←
+  s ← toRunes(line)
+  last ← fold((state, i) ↦ splitAt(s, state, i), ⟨parts: [] ∥ from: 0⟩, seq.mapIndexed((i, _) ↦ i, s))
+  rest ← fromRunes(slice(last.from, length(s), s))
+  seq.append(last.parts, [rest])
+
+# dict(zip(argv[1::2], argv[2::2]))
+options(argv: Seq String) → Map String String ←
+  names ← quotient(length(argv) - 1, 2)
+  mapFromEntries(seq.mapIndexed((i, _) ↦ (argv[2 × i + 1], argv[2 × i + 2]), slice(0, names, argv)))
+
+addOption(args: Map String Value, option: (String, String)) → Result (Map String Value) PyError ←
+  match collections.mapLookup(option.0, optTypes())
+    None → Err(TqdmKeyError(option.0))
+    Some(typ) →
+      value ← cast(option.1, typ)?
+      Ok(collections.mapInsert(option.0, value, args))
+
+noArgs() → Map String Value ← mapFromEntries([])
+
+mainArgs(args: Seq String) → Result (Map String Value) PyError ←
+  argv ← splitShlex(joined(" ", seq.append(["tqdm"], args)))
+  opts ← collections.mapRemove("log", options(argv))
+  tryFold(addOption, noArgs(), mapEntries(opts))
+
+contains(part: String, whole: String) → Bool ←
+  match text.find(whole, part)
+    Some(_) → true
+    None → false
+
+isKeyError(result: Result (Map String Value) PyError, part: String) → Bool ←
+  match result
+    Err(TqdmKeyError(message)) → contains(part, message)
+    _ → false
+
+isTypeError(result: Result (Map String Value) PyError, part: String) → Bool ←
+  match result
+    Err(TqdmTypeError(message)) → contains(part, message)
+    _ → false
+
+test "no arguments"
+  assert isOk(mainArgs([]))
+
+test "delims"
+  assert isOk(mainArgs(["--desc", "Test CLI delims", "--ascii", "True", "--delim", "\\0", "--buf_size", "64"]))
+
+test "pipes"
+  assert isOk(mainArgs(["--desc", "Test CLI pipes", "--ascii", "True", "--unit_scale", "True"]))
+
+test "bytes"
+  assert isOk(mainArgs(["--ascii", "--bytes", "--unit_scale", "False"]))
+
+test "errors"
+  assert isOk(mainArgs(["-ascii", "--unit_scale", "False", "--desc", "Test CLI errors"]))
+
+test "bad argument"
+  assert isKeyError(mainArgs(["-ascii", "-unit_scale", "--bad_arg_u_ment", "foo"]), "bad_arg_u_ment")
+
+test "invalid bool"
+  assert isTypeError(mainArgs(["-ascii", "-unit_scale", "invalid_bool_value"]), "invalid_bool_value")
+
+test "invalid int"
+  assert isTypeError(mainArgs(["-ascii", "--total", "invalid_int_value"]), "invalid_int_value")

@@ -1,0 +1,17 @@
+{
+  "id": "scrapy-1",
+  "project": "scrapy",
+  "url": "https://github.com/scrapy/scrapy/commit/9d9dea0d69709ef0f7aef67ddba1bd7bda25d273",
+  "function": "OffsiteMiddleware.get_host_regex",
+  "summary": "A None in allowed_domains raised TypeError when it was checked against the URL pattern; the fix skips it and also leaves URL entries out of the pattern.",
+  "upstreamTests": 4,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The compiled regular expression is a variant: any host, or a list of domains with the same meaning as ^(.*\\.)?(a|b)$. re.escape is therefore not needed.",
+    "Matching None raises TypeError in Python; here matchUrl returns Err.",
+    "Warnings are returned next to the pattern instead of being issued. The URL pattern ^https?://.*$ is a check for either prefix.",
+    "process_spider_output only gets requests, and its logging, statistics and record of seen domains are omitted. The spider argument is replaced by the compiled pattern.",
+    "urlparse(url).hostname is a short helper that needs \"://\" and ignores user names and IPv6 brackets.",
+    "The upstream test classes inherit from each other. Each distinct combination of test and spider before the fix is ported once. The fourth class passed its domains through a method that was never called, so before the fix it ran without allowed domains."
+  ]
+}

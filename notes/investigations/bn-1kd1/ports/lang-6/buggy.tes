@@ -1,0 +1,121 @@
+use std.seq as seq
+
+type Exception ← IllegalState(String) | StringIndexOutOfBounds(Int)
+
+## How many codepoints a translator consumed, and everything written so far.
+type Translated ← ⟨consumed: Int ∥ out: Seq Int⟩
+
+type Position ← ⟨pos: Int ∥ out: Seq Int⟩
+
+## Translate an input onto a writer. Text is a sequence of UTF-16 code units.
+translate(input: Option (Seq Int), out: Seq Int) → Result (Seq Int) Exception ←
+  match input
+    None → Ok(out)
+    Some(units) →
+      # Every step moves forward, so one step per code unit is enough.
+      last ← tryFold((state, _) ↦ translateNext(units, state), ⟨pos: 0 ∥ out: out⟩, units)?
+      Ok(last.out)
+
+translateNext(input: Seq Int, state: Position) → Result Position Exception ←
+  if state.pos < length(input) then translateAt(input, state) else Ok(state)
+
+translateAt(input: Seq Int, state: Position) → Result Position Exception ←
+  translated ← translateCsv(input, state.pos, state.out)?
+  match translated.consumed
+    0 →
+      point ← codePointAt(input, state.pos)?
+      c ← toChars(point)
+      Ok(⟨pos: state.pos + length(c) ∥ out: seq.append(translated.out, c)⟩)
+    consumed →
+      # contract with translators is that they have to understand codepoints
+      # and they just took care of a surrogate pair
+      pos ← tryFold((pos, _) ↦ skip(input, pos, pos), state.pos, range(consumed))?
+      Ok(⟨pos: pos ∥ out: translated.out⟩)
+
+# Advance `pos` by the size of the codepoint at `index`.
+skip(input: Seq Int, pos: Int, index: Int) → Result Int Exception ←
+  point ← codePointAt(input, index)?
+  Ok(pos + charCount(point))
+
+## Translate the whole input to a Comma Separated Value.
+translateCsv(input: Seq Int, index: Int, out: Seq Int) → Result Translated Exception ←
+  match ()
+    _ if index ≠ 0 → Err(IllegalState("CsvEscaper should never reach the [1] index"))
+    _ if containsNone(input, utf16(",\"\r\n")) → Ok(⟨consumed: length(input) ∥ out: seq.append(out, input)⟩)
+    _ →
+      opened ← seq.append(out, utf16("\""))
+      quoted ← seq.append(seq.append(opened, doubleQuotes(input)), utf16("\""))
+      Ok(⟨consumed: length(input) ∥ out: quoted⟩)
+
+containsNone(input: Seq Int, searchChars: Seq Int) → Bool ←
+  fold((absent, unit) ↦ absent and not(containsKey(unit, setFromItems(searchChars))), true, input)
+
+doubleQuotes(input: Seq Int) → Seq Int ←
+  seq.concat(map(doubleQuote, input))
+
+doubleQuote(unit: Int) → Seq Int ←
+  match unit
+    34 → [unit, unit]
+    _ → [unit]
+
+## Returns a String value for a CSV column enclosed in double quotes, if required.
+escapeCsv(input: Option (Seq Int)) → Result (Option (Seq Int)) Exception ←
+  match input
+    None → Ok(None())
+    Some(_) →
+      out ← translate(input, [])?
+      Ok(Some(out))
+
+codePointAt(input: Seq Int, index: Int) → Result Int Exception ←
+  match ()
+    _ if index < 0 or index ≥ length(input) → Err(StringIndexOutOfBounds(index))
+    _ if index + 1 < length(input) and isHighSurrogate(input[index]) and isLowSurrogate(input[index + 1]) →
+      Ok(65536 + (input[index] - 55296) × 1024 + input[index + 1] - 56320)
+    _ → Ok(input[index])
+
+isHighSurrogate(unit: Int) → Bool ← 55296 ≤ unit ≤ 56319
+
+isLowSurrogate(unit: Int) → Bool ← 56320 ≤ unit ≤ 57343
+
+charCount(point: Int) → Int ← if point ≥ 65536 then 2 else 1
+
+toChars(point: Int) → Seq Int ←
+  offset ← point - 65536
+  high ← quotient(offset, 1024)
+  low ← offset - high × 1024
+  if point < 65536 then [point] else [55296 + high, 56320 + low]
+
+range(count: Int) → Seq Int ← iterate(items ↦ seq.append(items, [length(items)]), count, [])
+
+## The UTF-16 code units of a text.
+utf16(text: String) → Seq Int ←
+  fold((units, rune) ↦ seq.append(units, toChars(codePoint(encodeUtf8(fromRunes([rune]))))), [], toRunes(text))
+
+# Decode the UTF-8 bytes of one character.
+codePoint(bytes: Bytes) → Int ←
+  first ← toInt(bytes[0])
+  match length(bytes)
+    1 → first
+    2 → (first - 192) × 64 + continuation(bytes, 1)
+    3 → (first - 224) × 4096 + continuation(bytes, 1) × 64 + continuation(bytes, 2)
+    _ → (first - 240) × 262144 + continuation(bytes, 1) × 4096 + continuation(bytes, 2) × 64 + continuation(bytes, 3)
+
+continuation(bytes: Bytes, at: Int) → Int ← toInt(bytes[at]) - 128
+
+test escapeCsv
+  "foo.bar": Some(utf16("foo.bar")) ⇒ Ok(Some(utf16("foo.bar")))
+  "comma": Some(utf16("foo,bar")) ⇒ Ok(Some(utf16("\"foo,bar\"")))
+  "newline": Some(utf16("foo\nbar")) ⇒ Ok(Some(utf16("\"foo\nbar\"")))
+  "carriage return": Some(utf16("foo\rbar")) ⇒ Ok(Some(utf16("\"foo\rbar\"")))
+  "quote": Some(utf16("foo\"bar")) ⇒ Ok(Some(utf16("\"foo\"\"bar\"")))
+  "empty": Some(utf16("")) ⇒ Ok(Some(utf16("")))
+  "null": None() ⇒ Ok(None())
+
+test translate
+  "foo.bar": Some(utf16("foo.bar")), [] ⇒ Ok(utf16("foo.bar"))
+  "comma": Some(utf16("foo,bar")), [] ⇒ Ok(utf16("\"foo,bar\""))
+  "newline": Some(utf16("foo\nbar")), [] ⇒ Ok(utf16("\"foo\nbar\""))
+  "carriage return": Some(utf16("foo\rbar")), [] ⇒ Ok(utf16("\"foo\rbar\""))
+  "quote": Some(utf16("foo\"bar")), [] ⇒ Ok(utf16("\"foo\"\"bar\""))
+  "null": None(), [] ⇒ Ok(utf16(""))
+  "empty": Some(utf16("")), [] ⇒ Ok(utf16(""))

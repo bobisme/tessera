@@ -1,0 +1,16 @@
+{
+  "id": "tqdm-6",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/6dad2e89019317e875c46d5a3a82a811ad6de2f9",
+  "function": "tqdm.__len__",
+  "summary": "len() of a disabled bar over an iterable without a length raised AttributeError, because the early return in the constructor never set total.",
+  "upstreamTests": 3,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "A possibly missing attribute is an outer Option on total.",
+    "hasattr checks for shape and __len__ are a variant: Shaped (first dimension only), Sized and Unsized.",
+    "Exceptions are Err values, and __len__ returns None as Ok(None()); Python itself turns that into a TypeError.",
+    "The constructor (over 80 lines) is reduced to how it sets iterable and total.",
+    "Trigger: list() is modelled by listOf, which asks for the length and passes on an AttributeError. The multiprocessing pool is replaced by its results, 1 to 100."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "tqdm-7",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/4efd35246c924236f34d8130b1055a3c3ba78605",
+  "function": "RE_SHLEX, used by main",
+  "summary": "The command-line splitter treated a hyphen inside a value as the start of a new option, so --desc \"Test CLI-delims\" failed.",
+  "upstreamTests": 8,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Only the part of main that turns arguments into options is ported, as mainArgs. main itself is a little over 80 lines and also prints help, handles --version and copies stdin to stdout. The -h, --help, -v and --version tests are left out.",
+    "The table of option types is written out; upstream extracts it from the docstring with another regular expression.",
+    "The regular expression is matched by hand. Its lookbehind, which is the whole fix, is one extra guard. Whitespace means ASCII whitespace.",
+    "cast evaluates Python source upstream. Here bool, int, float, str and chr are handled directly, only the escapes \\0, \\n, \\r and \\t are replaced, and the types dict and type always give a TqdmTypeError.",
+    "The union type \"bool or int or float\" is matched as a whole instead of being split at \" or \".",
+    "Exceptions are Err values. Tests that only check that main does not raise use isOk."
+  ]
+}

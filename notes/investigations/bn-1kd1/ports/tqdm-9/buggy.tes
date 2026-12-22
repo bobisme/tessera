@@ -1,0 +1,125 @@
+use std.text as text
+
+magnitude(x: Real) → Real ← if x < 0 then 0.0 - x else x
+
+# The nearest whole number, ties to even, for 0 ≤ x < 2^51.
+nearest(x: Real) → Real ← x + 6755399441055744.0 - 6755399441055744.0
+
+# int(x) for x ≥ 0. A Real from 2^51 up is taken to be whole.
+floor(x: Real) → Real ←
+  match ()
+    _ if x ≥ 2251799813685248.0 → x
+    _ if nearest(x) > x → nearest(x) - 1.0
+    _ → nearest(x)
+
+repeat(s: String, n: Int) → String ← iterate(all ↦ f"{all}{s}", if n > 0 then n else 0, "")
+
+padded(width: Int, fill: String, s: String) → String ←
+  fills ← repeat(fill, width - length(s))
+  f"{fills}{s}"
+
+# '{0:<width>.<digits>f}'.format(x)
+fixedPoint(width: Int, digits: Int, x: Real) → String ←
+  scale ← iterate(n ↦ n × 10, digits, 1)
+  scaled ← toInt(nearest(magnitude(x) × toReal(scale)))
+  units ← quotient(scaled, scale)
+  rest ← scaled - units × scale
+  decimals ← padded(digits, "0", f"{rest}")
+  minus ← if x < 0 then "-" else ""
+  padded(width, " ", if digits = 0 then f"{minus}{units}" else f"{minus}{units}.{decimals}")
+
+type Sizing ← Dividing(Real) | Formatted(String)
+
+## Format a number (greater than unity) with SI order of magnitude prefixes.
+formatSizeof(num: Real, suffix: String) → String ←
+  match fold((state, unit) ↦ tryUnit(state, unit, suffix), Dividing(num), ["", "K", "M", "G", "T", "P", "E", "Z"])
+    Formatted(size) → size
+    Dividing(rest) →
+      size ← fixedPoint(3, 1, rest)
+      f"{size}Y{suffix}"
+
+tryUnit(state: Sizing, unit: String, suffix: String) → Sizing ←
+  match state
+    Formatted(size) → Formatted(size)
+    Dividing(num) if magnitude(num) < 1000.0 →
+      size ← threeDigits(num)
+      Formatted(f"{size}{unit}{suffix}")
+    Dividing(num) → Dividing(num ÷ 1000.0)
+
+threeDigits(num: Real) → String ←
+  match magnitude(num) < 100.0
+    true → if magnitude(num) < 10.0 then fixedPoint(1, 2, num) else fixedPoint(2, 1, num)
+    false → fixedPoint(3, 0, num)
+
+## Format a number of seconds as a clock time, [H:]MM:SS.
+formatInterval(t: Real) → String ←
+  seconds ← floor(t)
+  mins ← floor(seconds ÷ 60)
+  h ← floor(mins ÷ 60)
+  s ← twoDigits(seconds - mins × 60)
+  m ← twoDigits(mins - h × 60)
+  if h ≠ 0 then f"{h}:{m}:{s}" else f"{m}:{s}"
+
+twoDigits(n: Real) → String ← padded(2, "0", f"{n}")
+
+fullBar(frac: Real, nBars: Int, ascii: Bool) → String ←
+  steps ← if ascii then 10 else 8
+  filled ← toInt(floor(frac × toReal(nBars) × toReal(steps)))
+  barLength ← quotient(filled, steps)
+  fracBarLength ← filled - barLength × steps
+  bar ← repeat(if ascii then "#" else "█", barLength)
+  symbols ← if ascii then " 123456789" else " ▏▎▍▌▋▊▉"
+  fracBar ← symbols[fracBarLength]
+  padding ← repeat(" ", nBars - barLength - 1)
+  if barLength < nBars then f"{bar}{fracBar}{padding}" else bar
+
+## Return a string-based progress bar given some parameters.
+formatMeter(n: Real, total: Option Real, elapsed: Real, ncols: Option Int, prefix: String, ascii: Bool, unit: String, unitScale: Bool) → String ←
+  elapsedStr ← formatInterval(elapsed)
+  rateFmt ← formatRate(n, elapsed, unit, unitScale)
+  nFmt ← if unitScale then formatSizeof(n, "") else f"{n}"
+  match total
+    Some(all) if all ≠ 0 and n ≤ all →
+      totalFmt ← if unitScale then formatSizeof(all, "") else f"{all}"
+      frac ← n ÷ all
+      percentage ← fixedPoint(3, 0, frac × 100)
+      remainingStr ← if n ≠ 0 then formatInterval(elapsed × (all - n) ÷ n) else "?"
+      lBar ← f"{prefix}{percentage}%|"
+      rBar ← f"| {nFmt}/{totalFmt} [{elapsedStr}<{remainingStr}, {rateFmt}]"
+      withBar(lBar, rBar, frac, ncols, ascii)
+    _ → f"{prefix}{nFmt}{unit} [{elapsedStr}, {rateFmt}]"
+
+formatRate(n: Real, elapsed: Real, unit: String, unitScale: Bool) → String ←
+  rate ← match ()
+    _ if elapsed = 0 → "?"
+    _ if unitScale → formatSizeof(n ÷ elapsed, "")
+    _ → fixedPoint(5, 2, n ÷ elapsed)
+  f"{rate}{unit}/s"
+
+withBar(lBar: String, rBar: String, frac: Real, ncols: Option Int, ascii: Bool) → String ←
+  match ncols
+    Some(0) →
+      left ← slice(0, length(lBar) - 1, lBar)
+      right ← slice(1, length(rBar), rBar)
+      f"{left}{right}"
+    Some(columns) →
+      room ← columns - length(lBar) - length(rBar)
+      bar ← fullBar(frac, if room > 1 then room else 1, ascii)
+      f"{lBar}{bar}{rBar}"
+    None →
+      bar ← fullBar(frac, 10, ascii)
+      f"{lBar}{bar}{rBar}"
+
+test "format interval"
+  assert formatInterval(60.0) = "01:00"
+  assert formatInterval(6160.0) = "1:42:40"
+  assert formatInterval(238113.0) = "66:08:33"
+
+test "format meter"
+  assert formatMeter(0.0, Some(1000.0), 13.0, None(), "", false, "it", false) = "  0%|          | 0/1000 [00:13<?,  0.00it/s]"
+  assert formatMeter(0.0, Some(1000.0), 13.0, Some(68), "desc: ", false, "it", false) = "desc:   0%|                            | 0/1000 [00:13<?,  0.00it/s]"
+  assert formatMeter(231.0, Some(1000.0), 392.0, None(), "", false, "it", false) = " 23%|██▎       | 231/1000 [06:32<21:44,  0.59it/s]"
+  assert formatMeter(10000.0, Some(1000.0), 13.0, None(), "", false, "it", false) = "10000it [00:13, 769.23it/s]"
+  assert formatMeter(231.0, Some(1000.0), 392.0, Some(56), "", true, "it", false) = " 23%|###6            | 231/1000 [06:32<21:44,  0.59it/s]"
+  assert formatMeter(100000.0, Some(1000.0), 13.0, None(), "", false, "iB", true) = "100KiB [00:13, 7.69KiB/s]"
+  assert formatMeter(100.0, Some(1000.0), 12.0, Some(0), "", false, "it", false) = " 10% 100/1000 [00:12<01:48,  8.33it/s]"

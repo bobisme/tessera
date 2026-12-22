@@ -1,0 +1,23 @@
+{
+  "id": "lang-11",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/4a65cb8da23d6667ac6f91775309b4da9b315d95",
+  "function": "RandomStringUtils.random",
+  "summary": "An end that was not after start gave a confusing error from the random number generator instead of naming the two parameters.",
+  "upstreamTests": 9,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The static RANDOM and new Random(seed) are an explicit generator state. The JDK next and nextInt are ported, but the state is given directly, without the seed scrambling of the constructor.",
+    "The upstream tests use the clock or a shared generator. The port gives each call its own fixed seed, so statistical tests always give the same answer.",
+    "Strings and char[] are sequences of UTF-16 code units (Seq Int).",
+    "The char buffer filled from the end is a sequence extended at the front.",
+    "The endless loop gives up with DidNotFinish after 1000 draws per character, plus 1000. The nextInt retry loop gives up after 1000 draws.",
+    "isLetter and isDigit cover ASCII only.",
+    "The overloads random(count), random(count, chars), randomAscii and so on are written out as calls to the full function in the tests. A null char[] is None.",
+    "The check for private high surrogates and the count++ retries leave the state unchanged instead of undoing a decrement.",
+    "testLang100 checks that every surrogate is paired, which is when UTF-8 conversion loses nothing, instead of converting.",
+    "upstreamTests counts upstream test methods, one test block each. testConstructor is left out because it tests reflection.",
+    "Exceptions are Err values. testExceptions checks only the kind of exception, as upstream does.",
+    "The else branch with the new check is a guard with the negated condition, before the range is chosen."
+  ]
+}

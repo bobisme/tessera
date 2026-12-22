@@ -1,0 +1,132 @@
+use std.collections as collections
+use std.json as json
+use std.text as text
+
+type Rewriting ← ⟨at: Int ∥ out: String⟩
+type Quoting ← ⟨at: Int ∥ escaped: Bool ∥ end: Option Int⟩
+
+spaces() → String ← " \t\n\r\u{b}\u{c}"
+
+isIn(c: Rune, chars: String) → Bool ←
+  foldWhile((_, other) ↦ if other = c then Stop(true) else Continue(false), false, text.toRunes(chars))
+
+# The first position from `at` whose character is not one of `chars`.
+skipIn(chars: String, at: Int, s: String) → Int ←
+  if at ≥ length(s) then at else foldWhile((i, c) ↦ if isIn(c, chars) then Continue(i + 1) else Stop(i), at, text.toRunes(slice(at, length(s), s)))
+
+startsAt(part: String, at: Int, s: String) → Bool ←
+  if at + length(part) > length(s) then false else slice(at, at + length(part), s) = part
+
+positions(s: String) → Seq Int ← scan((i, _) ↦ i + 1, -1, text.toRunes(s))
+
+quotedRune(quote: Rune, escapes: String, state: Quoting, c: Rune) → Transition Quoting ←
+  match ()
+    _ if state.escaped and not isIn(c, escapes) → Stop(state)
+    _ if state.escaped → Continue(⟨state ∥ at: state.at + 1 ∥ escaped: false⟩)
+    _ if c = '\\' → Continue(⟨state ∥ at: state.at + 1 ∥ escaped: true⟩)
+    _ if c = quote → Stop(⟨state ∥ end: Some(state.at + 1)⟩)
+    _ → Continue(⟨state ∥ at: state.at + 1⟩)
+
+# The end of a quoted string whose text starts at `at`. A backslash may only
+# stand before one of `escapes`.
+quotedEnd(quote: Rune, escapes: String, at: Int, code: String) → Option Int ←
+  foldWhile((state, c) ↦ quotedRune(quote, escapes, state, c), ⟨at: at ∥ escaped: false ∥ end: None()⟩, text.toRunes(slice(at, length(code), code))).end
+
+nameStart() → String ← "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+
+nameRunes() → String ← ".abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
+
+# The end of the quoted string or name that starts at `at`.
+tokenEnd(at: Int, code: String) → Option Int ←
+  match ()
+    _ if startsAt("\"", at, code) → quotedEnd('"', "\\'\"nu", at + 1, code)
+    _ if startsAt("'", at, code) → quotedEnd('\'', "\\'\"nu", at + 1, code)
+    _ if isIn(code[at], nameStart()) → Some(skipIn(nameRunes(), at, code))
+    _ → None()
+
+unescapeStep(v: String, state: Rewriting, i: Int) → Rewriting ←
+  out ← state.out
+  c ← v[i]
+  match ()
+    _ if i < state.at → state
+    _ if startsAt("\\\\", i, v) → ⟨at: i + 2 ∥ out: f"{out}\\\\"⟩
+    _ if startsAt("\\'", i, v) → ⟨at: i + 2 ∥ out: f"{out}'"⟩
+    _ if c = '"' → ⟨at: i + 1 ∥ out: f"{out}\\\""⟩
+    _ → ⟨at: i + 1 ∥ out: f"{out}{c}"⟩
+
+unescapeSingle(v: String) → String ←
+  fold((state, i) ↦ unescapeStep(v, state, i), ⟨at: 0 ∥ out: ""⟩, positions(v)).out
+
+inner(v: String) → String ← slice(1, length(v) - 1, v)
+
+doubleQuoted(v: String) → String ← f"\"{v}\""
+
+fixKv(v: String) → String ←
+  match ()
+    _ if v = "true" or v = "false" or v = "null" → v
+    _ if startsAt("\"", 0, v) → doubleQuoted(getOr(text.replace(1000000, inner(v), "\\'", "'"), inner(v)))
+    _ if startsAt("'", 0, v) → doubleQuoted(unescapeSingle(inner(v)))
+    _ → doubleQuoted(v)
+
+tokenStep(code: String, state: Rewriting, i: Int) → Rewriting ←
+  out ← state.out
+  match tokenEnd(i, code)
+    _ if i < state.at → state
+    Some(end) →
+      fixed ← fixKv(slice(i, end, code))
+      ⟨at: end ∥ out: f"{out}{fixed}"⟩
+    None →
+      c ← code[i]
+      ⟨at: i + 1 ∥ out: f"{out}{c}"⟩
+
+commaStep(res: String, out: String, i: Int) → String ←
+  c ← res[i]
+  next ← skipIn(spaces(), i + 1, res)
+  closes ← next < length(res) and isIn(res[next], "]}")
+  if c = ',' and closes then out else f"{out}{c}"
+
+jsToJson(code: String) → String ←
+  res ← fold((state, i) ↦ tokenStep(code, state, i), ⟨at: 0 ∥ out: ""⟩, positions(code)).out
+  fold((out, i) ↦ commaStep(res, out, i), "", positions(res))
+
+loads(document: String) → Result json.Json json.Error ← json.decodeText(document, json.defaults())
+
+object(entries: Seq (String, json.Json)) → Result json.Json json.Error ← Ok(json.Object(collections.mapFromEntries(entries)))
+
+field(name: String, document: Result json.Json json.Error) → Option json.Json ←
+  match document
+    Ok(json.Object(members)) → collections.mapLookup(name, members)
+    _ → None()
+
+test "a quoted object"
+  inp ← "{\n            'clip':{'provider':'pseudo'}\n        }"
+  assert jsToJson(inp) = "{\n            \"clip\":{\"provider\":\"pseudo\"}\n        }"
+  assert isOk(loads(jsToJson(inp)))
+
+test "null inside a list of objects"
+  assert jsToJson("{\n            'playlist':[{'controls':{'all':null}}]\n        }") = "{\n            \"playlist\":[{\"controls\":{\"all\":null}}]\n        }"
+
+test "escapes in a double-quoted string"
+  inp ← "\"SAND Number: SAND 2013-7800P\\nPresenter: Tom Russo\\nHabanero Software Training - Xyce Software\\nXyce, Sandia\\u0027s\""
+  assert loads(jsToJson(inp)) = loads(inp)
+
+test "escapes in a single-quoted string"
+  on ← jsToJson("{abc_def:'1\\'\\\\2\\\\\\'3\"4'}")
+  assert loads(on) = object([("abc_def", json.Text("1'\\2\\'3\"4"))])
+
+test "true is kept"
+  on ← jsToJson("{\"abc\": true}")
+  assert loads(on) = object([("abc", json.Boolean(true))])
+
+test "JavaScript code is quoted"
+  d ← loads(jsToJson("{\n            \"x\": 1,\n            y: \"a\",\n            z: some.code\n        }"))
+  assert field("x", d) = field("x", loads("{\"x\": 1}"))
+  assert field("y", d) = Some(json.Text("a"))
+
+test "a trailing comma in a list"
+  on ← jsToJson("[\"abc\", \"def\",]")
+  assert loads(on) = Ok(json.List([json.Text("abc"), json.Text("def")]))
+
+test "a trailing comma in an object"
+  on ← jsToJson("{\"abc\": \"def\",}")
+  assert loads(on) = object([("abc", json.Text("def"))])

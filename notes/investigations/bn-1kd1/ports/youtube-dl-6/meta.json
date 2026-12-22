@@ -1,0 +1,18 @@
+{
+  "id": "youtube-dl-6",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/d631d5f9f27f93767226192e4288990413fa9dbd",
+  "function": "parse_dfxp_time_expr and dfxp2srt",
+  "summary": "A missing or empty time was read as 0.0, and a subtitle with an invalid timestamp stopped the conversion instead of being skipped.",
+  "upstreamTests": 6,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "Raised exceptions are returned as Err with a shortened message.",
+    "dfxp2srt takes the paragraphs as records (begin, end, dur, text) instead of XML. XML parsing, namespaces and parse_node are left out, so both upstream documents are given already parsed.",
+    "TypeError and KeyError, which Python raises for arithmetic on None and for a missing attribute, are Err values.",
+    "Two assertions of test_parse_dfxp_time_expr (None and '' give 0.0) are left out of the shared tests. The fix changed their expected values, so they cannot pass on fixed.tes; the changed versions are in trigger.tes.",
+    "The loop body is a separate function, convertPara, because folds take a function."
+  ]
+}

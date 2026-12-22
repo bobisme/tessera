@@ -1,0 +1,20 @@
+{
+  "id": "tqdm-2",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/127af5caf19e7d29c346f5ca8a9c7ef3004b664b",
+  "function": "disp_trim",
+  "summary": "Trimming text that already ended with an ANSI reset added a second reset.",
+  "upstreamTests": 15,
+  "triggerFailsOnBuggy": true,
+  "existingTestsCatch": true,
+  "liberties": [
+    "The same commit also made format_meter return its text when ncols is not given. That function is well over 80 lines, so this half of the fix is not ported.",
+    "Upstream tests call format_meter. The tests here give dispTrim the text that format_meter would pass to it, worked out by hand, with the same width and expected text. Cases with no ncols or ncols=0 never reach disp_trim and are left out.",
+    "Before the fix, the six trimming tests used a bar_width=10 argument that format_meter ignored; they are ported with the 10-wide bar they describe. At this level they are the same as the tests after the fix, so the trigger repeats them.",
+    "The regular expression for ANSI codes is matched by hand, and \\d means ASCII digits only.",
+    "The two wide classes of east_asian_width are approximated by the main ranges of code points.",
+    "The while loop is a fold bounded by the length of the text, and the length parameter is called width because length is a built-in.",
+    "test_ansi_escape_codes also reaches disp_trim but is left out: by reading, it expects no added reset after a coloured description, and both versions of disp_trim add one, so it fails before and after this commit.",
+    "A negative width fails instead of slicing from the end."
+  ]
+}

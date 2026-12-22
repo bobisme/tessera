@@ -1,0 +1,105 @@
+type Char ← Undefined | EndOfStream | Char(Rune)
+
+# `next` is the position of the next character of `text` to read.
+type ExtendedBufferedReader ← ⟨text: String ∥ next: Int ∥ lastChar: Char ∥ lineCounter: Int⟩
+
+getBufferedReader(text: String) → ExtendedBufferedReader ←
+  ⟨text: text ∥ next: 0 ∥ lastChar: Undefined ∥ lineCounter: 0⟩
+
+read(reader: ExtendedBufferedReader) → ExtendedBufferedReader ←
+  current ← lookAhead(reader)
+  lineCounter ← if current = Char('\r') or (current = Char('\n') and reader.lastChar ≠ Char('\r')) then reader.lineCounter + 1 else reader.lineCounter
+  ⟨reader ∥ next: reader.next + 1 ∥ lastChar: current ∥ lineCounter: lineCounter⟩
+
+lookAhead(reader: ExtendedBufferedReader) → Char ←
+  if reader.next < length(reader.text) then Char(reader.text[reader.next]) else EndOfStream
+
+readAgain(reader: ExtendedBufferedReader) → Char ← reader.lastChar
+
+getLineNumber(reader: ExtendedBufferedReader) → Int ← reader.lineCounter
+
+# Read past the next line ending, as the parser does for a record without quotes.
+getRecord(reader: ExtendedBufferedReader) → ExtendedBufferedReader ←
+  foldWhile((state, _) ↦ readToken(state), reader, toRunes(reader.text))
+
+readToken(reader: ExtendedBufferedReader) → Transition ExtendedBufferedReader ←
+  after ← read(reader)
+  match readAgain(after)
+    Char(c) if c = '\r' and lookAhead(after) = Char('\n') → Stop(read(after))
+    Char(c) if c = '\r' or c = '\n' → Stop(after)
+    EndOfStream → Stop(after)
+    _ → Continue(after)
+
+test "CSVParserTest.testGetLineNumberWithLF"
+  start ← getBufferedReader("a\nb\nc")
+  first ← getRecord(start)
+  second ← getRecord(first)
+  third ← getRecord(second)
+  assert getLineNumber(start) = 0
+  assert getLineNumber(first) = 1
+  assert getLineNumber(second) = 2
+  assert getLineNumber(third) = 2
+
+test "CSVParserTest.testGetLineNumberWithCRLF"
+  start ← getBufferedReader("a\r\nb\r\nc")
+  first ← getRecord(start)
+  second ← getRecord(first)
+  third ← getRecord(second)
+  assert getLineNumber(start) = 0
+  assert getLineNumber(first) = 1
+  assert getLineNumber(second) = 2
+  assert getLineNumber(third) = 2
+
+test "ExtendedBufferedReaderTest.testEmptyInput"
+  br0 ← getBufferedReader("")
+  br1 ← read(br0)
+  assert br1.lastChar = EndOfStream
+  assert lookAhead(br1) = EndOfStream
+  assert readAgain(br1) = EndOfStream
+
+test "ExtendedBufferedReaderTest.testReadLookahead1"
+  br0 ← getBufferedReader("1\n2\r3\n")
+  assert lookAhead(br0) = Char('1')
+  assert readAgain(br0) = Undefined
+  br1 ← read(br0)
+  assert br1.lastChar = Char('1')
+  assert readAgain(br1) = Char('1')
+  assert getLineNumber(br1) = 0
+  assert lookAhead(br1) = Char('\n')
+  assert getLineNumber(br1) = 0
+  assert readAgain(br1) = Char('1')
+  br2 ← read(br1)
+  assert br2.lastChar = Char('\n')
+  assert getLineNumber(br2) = 1
+  assert readAgain(br2) = Char('\n')
+  assert getLineNumber(br2) = 1
+  assert lookAhead(br2) = Char('2')
+  assert getLineNumber(br2) = 1
+  assert readAgain(br2) = Char('\n')
+  assert getLineNumber(br2) = 1
+  br3 ← read(br2)
+  assert br3.lastChar = Char('2')
+  assert readAgain(br3) = Char('2')
+  assert lookAhead(br3) = Char('\r')
+  assert readAgain(br3) = Char('2')
+  br4 ← read(br3)
+  assert br4.lastChar = Char('\r')
+  assert readAgain(br4) = Char('\r')
+  assert lookAhead(br4) = Char('3')
+  assert readAgain(br4) = Char('\r')
+  br5 ← read(br4)
+  assert br5.lastChar = Char('3')
+  assert readAgain(br5) = Char('3')
+  assert lookAhead(br5) = Char('\n')
+  assert readAgain(br5) = Char('3')
+  br6 ← read(br5)
+  assert br6.lastChar = Char('\n')
+  assert readAgain(br6) = Char('\n')
+  assert lookAhead(br6) = EndOfStream
+  assert readAgain(br6) = Char('\n')
+  br7 ← read(br6)
+  assert br7.lastChar = EndOfStream
+  assert readAgain(br7) = EndOfStream
+  br8 ← read(br7)
+  assert br8.lastChar = EndOfStream
+  assert lookAhead(br8) = EndOfStream

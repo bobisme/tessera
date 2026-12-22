@@ -1,0 +1,17 @@
+{
+  "id": "cookiecutter-2",
+  "project": "cookiecutter",
+  "url": "https://github.com/cookiecutter/cookiecutter/commit/90434ff4ea4477941444f1e83313beb414838535",
+  "function": "find_hook, run_hook",
+  "summary": "Only the first script for a hook was found and run when a template had several, such as a .py and a .sh.",
+  "upstreamTests": 9,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The file system is a Template value that lists the directories and their files in order; os.listdir gives an arbitrary order. abspath is a join with the template path.",
+    "run_hook returns the scripts it would run, in order. Rendering and running them is not ported, and neither are the tests of run_script, run_script_with_context and a failing hook.",
+    "The fix changes the result of find_hook from one path to a list. test_find_hook is therefore ported through runHook, taking the first script, which fits both versions. Tests that expect None call findHook directly.",
+    "test_run_hook checks for the files that the hooks create; the port checks that the scripts are among those run.",
+    "project_dir, context and logging are omitted. hooks_dir has no default and is passed to runHook, which upstream always uses \"hooks\".",
+    "The loop that collects scripts is a filter and a map."
+  ]
+}

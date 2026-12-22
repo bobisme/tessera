@@ -1,0 +1,23 @@
+{
+  "id": "lang-12",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/27bcbcc728434ffb2c45e81c0e75e6a3d6da3441",
+  "function": "RandomStringUtils.random",
+  "summary": "With start and end both 0, the size of a supplied character array was ignored, so the function indexed past its end.",
+  "upstreamTests": 8,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The static RANDOM and new Random(seed) are an explicit generator state. The JDK next and nextInt are ported, but the state is given directly, without the seed scrambling of the constructor.",
+    "The upstream tests use the clock or a shared generator. The port gives each call its own fixed seed, so statistical tests always give the same answer.",
+    "Strings and char[] are sequences of UTF-16 code units (Seq Int).",
+    "The char buffer filled from the end is a sequence extended at the front.",
+    "The endless loop gives up with DidNotFinish after 1000 draws per character, plus 1000. The nextInt retry loop gives up after 1000 draws.",
+    "isLetter and isDigit cover ASCII only.",
+    "The overloads random(count), random(count, chars), randomAscii and so on are written out as calls to the full function in the tests. A null char[] is None.",
+    "The check for private high surrogates and the count++ retries leave the state unchanged instead of undoing a decrement.",
+    "testLang100 checks that every surrogate is paired, which is when UTF-8 conversion loses nothing, instead of converting.",
+    "upstreamTests counts upstream test methods, one test block each. testConstructor is left out because it tests reflection.",
+    "Exceptions are Err values. testExceptions checks only the kind of exception, as upstream does.",
+    "trigger.tes has both upstream tests that changed: testLANG805 and the new version of testExceptions, renamed because the old one is also in the file."
+  ]
+}

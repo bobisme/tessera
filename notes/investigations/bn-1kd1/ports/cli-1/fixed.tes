@@ -1,0 +1,209 @@
+use std.seq as seq
+
+# `opt` and `longOpt` are the short and long names.
+type CliOption ← ⟨opt: Option String ∥ longOpt: Option String ∥ values: Seq String⟩
+type CommandLine ← ⟨options: Seq CliOption⟩
+
+emptyLine() → CommandLine ← ⟨options: []⟩
+
+hasOption(line: CommandLine, opt: String) → Bool ←
+  match resolveOption(line, opt)
+    None → false
+    Some(_) → true
+
+getOptionValue(line: CommandLine, opt: String) → Option String ←
+  match getOptionValues(line, opt)
+    None → None()
+    Some(values) → Some(values[0])
+
+getOptionValues(line: CommandLine, opt: String) → Option (Seq String) ←
+  match resolveOption(line, opt)
+    Some(option) → getValues(option)
+    None → None()
+
+resolveOption(line: CommandLine, opt: String) → Option CliOption ←
+  stripped ← stripLeadingHyphens(opt)
+  foldWhile((found, option) ↦ resolveStep(stripped, found, option), None(), line.options)
+
+resolveStep(opt: String, found: Option CliOption, option: CliOption) → Transition (Option CliOption) ←
+  match ()
+    _ if Some(opt) = option.opt → Stop(Some(option))
+    _ if Some(opt) = option.longOpt → Stop(Some(option))
+    _ → Continue(found)
+
+addOption(line: CommandLine, opt: CliOption) → CommandLine ←
+  match contains(line.options, opt)
+    true → line
+    false → ⟨options: seq.append(line.options, one(opt))⟩
+
+contains(options: Seq CliOption, opt: CliOption) → Bool ←
+  fold((found, option) ↦ found or (option.opt = opt.opt and option.longOpt = opt.longOpt), false, options)
+
+one(opt: CliOption) → Seq CliOption ← [opt]
+
+getValues(option: CliOption) → Option (Seq String) ←
+  if length(option.values) = 0 then None() else Some(option.values)
+
+stripLeadingHyphens(str: String) → String ←
+  match ()
+    _ if startsWith(str, "--") → slice(2, length(str), str)
+    _ if startsWith(str, "-") → slice(1, length(str), str)
+    _ → str
+
+startsWith(str: String, prefix: String) → Bool ←
+  length(str) ≥ length(prefix) and slice(0, length(prefix), str) = prefix
+
+option(opt: Option String, longOpt: Option String, values: Seq String) → CliOption ←
+  ⟨opt: opt ∥ longOpt: longOpt ∥ values: values⟩
+
+# The command line after the parser has added the options it found.
+parsed(options: Seq CliOption) → CommandLine ← fold(addOption, emptyLine(), options)
+
+test "ApplicationTest.testLs"
+  line ← parsed([option(None(), Some("block-size"), ["10"])])
+  assert hasOption(line, "block-size")
+  assert getOptionValue(line, "block-size") = Some("10")
+
+test "ApplicationTest.testAnt"
+  line ← parsed([option(Some("buildfile"), None(), ["mybuild.xml"]), option(Some("D"), None(), ["property", "value", "property1", "value1"]), option(Some("projecthelp"), None(), [])])
+  assert getOptionValues(line, "D") = Some(["property", "value", "property1", "value1"])
+  assert getOptionValue(line, "buildfile") = Some("mybuild.xml")
+  assert hasOption(line, "projecthelp")
+
+test "ArgumentIsOptionTest.testOptionAndOptionWithArgument"
+  line ← parsed([option(Some("p"), None(), []), option(Some("attr"), None(), ["p"])])
+  assert hasOption(line, "p")
+  assert hasOption(line, "attr")
+  assert getOptionValue(line, "attr") = Some("p")
+
+test "ArgumentIsOptionTest.testOptionWithArgument"
+  line ← parsed([option(Some("attr"), None(), ["p"])])
+  assert not(hasOption(line, "p"))
+  assert hasOption(line, "attr")
+  assert getOptionValue(line, "attr") = Some("p")
+
+test "ArgumentIsOptionTest.testOption"
+  line ← parsed([option(Some("p"), None(), [])])
+  assert hasOption(line, "p")
+  assert not(hasOption(line, "attr"))
+
+test "BugsTest.test11457"
+  line ← parsed([option(None(), Some("verbose"), [])])
+  assert hasOption(line, "verbose")
+
+test "BugsTest.test11458"
+  line ← parsed([option(Some("D"), None(), ["JAVA_HOME", "/opt/java"]), option(Some("p"), None(), ["file1", "file2", "file3"])])
+  assert getOptionValues(line, "D") = Some(["JAVA_HOME", "/opt/java"])
+  assert getOptionValues(line, "p") = Some(["file1", "file2", "file3"])
+
+test "BugsTest.test11456"
+  line ← parsed([option(Some("a"), None(), []), option(Some("b"), None(), ["value"])])
+  assert getOptionValue(line, "b") = Some("value")
+
+test "BugsTest.test12210"
+  line ← parsed([option(Some("exec"), None(), [])])
+  assert hasOption(line, "exec")
+  line2 ← parsed([option(Some("exec_opt1"), None(), []), option(Some("exec_opt2"), None(), [])])
+  assert hasOption(line2, "exec_opt1")
+  assert hasOption(line2, "exec_opt2")
+
+test "BugsTest.test14786"
+  line ← parsed([option(Some("test"), None(), [])])
+  assert hasOption(line, "test")
+
+test "BugsTest.test15046"
+  line ← parsed([option(Some("z"), Some("timezone"), ["c"])])
+  assert not(hasOption(line, "c"))
+
+test "BugsTest.test15648"
+  line ← parsed([option(Some("m"), None(), ["Two Words"])])
+  assert getOptionValue(line, "m") = Some("Two Words")
+
+test "BugsTest.test31148"
+  line ← parsed([option(Some("o"), None(), ["ovalue"])])
+  assert hasOption(line, "o")
+  assert getOptionValue(line, "o") = Some("ovalue")
+
+test "GnuParseTest.testSimpleShort"
+  line ← parsed([option(Some("a"), Some("enable-a"), []), option(Some("b"), Some("bfile"), ["toast"])])
+  assert hasOption(line, "a")
+  assert hasOption(line, "b")
+  assert getOptionValue(line, "b") = Some("toast")
+
+test "GnuParseTest.testSimpleLong"
+  line ← parsed([option(Some("a"), Some("enable-a"), []), option(Some("b"), Some("bfile"), ["toast"])])
+  assert hasOption(line, "a")
+  assert hasOption(line, "b")
+  assert getOptionValue(line, "b") = Some("toast")
+
+test "GnuParseTest.testStop"
+  line ← parsed([option(Some("c"), Some("copt"), [])])
+  assert hasOption(line, "c")
+
+test "GnuParseTest.testMultiple"
+  line ← parsed([option(Some("c"), Some("copt"), [])])
+  assert hasOption(line, "c")
+  line2 ← parsed([option(Some("b"), Some("bfile"), ["toast"])])
+  assert not(hasOption(line2, "c"))
+  assert hasOption(line2, "b")
+  assert getOptionValue(line2, "b") = Some("toast")
+
+test "GnuParseTest.testMultipleWithLong"
+  line ← parsed([option(Some("c"), Some("copt"), [])])
+  assert hasOption(line, "c")
+  line2 ← parsed([option(Some("b"), Some("bfile"), ["toast"])])
+  assert not(hasOption(line2, "c"))
+  assert hasOption(line2, "b")
+  assert getOptionValue(line2, "b") = Some("toast")
+
+test "GnuParseTest.testDoubleDash"
+  line ← parsed([option(Some("c"), Some("copt"), [])])
+  assert hasOption(line, "c")
+  assert not(hasOption(line, "b"))
+
+test "GnuParseTest.testSingleDash"
+  line ← parsed([option(Some("c"), Some("copt"), []), option(Some("b"), Some("bfile"), ["-"]), option(Some("a"), Some("enable-a"), [])])
+  assert hasOption(line, "a")
+  assert hasOption(line, "b")
+  assert getOptionValue(line, "b") = Some("-")
+
+test "LongOptionWithShort.testLongOptionWithShort"
+  line ← parsed([option(Some("v"), Some("version"), []), option(Some("l"), Some("limit"), ["10"]), option(Some("a"), Some("age"), ["5"]), option(None(), Some("file"), ["filename"])])
+  assert hasOption(line, "v")
+  assert getOptionValue(line, "l") = Some("10")
+  assert getOptionValue(line, "limit") = Some("10")
+  assert getOptionValue(line, "a") = Some("5")
+  assert getOptionValue(line, "age") = Some("5")
+  assert getOptionValue(line, "file") = Some("filename")
+
+test "OptionGroupTest.testSingleOptionFromGroup"
+  line ← parsed([option(Some("f"), Some("file"), [])])
+  assert not(hasOption(line, "r"))
+  assert hasOption(line, "f")
+  assert not(hasOption(line, "d"))
+  assert not(hasOption(line, "s"))
+  assert not(hasOption(line, "c"))
+
+test "OptionGroupTest.testSingleOption"
+  line ← parsed([option(Some("r"), Some("revision"), [])])
+  assert hasOption(line, "r")
+  assert not(hasOption(line, "f"))
+  assert not(hasOption(line, "d"))
+  assert not(hasOption(line, "s"))
+  assert not(hasOption(line, "c"))
+
+test "OptionGroupTest.testTwoValidOptions"
+  line ← parsed([option(Some("r"), Some("revision"), []), option(Some("f"), Some("file"), [])])
+  assert hasOption(line, "r")
+  assert hasOption(line, "f")
+  assert not(hasOption(line, "d"))
+  assert not(hasOption(line, "s"))
+  assert not(hasOption(line, "c"))
+
+test "OptionGroupTest.testSingleLongOption"
+  line ← parsed([option(Some("f"), Some("file"), [])])
+  assert not(hasOption(line, "r"))
+  assert hasOption(line, "f")
+  assert not(hasOption(line, "d"))
+  assert not(hasOption(line, "s"))
+  assert not(hasOption(line, "c"))

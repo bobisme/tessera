@@ -1,0 +1,16 @@
+{
+  "id": "cli-4",
+  "project": "Cli",
+  "url": "https://github.com/apache/commons-cli/commit/f78959477b207bf710049aa35730ef7659f0a1b9",
+  "function": "Parser.checkRequiredOptions",
+  "summary": "The error for missing required options was only the option names run together, without saying what was wrong.",
+  "upstreamTests": 4,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The thrown MissingOptionException is Err with its message; returning normally is Ok(()).",
+    "requiredOptions is a parameter holding the text of each entry, instead of a field holding strings and OptionGroups.",
+    "Building the message is a separate function, missingOptions.",
+    "Upstream tests parse argument arrays. The ports pass the required options that remain after parsing. Many other upstream tests parse successfully with no required options; they are not repeated here.",
+    "The first and second attempt in test13935 leave the same group missing and are one assertion, as are its two successful attempts."
+  ]
+}

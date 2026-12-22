@@ -1,0 +1,20 @@
+{
+  "id": "cli-1",
+  "project": "Cli",
+  "url": "https://github.com/apache/commons-cli/commit/b0e1b80b6d4a10a9c9f46539bc4c7a3cce55886e",
+  "function": "CommandLine.hasOption / getOptionValues / addOption",
+  "summary": "hasOption looked options up by their stored key only, so asking for an option by its long name returned false when it also had a short name.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The mutable CommandLine is a record passed to and returned from each function.",
+    "getOptionObject, iterator, getOptions, the char overloads and hashcodeMap are left out: they need TypeHandler or only expose the collection.",
+    "null is None: for missing option names, for missing values, and for the result of getOptionValue(s).",
+    "The names map skips options without a long name; Java stores them under a null key that no lookup uses.",
+    "Option.getKey is folded into the match in addOption. The case with neither name, impossible upstream, leaves the line unchanged.",
+    "The HashSet of the fix is a sequence that adds an option only if no equal one (same opt and longOpt) is present.",
+    "Upstream tests parse argument arrays. The ports build the CommandLine from the options and values that parsing yields, because the parsers are not ported. Assertions on getArgs and on exceptions are dropped.",
+    "BugsTest.test11680 is left out: it only checks that no NullPointerException is thrown.",
+    "Tests are the first 25 applicable test methods in alphabetical file order."
+  ]
+}

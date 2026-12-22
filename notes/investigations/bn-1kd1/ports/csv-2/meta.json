@@ -1,0 +1,19 @@
+{
+  "id": "csv-2",
+  "project": "Csv",
+  "url": "https://github.com/apache/commons-csv/commit/a0d975933d6fe9eb5f359088de43508c1d3109bf",
+  "function": "CSVRecord.get(String)",
+  "summary": "Asking by name for a column missing from a short record failed with a raw array index error instead of an explained IllegalArgumentException.",
+  "upstreamTests": 5,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "IllegalStateException and IllegalArgumentException are Err with a variant. The null result for an unknown name is Ok(None()).",
+    "The uncaught ArrayIndexOutOfBoundsException is the failed bounds check of values[at], which stops the test instead of returning.",
+    "The try/catch of the fix is a bounds check before indexing, because a failed index cannot be caught.",
+    "IllegalArgument is declared in both files although the original code never throws it.",
+    "The body after the mapping check is a separate function, getMapped.",
+    "isConsistent, isMapped and isSet are ported because the upstream tests assert on them.",
+    "Upstream tests read records with CSVParser. The ports build the parsed records directly and leave out assertions on the iterator and on the order of the header map.",
+    "CSVRecordTest was added with the fix, so only its case for this bug is used, as the trigger."
+  ]
+}

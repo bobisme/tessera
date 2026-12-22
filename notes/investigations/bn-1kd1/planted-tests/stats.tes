@@ -1,0 +1,94 @@
+use std.array as array
+use std.math as math
+
+## Arithmetic mean of a nonempty vector.
+## An integer vector uses a checked Int sum and returns Real (F64).
+## A floating-point vector returns the caller's F32 or Real (F64).
+mean(xs) ← array.sum xs ÷ array.length xs
+
+## Population variance of a nonempty vector: sum of squared deviations divided by its length.
+## Returns Real (F64) for an integer vector, or preserves F32 or Real (F64) for floating-point inputs.
+variance(xs) ←
+  deviations ← xs - mean xs
+  array.sum (math.square deviations) ÷ array.length xs
+
+## Population standard deviation of a nonempty floating-point vector.
+## Preserves F32 or Real (F64) precision.
+stddev(xs) ← math.sqrt (variance xs)
+
+## The value a fraction `p` of the way through the sorted input, as a Real.
+## Interpolates linearly between the two nearest items: type 7, the default in
+## NumPy and R. Fails with an index error if `xs` is empty or `p` is outside 0..1.
+quantile(xs, p) ←
+  sorted ← sort(xs)
+  position ← p × (length(sorted) - 1)
+  below ← wholeBelow(position)
+  between(sorted, below, position - below)
+
+## The middle item, or halfway between the two middle items: `quantile(xs, 0.5)`.
+median(xs) ← quantile(xs, 0.5)
+
+between(sorted, at, weight) ←
+  low ← toReal(sorted[at])
+  if weight = 0 then low else interpolate(low, toReal(sorted[at+1]), weight)
+
+# Measure from the nearer end, as NumPy does. If `high - low` would overflow,
+# weigh the two ends instead.
+interpolate(low, high, weight) : Real × Real × Real → Real ←
+  match ()
+    _ if high ÷ 2 - low ÷ 2 > 8e307 → low × (1 - weight) + high × weight
+    _ if weight < 0.5 → low + (high - low) × weight
+    _ → high - (high - low) × (1 - weight)
+
+# Workaround for bn-1byy: there is no floor. Adding 2^52 + 2^51 rounds to a
+# whole number. Exact between -2^51 and 2^51.
+wholeBelow(x) : Real → Int ←
+  nearest ← x + 6755399441055744.0 - 6755399441055744.0
+  toInt(if nearest > x then nearest - 1 else nearest)
+
+test "mean"
+  assert mean([1, 2, 3, 4]) = 2.5
+  assert mean([1.5, 2.5]) = 2.0
+
+test "mean of one value"
+  assert mean([7]) = 7.0
+
+test "variance divides by the length"
+  assert variance([2, 4, 4, 4, 5, 5, 7, 9]) = 4.0
+
+test "variance of equal values"
+  assert variance([3.0, 3.0, 3.0]) = 0.0
+
+test "stddev"
+  assert stddev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]) = 2.0
+
+test "median of an odd count is the middle item"
+  assert median([5.0, 1.0, 3.0]) = 3.0
+
+test "median of an even count is halfway"
+  assert median([4.0, 1.0, 3.0, 2.0]) = 2.5
+
+test "median of one value"
+  assert median([7.0]) = 7.0
+
+test "median of integers is a Real"
+  assert median([2, 1]) = 1.5
+
+test "quantile at the ends"
+  assert quantile([3.0, 1.0, 2.0], 0.0) = 1.0
+  assert quantile([3.0, 1.0, 2.0], 1.0) = 3.0
+
+test "quantile on an item"
+  assert quantile([50.0, 10.0, 40.0, 20.0, 30.0], 0.25) = 20.0
+
+test "quantile between items"
+  assert quantile([0.0, 10.0], 0.25) = 2.5
+  assert quantile([0.0, 10.0], 0.75) = 7.5
+
+test "quantile between ends too far apart to subtract"
+  assert quantile([-1.5e308, 1.5e308], 0.5) = 0.0
+
+test wholeBelow
+  "whole": 2.0 ⇒ 2
+  "rounds down": 2.75 ⇒ 2
+  "negative": -0.5 ⇒ -1

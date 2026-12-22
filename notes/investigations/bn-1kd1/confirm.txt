@@ -1,0 +1,101 @@
+cli-4          guard  ok  assert checkRequiredOptions([""]) = Err("Missing required option: ")
+                          m.tes:30: assertion was false: left Err(""), right Err("Missing required option: ")
+codec-2        guard  ok  assert outputStreamByteByByte([], 1, "a") = ""
+                          m.tes:131: assertion was false: left "a", right ""
+csv-1          guard  ok  assert getRecord(⟨text: "\r" ∥ next: 0 ∥ lastChar: Undefined() ∥ lineCounter: 0⟩) = ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 1⟩
+                          m.tes:110: assertion was false: left ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 0⟩, right ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 1⟩
+csv-1          expose ok  assert getRecord(⟨text: "\r" ∥ next: 0 ∥ lastChar: Undefined() ∥ lineCounter: 0⟩) = ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 0⟩
+                          m.tes:110: assertion was false: left ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 1⟩, right ⟨text: "\r" ∥ next: 1 ∥ lastChar: Char('\r') ∥ lineCounter: 0⟩
+csv-2          guard  ok  assert getMapped([], Some(0), "") = Err(IllegalArgument("Index for header '' is 0 but CSVRecord only has 0 values!"))
+                          m.tes:15: index 0 is out of bounds
+lang-10        expose ok  assert escapeRegex("", "\ra", false) = "\\s*+a"
+                          m.tes:35: assertion was false: left "\ra", right "\\s*+a"
+lang-10        expose ok  assert escapeRegex("", "\t\u{180e}a", false) = "\\s*+a"
+                          m.tes:35: assertion was false: left "\t\u{180e}a", right "\\s*+a"
+lang-10        expose ok  assert escapeRegex("", "\u{1c}", false) = "\\s*+"
+                          m.tes:35: assertion was false: left "\u{1c}", right "\\s*+"
+lang-10        expose ok  assert escapeRegex("", " ", false) = "\\s*+"
+                          m.tes:35: assertion was false: left " ", right "\\s*+"
+lang-10        expose ok  assert escapeRegex("", "\u{2028}", false) = "\\s*+"
+                          m.tes:35: assertion was false: left "\u{2028}", right "\\s*+"
+lang-10        expose ok  assert escapeRegex("", "\u{2000}", false) = "\\s*+"
+                          m.tes:35: assertion was false: left "\u{2000}", right "\\s*+"
+lang-10        expose ok  assert escapeRegex("", "\u{200a}", false) = "\\s*+"
+                          m.tes:35: assertion was false: left "\u{200a}", right "\\s*+"
+lang-11        guard  ok  assert random(1, 0, -1, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument("Parameter end (-1) must be greater than start (0)"))
+                          m.tes:263: assertion was false: left Err(IllegalArgument("bound must be positive")), right Err(IllegalArgument("Parameter end (-1) must be greater than start (0)"))
+lang-11        guard  ok  assert random(1, 6, 6, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument("Parameter end (6) must be greater than start (6)"))
+                          m.tes:263: assertion was false: left Err(IllegalArgument("bound must be positive")), right Err(IllegalArgument("Parameter end (6) must be greater than start (6)"))
+lang-11        expose ok  assert random(1, 0, -1, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument("bound must be positive"))
+                          m.tes:264: assertion was false: left Err(IllegalArgument("Parameter end (-1) must be greater than start (0)")), right Err(IllegalArgument("bound must be positive"))
+lang-11        expose ok  assert random(1, 6, 6, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument("bound must be positive"))
+                          m.tes:264: assertion was false: left Err(IllegalArgument("Parameter end (6) must be greater than start (6)")), right Err(IllegalArgument("bound must be positive"))
+lang-17        guard  ok  assert escapeXml(Some([65536, 0])) = Ok(Some([55296, 56320]))
+                          m.tes:144: assertion was false: left Ok(Some([55296, 56320, 0])), right Ok(Some([55296, 56320]))
+lang-17        guard  ok  assert translateNext([0, 0, 56319, 56320], 3, ⟨pos: 2 ∥ out: []⟩) = Ok(⟨pos: 4 ∥ out: [56319, 56320]⟩)
+                          m.tes:144: assertion was false: left Ok(⟨pos: 3 ∥ out: [56319, 56320]⟩), right Ok(⟨pos: 4 ∥ out: [56319, 56320]⟩)
+lang-17        expose ok  assert escapeXml(Some([56319, 56320, 0])) = Ok(Some([56319, 56320, 56320]))
+                          m.tes:141: assertion was false: left Ok(Some([56319, 56320, 0])), right Ok(Some([56319, 56320, 56320]))
+lang-19        guard  ok  assert translateNumber([0, 0, 88, 48], 2, []) = Ok(⟨consumed: 4 ∥ out: [0]⟩)
+                          m.tes:139: assertion was false: left Err(StringIndexOutOfBounds(4)), right Ok(⟨consumed: 4 ∥ out: [0]⟩)
+lang-19        guard  ok  assert translateNumber([0, 48, 102], 1, []) = Ok(⟨consumed: 0 ∥ out: []⟩)
+                          m.tes:139: assertion was false: left Err(StringIndexOutOfBounds(3)), right Ok(⟨consumed: 0 ∥ out: []⟩)
+lang-19        guard  ok  assert translateNumber([0, 0, 48, 65], 2, []) = Ok(⟨consumed: 0 ∥ out: []⟩)
+                          m.tes:139: assertion was false: left Err(StringIndexOutOfBounds(4)), right Ok(⟨consumed: 0 ∥ out: []⟩)
+lang-19        guard  ok  assert translateNumber([0], 0, []) = Ok(⟨consumed: 0 ∥ out: []⟩)
+                          m.tes:139: assertion was false: left Err(StringIndexOutOfBounds(1)), right Ok(⟨consumed: 0 ∥ out: []⟩)
+lang-19        expose ok  assert translateNumber([120], 0, []) = Err(StringIndexOutOfBounds(1))
+                          m.tes:145: assertion was false: left Ok(⟨consumed: 0 ∥ out: []⟩), right Err(StringIndexOutOfBounds(1))
+lang-6         expose ok  assert escapeCsv(Some([65536, 0])) = Err(StringIndexOutOfBounds(2))
+                          m.tes:126: assertion was false: left Ok(Some([65536, 0])), right Err(StringIndexOutOfBounds(2))
+lang-6         expose ok  assert translate(Some([55296, 56320]), []) = Err(StringIndexOutOfBounds(2))
+                          m.tes:126: assertion was false: left Ok([55296, 56320]), right Err(StringIndexOutOfBounds(2))
+lang-6         expose ok  assert escapeCsv(Some([56319, 56320])) = Err(StringIndexOutOfBounds(2))
+                          m.tes:126: assertion was false: left Ok(Some([56319, 56320])), right Err(StringIndexOutOfBounds(2))
+scrapy-1       guard  ok  assert output(⟨name: "" ∥ allowedDomains: Some([Some("http://")])⟩, [⟨url: "" ∥ dontFilter: false⟩]) = Ok([⟨url: "" ∥ dontFilter: false⟩])
+                          m.tes:102: assertion was false: left Ok([]), right Ok([⟨url: "" ∥ dontFilter: false⟩])
+scrapy-1       expose ok  assert getHostRegex(⟨name: "" ∥ allowedDomains: Some([Some("http://")])⟩) = Ok(⟨regex: HostIn(["http://"]) ∥ warnings: ["allowed_domains accepts only 
+                          m.tes:104: assertion was false: left Ok(⟨regex: HostIn([]) ∥ warnings: ["allowed_domains accepts only domains, not URLs. Ignoring URL entry http:// in allowed_domains."]⟩), right Ok(⟨regex: HostIn(["h
+tqdm-9         guard  ok  assert formatMeter(999.95, None(), 0.0, None(), "", false, "", true) = "1.00K [00:00, ?/s]"
+                          m.tes:130: assertion was false: left "1000 [00:00, ?/s]", right "1.00K [00:00, ?/s]"
+tqdm-9         guard  ok  assert formatMeter(-100.0, Some(-99.95), 0.0, None(), "", false, "", true) = "100%|██████████| -100/-100 [00:00<00:00, ?/s]"
+                          m.tes:130: assertion was false: left "100%|██████████| -100/-100.0 [00:00<00:00, ?/s]", right "100%|██████████| -100/-100 [00:00<00:00, ?/s]"
+tqdm-9         guard  ok  assert formatMeter(9.995, None(), 0.0, None(), "", false, "", true) = "10.0 [00:00, ?/s]"
+                          m.tes:130: assertion was false: left "9.99 [00:00, ?/s]", right "10.0 [00:00, ?/s]"
+youtube-dl-6   guard  ok  assert dfxp2srt([⟨begin: Some("0.") ∥ end: None() ∥ dur: Some("9") ∥ text: ""⟩]) = Ok("")
+                          m.tes:121: assertion was false: left Err("TypeError"), right Ok("")
+youtube-dl-6   guard  ok  assert dfxp2srt([⟨begin: Some("s") ∥ end: Some("9") ∥ dur: None() ∥ text: ""⟩]) = Ok("")
+                          m.tes:121: assertion was false: left Err("TypeError"), right Ok("")
+youtube-dl-6   expose ok  assert convertPara("", 0, ⟨begin: Some("9a1") ∥ end: None() ∥ dur: Some("") ∥ text: ""⟩) = Err("TypeError")
+                          m.tes:121: assertion was false: left Ok(""), right Err("TypeError")
+youtube-dl-6   expose ok  assert convertPara("", 0, ⟨begin: Some("") ∥ end: None() ∥ dur: Some("0.") ∥ text: ""⟩) = Err("TypeError")
+                          m.tes:121: assertion was false: left Ok(""), right Err("TypeError")
+youtube-dl-6   expose ok  assert dfxp2srt([⟨begin: Some("") ∥ end: None() ∥ dur: Some("s") ∥ text: ""⟩]) = Err("TypeError")
+                          m.tes:121: assertion was false: left Ok(""), right Err("TypeError")
+youtube-dl-6   expose ok  assert dfxp2srt([⟨begin: Some("") ∥ end: None() ∥ dur: Some("6789") ∥ text: ""⟩]) = Ok("1\n00:00:00,000 --> 01:53:09,000\n\n\n")
+                          m.tes:121: assertion was false: left Ok(""), right Ok("1\n00:00:00,000 --> 01:53:09,000\n\n\n")
+youtube-dl-7   expose ok  assert fixKv("\"") = "\""
+                          m.tes:60: slice 1..0 is out of bounds
+CHANGED planted arguments-1 missed by existing tests: False
+CHANGED planted arguments-3 missed by existing tests: False
+arguments-4    expose ok  assert parse(["", "--"]) = Err("usage: tstat summary FILE --by COLUMN --value COLUMN, or tstat compare BEFORE AFTER --by COLUMN --value COLUMN")
+                          m.tes:65: assertion was false: left Err("unknown option --"), right Err("usage: tstat summary FILE --by COLUMN --value COLUMN, or tstat compare BEFORE AFTER --by COLUMN --value COLUMN")
+CHANGED planted arguments-5 missed by existing tests: False
+CHANGED planted arguments-6 missed by existing tests: False
+CHANGED planted arguments-8 missed by existing tests: False
+csv-1          guard  ok  assert readAll("\u{feff}a\"") = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 4 ∥ code: QuoteInField()⟩)
+                          m.tes:310: assertion was false: left Err(⟨row: 0 ∥ column: None ∥ byteOffset: 2 ∥ code: QuoteInField()⟩), right Err(⟨row: 0 ∥ column: None ∥ byteOffset: 4 ∥ code: QuoteInField()⟩)
+csv-1          expose ok  assert readAll("\u{feff}a\"") = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 2 ∥ code: QuoteInField()⟩)
+                          m.tes:310: assertion was false: left Err(⟨row: 0 ∥ column: None ∥ byteOffset: 4 ∥ code: QuoteInField()⟩), right Err(⟨row: 0 ∥ column: None ∥ byteOffset: 2 ∥ code: QuoteInField()⟩)
+CHANGED planted csv-7 missed by existing tests: False
+CHANGED planted report-2 missed by existing tests: False
+CHANGED planted report-3 missed by existing tests: False
+CHANGED planted report-6 missed by existing tests: False
+
+real: 31 bugs missed by existing tests
+  guard: caught 10; random average 3.70; five times as many 11.50; tests written 192
+  expose: caught 9; random average 3.70; five times as many 9.25; tests written 191
+
+planted: 10 bugs missed by existing tests
+  guard: caught 1; random average 0.15; five times as many 0.45; tests written 20
+  expose: caught 2; random average 0.10; five times as many 0.50; tests written 22

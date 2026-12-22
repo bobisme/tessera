@@ -1,0 +1,16 @@
+{
+  "id": "youtube-dl-11",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/348c6bf1c1a00eec323d6e21ff7b9b12699afe04",
+  "function": "str_to_int",
+  "summary": "An integer argument raised TypeError instead of being returned unchanged.",
+  "upstreamTests": 2,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "Python's dynamic values are a variant type; None is Missing. Floats and other types are left out.",
+    "Raised exceptions are returned as Err with a shortened message.",
+    "The pattern [,\\.\\+] is three text replacements.",
+    "int() accepts underscores and non-ASCII digits, and has no size limit; the port accepts ASCII digits within 64 bits."
+  ]
+}

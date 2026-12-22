@@ -1,0 +1,17 @@
+{
+  "id": "lang-10",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/ad72b9f2bf37bd61af18bde67c1622d90a5d8766",
+  "function": "FastDateParser.escapeRegex",
+  "summary": "Whitespace in a date pattern became the regular expression \\s*+, so any amount of whitespace, or none, was accepted.",
+  "upstreamTests": 0,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The StringBuilder is a String passed in and returned.",
+    "The for loop is a fold with one step per character that does nothing once the end is reached.",
+    "The switch with fallthrough is a match with guards.",
+    "Characters are Unicode scalars, not UTF-16 code units.",
+    "The upstream trigger (testLANG_831) parses \"3  Tue\" with the pattern \"M E\" and expects failure. That needs a regular expression engine and a calendar, so trigger.tes checks the escaped form of the space in that pattern. The expected value is derived from the fix, not copied from upstream.",
+    "Upstream tests reach this private method only through the parser, so none are ported. The one example is taken from the comment on the unquote parameter."
+  ]
+}

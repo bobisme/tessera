@@ -1,0 +1,218 @@
+use std.bytes as bytes
+use std.text as base
+
+type Error ← InvalidRange | EmptyNeedle | ByteError(bytes.Error)
+type Normalization ← NFC | NFD | NFKC | NFKD
+
+## First exact match as a half-open byte span. An empty needle matches at zero.
+find(text, needle) : String × String → Option bytes.Span ←
+  encoded ← bytes.encodeUtf8(needle)
+  match bytes.find(bytes.view(bytes.encodeUtf8(text)), encoded)
+    None → None()
+    Some(at) → Some(⟨start: at ∥ end: at + length(encoded)⟩)
+
+type Builder ← TextBuilder(bytes.Builder)
+
+## A snapshot builder with a nonnegative capacity in UTF-8 bytes.
+builder(capacity) : Int → Result Builder Error ←
+  chunks ← mapErr(ByteError, bytes.builder(capacity))?
+  Ok(TextBuilder(chunks))
+
+## Append a string without normalization or mutation of the old snapshot.
+append(input, text) : Builder × String → Result Builder Error ←
+  match input
+    TextBuilder(chunks) → appendText(chunks, text)
+
+appendText(chunks, text) : bytes.Builder × String → Result Builder Error ←
+  next ← mapErr(ByteError, bytes.append(chunks, bytes.encodeUtf8(text)))?
+  Ok(TextBuilder(next))
+
+## Concatenate the snapshot. Every chunk is an encoding of a valid string.
+finish(input) : Builder → String ←
+  match input
+    TextBuilder(chunks) → bytes.decodeUtf8Lossy(bytes.finish(chunks))
+
+type JoinState ← ⟨output: Builder ∥ first: Bool⟩
+
+## Join in order with separators between pieces, under a UTF-8 byte limit.
+join(capacity, separator, pieces) : Int × String × Seq String → Result String Error ←
+  output ← builder(capacity)?
+  step ← (state, piece) ↦ joinPiece(separator, state, piece)
+  joined ← tryFold(step, ⟨output: output ∥ first: true⟩, pieces)?
+  Ok(finish(joined.output))
+
+joinPiece(separator, state, piece) : String × JoinState × String → Result JoinState Error ←
+  prefix ← (if state.first then Ok(state.output) else append(state.output, separator))?
+  output ← append(prefix, piece)?
+  Ok(⟨output: output ∥ first: false⟩)
+
+## Replace all exact nonoverlapping matches, without searching replacement text.
+## Limit the result in UTF-8 bytes.
+replace(capacity, text, needle, replacement) : Int × String × String × String → Result String Error ←
+  pieces ← split(text, needle)?
+  join(capacity, replacement, pieces)
+
+## Format signed Int in ASCII decimal, without grouping or locale.
+formatInt(value) : Int → String ← f"{value}"
+
+## As formatInt, with an explicit plus on nonnegative values.
+formatSignedInt(value) : Int → String ←
+  if value < 0 then formatInt(value) else f"+{value}"
+
+## Why text is not a number. `offset` counts UTF-8 bytes, as elsewhere here.
+## OutOfRange points at the start of the number.
+type NumberError ← ⟨offset: Int ∥ code: NumberCode⟩
+type NumberCode ← ExpectedDigit | ExpectedEnd | OutOfRange
+
+## Read `[+-]?[0-9]+` as an Int. The whole text must match: no spaces,
+## separators or non-ASCII digits. Values outside 64 bits return OutOfRange.
+parseInt(text) : String → Result Int NumberError ←
+  start ← if length(text) > 0 and isSign(text[0]) then 1 else 0
+  digits ← (runeIds("0123456789", slice(start, length(text), text)) → mapErr(at ↦ unexpected(start + at, at > 0)))?
+  if length(digits) = 0 then Err(unexpected(start, false)) else readDigits(digits, start = 1 and text[0] = '-')
+
+# Everything before the first error is ASCII, so rune and byte offsets agree.
+unexpected(offset, complete) : Int × Bool → NumberError ←
+  ⟨offset: offset ∥ code: if complete then ExpectedEnd else ExpectedDigit⟩
+
+outOfRange() : () → NumberError ← ⟨offset: 0 ∥ code: OutOfRange⟩
+
+isSign(rune) : Rune → Bool ← rune = '-' or rune = '+'
+
+# Accumulate a negative value, whose range is one larger than the positive one.
+readDigits(digits, negative) : Seq Int × Bool → Result Int NumberError ←
+  total ← tryFold(appendDigit, 0, digits)?
+  match ()
+    _ if negative → Ok(total)
+    _ if total = -9223372036854775808 → Err(outOfRange())
+    _ → Ok(0 - total)
+
+appendDigit(total, digit) : Int × Int → Result Int NumberError ←
+  cutoff ← -922337203685477580
+  if total < cutoff or (total = cutoff and digit > 8) then Err(outOfRange()) else Ok(total × 10 - digit)
+
+## Read `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?` as the nearest Real, ties to
+## even. The whole text must match. A value that rounds past the largest Real
+## returns OutOfRange; one too small rounds to zero and keeps its sign.
+parseReal(text) : String → Result Real NumberError ←
+  last ← tryFold(realRune, ⟨at: 0 ∥ part: Start⟩, base.toRunes(text))?
+  if complete(last.part) then nearestReal(text) else Err(unexpected(last.at, false))
+
+nearestReal(text) : String → Result Real NumberError ←
+  match toOption(base.parseReal(text))
+    None → Err(outOfRange())
+    Some(value) → Ok(value)
+
+# How much of a decimal has been read.
+type RealPart ← Start | Sign | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
+type RealState ← ⟨at: Int ∥ part: RealPart⟩
+
+complete(part) : RealPart → Bool ← part = Whole or part = Fraction or part = ExponentDigits
+
+realRune(state, rune) : RealState × Rune → Result RealState NumberError ←
+  match nextPart(state.part, rune)
+    None → Err(unexpected(state.at, complete(state.part)))
+    Some(part) → Ok(⟨at: state.at + 1 ∥ part: part⟩)
+
+nextPart(part, rune) : RealPart × Rune → Option RealPart ←
+  match part
+    _ if '0' ≤ rune ≤ '9' → Some(afterDigit(part))
+    Start if isSign(rune) → Some(Sign)
+    Whole if rune = '.' → Some(Point)
+    Exponent if isSign(rune) → Some(ExponentSign)
+    _ if (rune = 'e' or rune = 'E') and (part = Whole or part = Fraction) → Some(Exponent)
+    _ → None
+
+afterDigit(part) : RealPart → RealPart ←
+  match part
+    Start → Whole
+    Sign → Whole
+    Whole → Whole
+    Point → Fraction
+    Fraction → Fraction
+    _ → ExponentDigits
+
+split(text, separator) : String × String → Result (Seq String) Error ←
+  match base.split(text, separator)
+    Ok(parts) → Ok(parts)
+    Err(_) → Err(EmptyNeedle)
+
+toOption(found) : Result Real base.NumberError → Option Real ←
+  match found
+    Ok(value) → Some(value)
+    Err(_) → None()
+
+test "find returns the first match as a byte span"
+  assert find("hello", "l") = Some(⟨start: 2 ∥ end: 3⟩)
+  assert find("é=ü", "ü") = Some(⟨start: 3 ∥ end: 5⟩)
+
+test "find without a match, and with an empty needle"
+  assert find("hello", "z") = None()
+  assert find("hello", "") = Some(⟨start: 0 ∥ end: 0⟩)
+
+build(capacity, first, second) : Int × String × String → Result String Error ←
+  empty ← builder(capacity)?
+  one ← append(empty, first)?
+  two ← append(one, second)?
+  Ok(finish(two))
+
+test "a builder holds text up to its capacity in bytes"
+  assert build(3, "é", "a") = Ok("éa")
+  assert isOk(build(2, "é", "a")) = false
+  assert isOk(builder(-1)) = false
+
+test join
+  "several": (7, ", ", ["a", "b", "c"]) ⇒ Ok("a, b, c")
+  "one": (1, ", ", ["a"]) ⇒ Ok("a")
+  "none": (0, ", ", []) ⇒ Ok("")
+  "empty pieces": (2, ",", ["", "", ""]) ⇒ Ok(",,")
+
+test "join fails over its limit"
+  assert isOk(join(6, ", ", ["a", "b", "c"])) = false
+
+test "replace"
+  assert replace(100, "a-b-c", "-", "--") = Ok("a--b--c")
+  assert replace(100, "aaa", "aa", "b") = Ok("ba")
+  assert replace(100, "abc", "x", "y") = Ok("abc")
+  assert replace(100, "abc", "", "y") = Err(EmptyNeedle)
+  assert isOk(replace(3, "a-b", "-", "--")) = false
+
+test "format integers"
+  assert formatInt(-12) = "-12"
+  assert formatSignedInt(12) = "+12"
+  assert formatSignedInt(0) = "+0"
+  assert formatSignedInt(-12) = "-12"
+
+test "parseInt reads signed numbers"
+  assert parseInt("42") = Ok(42)
+  assert parseInt("-42") = Ok(-42)
+  assert parseInt("+007") = Ok(7)
+
+test "parseInt covers all of Int"
+  assert parseInt("9223372036854775807") = Ok(9223372036854775807)
+  assert parseInt("-9223372036854775808") = Ok(-9223372036854775808)
+  assert parseInt("9223372036854775808") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+  assert parseInt("-9223372036854775809") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+
+test "parseInt says where the text stops being a number"
+  assert parseInt("") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+  assert parseInt("-") = Err(⟨offset: 1 ∥ code: ExpectedDigit⟩)
+  assert parseInt(" 1") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+  assert parseInt("-12x") = Err(⟨offset: 3 ∥ code: ExpectedEnd⟩)
+
+test "parseReal reads decimals and exponents"
+  assert parseReal("3") = Ok(3.0)
+  assert parseReal("-2.5") = Ok(-2.5)
+  assert parseReal("+1.5e3") = Ok(1500.0)
+  assert parseReal("25E-2") = Ok(0.25)
+
+test "parseReal range"
+  assert parseReal("1e400") = Err(⟨offset: 0 ∥ code: OutOfRange⟩)
+  assert parseReal("1e-400") = Ok(0.0)
+
+test "parseReal says where the text stops being a number"
+  assert parseReal("") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+  assert parseReal(".5") = Err(⟨offset: 0 ∥ code: ExpectedDigit⟩)
+  assert parseReal("1.") = Err(⟨offset: 2 ∥ code: ExpectedDigit⟩)
+  assert parseReal("1e+") = Err(⟨offset: 3 ∥ code: ExpectedDigit⟩)
+  assert parseReal("1.5x") = Err(⟨offset: 3 ∥ code: ExpectedEnd⟩)

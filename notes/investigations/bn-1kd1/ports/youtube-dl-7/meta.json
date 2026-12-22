@@ -1,0 +1,14 @@
+{
+  "id": "youtube-dl-7",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/d01949dc89feb2441f251e42e8a6bfa4711b9715",
+  "function": "js_to_json",
+  "summary": "Escaped single quotes inside a double-quoted string were kept, which is invalid JSON.",
+  "upstreamTests": 8,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "json.loads in the tests is std.json, and the partial check of x and y compares those members only."
+  ]
+}

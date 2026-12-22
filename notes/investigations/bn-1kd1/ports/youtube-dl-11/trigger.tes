@@ -1,0 +1,23 @@
+use std.text as text
+
+type Value ← Missing | Number(Int) | Text(String)
+
+remove(needle: String, s: String) → String ← getOr(text.replace(1000000, s, needle, ""), s)
+
+parseInt(s: String) → Result Value String ←
+  match text.parseInt(text.trim(s))
+    Ok(value) → Ok(Number(value))
+    Err(_) → Err(f"invalid literal for int(): {s}")
+
+## A more relaxed version of int_or_none.
+strToInt(intStr: Value) → Result Value String ←
+  match intStr
+    Text(s) → parseInt(remove("+", remove(".", remove(",", s))))
+    _ → Ok(intStr)
+
+test strToInt
+  Text("123,456") ⇒ Ok(Number(123456))
+  Text("123.456") ⇒ Ok(Number(123456))
+
+test "a number is returned unchanged"
+  assert strToInt(Number(523)) = Ok(Number(523))

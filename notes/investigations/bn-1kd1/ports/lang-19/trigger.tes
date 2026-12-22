@@ -1,0 +1,149 @@
+use std.seq as seq
+
+type Exception ← StringIndexOutOfBounds(Int) | IllegalArgument
+
+## How many codepoints a translator consumed, and everything written so far.
+type Translated ← ⟨consumed: Int ∥ out: Seq Int⟩
+
+type Position ← ⟨i: Int ∥ out: Seq Int⟩
+
+## Translate XML numeric entities of the form &#[xX]?\d+;? to the specific
+## codepoint. Text is a sequence of UTF-16 code units.
+translateEntity(input: Seq Int, index: Int, out: Seq Int) → Result Translated Exception ←
+  seqEnd ← length(input)
+  first ← charAt(input, index)?
+  match ()
+    # Uses -2 to ensure there is something after the &#
+    _ if first = 38 and index < seqEnd - 2 and input[index + 1] = 35 → translateNumber(input, index + 2, out)
+    _ → Ok(⟨consumed: 0 ∥ out: out⟩)
+
+translateNumber(input: Seq Int, afterHash: Int, out: Seq Int) → Result Translated Exception ←
+  firstChar ← charAt(input, afterHash)?
+  isHex ← firstChar = 120 or firstChar = 88
+  start ← if isHex then afterHash + 1 else afterHash
+  # Check there's more than just an x after the &#
+  if isHex and start = length(input) then Ok(⟨consumed: 0 ∥ out: out⟩) else translateDigits(input, start, isHex, out)
+
+translateDigits(input: Seq Int, start: Int, isHex: Bool, out: Seq Int) → Result Translated Exception ←
+  # Note that this supports character codes without a ; on the end
+  end ← foldWhile((end, c) ↦ if isHexDigit(c) then Continue(end + 1) else Stop(end), start, slice(start, length(input), input))
+  match parseInt(slice(start, end, input), if isHex then 16 else 10)
+    None → Ok(⟨consumed: 0 ∥ out: out⟩)
+    Some(entityValue) →
+      written ← (if entityValue > 65535 then toChars(entityValue) else Ok([lowBits(entityValue)]))?
+      semiNext ← end ≠ length(input) and input[end] = 59
+      Ok(⟨consumed: 2 + (end - start) + (if isHex then 1 else 0) + (if semiNext then 1 else 0) ∥ out: seq.append(out, written)⟩)
+
+isHexDigit(c: Int) → Bool ← 48 ≤ c ≤ 57 or 97 ≤ c ≤ 102 or 65 ≤ c ≤ 70
+
+## Translate an input onto a writer.
+translate(input: Option (Seq Int), out: Seq Int) → Result (Seq Int) Exception ←
+  match input
+    None → Ok(out)
+    Some(units) →
+      sz ← codePointCount(units)
+      # Every step moves forward, so one step per code unit is enough.
+      last ← tryFold((state, _) ↦ if state.i < sz then translateAt(units, sz, state) else Ok(state), ⟨i: 0 ∥ out: out⟩, units)?
+      Ok(last.out)
+
+translateAt(input: Seq Int, sz: Int, state: Position) → Result Position Exception ←
+  # consumed is the number of codepoints consumed
+  translated ← translateEntity(input, state.i, state.out)?
+  match translated.consumed
+    0 →
+      point ← codePointAt(input, state.i)?
+      c ← toChars(point)?
+      Ok(⟨i: state.i + 1 ∥ out: seq.append(translated.out, c)⟩)
+    consumed →
+      i ← tryFold((i, _) ↦ skip(input, sz, i), state.i, range(consumed))?
+      Ok(⟨i: i ∥ out: translated.out⟩)
+
+# If the String ends with a high surrogate, just add the 1 and don't worry about such things
+skip(input: Seq Int, sz: Int, i: Int) → Result Int Exception ←
+  match ()
+    _ if i < sz - 2 →
+      point ← codePointAt(input, i)?
+      Ok(i + charCount(point))
+    _ → Ok(i + 1)
+
+## A 32-bit integer in the given radix, with an optional sign. None if malformed.
+parseInt(digits: Seq Int, radix: Int) → Option Int ←
+  signed ← length(digits) > 0 and (digits[0] = 43 or digits[0] = 45)
+  negative ← signed and digits[0] = 45
+  body ← if signed then slice(1, length(digits), digits) else digits
+  match foldWhile((total, c) ↦ addDigit(total, digitValue(c), radix), Some(0), body)
+    _ if length(body) = 0 → None()
+    None → None()
+    Some(total) if negative → Some(0 - total)
+    Some(total) → if total > 2147483647 then None() else Some(total)
+
+addDigit(total: Option Int, digit: Int, radix: Int) → Transition (Option Int) ←
+  match total
+    Some(value) if 0 ≤ digit < radix and value × radix + digit ≤ 2147483648 → Continue(Some(value × radix + digit))
+    _ → Stop(None())
+
+digitValue(c: Int) → Int ←
+  match ()
+    _ if 48 ≤ c ≤ 57 → c - 48
+    _ if 97 ≤ c ≤ 122 → c - 87
+    _ if 65 ≤ c ≤ 90 → c - 55
+    _ → -1
+
+charAt(input: Seq Int, index: Int) → Result Int Exception ←
+  if index < 0 or index ≥ length(input) then Err(StringIndexOutOfBounds(index)) else Ok(input[index])
+
+codePointAt(input: Seq Int, index: Int) → Result Int Exception ←
+  unit ← charAt(input, index)?
+  if startsPair(input, index) then Ok(65536 + (unit - 55296) × 1024 + input[index + 1] - 56320) else Ok(unit)
+
+startsPair(input: Seq Int, index: Int) → Bool ←
+  index + 1 < length(input) and 55296 ≤ input[index] ≤ 56319 and 56320 ≤ input[index + 1] ≤ 57343
+
+codePointCount(input: Seq Int) → Int ←
+  fold((count, index) ↦ if startsPair(input, index) then count - 1 else count, length(input), range(length(input)))
+
+charCount(point: Int) → Int ← if point ≥ 65536 then 2 else 1
+
+toChars(point: Int) → Result (Seq Int) Exception ←
+  if 0 ≤ point ≤ 1114111 then Ok(surrogates(point)) else Err(IllegalArgument)
+
+surrogates(point: Int) → Seq Int ←
+  offset ← point - 65536
+  high ← quotient(offset, 1024)
+  low ← offset - high × 1024
+  if point < 65536 then [point] else [55296 + high, 56320 + low]
+
+# A writer keeps the low 16 bits of the number it is given.
+lowBits(value: Int) → Int ←
+  low ← value - quotient(value, 65536) × 65536
+  if low < 0 then low + 65536 else low
+
+range(count: Int) → Seq Int ← iterate(items ↦ seq.append(items, [length(items)]), count, [])
+
+## The UTF-16 code units of a text.
+utf16(text: String) → Seq Int ←
+  fold((units, rune) ↦ seq.append(units, surrogates(codePoint(encodeUtf8(fromRunes([rune]))))), [], toRunes(text))
+
+# Decode the UTF-8 bytes of one character.
+codePoint(bytes: Bytes) → Int ←
+  first ← toInt(bytes[0])
+  match length(bytes)
+    1 → first
+    2 → (first - 192) × 64 + continuation(bytes, 1)
+    3 → (first - 224) × 4096 + continuation(bytes, 1) × 64 + continuation(bytes, 2)
+    _ → (first - 240) × 262144 + continuation(bytes, 1) × 4096 + continuation(bytes, 2) × 64 + continuation(bytes, 3)
+
+continuation(bytes: Bytes, at: Int) → Int ← toInt(bytes[at]) - 128
+
+test translate
+  "Failed to unescape numeric entities supplementary characters": Some(utf16("&#68642;")), [] ⇒ Ok([55299, 56354])
+  "Failed to ignore when last character is &": Some(utf16("Test &")), [] ⇒ Ok(utf16("Test &"))
+
+test "testOutOfBounds"
+  assert translate(Some(utf16("Test &")), []) = Ok(utf16("Test &"))
+  assert translate(Some(utf16("Test &#")), []) = Ok(utf16("Test &#"))
+  assert translate(Some(utf16("Test &#x")), []) = Ok(utf16("Test &#x"))
+  assert translate(Some(utf16("Test &#X")), []) = Ok(utf16("Test &#X"))
+
+test "testUnfinishedEntity"
+  assert translate(Some(utf16("Test &#x30 not test")), []) = Ok(utf16("Test 0 not test"))

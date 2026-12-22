@@ -1,0 +1,17 @@
+{
+  "id": "youtube-dl-13",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/fad4ceb53404227f471af2f3544c4c14a5df4acb",
+  "function": "urljoin",
+  "summary": "An absolute path with a scheme other than http or https was not recognized, so it gave None without a base.",
+  "upstreamTests": 18,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "compat_urlparse.urljoin is Python's standard library. It was rewritten from knowledge of CPython 3 for the bases this function allows, without the `;params` part or the special case for a numeric port.",
+    "bytes, None and list arguments are cases of a variant type.",
+    "Invalid UTF-8 is replaced instead of raising UnicodeDecodeError.",
+    "Upstream added two assertions. Only the one with base None fails on the buggy code; the other passes on both."
+  ]
+}

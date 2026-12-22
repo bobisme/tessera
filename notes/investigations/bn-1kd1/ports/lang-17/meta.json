@@ -1,0 +1,19 @@
+{
+  "id": "lang-17",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/2c1b5be146585dc8b27aedebca959f92da19094e",
+  "function": "CharSequenceTranslator.translate",
+  "summary": "The position was compared with a count of codepoints and advanced by one per codepoint, so text after a supplementary character was corrupted.",
+  "upstreamTests": 6,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Java strings are sequences of UTF-16 code units (Seq Int), because a Tessera String cannot hold half of a surrogate pair. utf16, codePoint, codePointAt, charCount and toChars replace JDK methods.",
+    "A Writer is the sequence written so far, passed in and returned. The null Writer check is left out.",
+    "The abstract translate(input, index, out) is a direct call to the one translator the tests use, because a signature cannot describe a callback with several parameters. Here that is the ESCAPE_XML aggregate of two LookupTranslators.",
+    "The while/for loop is a fold with one step per code unit that does nothing once the end is reached, split into small functions.",
+    "Exceptions are Err values.",
+    "The buggy version is the one in Defects4J, a while loop with the same behavior as the for loop in the original commit.",
+    "The lookup HashMap is a sequence of entries searched in order.",
+    "Only the escapeXml cases of testEscapeXml are ported. Tests of other translators that share this method are left out."
+  ]
+}

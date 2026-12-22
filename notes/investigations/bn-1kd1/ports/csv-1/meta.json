@@ -1,0 +1,18 @@
+{
+  "id": "csv-1",
+  "project": "Csv",
+  "url": "https://github.com/apache/commons-csv/commit/de1838ea067f3fbc4c7c21b9eeae077c739ecb73",
+  "function": "ExtendedBufferedReader.read",
+  "summary": "Line counting looked only for LF, so lines ending in a lone CR were not counted.",
+  "upstreamTests": 4,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The mutable reader is a record passed to and returned from read. The character read is its lastChar.",
+    "Characters are a variant (Undefined, EndOfStream or Char) instead of int codes with -2 and -1.",
+    "The underlying stream is a String with a position. Reading past the end keeps advancing the position, which has no effect.",
+    "Only read() is ported. The upstream commit also changes read(char[], int, int), which the Defects4J patch leaves out.",
+    "Three assertions of testReadLookahead1 on the line number after the CR are left out, and so is testReadChar. Upstream marks them \"will need fixing for CSV-75\": they assert the old count and fail on the fixed code.",
+    "Assertions on readLine and on reading into an array are left out.",
+    "The two CSVParser tests use a small stand-in for the parser that reads to the next line ending the way Lexer.isEndOfLine does. Their last assertion, that no fourth record exists, is left out."
+  ]
+}

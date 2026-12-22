@@ -1,0 +1,18 @@
+{
+  "id": "tqdm-3",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/73962a47026dd980ac0758820efc9c41cbf938e0",
+  "function": "tqdm.__bool__",
+  "summary": "Casting a bar over a generator to bool raised TypeError because Python fell back to __len__, which returns None.",
+  "upstreamTests": 10,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "bool(t) is the function toBool. Before the fix it spells out the Python fallback from bool to __len__, which is implicit upstream.",
+    "hasattr checks for shape and __len__ are a variant: Shaped (first dimension only), Sized and Unsized.",
+    "Exceptions are Err values.",
+    "The constructor keeps only iterable, total and the default of total. The rule that an infinite total means None is omitted.",
+    "bool of an array is always the ambiguous-value error; numpy accepts arrays of one element.",
+    "__nonzero__, the Python 2 alias, is omitted.",
+    "test_bool repeats its checks with disable=True, which does not change these functions, so they are ported once. All its assertions are in one test block. Of the len assertions, only those of test_all_defaults, test_update and test_len are ported; backendCheck repeats them with other numbers."
+  ]
+}

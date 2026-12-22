@@ -1,0 +1,22 @@
+{
+  "id": "youtube-dl-1",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/1cc47c667419e0eadc0a6989256ab7b276852adf",
+  "function": "_match_one (through match_str)",
+  "summary": "A boolean metadata field was tested for presence instead of truth, so `is_live` matched when is_live was False.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "Python's dynamic values are a variant type; None is Missing. Floats and other types are left out.",
+    "Raised exceptions are returned as Err with a shortened message.",
+    "The unit table's entries are generated in upstream order. A size past 64 bits stops the program instead of giving a big integer. The word-boundary check after a unit is ASCII only.",
+    "The lambdas in UNARY_OPERATORS and COMPARISON_OPERATORS are named functions and guards.",
+    "The operator and unary searches both run before the result is chosen; the choice is the same.",
+    "An escaped newline inside a quoted value is accepted; upstream's `.` rejects it.",
+    "Size: about 87 nonblank original lines without the 63 rows of the parse_filesize unit table, which are data.",
+    "Tests: all 21 assertions of test_match_str, then the first 4 match_filter_func assertions of test_YoutubeDL.test_match_filter, called through matchStr on both videos. The direct test file was taken first although the other sorts before it.",
+    "The error test checks only that the result is an error, as upstream's assertRaises does."
+  ]
+}

@@ -1,0 +1,30 @@
+type Escaping ← ⟨i: Int ∥ regex: String⟩
+
+## Escape constant fields into regular expression, appended to `regex`.
+## If `unquote` is true, replace two success quotes ('') with single quote (').
+escapeRegex(regex: String, value: String, unquote: Bool) → String ←
+  start ← ⟨i: 0 ∥ regex: regex⟩
+  last ← fold((state, _) ↦ escapeNext(state, value, unquote), start, toRunes(value))
+  last.regex
+
+# Every step reads at least one character, so one step per character is enough.
+escapeNext(state: Escaping, value: String, unquote: Bool) → Escaping ←
+  match ()
+    _ if state.i ≥ length(value) → state
+    _ → escapeChar(state, value, value[state.i], unquote)
+
+escapeChar(state: Escaping, value: String, c: Rune, unquote: Bool) → Escaping ←
+  match ()
+    _ if c = '\'' and unquote and state.i + 1 = length(value) → ⟨state ∥ i: state.i + 1⟩
+    _ if c = '\'' and unquote → append(state, state.i + 1, "", value[state.i + 1])
+    _ if isSpecial(c) → append(state, state.i, "\\", c)
+    _ → append(state, state.i, "", c)
+
+append(state: Escaping, i: Int, escape: String, c: Rune) → Escaping ←
+  char ← fromRunes([c])
+  ⟨i: i + 1 ∥ regex: f"{state.regex}{escape}{char}"⟩
+
+isSpecial(c: Rune) → Bool ← containsKey(c, setFromItems(toRunes("?[](){}\\|*+^$.")))
+
+test "replace two success quotes with single quote"
+  assert escapeRegex("", "''", true) = "'"

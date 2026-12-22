@@ -1,0 +1,1396 @@
+[
+ {
+  "set": "real",
+  "id": "cli-1",
+  "cases": 25,
+  "guard": {
+   "note": "mutation: 7 killed; 3 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 2
+  },
+  "expose": {
+   "note": "mutation: 3 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "cli-2",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 15 killed; 3 surviving; 0 proved equivalent; 0 invalid; 0 timed out (7 baseline cases; 0 properties excluded)",
+   "tests": 3,
+   "caught": false,
+   "control": 0.4,
+   "control5": 0.75,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 15 killed; 3 surviving; 0 proved equivalent; 0 invalid; 0 timed out (7 baseline cases; 0 properties excluded)",
+   "tests": 3,
+   "caught": false,
+   "control": 0.4,
+   "control5": 0.75,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "cli-4",
+  "cases": 4,
+  "guard": {
+   "note": "mutation: 1 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": true,
+   "control": 0.55,
+   "control5": 1.0,
+   "catching": [
+    "# Unreviewed: no other test notices `≠` instead of `=` on line 5.\n# This is the answer now. If it is right, delete this comment.\ntest \"checkRequiredOptions case 1\"\n  assert checkRequiredOptions([\"\"]) = Err(\"Missing required option: \")"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 1 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "codec-10",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 22 killed; 4 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 22 killed; 4 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 3,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "codec-2",
+  "cases": 5,
+  "guard": {
+   "note": "mutation: 18 killed; 2 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.5,
+   "catching": [
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 25.\n# This is the answer now. If it is right, delete this comment.\ntest \"outputStreamByteByByte case 1\"\n  assert outputStreamByteByByte([], 1, \"a\") = \"\""
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 17 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.25,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "codec-5",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 15 killed; 10 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 7,
+   "caught": false,
+   "control": 0.1,
+   "control5": 0.65,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 15 killed; 10 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 7,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.7,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "cookiecutter-2",
+  "cases": 6,
+  "guard": {
+   "note": "mutation: 13 killed; 4 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 12 killed; 4 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "csv-1",
+  "cases": 4,
+  "guard": {
+   "note": "mutation: 13 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.15,
+   "catching": [
+    "# Unreviewed: no other test notices `or` instead of `and` on line 28.\n# This is the answer now. If it is right, delete this comment.\ntest \"getRecord case 1\"\n  assert getRecord(⟨text: \"\\r\" ∥ next: 0 ∥ lastChar: Undefined() ∥ lineCounter: 0⟩) = ⟨text: \"\\r\" ∥ next: 1 ∥ lastChar: Char('\\r') ∥ lineCounter: 1⟩"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.15,
+   "catching": [
+    "# Unreviewed: no other test notices `or` instead of `and` on line 28.\n# This is the answer now. If it is right, delete this comment.\ntest \"getRecord case 1\"\n  assert getRecord(⟨text: \"\\r\" ∥ next: 0 ∥ lastChar: Undefined() ∥ lineCounter: 0⟩) = ⟨text: \"\\r\" ∥ next: 1 ∥ lastChar: Char('\\r') ∥ lineCounter: 0⟩"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "csv-2",
+  "cases": 5,
+  "guard": {
+   "note": "mutation: 3 killed; 2 surviving; 0 proved equivalent; 0 invalid; 0 timed out (5 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": true,
+   "control": 0.15,
+   "control5": 0.8,
+   "catching": [
+    "# Unreviewed: no other test notices `and` instead of `or` on line 15, or `>` instead of `≥` on line 15.\n# This is the answer now. If it is right, delete this comment.\ntest \"getMapped case 1\"\n  assert getMapped([], Some(0), \"\") = Err(IllegalArgument(\"Index for header '' is 0 but CSVRecord only has 0 values!\"))"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 2 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (5 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-10",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 6 killed; 6 surviving; 0 proved equivalent; 0 invalid; 0 timed out (1 baseline cases; 0 properties excluded)",
+   "tests": 3,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.45,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 14 killed; 20 surviving; 0 proved equivalent; 0 invalid; 0 timed out (1 baseline cases; 0 properties excluded)",
+   "tests": 10,
+   "caught": true,
+   "control": 0.85,
+   "control5": 1.0,
+   "catching": [
+    "# Unreviewed: no other test notices `-` instead of `+` on line 18, or `<` instead of `≤` on line 33, or `and` instead of `or` on line 33.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 1\"\n  assert escapeRegex(\"\", \"\\ra\", false) = \"\\\\s*+a\"",
+    "# Unreviewed: no other test notices `-` instead of `+` on line 19, or `<` instead of `≤` on line 33, or `and` instead of `or` on line 34.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 2\"\n  assert escapeRegex(\"\", \"\\t\\u{180e}a\", false) = \"\\\\s*+a\"",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 33.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 6\"\n  assert escapeRegex(\"\", \"\\u{1c}\", false) = \"\\\\s*+\"",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 33.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 7\"\n  assert escapeRegex(\"\", \" \", false) = \"\\\\s*+\"",
+    "# Unreviewed: no other test notices `and` instead of `or` on line 35.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 8\"\n  assert escapeRegex(\"\", \"\\u{2028}\", false) = \"\\\\s*+\"",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 36, or `=` instead of `≠` on line 36.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 9\"\n  assert escapeRegex(\"\", \"\\u{2000}\", false) = \"\\\\s*+\"",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 36.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeRegex case 10\"\n  assert escapeRegex(\"\", \"\\u{200a}\", false) = \"\\\\s*+\""
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-11",
+  "cases": 9,
+  "guard": {
+   "note": "mutation: 52 killed; 39 surviving; 0 proved equivalent; 0 invalid; 2 timed out (9 baseline cases; 0 properties excluded)",
+   "tests": 24,
+   "caught": true,
+   "control": 0.35,
+   "control5": 0.9,
+   "catching": [
+    "# Unreviewed: no other test notices `and` instead of `or` on line 28.\n# This is the answer now. If it is right, delete this comment.\ntest \"random case 1\"\n  assert random(1, 0, -1, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument(\"Parameter end (-1) must be greater than start (0)\"))",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 28.\n# This is the answer now. If it is right, delete this comment.\ntest \"random case 2\"\n  assert random(1, 6, 6, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument(\"Parameter end (6) must be greater than start (6)\"))"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 49 killed; 38 surviving; 0 proved equivalent; 0 invalid; 1 timed out (9 baseline cases; 0 properties excluded)",
+   "tests": 24,
+   "caught": true,
+   "control": 0.25,
+   "control5": 0.8,
+   "catching": [
+    "# Unreviewed: no other test notices `and` instead of `or` on line 37, or `-` instead of `+` on line 45.\n# This is the answer now. If it is right, delete this comment.\ntest \"random case 1\"\n  assert random(1, 0, -1, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument(\"bound must be positive\"))",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 111.\n# This is the answer now. If it is right, delete this comment.\ntest \"random case 3\"\n  assert random(1, 6, 6, false, false, None(), ⟨seed: 0⟩) = Err(IllegalArgument(\"bound must be positive\"))"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-12",
+  "cases": 8,
+  "guard": {
+   "note": "mutation: 49 killed; 38 surviving; 0 proved equivalent; 0 invalid; 1 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 24,
+   "caught": false,
+   "control": 0.15,
+   "control5": 0.4,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 49 killed; 37 surviving; 0 proved equivalent; 0 invalid; 1 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 22,
+   "caught": false,
+   "control": 0.1,
+   "control5": 0.35,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-17",
+  "cases": 2,
+  "guard": {
+   "note": "mutation: 10 killed; 45 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 13,
+   "caught": true,
+   "control": 0.25,
+   "control5": 0.75,
+   "catching": [
+    "# Unreviewed: no other test notices `≤` instead of `<` on line 25, or `+` instead of `-` on line 106, or `+` instead of `×` on line 108, or `≤` instead of `<` on line 109.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeXml case 1\"\n  assert escapeXml(Some([65536, 0])) = Ok(Some([55296, 56320]))",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 101, or `+` instead of `-` on line 108, or `-` instead of `+` on line 109.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNext case 3\"\n  assert translateNext([0, 0, 56319, 56320], 3, ⟨pos: 2 ∥ out: []⟩) = Ok(⟨pos: 4 ∥ out: [56319, 56320]⟩)"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 11 killed; 48 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 14,
+   "caught": true,
+   "control": 0.25,
+   "control5": 0.6,
+   "catching": [
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 101, or `+` instead of `-` on line 104, or `+` instead of `-` on line 109, or `+` instead of `-` on line 111, or `+` instead of `×` on line 111, or `-` instead of `+` on line 112.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeXml case 2\"\n  assert escapeXml(Some([56319, 56320, 0])) = Ok(Some([56319, 56320, 56320]))"
+   ],
+   "uncompilable": 1
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-19",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 34 killed; 78 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 29,
+   "caught": true,
+   "control": 0.3,
+   "control5": 0.7,
+   "catching": [
+    "# Unreviewed: no other test notices `and` instead of `or` on line 22, or `-` instead of `+` on line 23, or `or` instead of `and` on line 25, or `≠` instead of `=` on line 25, or `or` instead of `and` on line 34, or `+` instead of `-` on line 35, or `-` instead of `+` on line 35, or `<` instead of `≤` on line 37, or `<` instead of `≤` on line 82, or `<` instead of `≤` on line 87, or `≤` instead of `<` on line 119.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNumber case 1\"\n  assert translateNumber([0, 0, 88, 48], 2, []) = Ok(⟨consumed: 4 ∥ out: [0]⟩)",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 37, or `or` instead of `and` on line 82.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNumber case 2\"\n  assert translateNumber([0, 48, 102], 1, []) = Ok(⟨consumed: 0 ∥ out: []⟩)",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 37, or `≤` instead of `<` on line 82.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNumber case 3\"\n  assert translateNumber([0, 0, 48, 65], 2, []) = Ok(⟨consumed: 0 ∥ out: []⟩)",
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 71, or `or` instead of `and` on line 72.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNumber case 4\"\n  assert translateNumber([0], 0, []) = Ok(⟨consumed: 0 ∥ out: []⟩)"
+   ],
+   "uncompilable": 4
+  },
+  "expose": {
+   "note": "mutation: 32 killed; 68 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 25,
+   "caught": true,
+   "control": 0.35,
+   "control5": 0.7,
+   "catching": [
+    "# Unreviewed: no other test notices `-` instead of `+` on line 23, or `and` instead of `or` on line 87, or `>` instead of `≥` on line 87.\n# This is the answer now. If it is right, delete this comment.\ntest \"translateNumber case 1\"\n  assert translateNumber([120], 0, []) = Err(StringIndexOutOfBounds(1))"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-5",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 13 killed; 7 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 3
+  },
+  "expose": {
+   "note": "mutation: 12 killed; 2 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-6",
+  "cases": 2,
+  "guard": {
+   "note": "mutation: 6 killed; 40 surviving; 0 proved equivalent; 0 invalid; 0 timed out (14 baseline cases; 0 properties excluded)",
+   "tests": 11,
+   "caught": false,
+   "control": 0.1,
+   "control5": 0.6,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 6 killed; 40 surviving; 0 proved equivalent; 0 invalid; 0 timed out (14 baseline cases; 0 properties excluded)",
+   "tests": 11,
+   "caught": true,
+   "control": 0.1,
+   "control5": 0.6,
+   "catching": [
+    "# Unreviewed: no other test notices `and` instead of `or` on line 71, or `>` instead of `≥` on line 71, or `>` instead of `≥` on line 80.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeCsv case 1\"\n  assert escapeCsv(Some([65536, 0])) = Err(StringIndexOutOfBounds(2))",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 76.\n# This is the answer now. If it is right, delete this comment.\ntest \"translate case 1\"\n  assert translate(Some([55296, 56320]), []) = Err(StringIndexOutOfBounds(2))",
+    "# Unreviewed: no other test notices `<` instead of `≤` on line 76.\n# This is the answer now. If it is right, delete this comment.\ntest \"escapeCsv case 4\"\n  assert escapeCsv(Some([56319, 56320])) = Err(StringIndexOutOfBounds(2))"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "lang-8",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 2 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (1 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 2 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (1 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "scrapy-1",
+  "cases": 4,
+  "guard": {
+   "note": "mutation: 17 killed; 5 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 3,
+   "caught": true,
+   "control": 0.1,
+   "control5": 0.5,
+   "catching": [
+    "# Unreviewed: no other test notices `>` instead of `≥` on line 12, or `≠` instead of `=` on line 34, or `and` instead of `or` on line 34.\n# This is the answer now. If it is right, delete this comment.\ntest \"output case 1\"\n  assert output(⟨name: \"\" ∥ allowedDomains: Some([Some(\"http://\")])⟩, [⟨url: \"\" ∥ dontFilter: false⟩]) = Ok([⟨url: \"\" ∥ dontFilter: false⟩])"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 15 killed; 7 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.35,
+   "catching": [
+    "# Unreviewed: no other test notices `>` instead of `≥` on line 12, or `≠` instead of `=` on line 12.\n# This is the answer now. If it is right, delete this comment.\ntest \"getHostRegex case 1\"\n  assert getHostRegex(⟨name: \"\" ∥ allowedDomains: Some([Some(\"http://\")])⟩) = Ok(⟨regex: HostIn([\"http://\"]) ∥ warnings: [\"allowed_domains accepts only domains, not URLs. Ignoring URL entry http:// in allowed_domains.\"]⟩)"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "tqdm-1",
+  "cases": 2,
+  "guard": {
+   "note": "mutation: 0 killed; 2 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.25,
+   "control5": 0.55,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 0 killed; 2 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 2,
+   "caught": false,
+   "control": 0.25,
+   "control5": 0.55,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "tqdm-2",
+  "cases": 7,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "real",
+  "id": "tqdm-3",
+  "cases": 4,
+  "guard": {
+   "note": "mutation: 1 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": false,
+   "control": 0.15,
+   "control5": 0.25,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 1 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (4 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "tqdm-6",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 0 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (3 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 0 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (3 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "tqdm-7",
+  "cases": 8,
+  "guard": {
+   "note": "mutation: 41 killed; 13 surviving; 0 proved equivalent; 0 invalid; 0 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.1,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 39 killed; 12 surviving; 0 proved equivalent; 0 invalid; 0 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 6,
+   "caught": false,
+   "control": 0.1,
+   "control5": 0.2,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "tqdm-9",
+  "cases": 2,
+  "guard": {
+   "note": "mutation: 38 killed; 10 surviving; 0 proved equivalent; 0 invalid; 1 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": true,
+   "control": 0.1,
+   "control5": 0.45,
+   "catching": [
+    "# Unreviewed: no other test notices `≤` instead of `<` on line 44.\n# This is the answer now. If it is right, delete this comment.\ntest \"formatMeter case 2\"\n  assert formatMeter(999.95, None(), 0.0, None(), \"\", false, \"\", true) = \"1.00K [00:00, ?/s]\"",
+    "# Unreviewed: no other test notices `≤` instead of `<` on line 50, or `≤` instead of `<` on line 74.\n# This is the answer now. If it is right, delete this comment.\ntest \"formatMeter case 3\"\n  assert formatMeter(-100.0, Some(-99.95), 0.0, None(), \"\", false, \"\", true) = \"100%|██████████| -100/-100 [00:00<00:00, ?/s]\"",
+    "# Unreviewed: no other test notices `≤` instead of `<` on line 51.\n# This is the answer now. If it is right, delete this comment.\ntest \"formatMeter case 4\"\n  assert formatMeter(9.995, None(), 0.0, None(), \"\", false, \"\", true) = \"10.0 [00:00, ?/s]\""
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 39 killed; 9 surviving; 0 proved equivalent; 0 invalid; 1 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-1",
+  "cases": 6,
+  "guard": {
+   "note": "mutation: 51 killed; 23 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 9,
+   "caught": false,
+   "control": 0.1,
+   "control5": 0.45,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 51 killed; 23 surviving; 0 proved equivalent; 0 invalid; 0 timed out (25 baseline cases; 0 properties excluded)",
+   "tests": 9,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.45,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-10",
+  "cases": 5,
+  "guard": {
+   "note": "mutation: 31 killed; 5 surviving; 0 proved equivalent; 0 invalid; 0 timed out (5 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 31 killed; 5 surviving; 0 proved equivalent; 0 invalid; 0 timed out (5 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-11",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 0 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 0 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (2 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-12",
+  "cases": 2,
+  "guard": {
+   "note": "mutation: 54 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (18 baseline cases; 0 properties excluded)",
+   "tests": 8,
+   "caught": false,
+   "control": 0.2,
+   "control5": 0.55,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 53 killed; 16 surviving; 0 proved equivalent; 0 invalid; 0 timed out (18 baseline cases; 0 properties excluded)",
+   "tests": 9,
+   "caught": false,
+   "control": 0.25,
+   "control5": 0.55,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-13",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 38 killed; 17 surviving; 0 proved equivalent; 0 invalid; 0 timed out (18 baseline cases; 0 properties excluded)",
+   "tests": 6,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.15,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 36 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (18 baseline cases; 0 properties excluded)",
+   "tests": 7,
+   "caught": false,
+   "control": 0.15,
+   "control5": 0.3,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-3",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 29 killed; 14 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 10,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 27 killed; 14 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 10,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-6",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 42 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": true,
+   "control": 0.3,
+   "control5": 0.85,
+   "catching": [
+    "# Unreviewed: no other test notices `or` instead of `and` on line 25, or `≥` instead of `>` on line 25, or `-` instead of `+` on line 25.\n# This is the answer now. If it is right, delete this comment.\ntest \"dfxp2srt case 1\"\n  assert dfxp2srt([⟨begin: Some(\"0.\") ∥ end: None() ∥ dur: Some(\"9\") ∥ text: \"\"⟩]) = Ok(\"\")",
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 31.\n# This is the answer now. If it is right, delete this comment.\ntest \"dfxp2srt case 2\"\n  assert dfxp2srt([⟨begin: Some(\"s\") ∥ end: Some(\"9\") ∥ dur: None() ∥ text: \"\"⟩]) = Ok(\"\")"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 41 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (6 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": true,
+   "control": 0.4,
+   "control5": 0.95,
+   "catching": [
+    "# Unreviewed: no other test notices `or` instead of `and` on line 25.\n# This is the answer now. If it is right, delete this comment.\ntest \"convertPara case 1\"\n  assert convertPara(\"\", 0, ⟨begin: Some(\"9a1\") ∥ end: None() ∥ dur: Some(\"\") ∥ text: \"\"⟩) = Err(\"TypeError\")",
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 25, or `-` instead of `+` on line 25.\n# This is the answer now. If it is right, delete this comment.\ntest \"convertPara case 2\"\n  assert convertPara(\"\", 0, ⟨begin: Some(\"\") ∥ end: None() ∥ dur: Some(\"0.\") ∥ text: \"\"⟩) = Err(\"TypeError\")",
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 31.\n# This is the answer now. If it is right, delete this comment.\ntest \"dfxp2srt case 1\"\n  assert dfxp2srt([⟨begin: Some(\"\") ∥ end: None() ∥ dur: Some(\"s\") ∥ text: \"\"⟩]) = Err(\"TypeError\")",
+    "# Unreviewed: no other test notices `+` instead of `-` on line 51.\n# This is the answer now. If it is right, delete this comment.\ntest \"dfxp2srt case 2\"\n  assert dfxp2srt([⟨begin: Some(\"\") ∥ end: None() ∥ dur: Some(\"6789\") ∥ text: \"\"⟩]) = Ok(\"1\\n00:00:00,000 --> 01:53:09,000\\n\\n\\n\")"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "real",
+  "id": "youtube-dl-7",
+  "cases": 8,
+  "guard": {
+   "note": "mutation: 31 killed; 5 surviving; 0 proved equivalent; 0 invalid; 0 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 31 killed; 5 surviving; 0 proved equivalent; 0 invalid; 0 timed out (8 baseline cases; 0 properties excluded)",
+   "tests": 4,
+   "caught": true,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 18.\n# This is the answer now. If it is right, delete this comment.\ntest \"fixKv case 1\"\n  assert fixKv(\"\\\"\") = \"\\\"\""
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-1",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"parse\"), row: Some(Label(\"summary\")) } m.tes:44: assertion was false: left Err(\"usage: tstat summary FILE --by COLUMN --value COLUMN, or tstat compare BEFORE AFTER --by COLUMN --value COLUMN\"), right Ok(Summary(⟨path: \"a.csv\" ∥ by:",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-2",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-3",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"parse\"), row: Some(Label(\"summary\")) } m.tes:44: assertion was false: left Err(\"--value needs a column name\"), right Ok(Summary(⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩))\n",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-4",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 1,
+   "caught": true,
+   "control": 0.0,
+   "control5": 0.15,
+   "catching": [
+    "# Unreviewed: no other test notices `≥` instead of `>` on line 34.\n# This is the answer now. If it is right, delete this comment.\ntest \"parse case 1\"\n  assert parse([\"\", \"--\"]) = Err(\"usage: tstat summary FILE --by COLUMN --value COLUMN, or tstat compare BEFORE AFTER --by COLUMN --value COLUMN\")"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-5",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"parse\"), row: Some(Label(\"compare\")) } m.tes:45: assertion was false: left Ok(Compare(⟨path: \"b.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩, ⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩)), right Ok(Compare(⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-6",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"parse\"), row: Some(Label(\"compare\")) } m.tes:45: assertion was false: left Ok(Compare(⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩, ⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩)), right Ok(Compare(⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-7",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "arguments-8",
+  "cases": 1,
+  "guard": {
+   "note": "mutation: 10 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"parse\"), row: Some(Label(\"summary of two files\")) } m.tes:54: assertion was false: left Ok(Compare(⟨path: \"a.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩, ⟨path: \"b.csv\" ∥ by: \"site\" ∥ value: \"ms\"⟩)), right Err(\"usage: tstat summary FILE --by ",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "csv-1",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.1,
+   "catching": [
+    "# Unreviewed: no other test notices `-` instead of `+` on line 207.\n# This is the answer now. If it is right, delete this comment.\ntest \"readAll case 3\"\n  assert readAll(\"\\u{feff}a\\\"\") = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 4 ∥ code: QuoteInField()⟩)"
+   ],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": true,
+   "control": 0.05,
+   "control5": 0.1,
+   "catching": [
+    "# Unreviewed: no other test notices `-` instead of `+` on line 207.\n# This is the answer now. If it is right, delete this comment.\ntest \"readAll case 3\"\n  assert readAll(\"\\u{feff}a\\\"\") = Err(⟨row: 0 ∥ column: None() ∥ byteOffset: 2 ∥ code: QuoteInField()⟩)"
+   ],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "csv-2",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.1,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 6,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "csv-3",
+  "cases": 7,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "csv-4",
+  "cases": 7,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "csv-5",
+  "cases": 7,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "csv-6",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.2,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 52 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.05,
+   "control5": 0.2,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "csv-7",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.1,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"readAll\"), row: Some(Label(\"text after a quote\")) } m.tes:280: assertion was false: left Ok([[\"x\\\"\"]]), right Err(⟨row: 1 ∥ column: Some(\"a\") ∥ byteOffset: 5 ∥ code: TextAfterQuote()⟩)\n",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "csv-8",
+  "cases": 7,
+  "guard": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.05,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 53 killed; 15 surviving; 0 proved equivalent; 0 invalid; 0 timed out (19 baseline cases; 0 properties excluded)",
+   "tests": 5,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.05,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-1",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-2",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"summaryTable\"), row: Some(Label(\"no groups\")) } m.tes:53: assertion was false: left \"\", right \"group,count,mean,median,stddev,min,max\"\n",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-3",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"changeTable\"), row: Some(Label(\"increase from a negative median\")) } m.tes:61: assertion was false: left \"group,before,after,change,status\\na,-2.5,-1.25,-50,both\", right \"group,before,after,change,status\\na,-2.5,-1.25,50,both\"\n",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-4",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 11 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-5",
+  "cases": 3,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "report-6",
+  "cases": 3,
+  "guard": {
+   "note": "mutation: 9 killed; 1 surviving; 0 proved equivalent; 0 invalid; 0 timed out (17 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation baseline: TestCaseId { module: \"src/m\", declaration: Table(\"quoted\"), row: Some(Label(\"quotes\")) } m.tes:71: assertion was false: left \"\\\"say \\\"hi\\\"\\\"\", right \"\\\"say \\\"\\\"hi\\\"\\\"\\\"\"\n",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "report-7",
+  "cases": 3,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "report-8",
+  "cases": 3,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-1",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-2",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-3",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-4",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-5",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-6",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-7",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "stats-8",
+  "cases": 14,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-1",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-2",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-3",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-4",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-5",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-6",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "summary-7",
+  "cases": 10,
+  "guard": {
+   "note": "mutation: 1 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (10 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  },
+  "expose": {
+   "note": "mutation: 1 killed; 0 surviving; 0 proved equivalent; 0 invalid; 0 timed out (10 baseline cases; 0 properties excluded)",
+   "tests": 0,
+   "caught": false,
+   "control": 0.0,
+   "control5": 0.0,
+   "catching": [],
+   "uncompilable": 0
+  }
+ },
+ {
+  "set": "planted",
+  "id": "summary-8",
+  "cases": 10,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-1",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-2",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-3",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-4",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-5",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-6",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-7",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ },
+ {
+  "set": "planted",
+  "id": "text-8",
+  "cases": 13,
+  "drop": "existing tests already catch it"
+ }
+]

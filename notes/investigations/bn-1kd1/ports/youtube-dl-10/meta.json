@@ -1,0 +1,15 @@
+{
+  "id": "youtube-dl-10",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/d305dd73a3d6927f0a2c63d08662a183fa173833",
+  "function": "js_to_json",
+  "summary": "The string pattern rejected escapes such as \\n and \\u, so such strings were broken into separately quoted words.",
+  "upstreamTests": 5,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "The commit message is about the old pattern's exponential running time. The scanner accepts the same strings in linear time, so only the change in results is ported.",
+    "json.loads in the tests is std.json, and the partial check of x and y compares those members only."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "youtube-dl-3",
+  "project": "youtube-dl",
+  "url": "https://github.com/ytdl-org/youtube-dl/commit/95f3f7c20a05e7ac490e768b8470b20538ef8581",
+  "function": "unescapeHTML",
+  "summary": "The entity pattern could run across a second ampersand, so `&a&quot;` was left unescaped.",
+  "upstreamTests": 6,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Python function names are in camelCase, and a leading underscore is dropped.",
+    "No regular expressions in the language, so each pattern is a hand-written scanner over character classes; \\s and \\d are ASCII only.",
+    "Python's entity tables (html.entities.name2codepoint and html5) are cut to 9 names, including every name the tests use.",
+    "There is no conversion from a number to a character, so compatChr decodes a JSON \\u escape. A surrogate code point therefore stays literal, where Python returns a lone surrogate.",
+    "Numbers past the last code point all stay literal. Python raises an uncaught OverflowError for very large ones.",
+    "The assertion on the argument's type is replaced by the signature."
+  ]
+}

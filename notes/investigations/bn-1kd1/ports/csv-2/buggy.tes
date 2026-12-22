@@ -1,0 +1,124 @@
+use std.collections (mapLookup)
+
+type CSVRecord ← ⟨values: Seq String ∥ mapping: Option (Map String Int)⟩
+
+type RecordError ← IllegalState(String) | IllegalArgument(String)
+
+get(record: CSVRecord, name: String) → Result (Option String) RecordError ←
+  match record.mapping
+    None → Err(IllegalState("No header mapping was specified, the record values can't be accessed by name"))
+    Some(mapping) → getMapped(record.values, mapLookup(name, mapping), name)
+
+getMapped(values: Seq String, index: Option Int, name: String) → Result (Option String) RecordError ←
+  match index
+    None → Ok(None())
+    Some(at) → Ok(Some(values[at]))
+
+isConsistent(record: CSVRecord) → Bool ←
+  match record.mapping
+    None → true
+    Some(mapping) → length(mapping) = length(record.values)
+
+isMapped(record: CSVRecord, name: String) → Bool ←
+  match record.mapping
+    None → false
+    Some(mapping) → containsKey(name, mapping)
+
+isSet(record: CSVRecord, name: String) → Bool ←
+  match record.mapping
+    None → false
+    Some(mapping) → getOr(mapLookup(name, mapping), length(record.values)) < length(record.values)
+
+test "CSVParserTest.testHeader"
+  record1 ← ⟨values: ["1", "2", "3"] ∥ mapping: Some(mapFromEntries([("a", 0), ("b", 1), ("c", 2)]))⟩
+  assert get(record1, "a") = Ok(Some("1"))
+  assert get(record1, "b") = Ok(Some("2"))
+  assert get(record1, "c") = Ok(Some("3"))
+  record2 ← ⟨values: ["x", "y", "z"] ∥ mapping: Some(mapFromEntries([("a", 0), ("b", 1), ("c", 2)]))⟩
+  assert get(record2, "a") = Ok(Some("x"))
+  assert get(record2, "b") = Ok(Some("y"))
+  assert get(record2, "c") = Ok(Some("z"))
+
+test "CSVParserTest.testHeaderComment"
+  record1 ← ⟨values: ["1", "2", "3"] ∥ mapping: Some(mapFromEntries([("a", 0), ("b", 1), ("c", 2)]))⟩
+  assert get(record1, "a") = Ok(Some("1"))
+  assert get(record1, "b") = Ok(Some("2"))
+  assert get(record1, "c") = Ok(Some("3"))
+  record2 ← ⟨values: ["x", "y", "z"] ∥ mapping: Some(mapFromEntries([("a", 0), ("b", 1), ("c", 2)]))⟩
+  assert get(record2, "a") = Ok(Some("x"))
+  assert get(record2, "b") = Ok(Some("y"))
+  assert get(record2, "c") = Ok(Some("z"))
+
+test "CSVParserTest.testProvidedHeader"
+  record1 ← ⟨values: ["a", "b", "c"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record1, "A")
+  assert isMapped(record1, "B")
+  assert isMapped(record1, "C")
+  assert not(isMapped(record1, "NOT MAPPED"))
+  assert get(record1, "A") = Ok(Some("a"))
+  assert get(record1, "B") = Ok(Some("b"))
+  assert get(record1, "C") = Ok(Some("c"))
+  record2 ← ⟨values: ["1", "2", "3"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record2, "A")
+  assert isMapped(record2, "B")
+  assert isMapped(record2, "C")
+  assert not(isMapped(record2, "NOT MAPPED"))
+  assert get(record2, "A") = Ok(Some("1"))
+  assert get(record2, "B") = Ok(Some("2"))
+  assert get(record2, "C") = Ok(Some("3"))
+  record3 ← ⟨values: ["x", "y", "z"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record3, "A")
+  assert isMapped(record3, "B")
+  assert isMapped(record3, "C")
+  assert not(isMapped(record3, "NOT MAPPED"))
+  assert get(record3, "A") = Ok(Some("x"))
+  assert get(record3, "B") = Ok(Some("y"))
+  assert get(record3, "C") = Ok(Some("z"))
+
+test "CSVParserTest.testMappedButNotSetAsOutlook2007ContactExport"
+  record1 ← ⟨values: ["a", "b", "c"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record1, "A")
+  assert isMapped(record1, "B")
+  assert isMapped(record1, "C")
+  assert isSet(record1, "A")
+  assert isSet(record1, "B")
+  assert isSet(record1, "C")
+  assert get(record1, "A") = Ok(Some("a"))
+  assert get(record1, "B") = Ok(Some("b"))
+  assert get(record1, "C") = Ok(Some("c"))
+  assert isConsistent(record1)
+  record2 ← ⟨values: ["1", "2"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record2, "A")
+  assert isMapped(record2, "B")
+  assert isMapped(record2, "C")
+  assert isSet(record2, "A")
+  assert isSet(record2, "B")
+  assert not(isSet(record2, "C"))
+  assert get(record2, "A") = Ok(Some("1"))
+  assert get(record2, "B") = Ok(Some("2"))
+  assert not(isConsistent(record2))
+  record3 ← ⟨values: ["x", "y", "z"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert isMapped(record3, "A")
+  assert isMapped(record3, "B")
+  assert isMapped(record3, "C")
+  assert isSet(record3, "A")
+  assert isSet(record3, "B")
+  assert isSet(record3, "C")
+  assert get(record3, "A") = Ok(Some("x"))
+  assert get(record3, "B") = Ok(Some("y"))
+  assert get(record3, "C") = Ok(Some("z"))
+  assert isConsistent(record3)
+
+test "CSVParserTest.testGetHeaderMap"
+  record1 ← ⟨values: ["a", "b", "c"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert get(record1, "A") = Ok(Some("a"))
+  assert get(record1, "B") = Ok(Some("b"))
+  assert get(record1, "C") = Ok(Some("c"))
+  record2 ← ⟨values: ["1", "2", "3"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert get(record2, "A") = Ok(Some("1"))
+  assert get(record2, "B") = Ok(Some("2"))
+  assert get(record2, "C") = Ok(Some("3"))
+  record3 ← ⟨values: ["x", "y", "z"] ∥ mapping: Some(mapFromEntries([("A", 0), ("B", 1), ("C", 2)]))⟩
+  assert get(record3, "A") = Ok(Some("x"))
+  assert get(record3, "B") = Ok(Some("y"))
+  assert get(record3, "C") = Ok(Some("z"))

@@ -1,0 +1,17 @@
+{
+  "id": "lang-6",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/52bcd9b8e82d4d1d287b0d75df1e161aff8c65ab",
+  "function": "CharSequenceTranslator.translate",
+  "summary": "After a translator consumed several codepoints, their sizes were read from the wrong index, which ran past the end for surrogate pairs.",
+  "upstreamTests": 14,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Java strings are sequences of UTF-16 code units (Seq Int), because a Tessera String cannot hold half of a surrogate pair. utf16, codePoint, codePointAt, charCount and toChars replace JDK methods.",
+    "A Writer is the sequence written so far, passed in and returned. The null Writer check is left out.",
+    "The abstract translate(input, index, out) is a direct call to the one translator the tests use, because a signature cannot describe a callback with several parameters. Here that is CsvEscaper.",
+    "The while/for loop is a fold with one step per code unit that does nothing once the end is reached, split into small functions.",
+    "Exceptions are Err values.",
+    "StringUtils.containsNone and replace are small local functions."
+  ]
+}

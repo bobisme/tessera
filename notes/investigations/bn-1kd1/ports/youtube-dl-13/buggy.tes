@@ -1,0 +1,125 @@
+use std.seq as seq
+use std.text as text
+
+type Value ← Missing | Encoded(Bytes) | Text(String) | List(Seq String)
+type Url ← ⟨scheme: String ∥ netloc: String ∥ path: String ∥ query: String ∥ fragment: String⟩
+
+isIn(c: Rune, chars: String) → Bool ←
+  foldWhile((_, other) ↦ if other = c then Stop(true) else Continue(false), false, text.toRunes(chars))
+
+# The first position from `at` whose character is not one of `chars`.
+skipIn(chars: String, at: Int, s: String) → Int ←
+  if at ≥ length(s) then at else foldWhile((i, c) ↦ if isIn(c, chars) then Continue(i + 1) else Stop(i), at, text.toRunes(slice(at, length(s), s)))
+
+startsAt(part: String, at: Int, s: String) → Bool ←
+  if at + length(part) > length(s) then false else slice(at, at + length(part), s) = part
+
+splitOn(s: String, separator: String) → Seq String ← getOr(text.split(s, separator), [s])
+
+joined(separator: String, parts: Seq String) → String ← getOr(text.join(1000000, separator, parts), "")
+
+schemeStart() → String ← "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# The first position from `at` holding one of `chars`, or the length.
+findAny(chars: String, at: Int, s: String) → Int ←
+  foldWhile((i, c) ↦ if isIn(c, chars) then Stop(i) else Continue(i + 1), at, text.toRunes(slice(at, length(s), s)))
+
+before(at: Int, s: String) → String ← slice(0, at, s)
+
+after(at: Int, s: String) → String ← if at < length(s) then slice(at + 1, length(s), s) else ""
+
+# The parts of a URL, as Python's urllib.parse.urlsplit finds them.
+urlsplit(url: String, scheme: String) → Url ←
+  colon ← findAny(":", 0, url)
+  hasScheme ← colon > 0 and colon < length(url) and isIn(url[0], schemeStart()) and skipIn("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.", 0, url) = colon
+  rest ← if hasScheme then after(colon, url) else url
+  hasNetloc ← startsAt("//", 0, rest)
+  netlocEnd ← if hasNetloc then findAny("/?#", 2, rest) else 0
+  tail ← slice(netlocEnd, length(rest), rest)
+  hash ← findAny("#", 0, tail)
+  unfragmented ← before(hash, tail)
+  question ← findAny("?", 0, unfragmented)
+  ⟨scheme: (if hasScheme then text.lower(before(colon, url)) else scheme) ∥ netloc: (if hasNetloc then slice(2, netlocEnd, rest) else "") ∥ path: before(question, unfragmented) ∥ query: after(question, unfragmented) ∥ fragment: after(hash, tail)⟩
+
+prefixed(mark: String, s: String) → String ← if s = "" then "" else f"{mark}{s}"
+
+# Put the parts of a URL together, as Python's urllib.parse.urlunsplit does.
+urlunsplit(url: Url) → String ←
+  path ← url.path
+  netloc ← url.netloc
+  scheme ← url.scheme
+  rooted ← if path = "" or startsAt("/", 0, path) then path else f"/{path}"
+  hasNetloc ← netloc ≠ "" or (scheme ≠ "" and not startsAt("//", 0, path))
+  located ← if hasNetloc then f"//{netloc}{rooted}" else path
+  start ← if scheme = "" then "" else f"{scheme}:"
+  query ← prefixed("?", url.query)
+  fragment ← prefixed("#", url.fragment)
+  f"{start}{located}{query}{fragment}"
+
+resolveSegment(resolved: Seq String, segment: String) → Seq String ←
+  match ()
+    _ if segment = ".." → slice(0, if length(resolved) = 0 then 0 else length(resolved) - 1, resolved)
+    _ if segment = "." → resolved
+    _ → seq.append(resolved, [segment])
+
+noSegments() → Seq String ← []
+
+# Remove empty segments, except the first and the last.
+withoutEmpty(segments: Seq String) → Seq String ←
+  last ← length(segments) - 1
+  middle ← slice(1, if last < 1 then 1 else last, segments)
+  if last < 1 then segments else seq.append(slice(0, 1, segments), seq.append(filter(map(segment ↦ segment ≠ "", middle), middle), slice(last, last + 1, segments)))
+
+resolvePath(bpath: String, path: String) → String ←
+  parts ← splitOn(bpath, "/")
+  baseParts ← if parts[length(parts)-1] = "" then parts else slice(0, length(parts) - 1, parts)
+  segments ← if startsAt("/", 0, path) then splitOn(path, "/") else withoutEmpty(seq.append(baseParts, splitOn(path, "/")))
+  resolved ← fold(resolveSegment, noSegments(), segments)
+  last ← segments[length(segments)-1]
+  whole ← joined("/", if last = "." or last = ".." then seq.append(resolved, [""]) else resolved)
+  if whole = "" then "/" else whole
+
+# Python's urllib.parse.urljoin for an http, https or scheme-relative base.
+compatUrljoin(base: String, url: String) → String ←
+  b ← urlsplit(base, "")
+  u ← urlsplit(url, b.scheme)
+  match ()
+    _ if u.scheme ≠ b.scheme → url
+    _ if u.netloc ≠ "" → urlunsplit(u)
+    _ if u.path = "" → urlunsplit(⟨u ∥ netloc: b.netloc ∥ path: b.path ∥ query: (if u.query = "" then b.query else u.query)⟩)
+    _ → urlunsplit(⟨u ∥ netloc: b.netloc ∥ path: resolvePath(b.path, u.path)⟩)
+
+decoded(v: Value) → Value ←
+  match v
+    Encoded(bytes) → Text(decodeUtf8Lossy(bytes))
+    _ → v
+
+isHttp(s: String) → Bool ← startsAt("//", 0, s) or startsAt("http://", 0, s) or startsAt("https://", 0, s)
+
+isAbsolute(path: String) → Bool ← isHttp(path)
+
+urljoin(base: Value, path: Value) → Option String ←
+  match (decoded(path), decoded(base))
+    (Text(p), _) if p ≠ "" and isAbsolute(p) → Some(p)
+    (Text(p), Text(b)) if p ≠ "" and isHttp(b) → Some(compatUrljoin(b, p))
+    _ → None()
+
+test urljoin
+  Text("http://foo.de/"), Text("/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Encoded(encodeUtf8("http://foo.de/")), Text("/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de/"), Encoded(encodeUtf8("/a/b/c.txt")) ⇒ Some("http://foo.de/a/b/c.txt")
+  Encoded(encodeUtf8("http://foo.de/")), Encoded(encodeUtf8("/a/b/c.txt")) ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("//foo.de/"), Text("/a/b/c.txt") ⇒ Some("//foo.de/a/b/c.txt")
+  Text("http://foo.de/"), Text("a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de"), Text("/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de"), Text("a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de/"), Text("http://foo.de/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de/"), Text("//foo.de/a/b/c.txt") ⇒ Some("//foo.de/a/b/c.txt")
+  Missing, Text("http://foo.de/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Missing, Text("//foo.de/a/b/c.txt") ⇒ Some("//foo.de/a/b/c.txt")
+  Text(""), Text("http://foo.de/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  List(["foobar"]), Text("http://foo.de/a/b/c.txt") ⇒ Some("http://foo.de/a/b/c.txt")
+  Text("http://foo.de/"), Missing ⇒ None()
+  Text("http://foo.de/"), Text("") ⇒ None()
+  Text("http://foo.de/"), List(["foobar"]) ⇒ None()
+  Text("http://foo.de/a/b/c.txt"), Text(".././../d.txt") ⇒ Some("http://foo.de/d.txt")

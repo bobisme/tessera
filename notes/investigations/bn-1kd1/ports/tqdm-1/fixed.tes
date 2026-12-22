@@ -1,0 +1,34 @@
+use std.seq as seq
+
+type Iterable ← NdArray(Seq Int) | Plain(Seq Int)
+type Index ← Position(Int) | Axes(Seq Int)
+type Item ← ⟨index: Index ∥ value: Int⟩
+type Tqdm ← ⟨iterable: Seq Int ∥ desc: Option Int ∥ total: Option Int⟩
+
+tqdmClass(iterable: Seq Int, desc: Option Int, total: Option Int) → Tqdm ←
+  ⟨iterable: iterable ∥ desc: desc ∥ total: total⟩
+
+ndenumerate(bar: Tqdm) → Seq Item ←
+  seq.mapIndexed((i, x) ↦ ⟨index: Axes([i]) ∥ value: x⟩, bar.iterable)
+
+enumerate(bar: Tqdm, start: Int) → Seq Item ←
+  seq.mapIndexed((i, x) ↦ ⟨index: Position(start + i) ∥ value: x⟩, bar.iterable)
+
+totalOrLength(total: Option Int, iterable: Seq Int) → Int ←
+  match total
+    Some(n) if n ≠ 0 → n
+    _ → length(iterable)
+
+## Equivalent of `numpy.ndenumerate` or builtin `enumerate`.
+tenumerate(iterable: Iterable, start: Int, total: Option Int) → Seq Item ←
+  match iterable
+    NdArray(xs) → ndenumerate(tqdmClass(xs, None(), Some(totalOrLength(total, xs))))
+    Plain(xs) → enumerate(tqdmClass(xs, None(), None()), start)
+
+test "enumerate"
+  a ← [0, 1, 2, 3, 4, 5, 6, 7, 8]
+  assert tenumerate(Plain(a), 0, None()) = enumerate(tqdmClass(a, None(), None()), 0)
+
+test "enumerate numpy"
+  a ← [0, 1, 2, 3, 4, 5, 6, 7, 8]
+  assert tenumerate(NdArray(a), 0, None()) = ndenumerate(tqdmClass(a, None(), None()))

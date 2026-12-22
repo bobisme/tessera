@@ -1,0 +1,20 @@
+{
+  "id": "lang-19",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/8914d7f617f78aae8c85405856283c98d4e43990",
+  "function": "NumericEntityUnescaper.translate",
+  "summary": "A numeric entity without a closing semicolon read past the end of the text.",
+  "upstreamTests": 2,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "Java strings are sequences of UTF-16 code units (Seq Int), because a Tessera String cannot hold half of a surrogate pair. utf16, codePoint, codePointAt, charCount and toChars replace JDK methods.",
+    "A Writer is the sequence written so far, passed in and returned. The null Writer check is left out.",
+    "The abstract translate(input, index, out) is a direct call to the one translator the tests use, because a signature cannot describe a callback with several parameters.",
+    "The while/for loop is a fold with one step per code unit that does nothing once the end is reached, split into small functions.",
+    "Exceptions are Err values.",
+    "The calling method is ported as it was at the fix commit.",
+    "Integer.parseInt is a local function that accepts ASCII digits only.",
+    "The message to System.err for malformed numbers is left out.",
+    "Only NumericEntityUnescaperTest is ported. The unescapeHtml4 and unescapeXml tests also need entity tables. In the trigger, testOutOfBounds is the version changed with the fix."
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "tqdm-1",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/c0dcf39b046d1b4ff6de14ac99ad9a1b10487512",
+  "function": "tenumerate",
+  "summary": "tenumerate passed start to the progress bar as its description instead of to enumerate, so counting always began at 0.",
+  "upstreamTests": 2,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The progress bar is a record that only holds its arguments; nothing is displayed.",
+    "tqdm_class and **tqdm_kwargs are not parameters; tqdmClass is always used.",
+    "Default arguments are written at each call: start 0, total None(), desc None(), and enumerate start 0.",
+    "The np.ndarray check is a variant (NdArray or Plain), and only one-dimensional arrays of Int are modelled.",
+    "Results are sequences, not lazy iterators. The index is a variant because numpy yields index tuples and enumerate yields integers.",
+    "desc holds an Int, because the buggy call passes one there.",
+    "Tests compare with the ported enumerate and ndenumerate helpers, as upstream compares with the Python and numpy built-ins."
+  ]
+}

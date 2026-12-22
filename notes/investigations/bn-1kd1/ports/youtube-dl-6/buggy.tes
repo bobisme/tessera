@@ -1,0 +1,116 @@
+use std.text as text
+
+# A subtitle paragraph: its attributes, and its text with line breaks applied.
+type Para ← ⟨begin: Option String ∥ end: Option String ∥ dur: Option String ∥ text: String⟩
+
+digits() → String ← "0123456789"
+
+isIn(c: Rune, chars: String) → Bool ←
+  foldWhile((_, other) ↦ if other = c then Stop(true) else Continue(false), false, text.toRunes(chars))
+
+# The first position from `at` whose character is not one of `chars`.
+skipIn(chars: String, at: Int, s: String) → Int ←
+  if at ≥ length(s) then at else foldWhile((i, c) ↦ if isIn(c, chars) then Continue(i + 1) else Stop(i), at, text.toRunes(slice(at, length(s), s)))
+
+startsAt(part: String, at: Int, s: String) → Bool ←
+  if at + length(part) > length(s) then false else slice(at, at + length(part), s) = part
+
+parseInt(s: String) → Int ← getOr(text.parseInt(s), 0)
+
+parseFloat(s: String) → Real ← getOr(text.parseReal(s), 0.0)
+
+# The end of an optional decimal point and digits at `at`.
+fractionEnd(at: Int, s: String) → Int ←
+  end ← skipIn(digits(), at + 1, s)
+  if startsAt(".", at, s) and end > at + 1 then end else at
+
+timeOffset(s: String) → Option Real ←
+  wholeEnd ← skipIn(digits(), 0, s)
+  end ← fractionEnd(wholeEnd, s)
+  rest ← if startsAt("s", end, s) then end + 1 else end
+  if wholeEnd > 0 and rest = length(s) then Some(parseFloat(slice(0, end, s))) else None()
+
+clockTime(s: String) → Option Real ←
+  h ← skipIn(digits(), 0, s)
+  minutesFit ← startsAt(":", h, s) and skipIn(digits(), h + 1, s) = h + 3
+  secondsFit ← startsAt(":", h + 3, s) and skipIn(digits(), h + 4, s) = h + 6
+  if h > 0 and minutesFit and secondsFit and fractionEnd(h + 6, s) = length(s) then Some(3600 × parseInt(slice(0, h, s)) + 60 × parseInt(slice(h + 1, h + 3, s)) + parseFloat(slice(h + 4, length(s), s))) else None()
+
+parseDfxpTimeExpr(timeExpr: Option String) → Option Real ←
+  match timeExpr
+    None → Some(0.0)
+    Some(s) if s = "" → Some(0.0)
+    Some(s) →
+      match timeOffset(s)
+        Some(offset) → Some(offset)
+        None → clockTime(s)
+
+# Round a nonnegative number toward zero.
+truncate(x: Real) → Int ←
+  nearest ← x + 4503599627370496.0 - 4503599627370496.0
+  toInt(if nearest > x then nearest - 1 else nearest)
+
+modulo(x: Real, n: Int) → Real ← x - truncate(x ÷ n) × n
+
+padded(width: Int, value: Int) → String ←
+  shown ← f"{value}"
+  zeros ← "000"
+  missing ← if length(shown) < width then slice(0, width - length(shown), zeros) else ""
+  f"{missing}{shown}"
+
+srtSubtitlesTimecode(seconds: Real) → String ←
+  hours ← padded(2, truncate(seconds ÷ 3600))
+  minutes ← padded(2, truncate(modulo(seconds, 3600) ÷ 60))
+  whole ← padded(2, truncate(modulo(seconds, 60)))
+  milliseconds ← padded(3, truncate(modulo(seconds, 1) × 1000))
+  f"{hours}:{minutes}:{whole},{milliseconds}"
+
+# Arithmetic on None is an error.
+known(time: Option Real) → Result Real String ←
+  match time
+    Some(value) → Ok(value)
+    None → Err("TypeError")
+
+isFalsy(time: Option Real) → Bool ← getOr(time, 0.0) = 0
+
+cue(index: Int, beginTime: Real, endTime: Real, para: Para) → String ←
+  begin ← srtSubtitlesTimecode(beginTime)
+  end ← srtSubtitlesTimecode(endTime)
+  body ← para.text
+  f"{index}\n{begin} --> {end}\n{body}\n\n"
+
+# Reading an attribute that is absent is an error.
+attribute(name: String, value: Option String) → Result (Option String) String ←
+  if value = None() then Err(f"KeyError: {name}") else Ok(value)
+
+convertPara(out: String, index: Int, para: Para) → Result String String ←
+  beginTime ← parseDfxpTimeExpr(attribute("begin", para.begin)?)
+  endTime ← parseDfxpTimeExpr(para.end)
+  end ← (if isFalsy(endTime) then endFromDuration(beginTime, para) else known(endTime))?
+  shown ← cue(index, known(beginTime)?, end, para)
+  Ok(f"{out}{shown}")
+
+endFromDuration(beginTime: Option Real, para: Para) → Result Real String ←
+  dur ← parseDfxpTimeExpr(attribute("dur", para.dur)?)
+  Ok(known(beginTime)? + known(dur)?)
+
+dfxp2srt(paras: Seq Para) → Result String String ←
+  indices ← scan((index, _) ↦ index + 1, -1, paras)
+  if length(paras) = 0 then Err("Invalid dfxp/TTML subtitle") else tryFold((out, i) ↦ convertPara(out, i + 1, paras[i]), "", indices)
+
+para(begin: String, end: String, body: String) → Para ← ⟨begin: Some(begin) ∥ end: Some(end) ∥ dur: None() ∥ text: body⟩
+
+lasting(begin: String, dur: String, body: String) → Para ← ⟨begin: Some(begin) ∥ end: None() ∥ dur: Some(dur) ∥ text: body⟩
+
+test parseDfxpTimeExpr
+  Some("0.1") ⇒ Some(0.1)
+  Some("0.1s") ⇒ Some(0.1)
+  Some("00:00:01") ⇒ Some(1.0)
+  Some("00:00:01.100") ⇒ Some(1.1)
+
+test "subtitles in the default namespace"
+  paras ← [para("0", "1", "The following line contains Chinese characters and special symbols"), para("1", "2", "第二行\n♪♪"), lasting("2", "1", "Third\nLine")]
+  assert dfxp2srt(paras) = Ok("1\n00:00:00,000 --> 00:00:01,000\nThe following line contains Chinese characters and special symbols\n\n2\n00:00:01,000 --> 00:00:02,000\n第二行\n♪♪\n\n3\n00:00:02,000 --> 00:00:03,000\nThird\nLine\n\n")
+
+test "subtitles without a default namespace"
+  assert dfxp2srt([para("0", "1", "The first line")]) = Ok("1\n00:00:00,000 --> 00:00:01,000\nThe first line\n\n")

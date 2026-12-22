@@ -1,0 +1,97 @@
+use std.seq as seq
+use std.text as text
+
+type PyError ← TypeError(String) | ValueError(String)
+type Request ← ⟨url: String ∥ dontFilter: Bool⟩
+type Spider ← ⟨name: String ∥ allowedDomains: Option (Seq (Option String))⟩
+# AnyHost is the empty pattern. HostIn(domains) is ^(.*\.)?(domain|domain)$.
+type HostRegex ← AnyHost | HostIn(Seq String)
+type Compiled ← ⟨regex: HostRegex ∥ warnings: Seq String⟩
+
+startsWith(s: String, prefix: String) → Bool ←
+  length(s) ≥ length(prefix) and slice(0, length(prefix), s) = prefix
+
+endsWith(s: String, suffix: String) → Bool ←
+  length(s) ≥ length(suffix) and slice(length(s) - length(suffix), length(s), s) = suffix
+
+before(marks: Seq Rune, s: String) → String ←
+  end ← foldWhile((i, rune) ↦ if fold((found, mark) ↦ found or mark = rune, false, marks) then Stop(i) else Continue(i + 1), 0, toRunes(s))
+  slice(0, end, s)
+
+# urlparse(url).hostname
+hostname(url: String) → Option String ←
+  match text.find(url, "://")
+    None → None()
+    Some(_) →
+      scheme ← before([':'], url)
+      netloc ← before(['/', '?', '#'], slice(length(scheme) + 3, length(url), url))
+      host ← text.lower(before([':'], netloc))
+      if host = "" then None() else Some(host)
+
+search(regex: HostRegex, host: String) → Bool ←
+  match regex
+    AnyHost → true
+    HostIn(domains) if length(domains) = 0 → host = "" or endsWith(host, ".")
+    HostIn(domains) → fold((found, domain) ↦ found or host = domain or endsWith(host, f".{domain}"), false, domains)
+
+shouldFollow(request: Request, hostRegex: HostRegex) → Bool ←
+  # The host can be None for wrong urls (like javascript links).
+  search(hostRegex, getOr(hostname(request.url), ""))
+
+processSpiderOutput(result: Seq Request, hostRegex: HostRegex) → Seq Request ←
+  filter(map(x ↦ x.dontFilter or shouldFollow(x, hostRegex), result), result)
+
+matchUrl(domain: Option String) → Result Bool PyError ←
+  match domain
+    None → Err(TypeError("expected string or bytes-like object"))
+    Some(d) → Ok(startsWith(d, "http://") or startsWith(d, "https://"))
+
+urlWarning(domain: String) → String ←
+  f"allowed_domains accepts only domains, not URLs. Ignoring URL entry {domain} in allowed_domains."
+
+noStrings() → Seq String ← []
+
+getHostRegex(spider: Spider) → Result Compiled PyError ←
+  match spider.allowedDomains
+    None → Ok(⟨regex: AnyHost ∥ warnings: []⟩)
+    Some(allowed) if length(allowed) = 0 → Ok(⟨regex: AnyHost ∥ warnings: []⟩)
+    Some(allowed) →
+      warnings ← tryFold(addWarning, noStrings(), allowed)?
+      Ok(⟨regex: HostIn(fold(addDomain, noStrings(), allowed)) ∥ warnings: warnings⟩)
+
+addWarning(warnings: Seq String, domain: Option String) → Result (Seq String) PyError ←
+  isUrl ← matchUrl(domain)?
+  Ok(if isUrl then seq.append(warnings, [urlWarning(getOr(domain, "None"))]) else warnings)
+
+addDomain(domains: Seq String, domain: Option String) → Seq String ←
+  match domain
+    None → domains
+    Some(d) → seq.append(domains, [d])
+
+request(url: String) → Request ← ⟨url: url ∥ dontFilter: false⟩
+
+output(spider: Spider, reqs: Seq Request) → Result (Seq Request) PyError ←
+  compiled ← getHostRegex(spider)?
+  Ok(processSpiderOutput(reqs, compiled.regex))
+
+test "process spider output"
+  onsite ← [request("http://scrapytest.org/1"), request("http://scrapy.org/1"), request("http://sub.scrapy.org/1"), ⟨url: "http://offsite.tld/letmepass" ∥ dontFilter: true⟩, request("http://scrapy.test.org/")]
+  offsite ← [request("http://scrapy2.org"), request("http://offsite.tld/"), request("http://offsite.tld/scrapytest.org"), request("http://offsite.tld/rogue.scrapytest.org"), request("http://rogue.scrapytest.org.haha.com"), request("http://roguescrapytest.org"), request("http://test.org/"), request("http://notscrapy.test.org/")]
+  spider ← ⟨name: "foo" ∥ allowedDomains: Some([Some("scrapytest.org"), Some("scrapy.org"), Some("scrapy.test.org")])⟩
+  assert output(spider, seq.append(onsite, offsite)) = Ok(onsite)
+
+test "process spider output: no allowed domains"
+  reqs ← [request("http://a.com/b.html"), request("http://b.com/1")]
+  assert output(⟨name: "foo" ∥ allowedDomains: None()⟩, reqs) = Ok(reqs)
+
+test "process spider output: one request"
+  reqs ← [request("http://scrapytest.org/1")]
+  assert output(⟨name: "foo" ∥ allowedDomains: None()⟩, reqs) = Ok(reqs)
+
+warned(result: Result Compiled PyError) → Bool ←
+  match result
+    Ok(compiled) → length(compiled.warnings) > 0
+    Err(_) → false
+
+test "get host regex"
+  assert warned(getHostRegex(⟨name: "foo" ∥ allowedDomains: Some([Some("http://scrapytest.org"), Some("scrapy.org"), Some("scrapy.test.org")])⟩))

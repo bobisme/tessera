@@ -1,0 +1,246 @@
+use std.seq as seq
+
+type Exception ← IllegalArgument(String) | ArrayIndexOutOfBounds(Int) | DidNotFinish
+
+## The 48-bit state of a linear congruential generator.
+type Random ← ⟨seed: Int⟩
+
+type Drawn ← ⟨value: Int ∥ random: Random⟩
+
+type Range ← ⟨start: Int ∥ end: Int⟩
+
+# `buffer` holds the characters already placed, which are the last ones.
+type Filling ← ⟨count: Int ∥ buffer: Seq Int ∥ random: Random ∥ failed: Option Exception⟩
+
+## Creates a random string based on a variety of options, using supplied source
+## of randomness. Characters are UTF-16 code units.
+##
+## If start and end are both 0, start and end are set to ' ' and 'z', the ASCII
+## printable characters, will be used, unless letters and numbers are both
+## false, in which case, start and end are set to 0 and 2147483647.
+##
+## If chars is present, characters between start and end are chosen from it.
+random(count: Int, start: Int, end: Int, letters: Bool, numbers: Bool, chars: Option (Seq Int), source: Random) → Result (Seq Int) Exception ←
+  match ()
+    _ if count = 0 → Ok([])
+    _ if count < 0 → Err(IllegalArgument(f"Requested random string length {count} is less than 0."))
+    _ → fill(count, defaultRange(start, end, letters, numbers, chars), letters, numbers, chars, source)
+
+defaultRange(start: Int, end: Int, letters: Bool, numbers: Bool, chars: Option (Seq Int)) → Range ←
+  match chars
+    _ if start ≠ 0 or end ≠ 0 → ⟨start: start ∥ end: end⟩
+    _ if not(letters) and not(numbers) → ⟨start: start ∥ end: 2147483647⟩
+    _ → ⟨start: 32 ∥ end: 123⟩
+
+# A character that does not qualify is drawn again. The original repeats until
+# the string is complete; this gives up after many draws.
+fill(count: Int, range: Range, letters: Bool, numbers: Bool, chars: Option (Seq Int), source: Random) → Result (Seq Int) Exception ←
+  match loopFuel(state ↦ place(state, range, letters, numbers, chars), 1000 × (count + 1), ⟨count: count ∥ buffer: [] ∥ random: source ∥ failed: None()⟩)
+    Err(_) → Err(DidNotFinish)
+    Ok(last) →
+      match last.failed
+        Some(exception) → Err(exception)
+        None → Ok(last.buffer)
+
+place(state: Filling, range: Range, letters: Bool, numbers: Bool, chars: Option (Seq Int)) → Transition Filling ←
+  match ()
+    _ if state.count = 0 → Stop(state)
+    _ →
+      match draw(range, chars, state.random)
+        Err(exception) → Stop(⟨state ∥ failed: Some(exception)⟩)
+        Ok(drawn) → Continue(placeChar(state, drawn.value, drawn.random, letters, numbers))
+
+draw(range: Range, chars: Option (Seq Int), source: Random) → Result Drawn Exception ←
+  gap ← range.end - range.start
+  drawn ← nextInt(source, gap)?
+  index ← drawn.value + range.start
+  match chars
+    None → Ok(⟨value: toChar(index) ∥ random: drawn.random⟩)
+    Some(set) if index < 0 or index ≥ length(set) → Err(ArrayIndexOutOfBounds(index))
+    Some(set) → Ok(⟨value: set[index] ∥ random: drawn.random⟩)
+
+placeChar(state: Filling, ch: Int, source: Random, letters: Bool, numbers: Bool) → Filling ←
+  count ← state.count - 1
+  match ()
+    _ if not(letters and isLetter(ch) or numbers and isDigit(ch) or not(letters) and not(numbers)) → ⟨state ∥ random: source⟩
+    _ if 56320 ≤ ch ≤ 57343 and count = 0 → ⟨state ∥ random: source⟩
+    _ if 56320 ≤ ch ≤ 57343 →
+      # low surrogate, insert high surrogate after putting it in
+      other ← nextBelow128(source)
+      ⟨state ∥ count: count - 1 ∥ buffer: seq.append([55296 + other.value, ch], state.buffer) ∥ random: other.random⟩
+    _ if 55296 ≤ ch ≤ 56191 and count = 0 → ⟨state ∥ random: source⟩
+    _ if 55296 ≤ ch ≤ 56191 →
+      # high surrogate, insert low surrogate before putting it in
+      other ← nextBelow128(source)
+      ⟨state ∥ count: count - 1 ∥ buffer: seq.append([ch, 56320 + other.value], state.buffer) ∥ random: other.random⟩
+    # private high surrogate, no effing clue, so skip it
+    _ if 56192 ≤ ch ≤ 56319 → ⟨state ∥ random: source⟩
+    _ → ⟨state ∥ count: count ∥ buffer: seq.append([ch], state.buffer) ∥ random: source⟩
+
+isLetter(ch: Int) → Bool ← 65 ≤ ch ≤ 90 or 97 ≤ ch ≤ 122
+
+isDigit(ch: Int) → Bool ← 48 ≤ ch ≤ 57
+
+toChar(value: Int) → Int ← remainder(remainder(value, 65536) + 65536, 65536)
+
+remainder(value: Int, divisor: Int) → Int ← value - divisor × quotient(value, divisor)
+
+# state × 25214903917 + 11, modulo 2⁴⁸. The high and low halves of the state are
+# multiplied separately, so that no product exceeds 64 bits.
+next31(source: Random) → Drawn ←
+  high ← quotient(source.seed, 16777216)
+  low ← source.seed - high × 16777216
+  top ← remainder(high × 25214903917, 16777216) × 16777216
+  seed ← remainder(top + low × 25214903917 + 11, 281474976710656)
+  ⟨value: quotient(seed, 131072) ∥ random: ⟨seed: seed⟩⟩
+
+nextBelow128(source: Random) → Drawn ←
+  drawn ← next31(source)
+  ⟨drawn ∥ value: quotient(drawn.value, 16777216)⟩
+
+## A number from 0 to bound - 1.
+nextInt(source: Random, bound: Int) → Result Drawn Exception ←
+  match ()
+    _ if bound ≤ 0 → Err(IllegalArgument("bound must be positive"))
+    _ if isPowerOfTwo(bound) →
+      drawn ← next31(source)
+      Ok(⟨drawn ∥ value: quotient(bound × drawn.value, 2147483648)⟩)
+    _ →
+      match loopFuel(state ↦ if tooHigh(state.value, bound) then Continue(next31(state.random)) else Stop(state), 1000, next31(source))
+        Ok(drawn) → Ok(⟨drawn ∥ value: remainder(drawn.value, bound)⟩)
+        Err(_) → Err(DidNotFinish)
+
+isPowerOfTwo(bound: Int) → Bool ← iterate(n ↦ if remainder(n, 2) = 0 then quotient(n, 2) else n, 31, bound) = 1
+
+tooHigh(bits: Int, bound: Int) → Bool ← bits - remainder(bits, bound) + bound - 1 > 2147483647
+
+range(count: Int) → Seq Int ← iterate(items ↦ seq.append(items, [length(items)]), count, [])
+
+# The codes of an ASCII text.
+codes(text: String) → Seq Int ←
+  bytes ← encodeUtf8(text)
+  map(at ↦ toInt(bytes[at]), range(length(bytes)))
+
+seeded(seed: Int) → Random ← ⟨seed: seed⟩
+
+# The characters of a successful result.
+made(result: Result (Seq Int) Exception) → Seq Int ←
+  match result
+    Ok(text) → text
+    Err(_) → []
+
+isIllegalArgument(result: Result (Seq Int) Exception) → Bool ←
+  match result
+    Err(IllegalArgument(_)) → true
+    _ → false
+
+allIn(set: Seq Int, text: Seq Int) → Bool ← fold((all, ch) ↦ all and containsKey(ch, setFromItems(set)), true, text)
+
+allBetween(low: Int, high: Int, text: Seq Int) → Bool ← fold((all, ch) ↦ all and low ≤ ch ≤ high, true, text)
+
+randomAscii(count: Int, source: Random) → Seq Int ← made(random(count, 32, 127, false, false, None(), source))
+
+randomAlphabetic(count: Int, source: Random) → Seq Int ← made(random(count, 0, 0, true, false, None(), source))
+
+randomAlphanumeric(count: Int, source: Random) → Seq Int ← made(random(count, 0, 0, true, true, None(), source))
+
+randomNumeric(count: Int, source: Random) → Seq Int ← made(random(count, 0, 0, false, true, None(), source))
+
+randomIn(count: Int, chars: Seq Int, source: Random) → Seq Int ←
+  made(random(count, 0, length(chars), false, false, Some(chars), source))
+
+# One generator for each of 100 calls.
+sources() → Seq Random ← map(seed ↦ seeded(seed + 1), range(100))
+
+# Whether every character occurs in some string, with its first use after the start.
+allFound(testChars: Seq Int, texts: Seq (Seq Int)) → Bool ←
+  fold((all, ch) ↦ all and fold((found, text) ↦ found or foundIn(ch, text), false, texts), true, testChars)
+
+foundIn(ch: Int, text: Seq Int) → Bool ← text[0] ≠ ch and containsKey(ch, setFromItems(text))
+
+countOf(ch: Int, texts: Seq (Seq Int)) → Int ←
+  fold((total, text) ↦ total + fold((n, other) ↦ if other = ch then n + 1 else n, 0, text), 0, texts)
+
+## Computes Chi-Square statistic given observed and expected counts
+chiSquare(expected: Seq Int, observed: Seq Int) → Real ←
+  fold((sumSq, i) ↦ sumSq + toReal((observed[i] - expected[i]) × (observed[i] - expected[i])) ÷ toReal(expected[i]), 0.0, [0, 1, 2])
+
+# UTF-8 keeps a string unchanged exactly when every surrogate is in a pair.
+survivesUtf8(text: Seq Int) → Bool ←
+  high ← fold((state, ch) ↦ nextSurrogate(state, ch), 0, text)
+  high = 0
+
+# 0 between characters, 1 after a high surrogate, 2 after an unpaired one.
+nextSurrogate(state: Int, ch: Int) → Int ←
+  match state
+    0 if 55296 ≤ ch ≤ 56319 → 1
+    0 if 56320 ≤ ch ≤ 57343 → 2
+    1 if 56320 ≤ ch ≤ 57343 → 0
+    1 → 2
+    _ → state
+
+test "testRandomStringUtils"
+  r1 ← made(random(50, 0, 0, false, false, None(), seeded(1)))
+  r2 ← made(random(50, 0, 0, false, false, None(), seeded(2)))
+  assert length(r1) = 50
+  assert length(r2) = 50
+  assert r1 ≠ r2
+  ascii ← randomAscii(50, seeded(3))
+  assert length(ascii) = 50
+  assert allBetween(32, 127, ascii)
+  assert ascii ≠ randomAscii(50, seeded(4))
+  alphabetic ← randomAlphabetic(50, seeded(5))
+  assert length(alphabetic) = 50
+  assert fold((all, ch) ↦ all and isLetter(ch) and not(isDigit(ch)), true, alphabetic)
+  assert alphabetic ≠ randomAlphabetic(50, seeded(6))
+  alphanumeric ← randomAlphanumeric(50, seeded(7))
+  assert length(alphanumeric) = 50
+  assert fold((all, ch) ↦ all and (isLetter(ch) or isDigit(ch)), true, alphanumeric)
+  assert alphanumeric ≠ randomAlphabetic(50, seeded(8))
+  numeric ← randomNumeric(50, seeded(9))
+  assert length(numeric) = 50
+  assert fold((all, ch) ↦ all and isDigit(ch) and not(isLetter(ch)), true, numeric)
+  assert numeric ≠ randomNumeric(50, seeded(10))
+  chosen ← randomIn(50, codes("abcdefg"), seeded(11))
+  assert length(chosen) = 50
+  assert allIn(codes("abcdefg"), chosen)
+  assert chosen ≠ randomIn(50, codes("abcdefg"), seeded(12))
+  other ← randomIn(50, codes("stuvwxyz"), seeded(13))
+  assert length(other) = 50
+  assert allIn(codes("stuvwxyz"), other)
+  assert other ≠ randomIn(50, codes("stuvwxyz"), seeded(14))
+  assert random(50, 0, 0, true, true, None(), seeded(15)) = random(50, 0, 0, true, true, None(), seeded(15))
+  assert random(0, 0, 0, false, false, None(), seeded(16)) = Ok([])
+
+test "testExceptions"
+  assert isIllegalArgument(random(-1, 0, 0, false, false, None(), seeded(19)))
+  assert isIllegalArgument(random(-1, 0, 0, true, true, None(), seeded(20)))
+  assert isIllegalArgument(random(-1, 0, 0, false, false, Some([]), seeded(21)))
+  assert isIllegalArgument(random(-1, 0, 0, false, false, Some([]), seeded(22)))
+  assert isIllegalArgument(random(-1, 97, 122, false, false, None(), seeded(23)))
+  assert isIllegalArgument(random(-1, 97, 122, false, false, Some([]), seeded(24)))
+  assert isIllegalArgument(random(-1, 97, 122, false, false, Some([]), seeded(25)))
+
+test "testRandomAlphaNumeric"
+  assert allFound(codes("azAZ09"), map(source ↦ randomAlphanumeric(10, source), sources()))
+
+test "testRandomNumeric"
+  assert allFound(codes("09"), map(source ↦ randomNumeric(10, source), sources()))
+
+test "testRandomAlphabetic"
+  assert allFound(codes("azAZ"), map(source ↦ randomAlphabetic(10, source), sources()))
+
+test "testRandomAscii"
+  assert allFound([32, 126], map(source ↦ randomAscii(10, source), sources()))
+
+test "testRandomStringUtilsHomog"
+  gen ← map(source ↦ randomIn(6, codes("abc"), source), sources())
+  assert sum(map(text ↦ length(text), gen)) = 600
+  counts ← map(ch ↦ countOf(ch, gen), codes("abc"))
+  assert sum(counts) = 600
+  assert chiSquare([200, 200, 200], counts) < 13.82
+
+test "testLang100"
+  orig ← made(random(5000, 0, 0, false, false, None(), seeded(17)))
+  assert length(orig) = 5000
+  assert survivesUtf8(orig)

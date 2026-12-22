@@ -1,0 +1,39 @@
+use std.seq as seq
+
+type Iterable ← Shaped(Int) | Sized(Seq Int) | Unsized(Seq Int)
+type PyError ← AttributeError(String) | TypeError(String)
+# An outer None means the attribute was never set.
+type Tqdm ← ⟨iterable: Option Iterable ∥ total: Option (Option Int)⟩
+
+tqdm(iterable: Option Iterable, total: Option Int, disable: Bool) → Tqdm ←
+  match (total, iterable)
+    _ if disable → ⟨iterable: iterable ∥ total: None()⟩
+    (None, Some(it)) → ⟨iterable: iterable ∥ total: Some(iterableLen(it))⟩
+    _ → ⟨iterable: iterable ∥ total: Some(total)⟩
+
+iterableLen(iterable: Iterable) → Option Int ←
+  match iterable
+    Shaped(rows) → Some(rows)
+    Sized(xs) → Some(length(xs))
+    Unsized(_) → None()
+
+getTotal(self: Tqdm) → Result (Option Int) PyError ←
+  match self.total
+    None → Err(AttributeError("'tqdm' object has no attribute 'total'"))
+    Some(total) → Ok(total)
+
+selfLen(self: Tqdm) → Result (Option Int) PyError ←
+  match self.iterable
+    None → getTotal(self)
+    Some(Shaped(rows)) → Ok(Some(rows))
+    Some(Sized(xs)) → Ok(Some(length(xs)))
+    Some(Unsized(_)) → Ok(getOr(self.total, None()))
+
+test "all defaults"
+  assert selfLen(tqdm(Some(Sized([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), None(), false)) = Ok(Some(10))
+
+test "update"
+  assert selfLen(tqdm(None(), Some(2), false)) = Ok(Some(2))
+
+test "len"
+  assert selfLen(tqdm(Some(Shaped(3)), None(), false)) = Ok(Some(3))

@@ -1,0 +1,20 @@
+{
+  "id": "tqdm-9",
+  "project": "tqdm",
+  "url": "https://github.com/tqdm/tqdm/commit/d877c1dfb4739852105f7b967a8fceb869ac5042",
+  "function": "format_sizeof",
+  "summary": "format_sizeof compared the unrounded number with 10, 100 and 1000, so 9999 was shown as 10.00K instead of 10.0K and 999999 as 1000K instead of 1.00M.",
+  "upstreamTests": 10,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "format_meter and format_interval are ported too, because every upstream test of format_sizeof goes through format_meter.",
+    "The same commit also changed tqdm.__len__ for bars without an iterable. That is a separate function and is not ported; its two new assertions are left out of the trigger.",
+    "The trigger is test_si_format with each assertion in its own test block, because all of them in one block exceed the test runner's node budget.",
+    "n, total and elapsed are Real. Totals such as 10^27 - 1 do not fit in Int; Python also converts them to float at the first division.",
+    "Python format specifiers are ported by hand: the number is scaled, then rounded with ties to even, where Python rounds its exact binary value.",
+    "The loop over units, with its return in the middle, is a fold over a variant.",
+    "int() is a floor on Real for x ≥ 0. Clock times are computed in Real, so times from about 2^51 seconds up are approximate; Python uses exact integers there.",
+    "The two branches that draw an ASCII or Unicode bar share one function with a different step count and symbols.",
+    "Default arguments are written at each call. The integration tests that only look for a fragment of the output of tqdm() are not ported."
+  ]
+}

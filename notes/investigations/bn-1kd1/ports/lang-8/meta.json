@@ -1,0 +1,17 @@
+{
+  "id": "lang-8",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/04babff3798680e012646988841bcc710a9e3c54",
+  "function": "FastDatePrinter.TimeZoneNameRule.appendTo",
+  "summary": "The printed time zone name came from the formatter instead of the calendar being formatted.",
+  "upstreamTests": 1,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "TimeZone and Calendar are records with only the fields this rule reads. The JDK display names are data in the time zone.",
+    "The Locale parameter is left out; names are for Locale.US.",
+    "The display name cache is left out.",
+    "The StringBuffer is a String passed in and returned. estimateLength is left out.",
+    "Only the z and zzzz parts of the long pattern in testFormat are ported, for both dates. Upstream compares with SimpleDateFormat; the port writes the expected names.",
+    "The trigger tests only the z part of the pattern \"h:mma z\". Upstream takes the last available zone that is not the default; the port fixes the default to New York and the other zone to VST."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "codec-5",
+  "project": "Codec",
+  "url": "https://github.com/apache/commons-codec/commit/800f0531068ebaf2f2d257bb1bd805781ddd4760",
+  "function": "Base64.decode(byte[], int, int)",
+  "summary": "Decoding the last characters of unpadded input wrote to a missing buffer when a stream had already drained it, causing a NullPointerException.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The mutable Base64 object is a record passed to and returned from decode. Encoding fields and readPos are left out.",
+    "The buffer is an optional record of its allocated size and the bytes written so far, and pos is their count. A null buffer is None.",
+    "NullPointerException and ArrayIndexOutOfBoundsException are Err with the exception name.",
+    "inPos is left out: every caller passes the start of the array.",
+    "The loop with break is tryFold that ignores bytes after eof. The loop body, the end-of-input block and the array writes are separate functions.",
+    "The buffer check in the loop and the identical one added by the fix are both the function ensureRoom, so the fix is one call.",
+    "Shifts and masks are quotient, multiplication and remainder. x keeps only its low 24 bits, because Java int overflow is harmless there while Tessera arithmetic is checked.",
+    "The upstream tests are Base64Codec13Test.testDecoder, one case for each of its first 25 strings. setInitialBuffer is the initial buffer record.",
+    "The trigger is the input stream test. A helper makes the decode calls the stream makes, with its line length of 76 (decodeSize 5) and 1024-byte array."
+  ]
+}

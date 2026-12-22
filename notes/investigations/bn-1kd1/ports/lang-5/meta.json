@@ -1,0 +1,17 @@
+{
+  "id": "lang-5",
+  "project": "Lang",
+  "url": "https://github.com/apache/commons-lang/commit/4d46f014fb8ee44386feb5fec52509f35d0e36ea",
+  "function": "LocaleUtils.toLocale",
+  "summary": "Strings that start with an underscore, such as _GB, were rejected instead of giving a locale with a country and no language.",
+  "upstreamTests": 25,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The Locale object is a record of language, country and variant.",
+    "IllegalArgumentException is Err with the same message, and tests compare the message although upstream checks only the type.",
+    "null is None.",
+    "The method is split into parseLocale, parseLanguageFirst and parseCountryFirst, because the fix moves the old body into an else branch.",
+    "isLowerCase and isUpperCase cover ASCII only.",
+    "The first 25 cases in file order are ported, so uu_UU_ and fr__POSIX (testLang328) are left out. The fr__P case added with the fix is also left out, because it passes before the fix."
+  ]
+}

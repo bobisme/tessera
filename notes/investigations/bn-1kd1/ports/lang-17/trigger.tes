@@ -1,0 +1,140 @@
+use std.seq as seq
+
+type Exception ← StringIndexOutOfBounds(Int)
+
+## How many codepoints a translator consumed, and everything written so far.
+type Translated ← ⟨consumed: Int ∥ out: Seq Int⟩
+
+type Position ← ⟨pos: Int ∥ out: Seq Int⟩
+
+type Entry ← ⟨key: Seq Int ∥ value: Seq Int⟩
+
+type LookupTranslator ← ⟨lookupMap: Seq Entry ∥ shortest: Int ∥ longest: Int⟩
+
+## Translate an input onto a writer. Text is a sequence of UTF-16 code units.
+translate(input: Option (Seq Int), out: Seq Int) → Result (Seq Int) Exception ←
+  match input
+    None → Ok(out)
+    Some(units) →
+      len ← length(units)
+      # Every step moves forward, so one step per code unit is enough.
+      last ← tryFold((state, _) ↦ translateNext(units, len, state), ⟨pos: 0 ∥ out: out⟩, units)?
+      Ok(last.out)
+
+translateNext(input: Seq Int, len: Int, state: Position) → Result Position Exception ←
+  if state.pos < len then translateAt(input, len, state) else Ok(state)
+
+translateAt(input: Seq Int, len: Int, state: Position) → Result Position Exception ←
+  translated ← translateAggregate(escapeXmlTranslators(), input, state.pos, state.out)
+  match translated.consumed
+    0 →
+      point ← codePointAt(input, state.pos)?
+      c ← toChars(point)
+      Ok(⟨pos: state.pos + length(c) ∥ out: seq.append(translated.out, c)⟩)
+    consumed →
+      # contract with translators is that they have to understand codepoints
+      # and they just took care of a surrogate pair
+      pos ← tryFold((pos, _) ↦ skip(input, pos), state.pos, range(consumed))?
+      Ok(⟨pos: pos ∥ out: translated.out⟩)
+
+# Advance past the codepoint at `pos`.
+skip(input: Seq Int, pos: Int) → Result Int Exception ←
+  point ← codePointAt(input, pos)?
+  Ok(pos + charCount(point))
+
+## The first translator to consume codepoints from the input is the 'winner'.
+translateAggregate(translators: Seq LookupTranslator, input: Seq Int, index: Int, out: Seq Int) → Translated ←
+  foldWhile((_, translator) ↦ stopIfConsumed(translateLookup(translator, input, index, out)), ⟨consumed: 0 ∥ out: out⟩, translators)
+
+stopIfConsumed(translated: Translated) → Transition Translated ←
+  if translated.consumed ≠ 0 then Stop(translated) else Continue(translated)
+
+## Define the lookup table to be used in translation.
+lookupTranslator(lookup: Seq Entry) → LookupTranslator ←
+  shortest ← fold((least, entry) ↦ if length(entry.key) < least then length(entry.key) else least, 2147483647, lookup)
+  longest ← fold((most, entry) ↦ if length(entry.key) > most then length(entry.key) else most, 0, lookup)
+  ⟨lookupMap: lookup ∥ shortest: shortest ∥ longest: longest⟩
+
+translateLookup(translator: LookupTranslator, input: Seq Int, index: Int, out: Seq Int) → Translated ←
+  max ← if index + translator.longest > length(input) then length(input) - index else translator.longest
+  # descend so as to get a greedy algorithm
+  foldWhile((unmatched, down) ↦ lookupAt(translator, input, index, max - down, unmatched), ⟨consumed: 0 ∥ out: out⟩, range(max + 1))
+
+lookupAt(translator: LookupTranslator, input: Seq Int, index: Int, i: Int, unmatched: Translated) → Transition Translated ←
+  match ()
+    _ if i < translator.shortest → Stop(unmatched)
+    _ →
+      match find(translator.lookupMap, slice(index, index + i, input))
+        Some(value) → Stop(⟨consumed: i ∥ out: seq.append(unmatched.out, value)⟩)
+        None → Continue(unmatched)
+
+find(lookupMap: Seq Entry, key: Seq Int) → Option (Seq Int) ←
+  fold((found, entry) ↦ if entry.key = key then Some(entry.value) else found, None(), lookupMap)
+
+escapeXmlTranslators() → Seq LookupTranslator ←
+  basic ← lookupTranslator(map(entry, basicEscape()))
+  apos ← lookupTranslator(map(entry, aposEscape()))
+  translators ← [basic, apos]
+  translators
+
+basicEscape() → Seq (String, String) ← [("\"", "&quot;"), ("&", "&amp;"), ("<", "&lt;"), (">", "&gt;")]
+
+aposEscape() → Seq (String, String) ← [("'", "&apos;")]
+
+entry(row: (String, String)) → Entry ← ⟨key: utf16(row.0) ∥ value: utf16(row.1)⟩
+
+## Escapes the characters in a String using XML entities.
+escapeXml(input: Option (Seq Int)) → Result (Option (Seq Int)) Exception ←
+  match input
+    None → Ok(None())
+    Some(_) →
+      out ← translate(input, [])?
+      Ok(Some(out))
+
+codePointAt(input: Seq Int, index: Int) → Result Int Exception ←
+  match ()
+    _ if index < 0 or index ≥ length(input) → Err(StringIndexOutOfBounds(index))
+    _ if startsPair(input, index) → Ok(65536 + (input[index] - 55296) × 1024 + input[index + 1] - 56320)
+    _ → Ok(input[index])
+
+startsPair(input: Seq Int, index: Int) → Bool ←
+  index + 1 < length(input) and 55296 ≤ input[index] ≤ 56319 and 56320 ≤ input[index + 1] ≤ 57343
+
+charCount(point: Int) → Int ← if point ≥ 65536 then 2 else 1
+
+toChars(point: Int) → Seq Int ←
+  offset ← point - 65536
+  high ← quotient(offset, 1024)
+  low ← offset - high × 1024
+  if point < 65536 then [point] else [55296 + high, 56320 + low]
+
+range(count: Int) → Seq Int ← iterate(items ↦ seq.append(items, [length(items)]), count, [])
+
+## The UTF-16 code units of a text.
+utf16(text: String) → Seq Int ←
+  fold((units, rune) ↦ seq.append(units, toChars(codePoint(encodeUtf8(fromRunes([rune]))))), [], toRunes(text))
+
+# Decode the UTF-8 bytes of one character.
+codePoint(bytes: Bytes) → Int ←
+  first ← toInt(bytes[0])
+  match length(bytes)
+    1 → first
+    2 → (first - 192) × 64 + continuation(bytes, 1)
+    3 → (first - 224) × 4096 + continuation(bytes, 1) × 64 + continuation(bytes, 2)
+    _ → (first - 240) × 262144 + continuation(bytes, 1) × 4096 + continuation(bytes, 2) × 64 + continuation(bytes, 3)
+
+continuation(bytes: Bytes, at: Int) → Int ← toInt(bytes[at]) - 128
+
+test escapeXml
+  "tag": Some(utf16("<abc>")) ⇒ Ok(Some(utf16("&lt;abc&gt;")))
+  "XML should not escape >0x7f values": Some(utf16("\u{a1}")) ⇒ Ok(Some(utf16("\u{a1}")))
+  "apostrophe": Some(utf16("ain't")) ⇒ Ok(Some(utf16("ain&apos;t")))
+  "empty": Some(utf16("")) ⇒ Ok(Some(utf16("")))
+  "null": None() ⇒ Ok(None())
+
+test translate
+  "XML was escaped incorrectly": Some(utf16("<abc>")), [] ⇒ Ok(utf16("&lt;abc&gt;"))
+
+test "testLang720"
+  input ← seq.append([55362, 57271], utf16("A"))
+  assert escapeXml(Some(input)) = Ok(Some(input))

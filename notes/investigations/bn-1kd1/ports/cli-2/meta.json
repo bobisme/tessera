@@ -1,0 +1,18 @@
+{
+  "id": "cli-2",
+  "project": "Cli",
+  "url": "https://github.com/apache/commons-cli/commit/2ff9573ffb08dd52ec3a55a49f2d77a1e94efbdf",
+  "function": "PosixParser.burstToken",
+  "summary": "A token whose letters are not options was split into one \"-x\" token per letter, so an argument value such as \"-something\" was rejected as an unknown option.",
+  "upstreamTests": 7,
+  "triggerFailsOnBuggy": true,
+  "liberties": [
+    "The parser fields (options, tokens, eatTheRest, currentOption) are a record passed to and returned from each function.",
+    "The for loop with break is foldWhile over the positions of the token; its body is the separate function burstAt.",
+    "hasOption followed by getOption is one getOption call returning an Option.",
+    "Options is a sequence searched by short name, then long name, instead of two maps. An option without a short name is found under its long name, as upstream.",
+    "The branch of process for hasArgs without hasArg is left out: it can never run, because the outer condition already requires hasArg.",
+    "null currentOption is None.",
+    "Upstream tests check the CommandLine after parsing. The ports check the tokens burstToken must produce for that outcome, and only for tokens that reach burstToken. The exception in testExtraOption becomes a check that some token is not a known option."
+  ]
+}

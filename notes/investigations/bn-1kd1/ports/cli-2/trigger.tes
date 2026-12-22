@@ -1,0 +1,102 @@
+use std.seq as seq
+
+# `numberOfArgs` is -2 for an option with unlimited values.
+type CliOption ← ⟨opt: Option String ∥ longOpt: Option String ∥ numberOfArgs: Int⟩
+
+type PosixParser ← ⟨options: Seq CliOption ∥ tokens: Seq String ∥ eatTheRest: Bool ∥ currentOption: Option CliOption⟩
+
+burstToken(parser: PosixParser, token: String, stopAtNonOption: Bool) → PosixParser ←
+  foldWhile((state, i) ↦ burstAt(state, token, stopAtNonOption, i), parser, positions(token))
+
+burstAt(parser: PosixParser, token: String, stopAtNonOption: Bool, i: Int) → Transition PosixParser ←
+  ch ← slice(i, i + 1, token)
+  match getOption(parser.options, ch)
+    Some(option) →
+      burst ← ⟨add(parser, f"-{ch}") ∥ currentOption: Some(option)⟩
+      if hasArg(option) and length(token) ≠ i + 1 then Stop(add(burst, slice(i + 1, length(token), token))) else Continue(burst)
+    None if stopAtNonOption → Continue(process(parser, slice(i, length(token), token)))
+    None → Stop(add(parser, token))
+
+# The positions after the leading hyphen.
+positions(token: String) → Seq Int ←
+  scan((i, _) ↦ i + 1, 0, slice(1, length(token), toRunes(token)))
+
+add(parser: PosixParser, token: String) → PosixParser ←
+  ⟨parser ∥ tokens: seq.append(parser.tokens, [token])⟩
+
+process(parser: PosixParser, value: String) → PosixParser ←
+  match parser.currentOption
+    Some(option) if hasArg(option) → ⟨add(parser, value) ∥ currentOption: None()⟩
+    _ → ⟨add(add(parser, "--"), value) ∥ eatTheRest: true⟩
+
+hasArg(option: CliOption) → Bool ← option.numberOfArgs > 0 or option.numberOfArgs = -2
+
+getOption(options: Seq CliOption, opt: String) → Option CliOption ←
+  stripped ← stripLeadingHyphens(opt)
+  match foldWhile((found, option) ↦ stopAt(getKey(option) = Some(stripped), option, found), None(), options)
+    Some(option) → Some(option)
+    None → foldWhile((found, option) ↦ stopAt(option.longOpt = Some(stripped), option, found), None(), options)
+
+stopAt(matches: Bool, option: CliOption, found: Option CliOption) → Transition (Option CliOption) ←
+  if matches then Stop(Some(option)) else Continue(found)
+
+getKey(option: CliOption) → Option String ← if option.opt = None() then option.longOpt else option.opt
+
+stripLeadingHyphens(str: String) → String ←
+  match ()
+    _ if startsWith(str, "--") → slice(2, length(str), str)
+    _ if startsWith(str, "-") → slice(1, length(str), str)
+    _ → str
+
+startsWith(str: String, prefix: String) → Bool ←
+  length(str) ≥ length(prefix) and slice(0, length(prefix), str) = prefix
+
+option(opt: Option String, longOpt: Option String, numberOfArgs: Int) → CliOption ←
+  ⟨opt: opt ∥ longOpt: longOpt ∥ numberOfArgs: numberOfArgs⟩
+
+burst(options: Seq CliOption, currentOption: Option CliOption, token: String) → Seq String ←
+  burstToken(⟨options: options ∥ tokens: [] ∥ eatTheRest: false ∥ currentOption: currentOption⟩, token, false).tokens
+
+# Whether the parser would throw UnrecognizedOptionException for a token.
+unrecognized(options: Seq CliOption, tokens: Seq String) → Bool ←
+  fold((found, token) ↦ found or (startsWith(token, "-") and getOption(options, token) = None()), false, tokens)
+
+parseTestOptions() → Seq CliOption ← [option(Some("a"), Some("enable-a"), 0), option(Some("b"), Some("bfile"), 1), option(Some("c"), Some("copt"), 0)]
+
+valuesTestOptions() → Seq CliOption ← [option(Some("a"), None(), 0), option(Some("b"), None(), 1), option(Some("c"), Some("c"), 0), option(Some("d"), Some("d"), 1), option(Some("e"), Some("e"), -2), option(Some("f"), Some("f"), 0), option(Some("g"), Some("g"), 2), option(Some("h"), Some("h"), 2), option(Some("i"), Some("i"), 0), option(Some("j"), Some("j"), -2), option(Some("k"), Some("k"), -2), option(Some("m"), Some("m"), -2)]
+
+test "BugsTest.test11458"
+  options ← [option(Some("D"), None(), -2), option(Some("p"), None(), -2)]
+  assert burst(options, None(), "-DJAVA_HOME=/opt/java") = ["-D", "JAVA_HOME=/opt/java"]
+  assert burst(options, None(), "-pfile1:file2:file3") = ["-p", "file1:file2:file3"]
+
+test "BugsTest.test11456"
+  options ← [option(Some("a"), None(), 1), option(Some("b"), None(), 1)]
+  assert burst(options, None(), "-bvalue") = ["-b", "value"]
+
+test "ParseTest.testComplexShort"
+  options ← parseTestOptions()
+  assert burst(options, None(), "-acbtoast") = ["-a", "-c", "-b", "toast"]
+
+test "ParseTest.testExtraOption"
+  options ← parseTestOptions()
+  assert unrecognized(options, burst(options, None(), "-adbtoast"))
+
+test "ParseTest.testMissingArg"
+  options ← parseTestOptions()
+  assert burst(options, None(), "-acb") = ["-a", "-c", "-b"]
+
+test "ParseTest.testMultiple"
+  options ← parseTestOptions()
+  assert burst(options, None(), "-btoast") = ["-b", "toast"]
+
+test "ValuesTest.testCharSeparator"
+  options ← valuesTestOptions()
+  assert burst(options, None(), "-jkey=value") = ["-j", "key=value"]
+  assert burst(options, None(), "-kkey1=value1") = ["-k", "key1=value1"]
+  assert burst(options, None(), "-kkey2=value2") = ["-k", "key2=value2"]
+  assert burst(options, None(), "-mkey=value") = ["-m", "key=value"]
+
+test "BugCLI51Test.test"
+  options ← [option(Some("t"), None(), 1)]
+  assert burst(options, Some(option(Some("t"), None(), 1)), "-something") = ["-something"]

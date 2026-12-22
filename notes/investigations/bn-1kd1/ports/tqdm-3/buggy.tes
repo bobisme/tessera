@@ -1,0 +1,50 @@
+type Iterable ← Shaped(Int) | Sized(Seq Int) | Unsized(Seq Int)
+type Tqdm ← ⟨iterable: Option Iterable ∥ total: Option Int⟩
+type PyError ← TypeError(String) | ValueError(String)
+
+tqdm(iterable: Option Iterable, total: Option Int) → Tqdm ←
+  match (total, iterable)
+    (None, Some(it)) → ⟨iterable: iterable ∥ total: iterableLen(it)⟩
+    _ → ⟨iterable: iterable ∥ total: total⟩
+
+iterableLen(iterable: Iterable) → Option Int ←
+  match iterable
+    Shaped(rows) → Some(rows)
+    Sized(xs) → Some(length(xs))
+    Unsized(_) → None()
+
+selfLen(self: Tqdm) → Option Int ←
+  match self.iterable
+    None → self.total
+    Some(Shaped(rows)) → Some(rows)
+    Some(Sized(xs)) → Some(length(xs))
+    Some(Unsized(_)) → self.total
+
+# bool(self)
+toBool(self: Tqdm) → Result Bool PyError ←
+  match selfLen(self)
+    None → Err(TypeError("'NoneType' object cannot be interpreted as an integer"))
+    Some(n) → Ok(n ≠ 0)
+
+isTypeError(result: Result Bool PyError) → Bool ←
+  match result
+    Err(TypeError(_)) → true
+    _ → false
+
+test "all defaults"
+  assert selfLen(tqdm(Some(Sized([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), None())) = Some(10)
+
+test "update"
+  assert selfLen(tqdm(None(), Some(2))) = Some(2)
+
+test "len"
+  assert selfLen(tqdm(Some(Shaped(3)), None())) = Some(3)
+
+test "bool"
+  assert toBool(tqdm(None(), Some(10))) = Ok(true)
+  assert toBool(tqdm(None(), Some(0))) = Ok(false)
+  assert toBool(tqdm(Some(Sized([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), None())) = Ok(true)
+  assert toBool(tqdm(Some(Sized([])), None())) = Ok(false)
+  assert toBool(tqdm(Some(Sized([])), None())) = Ok(false)
+  assert toBool(tqdm(Some(Sized([0])), None())) = Ok(true)
+  assert isTypeError(toBool(tqdm(None(), None())))

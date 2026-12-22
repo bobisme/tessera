@@ -1,0 +1,63 @@
+diff --git a/src/native_tests.rs b/src/native_tests.rs
+index 81893637..2bbe3c59 100644
+--- a/src/native_tests.rs
++++ b/src/native_tests.rs
+@@ -209,6 +209,14 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
+         if list || seed.is_some() {
+             return Err(format!("usage: {USAGE}"));
+         }
++        if let Ok(control) = std::env::var("TESSERA_CONTROL") {
++            let (seed, count) = control.split_once(',').expect("seed,count");
++            let suite = Project::discover_tests(path)?;
++            let random =
++                suite.random_assertions(seed.parse().expect("seed"), count.parse().expect("count"));
++            println!("{}", serde_json::to_string(&random).expect("json"));
++            return Ok(ExitCode::SUCCESS);
++        }
+         return run_mutations(path, json, write);
+     }
+     let suite = Project::discover_tests(path)?;
+diff --git a/src/testing/difference.rs b/src/testing/difference.rs
+index 9e3480c1..adecbe02 100644
+--- a/src/testing/difference.rs
++++ b/src/testing/difference.rs
+@@ -173,6 +173,39 @@ impl Entries {
+     }
+ }
+ 
++impl NativeSuite {
++    /// Control for bn-1kd1: assertions of the current answer to random inputs
++    /// of random functions, as (file, assertion).
++    pub fn random_assertions(&self, seed: u64, count: usize) -> Vec<(PathBuf, String)> {
++        let entries = Entries::new(self).all;
++        let mut assertions = vec![];
++        let mut state = seed;
++        // splitmix64
++        let mut below = |count: u64| {
++            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
++            let mut z = state;
++            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
++            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
++            (z ^ (z >> 31)) % count
++        };
++        for _ in 0..count * 50 {
++            if entries.is_empty() || assertions.len() == count {
++                break;
++            }
++            let entry = &entries[below(entries.len() as u64) as usize];
++            let types = entry.linked.linked_types.as_ref().expect("linked types");
++            let domain = entry.plan.search_domain(types).expect("checked domain");
++            let inputs = domain.draw(seed, below(DRAWS.into()) as u32);
++            if let Ok(answer) = run(&entry.plan, &inputs, FUEL)
++                && let Some(assertion) = entry.assertion(&inputs, &answer)
++            {
++                assertions.push((entry.file.clone(), assertion));
++            }
++        }
++        assertions
++    }
++}
++
+ impl Entry {
+     fn changed(&self, steps: &[usize], replacement: Operator) -> Option<Plan> {
+         let mut changed = self.linked.function_plan().ok()?;

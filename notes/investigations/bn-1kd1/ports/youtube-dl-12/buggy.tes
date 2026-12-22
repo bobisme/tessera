@@ -1,0 +1,199 @@
+use std.collections as collections
+use std.seq as seq
+use std.text as text
+
+type Value ← Missing | Number(Int) | Text(String)
+type Format ← Map String Value
+type Match ← ⟨key: String ∥ negation: Bool ∥ op: String ∥ noneInclusive: Bool ∥ value: String⟩
+
+spaces() → String ← " \t\n\r\u{b}\u{c}"
+
+digits() → String ← "0123456789"
+
+isIn(c: Rune, chars: String) → Bool ←
+  foldWhile((_, other) ↦ if other = c then Stop(true) else Continue(false), false, text.toRunes(chars))
+
+# The first position from `at` whose character is not one of `chars`.
+skipIn(chars: String, at: Int, s: String) → Int ←
+  if at ≥ length(s) then at else foldWhile((i, c) ↦ if isIn(c, chars) then Continue(i + 1) else Stop(i), at, text.toRunes(slice(at, length(s), s)))
+
+startsAt(part: String, at: Int, s: String) → Bool ←
+  if at + length(part) > length(s) then false else slice(at, at + length(part), s) = part
+
+positions(s: String) → Seq Int ← scan((i, _) ↦ i + 1, -1, text.toRunes(s))
+
+power(base: Real, exponent: Int) → Real ← iterate(x ↦ x × base, exponent, 1.0)
+
+# Round a nonnegative number toward zero.
+truncate(x: Real) → Int ←
+  match x < 4503599627370496.0
+    true →
+      nearest ← x + 4503599627370496.0 - 4503599627370496.0
+      toInt(if nearest > x then nearest - 1 else nearest)
+    false → toInt(x)
+
+parseFloat(num: String) → Real ←
+  whole ← if num[length(num)-1] = '.' then slice(0, length(num) - 1, num) else num
+  getOr(text.parseReal(whole), 0.0)
+
+lookupUnitTable(unitTable: Seq (String, Real), s: String) → Option Int ←
+  wholeEnd ← skipIn(digits(), 0, s)
+  numEnd ← if startsAt(",", wholeEnd, s) or startsAt(".", wholeEnd, s) then skipIn(digits(), wholeEnd + 1, s) else wholeEnd
+  unitStart ← skipIn(spaces(), numEnd, s)
+  mult ← foldWhile((_, entry) ↦ if unitAt(entry.0, unitStart, s) then Stop(Some(entry.1)) else Continue(None()), None(), unitTable)
+  match mult
+    Some(value) if wholeEnd > 0 → Some(truncate(parseFloat(getOr(text.replace(1000000, slice(0, numEnd, s), ",", "."), "0")) × value))
+    _ → None()
+
+unitAt(unit: String, at: Int, s: String) → Bool ←
+  end ← at + length(unit)
+  startsAt(unit, at, s) and skipIn("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", end, s) = end
+
+unitTable() → Seq (String, Real) ←
+  [("B", 1.0), ("b", 1.0), ("bytes", 1.0), ("KiB", power(1024.0, 1)), ("KB", power(1000.0, 1)), ("kB", power(1024.0, 1)), ("Kb", power(1000.0, 1)), ("kb", power(1000.0, 1)), ("kilobytes", power(1000.0, 1)), ("kibibytes", power(1024.0, 1)), ("MiB", power(1024.0, 2)), ("MB", power(1000.0, 2)), ("mB", power(1024.0, 2)), ("Mb", power(1000.0, 2)), ("mb", power(1000.0, 2)), ("megabytes", power(1000.0, 2)), ("mebibytes", power(1024.0, 2)), ("GiB", power(1024.0, 3)), ("GB", power(1000.0, 3)), ("gB", power(1024.0, 3)), ("Gb", power(1000.0, 3)), ("gb", power(1000.0, 3)), ("gigabytes", power(1000.0, 3)), ("gibibytes", power(1024.0, 3)), ("TiB", power(1024.0, 4)), ("TB", power(1000.0, 4)), ("tB", power(1024.0, 4)), ("Tb", power(1000.0, 4)), ("tb", power(1000.0, 4)), ("terabytes", power(1000.0, 4)), ("tebibytes", power(1024.0, 4)), ("PiB", power(1024.0, 5)), ("PB", power(1000.0, 5)), ("pB", power(1024.0, 5)), ("Pb", power(1000.0, 5)), ("pb", power(1000.0, 5)), ("petabytes", power(1000.0, 5)), ("pebibytes", power(1024.0, 5)), ("EiB", power(1024.0, 6)), ("EB", power(1000.0, 6)), ("eB", power(1024.0, 6)), ("Eb", power(1000.0, 6)), ("eb", power(1000.0, 6)), ("exabytes", power(1000.0, 6)), ("exbibytes", power(1024.0, 6)), ("ZiB", power(1024.0, 7)), ("ZB", power(1000.0, 7)), ("zB", power(1024.0, 7)), ("Zb", power(1000.0, 7)), ("zb", power(1000.0, 7)), ("zettabytes", power(1000.0, 7)), ("zebibytes", power(1024.0, 7)), ("YiB", power(1024.0, 8)), ("YB", power(1000.0, 8)), ("yB", power(1024.0, 8)), ("Yb", power(1000.0, 8)), ("yb", power(1000.0, 8)), ("yottabytes", power(1000.0, 8)), ("yobibytes", power(1024.0, 8))]
+
+parseFilesize(s: String) → Option Int ← lookupUnitTable(unitTable(), s)
+
+operators() → Seq String ← ["<", "<=", ">", ">=", "=", "!="]
+
+strOperators() → Seq String ← ["=", "^=", "$=", "*="]
+
+numericKeys() → Seq String ← ["width", "height", "tbr", "abr", "vbr", "asr", "filesize", "filesize_approx", "fps"]
+
+strKeys() → Seq String ← ["ext", "acodec", "vcodec", "container", "protocol", "format_id"]
+
+firstMatch(found: Seq (Option Match)) → Option Match ←
+  foldWhile((_, m) ↦ if m = None() then Continue(m) else Stop(m), None(), found)
+
+skipOne(chars: String, at: Int, s: String) → Int ←
+  if at < length(s) and isIn(s[at], chars) then at + 1 else at
+
+# The position after an optional `?`, which may follow spaces.
+inclusiveEnd(at: Int, s: String) → Int ←
+  mark ← skipIn(spaces(), at, s)
+  if startsAt("?", mark, s) then mark + 1 else at
+
+operatorSearch(filterSpec: String) → Option Match ←
+  firstMatch(map(start ↦ operatorKeys(skipIn(spaces(), start, filterSpec), filterSpec), positions(filterSpec)))
+
+operatorKeys(at: Int, s: String) → Option Match ←
+  firstMatch(map(key ↦ if startsAt(key, at, s) then operatorOps(key, skipIn(spaces(), at + length(key), s), s) else None(), numericKeys()))
+
+operatorOps(key: String, at: Int, s: String) → Option Match ←
+  firstMatch(map(op ↦ if startsAt(op, at, s) then operatorValue(key, op, at + length(op), s) else None(), operators()))
+
+operatorValue(key: String, op: String, opEnd: Int, s: String) → Option Match ←
+  noneEnd ← inclusiveEnd(opEnd, s)
+  start ← skipIn(spaces(), noneEnd, s)
+  numberEnd ← skipIn("0123456789.", start, s)
+  unitEnd ← skipOne("kKmMgGtTpPeEzZyY", numberEnd, s)
+  end ← if unitEnd = numberEnd then numberEnd else skipOne("Bb", skipOne("i", unitEnd, s), s)
+  if numberEnd > start and end = length(s) then Some(⟨key: key ∥ negation: false ∥ op: op ∥ noneInclusive: noneEnd > opEnd ∥ value: slice(start, end, s)⟩) else None()
+
+strOperatorSearch(filterSpec: String) → Option Match ←
+  firstMatch(map(start ↦ strOperatorKeys(skipIn(spaces(), start, filterSpec), filterSpec), positions(filterSpec)))
+
+strOperatorKeys(at: Int, s: String) → Option Match ←
+  firstMatch(map(key ↦ if startsAt(key, at, s) then strOperatorOps(key, skipIn(spaces(), at + length(key), s), s) else None(), strKeys()))
+
+strOperatorOps(key: String, at: Int, s: String) → Option Match ←
+  negation ← startsAt("!", at, s)
+  opStart ← if negation then skipIn(spaces(), at + 1, s) else at
+  firstMatch(map(op ↦ if startsAt(op, opStart, s) then strOperatorValue(key, negation, op, opStart + length(op), s) else None(), strOperators()))
+
+strOperatorValue(key: String, negation: Bool, op: String, opEnd: Int, s: String) → Option Match ←
+  noneEnd ← inclusiveEnd(opEnd, s)
+  start ← skipIn(spaces(), noneEnd, s)
+  end ← skipIn("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", start, s)
+  if end > start and skipIn(spaces(), end, s) = length(s) then Some(⟨key: key ∥ negation: negation ∥ op: op ∥ noneInclusive: noneEnd > opEnd ∥ value: slice(start, end, s)⟩) else None()
+
+integerValue(value: String, filterSpec: String) → Result Int String ←
+  match (text.parseInt(value), parseFilesize(value), parseFilesize(f"{value}B"))
+    (Ok(number), _, _) → Ok(number)
+    (_, Some(number), _) → Ok(number)
+    (_, _, Some(number)) → Ok(number)
+    _ → Err(f"Invalid value {value} in format specification {filterSpec}")
+
+compareNumbers(op: String, actual: Value, comparison: Int) → Result Bool String ←
+  match actual
+    _ if op = "=" → Ok(actual = Number(comparison))
+    _ if op = "!=" → Ok(actual ≠ Number(comparison))
+    Number(a) if op = "<" → Ok(a < comparison)
+    Number(a) if op = "<=" → Ok(a ≤ comparison)
+    Number(a) if op = ">" → Ok(a > comparison)
+    Number(a) if op = ">=" → Ok(a ≥ comparison)
+    _ → Err("TypeError")
+
+strOp(op: String, attr: Value, value: String) → Result Bool String ←
+  match attr
+    _ if op = "=" → Ok(attr = Text(value))
+    Text(s) if op = "^=" → Ok(startsAt(value, 0, s))
+    Text(s) if op = "$=" → Ok(length(s) ≥ length(value) and slice(length(s) - length(value), length(s), s) = value)
+    Text(s) if op = "*=" → Ok(text.find(s, value) ≠ None())
+    _ → Err("AttributeError")
+
+compareText(m: Match, attr: Value) → Result Bool String ←
+  match m.negation
+    true → Ok(false)
+    false → strOp(m.op, attr, m.value)
+
+## Whether a format passes the filter_spec.
+formatFilter(filterSpec: String, f: Format) → Result Bool String ←
+  match (operatorSearch(filterSpec), strOperatorSearch(filterSpec))
+    (Some(m), _) →
+      comparison ← integerValue(m.value, filterSpec)?
+      actual ← getOr(collections.mapLookup(m.key, f), Missing)
+      if actual = Missing then Ok(m.noneInclusive) else compareNumbers(m.op, actual, comparison)
+    (_, Some(m)) →
+      actual ← getOr(collections.mapLookup(m.key, f), Missing)
+      if actual = Missing then Ok(m.noneInclusive) else compareText(m, actual)
+    _ → Err(f"Invalid filter specification {filterSpec}")
+
+format(formatId: String, fields: Seq (String, Value)) → Format ←
+  collections.mapFromEntries(seq.append([("format_id", Text(formatId)), ("ext", Text("unknown"))], fields))
+
+keepFormat(filterSpec: String, kept: Seq Format, f: Format) → Result (Seq Format) String ←
+  passes ← formatFilter(filterSpec, f)?
+  Ok(if passes then seq.append(kept, [f]) else kept)
+
+noFormats() → Seq Format ← []
+
+applyFilter(formats: Seq Format, filterSpec: String) → Result (Seq Format) String ←
+  tryFold((kept, f) ↦ keepFormat(filterSpec, kept, f), noFormats(), formats)
+
+# The formats that pass every filter, as `all[...][...]` selects them.
+all(filters: Seq String, formats: Seq Format) → Result (Seq Value) String ←
+  kept ← tryFold(applyFilter, formats, filters)?
+  Ok(map(f ↦ getOr(collections.mapLookup("format_id", f), Missing), kept))
+
+# The last format that passes, as `best[...][...]` selects it.
+best(filters: Seq String, formats: Seq Format) → Result Value String ←
+  ids ← all(filters, formats)?
+  Ok(if length(ids) = 0 then Missing else ids[length(ids)-1])
+
+stringFormats() → Seq Format ← [format("abc-cba", [("ext", Text("mp4"))])]
+
+sizedFormats() → Seq Format ←
+  [format("A", [("filesize", Number(500)), ("width", Number(1000))]), format("B", [("filesize", Number(1000)), ("width", Number(500))]), format("C", [("filesize", Number(1000)), ("width", Number(400))]), format("D", [("filesize", Number(2000)), ("width", Number(600))]), format("E", [("filesize", Number(3000))]), format("F", []), format("G", [("filesize", Number(1000000))])]
+
+test best
+  "equals (=)": ["format_id=abc-cba"], stringFormats() ⇒ Ok(Text("abc-cba"))
+  "does not equal (!=)": ["format_id!=abc-cba"], stringFormats() ⇒ Ok(Missing)
+  "starts with (^=)": ["format_id^=abc"], stringFormats() ⇒ Ok(Text("abc-cba"))
+  "does not start with (!^=)": ["format_id!^=abc-cba"], stringFormats() ⇒ Ok(Missing)
+  "ends with ($=)": ["format_id$=cba"], stringFormats() ⇒ Ok(Text("abc-cba"))
+  "does not end with (!$=)": ["format_id!$=abc-cba"], stringFormats() ⇒ Ok(Missing)
+  "contains (*=)": ["format_id*=-"], stringFormats() ⇒ Ok(Text("abc-cba"))
+  "does not contain (!*=)": ["format_id!*=-"], stringFormats() ⇒ Ok(Missing)
+  "smaller": ["filesize<3000"], sizedFormats() ⇒ Ok(Text("D"))
+  "at most": ["filesize<=3000"], sizedFormats() ⇒ Ok(Text("E"))
+  "at most, or unknown": ["filesize<=?3000"], sizedFormats() ⇒ Ok(Text("F"))
+  "size and width": ["filesize=1000", "width>450"], sizedFormats() ⇒ Ok(Text("B"))
+  "size and another width": ["filesize=1000", "width!=450"], sizedFormats() ⇒ Ok(Text("C"))
+  "larger, or unknown": ["filesize>?1"], sizedFormats() ⇒ Ok(Text("G"))
+  "smaller than 1M": ["filesize<1M"], sizedFormats() ⇒ Ok(Text("E"))
+  "smaller than 1MiB": ["filesize<1MiB"], sizedFormats() ⇒ Ok(Text("G"))
+  "no height": ["height<40"], sizedFormats() ⇒ Ok(Missing)
+
+test all
+  ["width>=400", "width<=600"], sizedFormats() ⇒ Ok([Text("B"), Text("C"), Text("D")])

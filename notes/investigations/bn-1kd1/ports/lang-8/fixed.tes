@@ -1,0 +1,47 @@
+type Style ← LONG | SHORT
+
+## The names a time zone displays in the one locale used here.
+type DisplayNames ← ⟨standardLong: String ∥ standardShort: String ∥ daylightLong: String ∥ daylightShort: String⟩
+
+type TimeZone ← ⟨id: String ∥ useDaylightTime: Bool ∥ names: DisplayNames⟩
+
+## `dstOffset` is in milliseconds.
+type Calendar ← ⟨timeZone: TimeZone ∥ dstOffset: Int⟩
+
+type TimeZoneNameRule ← ⟨style: Style ∥ standard: String ∥ daylight: String⟩
+
+## Gets the time zone display name.
+getTimeZoneDisplay(tz: TimeZone, daylight: Bool, style: Style) → String ←
+  match style
+    LONG → if daylight then tz.names.daylightLong else tz.names.standardLong
+    SHORT → if daylight then tz.names.daylightShort else tz.names.standardShort
+
+## Constructs a rule with the specified properties.
+timeZoneNameRule(timeZone: TimeZone, style: Style) → TimeZoneNameRule ←
+  standard ← getTimeZoneDisplay(timeZone, false, style)
+  daylight ← getTimeZoneDisplay(timeZone, true, style)
+  ⟨style: style ∥ standard: standard ∥ daylight: daylight⟩
+
+## Append the name of the time zone to the buffer.
+appendTo(rule: TimeZoneNameRule, buffer: String, calendar: Calendar) → String ←
+  zone ← calendar.timeZone
+  match ()
+    _ if zone.useDaylightTime and calendar.dstOffset ≠ 0 →
+      name ← getTimeZoneDisplay(zone, true, rule.style)
+      f"{buffer}{name}"
+    _ →
+      name ← getTimeZoneDisplay(zone, false, rule.style)
+      f"{buffer}{name}"
+
+newYork() → TimeZone ←
+  ⟨id: "America/New_York" ∥ useDaylightTime: true ∥ names: ⟨standardLong: "Eastern Standard Time" ∥ standardShort: "EST" ∥ daylightLong: "Eastern Daylight Time" ∥ daylightShort: "EDT"⟩⟩
+
+test "testFormat"
+  long ← timeZoneNameRule(newYork(), LONG)
+  short ← timeZoneNameRule(newYork(), SHORT)
+  date1 ← ⟨timeZone: newYork() ∥ dstOffset: 0⟩
+  date2 ← ⟨timeZone: newYork() ∥ dstOffset: 3600000⟩
+  assert appendTo(long, "", date1) = "Eastern Standard Time"
+  assert appendTo(short, "", date1) = "EST"
+  assert appendTo(long, "", date2) = "Eastern Daylight Time"
+  assert appendTo(short, "", date2) = "EDT"

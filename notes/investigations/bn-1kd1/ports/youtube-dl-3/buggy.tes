@@ -1,0 +1,112 @@
+use std.collections as collections
+use std.json as json
+use std.text as text
+
+type Unescaping ← ⟨at: Int ∥ out: String⟩
+
+digits() → String ← "0123456789"
+
+isIn(c: Rune, chars: String) → Bool ←
+  foldWhile((_, other) ↦ if other = c then Stop(true) else Continue(false), false, text.toRunes(chars))
+
+# The first position from `at` whose character is not one of `chars`.
+skipIn(chars: String, at: Int, s: String) → Int ←
+  if at ≥ length(s) then at else foldWhile((i, c) ↦ if isIn(c, chars) then Continue(i + 1) else Stop(i), at, text.toRunes(slice(at, length(s), s)))
+
+startsAt(part: String, at: Int, s: String) → Bool ←
+  if at + length(part) > length(s) then false else slice(at, at + length(part), s) = part
+
+positions(s: String) → Seq Int ← scan((i, _) ↦ i + 1, -1, text.toRunes(s))
+
+# The entity names used here, from Python's html.entities.name2codepoint.
+name2codepoint() → Map String Int ←
+  collections.mapFromEntries([("quot", 34), ("amp", 38), ("lt", 60), ("gt", 62), ("nbsp", 160), ("copy", 169), ("eacute", 233)])
+
+# The HTML5 names used here, from Python's html.entities.html5.
+html5() → Map String String ←
+  collections.mapFromEntries([("period;", "."), ("apos;", "'")])
+
+hexDigits() → String ← "0123456789abcdefABCDEF"
+
+digitValue(c: Rune) → Int ←
+  at ← foldWhile((i, other) ↦ if other = c then Stop(i) else Continue(i + 1), 0, text.toRunes(hexDigits()))
+  if at > 15 then at - 6 else at
+
+# Values past the last code point stay just past it.
+parseBase(numstr: String, base: Int) → Int ←
+  fold((total, c) ↦ if total > 1114111 then total else total × base + digitValue(c), 0, text.toRunes(numstr))
+
+hex4(n: Int) → String ←
+  fold((all, place) ↦ hexPlace(all, n, place), "", [4096, 256, 16, 1])
+
+hexPlace(all: String, n: Int, place: Int) → String ←
+  shifted ← quotient(n, place)
+  digit ← shifted - quotient(shifted, 16) × 16
+  shown ← slice(digit, digit + 1, "0123456789abcdef")
+  f"{all}{shown}"
+
+# There is no conversion from a number to a character, so read a JSON escape.
+compatChr(code: Int) → Option String ←
+  above ← code - 65536
+  high ← hex4(55296 + quotient(above, 1024))
+  low ← hex4(56320 + above - quotient(above, 1024) × 1024)
+  bmp ← hex4(code)
+  match ()
+    _ if code > 1114111 → None()
+    _ if code < 65536 → jsonText(f"\"\\u{bmp}\"")
+    _ → jsonText(f"\"\\u{high}\\u{low}\"")
+
+jsonText(document: String) → Option String ←
+  match json.decodeText(document, json.defaults())
+    Ok(json.Text(value)) → Some(value)
+    _ → None()
+
+numericEntity(entity: String) → Option Int ←
+  hexEnd ← skipIn(hexDigits(), 2, entity)
+  end ← skipIn(digits(), 1, entity)
+  match ()
+    _ if not startsAt("#", 0, entity) → None()
+    _ if startsAt("x", 1, entity) and hexEnd > 2 → Some(parseBase(slice(2, hexEnd, entity), 16))
+    _ if end > 1 → Some(parseBase(slice(1, end, entity), 10))
+    _ → None()
+
+## Transforms an HTML entity to a character.
+htmlentityTransform(entityWithSemicolon: String) → String ←
+  entity ← slice(0, length(entityWithSemicolon) - 1, entityWithSemicolon)
+  literal ← f"&{entity};"
+  match (collections.mapLookup(entity, name2codepoint()), collections.mapLookup(entityWithSemicolon, html5()), numericEntity(entity))
+    (Some(code), _, _) → getOr(compatChr(code), literal)
+    (_, Some(value), _) → value
+    (_, _, Some(code)) → getOr(compatChr(code), literal)
+    _ → literal
+
+inEntity(c: Rune) → Bool ← c ≠ ';'
+
+# The end of the entity whose `&` is at `at`, after its semicolon.
+entityEnd(at: Int, s: String) → Option Int ←
+  end ← foldWhile((i, c) ↦ if inEntity(c) then Continue(i + 1) else Stop(i), at + 1, text.toRunes(slice(at + 1, length(s), s)))
+  if startsAt("&", at, s) and end > at + 1 and startsAt(";", end, s) then Some(end + 1) else None()
+
+unescapeStep(s: String, state: Unescaping, i: Int) → Unescaping ←
+  out ← state.out
+  match entityEnd(i, s)
+    _ if i < state.at → state
+    Some(end) →
+      value ← htmlentityTransform(slice(i + 1, end, s))
+      ⟨at: end ∥ out: f"{out}{value}"⟩
+    None →
+      c ← s[i]
+      ⟨at: i + 1 ∥ out: f"{out}{c}"⟩
+
+unescapeHTML(s: Option String) → Option String ←
+  match s
+    None → None()
+    Some(value) → Some(fold((state, i) ↦ unescapeStep(value, state, i), ⟨at: 0 ∥ out: ""⟩, positions(value)).out)
+
+test unescapeHTML
+  Some("%20;") ⇒ Some("%20;")
+  Some("&#x2F;") ⇒ Some("/")
+  Some("&#47;") ⇒ Some("/")
+  Some("&eacute;") ⇒ Some("é")
+  Some("&#2013266066;") ⇒ Some("&#2013266066;")
+  "HTML5 entities": Some("&period;&apos;") ⇒ Some(".'")
