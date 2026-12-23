@@ -1,5 +1,6 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::IoDiagnostic;
+use super::items::Items;
 use super::random::KeyValue;
 use super::streams::Stream;
 use super::table_storage::{Key, Table};
@@ -494,7 +495,7 @@ pub(crate) enum Scalar {
     Rune(char),
     String(Arc<str>),
     Bytes(Arc<[u8]>),
-    Seq(Arc<[Scalar]>),
+    Seq(Items<Scalar>),
     Map(Arc<Table<Scalar>>),
     Set(Arc<Table<()>>),
     Dense {
@@ -525,11 +526,31 @@ pub(crate) enum Scalar {
     Record(Arc<[(Arc<str>, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
     Branded(Opaque<()>, Arc<Scalar>),
-    AppendBuffer(super::json::Buffer),
+    Fragments(Chunks),
     Transition {
         stop: bool,
         state: Arc<Scalar>,
     },
+}
+
+/// The chunks of a `std.bytes` builder. How the bytes were divided is not
+/// part of the value.
+#[derive(Clone, Debug)]
+pub(crate) struct Chunks(pub(super) Items<Scalar>);
+
+impl Chunks {
+    fn bytes(&self) -> impl Iterator<Item = &u8> {
+        self.0.iter().flat_map(|chunk| match chunk {
+            Scalar::Bytes(chunk) => chunk.iter(),
+            _ => unreachable!("checked byte chunk"),
+        })
+    }
+}
+
+impl PartialEq for Chunks {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes().eq(other.bytes())
+    }
 }
 
 // Runtime bookkeeping uses pointer identity. Tessera has no equality
@@ -710,7 +731,7 @@ impl fmt::Display for Scalar {
             Self::Variant(id, _, _) if id.opaque => {
                 write!(f, "<opaque {}>", id.name)
             }
-            Self::AppendBuffer(_) => f.write_str("<append buffer>"),
+            Self::Fragments(_) => f.write_str("<append buffer>"),
             Self::Variant(_, case, items) => {
                 f.write_str(case)?;
                 f.write_str("(")?;

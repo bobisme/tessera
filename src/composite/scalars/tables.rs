@@ -203,7 +203,8 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Rune(ch) => json!(ch),
         String(s) => json!(s.as_ref()),
         Bytes(bytes) => json!(bytes.as_ref()),
-        Seq(items) | Tuple(items) => Value::Array(items.iter().map(sorted_json).collect()),
+        Seq(items) => Value::Array(items.iter().map(sorted_json).collect()),
+        Tuple(items) => Value::Array(items.iter().map(sorted_json).collect()),
         Record(fields) => Value::Object(
             fields
                 .iter()
@@ -228,7 +229,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
             }
             error => json!(error.code()),
         },
-        Variant(..) | AppendBuffer(_) => {
+        Variant(..) | Fragments(_) => {
             unreachable!("nominal values have no sorted JSON representation")
         }
         Branded(..) => unreachable!("scoped origins have no JSON representation"),

@@ -426,6 +426,9 @@ in place when nothing reads the old builder again, and needs a package with
 are, however the bytes were appended. A package must
 advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
+`decodeUtf8Lossy` returns an owned copy and needs `utf8-lossy`. Joining strings
+and reading or writing `std.json` need `text-tokens`. `decodeChunks` is still
+refused, because a native collection cannot hold Bytes (bn-1yb7).
 
 Table keys other than Int, Rune and String are refused, as is
 `serializeSorted` of values that own more than one String. The packaged

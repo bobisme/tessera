@@ -256,12 +256,18 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
             }
             _ => false,
         },
-        // `demands` lists the value of a map entry. A key fixes no extent,
-        // because no dense value is hashable.
-        ScalarOp::Text(TextOp::Json(JsonOp::Push), [Some(value), _]) => match result {
-            Kind::Seq(item) => proves(item, slot(*value)),
+        // The interpreter compares what a literal of lists holds, but a build
+        // that takes the parts from their own slots has no such literal.
+        ScalarOp::Text(TextOp::ConcatSeq, _) => match (result, slot(step.src)) {
+            (Kind::Seq(item), Kind::Seq(parts) | Kind::Dense(parts, _)) => {
+                parts.element().is_some_and(|part| proves(item, &part))
+            }
             _ => true,
         },
+        // These make numbers and text. A key of a map entry fixes no extent,
+        // because no dense value is hashable, and `demands` lists the value.
+        ScalarOp::Text(TextOp::Json(JsonOp::Look | JsonOp::Token | JsonOp::Quote), _)
+        | ScalarOp::Text(TextOp::JoinLiteral | TextOp::DecodeLossy, _) => true,
         // The type is the one that the function declares, which proves nothing
         // here about the value that comes back.
         ScalarOp::Recurse(..) => !fixes(result),

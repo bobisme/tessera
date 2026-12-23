@@ -9,10 +9,11 @@
 //! Its result does not depend on the order of ys unless it overflows, so
 //! this path first bounds every intermediate value on every range. If any
 //! bound leaves Int, the caller runs the source loop instead.
+use super::super::items::Items;
 use super::super::{
     Binary, Block, Kind, Plan, Repeat, Repetition, Scalar, ScalarOp, runtime::Unary, sums,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 const DEGREE: usize = 4;
 const RANGES: usize = 32;
@@ -49,9 +50,9 @@ pub(in super::super) struct Kernel {
     degree: usize,
 }
 
-/// Sorted copy of a sequence. The Arc keeps its address from being reused.
+/// Sorted copy of a sequence. Holding it keeps its address from being reused.
 pub(in super::super) struct Index {
-    source: Arc<[Scalar]>,
+    source: Items<Scalar>,
     sorted: Vec<i64>,
     /// powers[j][n] is the sum of y^(j+1) over the first n values, mod 2^64.
     powers: Vec<Vec<i64>>,
@@ -234,7 +235,7 @@ pub(super) fn recognize(plan: &Plan) -> BTreeMap<usize, Kernel> {
 }
 
 impl Index {
-    fn new(source: &Arc<[Scalar]>, kernel: &Kernel) -> Self {
+    fn new(source: Items<Scalar>, kernel: &Kernel) -> Self {
         let mut sorted: Vec<_> = source
             .iter()
             .map(|value| match value {
@@ -255,7 +256,7 @@ impl Index {
             })
             .collect();
         Self {
-            source: source.clone(),
+            source,
             sorted,
             powers,
             registers: vec![Value::Bool(false); kernel.registers],
@@ -472,13 +473,13 @@ impl Kernel {
         let index = match indexes.entry(site) {
             std::collections::btree_map::Entry::Occupied(entry) => {
                 let index = entry.into_mut();
-                if !Arc::ptr_eq(&index.source, items) {
-                    *index = Index::new(items, self);
+                if !std::ptr::eq(&*index.source, items) {
+                    *index = Index::new(sums::snapshot(source), self);
                 }
                 index
             }
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Index::new(items, self))
+                entry.insert(Index::new(sums::snapshot(source), self))
             }
         };
         if index.declined == ATTEMPTS {

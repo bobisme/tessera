@@ -76,6 +76,7 @@ jobs:
             --row flat-seq-slice-range --row flat-seq-filter-mismatch \
             --row unicode-lower-table --row flat-text-callback-failure \
             --row flat-text-table-updated --row flat-text-record \
+            --row app-json --row app-json-truncated --row text-builder \
             --row app-text-values --row app-records --row app-checked-payload \
             --row app-ordered-collections --row app-http-oversized \
             --row effect-failure-order --row effect-arguments-later --row effect-pipeline-first \

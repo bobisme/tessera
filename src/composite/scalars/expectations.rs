@@ -1,4 +1,5 @@
 //! `assertNear` and `expectFailure` for tests that the interpreter runs.
+use super::value_ops::linear_items;
 use super::*;
 use crate::Value;
 use std::ops::RangeInclusive;
@@ -24,8 +25,8 @@ fn number(value: &Scalar) -> Value {
 
 fn numbers(value: &Scalar) -> Value {
     match value {
-        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => {
-            Value::Tuple(items.iter().map(number).collect())
+        Scalar::Seq(_) | Scalar::Dense { .. } => {
+            Value::Tuple(linear_items(value).iter().map(number).collect())
         }
         value => number(value),
     }
@@ -33,7 +34,7 @@ fn numbers(value: &Scalar) -> Value {
 
 fn length(value: &Scalar) -> Option<usize> {
     match value {
-        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => Some(items.len()),
+        Scalar::Seq(_) | Scalar::Dense { .. } => Some(linear_items(value).len()),
         _ => None,
     }
 }

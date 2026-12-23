@@ -41,10 +41,18 @@ pub(crate) enum Helper {
     Rune,
     /// Take an owner and append a part.
     Extend,
+    /// The offset and the next character of JSON after white space.
+    JsonLook,
+    /// The offset after a JSON token, a code and the owner of its text.
+    JsonToken,
+    /// The owner of a quoted JSON string, and its size.
+    JsonQuote,
+    /// The owner of a text with malformed parts replaced.
+    DecodeLossy,
 }
 
 impl Helper {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 14] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -55,6 +63,10 @@ impl Helper {
         Self::Slice,
         Self::Rune,
         Self::Extend,
+        Self::JsonLook,
+        Self::JsonToken,
+        Self::JsonQuote,
+        Self::DecodeLossy,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -63,6 +75,8 @@ impl Helper {
         const TAKEN: Param = Param::Take(Owner::Unique);
         const INT: (Type, Param) = (Type::I64, Param::Scalar);
         const FLAG: (Type, ResultMode) = (Type::BOOL, ResultMode::Scalar);
+        const BOOL: (Type, Param) = (Type::BOOL, Param::Scalar);
+        const MADE: (Type, ResultMode) = (Type::TEXT, super::text::OWNED_TEXT);
         const WORD: (Type, ResultMode) = (Type::I64, ResultMode::Scalar);
         const VIEW: (Type, ResultMode) = (Type::BYTES, ResultMode::View(0));
         let (name, params, results, effects): (_, &[_], &[_], &[_]) = match self {
@@ -127,6 +141,31 @@ impl Helper {
                 &[(Type::BYTES, OWNED), FLAG],
                 &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host],
             ),
+            // The offset, the byte and token limits, and whether more follows.
+            Self::JsonLook => (
+                "nc_json_look_v1",
+                &[LOAN, INT, INT, INT, BOOL],
+                &[WORD, WORD],
+                &[Effect::ReadMemory],
+            ),
+            Self::JsonToken => (
+                "nc_json_token_v1",
+                &[LOAN, INT, INT, INT, BOOL],
+                &[WORD, WORD, MADE, FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::JsonQuote => (
+                "nc_json_quote_v1",
+                &[TEXT, INT],
+                &[MADE, WORD],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::DecodeLossy => (
+                "nc_bytes_decode_lossy_v1",
+                &[LOAN],
+                &[MADE, FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -159,26 +198,33 @@ impl Helper {
 
 /// Whether a program appends to an owner of bytes.
 pub(crate) fn uses_builder(module: Verified<'_>) -> bool {
-    let (name, ..) = Helper::Extend.spec();
-    module
-        .functions
-        .iter()
-        .any(|f| f.body.is_none() && f.name == name)
+    uses(module, &[Helper::Extend])
+}
+
+/// Whether a program reads or quotes JSON tokens.
+pub(crate) fn uses_tokens(module: Verified<'_>) -> bool {
+    use Helper::*;
+    uses(module, &[JsonLook, JsonToken, JsonQuote])
+}
+
+pub(crate) fn uses_lossy(module: Verified<'_>) -> bool {
+    uses(module, &[Helper::DecodeLossy])
+}
+
+fn uses(module: Verified<'_>, helpers: &[Helper]) -> bool {
+    helpers.iter().any(|helper| {
+        let (name, ..) = helper.spec();
+        module
+            .functions
+            .iter()
+            .any(|f| f.body.is_none() && f.name == name)
+    })
 }
 
 /// Whether the module calls a helper that a launcher without `flat-bytes`
 /// lacks. A launcher with effects already had the first three.
 pub(crate) fn uses_extended(module: Verified<'_>, provider: bool) -> bool {
-    Helper::ALL
-        .into_iter()
-        .skip(if provider { 3 } else { 0 })
-        .any(|helper| {
-            let (name, ..) = helper.spec();
-            module
-                .functions
-                .iter()
-                .any(|f| f.body.is_none() && f.name == name)
-        })
+    uses(module, &Helper::ALL[if provider { 3 } else { 0 }..])
 }
 
 /// Admit exact signatures from the fixed runtime registry.

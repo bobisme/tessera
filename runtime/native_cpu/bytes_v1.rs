@@ -1,6 +1,6 @@
 //! Private word ABI for owned raw bytes. A handle is an address and a byte
 //! count, both zero when empty, so generated cleanup may always release it.
-use std::{alloc, ptr, slice, str};
+use std::{alloc, borrow::Cow, ptr, slice, str};
 
 #[path = "bytes_layout.rs"]
 mod bytes_layout;
@@ -76,6 +76,20 @@ fn room(len: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// An independent owner of a text. `None` when the allocator refuses.
+pub(super) fn own_text(text: Cow<'_, str>) -> Option<[u64; 2]> {
+    let bytes = match text {
+        Cow::Owned(text) => text.into_bytes(),
+        Cow::Borrowed(text) => {
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(text.len()).ok()?;
+            bytes.extend_from_slice(text.as_bytes());
+            bytes
+        }
+    };
+    Some(take_text(bytes))
+}
+
 /// Move a vector's bytes into an independent owner of bytes.
 pub(super) fn take(bytes: Vec<u8>) -> Option<[u64; 2]> {
     let mut bytes = std::mem::ManuallyDrop::new(bytes);
@@ -99,7 +113,7 @@ pub(super) fn take(bytes: Vec<u8>) -> Option<[u64; 2]> {
 }
 
 /// Borrow a verified handle for this synchronous call.
-unsafe fn view<'a>([address, bytes]: [u64; 2]) -> &'a [u8] {
+pub(super) unsafe fn view<'a>([address, bytes]: [u64; 2]) -> &'a [u8] {
     if bytes == 0 {
         &[]
     } else {
@@ -198,6 +212,22 @@ pub unsafe extern "C" fn nc_bytes_decode_v1(args: *const u64, out: *mut u64, _: 
         Err(error) => [1, 0, 0, error.valid_up_to() as u64],
     };
     unsafe { out.cast::<[u64; 4]>().write(result) };
+    0
+}
+
+/// The owner of a text with U+FFFD for each malformed part, and whether the
+/// allocator refused.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_decode_lossy_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let bytes = unsafe { view(args.cast::<[u64; 2]>().read()) };
+    let owned = own_text(String::from_utf8_lossy(bytes));
+    let [address, count] = owned.unwrap_or_default();
+    let result = [address, count, owned.is_none().into()];
+    unsafe { out.cast::<[u64; 3]>().write(result) };
     0
 }
 

@@ -32,6 +32,7 @@ pub(crate) enum TextOp {
     GraphemeOffsets,
     SliceBytes,
     SplitLiteral,
+    JoinLiteral,
     RealFromDecimal,
     Length,
     Index,
@@ -77,6 +78,7 @@ impl TextOp {
             "unicodeGraphemeOffsets" => Self::GraphemeOffsets,
             "unicodeSliceBytes" => Self::SliceBytes,
             "unicodeSplitLiteral" => Self::SplitLiteral,
+            "unicodeJoinLiteral" => Self::JoinLiteral,
             "realFromDecimal" => Self::RealFromDecimal,
             "length" => Self::Length,
             "slice" => Self::Slice,
@@ -126,6 +128,7 @@ impl TextOp {
             Self::GraphemeOffsets => "unicodeGraphemeOffsets",
             Self::SliceBytes => "unicodeSliceBytes",
             Self::SplitLiteral => "unicodeSplitLiteral",
+            Self::JoinLiteral => "unicodeJoinLiteral",
             Self::RealFromDecimal => "realFromDecimal",
             Self::Length => "length",
             Self::Index => "index",
@@ -164,6 +167,7 @@ impl TextOp {
             Self::Index
             | Self::Normalize
             | Self::SplitLiteral
+            | Self::JoinLiteral
             | Self::BadSegmentOffset
             | Self::GetOr
             | Self::Filter
@@ -238,7 +242,9 @@ impl TextOp {
             Self::Index | Self::Slice | Self::SliceBytes | Self::Normalize => {
                 extras.all(Kind::integer)
             }
-            Self::GetOr | Self::RuneIds | Self::SplitLiteral => extras.eq([&String]),
+            Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral => {
+                extras.eq([&String])
+            }
             Self::BadSegmentOffset => extras
                 .next()
                 .is_some_and(super::repetition::integer_offsets),
@@ -254,6 +260,7 @@ impl TextOp {
                 Self::GetOr => "utf8Or expects a String fallback".into(),
                 Self::RuneIds => "runeIds expects a String alphabet".into(),
                 Self::SplitLiteral => "unicodeSplitLiteral expects a String separator".into(),
+                Self::JoinLiteral => "unicodeJoinLiteral expects a String separator".into(),
                 Self::Normalize => "unicodeNormalize expects an Int form".into(),
                 Self::Filter => "filter expects a function that returns a Bool, or a mask with one Bool per item".into(),
                 Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
@@ -271,6 +278,7 @@ impl TextOp {
             (Self::Sha256Hex, Bytes) => String,
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
+            (Self::JoinLiteral, Seq(el)) if **el == String => String,
             (Self::RuneIds, String) => Kind::result(Kind::seq(Kind::INT), Kind::INT),
             (Self::Graphemes | Self::Words | Self::SplitLiteral, String) => Kind::seq(String),
             (Self::Lower | Self::Trim | Self::Normalize, String) => String,
@@ -375,6 +383,12 @@ impl TextOp {
                 };
                 value_ops::split_literal(s, &separator)
             }
+            (Self::JoinLiteral, Seq(pieces)) => {
+                let Some(String(separator)) = extra.next() else {
+                    unreachable!("checked String separator");
+                };
+                value_ops::join_literal(pieces, &separator)
+            }
             (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
             (Self::Reduce(op), _) => value_ops::reduce(op, value, kind)?,
             (Self::Length, _) => value.length(),
@@ -407,7 +421,8 @@ impl TextOp {
             (Self::ConcatSeq, Seq(parts)) if *kind == Kind::Bytes => {
                 value_ops::concat_bytes(parts)?
             }
-            (Self::ConcatSeq, Seq(parts)) => value_ops::concat_seq(parts),
+            // The plan knows which sequences may grow in place.
+            (Self::ConcatSeq, Seq(parts)) => value_ops::concat_seq(parts, None),
             (Self::Index, _) => value_ops::index(value, &extra.next().expect("checked offset"))?,
             (Self::Slice, _) => value_ops::slice(
                 value,

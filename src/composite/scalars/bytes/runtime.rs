@@ -1,30 +1,34 @@
 // Chunk storage and UTF-8 kernels for `std.bytes`, shared by the interpreter
 // and standalone CPU builds.
 
-use super::json::Buffer;
-use super::runtime::Scalar;
+use super::runtime::{Chunks, Scalar};
 
 pub(super) fn push(fragments: &Scalar, chunk: &Scalar) -> Scalar {
     let Scalar::Variant(id, _, payload) = fragments else {
         unreachable!("checked byte fragments")
     };
-    with_fragments(payload, |buffer| {
-        let next = buffer.push(chunk.clone(), None).expect("unkeyed append");
-        Scalar::Variant(
-            id.clone(),
-            "StoredFragments".into(),
-            [Scalar::AppendBuffer(next)].into(),
-        )
-    })
+    let next = match payload.as_ref() {
+        [] => [chunk.clone()].into(),
+        // Chunks hold bytes only, so none can hold this storage.
+        [Scalar::Fragments(chunks)] => chunks.0.append(0, 1, std::iter::once(chunk.clone())),
+        _ => unreachable!("internal byte fragments"),
+    };
+    Scalar::Variant(
+        id.clone(),
+        "StoredFragments".into(),
+        [Scalar::Fragments(Chunks(next))].into(),
+    )
 }
 
 pub(super) fn join(fragments: &Scalar, used: &Scalar) -> Scalar {
     let (Scalar::Variant(_, _, payload), Scalar::Int(used)) = (fragments, used) else {
         unreachable!("checked byte fragments")
     };
-    with_fragments(payload, |buffer| {
-        buffer.read(|items| join_items(items, *used as usize))
-    })
+    match payload.as_ref() {
+        [] => join_items(&[], *used as usize),
+        [Scalar::Fragments(chunks)] => join_items(&chunks.0, *used as usize),
+        _ => unreachable!("internal byte fragments"),
+    }
 }
 
 pub(super) fn decode(chunk: &Scalar, carry: &Scalar) -> Scalar {
@@ -38,14 +42,6 @@ pub(super) fn decode(chunk: &Scalar, carry: &Scalar) -> Scalar {
             })
             .map_err(|offset| Scalar::Int(offset as i64).into()),
     )
-}
-
-fn with_fragments<T>(payload: &[Scalar], action: impl FnOnce(&Buffer) -> T) -> T {
-    match payload {
-        [] => action(&Buffer::default()),
-        [Scalar::AppendBuffer(buffer)] => action(buffer),
-        _ => unreachable!("internal byte fragments"),
-    }
 }
 
 fn join_items(items: &[Scalar], used: usize) -> Scalar {

@@ -54,7 +54,7 @@ pub(super) fn to_seq(value: &Scalar, kind: &Kind) -> Scalar {
     match (value, kind) {
         (Scalar::Dense { shape, cells }, Kind::Seq(el)) => match &shape[1..] {
             [] if nested(el) => Scalar::Seq(cells.iter().map(|cell| to_seq(cell, el)).collect()),
-            [] => Scalar::Seq(cells.clone()),
+            [] => Scalar::Seq(cells.clone().into()),
             tail => {
                 let width = tail.iter().product::<usize>();
                 let row = |row| {

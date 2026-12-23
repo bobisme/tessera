@@ -1,0 +1,86 @@
+//! Private word ABI that joins strings, and that reads and quotes the tokens of
+//! `std.json` with the sources that the interpreter compiles.
+use super::{
+    bytes_v1::{own_text, take_text, view},
+    rows_v1::Rows,
+};
+
+include!("../../src/composite/scalars/json/lexical.rs");
+#[path = "../../src/composite/scalars/json/decode.rs"]
+mod decode;
+#[path = "../../src/composite/scalars/json/quote.rs"]
+mod quote;
+
+/// Borrow a text, whose bytes were checked where they entered the program.
+unsafe fn text<'a>(loan: [u64; 2]) -> &'a str {
+    unsafe { std::str::from_utf8_unchecked(view(loan)) }
+}
+
+/// `(address, bytes, refused)`: the strings of a sequence with a separator
+/// between two.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_join_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, separator, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
+    let (pieces, separator) = unsafe { (Rows::read(address, count), text([separator, bytes])) };
+    let joined = pieces.join(separator);
+    let refused = joined.is_none().into();
+    let [address, bytes] = joined.map(take_text).unwrap_or_default();
+    unsafe { out.cast::<[u64; 3]>().write([address, bytes, refused]) };
+    0
+}
+
+/// Bytes, an offset in them, the two limits and whether more may follow.
+unsafe fn input<'a>(args: *const u64) -> (&'a [u8], usize, Limits, bool) {
+    let [address, count, at, bytes, token_bytes, open] = unsafe { args.cast::<[u64; 6]>().read() };
+    let limits = Limits {
+        bytes: bytes as usize,
+        token_bytes: token_bytes as usize,
+    };
+    let bytes = unsafe { view([address, count]) };
+    (bytes, at as usize, limits, open != 0)
+}
+
+/// The offset and the next character after white space, or a negative code.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_json_look_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let (bytes, at, limits, open) = unsafe { input(args) };
+    let (at, rune) = decode::next(bytes, at, limits, open);
+    unsafe { out.cast::<[u64; 2]>().write([at as u64, rune as u64]) };
+    0
+}
+
+/// The offset after a token, a code, the owner of its text, and whether the
+/// allocator refused.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_json_token_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let (bytes, at, limits, open) = unsafe { input(args) };
+    let (at, code, text) = decode::read(bytes, at, limits, open);
+    let owned = own_text(text);
+    let [address, count] = owned.unwrap_or_default();
+    let result = [
+        at as u64,
+        code as u64,
+        address,
+        count,
+        owned.is_none().into(),
+    ];
+    unsafe { out.cast::<[u64; 5]>().write(result) };
+    0
+}
+
+/// The owner of a quoted text and its size, or no text and -1 above `cap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_json_quote_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, cap] = unsafe { args.cast::<[u64; 3]>().read() };
+    let text = unsafe { text([address, count]) };
+    let result = match quote::string(text, cap as usize) {
+        None => [0, 0, -1_i64 as u64],
+        Some(quoted) => {
+            let size = quoted.len() as u64;
+            let [address, count] = take_text(quoted.into_bytes());
+            [address, count, size]
+        }
+    };
+    unsafe { out.cast::<[u64; 3]>().write(result) };
+    0
+}

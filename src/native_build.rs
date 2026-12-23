@@ -35,6 +35,8 @@ pub const FLAT_NESTED_FEATURE: &str = crate::native_ssa::launcher::flat::NESTED_
 pub const FLAT_MOVES_FEATURE: &str = crate::native_ssa::launcher::flat::MOVES_FEATURE;
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
+pub const TOKENS_FEATURE: &str = crate::native_ssa::launcher::flat::TOKENS_FEATURE;
+pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 /// Advertised by a launcher that runs `map` and `mapRows` over dense arrays.
@@ -235,6 +237,17 @@ fn build_entry(
                         crate::native_ssa::bytes::uses_builder(module),
                         BYTES_EXTEND_FEATURE,
                         "byte builders",
+                    ),
+                    (
+                        crate::native_ssa::bytes::uses_tokens(module)
+                            || crate::native_ssa::rows::uses_join(module),
+                        TOKENS_FEATURE,
+                        "joined text and JSON tokens",
+                    ),
+                    (
+                        crate::native_ssa::bytes::uses_lossy(module),
+                        LOSSY_FEATURE,
+                        "replacement of malformed UTF-8",
                     ),
                     (
                         crate::native_ssa::text::uses_extend(module),

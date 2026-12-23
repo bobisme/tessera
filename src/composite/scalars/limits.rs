@@ -123,6 +123,13 @@ impl Meter {
                     Scalar::Seq(parts) => buffer(parts.iter().map(payload).sum()),
                     _ => 0,
                 },
+                ScalarOp::Text(TextOp::JoinLiteral, args) => match &values[step.src] {
+                    Scalar::Seq(pieces) => {
+                        let separator = args[0].map_or(0, |id| payload(&values[id]));
+                        buffer(pieces.iter().map(|piece| payload(piece) + separator).sum())
+                    }
+                    _ => 0,
+                },
                 ScalarOp::Interpolate(parts) => buffer(
                     parts
                         .iter()
@@ -186,9 +193,14 @@ fn input_memory(memory: &mut Counter, value: &Scalar) -> Result<(), ExecutionFai
     match value {
         Scalar::String(text) => memory.charge(buffer(text.len()), "memory_units")?,
         Scalar::Bytes(bytes) => memory.charge(buffer(bytes.len()), "memory_units")?,
-        Scalar::Seq(items) | Scalar::Tuple(items) => {
+        Scalar::Seq(_) | Scalar::Tuple(_) => {
+            let items: &[Scalar] = match value {
+                Scalar::Seq(items) => items,
+                Scalar::Tuple(items) => items,
+                _ => unreachable!("matched above"),
+            };
             memory.charge(buffer(items.len()), "memory_units")?;
-            for item in items.iter() {
+            for item in items {
                 input_memory(memory, item)?;
             }
         }

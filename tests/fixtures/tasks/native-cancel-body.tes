@@ -1,0 +1,42 @@
+use std.task as task
+
+turns(steps) : Seq Int → Unit ← fold((_, _) ↦ task.yield(), (), steps)
+
+# Which of these fails tells how far a task came.
+stage(at, x) : Int × Int → Int ← if at = x then 9223372036854775807 + at else at
+
+quiet(x, unit) ←
+  _ ← task.yield()
+  stage(9, x + 9)
+
+# Its child fails on its second turn.
+group(x, unit) ←
+  h ← task.spawn(quiet(x), [])
+  _ ← task.yield()
+  _ ← task.yield()
+  _ ← task.yield()
+  task.join(h)
+
+# A spawned task that owns a scope and cancels a child whose own scope failed.
+body(steps, x, at, unit) ←
+  h ← task.spawn(unit ↦ task.scope(group(x)), [])
+  _ ← turns(steps)
+  _ ← task.cancel(h)
+  text ← f"{x}{at}"
+  a ← stage(1, at) + length(text)
+  _ ← task.yield()
+  b ← a + stage(2, at)
+  task.join(h)
+
+# The same task, cancelled from outside after some turns.
+outside(steps, late, x, at, unit) ←
+  h ← task.spawn(unit ↦ task.scope(body(steps, x, at)), [])
+  _ ← turns(late)
+  _ ← task.cancel(h)
+  task.join(h)
+
+pub inner(steps, x, at) : Seq Int × Int × Int → Option (Option (Option Int)) ←
+  task.scope(outside(steps, [0,0,0,0,0,0,0,0,0,0,0,0], x, at))
+
+pub outer(steps, late, x, at) : Seq Int × Seq Int × Int × Int → Option (Option (Option Int)) ←
+  task.scope(outside(steps, late, x, at))

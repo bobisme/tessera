@@ -1,7 +1,8 @@
 // Checked collection and text operations shared with generated CPU code.
 use super::runtime::{Binary, Kind, Scalar};
-use super::table_storage::Key;
+use super::{items::LONG, table_storage::Key};
 use crate::shared::Arc;
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -58,7 +59,8 @@ pub(super) fn major_item(value: &Scalar, index: usize) -> Option<Scalar> {
 
 pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
     match value {
-        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
+        Scalar::Seq(items) => items,
+        Scalar::Dense { cells: items, .. } => items,
         _ => unreachable!("checked linear collection"),
     }
 }
@@ -89,13 +91,55 @@ pub(super) fn valid_segment_offsets(offsets: &[Scalar], len: usize) -> bool {
         && offsets.last().and_then(segment_offset) == Some(len)
 }
 
-pub(super) fn concat_seq(parts: &[Scalar]) -> Scalar {
+/// Join sequences. With a `mark` the first part may grow in place.
+pub(super) fn concat_seq<'a, P: Borrow<Scalar>>(parts: &'a [P], mark: Option<u64>) -> Scalar {
     if let [only] = parts {
-        return only.clone();
+        return only.borrow().clone();
     }
-    let count = parts.iter().map(|part| linear_items(part).len()).sum();
-    let all = parts.iter().flat_map(linear_items).cloned();
-    Scalar::Seq(collect_exact(count, all))
+    let items = |part: &'a P| linear_items(part.borrow());
+    let count = |parts: &'a [P]| parts.iter().map(|part| items(part).len()).sum();
+    let all = |parts: &'a [P]| parts.iter().flat_map(items).cloned();
+    // An append leaves room for the next one; joining many parts does not.
+    if let ([first, rest @ ..], Some(mark)) = (parts, mark)
+        && let Scalar::Seq(first) = first.borrow()
+        && !first.is_empty()
+    {
+        let added = count(rest);
+        if added <= first.len() {
+            return match added {
+                0 => parts[0].borrow().clone(),
+                _ => Scalar::Seq(first.append(mark, added, all(rest))),
+            };
+        }
+    }
+    let count = count(parts);
+    if count < LONG {
+        return Scalar::Seq(collect_exact(count, all(parts)).into());
+    }
+    let mut joined = Vec::with_capacity(count);
+    for part in parts {
+        joined.extend_from_slice(items(part));
+    }
+    Scalar::Seq(joined.into())
+}
+
+/// The strings with `separator` between each two.
+pub(super) fn join_literal(pieces: &[Scalar], separator: &str) -> Scalar {
+    let texts = || {
+        pieces.iter().map(|piece| match piece {
+            Scalar::String(text) => text.as_ref(),
+            _ => unreachable!("checked String pieces"),
+        })
+    };
+    let bytes: usize = texts().map(|text| text.len() + separator.len()).sum();
+    let mut joined = String::with_capacity(bytes);
+    for (index, text) in texts().enumerate() {
+        if index > 0 {
+            joined.push_str(separator);
+        }
+        joined.push_str(text);
+    }
+    Scalar::String(joined.into())
 }
 
 pub(super) fn concat_bytes(parts: &[Scalar]) -> Result<Scalar, String> {
@@ -408,7 +452,7 @@ fn split_counted<'a>(
     Scalar::Seq(match count {
         // Without a separator, the only part is the text itself.
         Some(1) => [Scalar::String(text.clone())].into(),
-        Some(count) => collect_exact(count, parts),
+        Some(count) => collect_exact(count, parts).into(),
         None => parts.by_ref().collect(),
     })
 }
@@ -448,6 +492,7 @@ pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scal
     match value {
         Scalar::String(s) => rune_slice(s, start, end).map(|part| Scalar::String(part.into())),
         Scalar::Bytes(b) => b.get(range).map(|part| Scalar::Bytes(part.into())),
+        Scalar::Seq(xs) if range == (0..xs.len()) => Some(value.clone()),
         Scalar::Seq(xs) => xs.get(range).map(|part| Scalar::Seq(part.into())),
         _ => unreachable!("checked slice operand"),
     }

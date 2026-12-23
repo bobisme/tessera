@@ -2,7 +2,7 @@
 //! whole plan for every question takes time that grows with its square.
 use super::super::{Plan, flow};
 
-pub(super) struct Readers {
+pub(in super::super) struct Readers {
     /// Whether the slot is part of the program's result, and the steps that
     /// read it in order. The result of a region is read by the step that
     /// evaluates the region.
@@ -10,7 +10,7 @@ pub(super) struct Readers {
 }
 
 impl Readers {
-    pub(super) fn new(plan: &Plan) -> Self {
+    pub(in super::super) fn new(plan: &Plan) -> Self {
         let mut slots = vec![(false, Vec::new()); plan.slots.len()];
         for (index, step) in plan.steps.iter().enumerate() {
             let results = step.op.nested().iter().map(|block| block.result);

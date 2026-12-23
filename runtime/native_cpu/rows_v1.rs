@@ -445,6 +445,25 @@ impl<'a> Rows<'a> {
         self.checked_text(row, at).unwrap_or_default()
     }
 
+    /// The String field of every row, with a separator between two. `None`
+    /// when the allocator refuses.
+    #[allow(dead_code)] // Test fixtures may leave out the only caller.
+    pub(super) fn join(self, separator: &str) -> Option<Vec<u8>> {
+        let size = (0..self.len).try_fold(0_usize, |size, row| {
+            size.checked_add(self.text(row, 0).len())
+        })?;
+        let between = separator.len().checked_mul(self.len.saturating_sub(1))?;
+        let mut joined = Vec::new();
+        joined.try_reserve_exact(size.checked_add(between)?).ok()?;
+        for row in 0..self.len {
+            if row != 0 {
+                joined.extend_from_slice(separator.as_bytes());
+            }
+            joined.extend_from_slice(self.text(row, 0).as_bytes());
+        }
+        Some(joined)
+    }
+
     /// The String or word lane, or `None` outside the rows or the schema.
     pub(super) fn cell(self, row: usize, index: usize) -> Option<Cell<'a>> {
         let lane = self.lane(row, index)?;

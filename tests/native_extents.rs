@@ -399,7 +399,9 @@ fn lengths_that_only_a_type_claims_are_refused() {
     const TWO: &str = "[[[1],[1,2]],[0,0],[7]]";
     const ONE: &str = "[[[1]],[0,0],[7]]";
     let main = |ty: &str, body: &str| {
-        format!("main(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n")
+        format!(
+            "use std.seq (append)\nuse std.collections as c\nmain(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n"
+        )
     };
     // The last item alone has the right length, so the result does too.
     let state = |ty: &str, next: &str, seed: &str| {
@@ -472,6 +474,38 @@ fn lengths_that_only_a_type_claims_are_refused() {
             ONE,
             main("Int", "length([(q, z), ([1], xs[0])])"),
         ),
+        (
+            // The interpreter compares the new item of an append, whose list has
+            // another item that proves the type.
+            "append-item",
+            "if",
+            ONE,
+            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(append([Some((q, z))], [p]))"),
+        ),
+        (
+            "append-first",
+            "if",
+            ONE,
+            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(append([p], [Some((q, z))]))"),
+        ),
+        (
+            "append-result",
+            "if",
+            ONE,
+            main("Seq (Option (Seq Int, Vec Int 2))", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  append([Some((q, z))], [p])"),
+        ),
+        (
+            "append-grown",
+            "if",
+            ONE,
+            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(fold((all, _) ↦ append(all, [p]), [Some((q, z))], q))"),
+        ),
+        (
+            "append-entries",
+            "if",
+            ONE,
+            main("Int", "\n  p ← if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))\n  length(c.mapFromEntries(append([(1, Some((q, z)))], [(2, p)])))"),
+        ),
     ];
     let packaged = Packaged::new();
     each(&cases, |(name, operation, input, source)| {
@@ -482,6 +516,41 @@ fn lengths_that_only_a_type_claims_are_refused() {
         assert!(text(&run.stderr).contains(shape), "{name}: {run:?}");
         let good = input.replace("[1]", "[1,2]");
         packaged.refuses(&program, ("", &good), (operation, WHY));
+    });
+}
+
+/// Appending keeps no length that only one of the parts has.
+#[test]
+fn appended_vectors_keep_their_own_lengths() {
+    const APPEND: &str = "use std.seq (append)\nany(v) : Vec Int _ → Vec Int _ ← v\nmain(xs, z) : Seq (Vec Int _) × Vec Int 2 → ";
+    let two = "Seq (Vec Int 2) ← ";
+    let packaged = Packaged::new();
+    let wrong = result("shape [1] does not match expected [2]");
+    let mut cases = vec![];
+    for (name, body) in [
+        ("append-last", "append([z], xs)"),
+        ("append-first", "append(xs, [z])"),
+    ] {
+        cases.push((name, format!("{APPEND}{two}{body}\n"), wrong));
+    }
+    for (name, body) in [
+        (
+            "append-grown",
+            "fold((all, x) ↦ append(all, [x]), [any(z)], xs)",
+        ),
+        ("append-loose", "append([any(z)], xs)"),
+    ] {
+        let count = format!("{APPEND}Seq Int ←\n  all ← {body}\n  map(v ↦ length(v), all)\n");
+        cases.push((name, count, None));
+    }
+    each(&cases, |(name, source, wrong)| {
+        let inputs: &[Input] = &[
+            ("[[],[0,0]]", None),
+            ("[[[1,2],[3,4],[5,6]],[0,0]]", None),
+            ("[[[1]],[0,0]]", *wrong),
+            ("[[[1,2],[3,4],[5]],[0,0]]", *wrong),
+        ];
+        check(&packaged, name, source, inputs, None);
     });
 }
 

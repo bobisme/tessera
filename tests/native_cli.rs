@@ -19,6 +19,8 @@ mod effects;
 mod files;
 #[path = "native_cli/flat.rs"]
 mod flat;
+#[path = "native_cli/json.rs"]
+mod json;
 #[path = "native_cli/llvm_helper.rs"]
 mod llvm_helper;
 #[path = "native_cli/moves.rs"]
@@ -449,6 +451,8 @@ on_each_backend! {
     contract_programs,
     task_programs,
     task_channels,
+    task_lists,
+    task_cancels,
     task_failures,
     task_stacks,
     task_refusals,
@@ -462,6 +466,10 @@ on_each_backend! {
     bytes_and_offsets,
     bytes_programs,
     byte_builders,
+    json_documents,
+    json_numbers,
+    token_packages,
+    joined_text,
     error_sets,
     failure_lanes,
     text_programs,
@@ -745,6 +753,19 @@ fn task_channels(packaged: &Packaged, backend: &str, path: &Path) {
     channels::verify(packaged.root(), path, build, &["ordered", "nested", "many"]);
 }
 
+/// Tasks that go on from one version of a growing list.
+fn task_lists(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    let entries = ["captured", "sent", "cancelled"];
+    channels::verify(packaged.root(), path, build, &entries);
+}
+
+/// Where the body of a cancelled task stops.
+fn task_cancels(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    channels::verify(packaged.root(), path, build, &["inner", "outer"]);
+}
+
 fn task_failures(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     let entries = ["competing", "scopes", "checks"];
@@ -843,6 +864,32 @@ fn byte_builders(packaged: &Packaged, backend: &str, path: &Path) {
     };
     builders::verify(packaged.root(), backend, path, &build);
     builders::verify_growth(packaged.root(), backend, path, &build);
+}
+
+fn json_documents(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, source: &Path, dest: &Path, path: &Path| {
+        packaged.build(backend, source, dest, path)
+    };
+    json::verify(packaged.root(), backend, path, &build);
+    json::verify_long(packaged.root(), backend, path);
+}
+
+fn json_numbers(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, source: &Path, dest: &Path, path: &Path| {
+        packaged.build(backend, source, dest, path)
+    };
+    json::verify_numbers(packaged.root(), backend, path, &build);
+}
+
+fn token_packages(packaged: &Packaged, backend: &str, path: &Path) {
+    json::verify_packages(packaged.root(), backend, path);
+}
+
+fn joined_text(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, source: &Path, dest: &Path, path: &Path| {
+        packaged.build(backend, source, dest, path)
+    };
+    json::verify_text(packaged.root(), backend, path, &build);
 }
 
 /// One vector reads plain numbers or a list, in either launcher.

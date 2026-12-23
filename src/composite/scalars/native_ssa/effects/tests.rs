@@ -76,6 +76,7 @@ impl Objects {
             "sequence_i64_v1",
             "utf8_v1",
             "rows_v1",
+            "tokens_v1",
         ];
         let fixture: String = std::iter::once("#![allow(dead_code)]\n".into())
             .chain(modules.map(|name| {

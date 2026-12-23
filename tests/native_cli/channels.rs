@@ -40,9 +40,13 @@ pub(super) fn verify(
     build: impl Fn(&Path, &Path) -> Command,
     entries: &[&str],
 ) {
-    let source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks/native-channels.tes");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks");
     for entry in entries {
+        let source = fixtures.join(match *entry {
+            "captured" | "sent" | "cancelled" => "native-growing.tes",
+            "inner" | "outer" => "native-cancel-body.tes",
+            _ => "native-channels.tes",
+        });
         let app = root.join(entry);
         let built = build(&source, &app)
             .args(["--only", entry, "--native-tasks", "--dependency-inventory"])
@@ -53,6 +57,17 @@ pub(super) fn verify(
         assert_eq!(inventory["external_services"], json!([]), "{entry}");
         let inputs = match *entry {
             "many" => vec![json!([(0..250).collect::<Vec<_>>()]).to_string()],
+            "captured" | "sent" | "cancelled" => {
+                (0..9).map(|n| json!([vec![0; n]]).to_string()).collect()
+            }
+            // Turns before the cancels, whether the child fails, and which
+            // step of the cancelled task would fail.
+            "inner" => (0..18)
+                .map(|k| json!([vec![0; k / 6], k / 3 % 2, k % 3]).to_string())
+                .collect(),
+            "outer" => (0..18)
+                .map(|k| json!([vec![0; k / 9], vec![0; k / 3 % 3], 0, k % 3]).to_string())
+                .collect(),
             _ => (0..8).map(|k| k.to_string()).collect(),
         };
         for input in inputs {

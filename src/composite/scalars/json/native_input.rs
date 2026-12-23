@@ -85,7 +85,7 @@ impl<'a> Reader<'a> {
             }
         };
         self.at = next;
-        Some(spelling)
+        Some(spelling.into())
     }
 
     fn list<T>(
@@ -269,7 +269,7 @@ macro_rules! typed_arguments {
                         Ok(Scalar::Bytes(bytes))
                     }
                     (Kind::Seq(element), Value::Array(items)) => {
-                        sequence(element, items).map(Scalar::Seq)
+                        sequence(element, items).map(|items| Scalar::Seq(items.into()))
                     }
                     (Kind::Dense(element, shape), value) => dense(element, shape, value),
                     (Kind::Tuple(kinds), Value::Array(items)) if kinds.len() == items.len() => {

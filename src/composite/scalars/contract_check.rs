@@ -580,6 +580,7 @@ impl Plan {
                         | TextOp::GraphemeOffsets
                         | TextOp::SliceBytes
                         | TextOp::SplitLiteral
+                        | TextOp::JoinLiteral
                         | TextOp::RealFromDecimal
                         | TextOp::Length
                         | TextOp::Index

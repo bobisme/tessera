@@ -279,6 +279,11 @@ pub(super) enum Operation<'a> {
         separator: usize,
         refused: SiteId,
     },
+    Join {
+        callee: FunctionId,
+        separator: usize,
+        refused: SiteId,
+    },
     /// The number of pieces of a split whose only reader is `length`, which
     /// is then an alias of it.
     CountPieces {
@@ -470,6 +475,11 @@ pub(super) fn operation<'a>(
                     refused: refused(module)?,
                 })
             }
+            (TextOp::JoinLiteral, [Some(separator), None]) if values => Some(Operation::Join {
+                callee: declare(Helper::Join, module, contracts)?,
+                separator,
+                refused: refused(module)?,
+            }),
             (TextOp::ScalarOffsets, _) if values && *input == Kind::String => {
                 build(Helper::Offsets, sequence::BUFFER, module, contracts)?
             }

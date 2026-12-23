@@ -1,0 +1,35 @@
+use std.json as json
+
+# Each case is a range of `raw` with the limits of both directions: the
+# encoded text of the decoded value, or the error of either direction.
+show(input, first, second) : Bytes × json.Limits × json.Limits → String ←
+  match json.decode(input, first)
+    Err(error) → describe(error)
+    Ok(value) →
+      match json.encode(value, second)
+        Ok(text) → f"Ok {text}"
+        Err(error) →
+          text ← describe(error)
+          f"encode {text}"
+
+describe(error) : json.Error → String ←
+  steps ← path(error)
+  f"{error.byteOffset} {error.code}{steps}"
+
+path(error) : json.Error → String ← fold(addPart, "", error.path)
+
+addPart(all, part) : String × json.PathPart → String ←
+  text ← name(part)
+  f"{all}/{text}"
+
+name(part) : json.PathPart → String ←
+  match part
+    json.Field(text) → f"={text}"
+    json.Element(index) → f"{index}"
+
+addCase(raw, all, item) : Bytes × String × (Int, Int, json.Limits, json.Limits) → String ←
+  text ← show(slice(item.0, item.1, raw), item.2, item.3)
+  f"{all}{text}§"
+
+main(raw, cases) : Bytes × Seq (Int, Int, json.Limits, json.Limits) → String ←
+  fold((all, item) ↦ addCase(raw, all, item), "", cases)

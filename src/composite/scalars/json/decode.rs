@@ -1,12 +1,43 @@
 use super::{Error, Limits, Parsed};
-use crate::shared::Arc;
+use std::borrow::Cow;
 
-pub(super) fn look(
+/// The offset and the next character after white space, -1 at the end, or -1
+/// less the code of an error.
+pub(super) fn next(bytes: &[u8], offset: usize, limits: Limits, open: bool) -> (usize, i64) {
+    look(bytes, offset, limits, open).unwrap_or_else(|error| (error.offset, -1 - error.number()))
+}
+
+/// The offset after a token, zero and its text; or the offset and code of an
+/// error.
+pub(super) fn read(
     bytes: &[u8],
     offset: usize,
     limits: Limits,
     open: bool,
-) -> Parsed<(usize, i64)> {
+) -> (usize, i64, Cow<'_, str>) {
+    match token(bytes, offset, limits, open) {
+        Ok((offset, text)) => (offset, 0, text),
+        Err(error) => (error.offset, error.number(), "".into()),
+    }
+}
+
+impl Error {
+    /// The codes of `codeName` in `stdlib/1/json.tes`.
+    fn number(&self) -> i64 {
+        match self.code {
+            "needMore" => 1,
+            "unexpectedEnd" => 2,
+            "syntax" => 3,
+            "byteLimit" => 4,
+            "tokenLimit" => 5,
+            "invalidUtf8" => 6,
+            "invalidScalar" => 7,
+            code => unreachable!("JSON lexer code {code}"),
+        }
+    }
+}
+
+fn look(bytes: &[u8], offset: usize, limits: Limits, open: bool) -> Parsed<(usize, i64)> {
     let mut reader = Reader {
         bytes,
         offset,
@@ -26,7 +57,7 @@ pub(super) fn token(
     offset: usize,
     limits: Limits,
     open: bool,
-) -> Parsed<(usize, Arc<str>)> {
+) -> Parsed<(usize, Cow<'_, str>)> {
     let mut reader = Reader {
         bytes,
         offset,
@@ -179,7 +210,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn number(&mut self) -> Parsed<Arc<str>> {
+    fn number(&mut self) -> Parsed<Cow<'a, str>> {
         let start = self.offset;
         self.eat_token(start, |b| b == b'-')?;
         if self.eat_token(start, |b| b == b'0')? {
@@ -201,30 +232,41 @@ impl<'a> Reader<'a> {
         Ok(spelling.into())
     }
 
-    fn string(&mut self) -> Parsed<Arc<str>> {
+    fn string(&mut self) -> Parsed<Cow<'a, str>> {
         let start = self.offset;
         self.token_byte(start)?;
         self.offset += 1;
         let mut text = String::new();
+        // The characters from here to `offset` stand for themselves and are
+        // valid UTF-8, but are not in `text` yet.
+        let mut plain = self.offset;
+        let bytes = self.bytes;
+        let run = |from, to| std::str::from_utf8(&bytes[from..to]).expect("checked characters");
         loop {
             let byte = self.token_byte(start)?;
             match byte {
                 b'"' => {
+                    let rest = run(plain, self.offset);
                     self.offset += 1;
-                    return Ok(text.into());
+                    return Ok(if text.is_empty() {
+                        rest.into()
+                    } else {
+                        text.push_str(rest);
+                        text.into()
+                    });
                 }
-                b'\\' => text.push(self.escape(start)?),
+                b'\\' => {
+                    text.push_str(run(plain, self.offset));
+                    text.push(self.escape(start)?);
+                    plain = self.offset;
+                }
                 0..=0x1f => {
                     return Err(Error::new(self.offset, "syntax").with_detail(
                         self.offset + 1,
                         r"control character (\u0000-\u001F) found while parsing a string",
                     ));
                 }
-                _ => {
-                    let ch = self.scalar(Some(start))?;
-                    self.offset += ch.len_utf8();
-                    text.push(ch);
-                }
+                _ => self.offset += self.scalar(Some(start))?.len_utf8(),
             }
         }
     }

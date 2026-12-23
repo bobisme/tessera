@@ -4,7 +4,7 @@ use super::table_storage::{Key, Table};
 
 pub(super) fn mint(value: &Scalar) -> Scalar {
     let value = match value {
-        Scalar::Dense { cells, .. } => Scalar::Seq(cells.clone()),
+        Scalar::Dense { cells, .. } => Scalar::Seq(cells.clone().into()),
         value => value.clone(),
     };
     Scalar::Branded(Opaque::new(()), value.into())

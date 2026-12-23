@@ -1,15 +1,12 @@
 //! Type checking for the JSON loops in `stdlib/1/json.tes`.
 use super::Kind;
 
-mod buffer;
-mod decode;
+pub(super) mod decode;
 #[allow(dead_code, unused_macros)]
 pub(super) mod native_input;
 pub(super) mod quote;
 include!("json/lexical.rs");
 include!("json/runtime.rs");
-
-const LIMIT_FIELDS: [&str; 4] = ["bytes", "depth", "nodes", "tokenBytes"];
 
 impl JsonOp {
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -17,11 +14,6 @@ impl JsonOp {
             "jsonLook" => Self::Look,
             "jsonToken" => Self::Token,
             "jsonQuote" => Self::Quote,
-            "jsonByteLength" => Self::ByteLength,
-            "jsonPush" => Self::Push,
-            "jsonRemember" => Self::Remember,
-            "jsonFinish" => Self::Finish,
-            "jsonEntry" => Self::Entry,
             _ => return None,
         })
     }
@@ -31,19 +23,13 @@ impl JsonOp {
             Self::Look => "jsonLook",
             Self::Token => "jsonToken",
             Self::Quote => "jsonQuote",
-            Self::ByteLength => "jsonByteLength",
-            Self::Push => "jsonPush",
-            Self::Remember => "jsonRemember",
-            Self::Finish => "jsonFinish",
-            Self::Entry => "jsonEntry",
         }
     }
 
     pub(super) fn arity(self) -> usize {
         match self {
             Self::Look | Self::Token => 3,
-            Self::ByteLength => 1,
-            _ => 2,
+            Self::Quote => 2,
         }
     }
 
@@ -54,60 +40,21 @@ impl JsonOp {
     ) -> Result<Kind, String> {
         let (arg, extra) = (args.next(), args.next());
         use Kind::*;
-        fn buffer(kind: &Kind) -> bool {
-            matches!(kind, Nominal(id) if id.name == "Buffer")
-        }
-        let kind = match (self, input, arg, extra) {
-            (Self::Look | Self::Token, Nominal(id), Some(offset), Some(limits))
-                if id.name == "ReadInput" && offset.integer() && limit_kind(limits) =>
-            {
-                let success = if matches!(self, Self::Look) {
-                    [("at", Kind::INT), ("rune", Kind::INT)]
-                } else {
-                    [("at", Kind::INT), ("text", String)]
-                };
-                Kind::result(
-                    kind_record(success),
-                    kind_record([("at", Kind::INT), ("code", String)]),
-                )
+        let settings = |kind: &Kind| {
+            matches!(kind, Tuple(items) if matches!(items.as_ref(), [bytes, token, Bool]
+                if bytes.integer() && token.integer()))
+        };
+        Ok(match (self, input, arg, extra) {
+            (Self::Look, Bytes, Some(at), Some(extra)) if at.integer() && settings(extra) => {
+                Tuple([Kind::INT, Kind::INT].into())
+            }
+            (Self::Token, Bytes, Some(at), Some(extra)) if at.integer() && settings(extra) => {
+                Tuple([Kind::INT, Kind::INT, String].into())
             }
             (Self::Quote, String, Some(cap), None) if cap.integer() => {
-                Option(Tuple([String, Kind::INT].into()).into())
-            }
-            (Self::ByteLength, String, None, None) => Kind::INT,
-            (Self::Push, Seq(item), Some(value), None) if item.accepts(value) => input.clone(),
-            (Self::Push, input, Some(_), None) if buffer(input) => input.clone(),
-            (Self::Remember, input, Some(String), None) if buffer(input) => {
-                Option(input.clone().into())
-            }
-            (Self::Finish, input, Some(sample), None) if buffer(input) => {
-                if sample == &String {
-                    String
-                } else {
-                    Kind::seq(sample.clone())
-                }
-            }
-            (Self::Entry, Map(key, value), Some(index), None)
-                if **key == String && index.integer() =>
-            {
-                Tuple([String, (**value).clone()].into())
+                Tuple([String, Kind::INT].into())
             }
             _ => return Err(format!("invalid {} operands", self.name())),
-        };
-        Ok(kind)
+        })
     }
-}
-
-fn limit_kind(kind: &Kind) -> bool {
-    matches!(kind, Kind::Record(fields) if fields.len() == LIMIT_FIELDS.len()
-        && fields.iter().zip(LIMIT_FIELDS).all(|((field, kind), name)| field == name && kind.integer()))
-}
-
-fn kind_record<const N: usize>(fields: [(&str, Kind); N]) -> Kind {
-    Kind::Record(
-        fields
-            .into_iter()
-            .map(|(name, value)| (name.into(), value))
-            .collect(),
-    )
 }

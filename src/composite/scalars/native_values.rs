@@ -11,9 +11,8 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         Encode | Decode | DecodeLossy | ToRunes | FromRunes | RuneIds | Words | Length | Index
         | Slice | Stack | Filter | EqualEach | Sort | SortBy | Reverse | Distinct | IsOk
         | GetOr | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
-        | SplitLiteral | Reduce(_) | RealFromDecimal | ConcatSeq | BadSegmentOffset | Sha256Hex => {
-            true
-        }
+        | SplitLiteral | JoinLiteral | Reduce(_) | RealFromDecimal | ConcatSeq
+        | BadSegmentOffset | Sha256Hex => true,
         Random(RandomOp::Derive | RandomOp::Int) => true,
         Table(op) => op != TableOp::SerializeSorted,
         ByteStorage(op) => !matches!(op, ByteOp::Find),
@@ -79,28 +78,7 @@ pub(super) fn include_json(
         artifact.rust.push_str("\n}\n");
     }
     if primitives {
-        artifact.include(
-            "scalar_json_primitives",
-            &[
-                "\nmod buffer {\n",
-                include_str!("json/buffer.rs"),
-                "\n}\n",
-                include_str!("json/runtime.rs"),
-            ],
-        );
-    } else if bytes {
-        artifact.include(
-            "scalar_append_buffer",
-            &[
-                "\nuse super::runtime::Scalar;\npub(super) use buffer::Buffer;\nmod buffer {\n",
-                include_str!("json/buffer.rs"),
-                "\n}\n",
-            ],
-        );
-    } else {
-        artifact
-            .rust
-            .push_str("pub type Buffer = std::convert::Infallible;\n");
+        artifact.include("scalar_json_primitives", &[include_str!("json/runtime.rs")]);
     }
     if input || schema {
         artifact.include(
@@ -229,6 +207,10 @@ pub(super) fn emit_text(
             "{{ let (Scalar::String(text), Scalar::String(separator)) = (&v{src}, &v{}) else {{ unreachable!() }}; value_ops::split_literal(text, separator) }}",
             arg()
         ),
+        JoinLiteral => format!(
+            "{{ let (Scalar::Seq(pieces), Scalar::String(separator)) = (&v{src}, &v{}) else {{ unreachable!() }}; value_ops::join_literal(pieces, separator) }}",
+            arg()
+        ),
         Reduce(op) => checked(format!(
             "value_ops::reduce(Binary::{op:?}, &v{src}, &{})",
             kind.rust()
@@ -248,9 +230,7 @@ pub(super) fn emit_text(
         ConcatSeq if *kind == Kind::Bytes => checked(format!(
             "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_bytes(parts) }}"
         )),
-        ConcatSeq => format!(
-            "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_seq(parts) }}"
-        ),
+        ConcatSeq => unreachable!("emitted with its mark"),
         BadSegmentOffset => format!(
             "Scalar::Option(value_ops::invalid_segment_offset(value_ops::linear_items(&v{}), value_ops::linear_items(&v{src}).len()).map(|index| Scalar::Int(index as i64).into()))",
             arg()

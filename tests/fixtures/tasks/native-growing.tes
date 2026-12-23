@@ -1,0 +1,76 @@
+use std.task as task
+use std.seq (append)
+
+# A list that was appended to has room for more items, and every version shares
+# it. Tasks that continue from one version must not see each other's items.
+grown(steps) : Seq Int → Seq String ← fold((acc, x) ↦ append(acc, [f"{x}"]), [], steps)
+
+extend(base, name, unit) ←
+  a ← append(base, [f"{name}1"])
+  _ ← task.yield()
+  b ← append(a, [f"{name}2"])
+  _ ← task.yield()
+  c ← append(b, [f"{name}3"])
+  (base, a, c)
+
+capture(steps, unit) ←
+  base ← grown(steps)
+  x ← task.spawn(extend(base, "x"), [])
+  y ← task.spawn(extend(base, "y"), [])
+  _ ← task.yield()
+  mine ← append(base, ["o1"])
+  _ ← task.yield()
+  more ← append(mine, ["o2"])
+  a ← task.join(x)
+  b ← task.join(y)
+  (base, more, a, b)
+
+pub captured(steps) : Seq Int → (Seq String, Seq String, Option (Seq String, Seq String, Seq String), Option (Seq String, Seq String, Seq String)) ←
+  task.scope(capture(steps))
+
+# The sender goes on from a version after it sent it. The last one is refused.
+produce(s, steps, unit) ←
+  base ← grown(steps)
+  a ← task.send(s, base)
+  next ← append(base, ["s1"])
+  b ← task.send(s, next)
+  last ← append(next, ["s2"])
+  c ← task.send(s, last)
+  (append(last, ["s3"]), (a, b, c))
+
+exchange(steps, unit) ←
+  empty ← grown([])
+  c ← task.channel(1, empty)
+  h ← task.spawn(produce(c.sender, steps), [])
+  first ← getOr(task.receive(c.receiver), empty)
+  mine ← append(first, ["r1"])
+  second ← getOr(task.receive(c.receiver), empty)
+  _ ← task.closeReceive(c.receiver)
+  both ← append(second, ["r2"])
+  more ← append(mine, ["r3"])
+  sent ← task.join(h)
+  (first, more, second, both, sent)
+
+pub sent(steps) : Seq Int → (Seq String, Seq String, Seq String, Seq String, Option (Seq String, (Result Unit (Seq String), Result Unit (Seq String), Result Unit (Seq String)))) ←
+  task.scope(exchange(steps))
+
+# A task is cancelled while it waits with the version that has taken the room.
+waits(r, base, unit) ←
+  a ← append(base, ["x1"])
+  got ← task.receive(r)
+  (append(a, ["x2"]), got)
+
+abandon(steps, unit) ←
+  base ← grown(steps)
+  c ← task.channel(1, 0)
+  x ← task.spawn(waits(c.receiver, base), [])
+  y ← task.spawn(extend(base, "y"), [])
+  _ ← task.yield()
+  _ ← task.cancel(x)
+  mine ← append(base, ["o1"])
+  a ← task.join(x)
+  b ← task.join(y)
+  (base, mine, a, b)
+
+pub cancelled(steps) : Seq Int → (Seq String, Seq String, Option (Seq String, Option Int), Option (Seq String, Seq String, Seq String)) ←
+  task.scope(abandon(steps))

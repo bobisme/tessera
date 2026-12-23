@@ -296,5 +296,4 @@ unquoteBody(body: String) → Result String Found ←
   value ← joinQuotes(parts)
   if closing + 1 < size(body) then Err(⟨at: closing + 2 ∥ code: TextAfterQuote⟩) else Ok(slice(0, length(value) - 1, value))
 
-joinQuotes(parts: Seq String) → String ←
-  fold((all, part) ↦ f"{all}\"{part}", parts[0], slice(1, length(parts), parts))
+joinQuotes(parts: Seq String) → String ← unicodeJoinLiteral("\"", parts)

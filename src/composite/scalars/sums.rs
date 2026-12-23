@@ -1,4 +1,5 @@
-use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp};
+pub(super) use super::value_ops::linear_items;
+use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, items::Items};
 use crate::observe::coverage::ScalarEvent;
 use crate::{ExecutionFailure, FailureClass};
 use std::sync::Arc;
@@ -57,9 +58,11 @@ fn mapped_accumulators_reuse_only_unretained_states() {
     }
 }
 
-pub(super) fn linear_items(value: &Scalar) -> &Arc<[Scalar]> {
+/// The items of a sequence or vector, kept whatever happens to its slot.
+pub(super) fn snapshot(value: &Scalar) -> Items<Scalar> {
     match value {
-        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
+        Scalar::Seq(items) => items.clone(),
+        Scalar::Dense { cells, .. } => cells.clone().into(),
         _ => unreachable!("checked sequence or vector"),
     }
 }
@@ -226,7 +229,7 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        let items = linear_items(&run.values[self.steps[index].src]).clone();
+        let items = snapshot(&run.values[self.steps[index].src]);
         // A repeated block may leave its previous output in this SSA
         // destination. Its operands (including the mapper) precede this
         // definition. Snapshotting the input above also pins any alias.
@@ -234,7 +237,7 @@ impl Plan {
             && let Scalar::Seq(mut previous) =
                 std::mem::replace(&mut run.values[index + 1], Scalar::Unit)
             && previous.len() == items.len()
-            && let Some(buffer) = Arc::get_mut(&mut previous)
+            && let Some(buffer) = previous.get_mut()
         {
             for (slot, value) in buffer.iter_mut().zip(items.iter()) {
                 run.values[item] = value.clone();
@@ -317,7 +320,7 @@ impl Plan {
         else {
             unreachable!("tryFold operation");
         };
-        let items = linear_items(&run.values[step.src]).clone();
+        let items = snapshot(&run.values[step.src]);
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
         for item in items.iter() {
             run.enter_iteration(step)?;

@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{fmt::Write, fs, path::Path, process::Command};
 
-const HEAD: &str = "use std.bytes as bytes\nuse std.csv as csv\nuse std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
+const HEAD: &str = "use std.bytes as bytes\nuse std.csv as csv\nuse std.json as json\nuse std.text as text\nuse std.collections as c\nuse std.seq as seq\nnone() : () → Seq Int ← []\none(x) : Int → Seq Int ← [x]\n";
 
 #[derive(Debug)]
 struct Traffic {
@@ -41,7 +41,13 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
         .with_native_values(consume)
         .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
     let mut fixture = String::from("#![allow(dead_code)]\n");
-    for name in ["sequence_i64_v1", "utf8_v1", "rows_v1", "bytes_v1"] {
+    for name in [
+        "sequence_i64_v1",
+        "utf8_v1",
+        "rows_v1",
+        "bytes_v1",
+        "tokens_v1",
+    ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("runtime/native_cpu")
             .join(format!("{name}.rs"));
@@ -486,6 +492,30 @@ main(n) : Int → Int ←
         assert_eq!(run.result, 65536 * n);
         assert!(run.copied <= 8 * 65536 * n as usize, "{n}: {run:?}");
     }
+}
+
+/// Members of an array grow one list, and each object closes over its own.
+#[test]
+fn json_is_read_and_written_in_linear_time() {
+    linear(
+        "limits() : () → json.Limits ← ⟨bytes: 1000000000 ∥ depth: 9 ∥ nodes: 1000000000 ∥ tokenBytes: 99⟩
+wrap(texts) : Seq String → Result String text.Error ← text.join(1000000000, \",\", texts)
+again(all) : String → Int ←
+  match json.decodeText(f\"[{all}]\", limits())
+    Err(e) → 0 - e.byteOffset
+    Ok(value) →
+      match json.encode(value, limits())
+        Ok(out) → length(encodeUtf8(out)) - length(encodeUtf8(all))
+        Err(e) → 0 - e.byteOffset
+main(n) : Int → Int ←
+  items ← iterate(s ↦ seq.append(s, one(1)), quotient(n, 10), none())
+  match wrap(map(_ ↦ \"{\\\"a\\\":[1,true]}\", items))
+    Ok(all) → again(all)
+    Err(_) → 0
+",
+        800,
+        |_| 2,
+    );
 }
 
 /// A literal that is appended is written straight into the sequence, so only

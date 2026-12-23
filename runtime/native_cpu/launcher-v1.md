@@ -261,6 +261,12 @@ The `bytes-extend` feature adds `nc_bytes_extend_v1`, which takes an owner of
 bytes and appends to it. `bytes_layout.rs` gives the allocation of an owner,
 so only `nc_bytes_release_v1` may free one.
 
+The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings, and
+`nc_json_look_v1`, `nc_json_token_v1` and `nc_json_quote_v1`, which compile the
+lexer and quoting that the interpreter uses for `std.json`. The `utf8-lossy`
+feature adds `nc_bytes_decode_lossy_v1`. Each text they return is an
+independent owner.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

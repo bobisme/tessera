@@ -13,9 +13,9 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    BUILDER_FEATURE, BYTES_FEATURE, Case, Container, FEATURE, Kind, MAX_FIELDS, MOVES_FEATURE,
-    NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE,
-    TEXT_FEATURE, VALUES_FEATURE, Value, descriptor,
+    BUILDER_FEATURE, BYTES_FEATURE, Case, Container, FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS,
+    MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField, STRUCTURED_FEATURE,
+    TEXT_EXTEND_FEATURE, TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor,
 };
 
 pub(crate) fn admitted(

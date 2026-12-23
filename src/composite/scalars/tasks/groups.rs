@@ -2,12 +2,12 @@ use super::{
     Capability, Evaluation, Exit, Instant, Kind, Plan, Scalar, Scope, SocketDeadline, Step, Tasks,
     Ticket, Timer, channels, deadlines, deadlock, frames::step_reads, resources,
 };
-use crate::composite::scalars::{TaskGroup, sums::linear_items};
+use crate::composite::scalars::{TaskGroup, items::Items, sums::snapshot};
 use crate::modules::variants::LinkedTypes;
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::SleepRequest;
 use crate::{ExecutionFailure, FailureClass};
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 impl TaskGroup {
     pub(in crate::composite::scalars) fn kind(
@@ -108,7 +108,7 @@ pub(super) struct Group {
     /// Only resumable owners are attached to the caller's dispatch tree.
     owner: Option<(u64, usize)>,
     ceiling: BTreeSet<Capability>,
-    items: Option<Arc<[Scalar]>>,
+    items: Option<Items<Scalar>>,
     limit: usize,
     next: usize,
     active: Vec<(usize, Ticket)>,
@@ -333,9 +333,7 @@ impl Plan {
             unreachable!("typed group rights")
         };
         let ceiling = run.tasks.delegate(spec.op.name(), rights)?;
-        let items = spec
-            .item
-            .map(|_| linear_items(&run.values[step.src]).clone());
+        let items = spec.item.map(|_| snapshot(&run.values[step.src]));
         let count = items
             .as_ref()
             .map_or(spec.bodies.len(), |items| items.len());

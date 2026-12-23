@@ -144,19 +144,14 @@ pub finish(input) : Builder → String ←
   match input
     TextBuilder(chunks) → bytes.decodeUtf8Lossy(bytes.finish(chunks))
 
-type JoinState ← ⟨output: Builder ∥ first: Bool⟩
-
 ## Join in order with separators between pieces, under a UTF-8 byte limit.
 pub join(capacity, separator, pieces) : Int × String × Seq String → Result String Error ←
-  output ← builder(capacity)?
-  step ← (state, piece) ↦ joinPiece(separator, state, piece)
-  joined ← tryFold(step, ⟨output: output ∥ first: true⟩, pieces)?
-  Ok(finish(joined.output))
-
-joinPiece(separator, state, piece) : String × JoinState × String → Result JoinState Error ←
-  prefix ← (if state.first then Ok(state.output) else append(state.output, separator))?
-  output ← append(prefix, piece)?
-  Ok(⟨output: output ∥ first: false⟩)
+  total ← fold((used, piece) ↦ used + length(encodeUtf8(piece)), 0, pieces)
+  gaps ← if length(pieces) = 0 then 0 else length(pieces) - 1
+  match ()
+    _ if capacity < 0 → Err(ByteError(bytes.InvalidCapacity))
+    _ if total + gaps × length(encodeUtf8(separator)) > capacity → Err(ByteError(bytes.CapacityExceeded))
+    _ → Ok(unicodeJoinLiteral(separator, pieces))
 
 ## Replace all exact nonoverlapping matches, without searching replacement text.
 ## Limit the result in UTF-8 bytes.

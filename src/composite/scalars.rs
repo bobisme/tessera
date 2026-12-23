@@ -38,7 +38,9 @@ mod expectations;
 mod flow;
 mod folding;
 pub(crate) mod generate;
+mod grows;
 pub use folding::FoldBudget;
+mod items;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
@@ -52,9 +54,9 @@ pub(crate) use native_ssa::Dynamic as DynamicFailure;
 pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imports;
 #[cfg(test)]
 pub(crate) use native_ssa::tasks::TaskKernels;
+pub(crate) mod mutate;
 mod native_tasks;
 mod native_values;
-pub(crate) mod mutate;
 mod network;
 mod order;
 mod origin_runtime;
@@ -282,12 +284,16 @@ impl Kind {
     /// Check that a destructuring pattern names every part in order.
     fn check_parts(&self, names: &[String]) -> Result<(), String> {
         let same = match self {
-            Self::Tuple(items) => (0..items.len()).map(|i| i.to_string()).eq(names.iter().cloned()),
+            Self::Tuple(items) => (0..items.len())
+                .map(|i| i.to_string())
+                .eq(names.iter().cloned()),
             Self::Record(fields) => fields.iter().map(|(name, _)| name).eq(names),
             _ => false,
         };
         same.then_some(()).ok_or_else(|| {
-            format!("destructuring pattern does not match product kind, arity or field order of {self}")
+            format!(
+                "destructuring pattern does not match product kind, arity or field order of {self}"
+            )
         })
     }
 
@@ -994,6 +1000,30 @@ pub(crate) struct TaskGroup {
 }
 
 impl ScalarOp {
+    /// Whether the step runs no other steps and reaches neither the host nor
+    /// the scheduler. It may still fail.
+    fn only_makes_value(&self) -> bool {
+        matches!(
+            self,
+            Self::Argument(_)
+                | Self::Constant(..)
+                | Self::Collection(_)
+                | Self::Product(..)
+                | Self::Construct(..)
+                | Self::Ascribe(..)
+                | Self::ToSeq
+                | Self::Field(_)
+                | Self::RecordUpdate(_)
+                | Self::MatchProject(_)
+                | Self::Unary(_)
+                | Self::Binary(..)
+                | Self::Elementwise(..)
+                | Self::Text(..)
+                | Self::Interpolate(_)
+                | Self::Transition { .. }
+        )
+    }
+
     pub(crate) fn effect(&self) -> Option<&'static str> {
         if matches!(
             self,
@@ -1223,7 +1253,7 @@ impl ScalarOp {
                 | Scalar::OwnedFile(..)
                 | Scalar::Variant(..)
                 | Scalar::Branded(..)
-                | Scalar::AppendBuffer(_)
+                | Scalar::Fragments(_)
                 | Scalar::Transition { .. },
                 _,
             ) => {
@@ -1674,6 +1704,8 @@ pub(crate) struct Plan {
     data: data_plan::DataPlan,
     strict_optimization: bool,
     folds: folding::Folds,
+    /// Appends that may grow their first part in place.
+    growing: BTreeMap<usize, u64>,
     lints: Vec<String>,
     /// First step of a benchmark's measured expression.
     measured: Option<usize>,
@@ -1683,6 +1715,7 @@ pub(crate) struct Plan {
 
 struct ScalarRust<'a, 'b> {
     sites: &'a super::native::Sites<'b>,
+    readers: native_ssa::readers::Readers,
     structured: bool,
     #[cfg(test)]
     task_kernels: Option<&'a TaskKernels>,
@@ -2381,10 +2414,10 @@ impl Plan {
         let mut again = None;
         let mut i = 0;
         while i < steps.len() {
-            if let Some(start) = again
-                .take()
-                .map_or_else(|| loops.widen_state(i, &readers, &steps, &mut slots), |start| Ok(Some(start)))?
-            {
+            if let Some(start) = again.take().map_or_else(
+                || loops.widen_state(i, &readers, &steps, &mut slots),
+                |start| Ok(Some(start)),
+            )? {
                 slots.truncate(start + 1);
                 propagations.truncate(propagations.partition_point(|(step, _)| *step < start));
                 for (literal, _) in following.range(start..).flat_map(|(_, literals)| literals) {
@@ -2788,6 +2821,7 @@ impl Plan {
             data: data_plan::DataPlan::default(),
             strict_optimization: false,
             folds,
+            growing: BTreeMap::new(),
             lints,
             measured,
             recursive: linked.owned.clone(),
@@ -2797,6 +2831,7 @@ impl Plan {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
         plan.data = data_plan::DataPlan::plan(&plan);
+        plan.growing = plan.growing(linked);
         Ok((graph, plan))
     }
 
@@ -3501,6 +3536,12 @@ impl Plan {
             {
                 return self.update_table(i, dead, run);
             }
+            ScalarOp::Text(TextOp::ConcatSeq, _)
+                if let Scalar::Seq(parts) = &values[step.src]
+                    && self.slots[i + 1] != Kind::Bytes =>
+            {
+                Ok(value_ops::concat_seq(parts, self.growing.get(&i).copied()))
+            }
             ScalarOp::Text(op, args) => op.apply(
                 &values[step.src],
                 args.iter().flatten().map(|&i| values[i].clone()),
@@ -3799,7 +3840,7 @@ impl Plan {
                 if let Some(&select) = self.data.filters.get(&i)
                     && self.data_optimizations(run)
                 {
-                    let items = sums::linear_items(&values[step.src]).clone();
+                    let items = sums::snapshot(&values[step.src]);
                     let mut selected = Vec::new();
                     for row in items.iter() {
                         run.values[*item] = row.clone();
@@ -3811,7 +3852,7 @@ impl Plan {
                     return Ok(Scalar::Unit);
                 }
                 if *parallel && run.parallel() {
-                    let items = sums::linear_items(&values[step.src]).clone();
+                    let items = sums::snapshot(&values[step.src]);
                     if items.len() > 1 {
                         return self.eval_par_map(&items, *item, body, run);
                     }
@@ -4680,7 +4721,9 @@ impl Plan {
                     .expect("checked comparison")
                     .rust_ref();
                 (
-                    format!("Scalar::Bool(to_seq(&v{src}, {kind}) {symbol} to_seq(&v{rhs}, {kind}))"),
+                    format!(
+                        "Scalar::Bool(to_seq(&v{src}, {kind}) {symbol} to_seq(&v{rhs}, {kind}))"
+                    ),
                     false,
                 )
             }
@@ -4753,6 +4796,7 @@ impl Plan {
         boundary: Option<usize>,
     ) {
         let structured = sites.structured;
+        let mut checked = false;
         for i in self.block_steps(range) {
             let step = &self.steps[i];
             if matches!(
@@ -4765,14 +4809,22 @@ impl Plan {
             ) {
                 continue; // Bound by the generated callback's caller.
             }
+            if native_ssa::parts::Parts::of(self, &sites.readers, i).is_some() {
+                continue; // `concatSeq` takes the parts from their own slots.
+            }
             let src = step.src;
             let line = step.line;
             let kind = &self.slots[i + 1];
             let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
             let class = step.op.failure_class();
-            if structured {
+            // Only the scheduler and host operations can cancel a task, so the
+            // last answer still holds after steps that only make a value.
+            // Every check is a way out that drops all live values, which is
+            // what `rustc` spends its time on in a long function.
+            if structured && !checked {
                 code.push_str("host.check()?;\n");
             }
+            checked = step.op.only_makes_value();
             let borrowed = self.rust_borrows(i, structured);
             if borrowed {
                 write!(code, "let v{}: &Scalar = ", i + 1).unwrap();
@@ -4847,6 +4899,15 @@ impl Plan {
                     }
                 }
                 ScalarOp::Text(TextOp::Length, _) => write!(code, "v{src}.length()").unwrap(),
+                ScalarOp::Text(TextOp::ConcatSeq, _)
+                    if let Some(parts) = src.checked_sub(1).and_then(|step| native_ssa::parts::Parts::of(self, &sites.readers, step)) =>
+                {
+                    let parts = parts.slots.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
+                    write!(code, "value_ops::concat_seq::<&Scalar>(&[{parts}], {:?})", self.growing.get(&i)).unwrap();
+                }
+                ScalarOp::Text(TextOp::ConcatSeq, _) if *kind != Kind::Bytes => {
+                    write!(code, "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_seq(parts, {:?}) }}", self.growing.get(&i)).unwrap();
+                }
                 ScalarOp::Text(TextOp::Words, _) => write!(code, "v{src}.words(word_whitespace)").unwrap(),
                 ScalarOp::Text(TextOp::Stack, _) => {
                     let Kind::Dense(_, shape) = kind else { unreachable!("checked stack type") };
@@ -5247,6 +5308,8 @@ Ok(started.elapsed().as_nanos() as u64)
             "scalar_values",
             &[
                 include_str!("scalars/table_storage.rs"),
+                "\n}\nmod items {\n",
+                include_str!("scalars/items.rs"),
                 "\n}\nmod time_values {\n",
                 include_str!("../modules/time_values.rs"),
                 if host_types { "\nmod clock {\n" } else { "" },
@@ -5258,7 +5321,7 @@ Ok(started.elapsed().as_nanos() as u64)
                 "\n}\nmod scalar {\n",
                 include_str!("scalars/runtime.rs"),
                 "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
-                "\nuse super::{scalar as runtime, table_storage, json};\nmod value_ops {\n",
+                "\nuse super::{items, scalar as runtime, table_storage, json};\nmod value_ops {\n",
                 include_str!("scalars/value_ops.rs"),
                 "\n}\n",
                 include_str!("scalars/dense_runtime.rs"),
@@ -5383,6 +5446,7 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         let mut functions = String::new();
         let emitter = ScalarRust {
             sites,
+            readers: native_ssa::readers::Readers::new(self),
             structured,
             #[cfg(test)]
             task_kernels,

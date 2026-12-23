@@ -3,7 +3,7 @@
 use super::{sequence, *};
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, TextOp},
+    composite::scalars::{ByteOp, JsonOp, TextOp},
     native_ssa::{bytes::Helper, text::Helper as TextHelper},
 };
 
@@ -27,6 +27,13 @@ pub(super) enum Operation {
     },
     /// The bytes of every chunk, which the result borrows.
     JoinChunks,
+    /// A helper that reads the source and every lane of its other operands. It
+    /// may make a text, which the allocator can refuse if there is a site.
+    Read {
+        callee: FunctionId,
+        args: [Option<usize>; 2],
+        refused: Option<SiteId>,
+    },
     Length,
     Index {
         callee: FunctionId,
@@ -82,6 +89,30 @@ pub(super) fn operation(
             }
         }
         (TextOp::ByteStorage(ByteOp::JoinChunks), ..) => Operation::JoinChunks,
+        (TextOp::DecodeLossy, Kind::Bytes, args) => Operation::Read {
+            callee: declare(Helper::DecodeLossy, module)?,
+            args,
+            refused: Some(site(
+                module,
+                FailureClass::HostAbort,
+                Some(sequence::REFUSED),
+            )?),
+        },
+        (TextOp::Json(op), _, args) => {
+            let (helper, refuses) = match op {
+                JsonOp::Look => (Helper::JsonLook, false),
+                JsonOp::Token => (Helper::JsonToken, true),
+                JsonOp::Quote => (Helper::JsonQuote, false),
+            };
+            let class = FailureClass::HostAbort;
+            Operation::Read {
+                callee: declare(helper, module)?,
+                args,
+                refused: refuses
+                    .then(|| site(module, class, Some(sequence::REFUSED)))
+                    .transpose()?,
+            }
+        }
         (TextOp::Length, Kind::Bytes, _) => Operation::Length,
         (TextOp::Index, Kind::String | Kind::Bytes, [Some(offset), None]) => {
             let helper = if *input == Kind::String {

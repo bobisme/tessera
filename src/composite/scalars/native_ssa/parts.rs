@@ -10,10 +10,10 @@ use crate::native_ssa::Compare;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
-pub(super) struct Parts<'a> {
+pub(in super::super) struct Parts<'a> {
     /// The kind of the concatenation.
     pub(super) kind: &'a Kind,
-    pub(super) slots: Vec<usize>,
+    pub(in super::super) slots: Vec<usize>,
     /// The items of each part that is a literal nothing else reads. They are
     /// written straight into the concatenation, and the literal is not built.
     pub(super) items: Vec<Option<&'a [usize]>>,
@@ -58,7 +58,7 @@ impl<'a> Joined<'a> {
 impl<'a> Parts<'a> {
     /// The parts of the nested sequence that a step defines. An ascription of
     /// one is not followed: it may check a shape.
-    pub(super) fn of(plan: &'a Plan, readers: &Readers, index: usize) -> Option<Self> {
+    pub(in super::super) fn of(plan: &'a Plan, readers: &Readers, index: usize) -> Option<Self> {
         let kind = match &plan.slots[index + 1] {
             Kind::Seq(item) => item,
             Kind::Dense(item, shape) if shape.len() == 1 => item,

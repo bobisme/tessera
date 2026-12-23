@@ -75,6 +75,29 @@ impl Lowering<'_> {
                 let (_, lane) = self.fragments(slot);
                 Ok(vec![self.value_at(slot, lane)])
             }
+            Operation::Read {
+                callee,
+                args,
+                refused,
+            } => {
+                let mut operands = vec![source];
+                for arg in args.into_iter().flatten() {
+                    operands.extend(self.values(arg));
+                }
+                let call = Op::Call(callee, operands);
+                let mut values = builder.emit(*block, call, metadata.clone())?;
+                if let Some(refused) = refused {
+                    let denied = values.pop().expect("a flag comes last");
+                    guard(builder, block, denied, refused, metadata)?;
+                }
+                let types = self.shape(index + 1).types();
+                for (ty, &value) in types.into_iter().zip(&values) {
+                    if ty == Type::TEXT {
+                        self.collection_owners.push((ty, value));
+                    }
+                }
+                Ok(values)
+            }
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),
             Operation::Index {
                 callee,

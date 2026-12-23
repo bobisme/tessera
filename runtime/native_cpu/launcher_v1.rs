@@ -33,6 +33,7 @@ mod sequence_i64_v1;
 mod snapshot;
 #[path = "launcher_tasks.rs"]
 mod tasks;
+mod tokens_v1;
 #[path = "utf8_v1.rs"]
 mod utf8_v1;
 use utf8_v1 as utf8;

@@ -200,6 +200,122 @@ fn isolated_tasks_preserve_backpressure_effect_order_and_checked_failure() {
     }
 }
 
+/// Build one entry and run it on each input, next to the interpreter.
+fn against_reference(source: &str, entry: &str, inputs: &[Value]) -> Vec<(bool, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(source);
+    let (binary, file) = (dir.path().join("app"), dir.path().join("input"));
+    let tessera = || Command::new(env!("CARGO_BIN_EXE_tessera"));
+    let mut command = tessera();
+    command.arg("build").arg(&source).args(["--only", entry]);
+    let built = command.arg("-o").arg(&binary).output().unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let observe = |command: &mut Command| {
+        let output = command.args(["--stdout", "--json"]).output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let failure = (!output.status.success()).then(|| {
+            let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+            ["class", "operation", "message", "declaration", "call"].map(|key| failure[key].clone())
+        });
+        (stdout, failure)
+    };
+    let run = |input: &Value| {
+        fs::write(&file, input.to_string()).unwrap();
+        let mut reference = tessera();
+        reference.arg("run").arg(&source).arg(&file);
+        let expected = observe(reference.args(["--only", entry]));
+        let actual = observe(deployed(&binary).stdin(fs::File::open(&file).unwrap()));
+        assert_eq!(actual, expected, "{entry} {input}");
+        (expected.1.is_none(), expected.0)
+    };
+    inputs.iter().map(run).collect()
+}
+
+/// Generated code checks for cancellation only after steps that can cause it.
+/// Moving the cancel over every turn of a child whose group fails covers the
+/// one case that no operation reports by itself. The owner of that child is
+/// the program in `main` and a spawned task in `spawned`; `stopped` cancels a
+/// task from outside, between the steps that print.
+#[test]
+fn a_cancelled_task_stops_at_the_same_step_as_the_reference() {
+    let inputs: Vec<_> = (0..5).map(|turns| json!([vec![0; turns], 1])).collect();
+    let outputs = |entry| {
+        against_reference(
+            "tests/fixtures/tasks/native-cancel-point.tes",
+            entry,
+            &inputs,
+        )
+    };
+    // Cancelled before the group fails, just after, and too late.
+    let [before, after] = ["cancel\ncontinued 1\n", "cancel\n"];
+    let owner = [before, before, after, "", ""].map(|text| (false, text.to_owned()));
+    assert_eq!(outputs("main"), owner);
+    assert_eq!(outputs("spawned"), owner);
+    let none = "cancel\n⟨result: None⟩\n";
+    let stopped = [
+        (true, none.to_owned()),
+        (true, format!("first 1\n{none}")),
+        (true, format!("first 1\nsecond 0\n{none}")),
+        (false, "first 1\nsecond 0\n".to_owned()),
+        (false, "first 1\nsecond 0\n".to_owned()),
+    ];
+    assert_eq!(outputs("stopped"), stopped);
+}
+
+/// Tasks that go on from one version of a list share its storage. The lengths
+/// cover storage with and without room. The interpreter shares the code that
+/// this tests, so the lists are spelled out.
+#[test]
+fn growing_lists_stay_apart_between_tasks() {
+    let list = |n: usize, more: &[&str]| {
+        let mut items = vec!["\"0\"".to_owned(); n];
+        items.extend(more.iter().map(|item| format!("{item:?}")));
+        format!("[{}]", items.join(", "))
+    };
+    let extended = |n, a, b, c| {
+        let lists = [list(n, &[]), list(n, &[a]), list(n, &[a, b, c])];
+        format!("Some(({}))", lists.join(", "))
+    };
+    let inputs: Vec<_> = (0..9).map(|n| json!([vec![0; n]])).collect();
+    let check = |entry, expected: &dyn Fn(usize) -> Vec<String>| {
+        let source = "tests/fixtures/tasks/native-growing.tes";
+        let outputs = against_reference(source, entry, &inputs);
+        for (n, output) in outputs.into_iter().enumerate() {
+            let expected = format!("⟨result: ({})⟩\n", expected(n).join(", "));
+            assert_eq!(output, (true, expected), "{entry} {n}");
+        }
+    };
+    check("captured", &|n| {
+        vec![
+            list(n, &[]),
+            list(n, &["o1", "o2"]),
+            extended(n, "x1", "x2", "x3"),
+            extended(n, "y1", "y2", "y3"),
+        ]
+    });
+    check("sent", &|n| {
+        let refused = list(n, &["s1", "s2"]);
+        vec![
+            list(n, &[]),
+            list(n, &["r1", "r3"]),
+            list(n, &["s1"]),
+            list(n, &["s1", "r2"]),
+            format!(
+                "Some(({}, (Ok(()), Ok(()), Err({refused}))))",
+                list(n, &["s1", "s2", "s3"])
+            ),
+        ]
+    });
+    check("cancelled", &|n| {
+        vec![
+            list(n, &[]),
+            list(n, &["o1"]),
+            "None".to_owned(),
+            extended(n, "y1", "y2", "y3"),
+        ]
+    });
+}
+
 // A separate trusted test launcher replaces only the local clock. The generated
 // application, bindings, futures and scheduler are the production ones.
 #[test]

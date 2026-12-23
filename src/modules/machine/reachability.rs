@@ -422,7 +422,8 @@ pub(super) fn has_structural_equality(value: &Scalar) -> bool {
         | Scalar::Bytes(_)
         | Scalar::Option(None) => true,
         Scalar::Variant(id, _, items) => !id.opaque && items.iter().all(has_structural_equality),
-        Scalar::Tuple(items) | Scalar::Seq(items) => items.iter().all(has_structural_equality),
+        Scalar::Tuple(items) => items.iter().all(has_structural_equality),
+        Scalar::Seq(items) => items.iter().all(has_structural_equality),
         Scalar::Record(fields) => fields
             .iter()
             .all(|(_, value)| has_structural_equality(value)),

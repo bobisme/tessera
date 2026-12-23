@@ -1,0 +1,57 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+failing(x) : Int → Int ← 9223372036854775807 + x
+
+waiting(unit) : Unit → Int ←
+  _ ← task.yield()
+  _ ← task.yield()
+  7
+
+group(x, unit) ←
+  both ← task.both(unit ↦ failing(x), waiting, [])
+  both.0 + both.1
+
+turns(steps) : Seq Int → Unit ← fold((_, _) ↦ task.yield(), (), steps)
+
+# Cancelling a child whose group has failed makes this scope fail. No operation
+# reports it, so the owner must stop before the first step after the cancel.
+owner(steps, x, unit) ←
+  child ← task.spawn(group(x), [])
+  _ ← turns(steps)
+  _ ← print("cancel")
+  _ ← task.cancel(child)
+  text ← f"continued {x}"
+  _ ← print(text)
+  failing(x)
+
+main(steps, x) : Seq Int × Int → Int ← task.scope(owner(steps, x))
+
+# The same owner in the body of a spawned task.
+spawning(steps, x, unit) ←
+  child ← task.spawn(unit ↦ task.scope(owner(steps, x)), ["io.stdout"])
+  task.join(child)
+
+pub spawned(steps, x) : Seq Int × Int → Option Int ← task.scope(spawning(steps, x))
+
+# A task that is cancelled from outside before its next turn.
+stepping(r, x, unit) ←
+  a ← task.receive(r)
+  text ← f"first {x}"
+  _ ← print(text)
+  b ← task.receive(r)
+  more ← f"second {getOr(a, x) + getOr(b, x)}"
+  _ ← print(more)
+  _ ← task.receive(r)
+  failing(x)
+
+stopping(steps, x, unit) ←
+  c ← task.channel(1, 0)
+  child ← task.spawn(stepping(c.receiver, x), ["io.stdout"])
+  _ ← fold((_, n) ↦ discard(task.send(c.sender, n)), (), steps)
+  _ ← task.yield()
+  _ ← print("cancel")
+  _ ← task.cancel(child)
+  task.join(child)
+
+pub stopped(steps, x) : Seq Int × Int → Option Int ← task.scope(stopping(steps, x))

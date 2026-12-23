@@ -156,6 +156,14 @@ impl<'a> Lowering<'a> {
                 let call = Op::Call(callee, vec![source, self.value(separator)]);
                 self.build(builder, block, call, Type::ROWS, refused, metadata)
             }
+            Operation::Join {
+                callee,
+                separator,
+                refused,
+            } => {
+                let call = Op::Call(callee, vec![source, self.value(separator)]);
+                self.build(builder, block, call, Type::TEXT, refused, metadata)
+            }
             Operation::Slice {
                 callee,
                 range,

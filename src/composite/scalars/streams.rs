@@ -9,6 +9,7 @@ use std::{
 };
 
 mod words;
+use super::items::Items;
 use super::table_storage::{Key, Table};
 
 fn word_whitespace(ch: char) -> bool {
@@ -144,7 +145,7 @@ struct Producer {
 
 enum Source {
     Items {
-        items: Arc<[Scalar]>,
+        items: Items<Scalar>,
         cursor: usize,
     },
     Unfold {
@@ -663,15 +664,10 @@ impl Plan {
             })))
         };
         Ok(match op {
-            StreamOp::From => {
-                let (Scalar::Seq(items) | Scalar::Dense { cells: items, .. }) = input else {
-                    unreachable!("checked linear collection")
-                };
-                stream(Source::Items {
-                    items: items.clone(),
-                    cursor: 0,
-                })
-            }
+            StreamOp::From => stream(Source::Items {
+                items: super::sums::snapshot(input),
+                cursor: 0,
+            }),
             StreamOp::File { count } => {
                 let Scalar::Int(count) = run.values[*count] else {
                     unreachable!("checked streamFile size");

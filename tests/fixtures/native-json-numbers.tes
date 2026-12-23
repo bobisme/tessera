@@ -1,0 +1,35 @@
+use std.json as json
+use std.text as text
+
+# What each text is as a JSON number and as a Real of its own.
+real(got) : Result Real text.NumberError → String ←
+  match got
+    Ok(value) → f"{value}"
+    Err(error) → if error.code = text.OutOfRange() then f"outOfRange {error.offset}" else f"error {error.offset}"
+
+written(value) : json.Json → String ←
+  match json.encode(value, json.defaults())
+    Ok(out) → out
+    Err(error) → error.code
+
+number(value) : json.Json → String ←
+  match value
+    json.Number(token) → real(json.decimalReal(token))
+    _ → "other"
+
+token(spelling) : String → String ←
+  match json.decimal(spelling)
+    Ok(made) → written(json.Number(made))
+    Err(error) → error.code
+
+line(spelling) : String → String ←
+  own ← real(text.parseReal(spelling))
+  made ← token(spelling)
+  match json.decodeText(spelling, json.defaults())
+    Ok(value) →
+      out ← written(value)
+      as ← number(value)
+      f"{out} {as} {made} {own}"
+    Err(error) → f"{error.byteOffset} {error.code} {made} {own}"
+
+main(spellings) : Seq String → Seq String ← map(line, spellings)

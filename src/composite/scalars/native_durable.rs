@@ -46,6 +46,7 @@ impl Plan {
         let entry_label = self.steps.len();
         let emit = ScalarRust {
             sites,
+            readers: super::native_ssa::readers::Readers::new(self),
             structured: false,
             #[cfg(test)]
             task_kernels: None,

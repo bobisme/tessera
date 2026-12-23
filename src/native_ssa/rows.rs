@@ -48,6 +48,8 @@ pub(crate) enum Helper {
     Split,
     Offsets,
     Concat,
+    /// Strings with a separator between two.
+    Join,
     FormatInt,
     FormatBool,
     FormatRune,
@@ -83,7 +85,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 54] = [
+    const ALL: [Self; 55] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -109,6 +111,7 @@ impl Helper {
         Self::Split,
         Self::Offsets,
         Self::Concat,
+        Self::Join,
         Self::FormatInt,
         Self::FormatBool,
         Self::FormatRune,
@@ -236,6 +239,12 @@ impl Helper {
             Self::Concat => (
                 "nc_rows_concat_v1",
                 &[LOAN],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
+            Self::Join => (
+                "nc_rows_join_v1",
+                &[LOAN, TEXT],
                 &[(Type::TEXT, OWNED_TEXT), FLAG],
                 BUILD,
             ),
@@ -497,6 +506,15 @@ pub(crate) fn uses_values(module: Verified<'_>) -> bool {
                 || f.name == same
                 || names.contains(&f.name.as_str()))
     })
+}
+
+/// Whether the program joins a sequence of strings.
+pub(crate) fn uses_join(module: Verified<'_>) -> bool {
+    let (name, ..) = Helper::Join.spec();
+    module
+        .functions
+        .iter()
+        .any(|f| f.body.is_none() && f.name == name)
 }
 
 /// Whether the module calls a helper that packages without `flat-nested` lack:
