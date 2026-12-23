@@ -4221,11 +4221,30 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let effects = self.scalar_effects;
-        let mut id = self.pipeline()?;
+        let mut id = self.bound_value(&site)?;
         if self.scalar_effects != effects {
             id = self.restrict_functions(id, Restriction::Computed)?;
         }
         self.bind_pattern(pattern, id, &site)
+    }
+
+    /// Parse the value of a binding: an expression, or an indented block below
+    /// the arrow whose own bindings end with it.
+    fn bound_value(&mut self, site: &SourceSpan) -> Result<Operand, String> {
+        let outer = site.start;
+        let block = self.starts_later_line()
+            && self.token_columns[self.pos].start > outer
+            && (self.binding_head() || self.several_statements(outer));
+        if !block {
+            return self.pipeline();
+        }
+        let end = self.block_end(self.token_columns[self.pos].start, outer);
+        let names = self.names.clone();
+        let options = self.options.clone();
+        let value = self.until(end, |parser| parser.body_expression(outer));
+        self.names = names;
+        self.options = options;
+        value
     }
 
     /// Read each part of a value whose type is not known yet. Type checking

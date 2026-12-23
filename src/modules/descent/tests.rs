@@ -359,3 +359,28 @@ fn a_block_in_an_if_arm_is_followed() {
         "",
     );
 }
+
+/// The names of a block that gives a value end with it.
+#[test]
+fn a_block_that_gives_a_value_is_followed() {
+    let program = |part| {
+        format!(
+            "f(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] →\n    n ←\n      m ← {part}\n      f(m)\n    m ← ts\n    n + length(m)\n"
+        )
+    };
+    accepted(&program("rest"));
+    refused(&program("ts"), "");
+    // After the block, `reverse` is the built-in again and gives all of `ts`.
+    let reverse = |part| {
+        format!(
+            "f(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] →\n    n ←\n      reverse ← x ↦ rest\n      length(reverse(0))\n    n + f(reverse({part}))\n"
+        )
+    };
+    accepted(&reverse("rest"));
+    refused(&reverse("ts"), "without a smaller argument");
+    // After the block, `f` is the function again.
+    refused(
+        "f(ts: Seq Int) → Int ←\n  n ←\n    f ← length(ts)\n    f + 1\n  n + f(ts)\n",
+        "",
+    );
+}

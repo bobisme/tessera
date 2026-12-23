@@ -433,23 +433,26 @@ impl Line<'_> {
     }
 }
 
+/// How many more brackets a line opens than it closes.
+fn opened(line: &str) -> i32 {
+    crate::source::scan(line)
+        .tokens
+        .into_iter()
+        .map(|token| match &line[token.span] {
+            "(" | "[" | "⟨" => 1,
+            ")" | "]" | "⟩" => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
 /// Whether a line starts with a bracket that closes one from the lines before.
 /// At the margin, only such a line belongs to the declaration above it.
 fn closes(line: &Line<'_>, before: &[Line<'_>]) -> bool {
     if !line.rest.starts_with(['⟩', ')', ']']) {
         return false;
     }
-    let mut open = 0i32;
-    for line in before {
-        for token in crate::source::scan(line.rest).tokens {
-            match &line.rest[token.span] {
-                "(" | "[" | "⟨" => open += 1,
-                ")" | "]" | "⟩" => open -= 1,
-                _ => {}
-            }
-        }
-    }
-    open > 0
+    before.iter().map(|line| opened(line.rest)).sum::<i32>() > 0
 }
 
 fn definition(
@@ -602,12 +605,15 @@ fn definition(
         .token("←")
         .ok_or_else(|| arrow_line.error("expected '←' before body"))?;
     let mut body = vec![];
+    let mut open = opened(arrow_line.rest);
     if !arrow_line.rest.is_empty() {
         body.push(arrow_line.finish());
     }
     let mut body_indent = None;
     for line in lines {
-        if !line.rest.starts_with(['⟩', ')', ']'])
+        // A line inside brackets can start in any column of the declaration.
+        if open <= 0
+            && !line.rest.starts_with(['⟩', ')', ']'])
             && (line.column <= base || line.column < *body_indent.get_or_insert(line.column))
         {
             return Err(line.error("expected an indented body below '←'"));
@@ -619,6 +625,7 @@ fn definition(
         {
             return Err(line.error("unexpected declaration in function body"));
         }
+        open += opened(line.rest);
         body.push(line.finish());
     }
     if body.is_empty() {

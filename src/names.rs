@@ -856,7 +856,7 @@ fn resolve_in<'a>(
     // `match` subjects in scope: (indentation, indentation of its arms).
     let mut matches: Vec<(usize, Option<usize>)> = vec![];
     // Arms in scope: (start, bindings). The arm of a `match` starts at its
-    // pattern, and a block after `then` or `else` at its first token.
+    // pattern, and a block after `then`, `else` or `←` at its first token.
     let mut arms: Vec<(Span, HashMap<&str, usize>)> = vec![];
     // The columns that end these arms, which for a block is its keyword's line.
     let mut arm_ends: Vec<usize> = vec![];
@@ -1115,9 +1115,10 @@ fn resolve_in<'a>(
                 free(l, k);
             }
         }
+        // A loop that is the first statement of a block starts where it does.
         let loop_inside_arm = loops
             .last()
-            .is_some_and(|(_, start, _)| arms.last().is_none_or(|(arm, _)| start > arm));
+            .is_some_and(|(_, start, _)| arms.last().is_none_or(|(arm, _)| start >= arm));
         if loop_inside_arm {
             loops.last_mut().unwrap().2.extend(pending);
         } else if let Some((_, scope)) = arms.last_mut() {
@@ -1139,7 +1140,7 @@ fn resolve_in<'a>(
         }
         if line
             .last()
-            .is_some_and(|t| matches!(t.text, "then" | "else"))
+            .is_some_and(|t| matches!(t.text, "then" | "else" | "←"))
             && let Some(block) = lines[l + 1..].iter().find_map(|line| line.first())
             && block.span.start > line_indent
         {
@@ -1821,6 +1822,44 @@ f(x) ←
             assert_eq!(lines, [line], "{symbol:?}");
         }
         assert_eq!(global.kind, Kind::Definition);
+    }
+
+    #[test]
+    fn a_loop_that_starts_an_arm_has_its_own_names() {
+        let source = "a(n) ← n
+f(x) ←
+  if x = 0 then 0
+  else
+    for y in [x]
+      a ← y
+      a + 1
+    a(x)
+";
+        let lines = |text| -> Vec<_> {
+            let symbol: Symbol = symbol(source, text, 0);
+            symbol.references.iter().map(|span| span.line).collect()
+        };
+        assert_eq!(lines("a ← y"), [6]);
+        assert_eq!(lines("a(n)"), [7]);
+    }
+
+    #[test]
+    fn a_block_that_gives_a_value_has_its_own_names() {
+        let source = "a(n) ← n
+f(x)
+  : Int → Int
+  ←
+    r ←
+      a ← x
+      a + 1
+    r + a(x)
+";
+        let lines = |text| -> Vec<_> {
+            let symbol: Symbol = symbol(source, text, 0);
+            symbol.references.iter().map(|span| span.line).collect()
+        };
+        assert_eq!(lines("a ← x"), [6]);
+        assert_eq!(lines("a(n)"), [7]);
     }
 
     #[test]

@@ -49,6 +49,8 @@ fn documented_examples() {
         block.run_scalars("3", false).unwrap().0,
         r#"⟨result: "3!"⟩"#
     );
+    let area = snippets.next().unwrap();
+    assert_eq!(area.run_scalars("2", false).unwrap().0, "⟨result: 8⟩");
     assert_eq!(
         snippets.next().unwrap().run(&[1, 2, 3]).unwrap(),
         "⟨fourth: [1, 16, 81], meanSquared: 4⟩"

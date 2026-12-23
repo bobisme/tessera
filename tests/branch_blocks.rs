@@ -1,5 +1,6 @@
 //! Names bound inside an `if` arm, by a lambda or by a line of a block, in the
-//! interpreter, stock Rust and packaged Cranelift and LLVM builds (bn-1qn6e).
+//! interpreter, stock Rust and packaged Cranelift and LLVM builds (bn-1qn6e,
+//! bn-385mh).
 
 use std::{fs, path::Path, process::Command};
 
@@ -69,6 +70,30 @@ const CASES: &[Case] = &[
         "hiding-lambdas",
         "inc(x) ← x + 1\nmain(k) : Int → Seq Int ←\n  a ← 5\n  if k > 7 then [inc(a)]\n  else map(k ↦ k * 2, map(a ↦ a, map(inc ↦ inc + a, [k])))\n",
         &[("9", "[6]"), ("3", "[16]")],
+    ),
+    (
+        // Names end with the block that gives a value.
+        "value-block",
+        "main(k) : Int → Int ←\n  n ←\n    b ←\n      c ← k + 1\n      c * 5\n    if b > 20 then\n      c ← b\n      c - 1\n    else b\n  b ← 1000\n  (p, q) ←\n    c ← n + b\n    (c, 2)\n  p * q\n",
+        &[("1", "2020"), ("4", "2048")],
+    ),
+    (
+        // After the block, `g` is the function again.
+        "value-block-hides-function",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  n ←\n    g ← k * 10\n    g + 1\n  n + g(k)\n",
+        &[("1", "13"), ("4", "46")],
+    ),
+    (
+        // So it is after a loop that starts a block.
+        "loop-in-value-block",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  n ←\n    for x in [k]\n      g ← x\n      ()\n    g(k)\n  n\n",
+        &[("1", "2"), ("4", "5")],
+    ),
+    (
+        // The lambda keeps the `b` of its block.
+        "value-block-lambda",
+        "main(k) : Int → Int ←\n  f ←\n    b ← k * 5\n    x ↦\n      c ← x\n      c + b\n  b ← 1000\n  f(b)\n",
+        &[("1", "1005"), ("4", "1020")],
     ),
     (
         "contract",
@@ -192,7 +217,17 @@ fn placed(statement: &str) -> [String; 2] {
 
 const KEYS: [&str; 10] = ["-1", "0", "1", "2", "3", "4", "5", "6", "7", "11"];
 
-/// The block as the body of a function, and as the body of a lambda.
+/// The block as the value of a binding, and as the body of a function.
+fn in_binding(statement: &str) -> [String; 2] {
+    let main = "main(k) : Int → Result Int String ←\n";
+    let block = block(statement, 1);
+    [
+        format!("{HELPER}{main}  r ←\n{}  r\n", indented(&block, 4)),
+        format!("{HELPER}{main}{}", indented(&block, 2)),
+    ]
+}
+
+/// The block as the body of a lambda, and as the body of a function.
 fn in_lambda(statement: &str) -> [String; 2] {
     let main = "main(k) : Int → Result Int String ←\n";
     let block = block(statement, 1);
@@ -222,6 +257,7 @@ const PLACES: &[(&str, &str, usize, &str)] = &[
         "  r\n",
     ),
     ("lambda", "  h ← w ↦\n", 4, "  h(0)\n"),
+    ("binding", "  r ←\n", 4, "  r\n"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -387,17 +423,65 @@ const LAYOUTS: &[Layout] = &[
     ),
 ];
 
-/// Cells that differ, with the bone that says so.
-const DIFFERENT: &[(&str, &str, Found, usize, &str)] = &[
-    ("body", "bracket shallower", Found::Misplaced, 2, "bn-250tn"),
-    (
-        "body",
-        "bracket in checked",
-        Found::Misplaced,
-        2,
-        "bn-250tn",
-    ),
-];
+/// The names of a loop end with it, also if it is the first statement of an
+/// arm. This failed with `unknown binding g` after bn-1qn6e.
+#[test]
+fn a_loop_that_starts_an_arm_keeps_its_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let block = "for x in [k]\n  g ← x\n  ()\ng(k)";
+    for (before, column, after) in [
+        ("  if k = 2 then\n", 4, "  else 0\n"),
+        ("  if k = 0 then 0\n  else\n", 4, ""),
+        ("  if k = 0 then 0\n  else if k = 2 then\n", 4, "  else 0\n"),
+        ("  match k\n    0 → 0\n    _ →\n", 6, ""),
+    ] {
+        let block = indented(block, column);
+        let source = format!("g(n) ← n + 1\nmain(k) : Int → Int ←\n{before}{block}{after}");
+        fs::write(dir.join("main.tes"), &source).unwrap();
+        check(dir, &source, &[("2", "3")]);
+    }
+}
+
+/// Lines inside brackets can start in any column right of the margin.
+#[test]
+fn a_line_inside_brackets_can_start_left_of_its_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    for (source, expected) in [
+        ("main(k) : Int → Int ←\n  a ← sum([k,\n 1])\n  a\n", "3"),
+        (
+            "main(k) : Int → Int ←\n   a ← sum([\n k,\n  1\n ])\n   a\n",
+            "3",
+        ),
+        ("main(k) : Int → Int ← sum([k,\n 1])\n", "3"),
+        ("main(k) : Int → Int ← sum([k,\n    1,\n  2])\n", "5"),
+        (
+            "main(k)\n  : Int → Int\n  ←\n    a ← sum([k,\n 1])\n    a\n",
+            "3",
+        ),
+        (
+            "main(k) : Int → Int ←\n  a ← length(\"([\") + sum([k, # (\n 1])\n  a\n",
+            "5",
+        ),
+    ] {
+        fs::write(dir.join("main.tes"), source).unwrap();
+        check(dir, source, &[("2", expected)]);
+        let (formatted, text) = tessera(dir, &["fmt", "main.tes"]);
+        assert!(formatted, "{text}\n{source}");
+        check(dir, source, &[("2", expected)]);
+    }
+    // A bracket in a string or a comment opens nothing, and a closed one is
+    // over: the module reader finds these lines, before the execution parser.
+    for opener in ["length(\"([\")", "k # (", "sum([k])"] {
+        let source = format!("main(k) : Int → Int ←\n  a ← {opener}\n b ← a\n  b\n");
+        fs::write(dir.join("main.tes"), &source).unwrap();
+        let (ran, text) = tessera(dir, &["run", "main.tes", "input"]);
+        assert!(!ran, "{text}");
+        let expected = "main.tes:3:2: expected an indented body below '←'";
+        assert!(text.contains(expected), "{text}");
+    }
+}
 
 /// Layouts that must fail, with part of the message.
 const REFUSED: &[(&str, &str)] = &[
@@ -452,6 +536,18 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "  (if k = 1 then 0 else\n    k + 1\n    k)\n",
         "needs an if that starts its statement",
+    ),
+    (
+        "  n ←\n    b ← k\n    b\n  n + b\n",
+        "5:7: unknown name 'b'",
+    ),
+    (
+        "  n ←\n    b ← k\n    b + n\n  n\n",
+        "line 4: unknown binding n",
+    ),
+    (
+        "  b ← 1\n  n ←\n    b ← k\n    b\n  n\n",
+        "line 4: duplicate binding b",
     ),
     // The syntax problem, not the parameter that it hides.
     (
@@ -543,7 +639,11 @@ fn outcome(dir: &Path) -> (bool, String) {
 fn every_statement_means_the_same_in_every_place() {
     let mut outcomes = std::collections::BTreeSet::new();
     for (name, statement) in STATEMENTS {
-        for pair in [placed(statement), in_lambda(statement)] {
+        for pair in [
+            placed(statement),
+            in_lambda(statement),
+            in_binding(statement),
+        ] {
             let [arms, bodies] = pair.map(|source| {
                 let dir = tempfile::tempdir().unwrap();
                 let file = dir.path().join("main.tes");
@@ -718,7 +818,6 @@ fn a_layout_means_the_same_in_every_place() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     fs::write(dir.join("input"), "2").unwrap();
-    let mut different = 0;
     for &(place, before, column, after) in PLACES {
         for &(name, lines, expected, line) in LAYOUTS {
             let head = format!("{HELPER}main(k) : Int → Result Int String ←\n{before}");
@@ -734,11 +833,6 @@ fn a_layout_means_the_same_in_every_place() {
                 .collect();
             let source = format!("{head}{block}{after}");
             fs::write(dir.join("main.tes"), &source).unwrap();
-            let cell = DIFFERENT
-                .iter()
-                .find(|cell| (cell.0, cell.1) == (place, name));
-            let (expected, line) = cell.map_or((expected, line), |cell| (cell.2, cell.3));
-            different += usize::from(cell.is_some());
             let (ran, text) = tessera(dir, &["run", "main.tes", "input"]);
             if let Found::Value(value) = expected {
                 assert_eq!(
@@ -757,7 +851,6 @@ fn a_layout_means_the_same_in_every_place() {
             );
         }
     }
-    assert_eq!(different, DIFFERENT.len());
 }
 
 /// The program of bn-1qn6e, in the interpreter and a stock build.

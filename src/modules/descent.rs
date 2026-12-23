@@ -565,7 +565,8 @@ impl Check<'_> {
                 result
             }
             NodeKind::Binding => {
-                let value = self.expression(source, children[2], env)?;
+                // The bindings of a block end with it.
+                let value = self.expression(source, children[2], &mut env.clone())?;
                 bind(source, children[0], &value, env);
                 V::Unknown
             }

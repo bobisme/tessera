@@ -472,6 +472,16 @@ main(k) : Int → String ←
 A block needs an `if` that starts its statement or its arm. Inside brackets
 or after an operator, bind the `if` to a name first.
 
+A block below the arrow of a binding gives its value in the same way:
+
+```tessera
+main(k) : Int → Int ←
+  area ←
+    side ← k + 1
+    side * side
+  area - 1
+```
+
 `and` (`∧`, `&&`) evaluates its right operand only when the left is true;
 `or` (`∨`, `||`) only when the left is false. Both operands must be scalar
 `Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.
