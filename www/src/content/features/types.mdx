@@ -1,6 +1,6 @@
 ---
 title: "Types and pattern matching"
-summary: "Describe the states a program can be in, and keep unchecked values out of the rest of the code."
+summary: "Describe the states a program can be in, and keep private data out of code that shouldn't read it."
 group: "write"
 order: 3
 limits:
@@ -26,12 +26,14 @@ Handle only some of the combinations and the program is refused, with one that w
 
 ## Opaque types
 
-An opaque type can only be built and opened by the file that defines it. Everyone else has to use the functions that file makes public. Here, `seats` is the only public way to get a `Seats` value, and it checks the number first:
+An opaque type can only be built and opened by the file that defines it. That suits data most code should carry but never read, such as a Social Security number. Here, `patient.tes` lets other files see only the last four digits. When `intake.tes` logs the whole patient record, the number stays hidden:
 
 <Example id="opaque" />
 
-Code in another file can't skip the check by building one itself:
+Code in another file can't open the value to get the digits:
 
 <Example id="opaque-forged" />
 
-So `cost` never has to ask whether its seats are valid. To trust that rule, you review `seats.tes`, not every place an agent used it.
+To see how an `Ssn` can be read, you review `patient.tes`, not every place an agent used one.
+
+This protects the number once it's an `Ssn`. `intake.tes` receives the digits as plain text, so review the code that reads them in too. Other files can also compare two `Ssn` values for equality, which lets them test a guess. For stricter rules, a Rust application that embeds Tessera can mark what a program reads as [secret](/docs/reference/guide/restrict-information-flow-in-an-embedded-application/).

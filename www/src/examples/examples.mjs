@@ -3,7 +3,7 @@
 // `bun run check` fails if any output has changed.
 //
 //   files   the programs, by name
-//   show    which file to print above the output (null for none)
+//   show    which file, or list of files, to print above the output (null for none)
 //   args    the command, without "tessera"
 //   stdin   its input
 //   keep    print only the matching lines, labelled "trimmed"
@@ -13,18 +13,14 @@
 //           gets no Run button
 //   live    false when the browser can't run it
 
-const SEATS = `pub opaque type Seats ← Checked(Int)
+const PATIENT = `pub opaque type Ssn ← Private(String)
 
-pub seats(n: Int) → Result Seats String ←
-  if n ≥ 1 and n ≤ 8 then Ok(Checked(n)) else Err(f"can't book {n} seats")
+pub ssn(digits: String) → Result Ssn String ←
+  if length(digits) = 9 then Ok(Private(digits)) else Err("an SSN has 9 digits")
 
-pub cost(price: Int, booked: Seats) → Int ←
-  match booked
-    Checked(n) → price × n
-
-main(price: Int, n: Int) → Result Int String ←
-  booked ← seats(n)?
-  Ok(cost(price, booked))
+pub lastFour(number: Ssn) → String ←
+  match number
+    Private(digits) → slice(5, 9, digits)
 `;
 const PODIUM = `podium(times) ←
   times → sort → take 3
@@ -349,16 +345,32 @@ pub main(path) : String → Unit
   // Types, tasks and tests
   variants: { files: { "order.tes": VARIANTS('_ → Err("unexpected event")') }, args: "run order.tes" },
   "variants-missing": { files: { "order.tes": VARIANTS('(Shipped(_), _) → Err("closed")') }, args: "run order.tes", exit: 1 },
-  opaque: { files: { "seats.tes": SEATS }, args: "run seats.tes", stdin: "40 500", exit: 1 },
+  opaque: {
+    files: {
+      "intake.tes": `use patient (ssn, lastFour)
+
+main(name: String, digits: String) → Result ⟨log: String ∥ label: String⟩ String ←
+  number ← ssn(digits)?
+  patient ← ⟨name: name ∥ ssn: number⟩
+  Ok(⟨log: f"Added {patient}" ∥ label: f"SSN ending {lastFour(number)}"⟩)
+`,
+      "patient.tes": PATIENT,
+    },
+    show: ["patient.tes", "intake.tes"],
+    args: "run intake.tes -",
+    stdin: '["Ana", "123456789"]',
+  },
   "opaque-forged": {
     files: {
-      "booking.tes": `use seats (Checked, cost)
+      "export.tes": `use patient (Ssn, Private)
 
-main(price: Int) → Int ← cost(price, Checked(500))
+pub exportRow(name: String, number: Ssn) → String ←
+  match number
+    Private(digits) → f"{name},{digits}"
 `,
-      "seats.tes": SEATS,
+      "patient.tes": PATIENT,
     },
-    args: "check booking.tes --no-lean",
+    args: "check export.tes --no-lean",
     exit: 1,
   },
   tasks: {

@@ -16,7 +16,7 @@ const { id } = Astro.props;
 const example = (examples as Record<string, any>)[id];
 if (!example) throw new Error(`no example called ${id}`);
 const output = (outputs as Record<string, string>)[id];
-const shown = example.show === undefined ? Object.keys(example.files)[0] : example.show;
+const shown: string[] = example.show === undefined ? [Object.keys(example.files)[0]] : [example.show ?? []].flat();
 const folded = Astro.props.folded ?? output.split("\n").length > 14;
 const runs = !example.lean && example.live !== false;
 const input = example.args === "serve" ? undefined : example.stdin;
@@ -25,12 +25,12 @@ const quote = input?.includes("'") ? '"' : "'";
 
 <figure class="example not-content" data-example={id}>
   {
-    shown && (
+    shown.map((name) => (
       <Fragment>
-        <p class="example-file">{shown}</p>
-        <Code code={example.files[shown].trimEnd()} lang={tessera as any} themes={{ light, dark } as any} defaultColor={false} />
+        <p class="example-file">{name}</p>
+        <Code code={example.files[name].trimEnd()} lang={tessera as any} themes={{ light, dark } as any} defaultColor={false} />
       </Fragment>
-    )
+    ))
   }
   <div class="example-run">
     <code class="example-command"><span class="prompt" aria-hidden="true">$ </span>{input && `echo ${quote}${input}${quote} | `}tessera{example.args.split(" ").map((arg: string) => <Fragment> <span class="arg">{arg}</span></Fragment>)}</code>

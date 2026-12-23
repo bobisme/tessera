@@ -150,6 +150,7 @@ button:disabled {
   min-height: 3rem;
 }
 
+pre + .example-file,
 .example-file ~ .example-run {
   border-top: 1px solid var(--grout);
 }
