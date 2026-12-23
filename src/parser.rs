@@ -168,11 +168,15 @@ struct Parser<'a> {
     pos: usize,
     limit: usize,
     control_suite_depth: usize,
+    /// Whether the arms of the current `if` can be blocks.
+    if_blocks: bool,
     names: HashMap<&'a str, Operand>,
     graph: Graph,
     defs: HashMap<&'a str, Definition<'a>>,
     functions: Vec<Application<'a>>,
     lambda_code: HashMap<usize, LambdaCode<'a>>,
+    /// The first problem of the syntax tree that `lambda_code` comes from.
+    syntax_problem: Option<String>,
     lambdas: Vec<Lambda<'a>>,
     declared: Vec<Declared>,
     argument_depth: usize,
@@ -474,8 +478,11 @@ fn tokens(
             }));
         }
     }
+    let mut syntax_problem = None;
     let lambda_code = if has_lambda {
         let tree = crate::syntax_tree::parse(source);
+        let problem = tree.problems.first();
+        syntax_problem = problem.map(|p| format!("line {}: {}", p.line + 1, p.message));
         let index = |offset| token_offsets.partition_point(|span| span.end <= offset);
         let span = |pos: usize| SourceSpan {
             file: None,
@@ -531,11 +538,13 @@ fn tokens(
         pos: 0,
         limit: usize::MAX,
         control_suite_depth: 0,
+        if_blocks: false,
         names: HashMap::new(),
         graph: Graph::default(),
         defs: HashMap::new(),
         functions: vec![],
         lambda_code,
+        syntax_problem,
         lambdas: vec![],
         declared: vec![],
         argument_depth: 0,
@@ -598,6 +607,24 @@ pub(crate) fn call_note(calls: &[usize], line: usize) -> String {
         named = call;
     }
     note
+}
+
+/// Whether a line that starts with this token continues the expression above.
+fn continues(token: &str) -> bool {
+    crate::syntax_tree::infix(token).is_some() || matches!(token, "." | "?" | "²")
+}
+
+/// Whether a line that starts with this token is a statement of its own, and
+/// not a part of an expression or an `if` around it.
+fn starts_statement(token: &str) -> bool {
+    !continues(token) && !matches!(token, "" | "then" | "else" | "," | "∥" | ")" | "]" | "⟩")
+}
+
+/// The message has no column, since linking moves each body to the right.
+fn misplaced(line: usize) -> String {
+    format!(
+        "line {line}: expected this line in the same column as the first statement of its block"
+    )
 }
 
 impl<'a> Parser<'a> {
@@ -967,7 +994,7 @@ impl<'a> Parser<'a> {
         }
         self.pos = body.start;
         let result = if suite {
-            self.body_expression(None)?
+            self.body_expression(0)?
         } else {
             self.pipeline()?
         };
@@ -1934,7 +1961,6 @@ impl<'a> Parser<'a> {
         let mut item = None;
         let saved = self.names.clone();
         let options = self.options.clone();
-        let body_indent = self.token_columns[self.pos].start;
         self.control_suite_depth += 1;
         let body = self.lazy_block(|parser| {
             let operand = parser.scalar(input, ScalarOp::LoopInput { item: true }, site.clone())?;
@@ -1942,7 +1968,7 @@ impl<'a> Parser<'a> {
             if name != "_" {
                 parser.names.insert(name, operand);
             }
-            let result = parser.body_expression(Some(body_indent))?;
+            let result = parser.body_expression(indent)?;
             parser.scalar_value(result, &site)
         });
         self.control_suite_depth -= 1;
@@ -2094,8 +2120,27 @@ impl<'a> Parser<'a> {
         if self.eat(token) {
             Ok(())
         } else {
-            Err(format!("line {line}: expected {token}, found '{found}'"))
+            Err(self
+                .lost_lambda()
+                .unwrap_or_else(|| format!("line {line}: expected {token}, found '{found}'")))
         }
+    }
+
+    /// The syntax problem behind an error on this line, if the line has a `↦`
+    /// with no lambda. The syntax tree finds the lambdas, and it drops a
+    /// statement that it cannot read.
+    fn lost_lambda(&self) -> Option<String> {
+        let problem = self.syntax_problem.as_ref()?;
+        let row = self.row_start(self.pos);
+        let line = self.tokens[row].1;
+        let mut lost = 0isize;
+        for (at, &(token, _)) in (row..)
+            .zip(&self.tokens[row..])
+            .take_while(|t| t.1.1 == line)
+        {
+            lost += isize::from(token == "↦") - isize::from(self.lambda_code.contains_key(&at));
+        }
+        (lost > 0).then(|| problem.clone())
     }
 
     fn name(&mut self) -> Result<&'a str, String> {
@@ -2304,9 +2349,12 @@ impl<'a> Parser<'a> {
         }
         let condition = self.pipeline()?;
         self.expect("then")?;
-        let yes = self.lazy_block(Self::pipeline)?;
+        let blocks = self.starts_statement(start, self.if_blocks);
+        let outer = std::mem::replace(&mut self.if_blocks, blocks);
+        let yes = self.if_arm()?;
         self.expect("else")?;
-        let no = self.lazy_block(Self::pipeline)?;
+        let no = self.if_arm()?;
+        self.if_blocks = outer;
         self.scalar(
             condition,
             ScalarOp::Select {
@@ -2315,6 +2363,155 @@ impl<'a> Parser<'a> {
             },
             self.token_span(start),
         )
+    }
+
+    /// Parse the arm after `then` or `else`: an expression, or an indented
+    /// block of statements whose bindings end with the block.
+    fn if_arm(&mut self) -> Result<Block, String> {
+        let keyword = self.pos - 1;
+        let (word, line) = self.tokens[keyword];
+        if self.current().0.is_empty() || self.current().1 == line {
+            return self.lazy_block(Self::pipeline);
+        }
+        let span = self.token_span(self.pos);
+        let opener = self.row_start(keyword);
+        let outer = self.token_columns[opener].start;
+        let deeper = span.start > outer;
+        let statement = self.binding_head() || self.current().0 == "for";
+        if statement && !deeper {
+            return Err(format!(
+                "line {}: expected an indented block after '{word}'",
+                span.line
+            ));
+        }
+        let refused = || {
+            format!(
+                "line {}: a block after '{word}' needs an if that starts its statement; bind the if to a name first",
+                span.line
+            )
+        };
+        if statement && !self.if_blocks {
+            return Err(refused());
+        }
+        if !statement && !(deeper && self.if_blocks && self.several_statements(outer)) {
+            // One expression, which can continue on lines left of its start.
+            let arm = self.lazy_block(Self::pipeline)?;
+            let (next, row) = self.current();
+            let found = self.token_columns[self.pos].start;
+            // The body of a `for` follows an `if` in its header.
+            if deeper
+                && self.tokens[opener].0 != "for"
+                && self.starts_later_line()
+                && found > outer
+                && starts_statement(next)
+            {
+                return Err(if found == span.start {
+                    refused()
+                } else {
+                    misplaced(row)
+                });
+            }
+            return Ok(arm);
+        }
+        let end = self.block_end(span.start, outer);
+        let names = self.names.clone();
+        let options = self.options.clone();
+        let arm = self.lazy_block(|parser| {
+            parser.until(end, |parser| {
+                let value = parser.body_expression(outer)?;
+                parser.scalar_value(value, &span)
+            })
+        });
+        self.names = names;
+        self.options = options;
+        let arm = arm?;
+        // This line would apply to the whole `if`, but an arm that is one
+        // expression would take it as part of that expression.
+        let (next, line) = self.current();
+        if continues(next) {
+            return Err(format!(
+                "line {line}: '{next}' cannot continue an if that ends with a block; bind the if to a name first"
+            ));
+        }
+        Ok(arm)
+    }
+
+    /// Whether the `if` at `at` starts a statement or an arm, so that its own
+    /// arms can be blocks. `outer` says so for the `if` around it.
+    fn starts_statement(&self, at: usize, outer: bool) -> bool {
+        let Some(&(before, line)) = at.checked_sub(1).and_then(|at| self.tokens.get(at)) else {
+            return true;
+        };
+        match before {
+            "then" | "else" => outer,
+            "" | "←" | "→" => true,
+            _ if line == self.tokens[at].1 || crate::syntax_tree::infix(before).is_some() => false,
+            _ => !self.in_brackets(at),
+        }
+    }
+
+    /// Whether a bracket is open at `at` in the current definition.
+    fn in_brackets(&self, at: usize) -> bool {
+        let mut closed = 0usize;
+        for &(token, _) in self.tokens[..at].iter().rev() {
+            match token {
+                "" => break,
+                ")" | "]" | "⟩" => closed += 1,
+                "(" | "[" | "⟨" if closed == 0 => return true,
+                "(" | "[" | "⟨" => closed -= 1,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether a later line of the block that starts here starts a statement,
+    /// so it stands at the same column and does not continue the line before.
+    fn several_statements(&self, outer: usize) -> bool {
+        let column = self.token_columns[self.pos].start;
+        let mut depth = 0usize;
+        for at in self.pos..self.block_end(column, outer) {
+            let (token, line) = self.tokens[at];
+            let (before, row) = self.tokens[at - 1];
+            if at > self.pos
+                && depth == 0
+                && line > row
+                && self.token_columns[at].start == column
+                && starts_statement(token)
+                && crate::syntax_tree::infix(before).is_none()
+            {
+                return true;
+            }
+            match token {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The end of the block that starts here, outside brackets: the first line
+    /// not right of `outer`, or left of the block and part of what is around it.
+    fn block_end(&self, column: usize, outer: usize) -> usize {
+        let limit = self.limit.min(self.tokens.len());
+        let mut depth = 0usize;
+        let mut line = self.current().1;
+        for at in self.pos..limit {
+            let (token, row) = self.tokens[at];
+            let start = self.token_columns[at].start;
+            let ends = start <= outer || start < column && !starts_statement(token);
+            if token.is_empty() || depth == 0 && row > line && ends {
+                return at;
+            }
+            line = row;
+            match token {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        limit
     }
 
     fn collection_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
@@ -2629,6 +2826,8 @@ impl<'a> Parser<'a> {
             self.stream_call(name, None, self.token_span(start))?
         } else if self.arity(name).is_some() {
             self.application(Callee::Named(name), vec![], None, start, None)?
+        } else if let Some(problem) = self.lost_lambda() {
+            return Err(problem);
         } else {
             return Err(match crate::modules::std_alternative(name) {
                 Some(hint) => format!("line {line}: {hint}"),
@@ -3550,7 +3749,7 @@ impl<'a> Parser<'a> {
         self.scalar_contracts(contracts.clone(), None)?;
         let body_start = self.graph.nodes.len();
         let arguments = (!contracts.is_empty()).then(|| self.names.clone());
-        let mut result = self.body_expression(None)?;
+        let mut result = self.body_expression(0)?;
         if let Some(helper) = &typed {
             let result_value = self.scalar_value(result, &site)?;
             let ty = &helper.result;
@@ -4078,7 +4277,7 @@ impl<'a> Parser<'a> {
         let arguments = (returns || !contracts.is_empty()).then(|| self.names.clone());
         let body_start = self.graph.nodes.len();
         let body_site = self.token_span(self.pos);
-        let mut value = self.body_expression(None)?;
+        let mut value = self.body_expression(0)?;
         if let Some(arguments) = arguments {
             value = self.ascribe(value, self.scalar_result.unwrap(), &body_site)?;
             value = self.finish_scalar_boundary(body_start, value, &body_site, false)?;
@@ -4107,21 +4306,49 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn body_expression(&mut self, indent: Option<usize>) -> Result<Operand, String> {
+    /// Parse the statements of a block, which all start in the column of the
+    /// first. A line right of `outer`, the column of the line that opens the
+    /// block, belongs to it.
+    fn body_expression(&mut self, outer: usize) -> Result<Operand, String> {
+        // A body beside its arrow is one expression.
+        let starts_line = self.row_start(self.pos) == self.pos;
+        let column = starts_line.then(|| self.token_columns[self.pos].start);
+        // Source without a module can have its lines in any column, and
+        // `tessera fmt` aligns them. Only linking records owners.
+        let aligned = self
+            .linked_types
+            .is_some_and(|linked| !linked.owners.is_empty());
         loop {
-            while self.binding_head() {
-                self.check_body_indent(indent)?;
-                self.binding()?;
+            let (next, line) = self.current();
+            if next.is_empty() {
+                return Err(format!(
+                    "line {}: expected the final expression of this block",
+                    self.tokens[self.pos - 1].1
+                ));
             }
-            self.check_body_indent(indent)?;
+            if let Some(column) = column
+                && aligned
+                && self.token_columns[self.pos].start != column
+            {
+                return Err(misplaced(line));
+            }
+            if self.binding_head() {
+                self.binding()?;
+                continue;
+            }
             let start = self.pos;
             let value = self.pipeline()?;
-            // Another statement can follow at the same indent.
-            if matches!(self.current().0, "" | ")" | "]" | "⟩")
-                || self.token_columns[self.pos].start != self.token_columns[start].start
-                || self.tokens[self.pos - 1].1 >= self.current().1
-            {
+            let (next, line) = self.current();
+            let Some(column) = column.filter(|_| self.starts_later_line()) else {
                 return Ok(value);
+            };
+            let found = self.token_columns[self.pos].start;
+            // A bracket or `else` around the block can stand in its column.
+            if found <= outer || !starts_statement(next) || !aligned && found != column {
+                return Ok(value);
+            }
+            if found != column {
+                return Err(misplaced(line));
             }
             // It is worth running a loop for its effects, and a checked call
             // for the failure it can return.
@@ -4134,17 +4361,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn check_body_indent(&self, indent: Option<usize>) -> Result<(), String> {
-        if let Some(indent) = indent
-            && (self.current().0.is_empty() || self.token_columns[self.pos].start != indent)
-        {
-            return Err(format!(
-                "line {}: expected a final for body expression in column {}",
-                self.current().1,
-                indent + 1
-            ));
-        }
-        Ok(())
+    /// Whether the next token is on a line below the last one parsed.
+    fn starts_later_line(&self) -> bool {
+        !self.current().0.is_empty() && self.tokens[self.pos - 1].1 < self.current().1
     }
 
     /// Bindings, then the expression to measure.

@@ -458,6 +458,20 @@ and only the selected arm runs. On zero, the example returns zero.
 `where(x = 0, 0.0, 1.0 ÷ x)` instead fails on zero: it evaluates its mask
 and both values left to right before choosing a result.
 
+An arm can be an indented block, whose bindings end with it. `else` aligns
+with its statement or is deeper:
+
+```tessera
+main(k) : Int → String ←
+  if k > 7 then "large"
+  else
+    digits ← f"{k}"
+    f"{digits}!"
+```
+
+A block needs an `if` that starts its statement or its arm. Inside brackets
+or after an operator, bind the `if` to a name first.
+
 `and` (`∧`, `&&`) evaluates its right operand only when the left is true;
 `or` (`∨`, `||`) only when the left is false. Both operands must be scalar
 `Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.

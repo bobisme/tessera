@@ -760,7 +760,7 @@ impl Parser<'_> {
         let mut statements = Vec::new();
         if self.pos < self.end {
             let mut index = 0;
-            statements.push(self.statement_expr(rest, &mut index, base, 0));
+            statements.push(self.statement_expr(rest, &mut index, base, base + 1, 0));
             for line in &rest[index..] {
                 self.report(
                     line.start,
@@ -840,22 +840,26 @@ impl Parser<'_> {
                     {
                         self.suite(lines, index, next.indent, depth + 1)
                     } else {
-                        self.statement_expr(lines, index, indent, depth)
+                        self.statement_expr(lines, index, indent, indent, depth)
                     };
                     self.branch(NodeKind::Binding, vec![pattern, arrow, value])
                 }
-                _ => self.statement_expr(lines, index, indent, depth),
+                _ => self.statement_expr(lines, index, indent, indent, depth),
             };
             statements.push(statement);
         }
         self.branch(NodeKind::Suite, statements)
     }
 
+    /// Parse the expression of one statement. `indent` is the column of the
+    /// statement's line. A `then` or `else` line can start at column `keyword`
+    /// or deeper, and other continuation lines are deeper than `indent`.
     fn statement_expr(
         &mut self,
         lines: &[Line],
         index: &mut usize,
         indent: usize,
+        keyword: usize,
         depth: usize,
     ) -> NodeId {
         if self.peek() == "match" {
@@ -867,33 +871,45 @@ impl Parser<'_> {
             };
         }
         let start = self.pos;
-        let mut end = self.end;
+        let line_end = self.end;
         match self.long_lambda(lines, index, indent, depth) {
             Ok(Some(node)) => return node,
             Ok(None) => {}
-            Err(problem) => return self.recover(problem, start, end),
+            Err(problem) => return self.recover(problem, start, line_end),
         }
-        let mut pipe_indent = None;
-        while let Some(&line) = lines.get(*index) {
-            let first = self.first(line);
-            if line.indent <= indent || !matches!(first, "→" | "then" | "else") {
-                break;
-            }
-            if first == "→" {
-                let expected = *pipe_indent.get_or_insert(line.indent);
-                if line.indent != expected {
-                    self.report(
-                        line.start,
-                        format!("expected a leading '→' in column {}", expected + 1),
-                    );
-                }
-            }
-            *index += 1;
-            end = line.end;
-        }
-        self.end = end;
         let checkpoint = self.tree.nodes.len();
-        let result = if self.peek() == "for" {
+        let reported = self.tree.problems.len();
+        let conditional = self.peek() == "if";
+        if !conditional {
+            self.continue_lines(lines, index, |line, first| {
+                first == "→" && line.indent > indent
+                    || matches!(first, "then" | "else") && line.indent >= keyword
+            });
+        }
+        let mut end = self.end;
+        let result = if conditional {
+            let first = *index;
+            let layout = Conditional {
+                indent,
+                keyword,
+                row: indent,
+            };
+            let result = self.if_expression(lines, index, layout, depth);
+            if result.is_err() {
+                // The rest of the conditional is part of the same mistake.
+                while lines.get(*index).is_some_and(|&line| {
+                    line.indent > indent
+                        || matches!(self.first(line), "then" | "else") && line.indent >= keyword
+                }) {
+                    *index += 1;
+                }
+                self.tree.problems.truncate(reported);
+            }
+            if *index > first {
+                end = lines[*index - 1].end;
+            }
+            result
+        } else if self.peek() == "for" {
             self.for_expression(lines, index, indent, depth)
         } else {
             self.expr(0, 0)
@@ -916,6 +932,98 @@ impl Parser<'_> {
                 self.recover(problem, start, end)
             }
         })
+    }
+
+    /// Extend the current range over the next lines that continue it.
+    fn continue_lines(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        continues: impl Fn(Line, &str) -> bool,
+    ) {
+        let mut pipe_indent = None;
+        while let Some(&line) = lines.get(*index) {
+            let first = self.first(line);
+            if !continues(line, first) {
+                break;
+            }
+            if first == "→" {
+                let expected = *pipe_indent.get_or_insert(line.indent);
+                if line.indent != expected {
+                    self.report(
+                        line.start,
+                        format!("expected a leading '→' in column {}", expected + 1),
+                    );
+                }
+            }
+            *index += 1;
+            self.end = line.end;
+        }
+    }
+
+    /// An `if` that starts a statement or an arm, so its arms can be blocks.
+    fn if_expression(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        mut layout: Conditional,
+        depth: usize,
+    ) -> Parsed {
+        self.check_depth(depth)?;
+        let mut children = vec![self.leaf()];
+        self.pipeline_lines(lines, index, layout.indent);
+        children.push(self.expr(0, depth + 1)?);
+        for word in ["then", "else"] {
+            if self.pos == self.end
+                && let Some(&line) = lines.get(*index)
+                && self.first(line) == word
+                && line.indent >= layout.keyword
+            {
+                *index += 1;
+                self.range(line.start, line.end);
+                layout.row = line.indent;
+            }
+            children.push(self.expect(word)?);
+            children.push(self.if_arm(lines, index, layout, depth + 1)?);
+        }
+        Ok(self.branch(NodeKind::If, children))
+    }
+
+    fn if_arm(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        layout: Conditional,
+        depth: usize,
+    ) -> Parsed {
+        let block = lines.get(*index).filter(|line| line.indent > layout.row);
+        let node = match self.peek() {
+            _ if self.pos == self.end => {
+                let Some(line) = block else {
+                    return Err(self.error("expected an expression"));
+                };
+                self.suite(lines, index, line.indent, depth)
+            }
+            "match" => self.match_expression(lines, index, layout.row, depth)?,
+            "for" => self.for_expression(lines, index, layout.row, depth)?,
+            "if" => return self.if_expression(lines, index, layout, depth),
+            _ => {
+                self.pipeline_lines(lines, index, layout.indent);
+                return self.expr(0, depth);
+            }
+        };
+        // The nested suite consumed whole lines.
+        if let Some(last) = index.checked_sub(1) {
+            let end = lines[last].end;
+            self.range(end, end);
+        }
+        Ok(node)
+    }
+
+    fn pipeline_lines(&mut self, lines: &[Line], index: &mut usize, indent: usize) {
+        self.continue_lines(lines, index, |line, first| {
+            first == "→" && line.indent > indent
+        });
     }
 
     fn match_expression(
@@ -996,7 +1104,7 @@ impl Parser<'_> {
         {
             self.suite(lines, index, next.indent, depth)
         } else {
-            self.statement_expr(lines, index, line.indent, depth)
+            self.statement_expr(lines, index, line.indent, line.indent + 1, depth)
         };
         children.push(body);
         Ok(self.branch(NodeKind::MatchArm, children))
@@ -1035,6 +1143,17 @@ impl Parser<'_> {
 }
 
 const MAX_DEPTH: usize = 96;
+
+/// The columns that decide which lines belong to an `if`.
+#[derive(Clone, Copy)]
+struct Conditional {
+    /// The column of the statement's line. Pipelines continue deeper than it.
+    indent: usize,
+    /// The first column where a `then` or `else` line can start.
+    keyword: usize,
+    /// The column of the line with the last keyword. Blocks are deeper than it.
+    row: usize,
+}
 
 impl Parser<'_> {
     fn binding_head(&self) -> bool {
@@ -1512,7 +1631,7 @@ fn glyph(word: &str) -> bool {
     matches!(word, "∏" | "↑" | "⍖" | "⍏" | "⊕")
 }
 
-fn infix(word: &str) -> Option<(u8, NodeKind)> {
+pub(crate) fn infix(word: &str) -> Option<(u8, NodeKind)> {
     Some(match word {
         "→" => (1, NodeKind::Pipeline),
         "∨" | "||" | "or" => (2, NodeKind::Or),

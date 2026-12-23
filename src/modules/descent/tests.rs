@@ -339,3 +339,23 @@ fn endless_through_a_captured_function_in_an_f_string() {
         "loop(t: Tree) → String ←\n  g ← loop\n  h ← x ↦ f\"{g(x)}\"\n  loopDecreasing(n ↦ Stop(h(t)), 1)",
     ));
 }
+
+/// A block's bindings end with its arm, so the other arm does not see them.
+#[test]
+fn a_block_in_an_if_arm_is_followed() {
+    accepted(
+        "f(ts: Seq Int, n: Int) → Int ← match ts\n  [] → n\n  [_, ..rest] →\n    if n > 3 then\n      m ← n - 1\n      f(rest, m)\n    else\n      m ← n + 1\n      f(rest, m)\n",
+    );
+    // A checked recursive call as the first line of a block.
+    let checked = |part| {
+        format!(
+            "f(ts: Seq Int, n: Int) → Result Int String ← match ts\n  [] → Ok(n)\n  [_, ..rest] →\n    if n > 3 then Ok(0)\n    else\n      f({part}, n)?\n      Ok(n)\n"
+        )
+    };
+    accepted(&checked("rest"));
+    refused(&checked("ts"), "");
+    refused(
+        "f(ts: Seq Int, n: Int) → Int ← match ts\n  [] → n\n  [_, ..rest] →\n    if n > 3 then\n      m ← rest\n      f(m, n)\n    else\n      m ← ts\n      f(m, n)\n",
+        "",
+    );
+}

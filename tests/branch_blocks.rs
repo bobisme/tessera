@@ -1,0 +1,730 @@
+//! Names bound inside an `if` arm, by a lambda or by a line of a block, in the
+//! interpreter, stock Rust and packaged Cranelift and LLVM builds (bn-1qn6e).
+
+use std::{fs, path::Path, process::Command};
+
+/// A name, a program from Int to a result, and the output for some inputs.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const CASES: &[Case] = &[
+    (
+        "lambda-below-if",
+        "g(n) ←\n  if n = 0 then [\"a\"]\n  else map(name ↦ name, [\"b\"])\nmain(k) : Int → Seq String ← g(k)\n",
+        &[("0", "[\"a\"]"), ("1", "[\"b\"]")],
+    ),
+    (
+        "block-in-helper",
+        "g(k) ←\n  if k > 7 then \"x\"\n  else\n    a ← f\"{k}\"\n    f\"{a}!\"\nmain(k) : Int → String ← g(k)\n",
+        &[("9", "\"x\""), ("3", "\"3!\"")],
+    ),
+    (
+        "chain",
+        "main(k) : Int → Int ←\n  if k = 1 then\n    a ← 10\n    a + k\n  else if k = 2 then\n    a ← 20\n    a + k\n  else\n    a ← 30\n    a + k\n",
+        &[("1", "11"), ("2", "22"), ("3", "33")],
+    ),
+    (
+        "nested",
+        "main(k) : Int → Int ←\n  if k > 1 then\n    a ← k\n    if a > 2 then\n      b ← a * 10\n      b + a\n    else\n      b ← a * 100\n      b + a\n  else\n    b ← 1\n    b\n",
+        &[("1", "1"), ("2", "202"), ("3", "33")],
+    ),
+    (
+        // The name is free again after the `if`.
+        "bound",
+        "main(k) : Int → Int ←\n  r ← if k = 1 then 0\n    else\n      a ← k\n      a * 2\n  a ← 100\n  a + r\n",
+        &[("1", "100"), ("2", "104")],
+    ),
+    (
+        "match-in-arm",
+        "main(k) : Int → Int ←\n  if k = 1 then match k\n    1 → 5\n    _ → 6\n  else\n    match k\n      2 →\n        b ← map(a ↦ a * k, [k])\n        b[0]\n      _ → if k > 5 then 7\n        else\n          c ← k\n          c * 100\n",
+        &[("1", "5"), ("2", "4"), ("3", "300"), ("6", "7")],
+    ),
+    (
+        "pipelines",
+        "main(k) : Int → Int ←\n  if k = 1 then [1]\n    → map(a ↦ a + 5)\n    → sum\n  else [k]\n    → map(a ↦ a + 7)\n    → sum\n",
+        &[("1", "6"), ("2", "9")],
+    ),
+    (
+        "tuple-pattern",
+        "main(k) : Int → Int ←\n  if k = 1 then 0\n  else\n    (a, b) ← (k, 10)\n    a * b\n",
+        &[("1", "0"), ("2", "20")],
+    ),
+    (
+        "partial-application",
+        "add(a, b) ← a + b\ntwice(f, x) ← f(f(x))\ng(k, f) ←\n  if k = 1 then f(0)\n  else\n    h ← add(k)\n    twice(h, f(0)) + map(a ↦ a, [k])[0]\nmain(k) : Int → Int ←\n  a ← 7\n  g(k, x ↦ x + a)\n",
+        &[("1", "7"), ("2", "13")],
+    ),
+    (
+        // `a` in the lambda is the caller's, although the block that calls it
+        // binds another `a`.
+        "same-name-in-caller",
+        "g(f) ←\n  if f(0) > 100 then 0\n  else\n    a ← 1\n    f(a)\nmain(k) : Int → Int ←\n  a ← k\n  g(x ↦ x * 10 + a)\n",
+        &[("7", "17"), ("101", "0")],
+    ),
+    (
+        // The parameter hides each outer name.
+        "hiding-lambdas",
+        "inc(x) ← x + 1\nmain(k) : Int → Seq Int ←\n  a ← 5\n  if k > 7 then [inc(a)]\n  else map(k ↦ k * 2, map(a ↦ a, map(inc ↦ inc + a, [k])))\n",
+        &[("9", "[6]"), ("3", "[16]")],
+    ),
+    (
+        "contract",
+        "g(k) : Int → Int\n  spec\n    requires k > 0\n    ensures result ≥ 0\n  ←\n    if k = 1 then 0\n    else\n      a ← k - 3\n      map(b ↦ b * a, [2])[0]\nmain(k) : Int → Int ← g(k)\n",
+        &[("1", "0"), ("4", "2")],
+    ),
+];
+
+/// An arm that is one expression on the next line. Some stand
+/// where a block cannot, or continue to the left of where they start.
+const ONE_EXPRESSION: &[(&str, &str)] = &[
+    ("  if k = 0 then\n    1\n  else\n    k * 2\n", "4"),
+    (
+        "  if k = 0 then 1\n  else\n    if k = 1 then 2\n    else 3\n",
+        "3",
+    ),
+    ("  if k = 0 then 1\n  else\n    k +\n    1\n", "3"),
+    ("  if k = 0 then 1\n  else\n    k\n    + 1\n", "3"),
+    ("  r ← if k = 0 then 1\n  else\n  k\n  r + 1\n", "3"),
+    ("  sum([if k = 0 then 1 else\n    k,\n    5])\n", "7"),
+    ("  a ← 2 + if k = 0 then 1 else\n    k\n  a + 1\n", "5"),
+    ("  if k = 0 then 1\n  else\n      [k]\n    → sum\n", "2"),
+    (
+        "  if k = 0 then 1\n  else\n      k\n      + 5\n    + 1\n",
+        "8",
+    ),
+    (
+        "  if k = 0 then 1\n  else\n      if k = 1 then 2\n      else 3\n    + 1\n",
+        "4",
+    ),
+    (
+        "  if k = 0 then 1\n  else\n      sum([k,\n      5])\n    + 1\n",
+        "8",
+    ),
+    ("  sum([if k = 0 then 1 else\n    k\n    , 5])\n", "7"),
+];
+
+/// Every statement that a body allows before its last line. `#` numbers the
+/// names, since both uses are in one block.
+const STATEMENTS: &[(&str, &str)] = &[
+    ("name", "a# ← k * 3\nn# ← a# + 1"),
+    ("tuple", "(p#, (q#, _)) ← (k, (2, 3))\nn# ← p# * q#"),
+    ("record", "⟨u: u# ∥ v: v#⟩ ← ⟨u: k ∥ v: 2⟩\nn# ← u# - v#"),
+    ("wildcard", "_ ← quotient(10, k - 3)\nn# ← 1"),
+    ("lambda", "f# ← x ↦ x * k\nn# ← f#(2)"),
+    (
+        "long-lambda",
+        "f# ← x ↦\n  if x > 4 then\n    y ← x * k\n    y + 1\n  else\n    y ← x - k\n    y * 2\nn# ← f#(3) + f#(5)",
+    ),
+    (
+        "lambda-match",
+        "f# ← x ↦ match x\n  3 → if k > 3 then 1\n    else\n      z ← k * x\n      z\n  _ → x\nn# ← f#(3) + f#(5)",
+    ),
+    ("checked", "small(k * 2)?\nn# ← 1"),
+    ("checked-pipeline", "k + 1\n  → small?\nn# ← 2"),
+    ("checked-binding", "n# ← small(k + 2)?"),
+    (
+        "loop",
+        "for x in [k,2]\n  _ ← quotient(6, x - 4)\n  ()\nn# ← 3",
+    ),
+    (
+        "if-value",
+        "n# ← if k > 4 then\n    small(k + 1)?\n    c ← k\n    c + 1\n  else 9",
+    ),
+    (
+        "match-value",
+        "n# ← match k\n  2 →\n    small(k)?\n    7\n  _ → 8",
+    ),
+];
+
+const HELPER: &str =
+    "small(n) : Int → Result Int String ← if n < 12 then Ok(n + 1) else Err(f\"{n} is large\")\n";
+
+fn indented(text: &str, columns: usize) -> String {
+    let pad = " ".repeat(columns);
+    text.lines().map(|line| format!("{pad}{line}\n")).collect()
+}
+
+/// A block with the statement as its first line and as a later one.
+fn block(statement: &str, tag: usize) -> String {
+    let first = statement.replace('#', "1");
+    let later = statement.replace('#', "2");
+    format!("{first}\nm ← n1 + {tag}\n{later}\nOk(m * 100 + n2)")
+}
+
+/// The block in `then`, `else if`, `else` and nested arms, chosen by `k`, and
+/// the same blocks as the bodies of functions.
+fn placed(statement: &str) -> [String; 2] {
+    let arm = |tag, columns| indented(&block(statement, tag), columns);
+    let main = "main(k) : Int → Result Int String ←\n";
+    let arms = [
+        format!("{HELPER}{main}  if k < 2 then\n{}", arm(1, 4)),
+        format!("  else if k < 4 then\n{}", arm(2, 4)),
+        format!("  else\n    if k < 6 then\n{}", arm(3, 6)),
+        format!(
+            "    else match k\n      6 → if k > 6 then Ok(0)\n        else\n{}",
+            arm(4, 10)
+        ),
+        format!("      _ →\n{}", arm(5, 8)),
+    ];
+    let mut bodies = HELPER.to_owned();
+    for tag in 1..=5 {
+        bodies += &format!("g{tag}(k) : Int → Result Int String ←\n{}", arm(tag, 2));
+    }
+    bodies += main;
+    bodies += "  if k < 2 then g1(k) else if k < 4 then g2(k) else if k < 6 then g3(k) else if k = 6 then g4(k) else g5(k)\n";
+    [arms.concat(), bodies]
+}
+
+const KEYS: [&str; 10] = ["-1", "0", "1", "2", "3", "4", "5", "6", "7", "11"];
+
+/// The block as the body of a function, and as the body of a lambda.
+fn in_lambda(statement: &str) -> [String; 2] {
+    let main = "main(k) : Int → Result Int String ←\n";
+    let block = block(statement, 1);
+    [
+        format!("{HELPER}{main}  h ← w ↦\n{}  h(0)\n", indented(&block, 4)),
+        format!("{HELPER}{main}{}", indented(&block, 2)),
+    ]
+}
+
+/// Each place of a block: the lines before it, its column and the lines after.
+const PLACES: &[(&str, &str, usize, &str)] = &[
+    ("body", "", 2, ""),
+    ("match", "  match k\n    0 → Ok(0)\n    _ →\n", 6, ""),
+    ("first arm", "  match k\n    2 →\n", 6, "    _ → Ok(0)\n"),
+    ("then", "  if k = 2 then\n", 4, "  else Ok(0)\n"),
+    ("else", "  if k = 0 then Ok(0)\n  else\n", 4, ""),
+    (
+        "else if",
+        "  if k = 0 then Ok(0)\n  else if k = 2 then\n",
+        4,
+        "  else Ok(0)\n",
+    ),
+    (
+        "bound if",
+        "  r ← if k = 0 then Ok(0)\n    else\n",
+        6,
+        "  r\n",
+    ),
+    ("lambda", "  h ← w ↦\n", 4, "  h(0)\n"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Found {
+    Value(&'static str),
+    /// A line right or left of its block.
+    Misplaced,
+    Unused,
+    NoFinal,
+    Reused,
+    Tab,
+}
+
+/// Lines with their columns relative to the block, what a run for 2 finds, and
+/// the line of the block that an error names.
+type Layout = (&'static str, &'static [(isize, &'static str)], Found, usize);
+
+const LAYOUTS: &[Layout] = &[
+    (
+        "deep binding",
+        &[(0, "a ← k"), (2, "b ← a"), (0, "Ok(b)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "deep final",
+        &[(0, "a ← k"), (2, "Ok(a)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "deep checked",
+        &[(0, "a ← k"), (2, "small(a)?"), (0, "Ok(a)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "deep after checked",
+        &[(0, "small(k)?"), (2, "Ok(k)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "deep binding after checked",
+        &[(0, "small(k)?"), (1, "a ← k"), (0, "Ok(a)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "shallow binding",
+        &[(0, "a ← k"), (-1, "b ← a"), (0, "Ok(b)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "shallow final",
+        &[(0, "a ← k"), (-1, "Ok(a)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "shallow after checked",
+        &[(0, "small(k)?"), (-1, "Ok(k)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "shallow binding after checked",
+        &[(0, "small(k)?"), (-1, "a ← k"), (0, "Ok(a)")],
+        Found::Misplaced,
+        2,
+    ),
+    (
+        "shallow after for",
+        &[(0, "for x in [k]"), (2, "()"), (-1, "Ok(k)")],
+        Found::Misplaced,
+        3,
+    ),
+    (
+        "unused first",
+        &[(0, "k + 1"), (0, "Ok(k)")],
+        Found::Unused,
+        1,
+    ),
+    (
+        "unused later",
+        &[(0, "a ← k"), (0, "a + 1"), (0, "Ok(a)")],
+        Found::Unused,
+        2,
+    ),
+    (
+        "unused call",
+        &[(0, "small(k)"), (0, "Ok(k)")],
+        Found::Unused,
+        1,
+    ),
+    (
+        "unused before binding",
+        &[(0, "k + 1"), (0, "a ← k"), (0, "Ok(a)")],
+        Found::Unused,
+        1,
+    ),
+    ("only a binding", &[(0, "a ← k")], Found::NoFinal, 1),
+    (
+        "binding last",
+        &[(0, "small(k)?"), (0, "a ← k")],
+        Found::NoFinal,
+        2,
+    ),
+    (
+        "reused parameter",
+        &[(0, "k ← 1"), (0, "Ok(k)")],
+        Found::Reused,
+        1,
+    ),
+    (
+        "reused in block",
+        &[(0, "a ← 1"), (0, "a ← 2"), (0, "Ok(a)")],
+        Found::Reused,
+        2,
+    ),
+    (
+        "reused in pattern",
+        &[
+            (0, "a ← 1"),
+            (0, "small(a)?"),
+            (0, "(a, b) ← (1, 2)"),
+            (0, "Ok(a)"),
+        ],
+        Found::Reused,
+        3,
+    ),
+    ("tab", &[(0, "a ← k"), (0, "\tOk(a)")], Found::Tab, 2),
+    (
+        "bracket deeper",
+        &[(0, "a ← sum([k,"), (2, "1])"), (0, "Ok(a)")],
+        Found::Value("Ok(3)"),
+        0,
+    ),
+    (
+        "bracket in column",
+        &[(0, "a ← sum([k,"), (0, "1])"), (0, "Ok(a)")],
+        Found::Value("Ok(3)"),
+        0,
+    ),
+    (
+        "bracket shallower",
+        &[(0, "a ← sum([k,"), (-1, "1])"), (0, "Ok(a)")],
+        Found::Value("Ok(3)"),
+        0,
+    ),
+    (
+        "bracket in checked",
+        &[(0, "small("), (-1, "k)?"), (0, "Ok(k)")],
+        Found::Value("Ok(2)"),
+        0,
+    ),
+    (
+        "operator line",
+        &[(0, "a ← k"), (2, "+ 1"), (0, "Ok(a)")],
+        Found::Value("Ok(3)"),
+        0,
+    ),
+];
+
+/// Cells that differ, with the bone that says so.
+const DIFFERENT: &[(&str, &str, Found, usize, &str)] = &[
+    ("body", "bracket shallower", Found::Misplaced, 2, "bn-250tn"),
+    (
+        "body",
+        "bracket in checked",
+        Found::Misplaced,
+        2,
+        "bn-250tn",
+    ),
+];
+
+/// Layouts that must fail, with part of the message.
+const REFUSED: &[(&str, &str)] = &[
+    (
+        "  r ← if k = 1 then 0 else\n    a ← k\n    a\n  r + a\n",
+        "unknown name 'a'",
+    ),
+    (
+        "  if k = 1 then\n    a ← 1\n    a\n  else a\n",
+        "unknown name 'a'",
+    ),
+    (
+        "  a ← 5\n  if k = 1 then 0\n  else\n    a ← 6\n    a\n",
+        "duplicate binding a",
+    ),
+    (
+        "  if k = 1 then 0 else\n    a ← k\n    a\n  + 1\n",
+        "'+' cannot continue an if that ends with a block",
+    ),
+    (
+        "  if k = 1 then 0\n  else\n  a ← k\n  a\n",
+        "expected an indented block after 'else'",
+    ),
+    (
+        "  1 + if k = 1 then 0 else\n    a ← k\n    a\n",
+        "needs an if that starts its statement",
+    ),
+    (
+        "  (if k = 1 then 0 else\n    a ← k\n    a)\n",
+        "needs an if that starts its statement",
+    ),
+    (
+        "  if k = 1 then 0\n  else\n    a ← k\n",
+        "expected the final expression of this block",
+    ),
+    (
+        "  if k = 1 then 0\n  else\n    k + 1\n    k\n",
+        "line 4: the value of this line is not used",
+    ),
+    (
+        "  if k = 1 then\n    a ← k\n    a + 1\n    a\n  else 0\n",
+        "line 4: the value of this line is not used",
+    ),
+    (
+        "  if k = 1 then 0\n  else if k = 2 then\n    if k > 1 then 5\n    else 6\n    k\n  else 7\n",
+        "line 4: the value of this line is not used",
+    ),
+    (
+        "  1 + if k = 1 then 0 else\n    k\n    k + 1\n",
+        "needs an if that starts its statement",
+    ),
+    (
+        "  (if k = 1 then 0 else\n    k + 1\n    k)\n",
+        "needs an if that starts its statement",
+    ),
+    // The syntax problem, not the parameter that it hides.
+    (
+        "  fold((s, x) ↦ s + (if x > 7 then 0 else\n    c ← 1\n    c), 0, [k])\n",
+        "line 3: expected ')'",
+    ),
+];
+
+fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    (output.status.success(), text.trim().to_owned())
+}
+
+fn check(dir: &Path, name: &str, cases: &[(&str, &str)]) {
+    for (input, expected) in cases {
+        fs::write(dir.join("input"), input).unwrap();
+        let (_, found) = tessera(dir, &["run", "main.tes", "input"]);
+        assert_eq!(found, format!("⟨result: {expected}⟩"), "{name} {input}");
+    }
+}
+
+#[test]
+fn names_in_an_arm_are_bound_and_survive_formatting() {
+    for (name, source, cases) in CASES {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let file = dir.join("main.tes");
+        fs::write(&file, source).unwrap();
+        check(dir, name, cases);
+        let (formatted, text) = tessera(dir, &["fmt", "main.tes"]);
+        assert!(formatted, "{name}: {text}");
+        assert_eq!(&fs::read_to_string(&file).unwrap(), source, "{name}");
+    }
+}
+
+#[test]
+fn a_block_that_formatting_moves_keeps_its_meaning() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = "main(k) : Int → Int ←\n   r ← if k = 1 then\n            a ← 10\n            a + k\n        else\n             a ← sum(\n    [k,\n   20])\n             a\n   r * 2\n";
+    fs::write(dir.join("main.tes"), source).unwrap();
+    let cases = [("1", "22"), ("2", "44")];
+    check(dir, "before", &cases);
+    let (formatted, text) = tessera(dir, &["fmt", "main.tes"]);
+    assert!(formatted, "{text}");
+    check(dir, "after", &cases);
+    let once = fs::read_to_string(dir.join("main.tes")).unwrap();
+    assert!(once.contains("\n    else\n      a ← sum("), "{once}");
+}
+
+#[test]
+fn a_layout_that_does_not_fit_is_explained() {
+    for (body, expected) in REFUSED {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!("main(k) : Int → Int ←\n{body}");
+        fs::write(dir.path().join("main.tes"), &source).unwrap();
+        fs::write(dir.path().join("input"), "2").unwrap();
+        let (ran, text) = tessera(dir.path(), &["run", "main.tes", "input"]);
+        assert!(!ran && text.contains(expected), "{source}{text}");
+    }
+}
+
+#[test]
+fn an_arm_of_one_expression_can_start_on_the_next_line() {
+    for (body, expected) in ONE_EXPRESSION {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!("main(k) : Int → Int ←\n{body}");
+        fs::write(dir.path().join("main.tes"), &source).unwrap();
+        check(dir.path(), &source, &[("2", expected)]);
+    }
+}
+
+/// The value of a run, or the message of its failure without its place.
+fn outcome(dir: &Path) -> (bool, String) {
+    let (ran, text) = tessera(dir, &["run", "main.tes", "input"]);
+    let first = text.lines().next().unwrap_or_default();
+    let message = first.rsplit_once(".tes:").map_or(first, |(_, rest)| {
+        rest.split_once(": ").map_or(rest, |(_, message)| message)
+    });
+    (ran, message.to_owned())
+}
+
+#[test]
+fn every_statement_means_the_same_in_every_place() {
+    let mut outcomes = std::collections::BTreeSet::new();
+    for (name, statement) in STATEMENTS {
+        for pair in [placed(statement), in_lambda(statement)] {
+            let [arms, bodies] = pair.map(|source| {
+                let dir = tempfile::tempdir().unwrap();
+                let file = dir.path().join("main.tes");
+                fs::write(&file, &source).unwrap();
+                let (formatted, text) = tessera(dir.path(), &["fmt", "main.tes"]);
+                assert!(formatted, "{name}: {text}\n{source}");
+                let after = fs::read_to_string(&file).unwrap();
+                assert_eq!(after, source, "{name}");
+                KEYS.map(|key| {
+                    fs::write(dir.path().join("input"), key).unwrap();
+                    outcome(dir.path())
+                })
+            });
+            assert_eq!(arms, bodies, "{name}");
+            assert!(arms.iter().any(|(ran, _)| *ran), "{name}: {arms:?}");
+            outcomes.extend(arms);
+        }
+    }
+    // Values, checked calls that return early, and failures of a wildcard and
+    // of a loop are all among them.
+    for part in ["Ok(", "is large", "division by zero"] {
+        assert!(
+            outcomes.iter().any(|(_, text)| text.contains(part)),
+            "{part}: {outcomes:?}"
+        );
+    }
+}
+
+/// What a run found, and the line that an error names.
+fn found(text: &str) -> (Found, usize) {
+    let messages = [
+        ("expected this line in the same column", Found::Misplaced),
+        // The module reader sees these first in the body of a function.
+        ("expected an indented body below '←'", Found::Misplaced),
+        ("duplicate local", Found::Reused),
+        ("duplicate binding", Found::Reused),
+        ("the value of this line is not used", Found::Unused),
+        (
+            "expected the final expression of this block",
+            Found::NoFinal,
+        ),
+        ("tabs in indentation", Found::Tab),
+    ];
+    let (_, found) = messages
+        .into_iter()
+        .find(|(message, _)| text.contains(message))
+        .unwrap_or_else(|| panic!("another failure: {text}"));
+    let place = text.split_once("main.tes:").unwrap().1;
+    let place = place.strip_prefix("line ").unwrap_or(place);
+    (found, place.split(':').next().unwrap().parse().unwrap())
+}
+
+#[test]
+fn a_layout_means_the_same_in_every_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(dir.join("input"), "2").unwrap();
+    let mut different = 0;
+    for &(place, before, column, after) in PLACES {
+        for &(name, lines, expected, line) in LAYOUTS {
+            let head = format!("{HELPER}main(k) : Int → Result Int String ←\n{before}");
+            let block: String = lines
+                .iter()
+                .map(|&(offset, text)| match text.strip_prefix('\t') {
+                    Some(text) => format!("\t{text}\n"),
+                    None => {
+                        let column = column.checked_add_signed(offset).unwrap();
+                        format!("{}{text}\n", " ".repeat(column))
+                    }
+                })
+                .collect();
+            let source = format!("{head}{block}{after}");
+            fs::write(dir.join("main.tes"), &source).unwrap();
+            let cell = DIFFERENT
+                .iter()
+                .find(|cell| (cell.0, cell.1) == (place, name));
+            let (expected, line) = cell.map_or((expected, line), |cell| (cell.2, cell.3));
+            different += usize::from(cell.is_some());
+            let (ran, text) = tessera(dir, &["run", "main.tes", "input"]);
+            if let Found::Value(value) = expected {
+                assert_eq!(
+                    text,
+                    format!("⟨result: {value}⟩"),
+                    "{place}, {name}\n{source}"
+                );
+                continue;
+            }
+            assert!(!ran, "{place}, {name}: {text}\n{source}");
+            let line = line + head.lines().count();
+            assert_eq!(
+                found(&text),
+                (expected, line),
+                "{place}, {name}: {text}\n{source}"
+            );
+        }
+    }
+    assert_eq!(different, DIFFERENT.len());
+}
+
+/// The program of bn-1qn6e, in the interpreter and a stock build.
+#[test]
+fn a_lambda_in_a_partial_application_keeps_its_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = "use std.task as task\n\none(unit) : Unit → Int ← 1\n\nrun(body, unit) ← body(())\n\nmain(n) : Int → Int ←\n  if n = 0 then task.scope(run(other ↦ task.scope(one)))\n  else 2\n";
+    fs::write(dir.join("main.tes"), source).unwrap();
+    check(dir, "tasks", &[("0", "1"), ("1", "2")]);
+    let (built, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    assert!(built, "{text}");
+    for (input, expected) in [("0", "⟨result: 1⟩"), ("1", "⟨result: 2⟩")] {
+        fs::write(dir.join("input"), input).unwrap();
+        let output = Command::new(dir.join("program"))
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+    }
+}
+
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[path = "support/packaged.rs"]
+mod packaged;
+
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+fn names_in_an_arm_match_in_every_build() {
+    let packaged = packaged::Packaged::new();
+    packaged::each(CASES, |(name, source, cases)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = cases.iter().map(|&(input, _)| ("", input)).collect();
+        for run in packaged.compare(&program, &inputs) {
+            assert!(run.status.success(), "{name}: {run:?}");
+        }
+    });
+}
+
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+fn every_statement_in_an_arm_matches_in_every_build() {
+    let packaged = packaged::Packaged::new();
+    let inputs = KEYS.map(|key| ("", key));
+    packaged::each(STATEMENTS, |(name, statement)| {
+        let [arms, _] = placed(statement);
+        packaged.compare(&packaged.program(name, &arms), &inputs);
+    });
+}
+
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+fn every_statement_in_a_lambda_matches_in_every_build() {
+    let packaged = packaged::Packaged::new();
+    let inputs = KEYS.map(|key| ("", key));
+    packaged::each(STATEMENTS, |(name, statement)| {
+        let [lambda, _] = in_lambda(statement);
+        packaged.compare(&packaged.program(name, &lambda), &inputs);
+    });
+}
+
+#[cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+fn a_checked_effect_can_start_an_arm_in_every_build() {
+    let packaged = packaged::Packaged::new();
+    let source = "use std.io (tryPrint)\nmain(k) : Int → Result Int IOError ←\n  if k = 0 then Ok(0)\n  else if k = 1 then\n    tryPrint(\"one\")?\n    Ok(k)\n  else\n    tryPrint(\"first\")?\n    n ← k + 1\n    tryPrint(f\"later {n}\")?\n    Ok(n)\n";
+    let mut program = packaged.program("effects", source);
+    program.effects = true;
+    let runs = packaged.compare(&program, &[("", "0"), ("", "1"), ("", "2")]);
+    for (run, printed) in runs.iter().zip(["", "one\n", "first\nlater 3\n"]) {
+        let text = packaged::text(&run.stdout);
+        assert!(run.status.success() && text.starts_with(printed), "{run:?}");
+    }
+}

@@ -40,6 +40,15 @@ fn documented_examples() {
     );
     let reciprocal = snippets.next().unwrap();
     assert_eq!(reciprocal.run_scalars("0", false).unwrap().0, "⟨result: 0⟩");
+    let block = snippets.next().unwrap();
+    assert_eq!(
+        block.run_scalars("9", false).unwrap().0,
+        r#"⟨result: "large"⟩"#
+    );
+    assert_eq!(
+        block.run_scalars("3", false).unwrap().0,
+        r#"⟨result: "3!"⟩"#
+    );
     assert_eq!(
         snippets.next().unwrap().run(&[1, 2, 3]).unwrap(),
         "⟨fourth: [1, 16, 81], meanSquared: 4⟩"

@@ -238,7 +238,7 @@ impl<'a> Parser<'a> {
                 p.bind_lists(&pending)?;
                 generated.push(start..p.graph.nodes.len());
                 p.until(end, |p| {
-                    let value = p.body_expression(None)?;
+                    let value = p.body_expression(arm_indent)?;
                     p.scalar_value(value, &span)
                 })
             })?;

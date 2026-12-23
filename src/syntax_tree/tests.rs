@@ -192,3 +192,38 @@ fn axis_labels_and_dimension_products_parse() {
         assert_eq!(crate::format::format(source).unwrap(), source);
     }
 }
+
+#[test]
+fn if_arms_are_expressions_or_suites() {
+    let tree = clean(concat!(
+        "f(x) ←\n",
+        "  if x then\n",
+        "    a ← 1\n",
+        "    a\n",
+        "  else if y then 2\n",
+        "  else z\n",
+        "    → g\n",
+    ));
+    assert_eq!(
+        shape(&tree, tree.root),
+        concat!(
+            "(File (Definition f (Parameters ( x )) ← (Suite ",
+            "(If if x then (Suite (Binding a ← 1) a) else ",
+            "(If if y then 2 else (Pipeline z → g))))))"
+        )
+    );
+    // Each names the line at fault once.
+    for (source, line) in [
+        ("f(x) ←\n  if x then 1\n  2\n", 1),
+        ("f(x) ←\n  if x then\n    a ← 1\n    a\n  b\n", 3),
+        ("f(x) ←\n  if x then 1\n  else\n  2\n", 2),
+        ("f(x) ← if x then 1\n  else 2\n  3\n", 2),
+    ] {
+        let problems = parse(source).problems;
+        assert_eq!(
+            problems.first().map(|p| p.line),
+            Some(line),
+            "{source}{problems:?}"
+        );
+    }
+}

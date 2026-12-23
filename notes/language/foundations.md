@@ -63,7 +63,9 @@ After a header accept a hanging type beginning `:`, continued by `×` or
 `→`, then optional `effects` and `spec` blocks in that order, then exactly
 one `←`. A body can start there
 or one level deeper. A leading pipeline arrow continues the preceding
-expression at a deeper indent. Report a misaligned `←` at the arrow
+expression at a deeper indent. A `then` or `else` line can align with its
+statement or be deeper. After either word, a deeper line starts an arm that
+is a suite, if the `if` starts its statement or arm. Report a misaligned `←` at the arrow
 with the expected column. A `requires` outside `spec` is invalid.
 
 Tightest first: field/index/call, postfix `²` and propagation `?`, unary

@@ -42,12 +42,11 @@ effect(k) ←
   else must("must")
 
 ## All effects that report a failure as a value, or one that stops the program.
-## `reported` is a function because a branch loses its names (bn-1qn6e).
-reported(unit) : Unit → String ←
-  a ← f"{effect(0)}, {effect(1)}, {effect(2)}, {effect(3)}"
-  f"{a}, {effect(4)}, {effect(5)}, {effect(6)}, {effect(7)}"
-
-several(k, unit) ← if k > 7 then effect(k) else reported(())
+several(k, unit) ←
+  if k > 7 then effect(k)
+  else
+    a ← f"{effect(0)}, {effect(1)}, {effect(2)}, {effect(3)}"
+    f"{a}, {effect(4)}, {effect(5)}, {effect(6)}, {effect(7)}"
 
 rightsOf(n) ←
   if n = 0 then ["io.stdout", "io.stderr", "fs.read", "cli.args"]

@@ -855,8 +855,13 @@ fn resolve_in<'a>(
 
     // `match` subjects in scope: (indentation, indentation of its arms).
     let mut matches: Vec<(usize, Option<usize>)> = vec![];
-    // Arms in scope: (pattern start, pattern bindings).
+    // Arms in scope: (start, bindings). The arm of a `match` starts at its
+    // pattern, and a block after `then` or `else` at its first token.
     let mut arms: Vec<(Span, HashMap<&str, usize>)> = vec![];
+    // The columns that end these arms, which for a block is its keyword's line.
+    let mut arm_ends: Vec<usize> = vec![];
+    // Brackets open at the start of a line, whose column then means nothing.
+    let mut open = 0usize;
     let mut lambda_parameters = Vec::new();
     let mut loops: Vec<(usize, Span, HashMap<&str, usize>)> = vec![];
     for (l, line) in lines.iter().enumerate().skip(body.0) {
@@ -874,9 +879,18 @@ fn resolve_in<'a>(
             _ => line[0].span.start,
         };
         let whole = from == 0;
-        while loops
-            .last()
-            .is_some_and(|(parent, _, _)| line_indent <= *parent)
+        let dedents = open == 0;
+        for t in line.iter().filter(|t| t.kind == Lex::Symbol) {
+            match t.text {
+                "(" | "[" | "⟨" => open += 1,
+                ")" | "]" | "⟩" => open = open.saturating_sub(1),
+                _ => {}
+            }
+        }
+        while dedents
+            && loops
+                .last()
+                .is_some_and(|(parent, _, _)| line_indent <= *parent)
         {
             loops.pop();
         }
@@ -884,11 +898,12 @@ fn resolve_in<'a>(
             (line[k].text == "for" && line[k + 2].text == "in" && name(&line[k + 1]))
                 .then_some(k + 1)
         });
-        if whole {
+        if whole && dedents {
             while matches.last().is_some_and(|&(m, _)| indent <= m) {
                 matches.pop();
             }
-            while arms.last().is_some_and(|(a, _)| indent <= a.start) {
+            while arm_ends.last().is_some_and(|&end| indent <= end) {
+                arm_ends.pop();
                 arms.pop();
             }
         }
@@ -912,6 +927,7 @@ fn resolve_in<'a>(
             }
             if pattern > 0 {
                 arms.push((first.span, HashMap::new()));
+                arm_ends.push(first.span.start);
             }
         }
         // A property's generators: `for xs : Vec Int n, k : Int`.
@@ -1120,6 +1136,15 @@ fn resolve_in<'a>(
         }
         if line.iter().skip(from).any(|t| t.text == "match") {
             matches.push((indent, None));
+        }
+        if line
+            .last()
+            .is_some_and(|t| matches!(t.text, "then" | "else"))
+            && let Some(block) = lines[l + 1..].iter().find_map(|line| line.first())
+            && block.span.start > line_indent
+        {
+            arms.push((block.span, HashMap::new()));
+            arm_ends.push(line_indent);
         }
     }
     if let Some(warnings) = warnings {
@@ -1759,6 +1784,43 @@ mod tests {
         assert_eq!(kinds("v)", 0).0, Kind::Parameter);
         let v = symbol(SHAPES, "v ×", 0);
         assert_eq!(v.references.len(), 1);
+    }
+
+    #[test]
+    fn a_block_in_an_if_arm_has_its_own_names() {
+        let source = "a(n) ← n
+f(x) ←
+  r ← if x = 0 then
+    a ← sum(
+ [x])
+    a + 1
+  else
+    a ← 2
+    a
+  r + a(x)
+";
+        let first = symbol(source, "a ← sum", 0);
+        let second = symbol(source, "a ← 2", 0);
+        let global = symbol(source, "a(n)", 0);
+        // The first line of a block need not bind anything.
+        let checked = "a(n) ← n
+f(x) ←
+  if x = 0 then 0
+  else  # why
+    # more
+    a(x)?
+    a ← 2
+    a
+";
+        let lines =
+            |symbol: Symbol| -> Vec<_> { symbol.references.iter().map(|span| span.line).collect() };
+        assert_eq!(lines(symbol(checked, "a(n)", 0)), [5]);
+        assert_eq!(lines(symbol(checked, "a ← 2", 0)), [7]);
+        for (symbol, line) in [(&first, 5), (&second, 8), (&global, 9)] {
+            let lines: Vec<_> = symbol.references.iter().map(|s| s.line).collect();
+            assert_eq!(lines, [line], "{symbol:?}");
+        }
+        assert_eq!(global.kind, Kind::Definition);
     }
 
     #[test]

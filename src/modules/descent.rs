@@ -514,8 +514,9 @@ impl Check<'_> {
             NodeKind::If => {
                 let condition = self.expression(source, children[1], env)?;
                 self.forget(&[condition], "a condition")?;
-                let yes = self.expression(source, children[3], env)?;
-                let no = self.expression(source, children[5], env)?;
+                // A block's bindings end with its arm.
+                let yes = self.expression(source, children[3], &mut env.clone())?;
+                let no = self.expression(source, children[5], &mut env.clone())?;
                 self.join(yes, no)?
             }
             NodeKind::Match => {

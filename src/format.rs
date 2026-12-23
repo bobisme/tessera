@@ -128,6 +128,15 @@ fn suite_layout(lines: &[Line<'_>]) -> Vec<usize> {
     let mut layout = vec![0; lines.len()];
     let mut depth = 0usize;
     let mut base = 0;
+    // The columns of the lines that start outside brackets.
+    let mut columns = vec![None; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        if !matches!(line.kind, Kind::Blank | Kind::Comment) {
+            columns[i] = (depth == 0).then_some(line.indent);
+            depth = delimiter_depth(depth, &line.tokens);
+        }
+    }
+    depth = 0;
     for (i, line) in lines.iter().enumerate() {
         if matches!(line.kind, Kind::Blank | Kind::Comment) {
             continue;
@@ -137,8 +146,21 @@ fn suite_layout(lines: &[Line<'_>]) -> Vec<usize> {
             while levels.last().is_some_and(|&n| n > column) {
                 levels.pop();
             }
-            if levels.last() != Some(&column) {
-                levels.push(column);
+            if let Some(&parent) = levels.last()
+                && parent != column
+            {
+                // An `else` can be left of the block before it and still be
+                // deeper than its statement, so it needs a level between them.
+                let mut between: Vec<_> = columns[i..]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .take_while(|&next| next > parent)
+                    .filter(|&next| next <= column)
+                    .collect();
+                between.sort_unstable();
+                between.dedup();
+                levels.extend(between);
             }
             base = (levels.len() - 1) * 2;
         }
@@ -558,6 +580,28 @@ mod tests {
         let want = "## Doc.\nrequires input nonempty  # why\nf(xs) ←\n  y ← xs → positive  # keep\n\n  # about the record\n  ⟨ a: y\n    b: sum y  # total\n  ⟩\n";
         assert_eq!(format(src).unwrap(), want);
         assert_eq!(format(want).unwrap(), want);
+    }
+
+    #[test]
+    fn older_forms_are_aligned() {
+        for (src, want) in [
+            (
+                "f(xs) ←\n      y ← sum xs\n ⟨a: y⟩\n",
+                "f(xs) ←\n  y ← sum xs\n  ⟨a: y⟩\n",
+            ),
+            (
+                "f(xs) ←\n  y ← sum xs\n    ⟨a: y⟩\n",
+                "f(xs) ←\n  y ← sum xs\n  ⟨a: y⟩\n",
+            ),
+            (
+                "f : Int → Int\nf(x) ←\n  a ← x + 1\n     b ← a\n  b\n",
+                "f : Int → Int\nf(x) ←\n  a ← x + 1\n  b ← a\n  b\n",
+            ),
+        ] {
+            assert_eq!(format(src).unwrap(), want, "{src}");
+        }
+        // A module says which line is wrong.
+        assert!(format("f(x) : Int → Int ←\n  a ← x\n    a\n").is_err());
     }
 
     #[test]
