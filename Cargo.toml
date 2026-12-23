@@ -64,6 +64,12 @@ seccompiler = "0.4"
 [build-dependencies]
 blake3 = "1.8.9"
 
+# Backtraces keep files and lines. Full debug info makes the test programs
+# three times as large, about 118 GB in all. To inspect variables in a debugger,
+# set CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = "line-tables-only"
+
 # A build hashes the runtime package and its 38 MB LLVM helper. Without this,
 # that takes longer than compiling a small program (bn-gqxj8).
 [profile.dev.package.sha2]
