@@ -30,6 +30,8 @@ pub const TOKENS_FEATURE: &str = "text-tokens";
 pub const LOSSY_FEATURE: &str = "utf8-lossy";
 /// The helper that searches bytes.
 pub const FIND_FEATURE: &str = "bytes-find";
+/// The helper that computes a SHA-256 digest.
+pub const SHA256_FEATURE: &str = "sha256";
 /// The helpers that move a nested collection out of its block and back.
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.

@@ -313,6 +313,11 @@ The `bytes-find` feature adds `nc_bytes_find_v1`, which searches a range of
 bytes in linear time. Programs that are built with Rust compile the same
 `byte_search.rs`.
 
+The `sha256` feature adds `nc_bytes_sha256_v1`, which returns an independent
+owner of the digest as 64 lowercase hexadecimal digits. It compiles the source
+of the interpreter's `sha256Hex` and the same version of the `sha2` crate, which
+uses the SHA instructions of a processor that has them.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

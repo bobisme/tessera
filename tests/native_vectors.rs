@@ -455,6 +455,32 @@ fn bounded_elements_match() {
     packaged.compare(&program, &cases);
 }
 
+/// A program with effects has another launcher, which must refuse a bad item
+/// before the first effect too.
+#[test]
+fn bounded_elements_match_before_effects() {
+    let packaged = Packaged::new();
+    let source = "use std.io (printOrFail as print)
+main(a, m, s) : Vec Byte n × Matrix Int[-3..9] _ 2 × String → (Vec Byte n, Int, String) ←
+  _ ← print(\"before\")
+  (a, length(m), s)
+";
+    let mut program = packaged.program("effects", source);
+    program.effects = true;
+    let cases = [
+        ("", "[[0,255],[[-3,9]],\"s\"]"),
+        ("", "[[0,256],[[-3,9]],\"s\"]"),
+        ("", "[[0],[[0,0],[-4,0]],\"s\"]"),
+    ];
+    let runs = packaged.compare(&program, &cases);
+    let printed = runs.iter().map(|run| run.stdout.starts_with(b"before\n"));
+    assert_eq!(
+        printed.collect::<Vec<_>>(),
+        [true, false, false],
+        "{runs:?}"
+    );
+}
+
 /// An array program compares each input with its bounds where it admits it:
 /// after every word and the shapes, in the order of the inputs, and before the
 /// guards that follow (bn-3au77).

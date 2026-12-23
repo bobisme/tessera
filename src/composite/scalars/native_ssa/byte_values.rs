@@ -94,15 +94,18 @@ pub(super) fn operation(
             args,
             refused: None,
         },
-        (TextOp::DecodeLossy, Kind::Bytes, args) => Operation::Read {
-            callee: declare(Helper::DecodeLossy, module)?,
-            args,
-            refused: Some(site(
-                module,
-                FailureClass::HostAbort,
-                Some(sequence::REFUSED),
-            )?),
-        },
+        (TextOp::DecodeLossy | TextOp::Sha256Hex, Kind::Bytes, args) => {
+            let helper = match op {
+                TextOp::Sha256Hex => Helper::Sha256,
+                _ => Helper::DecodeLossy,
+            };
+            let class = FailureClass::HostAbort;
+            Operation::Read {
+                callee: declare(helper, module)?,
+                args,
+                refused: Some(site(module, class, Some(sequence::REFUSED))?),
+            }
+        }
         (TextOp::Json(op), _, args) => {
             let (helper, refuses) = match op {
                 JsonOp::Look => (Helper::JsonLook, false),

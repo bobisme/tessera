@@ -1,0 +1,1 @@
+main(raw) : Bytes → String ← sha256Hex(raw)

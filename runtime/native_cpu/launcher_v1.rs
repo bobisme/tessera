@@ -9,6 +9,7 @@ mod array_wire;
 mod arrays;
 #[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
 mod bytes_v1;
+mod digest_v1;
 #[cfg(feature = "ordered-provider")]
 #[path = "effects_v1.rs"]
 mod effects;

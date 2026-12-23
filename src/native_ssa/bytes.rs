@@ -54,10 +54,12 @@ pub(crate) enum Helper {
     DecodeLossy,
     /// An Option tag and the offset of a needle in a range, from its start.
     Find,
+    /// The owner of the digest as hexadecimal digits.
+    Sha256,
 }
 
 impl Helper {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -73,6 +75,7 @@ impl Helper {
         Self::JsonQuote,
         Self::DecodeLossy,
         Self::Find,
+        Self::Sha256,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -173,6 +176,12 @@ impl Helper {
                 &[WORD, WORD],
                 &[Effect::ReadMemory],
             ),
+            Self::Sha256 => (
+                "nc_bytes_sha256_v1",
+                &[LOAN],
+                &[MADE, FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -220,6 +229,10 @@ pub(crate) fn uses_lossy(module: Verified<'_>) -> bool {
 
 pub(crate) fn uses_find(module: Verified<'_>) -> bool {
     uses(module, &[Helper::Find])
+}
+
+pub(crate) fn uses_sha256(module: Verified<'_>) -> bool {
+    uses(module, &[Helper::Sha256])
 }
 
 fn uses(module: Verified<'_>, helpers: &[Helper]) -> bool {

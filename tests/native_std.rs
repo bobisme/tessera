@@ -204,11 +204,17 @@ fn every_public_function_is_compared_or_refused_by_name() {
     }
     known.insert(elsewhere);
     let mut missing = Vec::new();
-    for module in ["text", "bytes", "url", "json", "stats"] {
+    for (program, ..) in COMPARED {
+        assert!(
+            MODULES.contains(&module_of(program)),
+            "no test runs {program}"
+        );
+    }
+    for module in MODULES {
         let names = functions(module);
         // `graphemes` and `encodeUtf8` are re-exports.
         for (from, name) in [("text", "text.graphemes"), ("bytes", "bytes.encodeUtf8")] {
-            assert!(from != module || names.iter().any(|found| found == name));
+            assert!(from != *module || names.iter().any(|found| found == name));
         }
         let calls = |name: &str| {
             let call = format!("{name}(");
@@ -223,10 +229,31 @@ fn every_public_function_is_compared_or_refused_by_name() {
     );
 }
 
-#[test]
-fn public_functions_match_the_interpreter() {
+/// One test for each module, because stock builds take most of the time.
+macro_rules! modules {
+    ($($module:ident)*) => {
+        const MODULES: &[&str] = &[$(stringify!($module)),*];
+
+        mod public_functions_match_the_interpreter {
+            $(#[test]
+            fn $module() {
+                super::compare(stringify!($module));
+            })*
+        }
+    };
+}
+modules!(text bytes url json stats);
+
+fn module_of(program: &str) -> &str {
+    program.split('-').next().unwrap()
+}
+
+fn compare(module: &str) {
     let packaged = Packaged::new();
-    each(&COMPARED, |&(name, source, inputs)| {
+    let programs = COMPARED.iter().filter(|entry| module_of(entry.0) == module);
+    let programs: Vec<_> = programs.collect();
+    assert!(!programs.is_empty());
+    each(&programs, |&&(name, source, inputs)| {
         let program = packaged.program(name, source);
         let inputs: Vec<_> = inputs.iter().map(|&input| ("", input)).collect();
         for run in packaged.compare(&program, &inputs) {

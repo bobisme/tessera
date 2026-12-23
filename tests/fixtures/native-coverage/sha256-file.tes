@@ -1,0 +1,11 @@
+use std.fs (tryReadBytes)
+use std.io (printOrFail)
+
+type Rejected ← Read(IOError) | WrongDigest(String)
+
+## Read a file only if its content is the one that was pinned.
+main(path, digest) : String × String → Result Bytes Rejected ←
+  _ ← printOrFail("before")
+  bytes ← (tryReadBytes(path, 64) → mapErr(Read))?
+  actual ← sha256Hex(bytes)
+  if actual = digest then Ok(bytes) else Err(WrongDigest(actual))
