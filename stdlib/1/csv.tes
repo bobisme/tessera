@@ -216,43 +216,42 @@ endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row) 
 
 # The fields of a row without errors.
 quickFields(row: String, marks: Int) → Option (Seq String) ←
-  if marks = 0 then Some(pieces(row, ",")) else joinSegments(pieces(row, "\""))
+  if marks = 0 then Some(pieces(row, ",")) else joinParts(row, pieces(row, ","))
 
-# `field` is the quoted field being read, and `at` counts segments.
-type Joined ← ⟨done: Seq String ∥ field: String ∥ at: Int ∥ valid: Bool⟩
+# The current field starts at byte `from` of the row, has been read as far as
+# byte `to`, and has `marks` quotes so far.
+type Joined ← ⟨done: Seq String ∥ from: Int ∥ to: Int ∥ marks: Int ∥ valid: Bool⟩
 
-# The text between quotes is by turns outside and inside a quoted field.
-joinSegments(segments: Seq String) → Option (Seq String) ←
-  last ← length(segments) - 1
-  read ← fold((joined, segment) ↦ joinSegment(joined, segment, last), ⟨done: noNames() ∥ field: "" ∥ at: 0 ∥ valid: not odd(last)⟩, segments)
-  if read.valid then Some(read.done) else None()
+joinParts(row: String, parts: Seq String) → Option (Seq String) ←
+  read ← fold((joined, part) ↦ joinPart(row, joined, part), ⟨done: noNames() ∥ from: 0 ∥ to: 0 ∥ marks: 0 ∥ valid: true⟩, parts)
+  if read.valid and read.marks = 0 then Some(read.done) else None()
 
-joinSegment(joined: Joined, segment: String, last: Int) → Joined ←
+# A comma belongs to the field while its number of quotes is odd.
+joinPart(row: String, joined: Joined, part: String) → Joined ←
+  marks ← joined.marks + quotes(part)
+  end ← joined.to + size(part)
   match ()
-    _ if odd(joined.at) → ⟨joined ∥ field: f"{joined.field}{segment}" ∥ at: joined.at + 1⟩
-    _ if segment = "" and 0 < joined.at < last → ⟨joined ∥ field: f"{joined.field}\"" ∥ at: joined.at + 1⟩
-    _ → joinOutside(joined, pieces(segment, ","), last)
+    _ if marks = 0 → ⟨joined ∥ done: seq.append(joined.done, [part]) ∥ from: end + 1 ∥ to: end + 1⟩
+    _ if odd(marks) → ⟨joined ∥ to: end + 1 ∥ marks: marks⟩
+    _ → joinQuoted(row, joined, end, marks)
 
-# A quoted field ends at a comma and starts after one, except at either end of
-# the row. The other parts are fields without quotes.
-joinOutside(joined: Joined, parts: Seq String, last: Int) → Joined ←
-  first ← joined.at = 0
-  final ← length(parts) - 1
-  match ()
-    _ if not first and parts[0] ≠ "" → ⟨joined ∥ valid: false ∥ at: joined.at + 1⟩
-    _ if joined.at < last and parts[final] ≠ "" → ⟨joined ∥ valid: false ∥ at: joined.at + 1⟩
-    _ if first → ⟨joined ∥ done: slice(0, final, parts) ∥ at: 1⟩
+# The field that ends at byte `end` has at least two quotes, so it has at least
+# two characters.
+joinQuoted(row: String, joined: Joined, end: Int, marks: Int) → Joined ←
+  next ← ⟨joined ∥ from: end + 1 ∥ to: end + 1 ∥ marks: 0⟩
+  match unicodeSliceBytes(joined.from + 1, end - 1, row)
+    Some(body) if isQuote(encodeUtf8(row)[joined.from]) and isQuote(encodeUtf8(row)[end - 1]) → joinBody(next, body, marks)
+    _ → ⟨next ∥ valid: false⟩
+
+# Between the outer quotes, every quote must be doubled.
+joinBody(joined: Joined, body: String, marks: Int) → Joined ←
+  match marks
+    2 → ⟨joined ∥ done: seq.append(joined.done, [body])⟩
     _ →
-      ended ← seq.append(joined.done, [joined.field])
-      count ← if joined.at = last then final else final - 1
-      ⟨done: withPlain(ended, parts, count) ∥ field: "" ∥ at: joined.at + 1 ∥ valid: joined.valid⟩
+      doubled ← pieces(body, "\"\"")
+      ⟨joined ∥ done: seq.append(joined.done, [joinQuotes(doubled)]) ∥ valid: joined.valid and marks = 2 × length(doubled)⟩
 
-# Add `count` fields without quotes, which follow the end of a quoted one.
-withPlain(done: Seq String, parts: Seq String, count: Int) → Seq String ←
-  match ()
-    _ if count ≤ 0 → done
-    _ if count = 1 → seq.append(done, [parts[1]])
-    _ → seq.append(done, slice(1, count + 1, parts))
+isQuote(value: Byte) → Bool ← toInt(value) = 34
 
 # The current field starts at character `from`, which is byte `at` of the input,
 # and has been read as far as character `to`.

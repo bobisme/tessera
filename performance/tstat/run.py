@@ -21,6 +21,14 @@ def quoted(rng, row):
     return f'"g ""{row % 50}"", x","{rng.random() * 100:.3f}"\n'
 
 
+def simple(rng, row):
+    return f'"g{row % 50}","{rng.random() * 100:.3f}","ok"\n'
+
+
+def comma(rng, row):
+    return f'g{row % 50},{rng.random() * 100:.3f},"first, then"\n'
+
+
 def wide(rng, row):
     rest = ",".join(str(rng.randrange(10**6)) for _ in range(10))
     return f"g{row % 50},{rng.random() * 100:.3f},{rest}\n"
@@ -30,12 +38,12 @@ def groups(rng, row):
     return f"group-{rng.randrange(100_000)},{rng.random() * 100:.3f}\n"
 
 
-SHAPES = {"plain": plain, "quoted": quoted, "wide": wide, "groups": groups}
+SHAPES = {"plain": plain, "quoted": quoted, "simple": simple, "comma": comma, "wide": wide, "groups": groups}
 
 
 def generate(path, shape, rows):
     rng = random.Random(1)
-    extra = "".join(f",c{i}" for i in range(10)) if shape is wide else ""
+    extra = "".join(f",c{i}" for i in range({wide: 10, simple: 1, comma: 1}.get(shape, 0)))
     with open(path, "w") as file:
         file.write(f"bench,ms{extra}\n")
         file.writelines(shape(rng, row) for row in range(rows))

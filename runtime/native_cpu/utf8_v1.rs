@@ -54,13 +54,10 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
     let result = match unsafe { text(delimiter, delimiter_bytes) } {
         None => [0, INVALID_UTF8],
         Some("") => [0, RANGE],
-        // An ASCII byte is never part of another character.
-        Some(sep) if sep.len() == 1 => unsafe { span(address, bytes) }
-            .map_or([0, INVALID_UTF8], |s| {
-                [count_byte(s, sep.as_bytes()[0]) as u64 + 1, VALID]
-            }),
-        Some(sep) => unsafe { text(address, bytes) }
-            .map_or([0, INVALID_UTF8], |s| [s.split(sep).count() as u64, VALID]),
+        // A character is never part of another one, so bytes are enough.
+        Some(sep) => unsafe { span(address, bytes) }.map_or([0, INVALID_UTF8], |s| {
+            [count_separators(s, sep.as_bytes()) as u64 + 1, VALID]
+        }),
     };
     unsafe { write(out, result) }
 }
@@ -102,7 +99,7 @@ fn masks(text: &[u8], byte: u8, mut found: impl FnMut(u64, usize)) {
     }
 }
 
-pub(super) fn count_byte(text: &[u8], byte: u8) -> usize {
+fn count_byte(text: &[u8], byte: u8) -> usize {
     let mut count = 0;
     masks(text, byte, |mask, _| {
         // Add up eight bytes that are each zero or one.
@@ -113,13 +110,50 @@ pub(super) fn count_byte(text: &[u8], byte: u8) -> usize {
 }
 
 /// Call `found` with the offset of each `byte`, in order.
-pub(super) fn each_byte(text: &[u8], byte: u8, mut found: impl FnMut(usize)) {
+fn each_byte(text: &[u8], byte: u8, mut found: impl FnMut(usize)) {
     masks(text, byte, |mut mask, at| {
         while mask != 0 {
             found(at + mask.trailing_zeros() as usize / 8);
             mask &= mask - 1;
         }
     });
+}
+
+/// The number of matches that [`each_separator`] finds.
+pub(super) fn count_separators(text: &[u8], separator: &[u8]) -> usize {
+    if let &[byte] = separator {
+        return count_byte(text, byte);
+    }
+    let mut count = 0;
+    each_separator(text, separator, |_| count += 1);
+    count
+}
+
+/// Call `found` with the offset of each match of a nonempty separator, from
+/// left to right and without overlaps.
+#[inline]
+pub(super) fn each_separator(text: &[u8], separator: &[u8], mut found: impl FnMut(usize)) {
+    /// The longest separator that is compared at each match of its first byte.
+    /// The general search does less work per byte, but takes longer to set up.
+    const SHORT: usize = 8;
+    if let &[byte] = separator {
+        each_byte(text, byte, found);
+    } else if separator.len() <= SHORT {
+        let mut next = 0;
+        each_byte(text, separator[0], |at| {
+            if at >= next && text[at..].starts_with(separator) {
+                found(at);
+                next = at + separator.len();
+            }
+        });
+    } else {
+        // Both are whole texts, so their bytes match where the texts do.
+        let [text, separator] = [text, separator].map(|bytes| unsafe {
+            // SAFETY: callers pass the bytes of texts.
+            str::from_utf8_unchecked(bytes)
+        });
+        text.match_indices(separator).for_each(|(at, _)| found(at));
+    }
 }
 
 /// Three-way comparison of the UTF-8 bytes, the interpreter's String order.
@@ -157,9 +191,16 @@ fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_slice_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes, start, end, byte_indices] = unsafe { args.cast::<[u64; 5]>().read() };
-    let result = if let Some(s) = unsafe { text(address, bytes) } {
-        // Negative i64 offsets become large u64s, so neither lookup accepts them.
-        let (start, end) = (start as usize, end as usize);
+    // Negative i64 offsets become large u64s, so no lookup accepts them.
+    let (start, end) = (start as usize, end as usize);
+    // A part that starts and ends with ASCII lies between characters.
+    let part = unsafe { span(address, bytes) }
+        .filter(|_| byte_indices != 0)
+        .and_then(|bytes| bytes.get(start..end))
+        .filter(|part| part.is_ascii() && !part.is_empty());
+    let result = if let Some(part) = part {
+        [part.as_ptr() as u64, part.len() as u64, VALID]
+    } else if let Some(s) = unsafe { text(address, bytes) } {
         let part = if byte_indices == 0 {
             rune_slice(s, start, end)
         } else {

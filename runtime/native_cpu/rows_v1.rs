@@ -2240,17 +2240,10 @@ pub unsafe extern "C" fn nc_rows_sorted_v1(args: *const u64, out: *mut u64, _: *
 pub unsafe extern "C" fn nc_rows_split_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes, separator, separator_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (text, separator) = unsafe { (text(address, bytes), text(separator, separator_bytes)) };
-    let block = if let &[byte] = separator.as_bytes() {
-        let found = utf8_v1::count_byte(text.as_bytes(), byte);
-        pieces(text, found, 1, |cut| {
-            utf8_v1::each_byte(text.as_bytes(), byte, cut);
-        })
-    } else {
-        let found = text.matches(separator).count();
-        pieces(text, found, separator.len(), |cut| {
-            text.match_indices(separator).for_each(|(at, _)| cut(at));
-        })
-    };
+    let found = utf8_v1::count_separators(text.as_bytes(), separator.as_bytes());
+    let block = pieces(text, found, separator.len(), |cut| {
+        utf8_v1::each_separator(text.as_bytes(), separator.as_bytes(), cut);
+    });
     unsafe { publish(block, out) }
 }
 

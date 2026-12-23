@@ -102,6 +102,21 @@ runs:
 | quoted | 385 | 1,671 | 1,663 | 4.3 |
 | wide | 1,274 | 2,184 | 1,589 | 1.2 |
 
+Quoted rows split on commas once and joined by offset, separators of up to eight
+bytes found a word at a time, and single bytes read without a call (`bn-1gsm`),
+same day, 400,000 rows. Again user cycles per row, the least of 40 interleaved
+runs. `simple` has quotes around every field, and `comma` has one quoted field
+with a comma in it:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 310 | 757 | 754 | 2.4 |
+| quoted | 382 | 1,652 | 1,480 | 3.9 |
+| simple | 351 | 1,722 | 1,208 | 3.4 |
+| comma | 358 | 1,443 | 1,202 | 3.4 |
+| wide | 952 | 1,162 | 1,155 | 1.2 |
+| groups | 1,105 | 2,372 | 2,383 | 2.2 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

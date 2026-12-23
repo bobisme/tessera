@@ -191,6 +191,10 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                         lowering.encode(args[0], instruction.results[0]);
                         continue;
                     }
+                    if name == super::bytes::GET {
+                        lowering.byte(args, &instruction.results);
+                        continue;
+                    }
                     if let Some(access) = LaneAccess::of(name) {
                         lowering.lane(access, args, &instruction.results);
                         continue;
@@ -678,6 +682,19 @@ impl<'a, 'b> Lowering<'a, 'b> {
         if let Some(flag) = flag {
             self.values[results[1].1] = Some(Repr::Scalar(flag));
         }
+    }
+
+    /// One byte of a value as a word, or zero, and whether it exists.
+    fn byte(&mut self, args: &[ValueId], results: &[ValueId]) {
+        let (address, count) = self.value(args[0]).buffer();
+        let index = self.value(args[1]).scalar();
+        let (address, failed, done) = self.memory_branch(address, count, index, 1, Some(I64));
+        let byte = self.builder.ins().uload8(I64, MemFlags::new(), address, 0);
+        self.builder.ins().jump(done, &[byte.into()]);
+        self.builder.switch_to_block(done);
+        let found = self.builder.ins().bxor_imm(failed, 1);
+        self.values[results[0].1] = Some(Repr::Scalar(self.builder.block_params(done)[0]));
+        self.values[results[1].1] = Some(Repr::Scalar(found));
     }
 
     fn memory_branch(

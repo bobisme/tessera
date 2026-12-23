@@ -23,6 +23,9 @@ pub(crate) fn same_storage(a: &Type, b: &Type) -> bool {
 /// bytes.
 pub(crate) const ENCODE: &str = "nc_bytes_encode_v1";
 
+/// The helper that reads one byte. Cranelift builds do so without a call.
+pub(crate) const GET: &str = "nc_bytes_get_v1";
+
 #[derive(Clone, Copy)]
 pub(crate) enum Helper {
     Copy,
@@ -117,12 +120,7 @@ impl Helper {
                 ],
                 &[Effect::ReadMemory, Effect::Host],
             ),
-            Self::Get => (
-                "nc_bytes_get_v1",
-                &[LOAN, INT],
-                &[WORD, FLAG],
-                &[Effect::ReadMemory],
-            ),
+            Self::Get => (GET, &[LOAN, INT], &[WORD, FLAG], &[Effect::ReadMemory]),
             Self::Slice => (
                 "nc_bytes_slice_v1",
                 &[LOAN, INT, INT],
