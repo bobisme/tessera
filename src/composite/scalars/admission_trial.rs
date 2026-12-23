@@ -94,7 +94,11 @@ fn compare_admission_paths() {
         assert!(plan.extent_signature.is_none());
         let parse = || serde_json::from_str::<Vec<serde_json::Value>>(black_box(&raw)).unwrap();
         let json = parse();
-        let convert = || plan.read_json_inputs(black_box(&json)).unwrap().0;
+        let convert = || {
+            plan.read_json_inputs(black_box(&json), &Default::default())
+                .unwrap()
+                .0
+        };
         let typed = convert();
         let run = |input| {
             plan.run_evaluation::<false, _>(
@@ -110,7 +114,7 @@ fn compare_admission_paths() {
         };
         let prepared = || run(Input::Machine(black_box(&typed)));
         let parsed = || run(Input::Simulation(black_box(&json)));
-        let full = || run(Input::Launcher(black_box(&raw)));
+        let full = || run(Input::Launcher(black_box(&raw), ""));
         let expected = full();
         assert_eq!(prepared(), expected);
         assert_eq!(parsed(), expected);

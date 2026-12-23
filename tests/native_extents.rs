@@ -432,10 +432,16 @@ const NAMES_USED_ONCE: &[Case] = &[
             ("5", None),
             ("", None),
             ("[]", input("expected 1 scalar arguments, got 0")),
-            ("[5]", input("argument 1: cannot infer Nat 'n'")),
+            (
+                "[5]",
+                input("argument 1: expected a JSON array for a dense axis; "),
+            ),
             ("[[1],[2]]", input("expected 1 scalar arguments, got 2")),
             (r#"[["x"]]"#, input("argument 1: expected Int")),
-            ("x", input("expected a JSON argument array: ")),
+            (
+                "x",
+                input("expected numbers or a JSON argument array, got 'x'"),
+            ),
         ],
     ),
 ];

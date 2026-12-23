@@ -6,11 +6,17 @@ use std::collections::{BTreeSet, HashSet};
 const DRIVER: &str = r#"
 fn main() -> std::process::ExitCode {
     native_main(|args| {
-        if !args.is_empty() {
-            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "integer kernels take arguments from stdin"));
-        }
+        let dims = match args {
+            [] => "",
+            [flag, dims] if flag == "--dims" => dims,
+            _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "integer kernels take arguments from stdin")),
+        };
         let input = native_stdin()?;
-        let input = vector_words(&input).unwrap_or(input);
+        let refuse = |why: String| INPUT_SITE.fail(FailureClass::Precondition, why);
+        let (input, dims) = match vector_input::list_cells(&input, AXES, dims) {
+            Some(list) => list.map_err(refuse)?,
+            None => (input, dims.to_owned()),
+        };
         let xs = input.split_whitespace().map(str::parse::<i64>).collect::<Result<Vec<_>, _>>()
             .map_err(|error| {
                 let (line, word) = input.lines().enumerate()
@@ -22,6 +28,7 @@ fn main() -> std::process::ExitCode {
                 NativeFailure::new(FailureClass::Precondition, "input", error.to_string())
                     .with_json_message(format!("input - line {line}: expected i64, got '{word}'"))
             })?;
+        vector_input::check_dims(xs.len(), AXES, &dims).map_err(refuse)?;
         match kernel(&xs) {
             Some(out) => Ok(out),
             None => checked_failure(&xs),
@@ -158,7 +165,9 @@ impl CpuArtifact {
             &[
                 include_str!("../failure_class.rs"),
                 include_str!("native_failure.rs"),
+                "\n#[allow(dead_code)]\npub mod vector_input {\n",
                 include_str!("../vector_input.rs"),
+                "\n}\n",
             ],
         );
     }
@@ -404,6 +413,12 @@ if use{src} {{for &x in v{src}.iter() {{
             self.vector_kernel(&mut artifact, choice, None)?;
         }
         self.vector_kernel(&mut artifact, NativePlan::Materialized, Some(&sites))?;
+        writeln!(
+            artifact.rust,
+            "const AXES: &[&[&str]] = &[&[{:?}]];",
+            self.input.axis()
+        )
+        .unwrap();
         artifact.include("vector_driver", &[DRIVER]);
         Ok(artifact)
     }

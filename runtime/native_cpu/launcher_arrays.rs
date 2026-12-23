@@ -184,21 +184,19 @@ pub(super) fn run(
             }
         });
     }
-    if program.vector && options.dims.is_some() {
-        return Err(Failure::diagnostic("--dims requires an array signature").into());
-    }
     let path = options.input.unwrap_or("-");
     let raw = read_input(path).map_err(|failure| Failure {
         class: "host_operation",
         operation: Some("input"),
         ..failure
     })?;
-    let vector = program.vector || matches!(program.inputs.as_slice(), [axes] if axes.len() == 1);
-    let raw = vector
-        .then(|| vector_input::vector_words(&raw))
-        .flatten()
-        .unwrap_or(raw);
+    let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let dims = options.dims.unwrap_or("");
+    let (raw, dims) = match vector_input::list_cells(&raw, &axes, dims) {
+        Some(list) => list.map_err(|why| describe(&program.input_error, "precondition", &why))?,
+        None => (raw, dims.to_owned()),
+    };
+    let dims = dims.as_str();
     Ok(match program.element {
         Kind::I64 => evaluate::<i64>(&program, &raw, path, dims),
         Kind::F32 => evaluate::<f32>(&program, &raw, path, dims),
@@ -819,6 +817,9 @@ fn evaluate<T: Cell>(
     }
     let mut env = Bindings::new();
     let layouts = if program.vector {
+        let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        vector_input::check_dims(flat.len(), &axes, dims)
+            .map_err(|why| describe(&program.input_error, "precondition", &why))?;
         if let Some(expected) = program.vector_len
             && flat.len() != expected
         {

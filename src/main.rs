@@ -1826,7 +1826,15 @@ fn execute(
             .composite_program_with_failure()
             .map_err(|e| linked.execution_failure(e))?;
         if program.scalar_inputs() {
-            return Err("--dims requires an array signature".into());
+            if !program.takes_dims() {
+                return Err("--dims requires an array signature".into());
+            }
+            program
+                .check_scalar_disclosure(cmd == "inspect")
+                .map_err(|failure| linked.execution_failure(failure))?;
+            let raw = read_raw_input(rest.first().map_or("-", String::as_str))?;
+            let run = program.run_scalar_dims(&raw, dims, cmd == "inspect");
+            return printed(&linked, run);
         }
         if program.real_inputs() {
             return real_input(
@@ -1838,10 +1846,7 @@ fn execute(
             .map_err(|failure| linked.execution_failure(failure));
         }
         let file = rest.first().map_or("-", String::as_str);
-        let xs = read_input_checked(file, program.takes_vector())?;
-        return program
-            .run_dims_with_failure(&xs, dims, cmd == "inspect")
-            .map_err(|failure| linked.execution_failure(failure));
+        return integer_input(&linked, &program, file, dims, cmd == "inspect");
     }
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
@@ -2382,24 +2387,14 @@ fn execute_source(
                 } else {
                     mixed.run_scalars(&raw, cmd == "inspect")
                 };
-                let (output, warnings) = run.map_err(|e| linked.execution_failure(e))?;
-                for warning in warnings {
-                    eprintln!(
-                        "{}",
-                        linked.diagnostic(warning.replacen(":", ": warning:", 1))
-                    );
-                }
-                Ok(output)
+                printed(linked, run)
             }
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
                 real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
                     .map_err(|failure| linked.execution_failure(failure))
             }
             (cmd @ ("run" | "inspect"), _) => {
-                let input = read_input_checked(arg.unwrap_or("-"), mixed.takes_vector())?;
-                mixed
-                    .run_with_failure(&input, cmd == "inspect")
-                    .map_err(|failure| linked.execution_failure(failure))
+                integer_input(linked, &mixed, arg.unwrap_or("-"), "", cmd == "inspect")
             }
             _ => Err("unsupported command for composite graph".into()),
         };
@@ -2468,7 +2463,8 @@ fn execute_source(
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
-    let input = read_input_checked(file, true)?;
+    let refuse = |why| linked.execution_failure(graph.input_refusal(why));
+    let input = read_vector(file, refuse)?;
     let result = match trace_out {
         Some(destination) => trace_cli::run(&graph, input, destination, trace_issue),
         None => graph.run_with_failure(input, args[0] == "inspect", ToString::to_string),
@@ -2485,7 +2481,8 @@ fn real_input(
     inspect: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
-    let raw = read_plain_input(file, p.takes_vector())?;
+    let (raw, dims) = read_cells(file, &p.input_axes(), dims, |why| p.input_refusal(why))?;
+    let dims = dims.as_str();
     if p.f32_inputs() {
         let xs = raw
             .split_whitespace()
@@ -2516,7 +2513,9 @@ fn real_input(
     p.run_real_with_failure(&xs, dims, inspect)
 }
 fn read_input(file: &str) -> Result<Vec<i64>, String> {
-    read_input_checked(file, true).map_err(|error| error.to_string())
+    let refuse =
+        |why| tessera::ExecutionFailure::new(tessera::FailureClass::Precondition, "input", why);
+    read_vector(file, refuse).map_err(|error| error.to_string())
 }
 
 fn read_raw_input(file: &str) -> Result<String, tessera::ExecutionFailure> {
@@ -2533,17 +2532,76 @@ fn read_raw_input(file: &str) -> Result<String, tessera::ExecutionFailure> {
     })
 }
 
-/// Input for an entry that reads plain numbers. One vector can also be given as
-/// `[[1,2,3]]`, as a scalar entry would read it.
-fn read_plain_input(file: &str, vector: bool) -> Result<String, tessera::ExecutionFailure> {
+/// The cells of the arguments, separated by spaces, and the lengths that a list
+/// shows beside those that `dims` gives.
+fn read_cells(
+    file: &str,
+    axes: &[Vec<String>],
+    dims: &str,
+    refuse: impl Fn(String) -> tessera::ExecutionFailure,
+) -> Result<(String, String), tessera::ExecutionFailure> {
     let raw = read_raw_input(file)?;
-    let listed = vector.then(|| tessera::vector_input::vector_words(&raw));
-    Ok(listed.flatten().unwrap_or(raw))
+    let axes: Vec<Vec<_>> = axes
+        .iter()
+        .map(|axes| axes.iter().map(String::as_str).collect())
+        .collect();
+    let axes: Vec<_> = axes.iter().map(Vec::as_slice).collect();
+    match tessera::vector_input::list_cells(&raw, &axes, dims) {
+        Some(list) => list.map_err(refuse),
+        None => Ok((raw, dims.into())),
+    }
 }
 
-fn read_input_checked(file: &str, vector: bool) -> Result<Vec<i64>, tessera::ExecutionFailure> {
+/// Run on integers. The message about a word names a line of the input, so it
+/// must not be read as a line of the source.
+fn integer_input(
+    linked: &tessera::modules::Linked,
+    p: &tessera::composite::Program,
+    file: &str,
+    dims: &str,
+    inspect: bool,
+) -> Result<String, tessera::ExecutionFailure> {
+    let axes = p.input_axes();
+    let refuse = |why| linked.execution_failure(p.input_refusal(why));
+    let (raw, dims) = read_cells(file, &axes, dims, refuse)?;
+    let xs = integers(&raw, file)?;
+    if p.array_inputs() {
+        return p
+            .run_dims_with_failure(&xs, &dims, inspect)
+            .map_err(|failure| linked.execution_failure(failure));
+    }
+    let axis = axes[0][0].as_str();
+    tessera::vector_input::check_dims(xs.len(), &[&[axis]], &dims).map_err(refuse)?;
+    p.run_with_failure(&xs, inspect)
+        .map_err(|failure| linked.execution_failure(failure))
+}
+
+/// The output of a scalar entry, after its warnings.
+fn printed(
+    linked: &tessera::modules::Linked,
+    run: Result<(String, Vec<String>), tessera::ExecutionFailure>,
+) -> Result<String, tessera::ExecutionFailure> {
+    let (output, warnings) = run.map_err(|e| linked.execution_failure(e))?;
+    for warning in warnings {
+        eprintln!(
+            "{}",
+            linked.diagnostic(warning.replacen(":", ": warning:", 1))
+        );
+    }
+    Ok(output)
+}
+
+/// The integers of one vector.
+fn read_vector(
+    file: &str,
+    refuse: impl Fn(String) -> tessera::ExecutionFailure,
+) -> Result<Vec<i64>, tessera::ExecutionFailure> {
+    let (raw, _) = read_cells(file, &[vec!["n".into()]], "", refuse)?;
+    integers(&raw, file)
+}
+
+fn integers(raw: &str, file: &str) -> Result<Vec<i64>, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
-    let raw = read_plain_input(file, vector)?;
     let mut input = Vec::new();
     for (i, line) in raw.lines().enumerate() {
         for word in line.split_whitespace() {

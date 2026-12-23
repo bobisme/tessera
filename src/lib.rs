@@ -827,6 +827,14 @@ impl Graph {
         self.source_spans.get(line.checked_sub(1)?).cloned()
     }
 
+    /// Why the program refuses its input.
+    #[doc(hidden)]
+    pub fn input_refusal(&self, why: String) -> ExecutionFailure {
+        let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", why);
+        failure.declaration = self.span(1).map(Box::new);
+        failure
+    }
+
     fn set_source_spans(&mut self, source: &str) {
         self.source_spans = source
             .lines()

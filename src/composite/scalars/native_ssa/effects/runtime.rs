@@ -46,7 +46,7 @@ impl Invocation<'_> {
             }
             let source = self.source;
             source.check_flow(provider, false)?;
-            let (inputs, output_kinds) = source.read_inputs(raw)?;
+            let (inputs, output_kinds) = source.read_inputs(raw, "")?;
             let mut run = Run {
                 source,
                 provider,

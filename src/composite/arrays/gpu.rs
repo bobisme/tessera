@@ -437,7 +437,12 @@ const GPU_TARGET:&str={target:?};
 {}
 "#,
             include_str!("../../array_view.rs"),
-            include_str!("runtime.rs"),
+            concat!(
+                "#[allow(dead_code)]\nmod vector_input {\n",
+                include_str!("../../vector_input.rs"),
+                "\n}\n",
+                include_str!("runtime.rs")
+            ),
             if p.inputs[0].single { "f32" } else { "f64" },
             k.shape,
             k.ptx,

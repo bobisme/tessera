@@ -102,3 +102,20 @@ fn other_lists_are_not_read_as_one_vector() {
         assert!(!ran, "{source}{input:?}: {message}");
     }
 }
+
+/// `distinct` moves this program to the scalar evaluator, because it is also
+/// the name of a function there. It read plain numbers before that.
+#[test]
+fn a_program_that_changed_evaluators_reads_both_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let file = dir.path().join("input");
+    let source =
+        "main(a, b) : Vec Int n × Vec Int n → Int ←\n  distinct ← sum(a)\n  distinct + sum(b)\n";
+    fs::write(&entry, source).unwrap();
+    for input in ["1 2 3 4", "[[1,2],[3,4]]"] {
+        fs::write(&file, input).unwrap();
+        let (ran, message) = cli("run", &entry, &[file.to_str().unwrap()]);
+        assert!(ran && message.starts_with("⟨result: 10⟩"), "{message}");
+    }
+}

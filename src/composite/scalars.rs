@@ -1864,7 +1864,8 @@ impl ScalarRust<'_, '_> {
 }
 
 enum Input<'a> {
-    Launcher(&'a str),
+    /// The text, and the lengths that `--dims` names.
+    Launcher(&'a str, &'a str),
     Simulation(&'a [serde_json::Value]),
     Machine(&'a [Scalar]),
 }
@@ -4384,12 +4385,33 @@ impl Plan {
         limits: crate::ExecutionLimits,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.run_evaluation::<false, _>(
-            Input::Launcher(raw),
+            Input::Launcher(raw, ""),
             inspect,
             provider,
             EvaluationMode { reference, limits },
             |_| {},
             |run| self.render(run, entry, false),
+        )
+        .map(|(output, warnings, _)| (output, warnings))
+    }
+
+    /// As `run`, for an entry that takes `--dims`.
+    pub(crate) fn run_dims(
+        &self,
+        raw: &str,
+        dims: &str,
+        inspect: bool,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        if !self.takes_dims() {
+            return Err("--dims requires an array signature".into());
+        }
+        self.run_evaluation::<false, _>(
+            Input::Launcher(raw, dims),
+            inspect,
+            None,
+            Default::default(),
+            |_| {},
+            |run| self.render(run, !inspect, false),
         )
         .map(|(output, warnings, _)| (output, warnings))
     }
@@ -4446,7 +4468,7 @@ impl Plan {
         record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.run_evaluation::<true, _>(
-            Input::Launcher(raw),
+            Input::Launcher(raw, ""),
             inspect,
             provider,
             EvaluationMode {
@@ -4475,7 +4497,7 @@ impl Plan {
             return Err("entry success type has no JSON representation".into());
         }
         self.run_evaluation::<false, _>(
-            Input::Launcher(raw),
+            Input::Launcher(raw, ""),
             false,
             provider,
             Default::default(),
@@ -4556,8 +4578,8 @@ impl Plan {
             record(ScalarEvent::Admission(Progress::Enter(None)));
         }
         let inputs = match input {
-            Input::Launcher(raw) => self.read_inputs(raw),
-            Input::Simulation(args) => self.read_json_inputs(args),
+            Input::Launcher(raw, dims) => self.read_inputs(raw, dims),
+            Input::Simulation(args) => self.read_json_inputs(args, &Default::default()),
             Input::Machine(_) if self.extent_signature.is_some() => {
                 Err(self.input_failure("machine queries require concrete input extents".into()))
             }
@@ -4712,20 +4734,79 @@ impl Plan {
         failure
     }
 
-    fn read_inputs(&self, raw: &str) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
+    /// The axes of every argument, and whether it holds integers, if the entry
+    /// has an array and all arguments are numbers or arrays of numbers.
+    fn number_axes(&self) -> Option<(Vec<Vec<String>>, Vec<bool>)> {
+        if !self
+            .inputs
+            .iter()
+            .any(|kind| matches!(kind, Kind::Dense(..)))
+        {
+            return None;
+        }
+        let names = self
+            .extent_signature
+            .as_ref()
+            .map(symbolic::Entry::input_names);
+        let mut axes = Vec::new();
+        let mut whole = Vec::new();
+        for (at, kind) in self.inputs.iter().enumerate() {
+            let (element, mut shape) = match kind {
+                Kind::Dense(element, shape) => (
+                    element.as_ref(),
+                    shape
+                        .iter()
+                        .map(|axis| axis.map_or_else(|| "_".into(), |n| n.to_string()))
+                        .collect(),
+                ),
+                kind => (kind, Vec::new()),
+            };
+            if !element.numeric() {
+                return None;
+            }
+            for extent in names.iter().flat_map(|names| &names[at]) {
+                shape[extent.axis] = extent.name.clone();
+            }
+            axes.push(shape);
+            whole.push(element.integer());
+        }
+        Some((axes, whole))
+    }
+
+    /// Whether the entry reads plain numbers into arrays, and `--dims`.
+    pub(crate) fn takes_dims(&self) -> bool {
+        self.number_axes().is_some()
+    }
+
+    fn read_inputs(
+        &self,
+        raw: &str,
+        dims: &str,
+    ) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
+        use crate::vector_input;
         let precondition = |message| self.input_failure(message);
         if self.inputs.iter().any(Kind::needs_interpreter) {
-            let listed = self
-                .takes_vector()
-                .then(|| crate::vector_input::vector_json(raw))
-                .flatten();
+            let (listed, lengths) = match self.number_axes() {
+                Some((axes, whole)) => {
+                    let axes: Vec<Vec<_>> = axes
+                        .iter()
+                        .map(|axes| axes.iter().map(String::as_str).collect())
+                        .collect();
+                    let axes: Vec<_> = axes.iter().map(Vec::as_slice).collect();
+                    vector_input::plain_list(raw, &axes, &whole, dims).map_err(precondition)?
+                }
+                None => Default::default(),
+            };
             let raw = listed.as_deref().unwrap_or(raw);
             let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
                 precondition(format!("expected a JSON argument array: {error}"))
             })?;
-            self.read_json_inputs(&json)
+            self.read_json_inputs(&json, &lengths)
         } else {
-            let words = raw.split_whitespace().collect::<Vec<_>>();
+            let words = match vector_input::list_words(raw) {
+                Some(words) => words.map_err(precondition)?,
+                None => raw.split_whitespace().collect(),
+            };
             Self::parse_inputs(&self.inputs, &words, |kind, word| {
                 runtime::input(kind.clone(), word)
             })
@@ -4737,12 +4818,13 @@ impl Plan {
     fn read_json_inputs(
         &self,
         args: &[serde_json::Value],
+        lengths: &crate::vector_input::Lengths,
     ) -> Result<(Vec<Scalar>, Cow<'_, [Kind]>), ExecutionFailure> {
         let resolve = || {
             if let Some(signature) = &self.extent_signature
                 && args.len() == self.inputs.len()
             {
-                let dimensions = signature.bind(args)?;
+                let dimensions = signature.bind(args, lengths)?;
                 let input_kinds = signature.input_kinds(Some(&dimensions))?;
                 let values = Self::parse_inputs(&input_kinds, args, text::input)?;
                 let result = signature.result_kinds(Some(&dimensions))?;
@@ -5611,6 +5693,12 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "\npub fn run(raw: &str{host}) -> Result<(String, Vec<String>), NativeFailure> {{"
         )
         .unwrap();
+        code.push_str(if ordered {
+            "let dims = \"\";\n"
+        } else {
+            "run_dims(raw, \"\")\n}\n\n\
+             pub fn run_dims(raw: &str, dims: &str) -> Result<(String, Vec<String>), NativeFailure> {\n"
+        });
         let output_kinds = self.extent_signature.as_ref().map_or_else(
             || self.output_kinds.iter().map(Kind::rust).collect(),
             |entry| entry.native_outputs(&self.result_layout),
@@ -5665,8 +5753,9 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         artifact.rust.push_str("}\n");
         writeln!(
             artifact.rust,
-            "const TAKES_INPUT: bool = {};",
-            self.takes_input()
+            "const TAKES_INPUT: bool = {};\nconst TAKES_DIMS: bool = {};",
+            self.takes_input(),
+            self.takes_dims()
         )
         .unwrap();
         artifact.include("scalar_driver", &[
@@ -5679,9 +5768,11 @@ pub fn kernel(raw: &str) -> Option<String> {
 }
 fn main() -> std::process::ExitCode {
     native_main(|args| {
-        if !args.is_empty() {
-            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
-        }
+        let dims = match args {
+            [] => "",
+            [flag, dims] if TAKES_DIMS && flag == "--dims" => dims,
+            _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin")),
+        };
         // Reject piped input that the program does not take, but do not wait
         // for a terminal to send some.
         let read = if TAKES_INPUT || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -5693,7 +5784,7 @@ fn main() -> std::process::ExitCode {
             NativeFailure::new(FailureClass::Diagnostic, "", error.to_string())
                 .with_json_message(format!("input -: {error}"))
         })?;
-        let (output, warnings) = scalar::run(&raw)?;
+        let (output, warnings) = scalar::run_dims(&raw, dims)?;
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -5709,19 +5800,22 @@ fn main() -> std::process::ExitCode {
         !self.inputs.is_empty()
     }
 
-    /// Whether the only input is a vector of numbers, which can be given as
-    /// plain numbers because the vector and array backends read it that way.
-    fn takes_vector(&self) -> bool {
-        matches!(&*self.inputs, [Kind::Dense(item, shape)] if shape.len() == 1 && item.numeric())
-    }
-
     fn rust_input(&self, code: &mut String, output_kinds: &[String]) {
         let n = self.inputs.len();
         if self.inputs.iter().any(Kind::needs_interpreter) {
-            if self.takes_vector() {
-                code.push_str(
-                    "let listed = crate::vector_json(raw);\nlet raw = listed.as_deref().unwrap_or(raw);\n",
-                );
+            if let Some((axes, whole)) = self.number_axes() {
+                let axes = axes
+                    .iter()
+                    .map(|axes| format!("&{axes:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    code,
+                    "let (listed, given) = crate::vector_input::plain_list(raw, &[{axes}], &{whole:?}, dims)\n\
+                         .map_err(|why| INPUT_SITE.fail(FailureClass::Precondition, why))?;\n\
+                     let raw = listed.as_deref().unwrap_or(raw);"
+                )
+                .unwrap();
             }
             code.push_str(
                 r#"
@@ -5738,7 +5832,7 @@ let argument_failure = |error: json::ArgumentError| {
                 code.push_str(
                     "let admission = |e: String| INPUT_SITE.fail(FailureClass::Precondition, e);\n",
                 );
-                code.push_str(&entry.native_input());
+                code.push_str(&entry.native_input(self.takes_dims()));
                 for (i, kind) in output_kinds.iter().enumerate() {
                     writeln!(code, "let output_kind_{i} = {kind};").unwrap();
                 }
@@ -5765,7 +5859,12 @@ let argument_failure = |error: json::ArgumentError| {
             )
             .unwrap();
         } else {
-            code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
+            code.push_str(
+                "let words = match crate::vector_input::list_words(raw) {\n\
+                     Some(words) => words.map_err(|why| INPUT_SITE.fail(FailureClass::Precondition, why))?,\n\
+                     None => raw.split_whitespace().collect::<Vec<_>>(),\n\
+                 };\n",
+            );
             writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
             for (i, kind) in self.inputs.iter().enumerate() {
                 writeln!(code, "let arg{i} = input({}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", kind.rust(), i + 1).unwrap();

@@ -10,7 +10,7 @@ use crate::observe::arrays::{
     ArraySite, RecordArray, SelectPath,
 };
 use crate::observe::coverage::{ArrayInventory, BoundaryCase};
-use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent};
+use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent, vector_input};
 use stages::Stage;
 include!("arrays/runtime.rs");
 include!("arrays/failure.rs");
@@ -1768,8 +1768,12 @@ impl Plan {
         }
         writeln!(
             artifact.rust,
-            "const VECTOR: bool = {};",
-            self.takes_vector()
+            "const AXES: &[&[&str]] = &[{}];",
+            self.inputs
+                .iter()
+                .map(|input| format!("&{:?}", refs(&input.shape)))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
         .unwrap();
         artifact.include("array_driver", &[r#"
@@ -1785,18 +1789,17 @@ fn main()->std::process::ExitCode{
             _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "expected --dims m=2,n=3")),
         };
         let raw = native_stdin()?;
-        let raw = VECTOR.then(|| vector_words(&raw)).flatten().unwrap_or(raw);
+        let (raw, dims) = match vector_input::list_cells(&raw, AXES, dims) {
+            Some(list) => list.map_err(|why| INPUT_SITE.fail(FailureClass::Precondition, why))?,
+            None => (raw, dims.to_owned()),
+        };
         let xs = raw.split_whitespace().map(str::parse::<Scalar>).collect::<Result<Vec<_>,_>>()
             .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
-        array_runtime::run(&xs, dims)
+        array_runtime::run(&xs, &dims)
     })
 }
 "#]);
         artifact
-    }
-
-    fn takes_vector(&self) -> bool {
-        matches!(&*self.inputs, [input] if input.shape.len() == 1)
     }
 
     fn rust_module(
@@ -1811,7 +1814,7 @@ fn main()->std::process::ExitCode{
         let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
         writeln!(artifact.rust, "mod {module} {{").unwrap();
         artifact.rust.push_str(
-            "use super::{FailureClass, NativeFailure, Site, array_view};\nuse array_view::LIMIT;\n",
+            "use super::{FailureClass, NativeFailure, Site, array_view, vector_input};\nuse array_view::LIMIT;\n",
         );
         if embedded.is_some() {
             artifact.include(
@@ -2269,10 +2272,32 @@ impl Program {
         }
     }
 
-    /// Whether an entry outside the scalar backend has one vector as input.
+    /// Whether the array evaluator runs the entry.
     #[doc(hidden)]
-    pub fn takes_vector(&self) -> bool {
-        self.arrays.as_ref().is_none_or(Plan::takes_vector)
+    pub fn array_inputs(&self) -> bool {
+        self.arrays.is_some()
+    }
+
+    /// Why an entry outside the scalar backend refuses its input.
+    #[doc(hidden)]
+    pub fn input_refusal(&self, why: String) -> ExecutionFailure {
+        match &self.arrays {
+            Some(plan) => plan.input_failure("input", TensorFailure::precondition(why)),
+            None => self.graph.input_refusal(why),
+        }
+    }
+
+    /// The axes of every argument of an entry outside the scalar backend.
+    #[doc(hidden)]
+    pub fn input_axes(&self) -> Vec<Vec<String>> {
+        match &self.arrays {
+            Some(plan) => plan
+                .inputs
+                .iter()
+                .map(|input| input.shape.clone())
+                .collect(),
+            None => vec![vec![self.input.axis()]],
+        }
     }
     pub fn f32_inputs(&self) -> bool {
         self.arrays.as_ref().is_some_and(|p| p.inputs[0].single)

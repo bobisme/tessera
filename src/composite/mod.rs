@@ -390,8 +390,8 @@ impl Program {
     }
 
     /// Run a scalar entry and return its output and numeric precision warnings.
-    /// Entries with text inputs take a JSON argument array; other entries use
-    /// whitespace-delimited arguments.
+    /// Every entry takes a JSON argument array. One whose inputs are all numbers
+    /// or arrays of numbers also takes numbers separated by spaces.
     pub fn run_scalars(
         &self,
         raw: &str,
@@ -409,6 +409,25 @@ impl Program {
             .as_ref()
             .ok_or("expected scalar signature")?
             .run_ordered(raw, false, None, false, true)
+    }
+
+    /// Whether a scalar entry takes `--dims`: it has an array, and all arguments
+    /// are numbers or arrays of numbers.
+    pub fn takes_dims(&self) -> bool {
+        self.scalars.as_ref().is_some_and(scalars::Plan::takes_dims)
+    }
+
+    /// Run or inspect a scalar entry with the lengths that `--dims` names.
+    pub fn run_scalar_dims(
+        &self,
+        raw: &str,
+        dims: &str,
+        inspect: bool,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalars
+            .as_ref()
+            .ok_or("expected scalar signature")?
+            .run_dims(raw, dims, inspect)
     }
 
     /// Run a pure scalar entry returning `Result`, yielding its JSON-compatible

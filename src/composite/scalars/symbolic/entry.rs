@@ -117,12 +117,20 @@ pub(in crate::composite::scalars) struct Entry {
 }
 
 impl Entry {
-    pub(in crate::composite::scalars) fn native_input(&self) -> String {
+    pub(in crate::composite::scalars) fn native_input(&self, dims: bool) -> String {
         use std::fmt::Write;
         let mut code = format!(
             "let args = json::parse_arguments(raw, {}).map_err(argument_failure)?;\nlet mut dims = json::Dimensions::new();\n",
             self.arguments.len()
         );
+        if dims {
+            let mut names: Vec<_> = self.input_names().into_iter().flatten().collect();
+            names.sort_by(|a, b| a.name.cmp(&b.name));
+            names.dedup_by(|a, b| a.name == b.name);
+            for NamedExtent { name, .. } in names {
+                writeln!(code, "if let Some(&n) = given.get({name:?}) {{ dims.insert({name:?}, (n, \"--dims\".into())); }}").unwrap();
+            }
+        }
         for (index, pattern) in self.arguments.iter().enumerate() {
             emit_observations(
                 pattern,
@@ -246,8 +254,15 @@ impl Entry {
         names
     }
 
-    pub(in crate::composite::scalars) fn bind(&self, args: &[Value]) -> Result<Dimensions, String> {
+    pub(in crate::composite::scalars) fn bind(
+        &self,
+        args: &[Value],
+        lengths: &crate::vector_input::Lengths,
+    ) -> Result<Dimensions, String> {
         let mut dimensions = Dimensions::default();
+        for (name, &length) in lengths {
+            dimensions.bind(name, Term::Nat(length), "--dims".into());
+        }
         for (i, (pattern, value)) in self.arguments.iter().zip(args).enumerate() {
             observe(
                 pattern,

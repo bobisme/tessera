@@ -447,18 +447,18 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             format!("{}{message}", metadata.message_prefix),
         )
     };
-    let words = raw.split_whitespace();
-    let json_args = metadata
-        .params
-        .contains(&(Kind::String as u8))
+    let text = metadata.params.contains(&(Kind::String as u8));
+    let words = match arrays::vector_input::list_words(&raw) {
+        Some(words) if !text => words.map_err(&precondition)?,
+        _ => raw.split_whitespace().collect(),
+    };
+    let json_args = text
         .then(|| {
             serde_json::from_str::<Vec<serde_json::Value>>(&raw)
                 .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))
         })
         .transpose()?;
-    let actual = json_args
-        .as_ref()
-        .map_or_else(|| words.clone().count(), Vec::len);
+    let actual = json_args.as_ref().map_or(words.len(), Vec::len);
     let expected = metadata.params.len();
     if actual != expected {
         return Err(precondition(format!(
@@ -497,7 +497,7 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         }
     } else {
         debug_assert!(!metadata.text || matches!(metadata.result, Kind::String));
-        for (i, (word, &tag)) in words.zip(metadata.params).enumerate() {
+        for (i, (word, &tag)) in words.into_iter().zip(metadata.params).enumerate() {
             let kind = Kind::decode(tag).expect("validated metadata");
             args.push(
                 parse(kind, word)

@@ -1304,8 +1304,31 @@ main(xs, ys) : Vec Int n × Vec Int n → String ← f"{sum(xs) + sum(ys)}"
 ```
 
 With `[[1,2],[3]]` this fails with `Nat 'n' from argument 1 axis 0 is 2, but
-argument 2 axis 0 has 1`. For now such an entry, if it has several inputs or a
-matrix, reads them only as one JSON list, not as plain numbers (`bn-uic0`).
+argument 2 axis 0 has 1`.
+
+### Input
+
+Every program reads its arguments as one JSON list with an item for each. If
+all of them are numbers or arrays of numbers, it also reads only the numbers,
+argument after argument and row by row. The body makes no difference, and
+neither does the way in which the program is built (except `--target cuda`,
+which reads only numbers):
+
+```sh
+echo '[[1,2],[3,4]]' | tessera run add.tes   # main(a, b) : Vec Int n × Vec Int n → …
+echo '1 2 3 4' | tessera run add.tes         # the same input
+```
+
+A list always has the item for each argument, so one vector is `[[1,2,3]]`.
+`[1,2,3]` would be three arguments; it is refused with a message that says so.
+
+Plain numbers do not say where an argument ends. One unknown length follows
+from how many there are. With more unknown lengths the program asks for them:
+`ambiguous shape: supply --dims name=value,...`. `--dims n=2` gives the length
+`n`, and a list must agree with it. A list needs `--dims` only for a length
+that it cannot show, such as `b` in a `Matrix Int a b` without rows. An entry
+with an effect, or with other arguments than numbers and arrays of numbers,
+takes no `--dims`.
 
 ### Helper calls and nullary entries
 

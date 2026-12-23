@@ -171,82 +171,20 @@ fn bind_checked(
     count: usize,
     bindings: &str,
 ) -> Result<Bindings, TensorFailure> {
-    let mut env = Bindings::new();
-    if !bindings.is_empty() {
-        for pair in bindings.split(',') {
-            let (k, v) = pair
-                .split_once('=')
-                .ok_or_else(|| TensorFailure::precondition("expected --dims m=2,n=3"))?;
-            if k.parse::<usize>().is_ok()
-                || !inputs
-                    .iter()
-                    .flat_map(|shape| shape.iter())
-                    .any(|axis| axis.split('*').any(|factor| factor == k))
-            {
-                return Err(TensorFailure::precondition(format!(
-                    "unknown dimension {k}"
-                )));
-            }
-            let v = v
-                .parse()
-                .map_err(|_| TensorFailure::precondition(format!("invalid dimension {k}")))?;
-            if env.insert(k.to_owned(), v).is_some() {
-                return Err(TensorFailure::precondition(format!(
-                    "duplicate dimension {k}"
-                )));
+    let lengths =
+        vector_input::named_lengths(inputs, bindings).map_err(TensorFailure::precondition)?;
+    vector_input::bind_lengths(inputs, count, lengths, volume_checked)
+}
+
+impl From<vector_input::LengthError> for TensorFailure {
+    fn from(error: vector_input::LengthError) -> Self {
+        match error {
+            vector_input::LengthError::Message(message) => Self::Precondition(message),
+            vector_input::LengthError::Count { observed, expected } => {
+                Self::InputCount { observed, expected }
             }
         }
     }
-    // Total input size is a sum of products. Solve for one remaining
-    // symbol when this equation is linear with a unique natural solution.
-    let mut missing = None;
-    let (mut fixed, mut coeff) = (0usize, 0usize);
-    for shape in inputs {
-        let mut variable = false;
-        let mut known = vec![];
-        for axis in *shape {
-            let mut factors = vec![];
-            for s in axis.split('*') {
-                if let Some(k) = s.parse().ok().or_else(|| env.get(s).copied()) {
-                    factors.push(k)
-                } else {
-                    if variable || missing.is_some_and(|m| m != s) {
-                        return Err(TensorFailure::precondition(
-                            "ambiguous shape: supply --dims name=value,...",
-                        ));
-                    }
-                    missing = Some(s);
-                    variable = true;
-                }
-            }
-            known.push(volume_checked(&factors)?);
-        }
-        let n = volume_checked(&known)?;
-        if variable { coeff += n } else { fixed += n }
-    }
-    if let Some(s) = missing {
-        if coeff == 0 {
-            return Err(TensorFailure::precondition(format!(
-                "ambiguous empty shape: supply --dims {s}=..."
-            )));
-        }
-        if count < fixed || !(count - fixed).is_multiple_of(coeff) {
-            return Err(TensorFailure::precondition(format!(
-                "input length {count} cannot satisfy dimension {s}"
-            )));
-        }
-        env.insert(s.to_string(), (count - fixed) / coeff);
-    }
-    let expected = inputs.iter().try_fold(0usize, |n, d| {
-        volume_checked(&resolve(d, &env)?).map(|k| n + k)
-    })?;
-    if count != expected {
-        return Err(TensorFailure::InputCount {
-            observed: count,
-            expected,
-        });
-    }
-    Ok(env)
 }
 
 #[derive(Clone)]

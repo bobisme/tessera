@@ -180,8 +180,8 @@ const PROGRAMS: &[Case] = &[
             ("[[1,2.5]]", None),
             ("1 2.5", None),
             ("", None),
-            ("[1]", Some("argument 1: cannot infer Nat 'n'")),
-            ("x", Some("expected a JSON argument array: ")),
+            ("[1]", Some("so write one vector as [[1,2,3]]")),
+            ("x", Some("expected numbers or a JSON argument array, got 'x'")),
         ],
     ),
     (

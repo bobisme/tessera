@@ -1,5 +1,6 @@
 //! Standalone admission, publication and dynamic bounds diagnostics for flat
 //! collections. Kernel execution stays in the verified emitted object.
+use super::arrays::vector_input;
 use super::{
     Failure, Options, Rejection, bytes_v1,
     flat_wire::{
@@ -13,6 +14,7 @@ use super::{
 use serde_json::Value;
 use std::{
     alloc,
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fmt::Write as _,
     ptr, slice,
@@ -50,7 +52,8 @@ pub(super) fn run(
     if options.snapshot.is_some() {
         return Err(snapshot_unavailable().into());
     }
-    if options.dims.is_some() {
+    let numbers = number_axes(&metadata.params);
+    if options.dims.is_some() && (numbers.is_none() || host.is_some()) {
         return Err(Failure::diagnostic("--dims requires an array signature").into());
     }
     if options.work.is_some() || options.termination || options.memory.is_some() {
@@ -103,18 +106,26 @@ pub(super) fn run(
         }
     };
     if metadata.params.iter().any(requires_json) {
-        let vector = matches!(
-            metadata.params.as_slice(),
-            [layout] if is_numeric(typed(layout).1)
-        );
-        let raw = vector
-            .then(|| super::arrays::vector_input::vector_json(&raw))
-            .flatten()
-            .unwrap_or(raw);
+        let (listed, given) = match &numbers {
+            Some((axes, whole)) => {
+                let axes: Vec<Vec<_>> = axes
+                    .iter()
+                    .map(|axes| axes.iter().map(Cow::as_ref).collect())
+                    .collect();
+                let axes: Vec<_> = axes.iter().map(Vec::as_slice).collect();
+                vector_input::plain_list(&raw, &axes, whole, options.dims.unwrap_or(""))
+                    .map_err(&precondition)?
+            }
+            None => Default::default(),
+        };
+        let raw = listed.unwrap_or(raw);
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;
-        let mut extents = Vec::new();
+        let mut extents: Vec<Extent<'_>> = given
+            .iter()
+            .map(|(name, &length)| (name.as_str(), length, "--dims".into()))
+            .collect();
         for (i, (layout, value)) in metadata.params.iter().zip(&values).enumerate() {
             compare_extents(layout, value, &format!("argument {}", i + 1), &mut extents)
                 .map_err(&precondition)?;
@@ -135,8 +146,11 @@ pub(super) fn run(
                 .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?;
         }
     } else {
-        let words = raw.split_whitespace();
-        arity(words.clone().count())?;
+        let words = match vector_input::list_words(&raw) {
+            Some(words) => words.map_err(&precondition)?,
+            None => raw.split_whitespace().collect(),
+        };
+        arity(words.len())?;
         for (i, (layout, word)) in metadata.params.iter().zip(words).enumerate() {
             admit_word(layout, word, &mut args)
                 .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?;
@@ -476,15 +490,50 @@ fn requires_json(layout: &Layout<'_>) -> bool {
     }
 }
 
-/// Whether a rank-one array holds numbers.
-fn is_numeric(layout: &Layout<'_>) -> bool {
-    match layout {
-        Layout::Vector(_) | Layout::Named(_) => true,
-        Layout::Array(extents, storage) => {
-            extents.len() == 1 && matches!(**storage, Layout::Collection(..))
+/// The axes of every argument, and whether it holds integers.
+type Numbers<'a> = (Vec<Vec<Cow<'a, str>>>, Vec<bool>);
+
+/// The same, if the entry has an array and all arguments are numbers or arrays
+/// of numbers. Such an entry also reads plain numbers, and takes `--dims`.
+fn number_axes<'a>(params: &'a [Layout<'_>]) -> Option<Numbers<'a>> {
+    fn whole(kind: Kind) -> Option<bool> {
+        match kind {
+            Kind::Sequence | Kind::Scalar(wire::Kind::I64) => Some(true),
+            Kind::Scalar(wire::Kind::F32 | wire::Kind::F64) => Some(false),
+            _ => None,
         }
-        _ => false,
     }
+    let axis = |extent: &'a Layout<'_>| -> Cow<'a, str> {
+        match extent {
+            Layout::Named(name) => name.as_ref().into(),
+            extent => fixed_extent(extent).map_or("_".into(), |n| n.to_string().into()),
+        }
+    };
+    let mut axes = Vec::new();
+    let mut integers = Vec::new();
+    for param in params {
+        let (shape, whole) = match typed(param).1 {
+            Layout::Leaf(kind @ Kind::Scalar(_)) => (Vec::new(), whole(*kind)?),
+            Layout::Range(..) => (Vec::new(), true),
+            extent @ (Layout::Vector(_) | Layout::Named(_)) => (vec![axis(extent)], true),
+            Layout::Array(extents, storage) => {
+                let whole = match typed(storage).1 {
+                    Layout::Leaf(kind) => whole(*kind)?,
+                    Layout::Collection(Container::Sequence, item) => match typed(item).1 {
+                        Layout::Leaf(kind) => whole(*kind)?,
+                        Layout::Range(..) => true,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                (extents.iter().map(axis).collect(), whole)
+            }
+            _ => return None,
+        };
+        axes.push(shape);
+        integers.push(whole);
+    }
+    (axes.iter().any(|shape| !shape.is_empty())).then_some((axes, integers))
 }
 
 /// The source type that diagnostics name, and the layout it describes.

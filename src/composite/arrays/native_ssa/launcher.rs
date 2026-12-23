@@ -36,6 +36,10 @@ impl NativeArray<'_> {
         let mut bytes = array_wire::MAGIC.to_vec();
         let mut maps = false;
         bytes.push(tag(ssa::Type::Scalar(self.element))? as u8);
+        let axis = match self.source {
+            Source::Vector(_, input) => input.axis(),
+            Source::Ranked(_) => String::new(),
+        };
         let (inputs, label, shape_error, input_error) = match self.source {
             Source::Ranked(plan) => {
                 bytes.push(0);
@@ -69,13 +73,9 @@ impl NativeArray<'_> {
                 }
                 let mut failure =
                     ExecutionFailure::new(FailureClass::Precondition, "input", array_wire::DETAIL);
-                // Typed graph admission uses the declared input span, if
-                // present. Untyped graphs only parse their input.
-                if input.len.is_some() || input.range.is_some() {
-                    failure.declaration = graph.span(1).map(Box::new);
-                }
+                failure.declaration = graph.span(1).map(Box::new);
                 (
-                    vec![vec!["n"]],
+                    vec![vec![axis.as_str()]],
                     self.fields[0].0.as_str(),
                     failure.clone(),
                     failure,

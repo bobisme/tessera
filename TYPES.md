@@ -306,8 +306,9 @@ elements, and dense inputs use nested JSON arrays in axis order. Collection
 types in this interpreter support literal extents and `_`. General ranked
 array kernels with symbolic dimensions use the [array backend](ARRAYS.md).
 
-An entry whose only input is one `Vec` of numbers reads either form, whichever
-backend its body selects: `1 2 3` or `[[1,2,3]]`.
+An entry whose inputs are all numbers or arrays of numbers also reads plain
+numbers, whichever backend its body selects: `1 2 3` or `[[1,2,3]]`. See
+[Input](GUIDE.md#input).
 
 ### Single-use streams
 

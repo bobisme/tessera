@@ -24,6 +24,11 @@ pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
     (lo <= hi).then_some((lo, hi))
 }
 impl Input {
+    /// The length that the signature gives, or the only name that it can have.
+    pub fn axis(self) -> String {
+        self.len.map_or_else(|| "n".into(), |len| len.to_string())
+    }
+
     pub fn element(self) -> String {
         match self.range {
             None => "Int".into(),
