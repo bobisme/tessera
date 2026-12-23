@@ -4,16 +4,28 @@ summary: "Run tasks together, with results in input order and no async to thread
 group: "run"
 order: 3
 limits:
+  - "Deadlines don't interrupt a long calculation, or a file or socket call in progress."
   - "Concurrent programs run in the interpreter. Native builds support only some of them."
 docs:
   - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
+  - { label: "Task pairs, concurrent maps and deadlines", href: "/docs/reference/guide/inspect-possible-effects/#run-a-task-pair-or-bounded-concurrent-map" }
   - { label: "std.task", href: "/docs/reference/stdlib/task/" }
 ---
 
 ## Tasks that belong to a call
 
-Tasks can't outlive the call that started them. Results come back in input order, and the first checked failure cancels the others.
+Tasks can't outlive the call that started them. Results come back in input order, and a checked failure in one cancels the others.
 
 <Example id="tasks" />
 
 `both` runs two tasks, and `mapConcurrent` runs at most two of its three at a time. `main` needs no special marking for calling them.
+
+## When a task can be cancelled
+
+A task can be cancelled before it starts or while it waits, such as in a sleep, a blocked receive or a join. It can't be cancelled anywhere else, so steps with no wait between them are never split up.
+
+Here, `perBox` divides by zero while order 7 is waiting to send its email:
+
+<Example id="cancel" />
+
+The stock was reserved and the card charged. The email came after a wait, so it was never sent. If the email had to go out with every charge, it would belong before the sleep.

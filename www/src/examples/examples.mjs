@@ -386,6 +386,31 @@ main(items) : Seq Int → (String, Seq Int) ←
     args: "run tasks.tes",
     stdin: "[[1, 2, 3]]",
   },
+  cancel: {
+    files: {
+      "orders.tes": `use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+ship(order: String) → Int ←
+  _ ← print(f"{order}: reserve stock")
+  _ ← print(f"{order}: charge card")
+  _ ← clock.sleep(clock.milliseconds(50))
+  _ ← print(f"{order}: send email")
+  0
+
+perBox(items: Int, boxes: Int) → Int ←
+  _ ← clock.sleep(clock.milliseconds(10))
+  quotient(items, boxes)
+
+main(boxes: Int) → (Int, Int) ←
+  task.both(_ ↦ ship("Order 7"), _ ↦ perBox(12, boxes), ["io.stdout", "time.timer"])
+`,
+    },
+    args: "run orders.tes --stdout --timer",
+    stdin: "0",
+    exit: 1,
+  },
   tests: {
     files: {
       "average.tes": `average(xs)

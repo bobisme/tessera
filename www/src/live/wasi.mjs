@@ -159,7 +159,20 @@ export function runCommand(module, args, { files = {}, stdin = "" } = {}) {
     },
     fd_sync: () => OK,
     path_readlink: () => INVAL,
-    poll_oneoff: () => NOSYS,
+    // Only sleeping is supported: one clock to wait for. This runs in a worker,
+    // so waiting in a loop doesn't freeze the page.
+    poll_oneoff(subscription, event, count, at) {
+      if (count !== 1 || view().getUint8(subscription + 8) !== 0) return NOSYS;
+      const absolute = view().getUint16(subscription + 40, true) & 1;
+      const clock = view().getUint32(subscription + 16, true) === 0 ? Date : performance;
+      const until = Number(view().getBigUint64(subscription + 24, true)) / 1e6 + (absolute ? 0 : clock.now());
+      while (clock.now() < until);
+      const user = view().getBigUint64(subscription, true);
+      bytes(event, 32).fill(0);
+      view().setBigUint64(event, user, true);
+      view().setUint32(at, 1, true);
+      return OK;
+    },
   };
   for (const name of ["path_create_directory", "path_link", "path_remove_directory", "path_rename", "path_unlink_file"])
     wasi[name] = () => ROFS;
