@@ -2,8 +2,10 @@
 //!
 //! Inputs and the compiler distribution are trusted and must remain immutable
 //! throughout validation and linking. Publication is atomic and never replaces
-//! an existing destination. The emitted-object CPU policy is an attestation by
-//! its producer; ELF headers cannot prove which x86 instructions it contains.
+//! an existing destination, but it does not wait for the disk: after a power
+//! loss the destination can be missing, empty or incomplete. The emitted-object
+//! CPU policy is an attestation by its producer; ELF headers cannot prove which
+//! x86 instructions it contains.
 
 #[path = "native_link_elf.rs"]
 mod executable;
@@ -20,7 +22,7 @@ use object::{
 use std::{
     collections::BTreeSet,
     ffi::OsString,
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -433,9 +435,9 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     arguments.extend(math.iter().map(OsString::from));
     let (linker, data) = run_linker(request, &binary, &arguments)?;
     let found = executable::inspect(&data)?;
-    File::open(&binary)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| format!("cannot sync staged executable: {e}"))?;
+    // The link makes a complete file appear at once, even if this process is
+    // killed. It is not flushed to disk: a build can be repeated, and a flush
+    // takes as long as the disk is busy.
     fs::hard_link(&binary, request.destination).map_err(|e| {
         format!(
             "cannot install {} without replacing an existing file: {e}",

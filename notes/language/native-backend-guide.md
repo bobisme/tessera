@@ -123,6 +123,13 @@ and trust limitations.
 mold links a small program in about half the time. On a heavily overloaded
 machine its slowest links can take longer than the system linker's.
 
+The finished file appears at the output path all at once, and never replaces a
+file there. A build that is killed leaves either nothing or the whole program
+at that path. Like other compilers, a build does not wait for the disk: if the
+machine loses power soon after it, the output can be missing, empty or
+incomplete. A shell runs an empty one without an error. Delete it and build
+again. Run `sync` after a build whose output must survive a power loss.
+
 If mold runs but cannot link the program, the build fails with mold's message
 in every mode; `auto` does not try the system linker. The success message and
 the `linker` field of `--dependency-inventory` name the linker that was used.
