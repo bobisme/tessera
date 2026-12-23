@@ -161,7 +161,7 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
                 "Option Bytes",
             ),
             "receive",
-            "native collections cannot hold Bytes, IOError or streams",
+            "Bytes and streams cannot pass between native tasks",
         ),
     ];
     for (text, operation, why) in cases {

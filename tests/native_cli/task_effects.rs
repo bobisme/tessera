@@ -38,7 +38,13 @@ fn built(root: &Path, entry: &str, build: impl Fn(&Path, &Path) -> Command) -> P
 }
 
 /// Run both on one input and return what the packaged program did.
-fn compare(app: &Path, source: &Path, only: &[&str], flags: &[&str], input: &str) -> Output {
+pub(super) fn compare(
+    app: &Path,
+    source: &Path,
+    only: &[&str],
+    flags: &[&str],
+    input: &str,
+) -> Output {
     let mut reference = limited(Path::new(TESSERA));
     reference.arg("run").arg(source).args(only).arg("--json");
     let expected = call(reference.args(flags), Path::new(""), input);
@@ -50,11 +56,11 @@ fn compare(app: &Path, source: &Path, only: &[&str], flags: &[&str], input: &str
     actual
 }
 
-fn text(output: &Output) -> &str {
+pub(super) fn text(output: &Output) -> &str {
     std::str::from_utf8(&output.stdout).unwrap()
 }
 
-fn failure(output: &Output) -> Value {
+pub(super) fn failure(output: &Output) -> Value {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     serde_json::from_slice(&output.stderr).unwrap()
 }
@@ -416,7 +422,7 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "a packaged program that opens a task scope cannot use withFile or file streams; read a file with readBytes";
-    const VALUES: &str = "native collections cannot hold Bytes, IOError or streams";
+    const VALUES: &str = "Bytes and streams cannot pass between native tasks";
     let app = root.join("refused-effect");
     let program = |head: &str, body: &str, result: &str| {
         format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
@@ -439,15 +445,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             ),
             "streamFile",
             FILES,
-        ),
-        (
-            program(
-                "use std.io (tryPrint)",
-                "run(unit) ← task.join(task.spawn(unit ↦ tryPrint(\"x\"), []))",
-                "Option (Result Unit IOError)",
-            ),
-            "spawn",
-            VALUES,
         ),
         (
             program(

@@ -26,6 +26,16 @@ pub(super) struct Item {
     pub(super) shape: Shape,
 }
 
+/// What the rows are for. The same kind can be admitted for one use and refused
+/// for the other, so a layout found for one never answers for the other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    /// The elements of a collection, which programs compare.
+    Collection,
+    /// One row that carries values between tasks. Nothing compares it.
+    Crossing,
+}
+
 enum Slot {
     /// Its element kind contains itself, as in `Array(Seq Json)`.
     Open,
@@ -36,7 +46,7 @@ enum Slot {
 pub(super) struct Layouts<'a> {
     types: &'a LinkedTypes,
     leaves: Leaves,
-    items: RefCell<Vec<(Kind, Slot)>>,
+    items: RefCell<Vec<(Use, Kind, Slot)>>,
     /// The readers of each slot, which decide how a nested value is stored.
     pub(super) readers: Readers,
 }
@@ -103,20 +113,36 @@ impl<'a> Layouts<'a> {
             }
             _ => return Err(super::COLLECTIONS),
         };
+        self.layout(Use::Collection, element, small)
+    }
+
+    /// The layout of the row that carries these values, side by side, from one
+    /// task to another.
+    pub(super) fn crossing(&self, kinds: &[Kind]) -> Result<usize, &'static str> {
+        let row = Kind::Tuple(kinds.into());
+        let small = rows::row(&Kind::seq(row.clone())).map(rows::Row::schema);
+        if small.is_none() && !self.values() {
+            return Err(super::COLLECTIONS);
+        }
+        self.layout(Use::Crossing, canonical(&row), small)
+    }
+
+    fn layout(&self, of: Use, element: Kind, small: Option<i64>) -> Result<usize, &'static str> {
         let known = self
             .items
             .borrow()
             .iter()
-            .position(|(kind, _)| *kind == element);
+            .position(|(known, kind, _)| *known == of && *kind == element);
         if let Some(id) = known {
-            return match &self.items.borrow()[id].1 {
+            return match &self.items.borrow()[id].2 {
                 Slot::Refused(why) => Err(why),
                 _ => Ok(id),
             };
         }
         let id = self.items.borrow().len();
-        self.items.borrow_mut().push((element.clone(), Slot::Open));
-        let shape = self.shape(&element).and_then(storable);
+        let open = (of, element.clone(), Slot::Open);
+        self.items.borrow_mut().push(open);
+        let shape = self.shape(&element).and_then(|shape| storable(of, shape));
         let slot = match &shape {
             Ok(shape) => Slot::Known(Item {
                 small,
@@ -124,13 +150,13 @@ impl<'a> Layouts<'a> {
             }),
             Err(why) => Slot::Refused(why),
         };
-        self.items.borrow_mut()[id].1 = slot;
+        self.items.borrow_mut()[id].2 = slot;
         shape.map(|_| id)
     }
 
     /// The lanes of one row.
     pub(super) fn row_shape(&self, id: usize) -> Option<Shape> {
-        match &self.items.borrow()[id].1 {
+        match &self.items.borrow()[id].2 {
             Slot::Known(item) => Some(item.shape.clone()),
             Slot::Open | Slot::Refused(_) => None,
         }
@@ -138,7 +164,7 @@ impl<'a> Layouts<'a> {
 
     /// Whether the rows have a small schema.
     pub(super) fn small(&self, id: usize) -> bool {
-        matches!(&self.items.borrow()[id].1, Slot::Known(item) if item.small.is_some())
+        matches!(&self.items.borrow()[id].2, Slot::Known(item) if item.small.is_some())
     }
 
     /// Every layout with its schema. `None` beyond the descriptor's limits.
@@ -147,7 +173,7 @@ impl<'a> Layouts<'a> {
             .items
             .into_inner()
             .into_iter()
-            .map(|(_, slot)| match slot {
+            .map(|(_, _, slot)| match slot {
                 Slot::Known(item) => Some(item),
                 Slot::Open | Slot::Refused(_) => None,
             })
@@ -187,17 +213,21 @@ impl<'a> Layouts<'a> {
     }
 }
 
-/// Rows hold and compare plain storage. Bytes have no lane there, a handle is
-/// used once, and equality of an I/O error ignores part of its word.
-fn storable(shape: Shape) -> Result<Shape, &'static str> {
+/// Rows hold and compare plain storage. Bytes have no lane there and a handle
+/// is used once. Equality of an I/O error ignores part of its word, so only a
+/// row that is never compared holds one. The word names a failure that the
+/// invocation keeps to its end, so any task can read it.
+fn storable(of: Use, shape: Shape) -> Result<Shape, &'static str> {
     let mut plain = true;
     shape.lanes(&mut |ty, lane| {
-        plain &= ty != Type::BYTES && !matches!(lane, Lane::Error | Lane::Handle);
+        plain &= ty != Type::BYTES
+            && lane != Lane::Handle
+            && (lane != Lane::Error || of == Use::Crossing);
     });
-    if plain {
-        Ok(shape)
-    } else {
-        Err("native collections cannot hold Bytes, IOError or streams")
+    match of {
+        _ if plain => Ok(shape),
+        Use::Collection => Err("native collections cannot hold Bytes, IOError or streams"),
+        Use::Crossing => Err("Bytes and streams cannot pass between native tasks"),
     }
 }
 

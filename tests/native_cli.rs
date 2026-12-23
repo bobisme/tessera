@@ -35,6 +35,8 @@ mod provider;
 mod snapshots;
 #[path = "native_cli/task_effects.rs"]
 mod task_effects;
+#[path = "native_cli/task_errors.rs"]
+mod task_errors;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
 #[path = "native_cli/values.rs"]
@@ -480,6 +482,10 @@ on_each_backend! {
     task_effect_order,
     task_effect_refusals,
     task_rights,
+    task_error_shapes,
+    task_error_lifetimes,
+    task_error_reports,
+    task_error_refusals,
     task_pipes,
     task_reserve,
     task_exhausted_output,
@@ -831,6 +837,26 @@ fn task_effect_refusals(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_rights(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_effects::rights(packaged.root(), build);
+}
+
+fn task_error_shapes(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::shapes(packaged.root(), build);
+}
+
+fn task_error_lifetimes(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::lifetimes(packaged.root(), build);
+}
+
+fn task_error_reports(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::reports(packaged.root(), build);
+}
+
+fn task_error_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::refused(packaged.root(), build);
 }
 
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {

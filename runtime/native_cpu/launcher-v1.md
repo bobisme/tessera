@@ -78,8 +78,9 @@ literal. Its input is a JSON argument array containing one `Seq Int`.
 **Scopes and channels.** `native-provider-v1` runs an entry that opens a
 `task.scope`, with `spawn`, `join`, `cancel`, `yield` and channels, and any
 arguments an entry may have. Captured values, messages and results may be of
-any type that a native collection can hold; that excludes `Bytes`, `IOError`
-and streams. Groups and deadlines in such an entry are refused.
+any type that a native collection can hold, and may also contain an `IOError`
+outside a collection. `Bytes` and streams cannot pass between tasks. Groups
+and deadlines in such an entry are refused.
 
 `--native-tasks` promises a program without effects. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,

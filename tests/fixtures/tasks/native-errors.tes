@@ -1,0 +1,248 @@
+use std.task as task
+use std.io (printOrFail, tryPrint)
+use std.fs as fs
+
+pub type ReadError ← Read(IOError) | At(String, IOError) | Both(IOError, IOError)
+pub type LimitError ← Limit(Int)
+pub type Problem ← ErrorSet (ReadError, LimitError)
+
+sized(key, limit) : String × Int → Result Int IOError ←
+  bytes ← fs.tryReadBytes(key, limit)?
+  Ok(length(bytes))
+
+## An I/O error as a value: no grant, a bad limit, or a file that is absent.
+problem(k) : Int → Result IOError Int ←
+  match (if k = 0 then sized("other", 9) else if k = 1 then sized("data", -1) else sized((if k = 2 then "absent" else "data"), 9))
+    Ok(n) → Err(n)
+    Err(e) → Ok(e)
+
+shown(r) ←
+  match r
+    Ok(n) → f"ok {n}"
+    Err(e) → f"err {e}"
+
+## Each shape as a captured value, a message and a result.
+echo(value, receiver, unit) ←
+  got ← task.receive(receiver)
+  (value, got)
+
+through(value, unit) ←
+  c ← task.channel(1, value)
+  child ← task.spawn(echo(value, c.receiver), [])
+  _ ← discard(task.send(c.sender, value))
+  task.join(child)
+
+both(r) ←
+  match r
+    Some((a, Some(b))) → Some((a, b))
+    _ → None
+
+plainText(r) ←
+  match r
+    Some((a, b)) → f"{a} {b}"
+    None → "none"
+
+resultText(r) ←
+  match r
+    Some((a, b)) → f"{shown(a)}, {shown(b)}"
+    None → "none"
+
+optionText(o) ←
+  match o
+    Some(e) → f"some {e}"
+    None → "no error"
+
+optionsText(r) ←
+  match r
+    Some((a, b)) → f"{optionText(a)}, {optionText(b)}"
+    None → "none"
+
+pairText(r) ←
+  match r
+    Some(((n, e), (m, f))) → f"{n} {e} {m} {f}"
+    None → "none"
+
+recordText(r) ←
+  match r
+    Some((a, b)) → f"{a.name} {a.why} {b.name} {b.why}"
+    None → "none"
+
+setText(r) ←
+  match r
+    Ok(n) → f"ok {n}"
+    Err(Read(e)) → f"read {e}"
+    Err(At(name, e)) → f"at {name} {e}"
+    Err(Both(a, b)) → f"both {a} {b}"
+    Err(Limit(n)) → f"limit {n}"
+
+setsText(r) ←
+  match r
+    Some((a, b)) → f"{setText(a)}, {setText(b)}"
+    None → "none"
+
+limited(k) : Int → Result Int LimitError ← if k = 3 then Err(Limit(k)) else Ok(k)
+
+reading(k) : Int → Result Int ReadError ←
+  match (problem(k), problem(0))
+    (Ok(a), Ok(b)) → Err(if k = 0 then Read(a) else if k = 1 then At("here", a) else Both(a, b))
+    _ → Ok(k)
+
+chosen(k) : Int → Result Int Problem ←
+  n ← limited(k)?
+  size ← reading(n)?
+  Ok(size)
+
+pub plain(k) : Int → Result String Int ←
+  e ← problem(k)?
+  Ok(plainText(both(task.scope(through(e)))))
+
+pub results(k) : Int → String ← resultText(both(task.scope(through(sized("data", k)))))
+
+pub options(k) : Int → Result String Int ←
+  e ← problem(k)?
+  Ok(optionsText(both(task.scope(through(if k > 1 then None else Some(e))))))
+
+pub pairs(k) : Int → Result String Int ←
+  e ← problem(k)?
+  Ok(pairText(both(task.scope(through((k, e))))))
+
+pub records(k) : Int → Result String Int ←
+  e ← problem(k)?
+  Ok(recordText(both(task.scope(through(⟨name: f"n{k}" ∥ why: e⟩)))))
+
+pub sets(k) : Int → String ← setsText(both(task.scope(through(chosen(k)))))
+
+## The result of an effect is the result of its task.
+printing(k, unit) ←
+  a ← task.spawn(unit ↦ tryPrint("printed"), (if k = 0 then ["io.stdout"] else []))
+  match task.join(a)
+    Some(Ok(_)) → "ok"
+    Some(Err(e)) → f"{e}"
+    None → "none"
+
+pub printed(k) : Int → String ← task.scope(printing(k))
+
+## Two errors from different places are equal if they are the same error.
+first(unit) : Unit → Result Int IOError ← sized("other", 9)
+
+second(k, unit) ← if k = 0 then sized("other", 1) else sized("data", -1)
+
+comparing(k, unit) ←
+  a ← task.spawn(first, ["fs.read"])
+  b ← task.spawn(second(k), ["fs.read"])
+  x ← task.join(a)
+  y ← task.join(b)
+  own ← sized("other", 5)
+  (x = y, x = Some(own), y = Some(own))
+
+pub equal(k) : Int → (Bool, Bool, Bool) ← task.scope(comparing(k))
+
+## An error that a task made ends the entry, which names where it was made.
+flat(r) ←
+  match r
+    Some(value) → value
+    None → Ok(-1)
+
+leaf(k, unit) ← sized((if k = 9 then "data" else "other"), 9)
+
+inner(k, unit) ← flat(task.join(task.spawn(leaf(k), ["fs.read"])))
+
+middle(k, unit) ← task.scope(inner(k))
+
+sending(k, sender, unit) ←
+  _ ← discard(task.send(sender, sized("absent", k)))
+  1
+
+sample(k) : Int → Result Int IOError ← Ok(k)
+
+received(k, unit) ←
+  c ← task.channel(1, sample(k))
+  a ← task.spawn(sending(k, c.sender), ["fs.read"])
+  _ ← task.join(a)
+  flat(task.receive(c.receiver))
+
+returning(k, unit) ←
+  if k = 0 or k = 9 then inner(k, ())
+  else if k = 1 then flat(task.join(task.spawn(middle(k), ["fs.read"])))
+  else if k = 2 then received(k, ())
+  else flat(task.join(task.spawn(leaf(k), [])))
+
+pub main(k) : Int → Result Int IOError ←
+  _ ← printOrFail("before")
+  size ← task.scope(returning(k))?
+  Ok(size + 1)
+
+choosing(k, unit) ← task.join(task.spawn(unit ↦ chosen(k), ["fs.read"]))
+
+unnested(r) ←
+  match r
+    Some(inner) → inner
+    None → None
+
+nesting(k, unit) ← task.scope(choosing(k))
+
+## With 1 it is a grandchild that makes the error.
+wrapping(k, unit) ←
+  if k = 1 then unnested(task.join(task.spawn(nesting(k), ["fs.read"])))
+  else choosing(k, ())
+
+pub wrapped(k) : Int → Result Int Problem ←
+  match task.scope(wrapping(k))
+    Some(r) → r
+    None → Ok(0)
+
+## An error waits in a channel while its sender is cancelled or a peer fails.
+handing(a, b, sender, unit) ←
+  _ ← discard(task.send(sender, a))
+  _ ← discard(task.send(sender, b))
+  _ ← printOrFail("sent both")
+  a
+
+failing(k, unit) ←
+  _ ← task.yield()
+  quotient(1, k - 1)
+
+waiting(k, a, b, unit) ←
+  c ← task.channel(1, a)
+  s ← task.spawn(handing(a, b, c.sender), ["io.stdout"])
+  f ← task.spawn(failing(k), [])
+  _ ← task.yield()
+  _ ← (if k = 0 then task.cancel(s) else ())
+  _ ← task.join(f)
+  x ← task.receive(c.receiver)
+  y ← (if k = 0 then None else task.receive(c.receiver))
+  z ← task.join(s)
+  (optionText(x), optionText(y), optionText(z))
+
+pub waited(k) : Int → Result (String, String, String) Int ←
+  a ← problem(0)?
+  b ← problem(1)?
+  Ok(task.scope(waiting(k, a, b)))
+
+## One error in two tasks, of which one is cancelled, and one that its sender
+## also returns.
+holding(e, receiver, unit) ←
+  got ← task.receive(receiver)
+  (e, got)
+
+keeping(e, sender, unit) ←
+  _ ← discard(task.send(sender, e))
+  e
+
+sharing(e, f, unit) ←
+  c ← task.channel(1, e)
+  d ← task.channel(1, e)
+  a ← task.spawn(holding(e, c.receiver), [])
+  b ← task.spawn(holding(e, d.receiver), [])
+  _ ← task.yield()
+  _ ← task.cancel(a)
+  s ← task.spawn(keeping(f, d.sender), [])
+  x ← task.join(s)
+  y ← task.join(b)
+  z ← task.join(a)
+  (plainText(both(z)), plainText(both(y)), optionText(x), f"{e}")
+
+pub shared(k) : Int → Result (String, String, String, String) Int ←
+  e ← problem(k)?
+  f ← problem(0)?
+  Ok(task.scope(sharing(e, f)))

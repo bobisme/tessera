@@ -251,7 +251,7 @@ fn item(layouts: &Layouts<'_>, kinds: &[Kind]) -> Result<usize, &'static str> {
     if layouts.shape(&Kind::Tuple(kinds.clone().into()))?.width() == 0 {
         kinds.push(Kind::INT);
     }
-    layouts.rows(&Kind::seq(Kind::Tuple(kinds.into())))
+    layouts.crossing(&kinds)
 }
 
 /// The signature and contract of every task body: the invocation context and a
