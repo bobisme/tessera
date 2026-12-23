@@ -357,6 +357,7 @@ impl<'a> Lowering<'a> {
             .widen(payload, state, &values[range])?;
             self.enter_join(builder, stop, &exit, values, None, metadata)?;
             self.collection_owners = before;
+            self.check_state(builder, &mut work, index, &widened)?;
             widened
         } else {
             work = self.region_steps(builder, work, spec.body.steps.clone())?;
@@ -375,6 +376,7 @@ impl<'a> Lowering<'a> {
                         metadata,
                     }
                     .widen(payload, state, &values[range])?;
+                    self.check_state(builder, &mut work, index, &next)?;
                     let no = one(builder, work, Op::Const(Constant::Bool(false)), metadata)?;
                     let go = Op::Compare(Compare::Eq, values[0], no);
                     let go = one(builder, work, go, metadata)?;
@@ -386,7 +388,11 @@ impl<'a> Lowering<'a> {
                     self.collection_owners = before;
                     next
                 }
-                (Some(_), _) => self.widen(builder, work, result, state, metadata)?,
+                (Some(_), _) => {
+                    let next = self.widen(builder, work, result, state, metadata)?;
+                    self.check_state(builder, &mut work, index, &next)?;
+                    next
+                }
             }
         };
         let step = int(builder, work, 1, metadata)?;

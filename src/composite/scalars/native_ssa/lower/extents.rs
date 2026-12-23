@@ -2,8 +2,10 @@
 //! mismatch leaves like any other failure, so cleanup releases what is live.
 use super::{Builder, Lowering, guard, one, sequences::guard_pair};
 use crate::composite::scalars::native_ssa::{
+    Operation,
     extents::{Check, Extent, Part, Test},
     sequence::BUFFER,
+    values,
 };
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, Type, ValueId,
@@ -22,9 +24,31 @@ impl Lowering<'_> {
         index: usize,
     ) -> Result<(), Error> {
         let steps = self.steps;
+        if let Operation::Value(values::Operation::Repeat(_)) = steps[index].op {
+            return Ok(());
+        }
         for check in &steps[index].checks {
             let slot = check.slot.expect("a step compares slots");
             let lanes = self.values(slot).iter().copied().enumerate().collect();
+            let metadata = &steps[index].metadata;
+            self.compare(builder, block, check, &check.parts, &lanes, metadata)?;
+            self.checked.insert(index);
+        }
+        Ok(())
+    }
+
+    /// The comparison that a loop makes with each state its body returns, also
+    /// if it stops there. The lanes are those of the state.
+    pub(super) fn check_state(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        state: &[ValueId],
+    ) -> Result<(), Error> {
+        let steps = self.steps;
+        for check in &steps[index].checks {
+            let lanes = state.iter().copied().enumerate().collect();
             let metadata = &steps[index].metadata;
             self.compare(builder, block, check, &check.parts, &lanes, metadata)?;
             self.checked.insert(index);

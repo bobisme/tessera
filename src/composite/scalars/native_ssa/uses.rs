@@ -14,6 +14,7 @@ use super::{
         tables::TableOp,
     },
     aggregate::{Case, Shape},
+    extents,
 };
 use std::{collections::BTreeMap, ops::Range};
 
@@ -292,7 +293,7 @@ impl Walk<'_> {
         let step = &self.plan.steps[index];
         let blocks = step.op.nested();
         if blocks.is_empty() {
-            for (slot, lanes) in reads(self.plan, index, self.shape, &self.needed[index + 1]) {
+            for (slot, lanes) in all_reads(self.plan, index, self.shape, &self.needed[index + 1]) {
                 self.read(slot, lanes, region, Some(index));
             }
         } else {
@@ -421,6 +422,10 @@ fn regrouped<'a>(
         ScalarOp::Construct(ctor, _) => ctor.checked_payload.is_empty(),
         _ => false,
     };
+    let demands = extents::demands(plan, index);
+    if demands.iter().any(|d| d.slot == slot && d.compares()) {
+        return None;
+    }
     let width = shape(index + 1).width();
     let mut found = Vec::new();
     for result in (0..width).filter(|_| regroups) {
@@ -455,8 +460,24 @@ fn outer(step: &Step) -> Vec<usize> {
     }
 }
 
-/// The lanes of its operands that a step without regions reads. A step that
-/// only regroups lanes reads those that its own result needs.
+/// The lanes of its operands that a step without regions reads. A comparison
+/// with a declared extent reads its operand whatever the result needs.
+fn all_reads<'a>(
+    plan: &Plan,
+    index: usize,
+    shape: &dyn Fn(usize) -> &'a Shape,
+    needed: &[bool],
+) -> Vec<(usize, Vec<bool>)> {
+    let mut found = reads(plan, index, shape, needed);
+    let demands = extents::demands(plan, index);
+    for slot in demands.iter().filter(|d| d.compares()).map(|d| d.slot) {
+        found.push((slot, vec![true; shape(slot).width()]));
+    }
+    found
+}
+
+/// The lanes that the work of a step reads. A step that only regroups lanes
+/// reads those that its own result needs.
 fn reads<'a>(
     plan: &Plan,
     index: usize,
@@ -571,7 +592,7 @@ fn needed<'a>(
         let step = &plan.steps[index];
         let blocks: &[Block] = step.op.nested();
         if blocks.is_empty() {
-            for (slot, lanes) in reads(plan, index, shape, &needed[index + 1]) {
+            for (slot, lanes) in all_reads(plan, index, shape, &needed[index + 1]) {
                 for (known, lane) in needed[slot].iter_mut().zip(lanes) {
                     *known |= lane;
                 }

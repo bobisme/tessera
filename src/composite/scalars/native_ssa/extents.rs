@@ -73,6 +73,15 @@ pub(super) struct Demand<'a> {
     pub(super) slot: usize,
     pub(super) actual: &'a Kind,
     pub(super) expected: Cow<'a, Kind>,
+    /// The record field that a failure names.
+    pub(super) field: Option<&'a str>,
+}
+
+impl Demand<'_> {
+    /// Whether the type of the value leaves an extent to run time.
+    pub(super) fn compares(&self) -> bool {
+        !proves(&self.expected, self.actual)
+    }
 }
 
 /// Every comparison that a step makes before or after its own work.
@@ -90,6 +99,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         slot,
         actual: &plan.slots[slot],
         expected,
+        field: None,
     };
     let next = |slot: usize| match &plan.slots[slot] {
         Kind::Transition(state) => state,
@@ -106,7 +116,10 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
             .iter()
             .map(|(key, slot)| {
                 let (_, field) = plan.slots[step.src].field(key).expect("typed update");
-                demand(*slot, Cow::Borrowed(field))
+                Demand {
+                    field: Some(key),
+                    ..demand(*slot, Cow::Borrowed(field))
+                }
             })
             .collect(),
         ScalarOp::Collection(items) => match result {
@@ -132,6 +145,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
                 slot: repeat.body.result,
                 actual: next(repeat.body.result),
                 expected: Cow::Borrowed(&plan.slots[seed]),
+                field: None,
             })
             .into_iter()
             .collect(),
@@ -144,6 +158,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
                 other => other,
             },
             expected: Cow::Borrowed(&plan.slots[*seed]),
+            field: None,
         }],
         ScalarOp::Stream(StreamOp::Unfold(region)) => {
             let next = &plan.slots[region.body.result];
@@ -158,6 +173,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
                 slot: region.body.result,
                 actual,
                 expected: Cow::Borrowed(&plan.slots[region.argument]),
+                field: None,
             }]
         }
         // The interpreter compares no declared extent in these. An array call
@@ -522,7 +538,7 @@ impl Walk<'_> {
 }
 
 /// Whether every extent that `expected` fixes is fixed alike in `actual`.
-fn proves(expected: &Kind, actual: &Kind) -> bool {
+pub(super) fn proves(expected: &Kind, actual: &Kind) -> bool {
     match (expected, actual) {
         (_, Kind::Bottom) => true,
         (Kind::Dense(_, expected), Kind::Dense(_, actual)) => {

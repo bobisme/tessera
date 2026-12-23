@@ -18,7 +18,8 @@ pub(super) type Extent = (usize, i64, SiteId);
 
 #[derive(Clone)]
 pub(super) enum Operation<'a> {
-    /// An aggregate operation after checking the listed run-time extents.
+    /// An aggregate operation after checking the listed run-time extents. The
+    /// list is empty if the checks of the step compare them.
     Checked(Vec<Extent>),
     /// Copy no value: stop flag, then the state.
     Transition(bool),
@@ -145,29 +146,25 @@ pub(super) struct Repeat<'a> {
     pub(super) invalid: SiteId,
 }
 
-/// The extents that `expected` fixes and `actual` leaves to run time. `None`
-/// when they lie inside a nested value, whose check is not lowered.
-fn extents(expected: &Kind, actual: &Kind) -> Option<Option<i64>> {
-    if expected == actual || !expected.has_shape() {
-        return Some(None);
+/// How the extents that a type fixes are compared with a value.
+enum Extents {
+    Proved,
+    /// The value is a vector, so its length is all there is to compare.
+    Own(i64),
+    /// They lie inside the value. `Plan::step_checks` plans the comparisons.
+    Nested,
+}
+
+fn extents(expected: &Kind, actual: &Kind) -> Extents {
+    if extents::proves(expected, actual) {
+        return Extents::Proved;
     }
     match (expected, actual) {
-        (Kind::Dense(_, expected), Kind::Dense(_, actual)) => {
-            match (expected.as_ref(), actual.as_ref()) {
-                ([Some(extent)], [None]) => Some(Some(i64::try_from(*extent).ok()?)),
-                ([None], [_]) => Some(None),
-                _ => None,
-            }
-        }
-        // An absent payload has no extent to check.
-        (_, Kind::Bottom) => Some(None),
-        (Kind::Option(expected), Kind::Option(actual)) => {
-            extents(expected, actual)?.is_none().then_some(None)
-        }
-        (Kind::Result(ok, error), Kind::Result(a, b)) => {
-            (extents(ok, a)?.is_none() && extents(error, b)?.is_none()).then_some(None)
-        }
-        _ => None,
+        (Kind::Dense(_, expected), Kind::Dense(..)) => match expected.as_ref() {
+            [Some(extent)] => i64::try_from(*extent).map_or(Extents::Nested, Extents::Own),
+            _ => Extents::Nested,
+        },
+        _ => Extents::Nested,
     }
 }
 
@@ -192,8 +189,6 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
             _ => false,
         }
 }
-
-const EXTENT: &str = "a fixed extent inside a nested value needs a run-time check";
 
 pub(super) fn operation<'a>(
     plan: &'a Plan,
@@ -258,31 +253,40 @@ pub(super) fn operation<'a>(
     }
     Ok(Some(match &step.op {
         ScalarOp::Ascribe(..) if result.accepts(input) && result.has_shape() => {
-            let extent = extents(result, input).ok_or_else(|| refuse(EXTENT))?;
-            let Some(extent) = extent else {
-                return Ok(None);
-            };
-            let site = site(module, FailureClass::Precondition, None)?;
-            Operation::Checked(vec![(0, extent, site)])
+            match extents(result, input) {
+                Extents::Proved => return Ok(None),
+                Extents::Own(extent) => {
+                    let site = site(module, FailureClass::Precondition, None)?;
+                    Operation::Checked(vec![(0, extent, site)])
+                }
+                Extents::Nested => Operation::Checked(vec![]),
+            }
         }
         ScalarOp::Construct(ctor, args) if !ctor.checked_payload.is_empty() => {
+            let fields = args.iter().zip(&ctor.checked_payload);
+            let fields: Vec<_> = fields
+                .map(|(&arg, expected)| extents(expected, &plan.slots[arg]))
+                .collect();
             let mut checks = Vec::new();
-            for (at, (&arg, expected)) in args.iter().zip(&ctor.checked_payload).enumerate() {
-                let extent = extents(expected, &plan.slots[arg]).ok_or_else(|| refuse(EXTENT))?;
-                if let Some(extent) = extent {
-                    checks.push((at, extent, site(module, FailureClass::Precondition, None)?));
+            // One nested payload moves every comparison there, in order.
+            if !fields.iter().any(|field| matches!(field, Extents::Nested)) {
+                for (at, field) in fields.iter().enumerate() {
+                    if let &Extents::Own(extent) = field {
+                        checks.push((at, extent, site(module, FailureClass::Precondition, None)?));
+                    }
                 }
             }
             Operation::Checked(checks)
         }
         ScalarOp::RecordUpdate(updates) => {
-            for (key, slot) in updates {
+            let proved = updates.iter().all(|(key, slot)| {
                 let (_, field) = input.field(key).expect("typed update");
-                if !matches!(extents(field, &plan.slots[*slot]), Some(None)) {
-                    return Err(refuse(EXTENT));
-                }
+                extents::proves(field, &plan.slots[*slot])
+            });
+            if proved {
+                return Ok(None);
             }
-            return Ok(None);
+            Operation::Checked(vec![])
         }
         ScalarOp::Collection(items)
             if let Some(cell @ (Cell::Pair | Cell::Bool)) = layouts.cell(result)
@@ -452,14 +456,6 @@ pub(super) fn operation<'a>(
             let Some(cell) = layouts.cell(input) else {
                 return Err(refuse(ITEMS));
             };
-            // The type of the step repeats the type of the seed. What the state
-            // becomes is in the type of the body.
-            let Kind::Result(next, _) = &plan.slots[body.result] else {
-                return Err(refuse(EXTENT));
-            };
-            if !same_state(&plan.slots[*seed], next) {
-                return Err(refuse(extents::UNCOMPARED));
-            }
             Operation::Repeat(Repeat {
                 items: Some((cell, *item)),
                 negative: None,
@@ -486,15 +482,6 @@ pub(super) fn operation<'a>(
             } else {
                 Advance::State
             };
-            if let Some((_, seed)) = state {
-                let next = match &plan.slots[repeat.body.result] {
-                    Kind::Transition(next) if advance == Advance::Transition => next,
-                    next => next,
-                };
-                if !same_state(&plan.slots[seed], next) {
-                    return Err(refuse(EXTENT));
-                }
-            }
             let (items, negative) = if input.integer() {
                 let what = if repeat.kind == Repetition::LoopFuel {
                     "loopFuel budget must be nonnegative"
@@ -536,10 +523,6 @@ pub(super) fn operation<'a>(
 
 const ITEMS: &str =
     "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
-
-pub(super) fn same_state(seed: &Kind, next: &Kind) -> bool {
-    matches!(extents(seed, next), Some(None))
-}
 
 /// Whether the step joins values from several paths, so that each owned lane
 /// of its result, or of its loop state, needs an independent owner.

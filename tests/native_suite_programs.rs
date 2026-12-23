@@ -181,6 +181,16 @@ project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
 /// Programs from `collections.rs` and `record_rows.rs`.
 const COLLECTIONS: &[Case] = &[
     (
+        "record-extent",
+        "main(row, cells) : ⟨cells: Vec Int 2 ∥ label: String⟩ × Vec Int _ → ⟨cells: Vec Int 2 ∥ label: String⟩ ←
+  ⟨row ∥ cells: cells⟩
+",
+        &[
+            ("", r#"[{"cells":[0,0],"label":"same"},[1,2]]"#),
+            ("", r#"[{"cells":[0,0],"label":"same"},[1]]"#),
+        ],
+    ),
+    (
         "literal-length",
         "f() : () → Int ← length([\"a\", \"long\"])\n",
         &[("", "")],
@@ -394,17 +404,6 @@ bump(r) ← ⟨r ∥ price: r.price + 1⟩
             r#"[{"matrix":[[1,2]],"price":7,"mask":[true,false],"counts":[4,8],"label":"old"}]"#,
         ),
         ("entry", DENSE),
-    ),
-    (
-        "record-extent",
-        "main(row, cells) : ⟨cells: Vec Int 2 ∥ label: String⟩ × Vec Int _ → ⟨cells: Vec Int 2 ∥ label: String⟩ ←
-  ⟨row ∥ cells: cells⟩
-",
-        ("", r#"[{"cells":[0,0],"label":"same"},[1,2]]"#),
-        (
-            "record update",
-            "a fixed extent inside a nested value needs a run-time check",
-        ),
     ),
     (
         "from-runes",

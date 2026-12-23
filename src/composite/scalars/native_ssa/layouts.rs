@@ -78,7 +78,7 @@ impl<'a> Layouts<'a> {
         match (self.cell(collection), collection) {
             (Some(Cell::Row(_)), Kind::Seq(item) | Kind::Dense(item, _)) => rows::row(collection)
                 .map_or_else(
-                    || super::values::same_state(item, kind),
+                    || super::extents::proves(item, kind),
                     |row| row.accepts(kind),
                 ),
             (Some(cell), _) => cell.accepts(kind),

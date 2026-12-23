@@ -181,8 +181,286 @@ main(xs) : Seq (Vec Int _) → Seq Int ← map(x ↦ sum(two(x)), xs)\n",
     ),
 ];
 
+/// Extents inside a value. Each input with two wrong lengths needs the first
+/// one that the interpreter meets.
+const INSIDE: &[Case] = &[
+    (
+        "ascription-record",
+        "two(p) : ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → ⟨a: Vec Int 2 ∥ s: String ∥ b: Option (Vec Int 0)⟩ ← p
+main(p) : ⟨a: Vec Int _ ∥ s: String ∥ b: Option (Vec Int _)⟩ → String ← two(p).s\n",
+        &[
+            (r#"[{"a":[1,2],"s":"longer than any inline text","b":{"some":[]}}]"#, None),
+            (r#"[{"a":[1,2],"s":"x","b":null}]"#, None),
+            (
+                r#"[{"a":[],"s":"longer than any inline text","b":{"some":[1]}}]"#,
+                Some(("type ascription", "shape [0] does not match expected [2]")),
+            ),
+            (
+                r#"[{"a":[1,2],"s":"x","b":{"some":[1]}}]"#,
+                Some(("type ascription", "shape [1] does not match expected [0]")),
+            ),
+        ],
+    ),
+    (
+        "ascription-items",
+        "two(p) : Seq (String, Vec Int _) → Seq (String, Vec Int 2) ← p
+main(p) : Seq (String, Vec Int _) → Int ← length(two(p))\n",
+        &[
+            ("[[]]", None),
+            (r#"[[["longer than any inline text",[1,2]],["",[3,4]]]]"#, None),
+            (
+                r#"[[["longer than any inline text",[1,2]],["",[3]],["",[]]]]"#,
+                Some(("type ascription", "shape [1]")),
+            ),
+        ],
+    ),
+    (
+        // The result does not need the lane that is compared.
+        "array-to-seq",
+        "two(p, s) : (Vec Int 2, Vec Int _) × String → (Seq Int, Vec Int 3) ← p
+main(p) : (Vec Int 2, Vec Int _) → Seq Int ← two(p, \"\").0\n",
+        &[
+            ("[[[1,2],[1,2,3]]]", None),
+            ("[[[1,2],[1]]]", Some(("array to Seq", "shape [1]"))),
+        ],
+    ),
+    (
+        // A plain constructor gives its arguments their types first.
+        "payload",
+        "type Box ← Box(Option (Vec Int 2), String)
+main(xs, s) : Seq (Vec Int _) × String → String ←
+  match Box(Some(xs[0]), s)
+    Box(_, t) → t\n",
+        &[
+            (r#"[[[1,2]],"longer than any inline text"]"#, None),
+            (
+                r#"[[[1]],"longer than any inline text"]"#,
+                Some(("type ascription", "shape [1] does not match expected [2]")),
+            ),
+        ],
+    ),
+    (
+        "constructor",
+        "pub opaque type Box[a, b] ← BoxValue(Type a, String, Type b)
+put(xs, s) : Seq (Vec Int _) × String → Box[Option (Vec Int 2), Vec Int 1] ← BoxValue(Some(xs[0]), s, xs[1])
+main(xs, s) : Seq (Vec Int _) × String → String ←
+  match put(xs, s)
+    BoxValue(_, t, _) → t\n",
+        &[
+            (r#"[[[1,2],[1]],"longer than any inline text"]"#, None),
+            (
+                r#"[[[1],[]],"longer than any inline text"]"#,
+                Some(("constructor", "shape [1] does not match expected [2]")),
+            ),
+            (
+                r#"[[[1,2],[]],"x"]"#,
+                Some(("constructor", "shape [0] does not match expected [1]")),
+            ),
+        ],
+    ),
+    (
+        // The vector comes first, so its own comparison has to stay in order.
+        "constructor-order",
+        "pub opaque type Box[a, b] ← BoxValue(Type a, Type b)
+put(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Box[Vec Int 1, Seq (Vec Int 2)] ← BoxValue(xs[0], ys)
+main(xs, ys) : Seq (Vec Int _) × Seq (Vec Int _) → Int ←
+  match put(xs, ys)
+    BoxValue(a, b) → length(a) + length(b)\n",
+        &[
+            ("[[[1]],[[1,2]]]", None),
+            (
+                "[[[]],[[1]]]",
+                Some(("constructor", "shape [0] does not match expected [1]")),
+            ),
+            (
+                "[[[1]],[[1,2],[1]]]",
+                Some(("constructor", "shape [1] does not match expected [2]")),
+            ),
+        ],
+    ),
+    (
+        // The order of the updates, not of the fields. One field is not read.
+        "update",
+        "main(r, xs) : ⟨a: Vec Int 2 ∥ b: Vec Int 1 ∥ s: String⟩ × Seq (Vec Int _) → String ← ⟨r ∥ b: xs[0] ∥ a: xs[1]⟩.s\n",
+        &[
+            (r#"[{"a":[1,2],"b":[1],"s":"longer than any inline text"},[[1],[3,4]]]"#, None),
+            (
+                r#"[{"a":[1,2],"b":[1],"s":"longer than any inline text"},[[],[3]]]"#,
+                Some(("record update", "field b: shape [0] does not match expected [1]")),
+            ),
+            (
+                r#"[{"a":[1,2],"b":[1],"s":"x"},[[1],[3]]]"#,
+                Some(("record update", "field a: shape [1] does not match expected [2]")),
+            ),
+        ],
+    ),
+    (
+        "update-in-loop",
+        "main(r, xs) : ⟨a: Vec Int 2 ∥ s: String⟩ × Seq (Vec Int _) → ⟨a: Vec Int 2 ∥ s: String⟩ ← fold((r, x) ↦ ⟨r ∥ a: x ∥ s: f\"{r.s}, more text\"⟩, r, xs)\n",
+        &[
+            (r#"[{"a":[1,2],"s":"x"},[[3,4],[5,6]]]"#, None),
+            (
+                r#"[{"a":[1,2],"s":"x"},[[3,4],[5],[6,7]]]"#,
+                Some(("record update", "field a: shape [1]")),
+            ),
+        ],
+    ),
+    (
+        // The last state has the right length, so only the loop can tell.
+        "fold",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← fold((s, x) ↦ x, z, xs)\n",
+        &[
+            ("[[],[0,0]]", None),
+            ("[[[1,2],[3,4]],[0,0]]", None),
+            ("[[[1],[3,4]],[0,0]]", Some(("fold", "shape [1]"))),
+        ],
+    ),
+    (
+        "fold-empty",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 0 → Int ← length(fold((s, x) ↦ (Some(x), f\"{s.1}, more text\"), (Some(z), \"\"), xs).1)\n",
+        &[
+            ("[[[],[]],[]]", None),
+            ("[[[],[1]],[]]", Some(("fold", "expected [0]"))),
+        ],
+    ),
+    (
+        "fold-items",
+        "main(xs, z) : Seq (Seq (Vec Int _)) × Seq (Vec Int 2) → Int ← length(fold((s, x) ↦ x, z, xs))\n",
+        &[
+            ("[[[[1,2]],[[1,2],[3,4]]],[]]", None),
+            ("[[[[1,2],[3]],[]],[]]", Some(("fold", "shape [1]"))),
+        ],
+    ),
+    (
+        "iterate",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← iterate(s ↦ xs[sum(s)], length(xs), z)\n",
+        &[
+            ("[[[1,0],[1,0]],[0,0]]", None),
+            ("[[[1,0],[0]],[0,0]]", Some(("iterate", "shape [1]"))),
+        ],
+    ),
+    (
+        "fold-while",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Vec Int 2 ← foldWhile((s, x) ↦ if sum(x) = 9 then Stop(x) else Continue(x), z, xs)\n",
+        &[
+            ("[[[1,2],[9,0],[1]],[0,0]]", None),
+            ("[[[1,2],[9],[1,2]],[0,0]]", Some(("foldWhile", "shape [1]"))),
+            ("[[[1,2],[],[9,0]],[0,0]]", Some(("foldWhile", "shape [0]"))),
+        ],
+    ),
+    (
+        "loop-fuel",
+        "main(xs, z) : Seq (Vec Int _) × (Int, Vec Int 2) → Result (Int, Vec Int 2) (Int, Vec Int 2) ← loopFuel(s ↦ if sum(xs[s.0]) = 9 then Stop((s.0, xs[s.0])) else Continue((s.0 + 1, xs[s.0])), 2, z)\n",
+        &[
+            ("[[[1,2],[9,0]],[0,[0,0]]]", None),
+            (
+                "[[[1,2],[3,4]],[0,[0,0]]]",
+                result("entry returned Err"),
+            ),
+            ("[[[1,2],[9]],[0,[0,0]]]", Some(("loopFuel", "shape [1]"))),
+            ("[[[1],[9,0]],[0,[0,0]]]", Some(("loopFuel", "shape [1]"))),
+        ],
+    ),
+    (
+        "try-fold",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2, String) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"longer than any inline text\") else Ok((x, f\"{s.1}, more text\")), (z, \"\"), xs)\n",
+        &[
+            ("[[],[0,0]]", None),
+            ("[[[1,2],[3,4]],[0,0]]", None),
+            ("[[[1],[3,4]],[0,0]]", Some(("tryFold", "shape [1]"))),
+            // Whichever comes first ends the loop.
+            (
+                "[[[1,2],[1,2,3,4,5,6,7,8,9],[1]],[0,0]]",
+                result("entry returned Err"),
+            ),
+            (
+                "[[[1,2],[1],[1,2,3,4,5,6,7,8,9]],[0,0]]",
+                Some(("tryFold", "shape [1]")),
+            ),
+        ],
+    ),
+    (
+        // The check comes after a failure of the body and before the next one.
+        "try-fold-order",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2) String ← tryFold((s, x) ↦ if x[0] = 9 then Err(\"nine\") else Ok(x), z, xs)\n",
+        &[
+            ("[[[1,2]],[0,0]]", None),
+            ("[[[1],[]],[0,0]]", Some(("tryFold", "shape [1]"))),
+            ("[[[],[1]],[0,0]]", Some(("index", "index 0 is out of bounds"))),
+        ],
+    ),
+    (
+        // The body returns a type without the text, so its lanes differ.
+        "fold-narrow",
+        "main(xs, t, z) : Seq (Vec Int _) × Option String × Vec Int 2 → (Option String, Vec Int 2) ← fold((s, x) ↦ (None(), x), (t, z), xs)\n",
+        &[
+            (r#"[[],{"some":"longer than any inline text"},[0,0]]"#, None),
+            (r#"[[[1,2]],{"some":"longer than any inline text"},[0,0]]"#, None),
+            (
+                r#"[[[1],[1,2]],{"some":"longer than any inline text"},[0,0]]"#,
+                Some(("fold", "shape [1]")),
+            ),
+        ],
+    ),
+    (
+        // Nothing but the comparison reads the first map after the second
+        // insertion, which must not take it over.
+        "compared-later",
+        "main(xs, r) : Seq (Vec Int _) × ⟨m: Map String (Vec Int 2) ∥ s: String⟩ → (Int, String) ←
+  a ← mapInsert(\"a\", xs[0], mapFromEntries([(\"longer than any inline key\", xs[1])]))
+  b ← mapInsert(\"b\", xs[1], a)
+  (length(b), ⟨r ∥ m: a⟩.s)\n",
+        &[
+            (r#"[[[1,2],[3,4]],{"m":[],"s":"longer than any inline text"}]"#, None),
+            (
+                r#"[[[1],[3,4]],{"m":[],"s":"longer than any inline text"}]"#,
+                Some(("record update", "field m: shape [1]")),
+            ),
+        ],
+    ),
+    (
+        "compared-later-as-seq",
+        "keep(p, s) : (Map String (Vec Int 2), Seq Int) × String → String ← s
+main(xs, m, v) : Seq (Vec Int _) × Map String (Vec Int _) × Vec Int 2 → (Int, String) ←
+  a ← mapInsert(\"a\", xs[0], m)
+  b ← mapInsert(\"b\", xs[1], a)
+  (length(b), keep((a, v), \"longer than any inline text\"))\n",
+        &[
+            ("[[[1,2],[3,4]],[],[0,0]]", None),
+            ("[[[1],[3,4]],[],[0,0]]", Some(("array to Seq", "shape [1]"))),
+        ],
+    ),
+    (
+        "loop-in-loop",
+        "main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Int ← fold((n, x) ↦ n + sum(fold((s, y) ↦ y, z, xs)), 0, xs)\n",
+        &[
+            ("[[[1,2],[3,4]],[0,0]]", None),
+            ("[[[1],[3,4]],[0,0]]", Some(("fold", "shape [1]"))),
+        ],
+    ),
+];
+
 /// A task runs in a function of its own, and its values cross between tasks.
 const TASKS: &[Case] = &[
+    (
+        "task-try-fold",
+        "use std.task as task
+work(xs, z, unit) ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), z, xs)
+run(xs, z, unit) ←
+  h ← task.spawn(work(xs, z), [])
+  task.join(h)
+main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Result (Vec Int 2) String) ← task.scope(run(xs, z))\n",
+        &[
+            ("[[[1,2]],[0,0]]", None),
+            (
+                "[[[1],[1,2]],[0,0]]",
+                Some((
+                    "tryFold",
+                    "shape [1] does not match expected [2] [task root/0]",
+                )),
+            ),
+        ],
+    ),
     (
         // The body of the second task fails, on its own stack.
         "task-body",
@@ -309,6 +587,11 @@ fn steps_keep_their_declared_extents() {
     verify(STEPS);
 }
 
+#[test]
+fn steps_keep_the_extents_inside_their_values() {
+    verify(INSIDE);
+}
+
 /// Everything printed before the end stays printed.
 #[test]
 fn effects_come_before_the_result_is_checked() {
@@ -396,50 +679,15 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
 #[test]
 fn lengths_that_only_a_type_claims_are_refused() {
     const WHY: &str = "its type fixes a length that nothing compares (bn-138nh); pass the vector whose length is fixed through any(v) : Vec Int _ → Vec Int _ ← v, and the length is compared where a later type fixes it";
-    const TWO: &str = "[[[1],[1,2]],[0,0],[7]]";
     const ONE: &str = "[[[1]],[0,0],[7]]";
     let main = |ty: &str, body: &str| {
         format!(
             "use std.seq (append)\nuse std.collections as c\nmain(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n"
         )
     };
-    // The last item alone has the right length, so the result does too.
-    let state = |ty: &str, next: &str, seed: &str| {
-        main(
-            &format!("Result ({ty}) String"),
-            &format!(
-                "tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok({next}), {seed}, xs)"
-            ),
-        )
-    };
     let pair = "Option (Seq Int, Vec Int 2)";
     let shape = "shape [1] does not match expected [2]";
     let cases = [
-        ("try", "tryFold", TWO, state("Vec Int 2", "x", "z")),
-        (
-            "try-option",
-            "tryFold",
-            TWO,
-            state("Option (Vec Int 2)", "Some(x)", "Some(z)"),
-        ),
-        (
-            "try-tuple",
-            "tryFold",
-            TWO,
-            state("(Int, Vec Int 2)", "(s.0 + 1, x)", "(0, z)"),
-        ),
-        (
-            "try-literal",
-            "tryFold",
-            TWO,
-            state("Vec Int 2", "x", "[0, 0]"),
-        ),
-        (
-            "try-items",
-            "tryFold",
-            "[[[[1]],[[1,2]]],[]]",
-            "main(xs, z) : Seq (Seq (Vec Int _)) × Seq (Vec Int 2) → Result (Seq (Vec Int 2)) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), z, xs)\n".into(),
-        ),
         (
             "if",
             "if",
@@ -586,7 +834,6 @@ fn a_loose_length_is_compared_later() {
 /// Native builds cannot make these comparisons yet, so they are refused.
 #[test]
 fn extents_that_are_not_compared_are_refused() {
-    const NESTED: &str = "a fixed extent inside a nested value needs a run-time check";
     const SHARED: &str = "the extent 'n' names more than one input axis, and native builds cannot compare them yet; give each axis its own name and compare the lengths in the body";
     let packaged = Packaged::new();
     let cases = [
@@ -602,13 +849,6 @@ fn extents_that_are_not_compared_are_refused() {
             "main(p, s) : ⟨a: Vec Int n ∥ b: Vec Int n⟩ × String → Int ← sum(p.a)\n",
             r#"[{"a":[1],"b":[2]},"s"]"#,
             ("entry", SHARED),
-        ),
-        (
-            "nested-ascription",
-            "two(p) : ⟨a: Vec Int _ ∥ s: String⟩ → ⟨a: Vec Int 2 ∥ s: String⟩ ← p
-main(p) : ⟨a: Vec Int _ ∥ s: String⟩ → Int ← sum(two(p).a)\n",
-            r#"[{"a":[1,2],"s":"x"}]"#,
-            ("type ascription", NESTED),
         ),
     ];
     each(&cases, |&(name, source, input, expected)| {
@@ -736,10 +976,18 @@ impl Draw {
     }
 }
 
+/// Compare generated programs on 24 inputs each. `source` takes a program's
+/// number and the type of its value, without lengths and with them.
+/// `input` makes the arguments from a function that draws a value with one of
+/// so many vectors wrong.
+///
 /// `TESSERA_EXTENT_SEED` replays another draw, and `TESSERA_EXTENT_PROGRAMS`
 /// draws more programs.
-#[test]
-fn generated_results_keep_their_declared_extents() {
+fn generated(
+    label: &str,
+    source: impl Fn(u64, &str, &str) -> String + Sync,
+    input: impl Fn(&mut dyn FnMut(usize) -> String, usize) -> String + Sync,
+) {
     let number =
         |name, default: u64| std::env::var(name).map_or(default, |number| number.parse().unwrap());
     let seed = number("TESSERA_EXTENT_SEED", 1);
@@ -750,18 +998,12 @@ fn generated_results_keep_their_declared_extents() {
         let mut draw = Draw(seed ^ index << 32);
         let tree = Tree::Record(vec![draw.tree(3, false), draw.tree(3, false)]);
         let (loose, fixed) = (draw.ty(&tree, true), draw.ty(&tree, false));
-        let source = match index % 3 {
-            0 => format!("main(p) : {loose} → {fixed} ← p\n"),
-            1 => format!("main(p) : {loose} → {fixed} ← ⟨a: p.a ∥ b: p.b⟩\n"),
-            _ => {
-                format!("same(p) : {loose} → {loose} ← p\nmain(p) : {loose} → {fixed} ← same(p)\n")
-            }
-        };
+        let source = source(index, &loose, &fixed);
         let inputs: Vec<_> = (0..24)
-            .map(|at| format!("[{}]", draw.value(&tree, [1000, 12, 4][at % 3])))
+            .map(|at| input(&mut |wrong| draw.value(&tree, wrong), [1000, 12, 4][at % 3]))
             .collect();
         let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
-        let name = format!("generated-{index}");
+        let name = format!("{label}-{index}");
         let mut program = packaged.program(&name, &source);
         program.stock = false;
         eprintln!("{name}: {source}");
@@ -779,5 +1021,63 @@ fn generated_results_keep_their_declared_extents() {
     assert!(
         failed >= programs.len() * 4 && passed >= programs.len() * 4,
         "{passed} and {failed}"
+    );
+}
+
+#[test]
+fn generated_results_keep_their_declared_extents() {
+    generated(
+        "result",
+        |index, loose, fixed| match index % 3 {
+            0 => format!("main(p) : {loose} → {fixed} ← p\n"),
+            1 => format!("main(p) : {loose} → {fixed} ← ⟨a: p.a ∥ b: p.b⟩\n"),
+            _ => {
+                format!("same(p) : {loose} → {loose} ← p\nmain(p) : {loose} → {fixed} ← same(p)\n")
+            }
+        },
+        |value, wrong| format!("[{}]", value(wrong)),
+    );
+}
+
+/// The result does not say what the value was, so only the step can fail.
+#[test]
+fn generated_steps_keep_their_declared_extents() {
+    generated(
+        "step",
+        |index, loose, fixed| {
+            let body = match index % 8 {
+                0 => {
+                    return format!(
+                        "two(p, s) : {fixed} × String → String ← s\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq String ← map(x ↦ two(x, \"done\"), xs)\n"
+                    );
+                }
+                1 => {
+                    return format!(
+                        "pub opaque type Box[a] ← BoxValue(Type a, Int)\nput(p) : {loose} → Box[{fixed}] ← BoxValue(p, 7)\nget(p) : {loose} → Int ←\n  match put(p)\n    BoxValue(_, n) → n\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq Int ← map(x ↦ get(x), xs)\n"
+                    );
+                }
+                2 => {
+                    return format!(
+                        "put(p, r) : ({loose}) × ⟨p: {fixed} ∥ n: Int⟩ → Int ← ⟨r ∥ n: 5 ∥ p: p⟩.n\nmain(xs, z) : Seq ({loose}) × ({fixed}) → Seq Int ← map(x ↦ put(x, ⟨p: z ∥ n: 1⟩), xs)\n"
+                    );
+                }
+                3 => "fold((s, x) ↦ (s.0 + 1, x), (0, z), xs).0",
+                4 => "iterate(s ↦ (s.0 + 1, xs[s.0]), length(xs), (0, z)).0",
+                5 => {
+                    "foldWhile((s, x) ↦ if s.0 = 2 then Stop((s.0 + 1, x)) else Continue((s.0 + 1, x)), (0, z), xs).0"
+                }
+                6 => {
+                    "\n  match loopFuel(s ↦ if s.0 + 1 = length(xs) then Stop((s.0 + 1, xs[s.0])) else Continue((s.0 + 1, xs[s.0])), length(xs), (0, z))\n    Ok(s) → s.0\n    Err(s) → 0 - s.0"
+                }
+                _ => {
+                    "\n  match tryFold((s, x) ↦ if s.0 = 3 then Err(\"longer than any inline text\") else Ok((s.0 + 1, x)), (0, z), xs)\n    Ok(s) → s.0\n    Err(e) → length(e)"
+                }
+            };
+            format!("main(xs, z) : Seq ({loose}) × ({fixed}) → Int ← {body}\n")
+        },
+        |value, wrong| {
+            let items: Vec<_> = (0..4).map(|_| value(wrong * 4)).collect();
+            format!("[[{}],{}]", items.join(","), value(usize::MAX))
+        },
     );
 }

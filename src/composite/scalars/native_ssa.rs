@@ -1310,8 +1310,9 @@ impl Plan {
         Ok((outputs, none))
     }
 
-    /// What a step compares before its own work. An operation with a check of
-    /// its own has to cover every extent, and any other must have none left.
+    /// What a step compares before its own work, or a loop after each run of
+    /// its body. An operation with a check of its own has to cover every
+    /// extent, and any other must have none left.
     fn step_checks(
         &self,
         index: usize,
@@ -1327,14 +1328,20 @@ impl Plan {
         }
         let none = extents::Names::new();
         let mut checks = Vec::new();
+        let repeats = matches!(op, Operation::Value(values::Operation::Repeat(_)));
         for demand in extents::demands(self, index) {
             if !demand.expected.has_shape() {
                 continue;
             }
-            let shape = shape_of(demand.actual)?;
+            // A loop compares its next state in the lanes of its state.
+            let shape = shape_of(if repeats {
+                &demand.expected
+            } else {
+                demand.actual
+            })?;
             let parts = extents::settle(layouts, &demand.expected, demand.actual, &shape, &none)?;
             if !parts.is_empty() {
-                checks.push((demand.slot, parts));
+                checks.push((demand, parts));
             }
         }
         let before = matches!(
@@ -1346,20 +1353,36 @@ impl Plan {
                 return Ok(vec![]);
             }
             _ if checks.is_empty() => return Ok(vec![]),
-            _ if before => {}
+            // A list without its own checks leaves all of them to these.
+            Operation::Value(values::Operation::Checked(own)) if own.is_empty() => {}
+            _ if before || repeats => {}
             _ => return Err(extents::forgotten()),
         }
         let name = step.op.name();
-        let mut site = |class, message| {
+        let mut site = |class, message: &str| {
             sequence::site(module, origin, class, name, Some(message))
                 .map_err(|_| extents::forgotten())
         };
-        let mismatch = site(step.op.failure_class(), extents::SHAPE)?;
+        let class = match step.op {
+            ScalarOp::Repeat(_) => crate::FailureClass::Precondition,
+            ScalarOp::TryFold { .. } => crate::FailureClass::Postcondition,
+            _ => step.op.failure_class(),
+        };
+        let mut mismatches = Vec::new();
+        for (demand, _) in &checks {
+            let known = mismatches.last().copied();
+            mismatches.push(match (demand.field, known) {
+                (None, Some(known)) => known,
+                (None, None) => site(class, extents::SHAPE)?,
+                (Some(field), _) => site(class, &format!("field {field}: {}", extents::SHAPE))?,
+            });
+        }
         let invalid = site(crate::FailureClass::Diagnostic, sequence::INVALID_CURSOR)?;
         Ok(checks
             .into_iter()
-            .map(|(slot, parts)| extents::Check {
-                slot: Some(slot),
+            .zip(mismatches)
+            .map(|((demand, parts), mismatch)| extents::Check {
+                slot: Some(demand.slot),
                 parts,
                 mismatch,
                 invalid,
