@@ -99,7 +99,12 @@ pub(super) enum Leaves {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lane {
     Value,
-    Rows { table: bool, item: usize },
+    /// The number of the selected alternative.
+    Tag,
+    Rows {
+        table: bool,
+        item: usize,
+    },
     Error,
     Handle,
 }
@@ -265,6 +270,12 @@ impl Shape {
         types
     }
 
+    fn padded(&self) -> Vec<(Type, Lane)> {
+        let mut lanes = Vec::with_capacity(self.width());
+        self.lanes(&mut |ty, lane| lanes.push((ty, lane)));
+        lanes
+    }
+
     fn append_types(&self, types: &mut Vec<Type>) {
         self.lanes(&mut |ty, _| types.push(ty));
     }
@@ -282,7 +293,7 @@ impl Shape {
             Self::Handle => lane(Type::I64, Lane::Handle),
             Self::Product(fields) => fields.iter().for_each(|field| field.lanes(lane)),
             Self::Tagged(cases) => {
-                lane(Type::I64, Lane::Value);
+                lane(Type::I64, Lane::Tag);
                 cases.iter().for_each(|(_, payload)| payload.lanes(lane));
             }
         }
@@ -373,37 +384,30 @@ impl Emit<'_, '_> {
         payload: Vec<ValueId>,
     ) -> Result<Vec<ValueId>, Error> {
         let (tag, _, range) = shape.alternative(key);
-        let types = shape.types();
+        let lanes = shape.padded();
         let mut values = vec![self.one(Op::Const(Constant::I64(tag as i64)))?];
-        values.extend(self.padding(&types[1..range.start])?);
+        values.extend(self.padding(&lanes[1..range.start])?);
         values.extend(payload);
-        values.extend(self.padding(&types[range.end..])?);
+        values.extend(self.padding(&lanes[range.end..])?);
         Ok(values)
     }
 
-    fn padding(&mut self, types: &[Type]) -> Result<Vec<ValueId>, Error> {
-        types
+    /// Lanes of an alternative that is not selected. The number of a case in
+    /// it must stay zero, as `widen_within` explains, so it is no padding that
+    /// `merges` may replace.
+    fn padding(&mut self, lanes: &[(Type, Lane)]) -> Result<Vec<ValueId>, Error> {
+        lanes
             .iter()
-            .map(|ty| {
-                let zero = match *ty {
-                    Type::TEXT => return self.one(Op::EmptyText),
-                    super::sequence::BUFFER => return self.one(Op::EmptySpan),
-                    Type::ROWS => return self.one(Op::EmptyRows),
-                    Type::BYTES => return self.one(Op::EmptyBytes),
-                    Type::Scalar(crate::native_ssa::Scalar::I64) => Constant::I64(0),
-                    Type::Scalar(crate::native_ssa::Scalar::F32) => Constant::F32(0),
-                    Type::Scalar(crate::native_ssa::Scalar::F64) => Constant::F64(0),
-                    Type::Scalar(crate::native_ssa::Scalar::Bool) => Constant::Bool(false),
-                    Type::Buffer(_)
-                    | Type::Scalar(
-                        crate::native_ssa::Scalar::Utf8
-                        | crate::native_ssa::Scalar::Rows
-                        | crate::native_ssa::Scalar::Byte,
-                    ) => {
-                        unreachable!("an owned lane cannot be padding")
-                    }
-                };
-                self.one(Op::Const(zero))
+            .map(|&(ty, lane)| {
+                self.one(match ty {
+                    Type::TEXT => Op::EmptyText,
+                    super::sequence::BUFFER => Op::EmptySpan,
+                    Type::ROWS => Op::EmptyRows,
+                    Type::BYTES => Op::EmptyBytes,
+                    Type::Scalar(scalar) if lane == Lane::Value => Op::Padding(scalar),
+                    Type::Scalar(scalar) => Op::Const(Constant::zero(scalar)),
+                    Type::Buffer(_) => unreachable!("an owned lane cannot be padding"),
+                })
             })
             .collect()
     }
@@ -433,7 +437,7 @@ impl Emit<'_, '_> {
             return Ok(values.to_vec());
         }
         match (source, dest) {
-            (Shape::Empty, _) => self.padding(&dest.types()),
+            (Shape::Empty, _) => self.padding(&dest.padded()),
             (Shape::Product(fields), Shape::Product(targets)) => {
                 let mut result = Vec::with_capacity(dest.width());
                 for (index, target) in targets.iter().enumerate() {
@@ -470,7 +474,7 @@ impl Emit<'_, '_> {
                         };
                         result.extend(self.widen_within(field, target, &values[range], held)?);
                     } else {
-                        result.extend(self.padding(&target.types())?);
+                        result.extend(self.padding(&target.padded())?);
                     }
                 }
                 Ok(result)

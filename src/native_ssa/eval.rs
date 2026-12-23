@@ -302,6 +302,7 @@ fn evaluate(
     let index = |id| usize::try_from(integer(get(id))).ok();
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
+        Op::Padding(scalar) => Results::One(Constant::zero(*scalar).into()),
         // Opaque UTF-8 cannot be loaded or measured by a core instruction.
         Op::EmptyText
         | Op::EmptySpan

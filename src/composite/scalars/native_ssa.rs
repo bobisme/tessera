@@ -8,7 +8,7 @@ use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
-    Type,
+    Type, merges,
     storage::{Contract, Contracts, Param, ResultMode, StorageProblem, cleanup},
 };
 use crate::products::Layout;
@@ -1181,6 +1181,7 @@ impl Plan {
                     .map_err(text::invalid_storage)?;
             }
         }
+        merges::simplify(&mut module).map_err(invalid_ssa)?;
         Ok((module, entry, contracts))
     }
 

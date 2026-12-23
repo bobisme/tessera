@@ -434,6 +434,14 @@ Table keys other than Int, Rune and String are refused, as is
 `serializeSorted` of values that own more than one String. The packaged
 runtime must advertise `flat-values`.
 
+### Lanes of cases that are not selected
+
+`padding` fills a scalar lane of a case that is not selected. It is zero, but
+`merges.rs` may put any value in its place unless a call, store, return or
+equality can read it, because those take all lanes of a value. The number of a
+case inside such a lane is a constant zero instead, which `widen` relies on. An
+operation that reads unselected lanes must be added to `Values::observed`.
+
 ### Elements that own storage
 
 A sequence or map may have elements of any admitted type. A row is the

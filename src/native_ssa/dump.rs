@@ -188,6 +188,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::Const(Constant::F32(bits)) => write!(f, "const f32:0x{bits:08x}"),
         Op::Const(Constant::F64(bits)) => write!(f, "const f64:0x{bits:016x}"),
         Op::Const(Constant::Bool(value)) => write!(f, "const {value}"),
+        Op::Padding(scalar) => write!(f, "padding {}", scalar.name()),
         Op::EmptyText => f.write_str("empty.text"),
         Op::EmptySpan => f.write_str("empty.span"),
         Op::EmptyRows => f.write_str("empty.rows"),

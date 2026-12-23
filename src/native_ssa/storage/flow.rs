@@ -540,6 +540,7 @@ impl Flow<'_> {
             }
             Op::Call(..) => unreachable!(),
             Op::Const(_)
+            | Op::Padding(_)
             | Op::Checked(..)
             | Op::CheckedExp(_)
             | Op::CheckedSqrt(_)

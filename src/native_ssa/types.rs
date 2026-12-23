@@ -99,6 +99,16 @@ pub(crate) enum Constant {
 }
 
 impl Constant {
+    pub(crate) fn zero(scalar: Scalar) -> Self {
+        match scalar {
+            Scalar::I64 => Self::I64(0),
+            Scalar::F32 => Self::F32(0),
+            Scalar::F64 => Self::F64(0),
+            Scalar::Bool => Self::Bool(false),
+            Scalar::Utf8 | Scalar::Rows | Scalar::Byte => unreachable!("opaque storage"),
+        }
+    }
+
     pub(crate) fn ty(self) -> Type {
         match self {
             Self::I64(_) => Type::I64,
@@ -201,6 +211,8 @@ pub(crate) struct Metadata {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     Const(Constant),
+    /// Zero, for a scalar lane of an alternative that is not selected.
+    Padding(Scalar),
     EmptyText,
     /// Inert, non-owning padding for an inactive i64 span lane.
     EmptySpan,

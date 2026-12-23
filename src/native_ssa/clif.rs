@@ -596,12 +596,8 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
                 return;
             }
-            Op::Const(constant) => match constant {
-                Constant::I64(value) => self.builder.ins().iconst(I64, value),
-                Constant::F32(bits) => self.builder.ins().f32const(Ieee32::with_bits(bits)),
-                Constant::F64(bits) => self.builder.ins().f64const(Ieee64::with_bits(bits)),
-                Constant::Bool(value) => self.builder.ins().iconst(I8, i64::from(value)),
-            },
+            Op::Const(value) => constant(&mut self.builder, value),
+            Op::Padding(scalar) => constant(&mut self.builder, Constant::zero(scalar)),
             Op::Checked(op, lhs, rhs) => {
                 let (value, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
                 flag = Some(failed);
@@ -798,6 +794,15 @@ impl<'a, 'b> Lowering<'a, 'b> {
     fn fail(&mut self) {
         let status = self.builder.ins().iconst(I32, 1);
         self.builder.ins().return_(&[status]);
+    }
+}
+
+fn constant(builder: &mut FunctionBuilder<'_>, constant: Constant) -> Value {
+    match constant {
+        Constant::I64(value) => builder.ins().iconst(I64, value),
+        Constant::F32(bits) => builder.ins().f32const(Ieee32::with_bits(bits)),
+        Constant::F64(bits) => builder.ins().f64const(Ieee64::with_bits(bits)),
+        Constant::Bool(value) => builder.ins().iconst(I8, i64::from(value)),
     }
 }
 

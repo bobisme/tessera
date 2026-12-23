@@ -13,58 +13,78 @@ pub(super) fn remap(
     block.params.iter_mut().for_each(&value);
     for instruction in &mut block.instructions {
         instruction.results.iter_mut().for_each(&value);
-        match &mut instruction.op {
-            Op::Const(_)
-            | Op::EmptyText
-            | Op::EmptySpan
-            | Op::EmptyRows
-            | Op::EmptyBytes
-            | Op::EmptyOwner(_)
-            | Op::Text(_) => {}
-            Op::I64ToF64(a)
-            | Op::CheckedExp(a)
-            | Op::CheckedSqrt(a)
-            | Op::SignBit(a)
-            | Op::CheckedFloatToI64(a)
-            | Op::Len(a) => value(a),
-            Op::Checked(_, a, b)
-            | Op::Compare(_, a, b)
-            | Op::CheckedHypot(a, b)
-            | Op::Load(a, b)
-            | Op::WrapAdd(a, b)
-            | Op::WrapSub(a, b)
-            | Op::WrapMul(a, b) => {
-                value(a);
-                value(b);
-            }
-            Op::Select(a, b, c) | Op::Store(a, b, c) => {
-                value(a);
-                value(b);
-                value(c);
-            }
-            Op::Call(_, args) => args.iter_mut().for_each(&value),
-        }
+        operands(&mut instruction.op, &value);
     }
     if let Some(exit) = &mut block.exit {
-        match &mut exit.term {
-            Terminator::Jump(next) => edge(next),
-            Terminator::Branch(cond, yes, no) => {
-                value(cond);
-                edge(yes);
-                edge(no);
-            }
-            Terminator::TryCall { args, success, .. } => {
-                args.iter_mut().for_each(&value);
-                target(success);
-            }
-            Terminator::Return(results) => results.iter_mut().for_each(&value),
-            Terminator::Fail { lane, .. } => lane.iter_mut().for_each(&value),
-            Terminator::FailPair { lanes, .. } => lanes.iter_mut().for_each(&value),
-            Terminator::Unwind { lanes, cleanup, .. } => {
-                lanes.iter_mut().for_each(&value);
-                edge(cleanup);
-            }
-            Terminator::Resume => {}
+        reads(&mut exit.term, &value);
+        edges(&mut exit.term, edge);
+        if let Terminator::TryCall { success, .. } = &mut exit.term {
+            target(success);
         }
+    }
+}
+
+/// Every value that an operation reads.
+pub(super) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
+    match op {
+        Op::Const(_)
+        | Op::Padding(_)
+        | Op::EmptyText
+        | Op::EmptySpan
+        | Op::EmptyRows
+        | Op::EmptyBytes
+        | Op::EmptyOwner(_)
+        | Op::Text(_) => {}
+        Op::I64ToF64(a)
+        | Op::CheckedExp(a)
+        | Op::CheckedSqrt(a)
+        | Op::SignBit(a)
+        | Op::CheckedFloatToI64(a)
+        | Op::Len(a) => value(a),
+        Op::Checked(_, a, b)
+        | Op::Compare(_, a, b)
+        | Op::CheckedHypot(a, b)
+        | Op::Load(a, b)
+        | Op::WrapAdd(a, b)
+        | Op::WrapSub(a, b)
+        | Op::WrapMul(a, b) => {
+            value(a);
+            value(b);
+        }
+        Op::Select(a, b, c) | Op::Store(a, b, c) => {
+            value(a);
+            value(b);
+            value(c);
+        }
+        Op::Call(_, args) => args.iter_mut().for_each(value),
+    }
+}
+
+/// Every value that a terminator reads itself, not for a block parameter.
+pub(super) fn reads(term: &mut Terminator, mut value: impl FnMut(&mut ValueId)) {
+    match term {
+        Terminator::Jump(_) | Terminator::Resume => {}
+        Terminator::Branch(cond, ..) => value(cond),
+        Terminator::TryCall { args, .. } => args.iter_mut().for_each(value),
+        Terminator::Return(results) => results.iter_mut().for_each(value),
+        Terminator::Fail { lane, .. } => lane.iter_mut().for_each(value),
+        Terminator::FailPair { lanes, .. } => lanes.iter_mut().for_each(value),
+        Terminator::Unwind { lanes, .. } => lanes.iter_mut().for_each(value),
+    }
+}
+
+pub(super) fn edges(term: &mut Terminator, mut edge: impl FnMut(&mut Edge)) {
+    match term {
+        Terminator::Jump(next) => edge(next),
+        Terminator::Branch(_, yes, no) => {
+            edge(yes);
+            edge(no);
+        }
+        Terminator::Unwind { cleanup, .. } => edge(cleanup),
+        Terminator::TryCall { .. }
+        | Terminator::Return(_)
+        | Terminator::Fail { .. }
+        | Terminator::FailPair { .. }
+        | Terminator::Resume => {}
     }
 }

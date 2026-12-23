@@ -369,18 +369,21 @@ impl FunctionEmitter<'_, '_> {
         }
     }
 
+    fn constant(&mut self, constant: Constant, result: ValueId) {
+        let rhs = match constant {
+            Constant::I64(value) => format!("or i64 0, {value}"),
+            Constant::Bool(value) => format!("or i1 false, {value}"),
+            Constant::F32(bits) => format!("bitcast i32 {bits} to float"),
+            Constant::F64(bits) => format!("bitcast i64 {bits} to double"),
+        };
+        writeln!(self.ir, "  {} = {rhs}", Name(result)).unwrap();
+    }
+
     fn instruction(&mut self, instruction: &Instruction, key: &str) {
         let results = &instruction.results;
         match &instruction.op {
-            Op::Const(constant) => {
-                let rhs = match constant {
-                    Constant::I64(value) => format!("or i64 0, {value}"),
-                    Constant::Bool(value) => format!("or i1 false, {value}"),
-                    Constant::F32(bits) => format!("bitcast i32 {bits} to float"),
-                    Constant::F64(bits) => format!("bitcast i64 {bits} to double"),
-                };
-                writeln!(self.ir, "  {} = {rhs}", Name(results[0])).unwrap();
-            }
+            Op::Const(value) => self.constant(*value, results[0]),
+            Op::Padding(scalar) => self.constant(Constant::zero(*scalar), results[0]),
             Op::Text(text) => {
                 let result = Name(results[0]);
                 let global = self.texts.len();

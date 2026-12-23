@@ -308,13 +308,13 @@ pub(super) fn reverse_postorder(body: &Body, function: FunctionId) -> Result<Vec
     Ok(order)
 }
 
-struct Dominance {
+pub(super) struct Dominance {
     enter: Vec<usize>,
     leave: Vec<usize>,
 }
 
 impl Dominance {
-    fn compute(order: &[usize], predecessors: &[Vec<usize>]) -> Self {
+    pub(super) fn compute(order: &[usize], predecessors: &[Vec<usize>]) -> Self {
         let count = order.len();
         let mut rank = vec![0; count];
         for (index, &block) in order.iter().enumerate() {
@@ -349,7 +349,7 @@ impl Dominance {
         Self { enter, leave }
     }
 
-    fn contains(&self, dominator: usize, block: usize) -> bool {
+    pub(super) fn contains(&self, dominator: usize, block: usize) -> bool {
         (self.enter[dominator]..self.leave[dominator]).contains(&self.enter[block])
     }
 }

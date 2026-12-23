@@ -148,6 +148,12 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 }
                 vec![constant.ty()]
             }
+            Op::Padding(scalar) => {
+                if matches!(scalar, Scalar::Utf8 | Scalar::Rows | Scalar::Byte) {
+                    return Err(self.error(Problem::TextScalar));
+                }
+                vec![Type::Scalar(*scalar)]
+            }
             Op::EmptyText => vec![Type::TEXT],
             Op::EmptySpan => vec![super::sequence::BUFFER],
             Op::EmptyRows => vec![Type::ROWS],

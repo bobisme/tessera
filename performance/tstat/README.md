@@ -124,6 +124,18 @@ cycles per row: plain 1,066 (3.4 times Rust), quoted 1,913 (4.9), simple 1,519
 where a loop copies its state between stack slots. Whether that happens varies
 from build to build.
 
+Scalar block parameters that only repeat another value removed (`bn-1afpn`). Ten
+versions of `tstat` with small source changes, such as another field order, show
+how much depends on the layout of one build. Least user cycles per row of 9 runs,
+and pipeline restarts per row, on a busy machine:
+
+| File | Cycles before, mean of 10 | After | Versions with over 1 restart before | After |
+|---|---|---|---|---|
+| plain | 1,040 | 911 | 5 | 0 |
+| quoted | 2,282 | 2,180 | 6 | 2 |
+
+The rest are in copies of owned buffers, which this change leaves alone.
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text
