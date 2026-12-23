@@ -420,3 +420,68 @@ fn indexing_bool_items_is_refused() {
     ];
     packaged.compare(&program, &inputs.map(|input| ("", input)));
 }
+
+/// An array may have 16,777,216 items (bn-ptqn1). They are counted after they
+/// are read and before the next argument. An input of this size takes seconds,
+/// so only the two ways to read an array have a test: Int, and any other element.
+fn check_limit(element: &str, item: &str, interpreted: Option<usize>) {
+    const LIMIT: usize = 16_777_216;
+    let packaged = Packaged::new();
+    let source =
+        format!("main(r, s) : (Int, Vec {element} _) × String → Int ← length(r.1) + length(s)\n");
+    let program = packaged.program(element, &source);
+    let builds: Vec<_> = packaged::backends()
+        .into_iter()
+        .filter(|_| interpreted.is_none())
+        .map(|backend| {
+            let (built, binary) = packaged.build(&program, backend);
+            assert!(built.status.success(), "{element} {backend}: {built:?}");
+            binary
+        })
+        .collect();
+    let bad = format!("argument 1: member 2: expected {element}\n");
+    let above = "argument 1: member 2: array exceeds element limit\n";
+    let cases = [
+        (LIMIT, item, "\"\"", "⟨result: 16777216⟩\n"),
+        (LIMIT + 1, item, "4", above),
+        (LIMIT + 1, "null", "4", &bad),
+    ];
+    for (at, (count, last, text, expected)) in cases.into_iter().enumerate() {
+        if interpreted.is_some_and(|only| only != at) {
+            continue;
+        }
+        let start = format!("{item},").repeat(count - 1);
+        let input = format!("[[1,[{start}{last}]],{text}]");
+        let runs = builds.iter().map(|binary| packaged::limited(binary));
+        let reference = interpreted.map(|_| {
+            let mut command = packaged::limited(env!("CARGO_BIN_EXE_tessera").as_ref());
+            command.arg("run").arg(&program.source).arg("-");
+            command
+        });
+        for mut command in runs.chain(reference) {
+            let run = packaged::call(&mut command, &input);
+            let printed = [&run.stdout[..], &run.stderr].concat();
+            assert_eq!(
+                packaged::text(&printed),
+                expected,
+                "{element} {count} {command:?}"
+            );
+            assert_eq!(run.status.success(), count == LIMIT, "{element} {count}");
+        }
+    }
+}
+
+#[test]
+fn above_the_element_limit_in_the_interpreter() {
+    check_limit("Bool", "true", Some(1));
+}
+
+#[test]
+fn the_element_limit_of_int() {
+    check_limit("Int", "1", None);
+}
+
+#[test]
+fn the_element_limit_of_bool() {
+    check_limit("Bool", "true", None);
+}

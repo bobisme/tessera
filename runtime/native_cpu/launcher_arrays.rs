@@ -11,7 +11,7 @@ use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
 
 #[path = "../../src/array_view.rs"]
-mod array_view;
+pub(super) mod array_view;
 #[path = "../../src/contract_rules.rs"]
 mod contract_rules;
 #[path = "../../src/vector_input.rs"]

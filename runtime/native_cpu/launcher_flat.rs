@@ -611,6 +611,13 @@ fn array_items(extent: Option<u64>, value: &Value) -> Result<&[Value], String> {
     }
 }
 
+/// Refuse an array with more cells than the interpreter admits. It counts them
+/// after it has read them, so a bad item is reported first.
+fn check_volume(shape: &[usize]) -> Result<(), String> {
+    let counted = super::arrays::array_view::element_count(shape);
+    counted.map(drop).map_err(|error| error.to_string())
+}
+
 /// Append the lanes of one argument. An absent alternative has zero words,
 /// which are also the empty loan of every buffer.
 fn admit_value(
@@ -634,18 +641,22 @@ fn admit_value(
         (Layout::Vector(extent), value) => {
             let items = array_items(*extent, value)?;
             let words = items.iter().map(integer).collect::<Result<Vec<_>, _>>()?;
+            check_volume(&[words.len()])?;
             args.extend([words.as_ptr() as u64, words.len() as u64]);
             spans.push(Input::Words(words));
         }
         (Layout::Array(extent, storage), value) => {
-            if let Layout::Vector(extent) = typed(extent).1 {
-                array_items(*extent, value)?;
-            }
+            let extent = match typed(extent).1 {
+                Layout::Vector(extent) => *extent,
+                _ => None,
+            };
+            let items = array_items(extent, value)?;
             // Only a sequence numbers the element that it refuses.
             admit_value(storage, value, args, spans).map_err(|why| {
                 why.split_once(": ")
                     .map_or(why.clone(), |(_, why)| why.into())
             })?;
+            check_volume(&[items.len()])?;
         }
         (Layout::Tuple(layouts), Value::Array(items)) if layouts.len() == items.len() => {
             for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
