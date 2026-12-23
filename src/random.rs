@@ -193,10 +193,15 @@ impl std::error::Error for Error {}
 
 impl Key {
     pub fn new(seed: u64) -> Self {
+        Self::with_path(seed, Vec::new())
+    }
+
+    /// The key that deriving each label in turn makes.
+    pub fn with_path(seed: u64, path: Vec<Label>) -> Self {
         Self {
             generator: Generator::PhiloxV1,
             seed,
-            path: Vec::new(),
+            path,
         }
     }
 

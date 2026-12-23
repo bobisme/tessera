@@ -14,6 +14,8 @@ serde_json = { version = "=1.0.157", features = ["float_roundtrip", "raw_value"]
 icu_casemap = "=2.4.0"
 icu_locale_core = "=2.4.0"
 writeable = "=0.6.4"
+serde = { version = "=1.0.230", features = ["derive"] }
+blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }
 sha2 = { version = "=0.10.9", default-features = false }
 libc = { version = "=0.2.191", default-features = false, optional = true }
 corosensei = { version = "=0.3.4", default-features = false, optional = true }

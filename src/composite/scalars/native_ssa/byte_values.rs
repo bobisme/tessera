@@ -1,10 +1,11 @@
 //! Admit operations between String and Bytes, and the elements and slices of
-//! both. A String counts characters and Bytes counts bytes.
+//! both, and random keys, which are stored as Bytes. A String counts characters
+//! and Bytes counts bytes.
 use super::{sequence, *};
 use crate::{
     FailureClass,
-    composite::scalars::{ByteOp, JsonOp, TextOp},
-    native_ssa::{bytes::Helper, text::Helper as TextHelper},
+    composite::scalars::{ByteOp, JsonOp, RandomOp, TextOp},
+    native_ssa::{HOLE, bytes::Helper, text::Helper as TextHelper},
 };
 
 #[derive(Clone, Copy)]
@@ -27,12 +28,21 @@ pub(super) enum Operation {
     },
     /// The bytes of every chunk, which the result borrows.
     JoinChunks,
-    /// A helper that reads every lane of its operands. It may make a text,
-    /// which the allocator can refuse if there is a site.
+    /// A helper that reads every lane of its operands. It may make a text or a
+    /// random key, which the allocator can refuse if there is a site.
     Read {
         callee: FunctionId,
         args: [Option<usize>; 2],
         refused: Option<SiteId>,
+    },
+    /// An Int that a key draws at an index in a range.
+    Draw {
+        callee: FunctionId,
+        index: usize,
+        bounds: usize,
+        /// The helper numbers its failures from one, in this order. The last
+        /// reports the index.
+        failures: [SiteId; 3],
     },
     Length,
     Index {
@@ -104,6 +114,32 @@ pub(super) fn operation(
                 callee: declare(helper, module)?,
                 args,
                 refused: Some(site(module, class, Some(sequence::REFUSED))?),
+            }
+        }
+        (TextOp::Random(RandomOp::Derive), Kind::RandomKey, args @ [Some(label), None]) => {
+            let helper = match plan.slots[label] {
+                Kind::String => Helper::DeriveText,
+                _ => Helper::DeriveInt,
+            };
+            let class = FailureClass::HostAbort;
+            Operation::Read {
+                callee: declare(helper, module)?,
+                args,
+                refused: Some(site(module, class, Some(sequence::REFUSED))?),
+            }
+        }
+        (TextOp::Random(RandomOp::Int), Kind::RandomKey, [Some(index), Some(bounds)]) => {
+            let mut failure = |message: &str| site(module, step.op.failure_class(), Some(message));
+            let failures = [
+                failure("random index must be nonnegative")?,
+                failure("uniform-i64 needs lower < upper")?,
+                failure(&format!("random retry limit exhausted at element {HOLE}"))?,
+            ];
+            Operation::Draw {
+                callee: declare(Helper::RandomInt, module)?,
+                index,
+                bounds,
+                failures,
             }
         }
         (TextOp::Json(op), _, args) => {

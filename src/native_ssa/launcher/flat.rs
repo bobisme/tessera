@@ -16,9 +16,9 @@ pub(crate) use metadata::{
     ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, Case, Container,
     EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FIND_FEATURE, FROM_RUNES_FEATURE, HOLE,
     JOIN_BYTES_FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output,
-    PACK_FEATURE, ROWS_GROW_FEATURE, RowField, SHA256_FEATURE, SHAPE_FEATURE, STRUCTURED_FEATURE,
-    TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value,
-    descriptor, fill,
+    PACK_FEATURE, RANDOM_FEATURE, ROWS_GROW_FEATURE, RowField, SHA256_FEATURE, SHAPE_FEATURE,
+    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE,
+    VALUES_FEATURE, Value, descriptor, fill,
 };
 
 pub(crate) fn admitted(
@@ -39,7 +39,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
         Kind::Rune | Kind::IoError | Kind::Utf8Error | Kind::Timestamp => Type::I64,
-        Kind::Bytes => Type::BYTES,
+        Kind::Bytes | Kind::Key => Type::BYTES,
         Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
         _ => sequence::BUFFER,
     }
@@ -83,6 +83,10 @@ impl Launcher {
     pub(crate) fn uses_timestamps(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_timestamps())
+    }
+
+    pub(crate) fn uses_keys(&self) -> bool {
+        self.flat_metadata().is_some_and(|flat| flat.needs_keys())
     }
 
     pub(crate) fn uses_named_extents(&self) -> bool {

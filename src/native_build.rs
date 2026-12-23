@@ -49,6 +49,7 @@ pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const SHA256_FEATURE: &str = crate::native_ssa::launcher::flat::SHA256_FEATURE;
+pub const RANDOM_FEATURE: &str = crate::native_ssa::launcher::flat::RANDOM_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
@@ -302,6 +303,11 @@ fn build_entry(
                 crate::native_ssa::bytes::uses_sha256(module),
                 SHA256_FEATURE,
                 "SHA-256 digests",
+            ),
+            (
+                launcher.uses_keys() || crate::native_ssa::bytes::uses_random(module),
+                RANDOM_FEATURE,
+                "random keys",
             ),
             (
                 crate::native_ssa::text::uses_extend(module),

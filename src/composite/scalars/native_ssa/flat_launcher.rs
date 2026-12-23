@@ -229,6 +229,7 @@ fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
         Kind::Seq(item) if **item == Kind::Bool => WireKind::Mask,
         Kind::String => WireKind::STRING,
         Kind::Bytes => WireKind::Bytes,
+        Kind::RandomKey => WireKind::Key,
         Kind::IoError => WireKind::IoError,
         Kind::Utf8Error => WireKind::Utf8Error,
         Kind::Timestamp => WireKind::Timestamp,

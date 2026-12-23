@@ -7,7 +7,9 @@ use super::{
         Container, Detail, FAILURE_WORDS, Kind, Metadata, Output, RowField, Value as Layout,
         descriptor::{self, schema},
     },
-    format_result, parse, read_input,
+    format_result, parse,
+    random_v1::keys,
+    read_input,
     rows_v1::{self, Block, Cell, Rows},
     sequence_i64_v1, snapshot_unavailable, tessera_launcher_entry_v1, utf8_v1, wire,
 };
@@ -864,6 +866,11 @@ fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> 
             args.extend([bytes.as_ptr() as u64, bytes.len() as u64]);
             spans.push(Input::Bytes(bytes));
         }
+        Kind::Key => {
+            let key = keys::read(value).ok_or_else(expected)?;
+            args.extend([key.as_ptr() as u64, key.len() as u64]);
+            spans.push(Input::Bytes(key));
+        }
         Kind::Utf8Error => {
             let name = kind.stock_name();
             return Err(format!(
@@ -991,6 +998,7 @@ fn single(kind: Kind, result: [u64; 2]) -> Option<String> {
     match kind {
         Kind::Scalar(wire::Kind::String) => TextOwner::admit(result)?.format(),
         Kind::Bytes => Some(format!("{:?}", text_bytes(BytesOwner::admit(result)?.0))),
+        Kind::Key => keys::print(text_bytes(BytesOwner::admit(result)?.0)),
         Kind::Rune => format_rune(result[0]),
         Kind::Utf8Error => Some(format_utf8_error(result[0])),
         Kind::Timestamp => Some(format_timestamp(result[0])),
@@ -1152,6 +1160,7 @@ impl Leaf {
             (Self::Word(word), Kind::Timestamp) => Some(format_timestamp(*word)),
             (Self::Text(words), Kind::STRING) => format_text(*words),
             (Self::Text(words), Kind::Bytes) => Some(format!("{:?}", text_bytes(*words))),
+            (Self::Text(words), Kind::Key) => keys::print(text_bytes(*words)),
             (Self::Shown(text), _) => text.clone(),
             (Self::Rows([address, count]), Kind::Rows(container, key, value)) => {
                 let rows = unsafe { Rows::read(*address, *count) };
@@ -1222,7 +1231,7 @@ fn structured(output: &Output<'_>, result: &[u64], show: Show<'_>) -> Option<Str
                     .map(Held::Rows),
             ),
             Kind::STRING => hold(handle.and_then(TextOwner::admit).map(Held::Text)),
-            Kind::Bytes => hold(handle.and_then(BytesOwner::admit).map(Held::Bytes)),
+            Kind::Bytes | Kind::Key => hold(handle.and_then(BytesOwner::admit).map(Held::Bytes)),
             _ => hold(handle.and_then(Owner::admit).map(Held::Span)),
         });
     }

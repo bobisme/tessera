@@ -32,6 +32,9 @@ pub const LOSSY_FEATURE: &str = "utf8-lossy";
 pub const FIND_FEATURE: &str = "bytes-find";
 /// The helper that computes a SHA-256 digest.
 pub const SHA256_FEATURE: &str = "sha256";
+/// Random keys on either side of an entry, and the helpers that derive keys
+/// and draw from them.
+pub const RANDOM_FEATURE: &str = "random-keys";
 /// The helpers that move a nested collection out of its block and back.
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.
@@ -88,6 +91,7 @@ const RECURSIVE: u8 = 30;
 const MASK: u8 = 31;
 const NAMED: u8 = 32;
 const ARRAY: u8 = 33;
+const KEY: u8 = 34;
 const MAX_NODES: usize = 4096;
 const MAX_RANK: usize = 8;
 const MAX_DEPTH: usize = 80;
@@ -146,6 +150,8 @@ pub enum Kind {
     Nested(bool),
     /// One owner of raw bytes.
     Bytes,
+    /// A random key: one owner of the bytes that `random_keys.rs` describes.
+    Key,
     /// An I/O failure interned by the invocation.
     IoError,
     /// The offset of the first invalid byte.
@@ -167,6 +173,7 @@ impl Kind {
             Self::Mask => MASK,
             Self::Nested(_) => COLLECTION,
             Self::Bytes => BYTES,
+            Self::Key => KEY,
             Self::IoError => IO_ERROR,
             Self::Utf8Error => UTF8_ERROR,
             Self::Timestamp => TIMESTAMP,
@@ -184,6 +191,7 @@ impl Kind {
             RUNE => Self::Rune,
             MASK => Self::Mask,
             BYTES => Self::Bytes,
+            KEY => Self::Key,
             IO_ERROR => Self::IoError,
             UTF8_ERROR => Self::Utf8Error,
             TIMESTAMP => Self::Timestamp,
@@ -229,6 +237,7 @@ impl Kind {
             Self::Mask => "Seq Bool",
             Self::Nested(_) => "Seq",
             Self::Bytes => "Bytes",
+            Self::Key => "RandomKey",
             Self::IoError => "IOError",
             Self::Utf8Error => "Utf8Error",
             Self::Timestamp => "Timestamp",
@@ -992,6 +1001,13 @@ impl<'a> Metadata<'a> {
         argument || result && !provider || self.holds(|kind| kind == Kind::Utf8Error) != [false; 2]
     }
 
+    /// Whether a launcher without [`RANDOM_FEATURE`] would reject it.
+    pub fn needs_keys(&self) -> bool {
+        self.result == Output::Single(Kind::Key)
+            || (self.params.iter().chain(self.result.values()))
+                .any(|value| value.any(|value| *value == Value::Leaf(Kind::Key)))
+    }
+
     /// Whether a launcher without [`TIMESTAMP_FEATURE`] would reject it.
     pub fn needs_timestamps(&self) -> bool {
         self.result == Output::Single(Kind::Timestamp)
@@ -1012,7 +1028,7 @@ impl<'a> Metadata<'a> {
                 return false;
             };
             let mut found = false;
-            item.lanes(&mut |kind| found |= kind == Some(Kind::Bytes));
+            item.lanes(&mut |kind| found |= matches!(kind, Some(Kind::Bytes | Kind::Key)));
             found
         };
         (self.params.iter().chain(self.result.values())).any(|value| value.any(rows))
@@ -1191,7 +1207,7 @@ pub mod descriptor {
             layout => layout.lanes(&mut |kind| {
                 lanes.push(match kind {
                     Some(Kind::Scalar(wire::Kind::String)) => Lane::Text,
-                    Some(Kind::Bytes) => Lane::Bytes,
+                    Some(Kind::Bytes | Kind::Key) => Lane::Bytes,
                     Some(Kind::Scalar(wire::Kind::F32)) => Lane::F32,
                     Some(Kind::Scalar(wire::Kind::F64)) => Lane::F64,
                     Some(Kind::Rows(container, key, value)) => {

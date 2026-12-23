@@ -273,6 +273,20 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "sha256", &programs);
+    // The first only passes a key on, and the second calls a helper.
+    let passed = "main(root, s) : RandomKey × String → (RandomKey, String) ← (root, s)
+";
+    let drawn = "use std.random (uniformIntAt)
+main(root, n) : RandomKey × Int → Int ← uniformIntAt(root, 0, 9, n)
+";
+    let missing = "does not advertise random keys";
+    let programs = [
+        ("passed", passed, "", missing),
+        ("drawn", drawn, "", missing),
+        ("digest", digest, "", ""),
+        ("plain", plain, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "random-keys", &programs);
     let searched = "use std.text (contains)
 main(a, b) : String × String → Bool ← contains(a, b)
 ";

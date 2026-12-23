@@ -140,19 +140,3 @@ main(texts, n, s) : Seq String × Int × String → (Kept, String, Bool) ←
     let succeeded = runs.iter().filter(|run| run.status.success()).count();
     assert_eq!(succeeded, 2, "{runs:?}");
 }
-
-/// What is left before `examples/shakespeare.tes` builds. Lift it with the
-/// second part of bn-285ug.
-#[test]
-fn random_keys_are_refused() {
-    let packaged = Packaged::new();
-    let source = "use std.random (Key, derive, uniformInt)
-main(root, label) : Key × String → (Int, String) ← (uniformInt(derive(root, label), 0, 100), label)
-";
-    let input = r#"[{"generator":"philox4x32-10/1","seed":7,"path":[]},"a"]"#;
-    packaged.refuses(
-        &packaged.program("key", source),
-        ("", input),
-        ("entry", "native SSA input type RandomKey"),
-    );
-}

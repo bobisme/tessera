@@ -56,10 +56,15 @@ pub(crate) enum Helper {
     Find,
     /// The owner of the digest as hexadecimal digits.
     Sha256,
+    /// The owner of a random key with one more label.
+    DeriveInt,
+    DeriveText,
+    /// An Int that a random key draws, and why there is none.
+    RandomInt,
 }
 
 impl Helper {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 19] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -76,6 +81,9 @@ impl Helper {
         Self::DecodeLossy,
         Self::Find,
         Self::Sha256,
+        Self::DeriveInt,
+        Self::DeriveText,
+        Self::RandomInt,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -182,6 +190,25 @@ impl Helper {
                 &[MADE, FLAG],
                 &[Effect::ReadMemory, Effect::Host],
             ),
+            Self::DeriveInt => (
+                "nc_random_derive_int_v1",
+                &[LOAN, INT],
+                &[(Type::BYTES, OWNED), FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::DeriveText => (
+                "nc_random_derive_text_v1",
+                &[LOAN, TEXT],
+                &[(Type::BYTES, OWNED), FLAG],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            // The index and the bounds.
+            Self::RandomInt => (
+                "nc_random_int_v1",
+                &[LOAN, INT, INT, INT],
+                &[WORD, WORD],
+                &[Effect::ReadMemory],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -233,6 +260,11 @@ pub(crate) fn uses_find(module: Verified<'_>) -> bool {
 
 pub(crate) fn uses_sha256(module: Verified<'_>) -> bool {
     uses(module, &[Helper::Sha256])
+}
+
+pub(crate) fn uses_random(module: Verified<'_>) -> bool {
+    use Helper::*;
+    uses(module, &[DeriveInt, DeriveText, RandomInt])
 }
 
 fn uses(module: Verified<'_>, helpers: &[Helper]) -> bool {

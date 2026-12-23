@@ -318,6 +318,13 @@ owner of the digest as 64 lowercase hexadecimal digits. It compiles the source
 of the interpreter's `sha256Hex` and the same version of the `sha2` crate, which
 uses the SHA instructions of a processor that has them.
 
+The `random-keys` feature adds RandomKey on either side of an entry,
+`nc_random_derive_int_v1`, `nc_random_derive_text_v1` and `nc_random_int_v1`. A
+key is one owner of bytes with a single encoding, which `random_keys.rs`
+describes, so `nc_bytes_same_v1` compares keys. That file also reads and prints
+the JSON of a key as the interpreter does. Draws compile the interpreter's
+`src/random.rs`.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

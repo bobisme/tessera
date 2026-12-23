@@ -30,6 +30,9 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_bytes_decode_chunk_v1,-u,nc_bytes_get_v1,-u,nc_bytes_slice_v1,-u,nc_bytes_rune_v1,-u,nc_bytes_extend_v1",
     "-Wl,-u,nc_rows_join_v1,-u,nc_rows_join_bytes_v1,-u,nc_rows_to_bytes_v1,-u,nc_rows_from_bytes_v1,-u,nc_rows_from_runes_v1,-u,nc_json_look_v1,-u,nc_json_token_v1,-u,nc_json_quote_v1,-u,nc_bytes_decode_lossy_v1,-u,nc_bytes_find_v1",
     "-Wl,-u,nc_bytes_sha256_v1",
+    "-Wl,-u,nc_random_derive_int_v1",
+    "-Wl,-u,nc_random_derive_text_v1",
+    "-Wl,-u,nc_random_int_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",

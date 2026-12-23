@@ -1,5 +1,5 @@
-//! Emit operations between String and Bytes. Results that borrow are copied
-//! only where they leave the scope of their source.
+//! Emit operations between String and Bytes, and on random keys. Results that
+//! borrow are copied only where they leave the scope of their source.
 use super::{Builder, Lowering, guard, guard_with_lane, one, sequences::guard_pair};
 use crate::composite::scalars::{
     Kind,
@@ -92,11 +92,30 @@ impl Lowering<'_> {
                 }
                 let types = self.shape(index + 1).types();
                 for (ty, &value) in types.into_iter().zip(&values) {
-                    if ty == Type::TEXT {
+                    if matches!(ty, Type::TEXT | Type::BYTES) {
                         self.collection_owners.push((ty, value));
                     }
                 }
                 Ok(values)
+            }
+            Operation::Draw {
+                callee,
+                index: at,
+                bounds,
+                failures,
+            } => {
+                let at = self.value(at);
+                let mut operands = vec![source, at];
+                operands.extend(self.values(bounds));
+                let drawn = builder.emit(*block, Op::Call(callee, operands), metadata.clone())?;
+                for (code, site) in (1..).zip(failures) {
+                    let code = int(builder, *block, code)?;
+                    let failed = Op::Compare(Compare::Eq, drawn[1], code);
+                    let failed = one(builder, *block, failed, metadata)?;
+                    let lane = (site == failures[2]).then_some(at);
+                    guard_with_lane(builder, block, failed, site, lane, metadata)?;
+                }
+                Ok(vec![drawn[0]])
             }
             Operation::Length => Ok(vec![one(builder, *block, Op::Len(source), metadata)?]),
             Operation::Index {

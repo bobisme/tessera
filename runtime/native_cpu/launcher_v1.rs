@@ -26,6 +26,7 @@ mod modules;
 #[cfg(feature = "ordered-provider")]
 #[path = "launcher_provider.rs"]
 mod provider;
+mod random_v1;
 #[path = "launcher_reuse.rs"]
 mod reuse;
 mod rows_v1;
