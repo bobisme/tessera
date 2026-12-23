@@ -325,6 +325,11 @@ The `named-extents` feature adds layout tag 32: an Int vector in an argument
 and the name of its extent. The launcher compares the lengths of vectors that
 share a name before it decodes any argument, and names the lengths in messages.
 
+The `flat-dense` feature adds layout tag 33 for a rank-one array of any other
+element in an argument: its extent (tag 24 or 32), then the layout that a `Seq`
+of the element has. The launcher checks the length before any element. A result
+has the plain layout of the `Seq`.
+
 The `io-error-sets` feature lets the entry return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 

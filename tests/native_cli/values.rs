@@ -230,6 +230,42 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ("unnamed", unnamed, "", ""),
     ];
     super::bytes::older_package(root, backend, tools, "named-extents", &programs);
+    // It would not decode the layouts of these arguments.
+    let missing = "does not advertise arrays of elements other than Int as arguments";
+    let programs = [
+        (
+            "bools",
+            "main(a, s) : Vec Bool _ × String → Int ← length(a)\n",
+            "",
+            missing,
+        ),
+        (
+            "texts",
+            "main(r) : ⟨t: Vec String 2 ∥ s: String⟩ → Int ← length(r.t)\n",
+            "",
+            missing,
+        ),
+        (
+            "option",
+            "main(r, s) : Option (Vec F32 1) × String → String ← s\n",
+            "",
+            missing,
+        ),
+        (
+            "ints",
+            "main(a, xs, s) : Vec Int _ × Seq Bool × String → Int ← length(a)\n",
+            "",
+            "",
+        ),
+        // A result has the layout of a Seq.
+        (
+            "results",
+            "main(k, s) : Int × String → (Vec Bool 1, Vec String 1) ← ([k > 0], [s])\n",
+            "",
+            "",
+        ),
+    ];
+    super::bytes::older_package(root, backend, tools, "flat-dense", &programs);
 }
 
 /// A package from before a feature cannot decode its layouts, or lacks its

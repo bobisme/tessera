@@ -80,8 +80,30 @@ impl Layouts<'_> {
             }
             Kind::ErrorSet(ids) => self.variant(kind, ids, depth)?,
             Kind::Seq(item) => Value::Collection(Container::Sequence, child(item)?.into()),
-            Kind::Dense(item, shape) if shape.len() == 1 && !self.argument => {
-                Value::Collection(Container::Sequence, child(item)?.into())
+            // Any other array has the storage of a `Seq` of its element.
+            Kind::Dense(item, shape) if shape.len() == 1 => {
+                let element = item.as_ref();
+                let element = match element {
+                    // The launcher would have to check the bounds (bn-2uma1).
+                    Kind::Int(_) if self.argument => {
+                        return Err(refuse(format!(
+                            "native builds cannot check the bounds of the items of a {kind} argument yet; take a {} instead",
+                            Kind::seq(element.clone())
+                        )));
+                    }
+                    Kind::Int(_) => Kind::INT,
+                    element => element.clone(),
+                };
+                let plain = Self {
+                    argument: false,
+                    ..self
+                };
+                let storage = plain.value(&Kind::seq(element), depth + 1)?;
+                if !self.argument {
+                    return Ok(storage);
+                }
+                let extent = Value::Vector(shape[0].map(|extent| extent as u64));
+                Value::Array(extent.into(), storage.into())
             }
             Kind::Map(key, value) => {
                 let entry = Value::Tuple(vec![child(key)?, child(value)?]);
@@ -163,6 +185,7 @@ fn vector_at<'a, 'b>(value: &'a mut Value<'b>, path: &[usize]) -> &'a mut Value<
         (Value::Typed(_, value), _) => vector_at(value, path),
         (Value::Tuple(items), [field, path @ ..]) => vector_at(&mut items[*field], path),
         (Value::Record(fields), [field, path @ ..]) => vector_at(&mut fields[*field].1, path),
+        (Value::Array(extent, _), []) => extent,
         (value @ Value::Vector(None), []) => value,
         (value, path) => unreachable!("no vector at {path:?} of {value:?}"),
     }

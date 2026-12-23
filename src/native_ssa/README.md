@@ -382,8 +382,9 @@ any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
 one number type. Two arrays need equal static extents, and an Int sequence does
 not mix with a Real one . Local closures are
 inlined, so they may capture borrowed storage. A rank-one Int array is an
-Int span. Its fixed extents are checked at run time where the interpreter
-checks them.
+Int span, and an array of another element has the storage of the `Seq` of that
+element. Fixed extents are checked at run time where the interpreter checks
+them.
 
 `extents.rs` decides every extent that a declared type fixes: the types prove
 it, the program compares it, or the build is refused. An extent that no

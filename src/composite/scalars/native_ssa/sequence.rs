@@ -452,6 +452,14 @@ pub(super) fn operation<'a>(
                 failure,
             }));
         }
+        // bn-lh11r
+        ScalarOp::Text(TextOp::Index, _) if cell == Cell::Bool => {
+            return Err(refuse(
+                step,
+                origin,
+                "native builds cannot index Bool items yet; map them to Int first",
+            ));
+        }
         ScalarOp::Map {
             item,
             body,

@@ -133,6 +133,79 @@ fn structured_layouts_are_strict_metadata() {
     assert!(Metadata::decode(&parameter).is_none());
 }
 
+/// An array argument holds an extent and the layout of a `Seq`, and nothing
+/// else in either place.
+#[test]
+fn array_arguments_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        "main(b, f, t, s) : Vec Bool n × Vec F64 2 × Vec String _ × String → Int ← length(b)\n";
+    let bytes = metadata(dir.path(), source);
+    let decoded = Metadata::decode(&bytes).unwrap();
+    assert!(decoded.needs_arrays() && decoded.needs_extents());
+    let f64 = Kind::Scalar(wire::Kind::F64);
+    let items = Value::Collection(Container::Sequence, Value::Leaf(f64).into());
+    let words = Kind::Rows(Container::Sequence, RowField::String, None);
+    let expected = [
+        (Value::Named("n".into()), Value::Leaf(Kind::Mask)),
+        (Value::Vector(Some(2)), items),
+        (Value::Vector(None), Value::Leaf(words)),
+    ];
+    for (param, (extent, storage)) in decoded.params.iter().zip(expected) {
+        let Value::Typed(_, array) = param else {
+            panic!("{param:?}");
+        };
+        assert_eq!(**array, Value::Array(extent.into(), storage.into()));
+        assert_eq!(array.words(), 2);
+    }
+    for end in 0..bytes.len() {
+        assert!(Metadata::decode(&bytes[..end]).is_none(), "prefix {end}");
+    }
+
+    let replaced = |from: &[u8], to: &[u8]| {
+        let mut found = bytes.windows(from.len()).enumerate();
+        let (at, _) = found.find(|(_, window)| *window == from).unwrap();
+        let changed = [&bytes[..at], to, &bytes[at + from.len()..]].concat();
+        Metadata::decode(&changed).is_some()
+    };
+    let named = [&[33, 32][..], &text("n")].concat();
+    let bools = |storage: u8| {
+        replaced(
+            &[&named[..], &[31]].concat(),
+            &[&named[..], &[storage]].concat(),
+        )
+    };
+    assert!(bools(31));
+    assert!(bools(words.tag()));
+    let int = Kind::Scalar(wire::Kind::I64).tag();
+    for storage in [
+        Kind::Sequence.tag(),
+        Kind::Pairs.tag(),
+        Kind::STRING.tag(),
+        int,
+        22,
+    ] {
+        assert!(!bools(storage), "{storage}");
+    }
+    assert!(
+        !replaced(&[&named[..], &[31]].concat(), &[33, 22, 31]),
+        "no extent"
+    );
+    let numbers = [29, 0, f64.tag()];
+    assert!(replaced(
+        &numbers,
+        &[29, 0, Kind::Scalar(wire::Kind::F32).tag()]
+    ));
+    for other in [
+        [29, 1, f64.tag()],
+        [29, 0, int],
+        [29, 0, Kind::STRING.tag()],
+        [29, 0, 22],
+    ] {
+        assert!(!replaced(&numbers, &other), "{other:?}");
+    }
+}
+
 /// A trusted kernel never returns these words. The launcher still refuses to
 /// publish them, and frees each span it was given at most once.
 #[test]

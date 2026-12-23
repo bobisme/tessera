@@ -13,8 +13,8 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    BUILDER_FEATURE, BYTES_FEATURE, Case, Container, EXTENT_FEATURE, FEATURE, Kind, LOSSY_FEATURE,
-    MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField,
+    ARRAY_FEATURE, BUILDER_FEATURE, BYTES_FEATURE, Case, Container, EXTENT_FEATURE, FEATURE, Kind,
+    LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField,
     STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE,
     VALUES_FEATURE, Value, descriptor,
 };
@@ -86,6 +86,10 @@ impl Launcher {
     pub(crate) fn uses_named_extents(&self) -> bool {
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_extents())
+    }
+
+    pub(crate) fn uses_arrays(&self) -> bool {
+        self.flat_metadata().is_some_and(|flat| flat.needs_arrays())
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {

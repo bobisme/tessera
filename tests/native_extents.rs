@@ -1255,7 +1255,7 @@ fn a_loose_length_is_compared_later() {
 }
 
 /// Every other place for a shared name is refused: by the interpreter too
-/// inside an `Option` or `Seq`, and by native builds for other arrays.
+/// inside an `Option` or `Seq`, and by native builds for a matrix.
 #[test]
 fn names_elsewhere_are_refused() {
     let packaged = Packaged::new();
@@ -1290,30 +1290,9 @@ fn names_elsewhere_are_refused() {
             assert!(message.contains(why), "{name} {backend}: {message}");
         }
     });
-    let arrays = [
-        (
-            "bools",
-            "Vec Bool n",
-            "[true]",
-            ("launcher", "boundary type Vec Bool _"),
-        ),
-        (
-            "texts",
-            "Vec String n",
-            r#"["a"]"#,
-            ("launcher", "boundary type Vec String _"),
-        ),
-        (
-            "matrix",
-            "Matrix Int n 1",
-            "[[1]]",
-            ("entry", "input type Matrix Int _ 1"),
-        ),
-    ];
-    each(&arrays, |&(name, ty, value, expected)| {
-        let input = format!(r#"[[1],{value},"s"]"#);
-        packaged.refuses(&packaged.program(name, &main(ty)), ("", &input), expected);
-    });
+    let matrix = packaged.program("matrix", &main("Matrix Int n 1"));
+    let refusal = ("entry", "input type Matrix Int _ 1");
+    packaged.refuses(&matrix, ("", r#"[[1],[[1]],"s"]"#), refusal);
 }
 
 /// A type with a length in each vector.

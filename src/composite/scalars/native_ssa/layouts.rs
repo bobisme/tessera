@@ -99,7 +99,12 @@ impl<'a> Layouts<'a> {
     /// The layout of the rows of a table or sequence. Outside the general
     /// value profile only small rows have one.
     pub(super) fn rows(&self, kind: &Kind) -> Result<usize, &'static str> {
-        let small = rows::row(kind).map(rows::Row::schema);
+        // An array has the rows of a sequence.
+        let small = match kind {
+            Kind::Dense(item, _) => rows::row(&Kind::Seq(item.clone())),
+            kind => rows::row(kind),
+        };
+        let small = small.map(rows::Row::schema);
         if small.is_none() && !self.values() {
             return Err(super::COLLECTIONS);
         }
@@ -291,11 +296,11 @@ fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
 }
 
 /// Forget what does not change the storage of an element: the bounds of an
-/// Int lane and the extent of an Int vector.
+/// Int lane and the extent of an array.
 fn canonical(kind: &Kind) -> Kind {
     match kind {
         Kind::Int(_) => Kind::INT,
-        Kind::Dense(..) if sequence::is_vector(kind) => Kind::seq(Kind::INT),
+        Kind::Dense(item, shape) if shape.len() == 1 => Kind::seq(canonical(item)),
         Kind::Tuple(items) => Kind::Tuple(items.iter().map(canonical).collect()),
         Kind::Record(fields) => Kind::Record(
             fields

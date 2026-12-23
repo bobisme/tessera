@@ -39,6 +39,8 @@ pub const ROWS_GROW_FEATURE: &str = "rows-grow";
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Named extents of arguments, which the launcher compares and reports.
 pub const EXTENT_FEATURE: &str = "named-extents";
+/// Rank-one arrays in arguments whose elements are not Int.
+pub const ARRAY_FEATURE: &str = "flat-dense";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
@@ -64,6 +66,7 @@ const COLLECTION: u8 = 29;
 const RECURSIVE: u8 = 30;
 const MASK: u8 = 31;
 const NAMED: u8 = 32;
+const ARRAY: u8 = 33;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 80;
 /// Set in the tag of [`Kind::Rows`] only.
@@ -267,6 +270,9 @@ pub enum Value<'a> {
     Vector(Option<u64>),
     /// The same in an argument, whose extent has a name.
     Named(Cow<'a, str>),
+    /// Any other rank-one array in an argument: `Vector` or `Named` for its
+    /// extent, and the layout that a `Seq` of the element has.
+    Array(Box<Self>, Box<Self>),
     Tuple(Vec<Self>),
     Record(Vec<(Cow<'a, str>, Self)>),
     /// None is 0 and Some is 1.
@@ -317,7 +323,7 @@ impl<'a> Value<'a> {
                     field.lanes(lane);
                 }
             }
-            Self::Typed(_, value) => value.lanes(lane),
+            Self::Typed(_, value) | Self::Array(_, value) => value.lanes(lane),
             Self::Collection(container, _) => {
                 lane(Some(Kind::Nested(*container != Container::Sequence)));
             }
@@ -325,53 +331,51 @@ impl<'a> Value<'a> {
         }
     }
 
+    /// Whether `test` accepts this layout or one inside it.
+    fn any(&self, test: fn(&Self) -> bool) -> bool {
+        test(self)
+            || match self {
+                Self::Leaf(_)
+                | Self::Unit
+                | Self::Range(..)
+                | Self::Vector(_)
+                | Self::Named(_)
+                | Self::Recursive(_) => false,
+                Self::Tuple(items) => items.iter().any(|item| item.any(test)),
+                Self::Record(fields) => fields.iter().any(|(_, field)| field.any(test)),
+                Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
+                    item.any(test)
+                }
+                Self::Array(extent, storage) => extent.any(test) || storage.any(test),
+                Self::Result(cases) => cases.iter().any(|case| case.any(test)),
+                Self::Variant(cases) => {
+                    (cases.iter().flat_map(|case| &case.fields)).any(|field| field.any(test))
+                }
+            }
+    }
+
     /// Whether only a launcher with [`NESTED_FEATURE`] decodes this layout.
     fn needs_nested(&self) -> bool {
-        match self {
-            Self::Leaf(kind) => *kind == Kind::Mask,
-            Self::Unit | Self::Range(..) | Self::Vector(_) | Self::Named(_) => false,
-            Self::Collection(..) | Self::Recursive(_) => true,
-            Self::Tuple(items) => items.iter().any(Self::needs_nested),
-            Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_nested()),
-            Self::Option(item) | Self::Typed(_, item) => item.needs_nested(),
-            Self::Result(cases) => cases.iter().any(Self::needs_nested),
-            Self::Variant(cases) => cases
-                .iter()
-                .flat_map(|case| &case.fields)
-                .any(Self::needs_nested),
-        }
+        self.any(|value| {
+            matches!(
+                value,
+                Self::Leaf(Kind::Mask) | Self::Collection(..) | Self::Recursive(_)
+            )
+        })
     }
 
-    /// Whether a Timestamp appears anywhere, also in the items of collections.
-    fn needs_timestamps(&self) -> bool {
+    /// Whether this is how a `Seq` stores the elements of an array other than
+    /// Int, which has a layout of its own.
+    fn stores_elements(&self) -> bool {
         match self {
-            Self::Leaf(kind) => *kind == Kind::Timestamp,
-            Self::Unit
-            | Self::Range(..)
-            | Self::Vector(_)
-            | Self::Named(_)
-            | Self::Recursive(_) => false,
-            Self::Tuple(items) => items.iter().any(Self::needs_timestamps),
-            Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_timestamps()),
-            Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
-                item.needs_timestamps()
+            Self::Leaf(Kind::Mask) => true,
+            Self::Leaf(Kind::Rows(Container::Sequence, field, None)) => *field != RowField::Int,
+            Self::Collection(Container::Sequence, item) => {
+                matches!(
+                    **item,
+                    Self::Leaf(Kind::Scalar(wire::Kind::F32 | wire::Kind::F64))
+                )
             }
-            Self::Result(cases) => cases.iter().any(Self::needs_timestamps),
-            Self::Variant(cases) => cases
-                .iter()
-                .flat_map(|case| &case.fields)
-                .any(Self::needs_timestamps),
-        }
-    }
-
-    /// Whether an extent has a name. An entry names extents only in its own
-    /// products.
-    fn holds_name(&self) -> bool {
-        match self {
-            Self::Named(_) => true,
-            Self::Typed(_, value) => value.holds_name(),
-            Self::Tuple(items) => items.iter().any(Self::holds_name),
-            Self::Record(fields) => fields.iter().any(|(_, field)| field.holds_name()),
             _ => false,
         }
     }
@@ -432,6 +436,11 @@ impl<'a> Value<'a> {
             Self::Named(name) => {
                 bytes.push(NAMED);
                 text(bytes, name);
+            }
+            Self::Array(extent, storage) => {
+                bytes.push(ARRAY);
+                extent.encode_nested(bytes);
+                storage.encode_nested(bytes);
             }
             Self::Option(item) => {
                 bytes.push(OPTION);
@@ -502,6 +511,13 @@ impl<'a> Value<'a> {
             RANGE => Self::Range(decode_word(cursor)? as i64, decode_word(cursor)? as i64),
             VECTOR => Self::Vector(Some(decode_word(cursor)?).filter(|&extent| extent != u64::MAX)),
             NAMED => Self::Named(cursor.text().filter(|name| !name.is_empty())?.into()),
+            ARRAY => {
+                let extent = Self::decode_nested(cursor, depth + 1, budget)?;
+                let storage = Self::decode_nested(cursor, depth + 1, budget)?;
+                let valid = matches!(extent, Self::Vector(_) | Self::Named(_));
+                (valid && storage.stores_elements())
+                    .then_some(Self::Array(extent.into(), storage.into()))?
+            }
             OPTION => Self::Option(Self::decode_nested(cursor, depth + 1, budget)?.into()),
             TUPLE => Self::Tuple(Self::decode_list(cursor, depth, budget)?),
             FIELDS => {
@@ -883,12 +899,20 @@ impl<'a> Metadata<'a> {
     /// Whether a launcher without [`TIMESTAMP_FEATURE`] would reject it.
     pub fn needs_timestamps(&self) -> bool {
         self.result == Output::Single(Kind::Timestamp)
-            || (self.params.iter().chain(self.result.values())).any(Value::needs_timestamps)
+            || (self.params.iter().chain(self.result.values()))
+                .any(|value| value.any(|value| *value == Value::Leaf(Kind::Timestamp)))
     }
 
     /// Whether a launcher without [`EXTENT_FEATURE`] would reject it.
     pub fn needs_extents(&self) -> bool {
-        self.params.iter().any(Value::holds_name)
+        let named = |value: &Value<'_>| matches!(value, Value::Named(_));
+        self.params.iter().any(|value| value.any(named))
+    }
+
+    /// Whether a launcher without [`ARRAY_FEATURE`] would reject it.
+    pub fn needs_arrays(&self) -> bool {
+        let array = |value: &Value<'_>| matches!(value, Value::Array(..));
+        self.params.iter().any(|value| value.any(array))
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.

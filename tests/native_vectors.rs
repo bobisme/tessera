@@ -1,0 +1,422 @@
+//! Rank-one arrays of Bool, Real, F32, Rune and String in packaged native
+//! programs (bn-lsy2). Each has the storage of the `Seq` of its element.
+#![cfg(all(
+    feature = "native-cranelift",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64"
+))]
+
+#[path = "support/packaged.rs"]
+mod packaged;
+
+use packaged::{Packaged, diagnostic, each};
+
+/// An element type, two good elements, and bad ones.
+type Element = (&'static str, [&'static str; 2], &'static [&'static str]);
+
+const ELEMENTS: &[Element] = &[
+    ("Bool", ["true", "false"], &["1", "null"]),
+    ("Real", ["1.5", "-0.0"], &["\"x\"", "true"]),
+    ("F32", ["0.1", "16777217"], &["1e39", "[]"]),
+    ("Rune", ["\"é\"", "\"b\""], &["\"ab\"", "\"\""]),
+    (
+        "String",
+        ["\"longer than any inline text\"", "\"\""],
+        &["1", "null"],
+    ),
+    ("Int", ["7", "-9"], &["1.5", "\"x\""]),
+];
+
+/// Where an argument holds the array, as a type and as JSON.
+const PLACES: &[(&str, &str, &str)] = &[
+    ("plain", "V", "V"),
+    (
+        "field",
+        "⟨a: Int ∥ v: V ∥ s: String⟩",
+        r#"{"a":1,"v":V,"s":"s"}"#,
+    ),
+    ("tuple", "(V, (String, V))", r#"[V,["s",V]]"#),
+    ("option", "Option (V)", r#"{"some":V}"#),
+    ("items", "Seq (V)", "[V,V]"),
+    ("values", "Map String (V)", r#"[["k",V]]"#),
+];
+
+/// The array in each place with a fixed, a named and an unknown extent, before
+/// an array of another type and an Int. Several arguments of an input
+/// may be bad, so the failure has to be the one that the interpreter finds
+/// first.
+fn arguments(element: usize) {
+    let (name, good, bad) = ELEMENTS[element];
+    // Two arrays of numbers would make this an array program.
+    let (other, others, _) = ELEMENTS[(element + 2) % ELEMENTS.len()];
+    let mut cases = Vec::new();
+    for (place, ty, json) in PLACES {
+        for extent in ["2", "n", "_"] {
+            // An entry names extents only in its own products.
+            if extent == "n" && matches!(*place, "option" | "items" | "values") {
+                continue;
+            }
+            let ty = ty.replace('V', &format!("Vec {name} {extent}"));
+            // The second array shares the name.
+            let second = if extent == "n" { "n" } else { "1" };
+            let second = format!("Vec {other} {second}");
+            let source = format!(
+                "main(p, q, k) : {ty} × {second} × Int → (Int, {ty}, {second}) ← (k + length(q), p, q)\n"
+            );
+            let [a, b] = good;
+            let values = [
+                format!("[{a},{b}]"),
+                format!("[{a}]"),
+                "[]".into(),
+                format!("[{a},{}]", bad[0]),
+                format!("[{}]", bad[1]),
+                "null".into(),
+                r#"{"some":[]}"#.into(),
+            ];
+            let firsts = values.iter().map(|value| json.replace('V', value));
+            let [one, two] = [
+                format!("[{}]", others[0]),
+                format!("[{},{}]", others[0], others[1]),
+            ];
+            let mut inputs = Vec::new();
+            for first in firsts.chain(["7".into(), "{}".into()]) {
+                for (second, last) in [(&one, "3"), (&two, "3"), (&two, "\"x\""), (&one, "null")] {
+                    inputs.push(format!("[{first},{second},{last}]"));
+                }
+            }
+            for second in ["[{}]", "5", "[]"] {
+                inputs.push(format!(
+                    "[{},{second},\"x\"]",
+                    json.replace('V', &values[0])
+                ));
+            }
+            cases.push((
+                format!("{place}-{extent}").replace('_', "any"),
+                source,
+                inputs,
+            ));
+        }
+    }
+    let packaged = Packaged::new();
+    each(&cases, |(label, source, inputs)| {
+        let program = packaged.program(label, source);
+        let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+        let runs = packaged.compare(&program, &inputs);
+        let failed = runs.iter().filter(|run| !run.status.success()).count();
+        assert!(failed > 0 && failed < runs.len(), "{name} {label}");
+    });
+}
+
+#[test]
+fn bool_arguments_match() {
+    arguments(0);
+}
+
+#[test]
+fn real_arguments_match() {
+    arguments(1);
+}
+
+#[test]
+fn f32_arguments_match() {
+    arguments(2);
+}
+
+#[test]
+fn rune_arguments_match() {
+    arguments(3);
+}
+
+#[test]
+fn string_arguments_match() {
+    arguments(4);
+}
+
+/// Programs, their inputs, and part of the message of each failure.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, Option<&'static str>)],
+);
+
+const PROGRAMS: &[Case] = &[
+    (
+        // Work on the elements, and results of other types from them.
+        "work",
+        "main(b, r, f, t) : Vec Bool n × Vec Real n × Vec F32 _ × Vec String 2 → ⟨on: Int ∥ sum: Real ∥ all: String ∥ n: Int ∥ same: Bool⟩ ←
+  ⟨on: fold((k, x) ↦ if x then k + 1 else k, 0, b) ∥ sum: fold((a, x) ↦ a + x, 0.0, r) ∥
+   all: fold((a, x) ↦ f\"{a}{x}\", \"\", t) ∥ n: length(f) ∥ same: t = [\"a\", \"b\"]⟩\n",
+        &[
+            (r#"[[true,false,true],[1,2.5,-3],[],["a","b"]]"#, None),
+            (r#"[[],[],[1e-45],["","é"]]"#, None),
+            (r#"[[true],[],[],["a","b"]]"#, Some("Nat 'n' from argument 1 axis 0 is 1, but argument 2 axis 0 has 0")),
+            (r#"[[true],[1],[],["a"]]"#, Some("argument 4: array extent 1 does not match expected 2")),
+        ],
+    ),
+    (
+        // The compiled code compares the result with the length of an input.
+        "result",
+        "main(a, xs) : Vec String n × Seq (Vec String _) → Vec String n ← xs[length(xs) - 1]\n",
+        &[
+            (r#"[["a"],[["b","c"],["long enough to be stored apart"]]]"#, None),
+            (r#"[["a"],[["b"],["b","c"]]]"#, Some("shape [2] does not match expected [1]")),
+            (r#"[5,[]]"#, Some("argument 1: cannot infer Nat 'n'")),
+        ],
+    ),
+    (
+        "result-bools",
+        "main(a, xs) : Vec Bool n × Seq (Vec Bool _) → (Vec Bool n, String) ← (xs[0], \"s\")\n",
+        &[
+            ("[[true],[[false]]]", None),
+            ("[[true],[[false,true]]]", Some("shape [2] does not match expected [1]")),
+        ],
+    ),
+    (
+        // A single vector of numbers also takes plain ones, and no other does.
+        "alone",
+        "type Count ← Count(Int)\nmain(a) : Vec Real n → Count ← Count(length(a))\n",
+        &[
+            ("[[1,2.5]]", None),
+            ("1 2.5", None),
+            ("", None),
+            ("[1]", Some("argument 1: cannot infer Nat 'n'")),
+            ("x", Some("expected a JSON argument array: ")),
+        ],
+    ),
+    (
+        "alone-f32",
+        "type Count ← Count(Int)\nmain(a) : Vec F32 2 → Count ← Count(length(a))\n",
+        &[
+            ("1 2.5", None),
+            ("1", Some("argument 1: array extent 1 does not match expected 2")),
+            ("1 1e39", Some("argument 1: expected F32")),
+        ],
+    ),
+    (
+        "alone-bool",
+        "type Count ← Count(Int)\nmain(a) : Vec Bool _ → Count ← Count(length(a))\n",
+        &[("[[true]]", None), ("1 0", Some("expected a JSON argument array: "))],
+    ),
+    (
+        // The type in a message names the extents.
+        "types",
+        "main(r) : ⟨b: Vec Bool n ∥ r: Vec Real n ∥ f: Vec F32 m ∥ t: Vec String 1 ∥ c: Vec Rune _⟩ → Int ← length(r.b) + length(r.f)\n",
+        &[
+            (r#"[{"b":[true],"r":[1],"f":[1,2],"t":["a"],"c":["c"]}]"#, None),
+            (
+                r#"[{"b":[true],"r":[1],"f":[1,2],"t":["a"]}]"#,
+                Some("argument 1: expected ⟨b: Vec Bool 1 ∥ r: Vec Real 1 ∥ f: Vec F32 2 ∥ t: Vec String 1 ∥ c: Vec Rune _⟩"),
+            ),
+        ],
+    ),
+    (
+        // A `Vec` and a `Seq` of one element share a layout, whichever is
+        // first. Before, the second result of each pair could not be printed.
+        "vec-then-seq",
+        "main(k, s) : Int × String → (Vec String 2, Seq String, Vec Rune 1, Seq Rune) ← ([s, \"b\"], [s], ['a'], ['b', 'c'])\n",
+        &[(r#"[1,"longer than any inline text"]"#, None)],
+    ),
+    (
+        "seq-then-vec",
+        "main(k, s) : Int × String → (Seq String, Vec String 2, Seq Rune, Vec Rune 1) ← ([s], [s, \"b\"], ['b', 'c'], ['a'])\n",
+        &[(r#"[1,"longer than any inline text"]"#, None)],
+    ),
+    (
+        "nested-results",
+        "main(k, r) : Int × Real → (Seq (Vec Bool 2), Option (Vec Bool 1), Seq (Vec Real 1), Seq (Vec String 1)) ← ([[k > 0, true], [k > 5, k > 1]], Some([k > 0]), [[r]], [[f\"{k}\"]])\n",
+        &[("1 2.5", None)],
+    ),
+];
+
+/// A `Vec` and a `Seq` of one element, or two extents, in one value. All of
+/// them have the layout of the `Seq`; a disagreement was bn-2t7v8.
+const MIXED: &[Case] = &[
+    (
+        "vec-first",
+        "main(k, s) : Int × String → (Vec String 2, Seq String) ← ([s, \"b\"], [s])\n",
+        &[(r#"[1,"s"]"#, None)],
+    ),
+    (
+        "nested-bools",
+        "main(k, s) : Int × String → Seq (Vec Bool 2) ← [[k > 0, true]]\n",
+        &[(r#"[1,"s"]"#, None)],
+    ),
+    (
+        "match-texts",
+        "two(s) : String → Vec String 2 ← [s, \"b\"]
+main(o, s, xs) : Option Int × String × Seq String → (Vec String 2, Seq String, Bool) ←
+  r ← match o
+    Some(k) → two(s)
+    None → xs
+  (two(s), r, r = xs)\n",
+        &[
+            (r#"[{"some":1},"s",["longer than any inline text"]]"#, None),
+            (r#"[null,"s",["longer than any inline text"]]"#, None),
+            (r#"[{"some":1},"s",["s","b"]]"#, None),
+        ],
+    ),
+    (
+        "match-bools",
+        "two(k) : Int → Vec Bool 2 ← [k > 0, true]
+main(o, xs) : Option Int × Seq Bool → (Seq Bool, Vec Bool 2) ←
+  r ← match o
+    Some(k) → two(k)
+    None → xs
+  (r, two(1))\n",
+        &[(r#"[{"some":0},[true]]"#, None), ("[null,[]]", None)],
+    ),
+    (
+        "loop-texts",
+        "use std.seq (append)
+two(s) : String → Vec String 2 ← [s, \"b\"]
+main(s, xs) : String × Seq String → (Vec String 2, Seq String) ← fold((t, x) ↦ (two(x), append(t.1, t.0)), (two(s), xs), xs)\n",
+        &[
+            (r#"["s",["p","longer than any inline text"]]"#, None),
+            (r#"["s",[]]"#, None),
+        ],
+    ),
+    (
+        "loop-bools",
+        "use std.seq (append)
+two(k) : Int → Vec Bool 2 ← [k > 2, true]
+main(k, xs) : Int × Seq Bool → (Vec Bool 2, Seq Bool) ← fold((t, x) ↦ (two(length(t.1)), append(t.1, t.0)), (two(k), xs), xs)\n",
+        &[("[1,[true,false]]", None), ("[9,[]]", None)],
+    ),
+    (
+        "map-values",
+        "use std.collections as c
+main(k, s, xs, bs) : Int × String × Seq String × Seq Bool → (Map String (Vec String 2), Map String (Seq String), Map Int (Vec Bool 1), Map Int (Seq Bool)) ←
+  (c.mapFromEntries([(s, [s, \"b\"])]), c.mapFromEntries([(\"b\", xs)]), c.mapInsert(k, [k > 0], c.mapFromEntries([(1, [false])])), c.mapFromEntries([(1, bs)]))\n",
+        &[
+            (r#"[1,"s",["p","q"],[true,false]]"#, None),
+            (r#"[-1,"",[],[]]"#, None),
+        ],
+    ),
+    (
+        "join-extents",
+        "main(a, b, c, d, k) : Seq (Vec Bool 1) × Seq (Vec Bool 2) × Seq (Vec String 1) × Seq (Vec String 2) × Int → (Seq (Vec Bool _), Seq (Vec String _)) ←
+  x ← if k > 0 then a else b
+  y ← if k > 0 then c else d
+  (x, y)\n",
+        &[
+            (r#"[[[true]],[[true,false],[false,true]],[["a"]],[["b","c"]],0]"#, None),
+            (r#"[[[true]],[[true,false],[false,true]],[["a"]],[["b","c"]],1]"#, None),
+        ],
+    ),
+    (
+        "join-map-extents",
+        "main(a, b, k) : Map Int (Vec Real 1) × Map Int (Vec Real 2) × Int → (Map Int (Vec Real _), Int) ←
+  x ← if k > 0 then a else b
+  (x, k)\n",
+        &[("[[[1,[1]]],[[2,[1,2.5]]],0]", None), ("[[[1,[1]]],[[2,[1,2.5]]],1]", None)],
+    ),
+];
+
+#[test]
+fn programs_match() {
+    verify(PROGRAMS);
+}
+
+#[test]
+fn a_vec_and_a_seq_share_a_layout() {
+    verify(MIXED);
+}
+
+fn verify(programs: &[Case]) {
+    let packaged = Packaged::new();
+    each(programs, |(name, source, cases)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = cases.iter().map(|&(input, _)| ("", input)).collect();
+        for ((input, expected), run) in cases.iter().zip(packaged.compare(&program, &inputs)) {
+            assert_eq!(
+                run.status.success(),
+                expected.is_none(),
+                "{name} {input}: {run:?}"
+            );
+            if let Some(expected) = expected {
+                let message = diagnostic(&run)["message"].as_str().unwrap().to_owned();
+                assert!(message.contains(expected), "{name} {input}: {message}");
+            }
+        }
+    });
+}
+
+/// The arrays are compared before the program prints anything.
+#[test]
+fn effects_start_after_the_arrays_are_checked() {
+    let packaged = Packaged::new();
+    let mut program = packaged.program(
+        "effects",
+        "use std.io (printOrFail)
+main(b, t) : Vec Bool n × ⟨t: Vec String n⟩ → Int ←
+  printOrFail(t.t[0])
+  length(b)\n",
+    );
+    program.effects = true;
+    let inputs = [
+        r#"[[true],{"t":["one"]}]"#,
+        r#"[[true],{"t":["one","two"]}]"#,
+        r#"[[true],{"t":[1]}]"#,
+    ];
+    let runs = packaged.compare(&program, &inputs.map(|input| ("", input)));
+    assert!(runs[0].stdout.starts_with(b"one"));
+    assert!(runs[1..].iter().all(|run| run.stdout.is_empty()));
+}
+
+/// The launcher cannot compare the items of these with their bounds yet
+/// (bn-2uma1). A `Seq` of the same items is the way round.
+#[test]
+fn bounded_elements_are_refused() {
+    let packaged = Packaged::new();
+    let field = "⟨a: Vec Int[0..9] n ∥ s: String⟩";
+    let cases = [
+        (
+            "bytes",
+            "Vec Byte _",
+            "[3]",
+            "of a Vec Byte _ argument yet; take a Seq Byte instead",
+        ),
+        (
+            "digits",
+            field,
+            r#"{"a":[3],"s":"s"}"#,
+            "Vec Int[0..9] _ argument yet; take a Seq Int[0..9] instead",
+        ),
+    ];
+    for (name, ty, value, message) in cases {
+        let source = format!("main(a, s) : {ty} × String → String ← s\n");
+        let program = packaged.program(name, &source);
+        packaged.refuses(
+            &program,
+            ("", &format!(r#"[{value},"s"]"#)),
+            ("launcher", message),
+        );
+    }
+    let source = "main(a, s) : Seq Byte × String → (Seq Byte, String) ← (a, s)\n";
+    let inputs = [r#"[[0,255],"s"]"#, r#"[[256],"s"]"#, r#"[[-1],"s"]"#];
+    packaged.compare(
+        &packaged.program("seq", source),
+        &inputs.map(|input| ("", input)),
+    );
+}
+
+/// bn-lh11r, and the way round that the message names.
+#[test]
+fn indexing_bool_items_is_refused() {
+    let packaged = Packaged::new();
+    let main =
+        |body: &str| format!("main(a, b, k) : Seq Bool × Vec Bool _ × Int → Bool ← {body}\n");
+    let message = "native builds cannot index Bool items yet; map them to Int first";
+    for (name, body) in [("seq", "a[k]"), ("vec", "b[k]")] {
+        let program = packaged.program(name, &main(body));
+        packaged.refuses(&program, ("", "[[true],[false],0]"), ("index", message));
+    }
+    let program = packaged.program("mapped", &main("map(x ↦ if x then 1 else 0, b)[k] = 1"));
+    let inputs = [
+        "[[],[true,false],0]",
+        "[[],[true,false],1]",
+        "[[],[true,false],2]",
+    ];
+    packaged.compare(&program, &inputs.map(|input| ("", input)));
+}

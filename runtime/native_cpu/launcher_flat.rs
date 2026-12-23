@@ -105,7 +105,7 @@ pub(super) fn run(
     if metadata.params.iter().any(requires_json) {
         let vector = matches!(
             metadata.params.as_slice(),
-            [layout] if matches!(typed(layout).1, Layout::Vector(_) | Layout::Named(_))
+            [layout] if is_numeric(typed(layout).1)
         );
         let raw = vector
             .then(|| super::arrays::vector_input::vector_json(&raw))
@@ -315,7 +315,9 @@ fn describe_lanes(layout: &Layout<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<
                 describe_lanes(case, lanes, entries);
             }
         }
-        Layout::Typed(_, layout) => describe_lanes(layout, lanes, entries),
+        Layout::Typed(_, layout) | Layout::Array(_, layout) => {
+            describe_lanes(layout, lanes, entries);
+        }
         // An argument with a variant is refused before it is read.
         layout => layout.lanes(&mut |kind| {
             lanes.push(match kind {
@@ -470,6 +472,15 @@ fn requires_json(layout: &Layout<'_>) -> bool {
     }
 }
 
+/// Whether a rank-one array holds numbers.
+fn is_numeric(layout: &Layout<'_>) -> bool {
+    match layout {
+        Layout::Vector(_) | Layout::Named(_) => true,
+        Layout::Array(_, storage) => matches!(**storage, Layout::Collection(..)),
+        _ => false,
+    }
+}
+
 /// The source type that diagnostics name, and the layout it describes.
 fn typed<'a>(layout: &'a Layout<'a>) -> (&'a str, &'a Layout<'a>) {
     match layout {
@@ -522,6 +533,7 @@ fn compare_extents<'a>(
                 None => known.push((name, actual, here)),
             }
         }
+        (Layout::Array(extent, _), value) => compare_extents(extent, value, origin, known)?,
         (Layout::Tuple(layouts), Value::Array(items)) => {
             for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
                 compare_extents(layout, item, &format!("{origin}.{i}"), known)?;
@@ -551,11 +563,17 @@ fn settle_extents(
         inner => ("", inner),
     };
     let (name, inner) = match inner {
-        Layout::Named(name) => {
-            let (_, extent, _) = (known.iter().find(|(known, ..)| known == name))
-                .ok_or_else(|| format!("cannot infer Nat '{name}' from empty input axes"))?;
-            let vector = Layout::Vector(Some(*extent as u64));
-            (format!("Vec Int {extent}"), vector)
+        Layout::Named(symbol) => {
+            let (_, extent, _) = (known.iter().find(|(known, ..)| known == symbol))
+                .ok_or_else(|| format!("cannot infer Nat '{symbol}' from empty input axes"))?;
+            // The type ends with `_` for the name.
+            let name = format!("{}{extent}", name.trim_end_matches('_'));
+            (name, Layout::Vector(Some(*extent as u64)))
+        }
+        Layout::Array(extent, storage) => {
+            let extent = Layout::Typed(name.to_owned().into(), extent.clone());
+            let (name, extent) = settle_extents(&extent, known)?;
+            (name, Layout::Array(extent.into(), storage.clone()))
         }
         Layout::Tuple(items) => {
             let items = items.iter().map(|item| settle_extents(item, known));
@@ -579,6 +597,20 @@ fn settle_extents(
     Ok((name.clone(), Layout::Typed(name.into(), inner.into())))
 }
 
+/// The items of an array, whose length is checked before any of them.
+fn array_items(extent: Option<u64>, value: &Value) -> Result<&[Value], String> {
+    let items = value
+        .as_array()
+        .ok_or("expected a JSON array for a dense axis")?;
+    match extent {
+        Some(extent) if items.len() as u64 != extent => Err(format!(
+            "array extent {} does not match expected {extent}",
+            items.len()
+        )),
+        _ => Ok(items),
+    }
+}
+
 /// Append the lanes of one argument. An absent alternative has zero words,
 /// which are also the empty loan of every buffer.
 fn admit_value(
@@ -600,20 +632,20 @@ fn admit_value(
             args.push(value.ok_or_else(expected)? as u64);
         }
         (Layout::Vector(extent), value) => {
-            let items = value
-                .as_array()
-                .ok_or("expected a JSON array for a dense axis")?;
-            if let Some(extent) = extent
-                && items.len() as u64 != *extent
-            {
-                return Err(format!(
-                    "array extent {} does not match expected {extent}",
-                    items.len()
-                ));
-            }
+            let items = array_items(*extent, value)?;
             let words = items.iter().map(integer).collect::<Result<Vec<_>, _>>()?;
             args.extend([words.as_ptr() as u64, words.len() as u64]);
             spans.push(Input::Words(words));
+        }
+        (Layout::Array(extent, storage), value) => {
+            if let Layout::Vector(extent) = typed(extent).1 {
+                array_items(*extent, value)?;
+            }
+            // Only a sequence numbers the element that it refuses.
+            admit_value(storage, value, args, spans).map_err(|why| {
+                why.split_once(": ")
+                    .map_or(why.clone(), |(_, why)| why.into())
+            })?;
         }
         (Layout::Tuple(layouts), Value::Array(items)) if layouts.len() == items.len() => {
             for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
@@ -1137,7 +1169,9 @@ fn render<'a>(
         Layout::Vector(_) | Layout::Named(_) => {
             out.push_str(&next(leaves)?.format(Kind::Sequence)?)
         }
-        Layout::Typed(_, layout) => render(layout, leaves, scope, out)?,
+        Layout::Typed(_, layout) | Layout::Array(_, layout) => {
+            render(layout, leaves, scope, out)?;
+        }
         Layout::Tuple(items) => {
             out.push('(');
             render_list(items, leaves, scope, out)?;
