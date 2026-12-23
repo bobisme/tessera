@@ -1,0 +1,51 @@
+use super.option (mapSome)
+use super.seq (mapIndexed, range)
+
+## One match. `start` and `end` are byte offsets in the text. `groups` has one
+## item for each group in parentheses, or None for a group that did not take part.
+pub type Match ← ⟨text: String ∥ start: Int ∥ end: Int ∥ groups: Seq (Option String)⟩
+
+## Whether the pattern matches anywhere in the text. Use ^ and $ for all of it.
+pub matches(text: String, pattern: String) → Bool ←
+  length(regexSpans(1, pattern, text)) > 0
+
+## The first match, or None.
+pub find(text: String, pattern: String) → Option Match ←
+  match regexSpans(1, pattern, text)
+    [spans] → Some(matchAt(text, spans))
+    _ → None()
+
+## Every match, from left to right, without overlaps.
+pub findAll(text: String, pattern: String) → Seq Match ←
+  map(spans ↦ matchAt(text, spans), regexSpans(0, pattern, text))
+
+## The text of a group, counted from 1. Empty if the group did not take part.
+pub group(found: Match, number: Int) → String ←
+  getOr(found.groups[number - 1], "")
+
+## Put `replacement` in place of every match, exactly as written: `$1` has no
+## meaning in it. Use `replaceWith` to build the text from the match.
+pub replace(text: String, pattern: String, replacement: String) → String ←
+  unicodeJoinLiteral(replacement, split(text, pattern))
+
+## Put the result of a function in place of every match.
+pub replaceWith(text: String, pattern: String, replacement: (Match → String)) → String ←
+  found ← findAll(text, pattern)
+  gaps ← between(text, map(one ↦ (one.start, one.end), found))
+  pieces ← mapIndexed((index, one) ↦ f"{gaps[index]}{replacement(one)}", found)
+  f"{unicodeJoinLiteral("", pieces)}{gaps[length(found)]}"
+
+## The text between the matches. Without a match, the whole text.
+pub split(text: String, pattern: String) → Seq String ←
+  between(text, map(spans ↦ getOr(spans[0], (0, 0)), regexSpans(0, pattern, text)))
+
+between(text: String, spans: Seq (Int, Int)) → Seq String ←
+  count ← length(spans)
+  map(index ↦ part(text, if index = 0 then 0 else spans[index - 1].1, if index = count then length(encodeUtf8(text)) else spans[index].0), range(0, count + 1))
+
+matchAt(text: String, spans: Seq (Option (Int, Int))) → Match ←
+  (start, end) ← getOr(spans[0], (0, 0))
+  groups ← map(span ↦ mapSome(((from, to)) ↦ part(text, from, to), span), slice(1, length(spans), spans))
+  ⟨text: part(text, start, end) ∥ start: start ∥ end: end ∥ groups: groups⟩
+
+part(text: String, start: Int, end: Int) → String ← getOr(unicodeSliceBytes(start, end, text), "")

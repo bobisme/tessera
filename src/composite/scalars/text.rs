@@ -33,6 +33,8 @@ pub(crate) enum TextOp {
     SliceBytes,
     SplitLiteral,
     JoinLiteral,
+    /// Every match of a regular expression, or the first few.
+    RegexSpans,
     RealFromDecimal,
     Length,
     Index,
@@ -79,6 +81,7 @@ impl TextOp {
             "unicodeSliceBytes" => Self::SliceBytes,
             "unicodeSplitLiteral" => Self::SplitLiteral,
             "unicodeJoinLiteral" => Self::JoinLiteral,
+            "regexSpans" => Self::RegexSpans,
             "realFromDecimal" => Self::RealFromDecimal,
             "length" => Self::Length,
             "slice" => Self::Slice,
@@ -129,6 +132,7 @@ impl TextOp {
             Self::SliceBytes => "unicodeSliceBytes",
             Self::SplitLiteral => "unicodeSplitLiteral",
             Self::JoinLiteral => "unicodeJoinLiteral",
+            Self::RegexSpans => "regexSpans",
             Self::RealFromDecimal => "realFromDecimal",
             Self::Length => "length",
             Self::Index => "index",
@@ -158,7 +162,7 @@ impl TextOp {
 
     pub(crate) fn arity(self) -> usize {
         match self {
-            Self::Slice | Self::SliceBytes => 3,
+            Self::Slice | Self::SliceBytes | Self::RegexSpans => 3,
             Self::ByteStorage(op) => op.arity(),
             Self::Json(op) => op.arity(),
             Self::Schema(op) => op.arity(),
@@ -245,6 +249,7 @@ impl TextOp {
             Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral => {
                 extras.eq([&String])
             }
+            Self::RegexSpans => extras.eq([&Kind::INT, &String]),
             Self::BadSegmentOffset => extras
                 .next()
                 .is_some_and(super::repetition::integer_offsets),
@@ -261,6 +266,7 @@ impl TextOp {
                 Self::RuneIds => "runeIds expects a String alphabet".into(),
                 Self::SplitLiteral => "unicodeSplitLiteral expects a String separator".into(),
                 Self::JoinLiteral => "unicodeJoinLiteral expects a String separator".into(),
+                Self::RegexSpans => "a regular expression is a String".into(),
                 Self::Normalize => "unicodeNormalize expects an Int form".into(),
                 Self::Filter => "filter expects a function that returns a Bool, or a mask with one Bool per item".into(),
                 Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
@@ -284,6 +290,9 @@ impl TextOp {
             (Self::Lower | Self::Trim | Self::Normalize, String) => String,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
+            (Self::RegexSpans, String) => Kind::seq(Kind::seq(Option(
+                Tuple([Kind::INT, Kind::INT].into()).into(),
+            ))),
             (Self::RealFromDecimal, String) => Option(Real.into()),
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
@@ -388,6 +397,12 @@ impl TextOp {
                     unreachable!("checked String separator");
                 };
                 value_ops::join_literal(pieces, &separator)
+            }
+            (Self::RegexSpans, String(s)) => {
+                let (Some(Int(limit)), Some(String(pattern))) = (extra.next(), extra.next()) else {
+                    unreachable!("checked regular expression");
+                };
+                super::regex::spans(&pattern, s, limit)?
             }
             (Self::RealFromDecimal, String(s)) => value_ops::real_from_decimal(s),
             (Self::Reduce(op), _) => value_ops::reduce(op, value, kind)?,

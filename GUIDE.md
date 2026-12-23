@@ -4186,6 +4186,39 @@ normalization data.
 | `padStart(text, width, fill)` | Repeat a rune before the text until it has `width` scalars. |
 | `codePoint(rune)`, `fromCodePoint(code)` | Convert between a rune and its Unicode number. `fromCodePoint` returns `None` for surrogates and numbers outside Unicode. |
 
+When exact text is not enough, `std.regex` searches with a regular expression.
+The text comes first, then the pattern:
+
+| Function | Result |
+|---|---|
+| `matches(text, pattern)` | Whether the pattern matches anywhere. Put it between `^` and `$` to test the whole text. |
+| `find(text, pattern)` | The first `Match`, or `None`. |
+| `findAll(text, pattern)` | Every `Match` from left to right, without overlaps. |
+| `replace(text, pattern, new)` | Puts `new` in place of every match, exactly as written: `$1` has no meaning in it. |
+| `replaceWith(text, pattern, function)` | Puts the result of `function` in place of every `Match`. |
+| `split(text, pattern)` | The pieces between the matches, including empty ones. |
+| `group(found, number)` | The text of a group in parentheses, counted from 1; empty if it did not take part. |
+
+A `Match` has its `text`, its `start` and `end` in bytes, and its `groups` as
+`Seq (Option String)`.
+
+```tessera
+use std.regex as regex
+
+titled(line: String) → String ←
+  regex.replaceWith(line, "^ *([^ (]+): (.*)", m ↦ f"- __{regex.group(m, 1)}__: {regex.group(m, 2)}")
+
+main(line: String) → (String, Seq String) ←
+  (titled(line), regex.split(line, "[ ,]+"))
+```
+
+Write a backslash twice, as in `"\\d+"`. The syntax is that of Rust's
+[`regex`](https://docs.rs/regex/latest/regex/#syntax): there are no
+backreferences and no lookahead, so a search always takes time linear in the
+text. `\d`, `\w` and `\s` include characters of all scripts; `(?-u:\d)` keeps to
+ASCII. An invalid pattern fails when it is used. Native builds refuse
+`std.regex` for now.
+
 Whole-number arithmetic on Reals is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even
 number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;

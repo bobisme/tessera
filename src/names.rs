@@ -1917,8 +1917,12 @@ mod tree_agreement {
             NodeKind::Binding => out.extend(
                 node.children
                     .first()
-                    // `_ ← action` evaluates the action without declaring a name.
-                    .filter(|&&c| &tree.source[tree.nodes[c].span.clone()] != "_")
+                    // `_ ← action` declares no name, and `(a, b) ← pair` is
+                    // not a binding of the form that this test compares.
+                    .filter(|&&c| {
+                        tree.nodes[c].kind == NodeKind::Name
+                            && &tree.source[tree.nodes[c].span.clone()] != "_"
+                    })
                     .map(|&c| (Kind::Binding, span(tree, c))),
             ),
             _ => {}

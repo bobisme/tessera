@@ -1,0 +1,86 @@
+//! Searching text with regular expressions.
+use std::{fs, path::Path, process::Command};
+
+fn tessera(dir: &Path, args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    (output.status.success(), text.trim().into())
+}
+
+fn run(body: &str, input: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = format!(
+        "use std.regex as r\n\nmain(s: String) → String ←\n  found ← {body}\n  f\"{{found}}\"\n"
+    );
+    fs::write(dir.path().join("main.tes"), source).unwrap();
+    let input = serde_json::to_string(&[input]).unwrap();
+    fs::write(dir.path().join("input"), input).unwrap();
+    tessera(dir.path(), &["run", "main.tes", "input"])
+}
+
+#[test]
+fn searches() {
+    for (body, input, expected) in [
+        (r#"r.matches(s, "^[aeiou]")"#, "apple", "true"),
+        (r#"r.matches(s, "^[aeiou]")"#, "pear", "false"),
+        (r#"r.matches(s, "^\\d+$")"#, "12a", "false"),
+        (r#"r.replace(s, "s+", "S")"#, "mississippi", "miSiSippi"),
+        (r#"r.replace(s, "a", "$0")"#, "banana", "b$0n$0n$0"),
+        (r#"r.replace(s, "x", "y")"#, "", ""),
+        (r#"r.replace(s, "x*", "-")"#, "abc", "-a-b-c-"),
+        (r#"r.replace(s, "é+", "e")"#, "éé→é", "e→e"),
+        (
+            r#"r.replaceWith(s, "(\\w+)@(\\w+)", m ↦ f"{r.group(m, 2)} at {r.group(m, 1)}")"#,
+            "a@b, c@d!",
+            "b at a, d at c!",
+        ),
+        (r#"r.replaceWith(s, "z", m ↦ m.text)"#, "abc", "abc"),
+        (
+            r#"r.split(s, " *, *")"#,
+            "a , b,,c",
+            r#"["a", "b", "", "c"]"#,
+        ),
+        (r#"r.split(s, ",")"#, "", r#"[""]"#),
+        (
+            r#"r.find(s, "b(x)?(c)")"#,
+            "ébc",
+            r#"Some(⟨text: "bc" ∥ start: 2 ∥ end: 4 ∥ groups: [None, Some("c")]⟩)"#,
+        ),
+        (r#"r.find(s, "q")"#, "abc", "None"),
+        (
+            r#"map(m ↦ m.text, r.findAll(s, "[a-z]+|[0-9]+"))"#,
+            "1.20rc3",
+            r#"["1", "20", "rc", "3"]"#,
+        ),
+        (
+            r#"r.group(getOr(r.find(s, "b(x)?"), ⟨text: "" ∥ start: 0 ∥ end: 0 ∥ groups: [None()]⟩), 1)"#,
+            "abc",
+            "",
+        ),
+    ] {
+        let expected = format!("⟨result: {}⟩", serde_json::to_string(expected).unwrap());
+        assert_eq!(run(body, input), (true, expected), "{body}");
+    }
+}
+
+#[test]
+fn refuses_an_invalid_pattern() {
+    let (ok, text) = run(r#"r.matches(s, "a(b")"#, "ab");
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("invalid regular expression \"a(b\": unclosed group"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_hostile_pattern_takes_linear_time() {
+    let start = std::time::Instant::now();
+    let found = run(r#"r.matches(s, "^(a+)+$")"#, &("a".repeat(50_000) + "b"));
+    assert_eq!(found, (true, "⟨result: \"false\"⟩".into()));
+    assert!(start.elapsed().as_secs() < 20);
+}

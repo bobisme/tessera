@@ -25,7 +25,7 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 42] = [
+const SOURCES: [(&str, &str, usize); 43] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
@@ -74,6 +74,7 @@ const SOURCES: [(&str, &str, usize); 42] = [
     ("parse.tes", include_str!("../../stdlib/1/parse.tes"), 0),
     ("path.tes", include_str!("../../stdlib/1/path.tes"), 0),
     ("random.tes", include_str!("../../stdlib/1/random.tes"), 0),
+    ("regex.tes", include_str!("../../stdlib/1/regex.tes"), 0),
     ("refine.tes", include_str!("../../stdlib/1/refine.tes"), 1),
     ("schema.tes", include_str!("../../stdlib/1/schema.tes"), 0),
     (
@@ -193,6 +194,10 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         Some("schema.tes") => crate::composite::scalars::SchemaOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         Some("seq.tes") => name == "concatSeq",
+        Some("regex.tes") => matches!(
+            name,
+            "regexSpans" | "unicodeSliceBytes" | "unicodeJoinLiteral"
+        ),
         Some("csv.tes") => matches!(
             name,
             "unicodeSliceBytes" | "unicodeSplitLiteral" | "unicodeJoinLiteral"

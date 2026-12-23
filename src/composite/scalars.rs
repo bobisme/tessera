@@ -67,6 +67,7 @@ pub(crate) mod patterns;
 pub(crate) mod polymorphism;
 mod process;
 mod random;
+mod regex;
 pub(crate) mod recursion;
 pub(crate) use random::RandomOp;
 mod refinements;
