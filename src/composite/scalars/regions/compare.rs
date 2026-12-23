@@ -67,6 +67,8 @@ impl<'a> Body<'a> {
             // are effects, so such a body is not shared.
             continuations: _,
             folds: _,
+            #[cfg(debug_assertions)]
+                equal_lengths: _, // `run` compares them, not native code
         } = self.plan;
         let steps = self.steps();
         Tables {

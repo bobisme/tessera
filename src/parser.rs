@@ -212,7 +212,8 @@ struct Parser<'a> {
     scalar_ops: Vec<ScalarOp>,
     track_scalar_effects: bool,
     scalar_effects: usize,
-    helper_calls: usize,
+    /// The first step of each call of a function with a typed signature.
+    helper_starts: Vec<usize>,
     scalar_calls: Vec<polymorphism::Call>,
     scalar_closures: BTreeMap<usize, ScalarClosure>,
     scalar_propagates: bool,
@@ -289,6 +290,7 @@ pub(crate) struct ScalarLowering {
     pub durable_names: BTreeMap<usize, String>,
     pub destructured: BTreeMap<usize, Vec<String>>,
     pub calls: Vec<polymorphism::Call>,
+    pub helper_starts: Vec<usize>,
     pub closures: BTreeMap<usize, ScalarClosure>,
     pub regions: Vec<Region>,
     /// First operation of a benchmark's last line.
@@ -418,6 +420,7 @@ pub(crate) fn lower_scalars<'a>(
         durable_names: parser.durable_names,
         destructured: parser.destructured,
         calls: parser.scalar_calls,
+        helper_starts: parser.helper_starts,
         closures: parser.scalar_closures,
         regions: parser.sites.into_iter().map(Region::new).collect(),
         measured: parser.measured,
@@ -634,7 +637,7 @@ fn tokens(
         scalar_ops: vec![],
         track_scalar_effects: false,
         scalar_effects: 0,
-        helper_calls: 0,
+        helper_starts: vec![],
         scalar_calls: vec![],
         scalar_closures: BTreeMap::new(),
         scalar_propagates: false,
@@ -3909,8 +3912,8 @@ impl<'a> Parser<'a> {
             .linked_types
             .and_then(|linked| linked.helpers.get(name))
             .cloned();
-        self.helper_calls += 1;
-        let call = self.helper_calls;
+        let call = self.helper_starts.len();
+        self.helper_starts.push(before);
         let bound = if let Some(helper) = &typed {
             if args.len() != helper.arguments.len() {
                 return Err(format!(

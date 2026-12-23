@@ -9,18 +9,14 @@
 //! The table is computed from the finished plan and not stored in it, so no
 //! pass can leave it stale. A slot inside the body of a loop has one value in
 //! each turn; its witness is about that turn, and never leaves the loop.
-use super::super::{
+use super::{
     Kind, Plan, ScalarOp, Step, TextOp, context, patterns::Projection, repetition::Repetition,
 };
-use super::mapped_origin;
-use crate::{modules::Linked, products::Layout};
-use std::{
-    cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
-};
+use crate::{SourceSpan, products::Layout};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The tuple and record fields that lead to a value, and one of its axes.
-type Place = (Vec<usize>, usize);
+pub(super) type Place = (Vec<usize>, usize);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Witness {
@@ -36,8 +32,18 @@ type Kept = BTreeMap<Place, Witness>;
 
 pub(super) struct Lengths(Vec<Kept>);
 
+#[cfg(test)]
+thread_local! {
+    /// How many tables this thread made.
+    pub(super) static TABLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Make a wrong table, in which `filter` keeps every item.
+    pub(super) static WRONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Lengths {
     pub(super) fn of(plan: &Plan) -> Self {
+        #[cfg(test)]
+        TABLES.set(TABLES.get() + 1);
         let mut walk = Walk {
             plan,
             slots: Vec::with_capacity(plan.slots.len()),
@@ -63,28 +69,24 @@ impl Lengths {
         }
         Self(walk.slots)
     }
-}
 
-/// The lengths of a plan, computed when the first step asks for them.
-pub(super) struct Lazy<'a> {
-    pub(super) plan: &'a Plan,
-    pub(super) linked: Option<&'a Linked>,
-    pub(super) table: OnceCell<Lengths>,
-}
-
-impl Lazy<'_> {
-    pub(super) fn axis(&self, slot: usize, axis: usize) -> Witness {
-        let table = self.table.get_or_init(|| Lengths::of(self.plan));
-        witness(&table.0, slot, &(vec![], axis))
+    pub(super) fn at(&self, slot: usize, place: &Place) -> Witness {
+        witness(&self.0, slot, place)
     }
 
-    /// Name a length for a message.
-    pub(super) fn describe(&self, length: &Witness) -> String {
+    /// Name a length for a message. A step has a line of the linked text, for
+    /// which `line` gives the line of the source.
+    pub(super) fn describe(
+        &self,
+        plan: &Plan,
+        length: &Witness,
+        line: impl Fn(&SourceSpan) -> Option<usize>,
+    ) -> String {
         match length {
             Witness::Named(name) => format!("'{name}'"),
             Witness::Input(argument, _) => format!("the length of argument {}", argument + 1),
             Witness::Slot(slot, _) => {
-                let Some(step) = slot.checked_sub(1).map(|index| &self.plan.steps[index]) else {
+                let Some(step) = slot.checked_sub(1).map(|index| &plan.steps[index]) else {
                     return "the length of argument 1".into();
                 };
                 let what = match step.op {
@@ -96,11 +98,8 @@ impl Lazy<'_> {
                     }
                     ref op => format!("the result of '{}'", op.name()),
                 };
-                // The step has a line of the linked text, not of the source.
-                let origin = mapped_origin(self.linked, None, step.origin.clone(), vec![]);
-                let line = origin
-                    .operation
-                    .map(|span| format!(" on line {}", span.line));
+                let line = step.origin.as_ref().and_then(line);
+                let line = line.map(|line| format!(" on line {line}"));
                 format!("the length of {what}{}", line.unwrap_or_default())
             }
         }
@@ -203,6 +202,8 @@ impl Walk<'_> {
         let is_items = |slot: usize| matches!(self.kind(slot), Kind::Dense(..) | Kind::Seq(_));
         let first = |place: &Place| (*place == (vec![], 0)).then(|| place.clone());
         Ok(match &step.op {
+            #[cfg(test)]
+            ScalarOp::Text(TextOp::Filter, _) if WRONG.get() => self.from(step.src, first, result),
             ScalarOp::Argument(argument) => self.input(*argument),
             ScalarOp::Ascribe(..) | ScalarOp::ToSeq | ScalarOp::Text(TextOp::Reverse, _) => {
                 self.from(step.src, same, result)

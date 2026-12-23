@@ -1,11 +1,14 @@
-use super::{Kind, Nominal, TypeNames};
+use super::{Kind, Nominal, TypeNames, lengths::Place};
 use crate::{
     modules::variants::Constructor,
     products::{self, Layout},
     source,
     symbols::{self, Scope, Substitution, Term},
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 mod entry;
 pub(super) use entry::{Entry, NamedExtent, heterogeneous_inputs, without_names};
@@ -64,8 +67,38 @@ pub(crate) struct Boundary {
     declaration: String,
 }
 
+/// The calls whose result is not checked yet.
 #[derive(Default)]
-pub(super) struct Calls(BTreeMap<usize, Bindings>);
+pub(super) struct Calls {
+    open: BTreeMap<usize, Open>,
+    /// Whether a name met a length that no type knows. `call_lengths` checks
+    /// these on the finished plan.
+    pub(super) unknown_lengths: bool,
+}
+
+#[derive(Default)]
+struct Open {
+    bindings: Bindings,
+    /// Names that met a length that no type knows.
+    unknown: BTreeSet<String>,
+}
+
+/// An axis in the type of a value for which the signature has a name.
+pub(super) struct NamedLength {
+    pub name: String,
+    pub place: Place,
+    pub length: Option<usize>,
+    /// The type around the array, if it is not a tuple or a record.
+    pub inside: Option<String>,
+}
+
+#[derive(Default)]
+struct Names {
+    unknown: BTreeSet<String>,
+    found: Vec<NamedLength>,
+    path: Vec<usize>,
+    inside: Option<String>,
+}
 
 pub(super) fn application<'a>(
     text: &'a str,
@@ -118,6 +151,27 @@ impl Helper {
             result,
             origin,
         })
+    }
+
+    /// Whether a name stands for the length of an array inside a Seq, an
+    /// Option or another type that is not a tuple or a record.
+    pub fn names_inner_lengths(&self) -> bool {
+        let mut patterns = self.arguments.iter().chain([&self.result]);
+        patterns.any(|ty| ty.pattern.iter().any(|ty| names_length(ty, false)))
+    }
+}
+
+fn names_length(pattern: &Pattern, inside: bool) -> bool {
+    match pattern {
+        Layout::Tuple(items) => items.iter().any(|item| names_length(item, inside)),
+        Layout::Record(items) => items.iter().any(|(_, item)| names_length(item, inside)),
+        Layout::Leaf(Leaf::Dense(_, axes)) => {
+            inside && axes.iter().any(|axis| matches!(axis, Axis::Symbol(_)))
+        }
+        Layout::Leaf(Leaf::Applied(_, args) | Leaf::Collection(_, args)) => {
+            args.iter().any(|arg| names_length(arg, true))
+        }
+        Layout::Leaf(_) => false,
     }
 }
 
@@ -219,6 +273,21 @@ impl Annotation {
 }
 
 impl Boundary {
+    pub(super) fn call(&self) -> usize {
+        self.call
+    }
+
+    fn role(&self) -> String {
+        self.argument.map_or_else(
+            || "result".into(),
+            |index| format!("argument {}", index + 1),
+        )
+    }
+
+    pub(super) fn error(&self, why: String) -> String {
+        format!("{} ({}): {why}", self.declaration, self.role())
+    }
+
     /// The number of the call, and everything that is equal in each expansion.
     pub(super) fn facts(&self) -> (usize, [(&'static str, &dyn super::regions::Fact); 4]) {
         let Self {
@@ -427,18 +496,7 @@ impl Leaf {
                             actual.map_or("_".into(), |n| n.to_string())
                         )),
                         Axis::Symbol(name) => {
-                            let actual = actual.ok_or_else(|| {
-                                format!("cannot infer Nat '{name}' from an unknown extent")
-                            })?;
-                            let Term::Nat(expected) = call.resolve(
-                                name,
-                                Term::Nat(actual),
-                                &format!("{origin} axis {index}"),
-                            )?
-                            else {
-                                unreachable!("kind checked in the signature")
-                            };
-                            Ok(Some(expected))
+                            call.length(name, index, actual, &format!("{origin} axis {index}"))
                         }
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -452,6 +510,7 @@ impl Leaf {
                 if head == actual_head =>
             {
                 let prior = std::mem::replace(&mut call.invariant, true);
+                let outer = call.enter(&head.to_string());
                 let check = args
                     .iter()
                     .zip(actual_args.iter())
@@ -465,10 +524,12 @@ impl Leaf {
                         Ok(())
                     });
                 call.invariant = prior;
+                call.leave(outer);
                 check.map(|()| actual.clone())
             }
             (Self::Applied(head, _), actual) => Err(format!("expected {head}, got {actual}")),
             (Self::Collection(head, args), actual) => {
+                let outer = call.enter(head);
                 let expected = match (head.as_str(), actual) {
                     ("Seq", Kind::Seq(arg)) => Kind::Seq(call.check(&args[0], arg, origin)?.into()),
                     ("Seq", Kind::Dense(_, shape)) if !call.invariant && !shape.is_empty() => {
@@ -505,6 +566,7 @@ impl Leaf {
                     }
                     _ => return Err(format!("expected {head}, got {actual}")),
                 };
+                call.leave(outer);
                 Ok(expected)
             }
         }
@@ -515,9 +577,75 @@ struct Invocation<'a> {
     bindings: &'a mut Bindings,
     input: bool,
     invariant: bool,
+    /// Absent where nothing checks the finished plan, as in the payload of a
+    /// constructor.
+    names: Option<Names>,
 }
 
 impl Invocation<'_> {
+    /// Go into a type whose values the lengths of a call can not follow.
+    fn enter(&mut self, head: &str) -> Option<String> {
+        let inside = &mut self.names.as_mut()?.inside;
+        let outer = inside.clone();
+        inside.get_or_insert_with(|| head.into());
+        outer
+    }
+
+    fn leave(&mut self, outer: Option<String>) {
+        if let Some(names) = &mut self.names {
+            names.inside = outer;
+        }
+    }
+
+    /// Check a field, whose place in the value is `at`.
+    fn field(
+        &mut self,
+        at: usize,
+        pattern: &Pattern,
+        actual: &Kind,
+        origin: &str,
+    ) -> Result<Kind, String> {
+        if let Some(names) = &mut self.names {
+            names.path.push(at);
+        }
+        let checked = self.check(pattern, actual, origin);
+        if let Some(names) = &mut self.names {
+            names.path.pop();
+        }
+        checked
+    }
+
+    fn length(
+        &mut self,
+        name: &str,
+        axis: usize,
+        actual: Option<usize>,
+        origin: &str,
+    ) -> Result<Option<usize>, String> {
+        let known = self.input || self.bindings.get(name).is_some();
+        if let Some(names) = &mut self.names {
+            names.found.push(NamedLength {
+                name: name.into(),
+                place: (names.path.clone(), axis),
+                length: actual,
+                inside: names.inside.clone(),
+            });
+            if !known && names.unknown.contains(name) {
+                return Ok(actual);
+            }
+            if known && actual.is_none() {
+                names.unknown.insert(name.into());
+                return Ok(None);
+            }
+        }
+        let actual =
+            actual.ok_or_else(|| format!("cannot infer Nat '{name}' from an unknown extent"))?;
+        let Term::Nat(expected) = self.resolve(name, Term::Nat(actual), origin)? else {
+            unreachable!("kind checked in the signature")
+        };
+        Ok(Some(expected))
+    }
+
     fn resolve(
         &mut self,
         name: &str,
@@ -558,7 +686,9 @@ impl Invocation<'_> {
                     .iter()
                     .zip(items.iter())
                     .enumerate()
-                    .map(|(i, (pattern, item))| self.check(pattern, item, &format!("{origin}.{i}")))
+                    .map(|(i, (pattern, item))| {
+                        self.field(i, pattern, item, &format!("{origin}.{i}"))
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Kind::Tuple(items.into()))
             }
@@ -571,10 +701,11 @@ impl Invocation<'_> {
                 let fields = pattern
                     .iter()
                     .zip(fields.iter())
-                    .map(|((key, pattern), (_, field))| {
+                    .enumerate()
+                    .map(|(i, ((key, pattern), (_, field)))| {
                         Ok((
                             key.clone(),
-                            self.check(pattern, field, &format!("{origin}.{key}"))?,
+                            self.field(i, pattern, field, &format!("{origin}.{key}"))?,
                         ))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -595,7 +726,7 @@ impl Calls {
         if boundary.argument.is_some() {
             return None;
         }
-        let bindings = self.0.get(&boundary.call)?;
+        let bindings = &self.open.get(&boundary.call)?.bindings;
         names.parse(text, &|name| {
             let (Term::Type(kind), _) = bindings.get(name)? else {
                 return None;
@@ -605,25 +736,47 @@ impl Calls {
     }
 
     pub(super) fn check(&mut self, boundary: &Boundary, actual: &Kind) -> Result<Kind, String> {
-        let role = match boundary.argument {
-            Some(index) => format!("argument {}", index + 1),
-            None => "result".into(),
-        };
+        self.check_named(boundary, actual).map(|(kind, _)| kind)
+    }
+
+    /// The lengths for which the signature has names, after [`Self::check`]
+    /// accepted the same kind.
+    pub(super) fn named_lengths(
+        &mut self,
+        boundary: &Boundary,
+        actual: &Kind,
+    ) -> Result<Vec<NamedLength>, String> {
+        self.check_named(boundary, actual).map(|(_, found)| found)
+    }
+
+    fn check_named(
+        &mut self,
+        boundary: &Boundary,
+        actual: &Kind,
+    ) -> Result<(Kind, Vec<NamedLength>), String> {
+        let Open { bindings, unknown } = self.open.entry(boundary.call).or_default();
         let mut call = Invocation {
-            bindings: self.0.entry(boundary.call).or_default(),
+            bindings,
+            names: Some(Names {
+                unknown: std::mem::take(unknown),
+                ..Default::default()
+            }),
             input: boundary.argument.is_some() || boundary.callback,
             invariant: false,
         };
-        let checked = call.check(&boundary.pattern, actual, &role);
+        let checked = call.check(&boundary.pattern, actual, &boundary.role());
+        let names = call.names.expect("set above");
+        self.unknown_lengths |= !names.unknown.is_empty();
+        *unknown = names.unknown;
         if boundary.argument.is_none() && !boundary.callback {
-            self.0.remove(&boundary.call);
+            self.open.remove(&boundary.call);
         }
         checked
             .and_then(|kind| {
                 kind.check_table_keys()?;
-                Ok(kind)
+                Ok((kind, names.found))
             })
-            .map_err(|error| format!("{} ({role}): {error}", boundary.declaration))
+            .map_err(|error| boundary.error(error))
     }
 }
 
@@ -674,6 +827,7 @@ impl Constructor {
                 bindings: &mut bindings,
                 input: true,
                 invariant: false,
+                names: None,
             };
             for (index, (ty, actual)) in self.payload.iter().zip(actual.clone()).enumerate() {
                 let role = format!("{} payload {}", self.case, index + 1);

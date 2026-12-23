@@ -1,9 +1,10 @@
-//! What happens if [`super::lengths`] is wrong. Only the launcher compares the
+//! What happens if [`super::super::lengths`] is wrong. Only the launcher compares the
 //! lengths of named inputs, so calling the entry without it with vectors of
 //! different lengths is exactly a program with a wrong witness.
 use super::{
-    ScalarOp, lengths, sequence::INVALID_CURSOR, structured_tests::link, text::tests::run_fixture,
+    ScalarOp, elementwise, sequence::INVALID_CURSOR, structured_tests::link, text::tests::run_fixture,
 };
+use super::super::lengths::Witness;
 use crate::{
     FailureClass,
     native_ssa::{
@@ -201,7 +202,7 @@ fn broadcasting_keeps_only_a_length_that_it_can_not_stretch() {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(dir.path(), source);
     let plan = linked.function_plan().unwrap();
-    let lengths = lengths::Lazy {
+    let lengths = elementwise::Lazy {
         plan: &plan,
         linked: None,
         table: std::cell::OnceCell::new(),
@@ -209,8 +210,8 @@ fn broadcasting_keeps_only_a_length_that_it_can_not_stretch() {
     let found: Vec<_> = (plan.steps.iter().enumerate())
         .filter(|(_, step)| matches!(step.op, ScalarOp::Elementwise(..)))
         .map(|(index, _)| match lengths.axis(index + 1, 0) {
-            lengths::Witness::Named(name) => name,
-            lengths::Witness::Slot(slot, _) if slot == index + 1 => "its own".into(),
+            Witness::Named(name) => name,
+            Witness::Slot(slot, _) if slot == index + 1 => "its own".into(),
             other => panic!("{other:?}"),
         })
         .collect();

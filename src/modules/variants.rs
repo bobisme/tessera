@@ -141,6 +141,8 @@ pub(crate) struct LinkedTypes {
     pub owners: BTreeMap<String, std::path::PathBuf>,
     pub scalar_contracts: std::collections::BTreeSet<String>,
     pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
+    /// The line of the source for each line of the linked text.
+    pub lines: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

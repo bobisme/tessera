@@ -27,6 +27,7 @@ pub(crate) mod adequacy;
 mod admission_trial;
 mod affine;
 mod bytes;
+mod call_lengths;
 pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
@@ -47,6 +48,7 @@ mod items;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
+mod lengths;
 mod limits;
 pub(crate) mod machine;
 mod native_control;
@@ -1871,6 +1873,37 @@ pub(crate) struct Plan {
     measured: Option<usize>,
     /// Every recursive function reached, unless this plan is one itself.
     recursive: Vec<std::sync::Arc<recursion::Function>>,
+    /// The lengths that calls take as equal, by the step that checks one.
+    #[cfg(debug_assertions)]
+    equal_lengths: BTreeMap<usize, Vec<(lengths::Place, lengths::Witness)>>,
+}
+
+/// Why a program does not compile.
+pub(crate) struct Refused {
+    pub message: String,
+    /// The lengths of a call may differ, which no other evaluator can say.
+    pub lengths: bool,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            lengths: false,
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<Refused> for ExecutionFailure {
+    fn from(refused: Refused) -> Self {
+        refused.message.into()
+    }
 }
 
 struct ScalarRust<'a, 'b> {
@@ -2356,7 +2389,7 @@ impl Plan {
         hosts: Option<&BTreeMap<String, HostOp>>,
         budget: FoldBudget,
         linked: &LinkedTypes,
-    ) -> Result<(Graph, Self), String> {
+    ) -> Result<(Graph, Self), Refused> {
         Self::parse_mode(source, hosts, budget, linked, parser::EntryBody::Program)
     }
 
@@ -2375,7 +2408,9 @@ impl Plan {
         } else {
             FoldBudget::default()
         };
-        Self::parse_mode(source, Some(hosts), budget, linked, entry).map(|(_, plan)| plan)
+        Self::parse_mode(source, Some(hosts), budget, linked, entry)
+            .map(|(_, plan)| plan)
+            .map_err(|refused| refused.message)
     }
 
     fn parse_mode(
@@ -2384,7 +2419,7 @@ impl Plan {
         budget: FoldBudget,
         linked: &LinkedTypes,
         entry_body: parser::EntryBody,
-    ) -> Result<(Graph, Self), String> {
+    ) -> Result<(Graph, Self), Refused> {
         let parse = |ty: &str| Kind::parse_at(ty, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
@@ -2429,7 +2464,8 @@ impl Plan {
         if entry != Some(name) {
             return Err(format!(
                 "line {line}: signature must name the entry function"
-            ));
+            )
+            .into());
         }
         let parser::ScalarLowering {
             mut graph,
@@ -2439,6 +2475,7 @@ impl Plan {
             durable_names,
             destructured,
             calls,
+            helper_starts,
             closures,
             regions,
             measured,
@@ -2483,14 +2520,15 @@ impl Plan {
                 Op::Reverse => ScalarOp::Text(TextOp::Reverse, [None; 2]),
                 Op::Product => ScalarOp::Text(TextOp::Reduce(Binary::Mul), [None; 2]),
                 ref op if let Some(hint) = crate::modules::std_alternative(op.operation()) => {
-                    return Err(format!("line {}: {hint}", node.line));
+                    return Err(format!("line {}: {hint}", node.line).into());
                 }
                 _ => {
                     return Err(format!(
                         "line {}: unsupported scalar operation {}",
                         node.line,
                         node.pipeline()
-                    ));
+                    )
+                    .into());
                 }
             };
             let src = node.source;
@@ -2944,17 +2982,26 @@ impl Plan {
             output_kinds.push(expected);
             true
         }) {
-            return Err(error.unwrap_or_else(|| {
+            let error = error.unwrap_or_else(|| {
                 let inferred = layout.label(&|id| slots[*id].to_string());
                 format!("line {line}: expected {ret}, inferred {inferred}")
-            }));
+            });
+            return Err(error.into());
         }
         polymorphism::check(calls, &slots)?;
         for part in dropped {
             if !matches!(slots[part.slot], Kind::Unit | Kind::Bottom) {
-                return Err(crate::parser::unused_value(part.line));
+                return Err(crate::parser::unused_value(part.line).into());
             }
         }
+        // Reading an array as a Seq, below, forgets the signature.
+        let length_checks: Vec<_> = (steps.iter().enumerate())
+            .filter(|_| symbolic_calls.unknown_lengths)
+            .filter_map(|(i, step)| match &step.op {
+                ScalarOp::Ascribe(_, Some(boundary)) => Some((i, boundary.clone())),
+                _ => None,
+            })
+            .collect();
         let mut array_reads = BTreeSet::new();
         for (i, step) in steps.iter_mut().enumerate() {
             if matches!(step.op, ScalarOp::Ascribe(..)) && !slots[i + 1].accepts(&slots[step.src]) {
@@ -3013,7 +3060,12 @@ impl Plan {
             lints,
             measured,
             recursive: linked.owned.clone(),
+            #[cfg(debug_assertions)]
+            equal_lengths: BTreeMap::new(),
         };
+        if !length_checks.is_empty() {
+            call_lengths::check(&mut plan, &length_checks, &helper_starts, linked)?;
+        }
         affine::check(&plan, linked)?;
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
@@ -3589,6 +3641,12 @@ impl Plan {
                 return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
             }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
+            #[cfg(debug_assertions)]
+            ScalarOp::Ascribe(..) | ScalarOp::ToSeq
+                if let Err(failure) = self.compare_lengths(i, values, run.inputs) =>
+            {
+                return Err(failure.into());
+            }
             ScalarOp::Ascribe(..) => {
                 check_from(&self.slots[step.src], &values[step.src], &self.slots[i + 1])
                     .map(|()| values[step.src].clone())

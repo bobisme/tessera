@@ -204,7 +204,7 @@ pub(super) fn operation<'a>(
     origin: &Origin,
     shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
     layouts: &Layouts<'_>,
-    lengths: &super::lengths::Lazy<'_>,
+    lengths: &super::elementwise::Lazy<'_>,
     concat: Option<super::parts::Parts<'a>>,
     module: &mut Module,
     contracts: &mut Contracts,

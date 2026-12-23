@@ -1,12 +1,12 @@
 //! Admit elementwise arithmetic on sequences and rank-one arrays.
+use super::super::lengths::{Lengths, Witness};
 use super::{
     layouts::Layouts,
-    lengths,
     sequence::{self, Cell, INVALID_CURSOR, REFUSED},
     *,
 };
 use crate::FailureClass;
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::OnceCell};
 
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
@@ -17,6 +17,30 @@ pub(super) enum Operand {
         slot: usize,
         promote: bool,
     },
+}
+
+/// The lengths of a plan, computed when the first step asks for them.
+pub(super) struct Lazy<'a> {
+    pub(super) plan: &'a Plan,
+    pub(super) linked: Option<&'a Linked>,
+    pub(super) table: OnceCell<Lengths>,
+}
+
+impl Lazy<'_> {
+    fn table(&self) -> &Lengths {
+        self.table.get_or_init(|| Lengths::of(self.plan))
+    }
+
+    pub(super) fn axis(&self, slot: usize, axis: usize) -> Witness {
+        self.table().at(slot, &(vec![], axis))
+    }
+
+    fn describe(&self, length: &Witness) -> String {
+        self.table().describe(self.plan, length, |span| {
+            let origin = super::mapped_origin(self.linked, None, Some(span.clone()), vec![]);
+            origin.operation.map(|span| span.line)
+        })
+    }
 }
 
 /// The site of a difference between two lengths.
@@ -35,7 +59,7 @@ pub(super) struct Elementwise {
     pub(super) operands: [Operand; 2],
     pub(super) output: Cell,
     /// Fails if two sequences differ in length. Arrays of a fixed length agree
-    /// by type. Where only [`lengths`] says that two arrays agree, a difference
+    /// by type. Where only [`Lengths`] says that two arrays agree, a difference
     /// is a fault of the compiler, and without this a silent wrong result.
     pub(super) lengths: Option<Compare>,
     /// These name the item that failed.
@@ -53,7 +77,7 @@ pub(super) fn operation(
     index: usize,
     origin: &Origin,
     layouts: &Layouts<'_>,
-    lengths: &lengths::Lazy<'_>,
+    lengths: &Lazy<'_>,
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Elementwise>, Cow<'static, str>> {

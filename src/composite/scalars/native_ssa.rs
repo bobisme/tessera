@@ -24,7 +24,6 @@ mod elementwise;
 mod extents;
 mod flat_launcher;
 mod layouts;
-mod lengths;
 mod lower;
 mod matrices;
 pub(super) mod parts;
@@ -538,7 +537,7 @@ impl Plan {
         };
         module.common_sites = module.failure_sites.len();
         // Only arithmetic on arrays of unknown lengths needs it.
-        let lengths = lengths::Lazy {
+        let lengths = elementwise::Lazy {
             plan: self,
             linked,
             table: std::cell::OnceCell::new(),

@@ -496,7 +496,21 @@ impl Linked {
         self.compile_scalar(&source).map_err(ExecutionFailure::from)
     }
 
+    /// Whether the scalar evaluator accepts this program, or refuses it for the
+    /// lengths of a call. Then its refusal is the one to show.
+    fn compiles_or_names_lengths(&self) -> bool {
+        crate::source::strip(&self.source).is_ok_and(|source| {
+            self.compile_typed(&source)
+                .map_or_else(|no| no.lengths, |_| true)
+        })
+    }
+
     fn compile_scalar(&self, source: &str) -> Result<OrderedPlan<'_>, String> {
+        self.compile_typed(source)
+            .map_err(|refused| self.diagnostic(refused.message))
+    }
+
+    fn compile_typed(&self, source: &str) -> Result<OrderedPlan<'_>, scalars::Refused> {
         let empty = LinkedTypes::default();
         scalars::Plan::parse_with_hosts(
             source,
@@ -509,7 +523,6 @@ impl Linked {
             scalar,
             expanded: graph.expanded,
         })
-        .map_err(|e| self.diagnostic(e))
     }
     pub fn has_nominal_types(&self) -> bool {
         self.linked_types
@@ -986,19 +999,24 @@ impl Project {
 
     /// Check a template signature without choosing types for its body.
     pub fn check_symbolic_helper(&self, file: &Path, def: &Definition) -> Result<bool, String> {
-        if !has_symbolic_signature(def) || self.with_expanded_signature(file, def)?.takes_function()
-        {
+        let symbolic = has_symbolic_signature(def);
+        let expanded = self.with_expanded_signature(file, def)?;
+        if expanded.takes_function() || expanded.signature.is_empty() {
             return Ok(false);
         }
-        self.check_helper_signature(file, def)?;
-        Ok(true)
+        let helper = self.check_helper_signature(file, def);
+        if symbolic {
+            return helper.map(|_| true);
+        }
+        // No entry can name the length of an item, so only a call can say it.
+        Ok(helper.is_ok_and(|helper| helper.names_inner_lengths()))
     }
 
     pub(super) fn check_helper_signature(
         &self,
         file: &Path,
         def: &Definition,
-    ) -> Result<(), String> {
+    ) -> Result<scalars::symbolic::Helper, String> {
         let names = self.nominal_names();
         let def = self.with_linked_signature(file, def, &names)?;
         let (input, result) = def.signature_parts().ok_or("missing helper signature")?;
@@ -1008,8 +1026,7 @@ impl Project {
             &input,
             result,
             &self.classified_nominals(&names)?.into(),
-        )?;
-        Ok(())
+        )
     }
 
     /// Untyped row helpers need concrete argument layouts from their callers.
@@ -1259,7 +1276,7 @@ impl Project {
         };
         // Compiling the chosen program reports its own refusal.
         let moves = |refusal: &Refusal, scalar: &Linked| match refusal {
-            Refusal::Missing(_) => scalar.scalar_plan().is_ok(),
+            Refusal::Missing(_) => scalar.compiles_or_names_lengths(),
             Refusal::MissingType(_) => true,
             Refusal::Wrong(_) => false,
         };
@@ -1904,6 +1921,10 @@ impl Project {
                 .enumerate()
                 .map(|(line, origin)| (line + 1, origin.fragment.clone()))
                 .collect();
+        }
+        if let Some(types) = out.linked_types.as_mut() {
+            let lines = out.origins.iter().map(|origin| origin.fragment.line);
+            types.lines = lines.collect();
         }
         out.evaluator = if scalar_signature {
             Evaluator::Scalar

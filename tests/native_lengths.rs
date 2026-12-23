@@ -10,7 +10,8 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, Program, each};
+use packaged::{Packaged, Program, call, each, text};
+use std::process::Command;
 
 const BOTH: &str = "main(a, b) : Vec Int n × Vec Int n → Bool ←";
 /// Every program with two vectors of one length gets these.
@@ -192,4 +193,285 @@ fn different_lengths_are_refused() {
         );
         packaged.refuses(&program, ("", input), ("multiply", &why));
     });
+}
+
+const OVER: &str = "over(a, b) : Vec Int n × Vec Int n → Bool ← sum(a × b) > 3\n";
+const OVER_TEXT: &str = "over(a, b) : Vec Int n × Vec Int n → String ← f\"{sum(a × b)}\"\n";
+const EACH: &str =
+    "each(f, xs) : (Int → Vec Int n) × Seq Int → Int ← sum(map(x ↦ sum(f(x)), xs))\n";
+const SQUARE: &str = "square(m) : Matrix Int n n → Bool ← length(m) > 1\n";
+
+/// Each input, with its output.
+type Runs<'a> = &'a [(&'a str, &'a str)];
+
+/// Run each program, and compare it on every backend with stock Rust too. Each
+/// input has its output.
+fn give(cases: &[(&str, String, Runs<'_>)]) {
+    let packaged = Packaged::new();
+    each(cases, |(name, source, runs)| {
+        let program = packaged.program(name, source);
+        let inputs: Vec<_> = runs.iter().map(|&(input, _)| ("", input)).collect();
+        let found = packaged.compare(&program, &inputs);
+        for (run, (input, expected)) in found.iter().zip(*runs) {
+            let expected = format!("⟨result: {expected}⟩");
+            assert_eq!(
+                text(&run.stdout).trim(),
+                expected,
+                "{name} {input}: {run:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_helper_can_name_lengths_that_no_type_knows() {
+    give(&[
+        (
+            "entry-of-one-vector",
+            "label(a) : Vec Int n → String ← f\"{sum(a)}\"\nmain(a) : Vec Int n → String ← label(a)\n".into(),
+            &[("[[1,2]]", "\"3\""), ("[[]]", "\"0\"")],
+        ),
+        (
+            "two-lengths-in-two-calls",
+            "label(a) : Vec Int n → String ← f\"{sum(a)}\"\nmain(a, b) : Vec Int n × Vec Int m → String ← f\"{label(a)} {label(b)}\"\n".into(),
+            &[("[[1,2],[3]]", "\"3 3\"")],
+        ),
+        (
+            "derived",
+            format!("{OVER}main(a, s) : Vec Int n × String → (Bool, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (over(kept, kept + 1), s)\n"),
+            &[("[[1,2,3],\"x\"]", "(true, \"x\")")],
+        ),
+        (
+            "result",
+            "h(a, t) : Vec Int n × String → Vec Int n ← a + length(t)\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a, s) × b), s)\n".into(),
+            &[("[[1,2],[3,4],\"x\"]", "(18, \"x\")")],
+        ),
+        (
+            "square",
+            format!("{SQUARE}main(m, s) : Matrix Int n n × String → (Bool, String) ← (square(m), s)\n"),
+            &[("[[[1,2],[3,4]],\"x\"]", "(true, \"x\")")],
+        ),
+        (
+            // The check of `p` becomes a conversion to Seq, without the names.
+            "beside-a-seq",
+            "f(p) : (Vec Int n, Seq Int) → Int ← length(p.1) + sum(p.0)\nmain(a, s) : Vec Int n × String → (Int, String) ← (f((a, a)), s)\n".into(),
+            &[("[[1,2],\"x\"]", "(5, \"x\")")],
+        ),
+        (
+            "bounded-integers",
+            "over(a, b) : Vec UInt8 n × Vec UInt8 n → Bool ← sum(a × b) > 3\nmain(a, b, s) : Vec UInt8 n × Vec UInt8 n × String → (Bool, String) ← (over(a, b), s)\n".into(),
+            &[("[[1,2],[3,4],\"x\"]", "(true, \"x\")")],
+        ),
+    ]);
+}
+
+#[test]
+fn a_loop_can_give_a_helper_a_length_from_outside() {
+    give(&[
+        (
+            "callback",
+            format!(
+                "{EACH}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ← (each(x ↦ a + x, xs), s)\n"
+            ),
+            &[
+                ("[[1,2],[0,1],\"x\"]", "(8, \"x\")"),
+                ("[[1,2],[],\"x\"]", "(0, \"x\")"),
+            ],
+        ),
+        (
+            "callback-of-a-step",
+            format!(
+                "{EACH}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ←\n  kept ← filter(x ↦ x > 1, a)\n  (each(x ↦ kept + x, xs), s)\n"
+            ),
+            &[("[[1,2],[0,1],\"x\"]", "(5, \"x\")")],
+        ),
+        (
+            // Each turn is a call of its own.
+            "call-in-a-loop",
+            format!(
+                "{OVER}twice(v) ← over(v, v + 1)\nmain(a, xs, s) : Vec Int n × Seq Int × String → (Seq Bool, String) ←\n  (map(x ↦ twice(filter(y ↦ y > x, a)), xs), s)\n"
+            ),
+            &[("[[1,2],[0,1,2],\"x\"]", "([true, true, false], \"x\")")],
+        ),
+        (
+            "state",
+            format!(
+                "{OVER}step(a, state, x) ← if over(a, state) then state + x else state\nmain(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ← (sum(fold((state, x) ↦ step(a, state, x), a, xs)), s)\n"
+            ),
+            &[("[[1,2],[1,1],\"x\"]", "(7, \"x\")")],
+        ),
+    ]);
+}
+
+/// A body of at least 32 steps, which native builds compile once.
+fn shared(calls: &str) -> String {
+    let work: Vec<_> = (2..14)
+        .map(|n| format!("quotient(k × {}, {n})", n + 1))
+        .collect();
+    format!(
+        "f(x, y, k) : Vec Int n × Vec Int n × Int → Int ← {} + sum(x × y)\nmain(a, b, c, d, s) : Vec Int n × Vec Int n × Vec Int m × Vec Int m × String → (Int, String) ←\n  ({calls}, s)\n",
+        work.join(" + ")
+    )
+}
+
+#[test]
+fn a_shared_body_takes_other_lengths_in_each_call() {
+    let expected = "(78, \"x\")";
+    give(&[(
+        "shared",
+        shared("f(a, b, 1) + f(c, d, 2)"),
+        &[("[[1,2],[3,4],[5],[6],\"x\"]", expected)],
+    )]);
+}
+
+/// `check`, `run` and both native builds give the same reason.
+#[test]
+fn a_name_for_two_lengths_is_refused() {
+    let two = "main(a, b, s) : Vec Int n × Vec Int m × String → (Bool, String) ←";
+    let equal = |at: &str, lengths: &str| {
+        format!("{at}: 'n' needs equal lengths, but {lengths} are not known to be equal")
+    };
+    let second = "2: FILE:1: helper 'over' (argument 2)";
+    let items = |head: &str| {
+        format!(
+            "helper 'f' (argument 1): 'n' is inside {head}, where nothing compares lengths; write '_' instead"
+        )
+    };
+    let filtered = "the entry's 'n' and the length of the result of 'filter' on line";
+    let first = "2: FILE:1: helper 'over' (argument 1)";
+    let pair = "over(p) : (Vec Int n, Vec Int n) →";
+    let one = " sum(p.0 × p.1) > 3\nmain(a) : Vec Int n →";
+    let kept = "(a, filter(x ↦ x > 1, a))";
+    let cases = [
+        (
+            "names",
+            format!("{OVER}{two} (over(a, b), s)"),
+            equal(second, "the entry's 'n' and the entry's 'm'"),
+        ),
+        (
+            "later-line",
+            format!("{OVER}{two}\n  good ← over(a, a)\n  (good && over(a, b), s)"),
+            equal("4: FILE:1: helper 'over' (argument 2)", "the entry's 'n' and the entry's 'm'"),
+        ),
+        (
+            "fixed",
+            format!("{OVER}main(a, b, s) : Vec Int 2 × Vec Int n × String → (Bool, String) ← (over(a, b), s)"),
+            equal(second, "2 and the entry's 'n'"),
+        ),
+        (
+            "unused",
+            format!("{OVER_TEXT}main(a, b) : Vec Int n × Vec Int m → String ←\n  t ← over(a, b)\n  \"done\""),
+            equal("3: FILE:1: helper 'over' (argument 2)", "the entry's 'n' and the entry's 'm'"),
+        ),
+        (
+            "result",
+            "h(a, t) : Vec Int n × String → Vec Int n ← filter(x ↦ x > length(t), a)\nmain(a, s) : Vec Int n × String → (Int, String) ← (sum(h(a, s)), s)".into(),
+            equal("2: FILE:1: helper 'h' (result)", &format!("{filtered} 1")),
+        ),
+        (
+            "not-square",
+            format!("{SQUARE}main(m, s) : Matrix Int n k × String → (Bool, String) ← (square(m), s)"),
+            equal("helper 'square' (argument 1)", "the entry's 'n' and the entry's 'k'"),
+        ),
+        (
+            "beside-a-seq",
+            "f(p, b) : (Vec Int n, Seq Int) × Vec Int n → Int ← length(p.1) + sum(p.0 × b)\nmain(a, b, s) : Vec Int n × Vec Int m × String → (Int, String) ← (f((a, a), b), s)".into(),
+            equal("helper 'f' (argument 2)", "the entry's 'n' and the entry's 'm'"),
+        ),
+        (
+            "state",
+            format!("{OVER}main(a, xs, s) : Vec Int n × Seq Int × String → (Int, String) ←\n  (sum(fold((state, x) ↦ if over(a, state) then filter(y ↦ y > x, state) else state, a, xs)), s)"),
+            equal("3: FILE:1: helper 'over' (argument 2)", "the entry's 'n' and the length of a loop state on line 3"),
+        ),
+        (
+            "arms",
+            format!("{OVER}main(a, b, k) : Vec Int n × Vec Int m × Int → (Bool, Int) ← (over(a, if k > 0 then b else a), k)"),
+            equal(second, "the entry's 'n' and the length of the result of 'if' on line 2"),
+        ),
+        (
+            "shared-later",
+            shared("f(a, b, 1) + f(a, c, 2)"),
+            equal("helper 'f' (argument 2)", "the entry's 'n' and the entry's 'm'"),
+        ),
+        (
+            "turns",
+            format!("{EACH}main(xs, s) : Seq Int × String → (Int, String) ← (each(x ↦ stack(slice(0, x, xs)), xs), s)"),
+            "(result): 'n' needs one length for the whole call, but the length of the result of 'slice' on line 2 can change in each turn of a loop".into(),
+        ),
+        // The first evaluator refuses these two for want of `filter` or of text.
+        ("one-vector", format!("{pair} Bool ←{one} Bool ← over({kept})"), equal(first, &format!("{filtered} 2"))),
+        ("one-vector-text", format!("{pair} Bool ←{one} String ← f\"{{over({kept})}}\""), equal(first, &format!("{filtered} 2"))),
+        // One name is enough, because items can have different lengths.
+        (
+            "seq",
+            "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int _) × String → (Int, String) ← (f(a), s)".into(),
+            items("Seq"),
+        ),
+        (
+            "option",
+            "f(x) : Option (Vec Int n) → Int ←\n  match x\n    Some(v) → sum(v)\n    None → 0\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(Some(a)), s)".into(),
+            items("Option"),
+        ),
+        (
+            "map",
+            "f(x) : Map String (Vec Int n) → Int ← length(mapEntries(x))\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(mapFromEntries([(s, a)])), s)".into(),
+            items("Map"),
+        ),
+        (
+            "result-type",
+            "f(x) : Result (Vec Int n) String → Int ←\n  match x\n    Ok(v) → sum(v)\n    Err(_) → 0\nmain(a, s) : Vec Int n × String → (Int, String) ← (f(if s = \"\" then Err(s) else Ok(a)), s)".into(),
+            items("Result"),
+        ),
+    ];
+    let packaged = Packaged::new();
+    each(&cases, |(name, source, why)| {
+        let program = build(&packaged, name, &format!("{source}\n"));
+        let file = program.source.display().to_string();
+        let ask = |how: &str| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+            command.arg(how).arg(&program.source);
+            // A refusal comes before the input is read.
+            if how == "run" {
+                command.arg("-");
+            }
+            (how.to_owned(), call(&mut command, "[]"))
+        };
+        let native = packaged::backends().into_iter().map(|backend| {
+            let (built, binary) = packaged.build(&program, backend);
+            assert!(!binary.exists(), "{name} {backend}");
+            (backend.to_owned(), built)
+        });
+        for (how, output) in ["check", "run"].map(ask).into_iter().chain(native) {
+            let said = [text(&output.stdout), text(&output.stderr)].concat();
+            assert_eq!(output.status.code(), Some(1), "{name} {how}: {said}");
+            let why = why.replace("FILE", &file);
+            assert!(said.contains(&why), "{name} {how}: {said}\nexpected {why}");
+        }
+    });
+}
+
+/// Items of one fixed length can have a name, and `check` agrees with `run`.
+#[test]
+fn an_item_of_a_fixed_length_can_have_a_name() {
+    give(&[(
+        "fixed-items",
+        "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int 2) × String → (Int, String) ← (f(a), s)\n".into(),
+        &[("[[[1,2],[3,4]],\"x\"]", "(2, \"x\")")],
+    )]);
+    let packaged = Packaged::new();
+    let body = "f(xs) : Seq (Vec Int n) → Int ← length(xs)\nmain(a, s) : Seq (Vec Int 2) × String → (Int, String) ← (f(a), s)\n";
+    let program = packaged.program("checked", body);
+    let mut check = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    let checked = call(check.arg("check").arg(&program.source), "");
+    assert!(checked.status.success(), "{checked:?}");
+}
+
+/// Only the array evaluator takes these helpers, and native does not (bn-1xv0o).
+#[test]
+fn a_numeric_helper_with_names_is_still_refused_by_native() {
+    let packaged = Packaged::new();
+    let source = "h(a) : Vec Int n → Vec Int n ← a + 1\nmain(a, b, s) : Vec Int n × Vec Int n × String → (Int, String) ← (sum(h(a) × b), s)\n";
+    let program = build(&packaged, "numeric", source);
+    let why = "retained dense array helper calls require array lowering";
+    packaged.refuses(&program, ("", "[[1,2],[3,4],\"x\"]"), ("array_call", why));
 }
