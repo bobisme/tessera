@@ -78,6 +78,76 @@ fn independent_utf8_word_abi() {
     );
 }
 
+/// Short decimals skip the full parser, so compare the two around the limits of
+/// 15 digits and one point.
+#[test]
+fn decimals_have_the_nearest_value_whatever_their_length() {
+    let check = |text: &str| {
+        let [bits, status, ..] = call(nc_utf8_to_f64_v1, &span(text.as_bytes()));
+        // Unlike Rust, no names such as `inf`; none are made here.
+        match text.parse::<f64>().ok().filter(|value| value.is_finite()) {
+            Some(value) => assert_eq!((bits, status), (value.to_bits(), 0), "{text:?}"),
+            None => assert_eq!(status, 1, "{text:?}"),
+        }
+    };
+    for text in [
+        "",
+        "-",
+        "+",
+        ".",
+        "-.",
+        "1.",
+        ".5",
+        "+.5",
+        "-0",
+        "-0.0",
+        "1..2",
+        "1.2.",
+        "--1",
+        "1-",
+        " 1",
+        "1 ",
+        "1e3",
+        "1e",
+        "1e999",
+        "/",
+        ":",
+        "999999999999999",
+        "9999999999999999",
+        ".999999999999999",
+        ".9999999999999999",
+        "0000000000000001",
+        "9007199254740993",
+        "0.1",
+        "0.3",
+        "2.675",
+        "123456789012.345",
+    ] {
+        check(text);
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |below: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % below
+    };
+    for _ in 0..200_000 {
+        let mut text = String::from(["", "-", "+"][next(3) as usize]);
+        let (length, point) = (next(19), next(24));
+        for at in 0..length {
+            if at == point {
+                text.push('.');
+            }
+            text.push(match next(150) {
+                0 => ['.', 'e', '-', ' ', '/', ':'][next(6) as usize],
+                _ => char::from(b'0' + next(10) as u8),
+            });
+        }
+        check(&text);
+    }
+}
+
 #[test]
 fn independent_publication_owns_storage_and_denial_creates_no_allocation() {
     let mut input = "é\0😀".as_bytes().to_vec();

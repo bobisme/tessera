@@ -254,13 +254,50 @@ fn is_decimal(text: &[u8]) -> bool {
     valid && rest.is_empty()
 }
 
+/// The value of a short decimal without an exponent, such as `-12.50`. At most
+/// 15 digits and the power of ten to divide them by are exact in binary64, so
+/// the one division gives the nearest value. None for any other text.
+fn short_decimal(text: &[u8]) -> Option<f64> {
+    const TENS: [f64; 16] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    ];
+    let (negative, text) = match text {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        _ => (false, text),
+    };
+    // Fifteen digits and a point.
+    if text.len() > 16 {
+        return None;
+    }
+    let (mut value, mut digits, mut places) = (0u64, 0, None);
+    for &byte in text {
+        let digit = byte.wrapping_sub(b'0');
+        if digit < 10 {
+            value = value * 10 + u64::from(digit);
+            digits += 1;
+        } else if byte == b'.' && places.is_none() {
+            places = Some(digits);
+        } else {
+            return None;
+        }
+    }
+    if digits == 0 || digits > 15 {
+        return None;
+    }
+    let value = value as f64 / TENS[places.map_or(0, |whole| digits - whole)];
+    Some(if negative { -value } else { value })
+}
+
 /// The nearest binary64 to a decimal spelling. Status one is any other text or
 /// a value that is not finite, as in the interpreter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_to_f64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
-    let spelling = unsafe { span(address, bytes) }.filter(|s| is_decimal(s));
-    let result = if let Some(s) = spelling {
+    let spelling = unsafe { span(address, bytes) };
+    let result = if let Some(value) = spelling.and_then(short_decimal) {
+        [value.to_bits(), VALID]
+    } else if let Some(s) = spelling.filter(|s| is_decimal(s)) {
         // A decimal is ASCII.
         let value = unsafe { str::from_utf8_unchecked(s) }.parse::<f64>().ok();
         let finite = value.filter(|value| value.is_finite());
