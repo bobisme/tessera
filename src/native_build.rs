@@ -280,7 +280,7 @@ fn build_entry(
                     (
                         launcher.uses_named_extents(),
                         EXTENT_FEATURE,
-                        "arguments that share a named extent",
+                        "arguments with a named extent",
                     ),
                     (
                         launcher.uses_error_set(),

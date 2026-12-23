@@ -105,7 +105,7 @@ pub(super) fn run(
     if metadata.params.iter().any(requires_json) {
         let vector = matches!(
             metadata.params.as_slice(),
-            [layout] if matches!(typed(layout).1, Layout::Vector(_))
+            [layout] if matches!(typed(layout).1, Layout::Vector(_) | Layout::Named(_))
         );
         let raw = vector
             .then(|| super::arrays::vector_input::vector_json(&raw))
@@ -539,7 +539,7 @@ fn compare_extents<'a>(
     Ok(())
 }
 
-/// An argument with the lengths that its shared names have, and its type with
+/// An argument with the lengths that its names have, and its type with
 /// them, which diagnostics name. No array gave a length that is missing.
 fn settle_extents(
     layout: &Layout<'static>,

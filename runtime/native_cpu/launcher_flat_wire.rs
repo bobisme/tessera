@@ -37,7 +37,7 @@ pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
-/// Arguments that share a named extent, which the launcher compares.
+/// Named extents of arguments, which the launcher compares and reports.
 pub const EXTENT_FEATURE: &str = "named-extents";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
@@ -265,7 +265,7 @@ pub enum Value<'a> {
     Range(i64, i64),
     /// A rank-one Int array and its extent, if fixed.
     Vector(Option<u64>),
-    /// The same in an argument, whose extent has the name of others.
+    /// The same in an argument, whose extent has a name.
     Named(Cow<'a, str>),
     Tuple(Vec<Self>),
     Record(Vec<(Cow<'a, str>, Self)>),

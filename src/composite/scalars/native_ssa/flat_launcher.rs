@@ -284,20 +284,16 @@ impl Plan {
         })
     }
 
-    /// Name the extents that several inputs share, for the launcher to compare
-    /// them. `named_extents` has refused every one that is not of a vector.
+    /// Name the extents of the inputs. The launcher compares those that share a
+    /// name, and reports the others as the interpreter does. `named_extents`
+    /// has refused every one that is not of a vector.
     fn name_extents(&self, params: &mut [Value<'_>]) {
         let Some(signature) = &self.extent_signature else {
             return;
         };
-        let names = signature.input_names();
-        let mut uses = std::collections::BTreeMap::new();
-        for extent in names.iter().flatten() {
-            *uses.entry(&extent.name).or_insert(0) += 1;
-        }
-        for (param, names) in params.iter_mut().zip(&names) {
-            for extent in names.iter().filter(|extent| uses[&extent.name] > 1) {
-                *vector_at(param, &extent.path) = Value::Named(extent.name.clone().into());
+        for (param, names) in params.iter_mut().zip(signature.input_names()) {
+            for extent in names {
+                *vector_at(param, &extent.path) = Value::Named(extent.name.into());
             }
         }
     }

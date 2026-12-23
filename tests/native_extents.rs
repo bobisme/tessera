@@ -347,6 +347,99 @@ const NAMES: &[Case] = &[
     ),
 ];
 
+/// A name that only one input has. Every length is found before any argument is
+/// decoded, so a missing one comes before a malformed argument (bn-2jtn4).
+const NAMES_USED_ONCE: &[Case] = &[
+    (
+        "once-later",
+        "main(s, a) : String × Vec Int n → Int ← sum(a)\n",
+        &[
+            (r#"["s",[1,2]]"#, None),
+            (r#"["s",[]]"#, None),
+            (
+                "[5,6]",
+                input("argument 2: cannot infer Nat 'n' from empty input axes"),
+            ),
+            ("[5,[1]]", input("argument 1: expected String")),
+            (r#"["s",["x"]]"#, input("argument 2: expected Int")),
+            (r#"["s",null]"#, input("argument 2: cannot infer Nat 'n'")),
+        ],
+    ),
+    (
+        "once-field",
+        "main(p, s) : ⟨v: Vec Int n ∥ s: String⟩ × String → Int ← sum(p.v)\n",
+        &[
+            (r#"[{"v":[1,2],"s":"a"},"x"]"#, None),
+            (
+                r#"[{"v":[1,2]},"x"]"#,
+                input("argument 1: expected ⟨v: Vec Int 2 ∥ s: String⟩"),
+            ),
+            (
+                r#"[{"v":[],"s":"a","t":1},"x"]"#,
+                input("argument 1: expected ⟨v: Vec Int 0 ∥ s: String⟩"),
+            ),
+            (
+                r#"[{"s":"a"},"x"]"#,
+                input("argument 1: cannot infer Nat 'n'"),
+            ),
+            (r#"[5,"x"]"#, input("argument 1: cannot infer Nat 'n'")),
+        ],
+    ),
+    (
+        "once-result",
+        "main(a, xs) : Vec Int n × Seq (Vec Int _) → Vec Int n ← xs[0]\n",
+        &[
+            ("[[1,2],[[3,4]]]", None),
+            (
+                "[[1,2],[[3]]]",
+                result("shape [1] does not match expected [2]"),
+            ),
+            ("[3,[]]", input("argument 1: cannot infer Nat 'n'")),
+            ("[0,0]", input("argument 1: cannot infer Nat 'n'")),
+        ],
+    ),
+    (
+        // One name is shared, and one is used once.
+        "once-and-shared",
+        "main(a, p, b) : Vec Int n × ⟨v: Vec Int m ∥ w: Vec Int n⟩ × Vec Int k → Int ← sum(a) + sum(p.v) + length(b)\n",
+        &[
+            (r#"[[1],{"v":[1,2],"w":[3]},[]]"#, None),
+            (
+                r#"[[1],{"v":[1,2],"w":[3],"x":0},[]]"#,
+                input("argument 2: expected ⟨v: Vec Int 2 ∥ w: Vec Int 1⟩"),
+            ),
+            (
+                r#"[[1],{"v":5,"w":[3]},6]"#,
+                input("argument 2: cannot infer Nat 'm'"),
+            ),
+            (
+                r#"[["x"],{"v":[],"w":[3]},6]"#,
+                input("argument 3: cannot infer Nat 'k'"),
+            ),
+            (
+                r#"[[1],{"v":5,"w":[3,4]},6]"#,
+                input("Nat 'n' from argument 1"),
+            ),
+        ],
+    ),
+    (
+        // A single vector also takes plain numbers.
+        "once-alone",
+        "type Total ← Total(Int) | Empty\nmain(a) : Vec Int n → Total ← Total(sum(a))\n",
+        &[
+            ("[[1,2]]", None),
+            ("1 2", None),
+            ("5", None),
+            ("", None),
+            ("[]", input("expected 1 scalar arguments, got 0")),
+            ("[5]", input("argument 1: cannot infer Nat 'n'")),
+            ("[[1],[2]]", input("expected 1 scalar arguments, got 2")),
+            (r#"[["x"]]"#, input("argument 1: expected Int")),
+            ("x", input("expected a JSON argument array: ")),
+        ],
+    ),
+];
+
 const STEPS: &[Case] = &[
     (
         // A program can compare lengths itself, and then returns its own error.
@@ -790,6 +883,11 @@ fn inputs_that_share_a_name_have_one_length() {
     verify(NAMES);
 }
 
+#[test]
+fn a_name_used_once_fails_like_the_interpreter() {
+    verify(NAMES_USED_ONCE);
+}
+
 /// The lengths are compared before the program starts, so it prints nothing.
 #[test]
 fn a_shared_name_is_compared_before_effects() {
@@ -1216,43 +1314,6 @@ fn names_elsewhere_are_refused() {
         let input = format!(r#"[[1],{value},"s"]"#);
         packaged.refuses(&packaged.program(name, &main(ty)), ("", &input), expected);
     });
-}
-
-/// The launcher does not know a name that only one array has, so its message
-/// has other text (bn-2jtn4). The class and the argument are the same.
-#[test]
-fn a_name_used_once_fails_in_the_same_place() {
-    let packaged = Packaged::new();
-    let main =
-        "main(p, a, s) : ⟨v: Vec Int n ∥ s: String⟩ × Vec Int m × String → Int ← length(a)\n";
-    let program = packaged.program("once", main);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
-    command
-        .args(["run", "--json"])
-        .arg(&program.source)
-        .arg("-");
-    let place = |run: &std::process::Output| {
-        let mut failure = diagnostic(run);
-        let message = failure["message"].as_str().unwrap();
-        failure["message"] = message.split_once(": ").unwrap().0.into();
-        failure
-    };
-    for backend in packaged::distribution::llvm_helper::backends() {
-        let (built, binary) = packaged.build(&program, backend);
-        assert!(built.status.success(), "{built:?}");
-        for input in [
-            r#"[{"v":[1]},[1],"s"]"#,
-            r#"[{"v":[1],"s":"a","t":1},[1],"s"]"#,
-            r#"[{"s":"a"},[1],"s"]"#,
-            r#"[{"v":[1],"s":"a"},5,"s"]"#,
-        ] {
-            let (expected, actual) = (
-                call(&mut command, input),
-                call(Command::new(&binary).arg("--json"), input),
-            );
-            assert_eq!(place(&actual), place(&expected), "{backend} {input}");
-        }
-    }
 }
 
 /// A type with a length in each vector.
