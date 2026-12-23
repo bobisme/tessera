@@ -53,6 +53,9 @@ pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MA
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 /// Advertised by a provider launcher that runs structured tasks and channels.
 pub const TASK_STACK_FEATURE: &str = crate::native_ssa::launcher::provider_wire::TASK_FEATURE;
+/// Advertised by a provider launcher whose tasks can print and read files.
+pub const TASK_EFFECT_FEATURE: &str =
+    crate::native_ssa::launcher::provider_wire::TASK_EFFECT_FEATURE;
 /// Advertised by a provider launcher that reports I/O errors in error sets.
 pub const ERROR_SET_FEATURE: &str = crate::native_ssa::launcher::provider_wire::ERROR_SET_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
@@ -276,6 +279,11 @@ fn build_entry(
                         launcher.uses_tasks(),
                         TASK_STACK_FEATURE,
                         "structured tasks and channels",
+                    ),
+                    (
+                        launcher.uses_tasks() && !launcher.host_effects().is_empty(),
+                        TASK_EFFECT_FEATURE,
+                        "effects in programs with tasks",
                     ),
                 ] {
                     if used && !requirement.identity.features.contains(feature) {

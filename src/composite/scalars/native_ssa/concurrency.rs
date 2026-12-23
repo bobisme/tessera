@@ -107,6 +107,18 @@ impl Plan {
         let mut steps = self.steps.iter();
         steps.any(|step| matches!(step.op, ScalarOp::Task(TaskOp::Scope, _)))
     }
+
+    /// The first step that calls a provider, as a refusal without a message.
+    pub(crate) fn first_effect(&self) -> Option<ExecutionFailure> {
+        let step = self
+            .steps
+            .iter()
+            .find(|step| matches!(step.op, ScalarOp::Host(..) | ScalarOp::WithFile { .. }))?;
+        let mut failure = unsupported(step.op.name(), "");
+        failure.declaration = step.origin.clone().map(Box::new);
+        failure.call = step.call.clone().map(Box::new);
+        Some(failure)
+    }
 }
 
 /// Lower a task operation. Task groups, deadlines and file handles are refused

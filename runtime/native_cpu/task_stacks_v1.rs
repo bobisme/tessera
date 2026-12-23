@@ -60,9 +60,15 @@ const MAX_CAPACITY: u64 = 4096;
 const GUARD: usize = 64 << 10;
 /// Address space for one stack and its guard. Only touched pages use memory,
 /// and it is too small for a huge page.
-/// Source has no recursion and nests at most 64 calls, so this holds a frame
-/// of 15 KiB for each; a thousand live collections make one about that large.
+/// Native source has no recursion and nests at most 64 calls, so this holds a
+/// frame of 14 KiB for each above [`RESERVE`]; a thousand live collections make
+/// one about that large.
 const SPACE: usize = 1 << 20;
+/// Stack that a task must have left to start a provider call. The call can then
+/// not run out halfway, which would cut a line of output in two. The deepest
+/// call, a read of a 4000-byte path, takes 14 KB from the base of its stack in
+/// the packaged launcher and 23 KB in one without optimization.
+const RESERVE: usize = 64 << 10;
 /// Bits of a ticket that hold the child's position in its scope.
 const SLOT: u32 = 20;
 
@@ -158,6 +164,14 @@ unsafe extern "C" fn fault(_: i32, info: *mut libc::siginfo_t, _: *mut c_void) {
     unsafe { libc::signal(libc::SIGSEGV, libc::SIG_DFL) };
 }
 
+/// Whether the running task can start a provider call. The entry runs on the
+/// stack of the process, which this does not measure; see `launcher-v1.md`.
+fn has_room() -> bool {
+    let low = RUNNING.load(Relaxed);
+    let here = 0u8;
+    low == 0 || (&raw const here).addr() >= low + GUARD + RESERVE
+}
+
 fn catch_exhaustion() {
     static HANDLER_STACK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
     if !HANDLER_STACK.load(Relaxed).is_null() {
@@ -189,7 +203,17 @@ struct Job {
     /// The step that spawned it.
     site: usize,
     next_child: u64,
+    rights: Rights,
     state: Progress,
+}
+
+/// The capabilities a task may use: a bit for each name in the metadata.
+#[derive(Clone, Copy)]
+struct Rights(u64);
+
+impl Rights {
+    /// The entry may use whatever the launch grants.
+    const ALL: Self = Self(u64::MAX);
 }
 
 enum Progress {
@@ -218,6 +242,7 @@ struct Channel {
 struct Actor {
     path: Path,
     next_child: u64,
+    rights: Rights,
     /// The child that runs, unless it is the entry.
     running: Option<Ticket>,
     /// Scopes this task has open, and the steps that opened them.
@@ -233,6 +258,7 @@ impl Default for Actor {
         Self {
             path: Path::default(),
             next_child: 0,
+            rights: Rights::ALL,
             running: None,
             owned: Vec::new(),
             park: None,
@@ -255,6 +281,8 @@ pub(super) struct Tasks {
     channels: BTreeMap<u64, Channel>,
     /// Receivers captured by the next task.
     receivers: BTreeSet<u64>,
+    /// Rights of the next task.
+    delegated: Option<Rights>,
     /// Stacks of finished tasks, for the next ones.
     stacks: Vec<Memory>,
 }
@@ -262,6 +290,25 @@ pub(super) struct Tasks {
 impl Tasks {
     pub(super) fn idle(&self) -> bool {
         self.actor.owned.is_empty()
+    }
+
+    /// Whether the running task was given this capability.
+    pub(super) fn allows(&self, capability: &str, names: &[&str]) -> bool {
+        let Rights(rights) = self.actor.rights;
+        rights == u64::MAX
+            || names
+                .iter()
+                .position(|name| *name == capability)
+                .is_some_and(|bit| rights >> bit & 1 != 0)
+    }
+
+    /// Check that the running task can start a provider call: `Ok(false)` if it
+    /// has too little stack left. A cancelled task only releases what it owns.
+    pub(super) fn start_call(&self) -> Result<bool, ()> {
+        if self.cancelled() {
+            return Err(());
+        }
+        Ok(has_room())
     }
 
     fn owned(&self) -> Option<u64> {
@@ -385,6 +432,7 @@ impl Runtime {
         let Job {
             site,
             next_child,
+            rights,
             state,
         } = job;
         let started = match state {
@@ -410,6 +458,7 @@ impl Runtime {
         let actor = Actor {
             path,
             next_child,
+            rights,
             running: Some(Ticket(id, slot)),
             yielder: started.yielder,
             ..Actor::default()
@@ -420,6 +469,7 @@ impl Runtime {
                 let job = Job {
                     site,
                     next_child: left.next_child,
+                    rights,
                     state: Progress::Suspended(started),
                 };
                 let Some(Park::Channel(wait)) = left.park else {
@@ -590,6 +640,7 @@ impl Runtime {
                 let actor = Actor {
                     path,
                     next_child: job.next_child,
+                    rights: job.rights,
                     running: Some(ticket),
                     yielder: started.yielder,
                     cancelled: true,
@@ -751,6 +802,10 @@ impl Runtime {
             Op::Spawn => {
                 let id = self.owned(site)?;
                 let receivers = self.with(|tasks| std::mem::take(&mut tasks.receivers));
+                let rights = self.with(|tasks| tasks.delegated.take());
+                let Some(rights) = rights else {
+                    return Err(Stop::Failed(Report::protocol()));
+                };
                 let path = self.with(|tasks| {
                     let path = tasks.actor.path.child(tasks.actor.next_child);
                     tasks.actor.next_child += u64::from(path.is_some());
@@ -760,6 +815,7 @@ impl Runtime {
                 let job = Job {
                     site,
                     next_child: 0,
+                    rights,
                     state: Progress::Fresh(word, value),
                 };
                 let ticket = self
@@ -857,23 +913,28 @@ impl Runtime {
         Ok((present, ManuallyDrop::new(value).handle()))
     }
 
-    /// Check the rights of the next task. Each must name a capability; a
-    /// program without effects has nothing to delegate.
+    /// The rights of the next task. Each must name a capability. A task cannot
+    /// pass on a right that it lacks, which is not an error.
     pub(super) fn rights(self, site: usize, rights: [u64; 2]) -> Result<Success, Stop> {
         self.owned(site)?;
         let rights = unsafe { rows_v1::Rows::read(rights[0], rights[1]) };
+        let mut named = 0;
         for row in 0..rights.len() {
             let Some(rows_v1::Cell::Text(name)) = rights.cell(row, 0) else {
                 return Err(Stop::Failed(Report::protocol()));
             };
             let known = unsafe { &(*self.0).metadata.capabilities };
-            if !known.contains(&name) {
+            let Some(bit) = known.iter().position(|known| *known == name) else {
                 let mut report = self.report(site, Op::UNKNOWN_CAPABILITY);
                 report.fill(name);
                 return Err(Stop::Failed(report));
-            }
+            };
+            named |= 1 << bit;
         }
-        self.with(|tasks| tasks.receivers.clear());
+        self.with(|tasks| {
+            tasks.receivers.clear();
+            tasks.delegated = Some(Rights(named & tasks.actor.rights.0));
+        });
         Ok(Success::Word(0))
     }
 }

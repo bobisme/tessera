@@ -33,6 +33,8 @@ mod programs;
 mod provider;
 #[path = "native_cli/snapshots.rs"]
 mod snapshots;
+#[path = "native_cli/task_effects.rs"]
+mod task_effects;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
 #[path = "native_cli/values.rs"]
@@ -393,6 +395,20 @@ impl Packaged {
     }
 
     fn build(&self, backend: &str, input: &Path, destination: &Path, path: &Path) -> Command {
+        let mut command = self.build_with_cc(backend, input, destination, path);
+        command.args(linker_flags());
+        command
+    }
+
+    /// A build that ignores `TESSERA_TEST_LINKER`. A test that puts its own `cc`
+    /// on the path names a linker that runs it; the builtin one does not.
+    fn build_with_cc(
+        &self,
+        backend: &str,
+        input: &Path,
+        destination: &Path,
+        path: &Path,
+    ) -> Command {
         let mut command = Command::new(TESSERA);
         command
             .arg("build")
@@ -405,7 +421,6 @@ impl Packaged {
             .arg(self.root().join("requirement.json"))
             .env("PATH", path)
             .env("CUDA_VISIBLE_DEVICES", "");
-        command.args(linker_flags());
         command
     }
 }
@@ -461,6 +476,13 @@ on_each_backend! {
     task_failures,
     task_stacks,
     task_refusals,
+    task_effect_kinds,
+    task_effect_order,
+    task_effect_refusals,
+    task_rights,
+    task_pipes,
+    task_reserve,
+    task_exhausted_output,
     ordered_provider,
     file_effects,
     effect_kinds,
@@ -789,6 +811,45 @@ fn task_stacks(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_refusals(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     channels::refused(packaged.root(), build);
+}
+
+fn task_effect_kinds(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::kinds(packaged.root(), build);
+}
+
+fn task_effect_order(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::order(packaged.root(), build);
+}
+
+fn task_effect_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::refused(packaged.root(), build);
+}
+
+fn task_rights(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::rights(packaged.root(), build);
+}
+
+fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::pipes(packaged.root(), build);
+}
+
+fn task_reserve(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| {
+        let mut command = packaged.build_with_cc(backend, source, dest, path);
+        command.args(["--linker", "auto"]);
+        command
+    };
+    task_effects::reserve(packaged.root(), path, build);
+}
+
+fn task_exhausted_output(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_effects::exhausted(packaged.root(), build);
 }
 
 fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {

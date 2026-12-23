@@ -256,6 +256,7 @@ fn build_in(
             tessera::native_build::LAUNCHER_IMAGE_FEATURE.into(),
             TASK_CONTINUATION_FEATURE.into(),
             tessera::native_build::TASK_STACK_FEATURE.into(),
+            tessera::native_build::TASK_EFFECT_FEATURE.into(),
         ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(

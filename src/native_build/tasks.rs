@@ -11,6 +11,9 @@ pub fn build_tasks(
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
     let mode = if linked.opens_task_scope()? {
+        linked.refuse_effects(
+            "--native-tasks builds a program without effects; use --native-effects",
+        )?;
         Mode::Provider
     } else {
         Mode::Tasks

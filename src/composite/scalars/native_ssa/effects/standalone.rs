@@ -35,7 +35,9 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::DiskFull, wire::IoError::DiskFull),
 ];
 
-const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield and channels of values without effects";
+const UNSUPPORTED_TASKS: &str =
+    "packaged tasks support scope, spawn, join, cancel, yield and channels of values";
+const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope cannot use withFile or file streams; read a file with readBytes";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -154,8 +156,14 @@ impl OrderedPlan<'_> {
                 ScalarOp::Task(..) | ScalarOp::Channel(..) => source.opens_task_scope(),
                 _ => false,
             };
+            let file = matches!(
+                step.op,
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Stream(_)
+            );
             let why = if concurrent {
                 UNSUPPORTED_TASKS
+            } else if file && source.opens_task_scope() {
+                FILES_WITH_TASKS
             } else {
                 REFUSAL
             };
@@ -170,13 +178,12 @@ impl OrderedPlan<'_> {
             .map(|step| operation(source, step).map_err(|()| refuse(step)))
             .collect::<Result<Vec<_>, _>>()?;
         let concurrent = |op: &Option<wire::Op>| op.is_some_and(|op| !op.task_checks().is_empty());
+        let beside_tasks = |op: &wire::Op| op.single_call() || !op.task_checks().is_empty();
         if operations.iter().any(concurrent)
             && let Some((step, _)) = (source.steps.iter().zip(&operations))
-                .find(|(_, op)| op.is_some() && !concurrent(op))
+                .find(|(_, op)| op.is_some_and(|op| !beside_tasks(&op)))
         {
-            let mut failure = refuse(step);
-            failure.message = failure.message.replace(REFUSAL, UNSUPPORTED_TASKS);
-            return Err(failure);
+            return Err(refuse(step));
         }
         let mut payload = Vec::new();
         let (_, slots) = source.launcher_admission(linked)?;
@@ -332,6 +339,15 @@ impl OrderedPlan<'_> {
                 append_count(&mut payload, Capability::ALL.len())?;
                 for capability in Capability::ALL {
                     append_text(&mut payload, capability.name())?;
+                }
+                for (step, op) in source.steps.iter().zip(&operations) {
+                    if op.is_some_and(wire::Op::single_call) {
+                        let name = step.op.name();
+                        let class = FailureClass::ResourceLimit;
+                        let failure = ExecutionFailure::new(class, name, wire::Op::NO_ROOM);
+                        let failure = linked.execution_failure(at(step, name, failure));
+                        append_diagnostic(&mut payload, Some(&failure))?;
+                    }
                 }
             }
             let provided = Provided {

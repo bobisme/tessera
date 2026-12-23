@@ -911,7 +911,7 @@ impl Block {
     }
 
     /// Take a published handle, unless its words cannot describe one with
-    /// this schema; zero stands for any descriptor. A table must carry its
+    /// this schema; zero stands for any schema. A table must carry its
     /// index; a sequence may. A rejected handle is not released.
     pub(super) unsafe fn admit(schema: u64, table: bool, handle: [u64; 2]) -> Option<Self> {
         let [address, count] = handle;
@@ -929,7 +929,8 @@ impl Block {
             unsafe { (address as *const [u64; HEADER]).read() };
         let plain = found & !(TABLE | HOLDS | ROOM);
         let known = if schema == 0 {
-            plain & NESTED == 0 && entry(plain).is_some()
+            let small = entry(plain).is_none() && plain & 3 != 0;
+            plain & NESTED == 0 && (small || entry(plain).is_some())
         } else {
             plain == schema
         };

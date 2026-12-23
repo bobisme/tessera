@@ -93,15 +93,8 @@ pub(super) fn verify(
     }
 }
 
-pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    let source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks/native-channels.tes");
-    let app = root.join("exhausted");
-    let built = build(&source, &app)
-        .args(["--only", "nested", "--native-tasks"])
-        .output()
-        .unwrap();
-    success(&built);
+/// A library to preload that exhausts the stack of a task when it allocates.
+pub(super) fn exhausting_library(root: &Path) -> PathBuf {
     let (code, library) = (root.join("exhaust.c"), root.join("exhaust.so"));
     fs::write(&code, EXHAUST).unwrap();
     let compiled = Command::new("cc")
@@ -112,6 +105,19 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
         .output()
         .unwrap();
     success(&compiled);
+    library
+}
+
+pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tasks/native-channels.tes");
+    let app = root.join("exhausted");
+    let built = build(&source, &app)
+        .args(["--only", "nested", "--native-tasks"])
+        .output()
+        .unwrap();
+    success(&built);
+    let library = exhausting_library(root);
     let run = |json: bool| {
         let mut command = limited(&app);
         command.env("LD_PRELOAD", &library);
@@ -139,15 +145,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const LATER: &str =
         "packaged tasks support scope, spawn, join, cancel, yield and channels of values";
     let cases = [
-        (
-            scope(
-                "use std.io (printOrFail as print)",
-                "run(unit) ← print(\"owner\")",
-                "Unit",
-            ),
-            "printOrFail",
-            LATER,
-        ),
         (
             scope(
                 "",

@@ -1,0 +1,239 @@
+use std.task as task
+use std.io (printOrFail, tryPrint, printError)
+use std.fs as fs
+use std.cli as cli
+
+## Each kind of effect, in a child with some rights and then in the owner.
+unitText(r) ←
+  match r
+    Ok(_) → "ok"
+    Err(e) → f"{e}"
+
+countText(r) ←
+  match r
+    Ok(items) → f"{length(items)}"
+    Err(e) → f"{e}"
+
+wordText(r) ←
+  match r
+    Ok(word) → word
+    Err(e) → f"{e}"
+
+decoded(r) ←
+  match r
+    Ok(words) → (if length(words) > 0 then wordText(cli.decode(words[0])) else "no words")
+    Err(e) → f"{e}"
+
+must(text) ←
+  _ ← printOrFail(text)
+  text
+
+effect(k) ←
+  if k = 0 then unitText(tryPrint("line"))
+  else if k = 1 then unitText(printError("problem"))
+  else if k = 2 then countText(fs.tryReadBytes("data", 100))
+  else if k = 3 then countText(fs.tryReadBytes("data", -1))
+  else if k = 4 then countText(fs.tryReadBytes("data", 2))
+  else if k = 5 then countText(fs.tryReadBytes("absent", 100))
+  else if k = 6 then countText(fs.tryReadBytes("other", 100))
+  else if k = 7 then decoded(cli.args())
+  else if k = 8 then f"{length(fs.readBytes("data", 100))}"
+  else if k = 9 then f"{length(fs.readBytes("absent", 100))}"
+  else must("must")
+
+## All effects that report a failure as a value, or one that stops the program.
+## `reported` is a function because a branch loses its names (bn-1qn6e).
+reported(unit) : Unit → String ←
+  a ← f"{effect(0)}, {effect(1)}, {effect(2)}, {effect(3)}"
+  f"{a}, {effect(4)}, {effect(5)}, {effect(6)}, {effect(7)}"
+
+several(k, unit) ← if k > 7 then effect(k) else reported(())
+
+rightsOf(n) ←
+  if n = 0 then ["io.stdout", "io.stderr", "fs.read", "cli.args"]
+  else if n = 1 then []
+  else if n = 2 then ["io.stdout", "cli.args"]
+  else ["fs.read", "io.stderr"]
+
+kindsIn(n, k, unit) ←
+  child ← task.spawn(several(k), rightsOf(n))
+  first ← task.join(child)
+  (first, several(k, ()))
+
+pub kinds(n, k) : Int × Int → (Option String, String) ← task.scope(kindsIn(n, k))
+
+## Effects of several tasks happen in the order of their turns.
+steps(name, unit) ←
+  _ ← printOrFail(f"{name} 1")
+  _ ← task.yield()
+  _ ← printOrFail(f"{name} 2")
+  _ ← printOrFail(f"{name} 3")
+  _ ← task.yield()
+  _ ← printOrFail(f"{name} 4")
+  name
+
+listening(receiver, unit) ←
+  _ ← printOrFail("a 1")
+  got ← task.receive(receiver)
+  _ ← printOrFail("a 2")
+  match got
+    Some(word) → word
+    None → "closed"
+
+## `a` is cancelled before it starts, while it waits, after its last effect,
+## and not at all.
+ordering(k, unit) ←
+  _ ← printOrFail("start")
+  c ← task.channel(1, "")
+  a ← task.spawn(listening(c.receiver), ["io.stdout"])
+  _ ← (if k = 0 then task.cancel(a) else ())
+  b ← task.spawn(steps("b"), ["io.stdout"])
+  _ ← task.yield()
+  _ ← (if k = 1 then task.cancel(a) else ())
+  _ ← printOrFail("owner")
+  _ ← discard(task.send(c.sender, "a"))
+  _ ← task.yield()
+  _ ← (if k = 2 then task.cancel(a) else ())
+  x ← task.join(b)
+  y ← task.join(a)
+  _ ← printOrFail("end")
+  (x, y)
+
+pub turns(k) : Int → (Option String, Option String) ← task.scope(ordering(k))
+
+## A peer fails before, between and after the effects of two others.
+failing(k, unit) ←
+  _ ← (if k > 1 then task.yield() else ())
+  _ ← (if k > 3 then task.yield() else ())
+  _ ← printOrFail("about to fail")
+  quotient(1, 0)
+
+racing(k, unit) ←
+  a ← task.spawn(steps("a"), ["io.stdout"])
+  b ← task.spawn(failing(k), ["io.stdout"])
+  c ← task.spawn(steps("c"), ["io.stdout"])
+  _ ← (if k = 0 or k = 2 or k = 4 then task.yield() else ())
+  _ ← (if k > 4 then task.cancel(b) else ())
+  x ← task.join(c)
+  y ← task.join(a)
+  (x, y)
+
+pub peers(k) : Int → (Option String, Option String) ← task.scope(racing(k))
+
+## Rights only shrink, and a task has its own again after an inner scope.
+tagged(tag, unit) ←
+  match tryPrint(tag)
+    Ok(_) → f"{tag} printed"
+    Err(e) → f"{tag} {e}"
+
+innerScope(k, unit) ←
+  a ← task.spawn(tagged("grandchild"), ["io.stdout", "fs.read"])
+  b ← task.spawn(tagged("no rights"), [])
+  x ← task.join(a)
+  own ← tagged("inner owner", ())
+  y ← task.join(b)
+  _ ← quotient(1, k)
+  (x, own, y)
+
+child(k, unit) ←
+  before ← tagged("before", ())
+  got ← task.scope(innerScope(k))
+  after ← tagged("after", ())
+  (before, got, after)
+
+family(k, unit) ←
+  a ← task.spawn(child(k), ["io.stdout"])
+  b ← task.spawn(child(k), ["fs.read"])
+  x ← task.join(a)
+  y ← task.join(b)
+  (x, y, tagged("owner", ()))
+
+pub nested(k) : Int → (Option (String, (Option String, String, Option String), String), Option (String, (Option String, String, Option String), String), String) ←
+  task.scope(family(k))
+
+## The inner scope of the first child fails while its peer waits. The peer and
+## the owner of that scope then print nothing more.
+broken(unit) ←
+  _ ← printOrFail("denied")
+  1
+
+brokenScope(unit) ←
+  _ ← printOrFail("inner owner")
+  a ← task.spawn(broken, [])
+  _ ← task.join(a)
+  printOrFail("not reached")
+
+around(unit) ←
+  _ ← printOrFail("around")
+  _ ← task.yield()
+  _ ← task.scope(brokenScope)
+  printOrFail("not reached")
+
+unwinding(k, unit) ←
+  p ← task.spawn(steps("peer"), ["io.stdout"])
+  a ← task.spawn(around, (if k = 1 then [] else ["io.stdout"]))
+  q ← task.spawn(steps("late peer"), ["io.stdout"])
+  _ ← (if k = 2 then task.join(p) else None)
+  _ ← task.join(a)
+  task.join(q)
+
+pub unwound(k) : Int → Option String ← task.scope(unwinding(k))
+
+## A misspelt right is an error of the spawn, before the child runs.
+asked(k, unit) ←
+  _ ← printOrFail("before")
+  a ← task.spawn(steps("a"), [(if k = 0 then "io.stdout" else "io.stdou\"t")])
+  task.join(a)
+
+pub unknown(k) : Int → Option String ← task.scope(asked(k))
+
+## Lines much longer than a pipe holds. Two captured strings also take the
+## small form of a row (bn-2wru7).
+longLine(name, text, unit) ←
+  _ ← printOrFail(text)
+  _ ← printOrFail(name)
+  1
+
+writing(text, unit) ←
+  a ← task.spawn(longLine("a", text), ["io.stdout"])
+  b ← task.spawn(longLine("b", text), ["io.stdout"])
+  x ← task.join(b)
+  y ← task.join(a)
+  (x, y)
+
+pub long(text) : String → (Option Int, Option Int) ← task.scope(writing(text))
+
+## A line that is out before the task runs out of stack.
+making(k, unit) ←
+  _ ← printOrFail("whole line")
+  f"made {k}"
+
+exhausting(k, unit) ←
+  _ ← printOrFail("owner")
+  task.join(task.spawn(making(k), ["io.stdout"]))
+
+pub exhausted(k) : Int → Option String ← task.scope(exhausting(k))
+
+## The last effect may find too little stack.
+deepCall(k, unit) ←
+  own ← [f"own {k}", "kept"]
+  _ ← printOrFail("deep line")
+  own
+
+waiting(r, unit) ←
+  own ← ["held", "by a peer"]
+  got ← task.receive(r)
+  (got, own)
+
+reserving(k, unit) ←
+  c ← task.channel(1, "")
+  _ ← discard(task.send(c.sender, "queued"))
+  _ ← printOrFail("owner")
+  p ← task.spawn(waiting(c.receiver), [])
+  _ ← task.join(p)
+  q ← task.spawn(deepCall(k), ["io.stdout"])
+  got ← task.join(q)
+  _ ← printOrFail("after")
+  got
+
+pub reserve(k) : Int → Option (Seq String) ← task.scope(reserving(k))

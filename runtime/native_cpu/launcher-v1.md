@@ -79,7 +79,13 @@ literal. Its input is a JSON argument array containing one `Seq Int`.
 `task.scope`, with `spawn`, `join`, `cancel`, `yield` and channels, and any
 arguments an entry may have. Captured values, messages and results may be of
 any type that a native collection can hold; that excludes `Bytes`, `IOError`
-and streams. Effects, groups and deadlines in such an entry are refused.
+and streams. Groups and deadlines in such an entry are refused.
+
+`--native-tasks` promises a program without effects. With `--native-effects`,
+the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
+`printError`, `readBytes`, `tryReadBytes`, `cli.args` and `cli.decode`, if the
+package has the feature `task-effects-v1`. `withFile` and file streams are
+refused in an entry that opens a scope.
 
 - Each task has its own stack and one task runs at a time, in the order that
   `tessera run` uses. Output, failures and task paths are therefore the same.
@@ -94,14 +100,27 @@ and streams. Effects, groups and deadlines in such an entry are refused.
   15,000 waiting tasks need about 30,000 mappings; Linux usually allows 65,530.
 - Thousands of tasks that all wait at once are slower than in a stock Rust
   build: 15,000 took 108 ms and 126 MB, against 24 ms and 19 MB (`bn-2qopj`).
+- A task has the rights that `spawn` names and its spawner has. An effect
+  without its right gives `Denied`, as one without a grant does. The rights
+  belong to the task, so they hold again after a scope that it opened ends.
+- An effect runs to its end before another task runs. A task that waits for a
+  full pipe stops the others too.
+- A task that has less than 64 KiB of its stack left cannot start an effect. It
+  fails with `resource_limit`, which releases everything and can be reported as
+  usual. The deepest effect, a read of a 4000-byte path, takes 14 KB of stack
+  in the packaged launcher and 23 KB in one built without optimization.
 - A task that uses up its stack ends the process at once, after the failure is
-  written. Nothing else is cleaned up. That is safe only because these tasks
-  have no effects.
+  written. Nothing else is cleaned up. The reserve above keeps this from
+  happening during an effect, so each line that was written is whole.
+- The entry itself runs on the stack of the process, which has no such check.
+  Native source nests at most 64 calls, so with frames of up to 14 KiB it needs
+  about 1 MiB of the 8 MiB that Linux usually gives. Under a lower `ulimit -s`
+  it can end with SIGSEGV, also during an effect.
 
 Checked child failures preserve the source location and logical task path.
-Without `--native-tasks`, the explicit machine
-backends still refuse task source. This flag cannot be combined with
-fusion, snapshots or native effects, and the task executable refuses
+The explicit machine backends refuse task source without `--native-tasks`, or
+`--native-effects` for an entry that opens a scope. Neither flag can be combined
+with the other, fusion or snapshots, and the task executable refuses
 execution-limit options.
 
 ### Compare ordered and fused builds
@@ -524,9 +543,9 @@ This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
 and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, and
 `length` of the bytes or chunks read. File writes, `openFile`, text reads,
-stream transforms, `Path` keys, tasks, other host capabilities, fusion,
-snapshots and execution limits are refused. An entry whose tasks have no
-effects is admitted; see above. When `main` returns an error set
+stream transforms, `Path` keys, other host capabilities, fusion,
+snapshots and execution limits are refused. An entry that opens a task scope
+admits fewer of these; see above. When `main` returns an error set
 whose member holds one `IOError`, the report names where that error came from,
 as `run` does.
 

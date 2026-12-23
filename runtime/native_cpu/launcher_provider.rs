@@ -1,5 +1,7 @@
 //! Standalone ordered invocation for the versioned effect shims: explicit
 //! stream, argument and file grants, scoped reads and one-shot file streams.
+//! Every provider call of the entry and of its tasks passes `Invocation::call`,
+//! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
     ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, SAME, STEP, TAKE, TEXT,
@@ -660,12 +662,21 @@ impl Invocation {
             errors,
             values,
             live,
+            tasks,
             ..
         } = self;
         let packages = &metadata.packages;
         let sites = metadata.sites.as_slice();
         let site = |index: usize| sites.get(index)?.as_ref();
         let current = site(index).ok_or_else(invalid)?;
+        // Only a program that spawns tasks has the diagnostic.
+        if let Some(no_room) = current.no_room {
+            match tasks.start_call() {
+                Ok(true) => {}
+                Ok(false) => return Err(Exit::Abort(Report::check(no_room))),
+                Err(()) => return Err(invalid()),
+            }
+        }
         if current.op.makes_handle() {
             // This step runs once, after every step before it has run for the
             // last time. A handle last used earlier is unreachable.
@@ -696,6 +707,14 @@ impl Invocation {
             };
             Exit::Abort(Report::io(sites, at, error))
         };
+        if let Some(effect) = current.op.effect()
+            && !tasks.allows(effect, &metadata.capabilities)
+        {
+            return Err(match current.op {
+                Op::PrintOrFail | Op::ReadBytes => host_abort(IoError::Denied),
+                _ => host_error(IoError::Denied),
+            });
+        }
         match (current.op, transport) {
             (op @ (Op::PrintOrFail | Op::Print | Op::PrintError), TEXT) => {
                 let text = unsafe { read_text(args) }.ok_or_else(invalid)?;

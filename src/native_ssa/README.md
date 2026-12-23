@@ -206,8 +206,8 @@ result's declared lengths and then checks `ensures`. `--native-snapshots` and
 the workers of `--native-tasks` still refuse scalar contracts.
 
 See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
-for the supported signature and runtime profile. File writes, `openFile`,
-stream transforms, tasks and other capabilities are refused before publishing
+for the supported signature and runtime profile, and for the effects that tasks
+may use. File writes, `openFile`, stream transforms and other capabilities are refused before publishing
 an executable or dump.
 
 ## Captured environments and bounded calls

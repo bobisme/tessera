@@ -16,6 +16,9 @@ pub(crate) const BINDINGS: usize = 16;
 pub(crate) const FEATURE: &str = "ordered-values-v1";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
+/// Print, byte reads and arguments in a program that spawns tasks. Each such
+/// site then carries the diagnostic [`Op::NO_ROOM`].
+pub(crate) const TASK_EFFECT_FEATURE: &str = "task-effects-v1";
 /// An entry whose error set may wrap an I/O error (`EntryError::Wrapped`).
 pub(crate) const ERROR_SET_FEATURE: &str = "io-error-sets";
 
@@ -133,6 +136,10 @@ impl Op {
     /// The next two have no counterpart in the interpreter.
     pub(crate) const NO_STACK: &'static str = "no memory for the stack of another task";
     pub(crate) const EXHAUSTED: &'static str = "this task used all of its 1 MiB stack";
+    /// Checked before each provider call of a task, so that none can run out of
+    /// stack halfway.
+    pub(crate) const NO_ROOM: &'static str =
+        "this task has too little of its 1 MiB stack left to start this operation";
     pub(crate) const OTHER_TICKET: &'static str =
         "task ticket belongs to a different scope or has already been joined";
     pub(crate) const CAPACITY: &'static str = "channel capacity must be in 1..4096";
@@ -226,6 +233,22 @@ impl Op {
         matches!(self, Self::StreamFile | Self::TakeUpTo)
     }
 
+    /// Whether this is one provider call that leaves nothing open. Only these
+    /// may appear in a program with tasks: a task cannot wait while it holds a
+    /// file, and stream handles have one last use in the whole program.
+    pub(crate) fn single_call(self) -> bool {
+        matches!(
+            self,
+            Self::PrintOrFail
+                | Self::Print
+                | Self::PrintError
+                | Self::ReadBytes
+                | Self::TryReadBytes
+                | Self::Args
+                | Self::Decode
+        )
+    }
+
     /// The binding this operation needs, if it can dispatch an effect.
     pub(crate) fn binding(self) -> u8 {
         match self {
@@ -291,6 +314,8 @@ pub(crate) struct Site<'a> {
     pub(crate) last_use: usize,
     pub(crate) io: Vec<Template<'a>>,
     pub(crate) checks: Vec<Diagnostic<'a>>,
+    /// [`Op::NO_ROOM`], if a spawned task may run this provider call.
+    pub(crate) no_room: Option<Diagnostic<'a>>,
 }
 
 /// How the launcher reports an error that the entry returns.
@@ -405,6 +430,7 @@ impl<'a> Provider<'a> {
                 last_use,
                 io,
                 checks,
+                no_room: None,
             }));
         }
         let mut capabilities = Vec::new();
@@ -412,6 +438,14 @@ impl<'a> Provider<'a> {
         if present.any(|site: &Site<'_>| site.op == Op::Spawn) {
             for _ in 0..cursor.number()? {
                 capabilities.push(cursor.text()?);
+            }
+            // One bit of a task's rights stands for each.
+            if capabilities.len() > 64 {
+                return None;
+            }
+            let sites = sites.iter_mut().flatten();
+            for site in sites.filter(|site| site.op.single_call()) {
+                site.no_room = Some(diagnostic(&mut cursor).filter(|check| !check.0.is_empty())?);
             }
         }
         cursor.0.is_empty().then_some(Self {
