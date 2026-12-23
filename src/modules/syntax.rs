@@ -425,6 +425,25 @@ impl Line<'_> {
     }
 }
 
+/// Whether a line starts with a bracket that closes one from the lines before.
+/// At the margin, only such a line belongs to the declaration above it.
+fn closes(line: &Line<'_>, before: &[Line<'_>]) -> bool {
+    if !line.rest.starts_with(['⟩', ')', ']']) {
+        return false;
+    }
+    let mut open = 0i32;
+    for line in before {
+        for token in crate::source::scan(line.rest).tokens {
+            match &line.rest[token.span] {
+                "(" | "[" | "⟨" => open += 1,
+                ")" | "]" | "⟩" => open -= 1,
+                _ => {}
+            }
+        }
+    }
+    open > 0
+}
+
 fn definition(
     mut head: Line<'_>,
     public: bool,
@@ -566,7 +585,9 @@ fn definition(
     }
     let mut body_indent = None;
     for line in lines {
-        if line.column <= base || line.column < *body_indent.get_or_insert(line.column) {
+        if !line.rest.starts_with(['⟩', ')', ']'])
+            && (line.column <= base || line.column < *body_indent.get_or_insert(line.column))
+        {
             return Err(line.error("expected an indented body below '←'"));
         }
         if matches!(
@@ -739,8 +760,8 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             return Err(head.error("orphan contract; indent spec beneath a definition"));
         }
         let start = i;
-        // The bracket that closes a long type can stand at the margin.
-        while i < lines.len() && (lines[i].column > 0 || lines[i].rest.starts_with(['⟩', ')'])) {
+        // A bracket that closes a long type or value can stand at the margin.
+        while i < lines.len() && (lines[i].column > 0 || closes(&lines[i], &lines[start - 1..i])) {
             i += 1;
         }
         let original_head = head;

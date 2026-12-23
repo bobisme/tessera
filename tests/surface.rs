@@ -253,3 +253,64 @@ main(n: Int) → Int ←
         "{text}"
     );
 }
+
+#[test]
+fn a_closing_bracket_can_stand_at_the_margin() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"xs() → Seq Int ← [
+  1,
+  2
+  ]
+
+row(n: Int) → ⟨a: Int ∥ b: Seq Int⟩ ← ⟨
+  a: n ∥
+  b: [
+    n,
+    3
+  ]
+⟩
+
+later(n: Int) → Int ←
+  ys ← [
+    n,
+    4
+  ]
+  sum(ys)
+
+total(n: Int) → Int ← sum(
+  [n, 1]
+)
+
+main(n: Int) → Int ← sum(xs()) + sum(row(n).b) + later(n) + total(n)
+
+test xs
+  () ⇒ [1, 2]
+"#;
+    let expected = (true, "⟨result: 26⟩".to_owned());
+    assert_eq!(run(dir, source, "5"), expected);
+    let (ok, text) = tessera(dir, &["fmt", "main.tes"]);
+    assert!(ok, "{text}");
+    let formatted = fs::read_to_string(dir.join("main.tes")).unwrap();
+    assert!(formatted.contains("\n]\n"), "{formatted}");
+    assert_eq!(run(dir, &formatted, "5"), expected);
+    assert!(tessera(dir, &["fmt", "--check", "main.tes"]).0);
+    let (ok, text) = tessera(dir, &["rename", "main.tes", "row", "line"]);
+    assert!(ok, "{text}");
+    let renamed = fs::read_to_string(dir.join("main.tes")).unwrap();
+    assert_eq!(run(dir, &renamed, "5"), expected);
+
+    for bad in [
+        "f(n: Int) → Int ← n\n]\n",
+        "]\n",
+        "f(n: Int) → Seq Int ← [\n  n\n)\n",
+    ] {
+        let source = format!("{bad}\nmain(n: Int) → Int ← n\n");
+        fs::write(dir.join("main.tes"), source).unwrap();
+        let (ok, text) = tessera(dir, &["check", "main.tes", "--no-lean"]);
+        assert!(!ok, "{bad}{text}");
+    }
+    let stray = "main(n: Int) → Int ←\n  n\n  ]\n";
+    let (ok, text) = run(dir, stray, "5");
+    assert!(!ok && text.contains("unexpected ']'"), "{text}");
+}

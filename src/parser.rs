@@ -4117,7 +4117,7 @@ impl<'a> Parser<'a> {
             let start = self.pos;
             let value = self.pipeline()?;
             // Another statement can follow at the same indent.
-            if self.current().0.is_empty()
+            if matches!(self.current().0, "" | ")" | "]" | "⟩")
                 || self.token_columns[self.pos].start != self.token_columns[start].start
                 || self.tokens[self.pos - 1].1 >= self.current().1
             {
