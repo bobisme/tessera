@@ -781,6 +781,21 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
         ("plain", plain, "", ""),
     ];
     bytes::older_package(packaged.root(), backend, path, "array-maps", &programs);
+    let entropy = "f(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
+    let causal = "f(x) : Matrix F32 n n → Matrix F32 n n ← causalSoftmax(x)\n";
+    let wide = "f(x) : Matrix Real m n → Matrix Real m n ← x → softmax 1\n";
+    let refused = "does not advertise F32 softmax and cross entropy";
+    let programs = [
+        ("entropy", entropy, "", refused),
+        ("causal", causal, "", refused),
+        ("wide", wide, "", ""),
+    ];
+    bytes::older_package(packaged.root(), backend, path, "f32-math", &programs);
+    let factor = "f(x) : Vec Int a*b → Matrix Int a b ← x → reshape [a,b]\n";
+    let direct = "f(x) : Matrix Int a b → Matrix Int b a ← x → reshape [b,a]\n";
+    let refused = "does not advertise reshapes to a factor of an input axis";
+    let programs = [("factor", factor, "", refused), ("direct", direct, "", "")];
+    bytes::older_package(packaged.root(), backend, path, "entry-axes", &programs);
 }
 
 fn moved_values(packaged: &Packaged, backend: &str, path: &Path) {

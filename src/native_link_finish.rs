@@ -44,11 +44,11 @@ const STUB: &[u8] = b"libtessera_app.so";
 const MATH: &[u8] = b"libm.so.6";
 /// An image reaches the C library for a program through `PREFIX` + name.
 const PREFIX: &[u8] = b"tessera_import_";
-const IMPORTS: [&[u8]; 7] = [
-    b"memcpy", b"memmove", b"memset", b"memcmp", b"bcmp", b"exp", b"hypot",
+const IMPORTS: [&[u8]; 9] = [
+    b"memcpy", b"memmove", b"memset", b"memcmp", b"bcmp", b"exp", b"expf", b"logf", b"hypot",
 ];
 /// The imports from libm, which other programs do not load.
-const MATH_IMPORTS: [&[u8]; 2] = [b"exp", b"hypot"];
+pub(super) const MATH_IMPORTS: [&[u8]; 4] = [b"exp", b"expf", b"logf", b"hypot"];
 /// Functions of the program that an image can call.
 const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry_v1"];
 /// `jmp rel32` before its target is known.

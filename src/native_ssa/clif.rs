@@ -131,25 +131,19 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 .map_err(codegen)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // The reference evaluates Real `exp` and `hypot` with Rust's `f64`
-    // methods, which bind the C library's functions. Import a symbol only
-    // when it is used so that other objects keep their link dependencies.
-    let mut import = |symbol: &str, arity: usize, used: fn(&Op) -> bool| {
-        source
-            .uses(used)
-            .then(|| {
-                let mut signature = object.make_signature();
-                signature.call_conv = CallConv::SystemV;
-                signature.params.extend(vec![AbiParam::new(F64); arity]);
-                signature.returns.push(AbiParam::new(F64));
-                object
-                    .declare_function(symbol, Linkage::Import, &signature)
-                    .map_err(codegen)
-            })
-            .transpose()
-    };
-    let exp = import(EXP_SYMBOL, 1, |op| matches!(op, Op::CheckedExp(_)))?;
-    let hypot = import(HYPOT_SYMBOL, 2, |op| matches!(op, Op::CheckedHypot(..)))?;
+    // The reference evaluates these with Rust's methods, which bind the C
+    // library's functions. Import a symbol only when it is used so that other
+    // objects keep their link dependencies.
+    let mut libm = BTreeMap::new();
+    for (symbol, (ty, arity)) in source.libm() {
+        let float = AbiParam::new(if ty == Type::F32 { F32 } else { F64 });
+        let mut signature = object.make_signature();
+        signature.call_conv = CallConv::SystemV;
+        signature.params.extend(vec![float; arity]);
+        signature.returns.push(float);
+        let function = object.declare_function(symbol, Linkage::Import, &signature);
+        libm.insert(symbol, function.map_err(codegen)?);
+    }
     let mut context = object.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -225,12 +219,12 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                         lowering.builder.ins().jump(after, &[]);
                         lowering.builder.switch_to_block(after);
                     }
-                } else if let Op::CheckedExp(value) = instruction.op {
-                    let exp = exp.expect("declared C exp import");
-                    lowering.libm(&mut object, exp, &[value], &instruction.results);
-                } else if let Op::CheckedHypot(lhs, rhs) = instruction.op {
-                    let hypot = hypot.expect("declared C hypot import");
-                    lowering.libm(&mut object, hypot, &[lhs, rhs], &instruction.results);
+                } else if let Some((symbol, args)) = instruction
+                    .results
+                    .first()
+                    .and_then(|result| instruction.op.libm(body.value_types[result.1]))
+                {
+                    lowering.libm(&mut object, libm[symbol], &args, &instruction.results);
                 } else if let Op::Text(text) = &instruction.op {
                     lowering.text(&mut object, text, instruction.results[0])?;
                 } else {
@@ -324,11 +318,6 @@ fn recompute_stack_addresses(func: &mut Function) {
         }
     }
 }
-
-/// The C library function bound by the reference `f64::exp`.
-pub(crate) const EXP_SYMBOL: &str = "exp";
-/// The C library function bound by the reference `f64::hypot`.
-pub(crate) const HYPOT_SYMBOL: &str = "hypot";
 
 fn codegen(error: impl fmt::Display) -> Error {
     Error::Codegen(error.to_string())
@@ -683,7 +672,11 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.builder.switch_to_block(done);
                 failed
             }
-            Op::Call(..) | Op::CheckedExp(_) | Op::CheckedHypot(..) | Op::Text(_) => {
+            Op::Call(..)
+            | Op::CheckedExp(_)
+            | Op::CheckedLog(_)
+            | Op::CheckedHypot(..)
+            | Op::Text(_) => {
                 unreachable!("calls need object declarations")
             }
         };

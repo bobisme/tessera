@@ -152,11 +152,9 @@ impl NativeArray<'_> {
         let step = &plan.steps[index];
         let ranks: Vec<_> = plan.slots.iter().map(Vec::len).collect();
         let single = self.element != ssa::Scalar::F64;
-        if single && matches!(step.op, Normalize(_, false) | Attention(..)) {
-            return Err(self.refuse(
-                index,
-                "only Real softmax is supported; F32 needs a binary32 exponential",
-            ));
+        // The language itself refuses this one.
+        if single && matches!(step.op, Attention(..)) {
+            return Err(self.refuse(index, "only Real attention is supported"));
         }
         let mut labels = vec![];
         let mut keys = vec![];
@@ -204,7 +202,7 @@ impl NativeArray<'_> {
                     "normalization needs a nonempty axis",
                 )],
                 vec![axes(step.src, &ranks)],
-                if single {
+                if single && layer {
                     ["non-finite layerNorm statistics", ""]
                 } else {
                     [""; 2]
@@ -231,6 +229,20 @@ impl NativeArray<'_> {
                     ["non-finite matrix product", ""],
                 )
             }
+            Causal => (
+                vec![step.src],
+                Some(Forward::Causal(step.src)),
+                vec![],
+                vec![axes(step.src, &ranks)],
+                [""; 2],
+            ),
+            &CrossEntropy(labels) => (
+                vec![step.src, labels],
+                Some(Forward::CrossEntropy(step.src, labels)),
+                vec![],
+                vec![vec![Extent::Axis(step.src, 0)]],
+                ["non-finite cross entropy", ""],
+            ),
             _ => return Ok(false),
         };
         let forward = forward.unwrap_or(Forward::Contract {
@@ -253,6 +265,7 @@ impl NativeArray<'_> {
             ranks: &ranks,
             roles: &roles,
             mixed: None,
+            tokens: matches!(step.op, CrossEntropy(_)),
         };
         let (function, sites) =
             kernel::layout::compile(&mut self.module, &mut self.storage, definition, forward)
@@ -266,7 +279,13 @@ impl NativeArray<'_> {
                 let error = TensorFailure::arithmetic(reason);
                 (site, self.array_failure(index, error))
             })
+            .chain(sites.token.map(|site| (site, self.token_failure(index))))
             .collect();
+        let lanes = failures.iter().map(|(site, _)| match sites.token {
+            Some(token) if token == *site => Layout::TOKEN,
+            _ => 0,
+        });
+        let lanes = lanes.collect();
         let (operands, extents) = split(&roles);
         self.steps.push(StepAction::Layout(LayoutStage {
             function,
@@ -276,7 +295,7 @@ impl NativeArray<'_> {
                 buffers,
                 results: 1,
                 extents,
-                lanes: vec![0; failures.len()],
+                lanes,
                 ..Layout::default()
             },
             failures,
@@ -321,6 +340,7 @@ impl NativeArray<'_> {
             ranks: &ranks,
             roles: &vec![],
             mixed: None,
+            tokens: false,
         };
         let site = |slot: usize| (self.site(slot - 1).0, self.origin(slot - 1));
         // `site` borrows `self`, so build into a copy of the module.

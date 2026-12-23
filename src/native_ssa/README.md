@@ -37,12 +37,15 @@ supplies a logical lane; it does not encode a native status word. `FailPair`
 supplies two and writes a fourth failure word, so only a launcher that
 reserves one (the flat launcher) admits it.
 Sites with a completely static diagnostic also carry the interpreter message.
-`checked.exp` takes one `f64` and produces `(value, failed)` like the
-binary checked operations. Both emitters call the C library `exp`, the
-function bound by the reference `f64::exp`; the LLVM call site is
+`checked.exp` takes one `f64` or `f32` and produces `(value, failed)` like the
+binary checked operations. Both emitters call the C library's `exp` or `expf`,
+the functions bound by the reference `f64::exp` and `f32::exp`; `checked.log`
+takes an `f32` and calls `logf`, as `f32::ln` does. No width is computed at the
+other one and rounded. The LLVM call site is
 `nobuiltin` so the optimizer cannot fold or replace it. A non-finite result
-sets `failed` with a zero payload. Only an emitted object that uses it
-imports `exp`, and only then (or for `hypot`) does the packaged link add `-lm`. The
+sets `failed` with a zero payload. Only an emitted object that uses such an
+operation (`Op::libm` lists them, with `hypot`) imports its function, and only
+then does the packaged link add `-lm`. The
 dependency inventory reports the resulting `libm.so.6`.
 `checked.float_to_i64` converts an `f32` or `f64` exactly and produces `(value, failed)`;
 a fractional, non-finite or out-of-range input sets `failed` with a zero
@@ -549,7 +552,8 @@ uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier. `sqrt` works
 the same way at either width.
 
-`einsum`, `layerNorm`, Real `softmax` and `attention`, and reverse passes use
+`einsum`, `layerNorm`, `softmax`, `causalSoftmax`, `crossEntropy`, Real
+`attention`, and reverse passes use
 one kernel form: read-only operands, private zeroed buffers, then `i64`
 extents. The kernel derives its strides from the extents and checks every
 buffer length against them. `checked.sqrt` is the correctly rounded square

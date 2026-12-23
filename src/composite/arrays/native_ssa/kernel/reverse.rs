@@ -77,6 +77,9 @@ impl Pull<'_> {
                 };
                 (primals, unique([x, b, y]), vec![])
             }
+            Rule::Embedding(ids) => (vec![ids], unique([x, ids]), vec![]),
+            Rule::Causal => (vec![y], vec![x], vec![]),
+            Rule::CrossEntropy(ids) => (unique([x, ids]), unique([x, ids]), vec![vec![(x, 1)]]),
             Rule::Normalize(axis, true) => (vec![x, y], vec![x], vec![vec![(x, axis)]]),
             Rule::Product(b) => {
                 let parts = [x, b].into_iter().filter(|&slot| self.active(slot));
@@ -174,6 +177,7 @@ pub(in super::super) fn compile(
                 ranks,
                 roles: &roles,
                 mixed: None,
+                tokens: false,
             },
             |b, frame| b.pull(frame, pull, first).map(|()| vec![]),
         )?;
@@ -309,6 +313,9 @@ impl LoopBuilder<'_, '_> {
             Rule::Normalize(axis, layer) => {
                 self.normalize_pull(frame, pull, (axis, layer), scratch)
             }
+            Rule::Embedding(ids) => self.embedding_pull(frame, pull, ids),
+            Rule::Causal => self.causal_pull(frame, pull),
+            Rule::CrossEntropy(ids) => self.cross_entropy_pull(frame, pull, ids, scratch),
             Rule::Product(r) => self.product_pull(frame, pull, r, scratch),
             Rule::Contract(left, right, out) => {
                 let mut labels = vec![left];
@@ -652,6 +659,118 @@ impl LoopBuilder<'_, '_> {
             })
             .map(drop)
         })
+    }
+
+    /// Add each row of `g` to the row that its token selected. Tokens keep
+    /// their order, so repeated ones round as in the reference.
+    fn embedding_pull(
+        &mut self,
+        frame: &Frame<'_>,
+        pull: &Pull<'_>,
+        ids: usize,
+    ) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let x = pull.source;
+        let g = frame.value(Arg::Adjoint(pull.slot));
+        let adjoint = frame.value(Arg::Adjoint(x));
+        let tokens = frame.primal(ids);
+        let extents = frame.extents(x);
+        let (rows, width) = (extents[0], extents[1]);
+        let count = frame.extents(ids)[0];
+        self.strides(&extents, frame.buffers(x))?;
+        self.strides(&[count], frame.buffers(ids))?;
+        self.strides(&[count, width], [g])?;
+        self.fold(count, None, |b, r, _| {
+            // The forward pass has already accepted this token.
+            let row = b.token(tokens, r, rows, bounds)?;
+            let to = b.one(Op::WrapMul(row, width))?;
+            let from = b.one(Op::WrapMul(r, width))?;
+            b.fold(width, None, |b, j, _| {
+                let at = b.one(Op::WrapAdd(from, j))?;
+                let v = b.get(g, at)?;
+                let at = b.one(Op::WrapAdd(to, j))?;
+                b.accumulate(adjoint, at, v).map(|()| None)
+            })
+        })
+        .map(drop)
+    }
+
+    /// The pull of `softmax` over the visible cells of each row. The hidden
+    /// cells receive nothing.
+    fn causal_pull(&mut self, frame: &Frame<'_>, pull: &Pull<'_>) -> Result<(), Error> {
+        let site = self.sites.arithmetic.unwrap();
+        let x = pull.source;
+        let g = frame.value(Arg::Adjoint(pull.slot));
+        let adjoint = frame.value(Arg::Adjoint(x));
+        let output = frame.primal(pull.slot);
+        let extents = frame.extents(x);
+        let mut buffers = frame.buffers(x);
+        buffers.extend(frame.buffers(pull.slot));
+        let strides = self.strides(&extents, buffers)?;
+        let zero = self.number(Scalar::F32, 0.)?;
+        self.causal_rows(&extents, &strides, |b, base, visible| {
+            let dot = b.total(visible, Type::F32, zero, |b, i, dot| {
+                let at = b.one(Op::WrapAdd(base, i))?;
+                let p = b.read(output, at)?;
+                let v = b.get(g, at)?;
+                let term = b.calc(Math::Mul, p, v, site)?;
+                b.calc(Math::Add, dot, term, site)
+            })?;
+            b.fold(visible, None, |b, i, _| {
+                let at = b.one(Op::WrapAdd(base, i))?;
+                let v = b.get(g, at)?;
+                let p = b.read(output, at)?;
+                let difference = b.calc(Math::Sub, v, dot, site)?;
+                let value = b.calc(Math::Mul, p, difference, site)?;
+                b.accumulate(adjoint, at, value).map(|()| None)
+            })
+            .map(drop)
+        })
+    }
+
+    /// Recompute the probabilities of each row, as the reference does.
+    fn cross_entropy_pull(
+        &mut self,
+        frame: &Frame<'_>,
+        pull: &Pull<'_>,
+        ids: usize,
+        scratch: usize,
+    ) -> Result<(), Error> {
+        let site = self.sites.arithmetic.unwrap();
+        let bounds = self.sites.bounds.unwrap();
+        let x = pull.source;
+        let g = frame.value(Arg::Adjoint(pull.slot));
+        let adjoint = frame.value(Arg::Adjoint(x));
+        let (input, labels) = (frame.primal(x), frame.primal(ids));
+        let extents = frame.extents(x);
+        let strides = self.strides(&extents, frame.buffers(x))?;
+        self.strides(&extents[..1], frame.buffers(ids).into_iter().chain([g]))?;
+        let (width, unit) = (extents[1], strides[1]);
+        let row = frame.value(Arg::Scratch(scratch));
+        self.exact_len(row, width)?;
+        let origin = self.int(0)?;
+        let zero = self.number(Scalar::F32, 0.)?;
+        let one = self.number(Scalar::F32, 1.)?;
+        self.fold(extents[0], None, |b, r, _| {
+            let v = b.get(g, r)?;
+            // The forward pass has already accepted this label.
+            let label = b.token(labels, r, width, bounds)?;
+            let base = b.one(Op::WrapMul(r, strides[0]))?;
+            b.softmax_lane32(width, (row, origin, unit), |b, i| {
+                let at = b.one(Op::WrapAdd(base, i))?;
+                b.read(input, at)
+            })?;
+            b.fold(width, None, |b, i, _| {
+                let p = b.get(row, i)?;
+                let hit = b.one(Op::Compare(Compare::Eq, i, label))?;
+                let target = b.one(Op::Select(hit, one, zero))?;
+                let excess = b.calc(Math::Sub, p, target, site)?;
+                let value = b.calc(Math::Mul, v, excess, site)?;
+                let at = b.one(Op::WrapAdd(base, i))?;
+                b.accumulate(adjoint, at, value).map(|()| None)
+            })
+        })
+        .map(drop)
     }
 
     /// Recompute one probability row per query, as the reference does.

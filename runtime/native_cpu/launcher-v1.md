@@ -399,7 +399,7 @@ There is no generated Rust/C code at application build:
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 
-Append `-lm` when `kernel.o` imports `exp` or `hypot`. `--linker builtin` does
+Append `-lm` when `kernel.o` imports `exp`, `expf`, `logf` or `hypot`. `--linker builtin` does
 the same from an image, without `cc`; see
 [the runtime package](../../notes/language/native-runtime-package.md#launcher-images).
 Use one generated module and exactly one metadata object per executable.
@@ -428,6 +428,17 @@ against the selected stage and reconstruct the stock diagnostic, including
 helper origins. Matrix lanes distinguish product from accumulation failures
 through their site IDs; stock matrix diagnostics omit the cell number.
 Invalid status, lane or site values are infrastructure failures.
+
+The `f32-math` feature adds the index count 3 of a `Layout` failure site. It
+marks a bad token ID, which is a `bounds` failure without an index. The launcher
+images of such a package also supply `expf` and `logf`. A program that imports
+either function needs it.
+
+The `entry-axes` feature adds view axis 4 and product factor 3 of a `Reshape`
+stage. Each is followed by the name of a dimension of the entry signature,
+whose value the launcher has bound before the first stage. A program needs it
+if it reshapes to a dimension that no earlier slot has as a whole axis, such as
+`b` in `Vec F32 b*c`. An unknown name is a protocol error.
 
 The `array-maps` feature adds stage tags 21 (`Each`) and 22 (`Stack`). They delimit the body of `map` or
 `mapRows`. `Each` names its source slot and its closing stage, the result axes
@@ -476,13 +487,13 @@ Limits of the pure launcher:
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
   and `sign` refuse. `sqrt` is admitted for Real and F32. `einsum` is admitted for every element type;
-  `layerNorm` for Real and F32; `softmax` and `attention` for Real only. `grad` is admitted
+  `softmax` and `layerNorm` for Real and F32; `attention` for Real only;
+  `causalSoftmax` and `crossEntropy` for F32, their only type. `grad` is admitted
   through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
   F32 `embedding` gathers weight rows for a vector
   of F32 token IDs. The result extent is bounded first; then every ID is
   checked in order, including for zero-width rows, and a fractional,
-  negative or too-large ID fails as `bounds`. Gradients through `embedding`
-  refuse. Integer vectors support every stage the language has: filters,
+  negative or too-large ID fails as `bounds`. Integer vectors support every stage the language has: filters,
   maps, windows, scans, products, indexed sums, frequency tables, ordering,
   checked `take` prefix views, and Real arithmetic and sums over them. A
   vector input may have a fixed length and an element range such as `UInt8`;

@@ -297,6 +297,7 @@ fn vector_layout_metadata_rejects_corruption() {
                 ("unknown measured flag", counts + 1, 2),
                 ("rows of a rank-one buffer", real, 2),
                 ("three failure indices", real + 6, 3),
+                ("unknown failure indices", real + 6, 4),
                 ("missing lane", real + 2, 1),
             ] {
                 let mut corrupt = bytes.clone();

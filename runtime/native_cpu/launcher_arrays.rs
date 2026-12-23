@@ -560,6 +560,7 @@ impl<'r, T: Cell> Run<'r, T> {
             let Self {
                 program,
                 inputs,
+                env,
                 reuse,
                 roots,
                 slots,
@@ -680,7 +681,7 @@ impl<'r, T: Cell> Run<'r, T> {
                 let range = ranges.get(stage.index).ok_or_else(protocol)?.clone();
                 let axes = stage.reshape.as_ref().ok_or_else(protocol)?;
                 let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
-                let axes = view_ops::resolve_axes(axes, shapes)
+                let axes = view_ops::resolve_axes(axes, shapes, env)
                     .ok_or_else(protocol)?
                     .map_err(|error| tensor_failure(site, error))?;
                 let shape = view_ops::reshape_dimensions(range.len(), &axes)
@@ -1284,7 +1285,10 @@ fn run_layout<T: Cell>(
                 .zip(&layout.lanes)
                 .find(|((site, _), _)| *site as u64 == failure[0])
                 .ok_or_else(protocol)?;
-            let lanes = usize::from(*lanes);
+            let (class, lanes) = match *lanes {
+                Layout::TOKEN => ("bounds", 0),
+                lanes => ("arithmetic", usize::from(lanes)),
+            };
             let [_, count, indices @ ..] = failure;
             if count != lanes as u64 || indices[..lanes].iter().any(|&i| i >= longest as u64) {
                 return Err(protocol());
@@ -1294,7 +1298,7 @@ fn run_layout<T: Cell>(
                 1 => indices[0].to_string(),
                 _ => format!("i={}, j={}", indices[0], indices[1]),
             };
-            Err(describe(diagnostic, "arithmetic", &detail))
+            Err(describe(diagnostic, class, &detail))
         }
         _ => Err(protocol()),
     }

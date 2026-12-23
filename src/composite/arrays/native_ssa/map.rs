@@ -406,13 +406,13 @@ impl NativeArray<'_> {
 /// The slots whose extents a view axis reads.
 pub(super) fn axis_slots(axis: &ViewAxis) -> Vec<usize> {
     match axis {
-        ViewAxis::Infer | ViewAxis::Fixed(_) => vec![],
+        ViewAxis::Infer | ViewAxis::Fixed(_) | ViewAxis::Entry(_) => vec![],
         ViewAxis::Slot(slot, _) => vec![*slot],
         ViewAxis::Product(factors) => factors
             .iter()
             .filter_map(|factor| match factor {
                 ViewFactor::Slot(slot, _) => Some(*slot),
-                ViewFactor::Fixed(_) => None,
+                ViewFactor::Fixed(_) | ViewFactor::Entry(_) => None,
             })
             .collect(),
     }

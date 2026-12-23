@@ -200,6 +200,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         }
         Op::Checked(math, lhs, rhs) => write!(f, "checked.{} {lhs}, {rhs}", math.name()),
         Op::CheckedExp(value) => write!(f, "checked.exp {value}"),
+        Op::CheckedLog(value) => write!(f, "checked.log {value}"),
         Op::CheckedSqrt(value) => write!(f, "checked.sqrt {value}"),
         Op::CheckedHypot(lhs, rhs) => write!(f, "checked.hypot {lhs}, {rhs}"),
         Op::SignBit(value) => write!(f, "sign.bit {value}"),

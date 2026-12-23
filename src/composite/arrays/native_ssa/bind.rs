@@ -20,6 +20,8 @@ pub(crate) struct InputLayout {
 #[derive(Debug)]
 pub(super) struct InputBinding {
     pub(super) inputs: Vec<InputLayout>,
+    /// The dimensions of the entry signature.
+    pub(super) env: Bindings,
 }
 
 impl InputBinding {
@@ -41,7 +43,7 @@ impl InputBinding {
             })
             .collect::<TensorResult<_>>()
             .map_err(input_error)?;
-        Ok(Self { inputs })
+        Ok(Self { inputs, env })
     }
 
     pub(super) fn shaped(plan: &Plan, inputs: &[DenseInput<'_>]) -> Result<Self, ExecutionFailure> {
@@ -61,8 +63,9 @@ impl InputBinding {
             .map(|input| dense_layout(input, width))
             .collect::<TensorResult<Vec<_>>>()
             .map_err(|error| plan.input_failure("input_shape", error))?;
-        groups::bind_native_shapes(plan, inputs.iter().map(|input| input.shape.as_slice()))?;
-        Ok(Self { inputs })
+        let shapes = inputs.iter().map(|input| input.shape.as_slice());
+        let env = groups::bind_native_shapes(plan, shapes)?;
+        Ok(Self { inputs, env })
     }
 }
 

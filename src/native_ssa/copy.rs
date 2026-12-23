@@ -38,6 +38,7 @@ pub(super) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
         Op::I64ToF64(a)
         | Op::I64ToF32(a)
         | Op::CheckedExp(a)
+        | Op::CheckedLog(a)
         | Op::CheckedSqrt(a)
         | Op::SignBit(a)
         | Op::CheckedFloatToI64(a)

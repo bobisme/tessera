@@ -324,16 +324,9 @@ fn evaluate(
         | Op::EmptyOwner(_)
         | Op::Text(_) => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
-        Op::CheckedExp(value) => checked_real(real(get(*value)).exp()),
-        Op::CheckedSqrt(value) => match get(*value) {
-            Value::Scalar(Constant::F32(bits)) => {
-                let result = f32::from_bits(bits).sqrt();
-                let failed = !result.is_finite();
-                let result = if failed { 0.0 } else { result };
-                Results::Checked(Constant::F32(result.to_bits()).into(), failed)
-            }
-            value => checked_real(real(value).sqrt()),
-        },
+        Op::CheckedExp(value) => checked_float(get(*value), f32::exp, f64::exp),
+        Op::CheckedLog(value) => checked_float(get(*value), f32::ln, f64::ln),
+        Op::CheckedSqrt(value) => checked_float(get(*value), f32::sqrt, f64::sqrt),
         Op::CheckedHypot(lhs, rhs) => checked_real(real(get(*lhs)).hypot(real(get(*rhs)))),
         Op::SignBit(value) => Results::One(
             Constant::Bool(match get(*value) {
@@ -408,6 +401,16 @@ fn real(value: Value) -> f64 {
         unreachable!("verified binary64 operand")
     };
     f64::from_bits(bits)
+}
+
+fn checked_float(value: Value, single: fn(f32) -> f32, double: fn(f64) -> f64) -> Results {
+    let Value::Scalar(Constant::F32(bits)) = value else {
+        return checked_real(double(real(value)));
+    };
+    let result = single(f32::from_bits(bits));
+    let failed = !result.is_finite();
+    let result = if failed { 0.0 } else { result };
+    Results::Checked(Constant::F32(result.to_bits()).into(), failed)
 }
 
 fn checked_real(result: f64) -> Results {

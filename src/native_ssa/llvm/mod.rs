@@ -15,8 +15,6 @@ const DATA_LAYOUT: &str =
     "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 const FUNCTION_PREFIX: &str = "tessera_fn_";
 const BUFFER: &str = "{ i64, i64 }";
-const EXP_SYMBOL: &str = "exp";
-const HYPOT_SYMBOL: &str = "hypot";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InvalidExternalSymbol(String);
@@ -44,16 +42,14 @@ pub(crate) fn emit(
         .unwrap();
     }
     ir.push_str("declare void @llvm.trap()\n");
-    // Bind the C library's `exp` and `hypot`, as the reference `f64` methods
-    // do. The call sites are `nobuiltin` so LLVM cannot fold, vectorize or
+    // Bind the C library's functions, as the reference's methods do. The call
+    // sites are `nobuiltin` so LLVM cannot fold, vectorize or
     // replace them with its own approximation of the libcall.
-    let uses_exp = module.uses(|op| matches!(op, Op::CheckedExp(_)));
-    if uses_exp {
-        writeln!(ir, "declare double @{EXP_SYMBOL}(double)").unwrap();
-    }
-    let uses_hypot = module.uses(|op| matches!(op, Op::CheckedHypot(..)));
-    if uses_hypot {
-        writeln!(ir, "declare double @{HYPOT_SYMBOL}(double, double)").unwrap();
+    let libm = module.libm();
+    for (symbol, &(ty, arity)) in &libm {
+        let ty = llvm_type(ty);
+        let params = vec![ty; arity].join(", ");
+        writeln!(ir, "declare {ty} @{symbol}({params})").unwrap();
     }
     if module.uses(|op| matches!(op, Op::CheckedSqrt(_))) {
         ir.push_str("declare double @llvm.sqrt.f64(double)\n");
@@ -117,7 +113,7 @@ pub(crate) fn emit(
         }
         ir.push_str("\"\n");
     }
-    if uses_exp || uses_hypot {
+    if !libm.is_empty() {
         ir.push_str("\nattributes #0 = { nobuiltin }\n");
     }
     Ok(ir)
@@ -415,8 +411,14 @@ impl FunctionEmitter<'_, '_> {
                 .unwrap()
             }
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
-            Op::CheckedExp(x) => {
-                self.real_call(&format!("@{EXP_SYMBOL}(double {}) #0", Name(*x)), results)
+            Op::CheckedExp(_) | Op::CheckedLog(_) | Op::CheckedHypot(..) => {
+                let ty = self.ty(results[0]);
+                let (symbol, args) = instruction.op.libm(ty).expect("C library operation");
+                let args = args
+                    .iter()
+                    .map(|&x| format!("{} {}", llvm_type(ty), Name(x)));
+                let args = args.collect::<Vec<_>>().join(", ");
+                self.float_call(ty, &format!("@{symbol}({args}) #0"), results);
             }
             Op::CheckedSqrt(x) => {
                 let ty = self.ty(*x);
@@ -424,14 +426,6 @@ impl FunctionEmitter<'_, '_> {
                 let call = format!("@llvm.sqrt.f{bits}({} {})", llvm_type(ty), Name(*x));
                 self.float_call(ty, &call, results);
             }
-            Op::CheckedHypot(x, y) => self.real_call(
-                &format!(
-                    "@{HYPOT_SYMBOL}(double {}, double {}) #0",
-                    Name(*x),
-                    Name(*y)
-                ),
-                results,
-            ),
             Op::SignBit(x) => {
                 let (value, ty) = (Name(results[0]), self.ty(*x));
                 let bits = if ty == Type::F32 { "i32" } else { "i64" };
@@ -540,10 +534,6 @@ impl FunctionEmitter<'_, '_> {
     }
 
     /// Call a binary64 function and flag a non-finite result.
-    fn real_call(&mut self, call: &str, results: &[ValueId]) {
-        self.float_call(Type::F64, call, results);
-    }
-
     fn float_call(&mut self, ty: Type, call: &str, results: &[ValueId]) {
         let [value, failed] = results else {
             unreachable!("verified checked floating-point call")

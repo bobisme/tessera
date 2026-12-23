@@ -1,9 +1,12 @@
 //! Checked shape operations shared by the native array binder and launcher.
 use super::*;
 
+/// The outer `None` is malformed metadata: a slot, axis or name that does not
+/// exist. An inner error is the reshape's own failure.
 pub(super) fn resolve_axes(
     axes: &[ViewAxis],
     shapes: &[Vec<usize>],
+    entry: &Bindings,
 ) -> Option<TensorResult<Vec<Option<usize>>>> {
     let mut result = Vec::with_capacity(axes.len());
     for axis in axes {
@@ -11,12 +14,14 @@ pub(super) fn resolve_axes(
             ViewAxis::Infer => None,
             ViewAxis::Fixed(value) => Some(*value),
             ViewAxis::Slot(slot, axis) => Some(*shapes.get(*slot)?.get(*axis)?),
+            ViewAxis::Entry(name) => Some(*entry.get(name)?),
             ViewAxis::Product(factors) => {
                 let factors = factors
                     .iter()
-                    .map(|factor| match *factor {
-                        ViewFactor::Fixed(value) => Some(value),
-                        ViewFactor::Slot(slot, axis) => shapes.get(slot)?.get(axis).copied(),
+                    .map(|factor| match factor {
+                        ViewFactor::Fixed(value) => Some(*value),
+                        ViewFactor::Slot(slot, axis) => shapes.get(*slot)?.get(*axis).copied(),
+                        ViewFactor::Entry(name) => entry.get(name).copied(),
                     })
                     .collect::<Option<Vec<_>>>()?;
                 match volume_checked(&factors) {

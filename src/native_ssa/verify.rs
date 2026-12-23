@@ -25,6 +25,21 @@ impl Verified<'_> {
             .any(|instruction| matches(&instruction.op))
     }
 
+    /// The C library functions that the module calls, each with the type of
+    /// its operands and result and the number of operands.
+    pub(crate) fn libm(&self) -> BTreeMap<&'static str, (Type, usize)> {
+        let bodies = self.functions.iter().filter_map(|f| f.body.as_ref());
+        let calls = bodies.flat_map(|body| {
+            let instructions = body.blocks.iter().flat_map(|block| &block.instructions);
+            instructions.filter_map(|instruction| {
+                let ty = body.value_types[instruction.results.first()?.1];
+                let (symbol, args) = instruction.op.libm(ty)?;
+                Some((symbol, (ty, args.len())))
+            })
+        });
+        calls.collect()
+    }
+
     /// Materialize a failure site whose entire message is known statically.
     /// Dynamic data is left to the caller for sites without a static message.
     pub(crate) fn static_failure(&self, id: SiteId) -> Option<crate::ExecutionFailure> {

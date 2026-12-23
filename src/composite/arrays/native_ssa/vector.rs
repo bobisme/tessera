@@ -229,6 +229,7 @@ impl NativeArray<'_> {
                 output: scalars[index + 1],
                 measured,
             }),
+            tokens: false,
         };
         let (function, sites, steps) = compile(
             &mut self.module,

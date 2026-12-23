@@ -6,8 +6,10 @@ logical shape to one dimension without copying or releasing the root. Multiple
 slots can retain the same root with different shapes. Guards and kernel
 arguments use the slot's shape and logical range; the root remains live through
 result rendering. Reshape supports fixed, inferred, direct symbolic and bounded
-product dimensions when each dynamic factor has an already-admitted shape
-witness. Scalar/buffer reshapes are not admitted.
+product dimensions. A dynamic factor comes from an already-admitted shape, or
+from the dimensions that the entry bound if no shape has it as an axis: `b` in
+`Vec F32 b*c`. Every reshape still compares the element counts at run time.
+Scalar/buffer reshapes are not admitted.
 
 The launcher still admits only canonical native inputs and materializes
 transpose/swap outputs. Existing SSA kernels receive initialized, contiguous
@@ -44,7 +46,8 @@ These operations have a native reverse rule, for F32 and Real unless noted:
 - `+`, `-`, `*` and `/`, with broadcasting
 - `sum`, `sumAxis`, `abs`, `sqrt`, `einsum`, and matrix product
 - `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
-- `layerNorm`; `exp`, `softmax` and `attention`, for Real
+- `softmax` and `layerNorm`; `exp` and `attention`, for Real
+- `causalSoftmax` and `crossEntropy`, for F32
 
 Values, signed zeros, the first failure and its source span match the
 interpreter. Each adjoint starts at +0 and takes one checked addition per
@@ -67,12 +70,11 @@ printed, so the tape needs no copies. Three checks protect it:
   rejects a pass that reads a later slot or one hidden by a fused region.
 - The reuse planner refuses the whole program.
 
-A build is refused, before anything is written, if the reverse pass reaches
-an `embedding`. Programs that use `sign`, `causalSoftmax`,
-`crossEntropy`, or F32 `exp`, `softmax` or `attention` are refused
+The pull of `embedding` adds rows in token order, so repeated tokens round as
+in the interpreter. Programs that use `sign` are refused, before anything is written,
 with or without `grad`, because the forward operation has no native lowering.
 
 Noncanonical raw input strides, directly retained noncontiguous views,
-scalar/buffer reshape, and shape expressions without prior direct witnesses
+and scalar/buffer reshape
 remain unsupported. These reject before native entry; the production Rust
 backend remains the reference. `bn-388n` tracks broader view layouts.

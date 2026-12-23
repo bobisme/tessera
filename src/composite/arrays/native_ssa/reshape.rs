@@ -1,4 +1,5 @@
-//! Resolve only shape witnesses already available at this execution boundary.
+//! Resolve view axes from shapes already available at this execution boundary,
+//! or else from the dimensions that the entry bound.
 use super::*;
 
 pub(super) fn bind_axis(plan: &Plan, step: &Step, index: usize, axis: &str) -> Option<ViewAxis> {
@@ -19,15 +20,14 @@ pub(super) fn bind_axis(plan: &Plan, step: &Step, index: usize, axis: &str) -> O
         let Some(axis_index) = declaration.shape.iter().position(|name| name == axis) else {
             continue;
         };
-        let slot = if input == 0 {
-            0
-        } else {
-            plan.steps[..index]
-                .iter()
-                .position(|step| matches!(step.op, Argument(i) if i == input))?
-                + 1
+        let admitted = |step: &Step| matches!(step.op, Argument(i) if i == input);
+        let slot = match input {
+            0 => Some(0),
+            _ => plan.steps[..index].iter().position(admitted).map(|i| i + 1),
         };
-        return Some(ViewAxis::Slot(slot, axis_index));
+        if let Some(slot) = slot {
+            return Some(ViewAxis::Slot(slot, axis_index));
+        }
     }
     if axis.contains('*') {
         let factors = axis
@@ -35,12 +35,18 @@ pub(super) fn bind_axis(plan: &Plan, step: &Step, index: usize, axis: &str) -> O
             .map(|factor| match bind_axis(plan, step, index, factor)? {
                 ViewAxis::Fixed(value) => Some(ViewFactor::Fixed(value)),
                 ViewAxis::Slot(slot, axis) => Some(ViewFactor::Slot(slot, axis)),
+                ViewAxis::Entry(name) => Some(ViewFactor::Entry(name)),
                 ViewAxis::Infer | ViewAxis::Product(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         if (2..=64).contains(&factors.len()) {
             return Some(ViewAxis::Product(factors));
         }
+        return None;
     }
-    None
+    // Entry binding has given every factor of an input axis a value.
+    let mut factors = plan.inputs.iter().flat_map(|input| &input.shape);
+    factors
+        .any(|name| name.split('*').any(|factor| factor == axis))
+        .then(|| ViewAxis::Entry(axis.to_owned()))
 }

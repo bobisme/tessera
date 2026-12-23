@@ -315,33 +315,114 @@ pub(super) fn real_ops_fixture() -> (Module, Vec<FunctionId>, String) {
     )
 }
 
-#[test]
-fn checked_exp_is_binary64_only() {
-    for ty in [Type::F32, Type::I64] {
-        let mut module = Module::default();
-        let id = module
-            .declare(
-                "exp",
-                Signature {
-                    params: vec![ty],
-                    results: vec![ty, Type::BOOL],
-                    ..Signature::default()
-                },
-            )
-            .unwrap();
-        let error = module
+/// F32 `checked.exp` and `checked.log`, checked like `exp_fixture`. The object
+/// imports `expf` and `logf`.
+pub(super) fn float_math_fixture() -> (Module, Vec<FunctionId>, String) {
+    use std::fmt::Write;
+    type Case = (&'static str, fn(ValueId) -> Op, fn(f32) -> f32);
+    let cases: [Case; 2] = [
+        ("expf", Op::CheckedExp, f32::exp),
+        ("logf", Op::CheckedLog, f32::ln),
+    ];
+    let mut module = Module::default();
+    let ids = cases.map(|(name, op, _)| {
+        let signature = Signature {
+            params: vec![Type::F32],
+            results: vec![Type::F32, Type::BOOL],
+            ..Signature::default()
+        };
+        let id = module.declare(name, signature).unwrap();
+        module
             .define(id, plain(), |b| {
                 let entry = b.entry();
                 let input = b.params(entry)?[0];
-                let results = b.emit(entry, Op::CheckedExp(input), plain())?;
+                let results = b.emit(entry, op(input), plain())?;
                 end(b, entry, Terminator::Return(results))
             })
-            .unwrap_err();
+            .unwrap();
+        id
+    });
+    let verified = module.verify().unwrap();
+    let mut main = String::from("int main(void) { uint64_t in, out[2], failure[3];\n");
+    let edges = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        f32::from_bits(1),
+        88.72283,
+        88.72284,
+        -87.33655,
+        -103.97208,
+        -104.0,
+        f32::MAX,
+        f32::MIN,
+    ];
+    // Bit patterns of every exponent and both signs.
+    let sweep = (0..u32::MAX)
+        .step_by(1_677_721)
+        .map(f32::from_bits)
+        .filter(|x| x.is_finite());
+    for value in edges.into_iter().chain(sweep) {
+        for (id, (.., reference)) in ids.iter().zip(cases) {
+            let args = [Constant::F32(value.to_bits()).into()];
+            let run = eval::execute(verified, *id, &args, &mut [], eval::Limits::default());
+            let expected = reference(value);
+            let failed = !expected.is_finite();
+            let bits = if failed { 0 } else { expected.to_bits() };
+            let [
+                eval::Value::Scalar(Constant::F32(result)),
+                eval::Value::Scalar(Constant::Bool(flag)),
+            ] = run.outcome.unwrap()[..]
+            else {
+                unreachable!("F32 math fixture results")
+            };
+            assert_eq!((result, flag), (bits, failed), "{value:?}");
+            writeln!(main, "in = {}; assert(tessera_fn_{}(&in, out, failure) == 0); assert(out[0] == {bits} && out[1] == {});",
+                value.to_bits(), id.0, u8::from(failed)).unwrap();
+        }
+    }
+    main.push_str("return 0; }\n");
+    (module, ids.into(), main)
+}
+
+#[test]
+fn checked_exp_and_log_name_their_c_functions() {
+    let define = |ty: Type, op: fn(ValueId) -> Op| {
+        let mut module = Module::default();
+        let signature = Signature {
+            params: vec![ty],
+            results: vec![ty, Type::BOOL],
+            ..Signature::default()
+        };
+        let id = module.declare("f", signature).unwrap();
+        module.define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let results = b.emit(entry, op(input), plain())?;
+            end(b, entry, Terminator::Return(results))
+        })?;
+        let verified = module.verify().unwrap();
+        let symbols: Vec<_> = verified.libm().into_iter().collect();
+        Ok::<_, Error>((symbols, verified.dump(None)))
+    };
+    let exp: fn(ValueId) -> Op = Op::CheckedExp;
+    let log: fn(ValueId) -> Op = Op::CheckedLog;
+    for (ty, op, symbol, text) in [
+        (Type::F64, exp, "exp", "= checked.exp %"),
+        (Type::F32, exp, "expf", "= checked.exp %"),
+        (Type::F32, log, "logf", "= checked.log %"),
+    ] {
+        let (symbols, dump) = define(ty, op).unwrap();
+        assert_eq!(symbols, [(symbol, (ty, 1))]);
+        assert!(dump.contains(text), "{dump}");
+    }
+    assert!(define(Type::I64, exp).is_err());
+    // No program needs a binary64 logarithm yet, and no launcher has one.
+    for ty in [Type::F64, Type::I64] {
+        let error = define(ty, log).unwrap_err();
         assert!(matches!(error.kind, Problem::Type { .. }), "{ty}: {error}");
     }
-    let (module, ..) = exp_fixture();
-    let text = module.verify().unwrap().dump(None);
-    assert!(text.contains("= checked.exp %"), "{text}");
 }
 
 pub(super) fn plain() -> Metadata {

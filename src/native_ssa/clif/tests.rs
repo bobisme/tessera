@@ -92,10 +92,17 @@ fn checked_exp_calls_the_c_library_and_flags_nonfinite_results() {
     let undefined = String::from_utf8(symbols.stdout).unwrap();
     assert_eq!(
         undefined.split_whitespace().collect::<Vec<_>>(),
-        ["U", EXP_SYMBOL],
+        ["U", "exp"],
         "{undefined}"
     );
     run_object_with(&object, &[id], &main, &["-lm"]);
+}
+
+#[test]
+fn f32_exp_and_log_match_the_reference_bits() {
+    let (module, ids, main) = crate::native_ssa::tests::float_math_fixture();
+    let object = emit(module.verify().unwrap(), &[]).unwrap();
+    run_object_with(&object, &ids, &main, &["-lm"]);
 }
 
 #[test]

@@ -222,15 +222,8 @@ impl LoopBuilder<'_, '_> {
         read: impl Fn(&mut Self, ValueId) -> Result<ValueId, Error>,
     ) -> Result<(), Error> {
         let bounds = self.sites.bounds.unwrap();
-        let origin = self.int(0)?;
         let zero = self.number(Scalar::F64, 0.)?;
-        // The sign of a zero maximum cannot change any `exp(x - max)`.
-        let first = read(self, origin)?;
-        let max = self.total(count, Type::F64, first, |b, i, max| {
-            let x = read(b, i)?;
-            let greater = b.one(Op::Compare(Compare::Gt, x, max))?;
-            b.one(Op::Select(greater, x, max))
-        })?;
+        let max = self.largest(Scalar::F64, count, &read)?;
         let floor = self.number(Scalar::F64, -746.)?;
         let nonnegative = self.one(Op::Compare(Compare::Ge, max, zero))?;
         let sum = self.total(count, Type::F64, zero, |b, i, sum| {
@@ -251,13 +244,7 @@ impl LoopBuilder<'_, '_> {
             b.put(out, at, weight)?;
             b.calc(Math::Add, sum, weight, bounds)
         })?;
-        self.fold(count, None, |b, i, _| {
-            let at = b.offset(base, i, step)?;
-            let weight = b.get(out, at)?;
-            let share = b.calc(Math::Div, weight, sum, bounds)?;
-            b.put(out, at, share).map(|()| None)
-        })
-        .map(drop)
+        self.shares(count, (out, base, step), sum)
     }
 
     /// A count as a cell of the kernel's floating type.
@@ -313,6 +300,93 @@ impl LoopBuilder<'_, '_> {
             b.put(out, at, x).map(|()| None)
         })?;
         Ok(inverse)
+    }
+
+    /// The largest of `count >= 1` cells. The sign of a zero cannot change any
+    /// `exp(x - max)`.
+    pub(super) fn largest(
+        &mut self,
+        element: Scalar,
+        count: ValueId,
+        read: &impl Fn(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<ValueId, Error> {
+        let origin = self.int(0)?;
+        let first = read(self, origin)?;
+        self.total(count, Type::Scalar(element), first, |b, i, max| {
+            let x = read(b, i)?;
+            let greater = b.one(Op::Compare(Compare::Gt, x, max))?;
+            b.one(Op::Select(greater, x, max))
+        })
+    }
+
+    /// `exp(x - max)` in binary32. The difference can overflow to negative
+    /// infinity, which the reference accepts: its exponential is zero.
+    pub(super) fn weight32(&mut self, x: ValueId, max: ValueId) -> Result<ValueId, Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let difference = Op::Checked(Math::Sub, x, max);
+        let difference = self
+            .b
+            .emit(self.current, difference, self.metadata.clone())?;
+        let weight = self.flagged(Op::CheckedExp(difference[0]), bounds)?;
+        let zero = self.number(Scalar::F32, 0.)?;
+        self.one(Op::Select(difference[1], zero, weight))
+    }
+
+    /// The reference `probabilities` over `count >= 1` binary32 cells, written
+    /// like `softmax_lane`. Unlike there, no weight is skipped. Nothing can
+    /// overflow: the weights are at most 1, and the largest is 1.
+    pub(super) fn softmax_lane32(
+        &mut self,
+        count: ValueId,
+        (out, base, step): (ValueId, ValueId, ValueId),
+        read: impl Fn(&mut Self, ValueId) -> Result<ValueId, Error>,
+    ) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let zero = self.number(Scalar::F32, 0.)?;
+        let max = self.largest(Scalar::F32, count, &read)?;
+        let sum = self.total(count, Type::F32, zero, |b, i, sum| {
+            let x = read(b, i)?;
+            let weight = b.weight32(x, max)?;
+            let at = b.offset(base, i, step)?;
+            b.put(out, at, weight)?;
+            b.calc(Math::Add, sum, weight, bounds)
+        })?;
+        self.shares(count, (out, base, step), sum)
+    }
+
+    /// Divide the weights in a lane by their sum.
+    fn shares(
+        &mut self,
+        count: ValueId,
+        (out, base, step): (ValueId, ValueId, ValueId),
+        sum: ValueId,
+    ) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        self.fold(count, None, |b, i, _| {
+            let at = b.offset(base, i, step)?;
+            let weight = b.get(out, at)?;
+            let share = b.calc(Math::Div, weight, sum, bounds)?;
+            b.put(out, at, share).map(|()| None)
+        })
+        .map(drop)
+    }
+
+    /// The token ID in cell `at`, below `limit`, or a failure at `site`.
+    pub(super) fn token(
+        &mut self,
+        ids: Cells,
+        at: ValueId,
+        limit: ValueId,
+        site: SiteId,
+    ) -> Result<ValueId, Error> {
+        let value = self.read(ids, at)?;
+        let id = self.flagged(Op::CheckedFloatToI64(value), site)?;
+        let zero = self.int(0)?;
+        let negative = self.one(Op::Compare(Compare::Lt, id, zero))?;
+        self.guard(negative, site, None)?;
+        let large = self.one(Op::Compare(Compare::Ge, id, limit))?;
+        self.guard(large, site, None)?;
+        Ok(id)
     }
 
     /// The reference `layer_norm` over `count >= 1` binary64 cells, returning

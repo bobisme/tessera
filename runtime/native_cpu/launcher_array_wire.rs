@@ -5,6 +5,11 @@ use super::wire::{Cursor, Kind};
 pub const MAGIC: &[u8; 8] = b"TSLAUN02";
 /// Advertised by a launcher that decodes [`Action::Each`] and [`Action::Stack`].
 pub const MAPS_FEATURE: &str = "array-maps";
+/// Advertised by a launcher that knows [`ViewFactor::Entry`].
+pub const ENTRY_AXES_FEATURE: &str = "entry-axes";
+/// Advertised by a launcher that knows [`Layout::TOKEN`] and whose image has
+/// `expf` and `logf`.
+pub const FLOAT_MATH_FEATURE: &str = "f32-math";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
 pub const FUSION: &[u8; 4] = b"FUSE";
 /// Optional trailing section: a flat named record of published slots in
@@ -217,13 +222,16 @@ pub struct Layout<'a> {
     /// The kernel returns how many leading rows of its one result it filled.
     pub measured: bool,
     /// How many indices each arithmetic site reports, in site order. One is
-    /// printed as a number and two as `i=I, j=J`.
+    /// printed as a number and two as `i=I, j=J`. `TOKEN` marks a site for bad
+    /// token IDs instead, which is a `bounds` failure without an index. Only
+    /// F32 programs have those.
     pub lanes: Vec<u8>,
 }
 
 impl<'a> Layout<'a> {
     /// Bound one kernel's metadata before allocating for it.
     pub const MAX_BUFFERS: usize = 4096;
+    pub const TOKEN: u8 = 3;
 
     fn decode(cursor: &mut Cursor<'a>) -> Option<Self> {
         let checks = (0..cursor.byte()?)
@@ -265,7 +273,7 @@ impl<'a> Layout<'a> {
             return None;
         }
         let lanes = (0..sites)
-            .map(|_| cursor.byte().filter(|&lanes| lanes <= 2))
+            .map(|_| cursor.byte().filter(|&lanes| lanes <= Self::TOKEN))
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             checks,
@@ -323,12 +331,17 @@ pub enum ViewAxis {
     Fixed(usize),
     Slot(usize, usize),
     Product(Vec<ViewFactor>),
+    /// As [`ViewFactor::Entry`].
+    Entry(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ViewFactor {
     Fixed(usize),
     Slot(usize, usize),
+    /// A dimension of the entry signature that no earlier slot has as an
+    /// axis, such as `b` in `Vec F32 b*c`.
+    Entry(String),
 }
 
 /// A cell axis of a map's result when there are no items.
@@ -537,11 +550,13 @@ impl<'a> Stage<'a> {
                                     cursor.number()?,
                                     usize::from(cursor.byte()?),
                                 )),
+                                3 => Some(ViewFactor::Entry(cursor.text()?.to_owned())),
                                 _ => None,
                             })
                             .collect::<Option<Vec<_>>>()?;
                         Some(ViewAxis::Product(factors))
                     }
+                    4 => Some(ViewAxis::Entry(cursor.text()?.to_owned())),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -582,6 +597,7 @@ impl<'a> Stage<'a> {
             });
             if layout.lanes.len() != count
                 || !checked
+                || element != Kind::F32 && layout.lanes.contains(&Layout::TOKEN)
                 || !(vector && element == Kind::I64) && layout.cells != Cells::Element
             {
                 return None;

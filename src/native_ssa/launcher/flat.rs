@@ -303,6 +303,7 @@ impl Launcher {
             entry,
             array_functions: None,
             array_maps: false,
+            entry_axes: false,
             text: false,
             snapshots: false,
             flat: true,

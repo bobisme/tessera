@@ -55,6 +55,11 @@ pub const ARRAY_FEATURE: &str = crate::native_ssa::launcher::flat::ARRAY_FEATURE
 pub const SHAPE_FEATURE: &str = crate::native_ssa::launcher::flat::SHAPE_FEATURE;
 /// Advertised by a launcher that runs `map` and `mapRows` over dense arrays.
 pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MAPS_FEATURE;
+/// Advertised by a launcher that can reshape to a dimension which only occurs
+/// in a product, such as `b` in `Vec F32 b*c`.
+pub const ENTRY_AXES_FEATURE: &str = crate::native_ssa::launcher::array_wire::ENTRY_AXES_FEATURE;
+/// Advertised by a package whose array programs can use F32 `exp` and `ln`.
+pub const FLOAT_MATH_FEATURE: &str = crate::native_ssa::launcher::array_wire::FLOAT_MATH_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
 pub const EFFECTS_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FEATURE;
 /// Advertised by a provider launcher that runs structured tasks and channels.
@@ -200,6 +205,19 @@ fn build_entry(
                 launcher.uses_array_maps(),
                 ARRAY_MAPS_FEATURE,
                 "maps over arrays",
+            ),
+            (
+                launcher.uses_entry_axes(),
+                ENTRY_AXES_FEATURE,
+                "reshapes to a factor of an input axis",
+            ),
+            (
+                module
+                    .libm()
+                    .keys()
+                    .any(|name| ["expf", "logf"].contains(name)),
+                FLOAT_MATH_FEATURE,
+                "F32 softmax and cross entropy",
             ),
             (
                 launcher.uses_flat(),

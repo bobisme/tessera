@@ -87,6 +87,160 @@ step(x, up, down) : Matrix F32 t d × Matrix F32 d f × Matrix F32 f d → ⟨y:
     assert!(!results[2].status.success(), "{:?}", results[2]);
 }
 
+/// One attention head and its loss, as in the decoder examples.
+#[test]
+fn a_causal_head_and_its_loss_match() {
+    let packaged = Packaged::new();
+    let source = "step(x, q, k, v, o, labels) : Matrix F32 t d × Matrix F32 d 2 × Matrix F32 d 2 × Matrix F32 d 2 × Matrix F32 2 c × Vec F32 t → ⟨losses: Vec F32 t ∥ dx: Matrix F32 t d ∥ dq: Matrix F32 d 2 ∥ dk: Matrix F32 d 2 ∥ dv: Matrix F32 d 2 ∥ do: Matrix F32 2 c⟩ ←
+  a ← x → layerNorm 1
+  p ← causalSoftmax(((a @ q) @ ((a @ k) → transpose)) × 0.7)
+  losses ← crossEntropy((p @ (a @ v)) @ o, labels)
+  loss ← sum losses
+  ⟨losses: losses ∥ dx: grad(loss, x) ∥ dq: grad(loss, q) ∥ dk: grad(loss, k) ∥ dv: grad(loss, v) ∥ do: grad(loss, o)⟩
+rows(x) : Matrix F32 m n → Matrix F32 m n ← x → softmax 1
+batches(x) : Array F32 [b,n,n] → Array F32 [b,n,n] ← causalSoftmax(x)
+";
+    let cells = |count: usize, scale: f32, labels: &str| {
+        let cells = (0..count).map(|i| (((i * 7 % 23) as f32 / 9. - 1.2) * scale).to_string());
+        cells.collect::<Vec<_>>().join(" ") + " " + labels
+    };
+    // t d + 3 (2 d) + 2 c cells before the t labels.
+    let good = cells(12 + 18 + 8, 1., "0 3 1 -0");
+    let bad = cells(12 + 18 + 8, 1., "0 4 1 0.5");
+    let steep = cells(12 + 18 + 8, 1e18, "0 3 1 2");
+    let head = [
+        ("t=4,d=3,c=4", good.as_str()),
+        ("t=4,d=3,c=4", &bad),
+        ("t=4,d=3,c=4", &steep),
+        ("t=0,d=1,c=1", "1 2 3 4 5 6 7 8"),
+    ];
+    let rows = [
+        ("m=2,n=3", "1 2 3 -3e38 3e38 0"),
+        ("m=2,n=0", ""),
+        ("m=0,n=2", ""),
+    ];
+    let batches = [("b=2,n=2", "1 2 3 4 -3e38 3e38 3e38 -200"), ("b=2,n=0", "")];
+    each(
+        &[
+            ("step", &head[..]),
+            ("rows", &rows[..]),
+            ("batches", &batches[..]),
+        ],
+        |&(entry, cases)| {
+            let program = Program {
+                only: Some(entry),
+                ..packaged.program(entry, source)
+            };
+            let results = packaged.compare(&program, cases);
+            assert!(results[0].status.success(), "{:?}", results[0]);
+        },
+    );
+}
+
+/// Tokens, positions and a batch that is only a factor of an input axis, as in
+/// `batched-symbolic.tes`.
+#[test]
+fn a_symbolic_batch_and_its_embeddings_match() {
+    let packaged = Packaged::new();
+    let source = "step(tokens, positions, emb, pos, labels) : Vec F32 b*c × Vec F32 b*c × Matrix F32 v d × Matrix F32 c d × Vec F32 b*c → ⟨loss: F32 ∥ demb: Matrix F32 v d ∥ dpos: Matrix F32 c d⟩ ←
+  x ← embedding(emb, tokens) + embedding(pos, positions)
+  q ← x → reshape [b,c,d]
+  y ← (causalSoftmax(q @ (q → transpose)) @ q) → reshape [b*c,d]
+  loss ← sum (crossEntropy(y @ (emb → transpose), labels))
+  ⟨loss: loss ∥ demb: grad(loss, emb) ∥ dpos: grad(loss, pos)⟩
+tied(e, t, w) : Matrix F32 v d × Vec F32 n × Matrix F32 n d → Matrix F32 v d ← grad(sum ((embedding(e, t) × w) @ (e → transpose)), e)
+sums(x) : Vec Int a*b → Vec Int a ← x → reshape [a,b] → sumAxis 1
+rows(x, y) : Matrix Int m n × Vec Int a*b → Vec Int m ← x → mapRows(r ↦ sum ((y → reshape [a,b] → sumAxis 0) × (y → reshape [a,b] → sumAxis 0)) + sum r)
+";
+    let weights = |count: usize| {
+        let cells = (0..count).map(|i| ((i * 7 % 23) as f32 / 9. - 1.2).to_string());
+        cells.collect::<Vec<_>>().join(" ")
+    };
+    // b=2, c=3, v=4, d=2: repeated tokens, and positions by row.
+    let model = weights(8 + 6);
+    let good = format!("1 3 1 1 0 -0 0 1 2 0 1 2 {model} 3 1 1 0 2 3");
+    let token = format!("1 3 1 1 4 9 0 1 2 0 1 2 {model} 3 1 1 0 2 3");
+    let position = format!("1 3 1 1 0 0 0 1 2 0 3 2 {model} 3 1 1 0 2 3");
+    let none = weights(4);
+    let step = [
+        ("b=2,c=3,v=4,d=2", good.as_str()),
+        ("c=3,v=4,d=2", &good),
+        ("b=2,c=3,v=4,d=2", &token),
+        ("b=2,c=3,v=4,d=2", &position),
+        ("b=2,c=0,v=2,d=2", &none),
+        ("b=2,c=4,v=4,d=2", &good),
+    ];
+    let tied = [
+        ("v=2,d=1,n=4", "1 1 0 0 1 0 1e8 1 -1e8 0.3"),
+        ("v=2,d=1,n=4", "1 1 0 0 1 0 3e38 3e38 0 0"),
+        ("v=2,d=0,n=2", "0 2"),
+    ];
+    let sums = [
+        ("a=2,b=3", "1 2 3 4 5 6"),
+        ("a=3", "1 2 3 4 5 6"),
+        ("a=3,b=0", ""),
+        ("a=4", "1 2 3 4 5 6"),
+        ("a=4000000000,b=0", ""),
+    ];
+    let rows = [
+        ("m=3,n=1,a=2,b=2", "1 2 3 1 2 3 4"),
+        ("m=0,n=1,a=2,b=2", "1 2 3 4"),
+    ];
+    each(
+        &[
+            ("step", &step[..]),
+            ("tied", &tied[..]),
+            ("sums", &sums[..]),
+            ("rows", &rows[..]),
+        ],
+        |&(entry, cases)| {
+            let program = Program {
+                only: Some(entry),
+                ..packaged.program(entry, source)
+            };
+            let results = packaged.compare(&program, cases);
+            assert!(results[0].status.success(), "{:?}", results[0]);
+        },
+    );
+}
+
+/// Every gradient of a decoder on one sequence, and of the stacked one with a
+/// symbolic batch.
+#[test]
+fn decoder_examples_match_with_their_gradients() {
+    let packaged = Packaged::new();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let weights = |count: usize| {
+        let cells = (0..count).map(|i| (((i * 37 + 7) % 53) as f32 / 200. - 0.13).to_string());
+        cells.collect::<Vec<_>>().join(" ")
+    };
+    // The embeddings, the heads, one or two feed-forward pairs, the output.
+    let decoder = weights(5 * 3 + 6 * 3 + 8 * 3 * 16 + 2 * 3 * 7 + 3 * 5);
+    let symbolic = weights(5 * 3 + 3 * 3 + 32 * 3 * 32 + 4 * 3 * 7 + 3 * 5);
+    let sequence = |last| format!("1 4 1 1 0 2 4 1 1 0 2 {last} {decoder}");
+    let batch = |last| format!("1 4 1 1 0 2 4 1 1 0 2 {last} 0 1 2 0 1 2 {symbolic}");
+    each(
+        &[
+            ("decoder", "t=6,v=5,d=3,f=7", [sequence(3), sequence(5)]),
+            (
+                "batched-symbolic",
+                "batch=2,context=3,v=5,d=3,f=7",
+                [batch(3), batch(5)],
+            ),
+        ],
+        |(name, dims, inputs)| {
+            let program = Program {
+                source: examples.join(format!("{name}.tes")),
+                ..packaged.program(name, "")
+            };
+            let cases = [(*dims, inputs[0].as_str()), (*dims, inputs[1].as_str())];
+            let results = packaged.compare(&program, &cases);
+            assert!(results[0].status.success(), "{:?}", results[0]);
+            assert!(!results[1].status.success(), "{:?}", results[1]);
+        },
+    );
+}
+
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
 #[test]

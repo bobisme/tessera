@@ -121,8 +121,8 @@ struct Symbols {
     kernel_entry: bool,
     main: Option<bool>,
     has_generated: bool,
-    /// The object references the C library's `exp` or `hypot` (the functions
-    /// bound by the reference `f64` methods), which glibc provides in libm.
+    /// The object references `exp`, `expf`, `logf` or `hypot` of the C library
+    /// (the functions bound by the reference's methods), which are in libm.
     imports_math: bool,
 }
 
@@ -172,7 +172,7 @@ fn symbols(path: &Path) -> Result<Symbols, String> {
         // not slip past the prohibition just because they cannot be entries.
         if symbol.is_undefined(endian) && !symbol.is_local() {
             let raw_name = table.symbol_name(endian, symbol).map_err(|e| invalid(&e))?;
-            symbols.imports_math |= matches!(raw_name, b"exp" | b"hypot");
+            symbols.imports_math |= finish::MATH_IMPORTS.contains(&raw_name);
             continue;
         }
         if symbol.is_local() {
@@ -488,7 +488,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         .iter()
         .map(|path| absolute(path))
         .collect::<Result<Vec<_>, _>>()?;
-    // Link libm only for an emitter that imports `exp` or `hypot`, so others
+    // Link libm only for an emitter that imports one of its functions, so others
     // keep their existing direct dependencies.
     let math: &[&str] = if emitter_symbols.imports_math {
         &["-lm"]

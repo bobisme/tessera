@@ -716,6 +716,80 @@ fn f32_layer_norm_matches_the_oracle_at_its_limits() {
     assert!(got.unwrap_err().message.contains("non-finite gradient"));
 }
 
+/// `a` occurs only in the product `a*b`, so it comes from the entry.
+#[test]
+fn reshapes_take_a_factor_of_an_input_axis_from_the_entry() {
+    use Constant::I64 as I;
+    let run = |result: &str, axes: &str, count: i64, dims: &str| {
+        let source =
+            format!("f : Matrix Int a*b 2 × Vec Int b → {result}\nf(x,y) ← x → reshape [{axes}]\n");
+        let cells: Vec<_> = (0..count).collect();
+        ranked(&source, &cells, dims, I).0
+    };
+    let shape = |result, axes, count, dims| run(result, axes, count, dims).unwrap().1;
+    let array = "Array Int [a,b,2]";
+    // `a` is solved from the number of values, or given.
+    assert_eq!(shape(array, "a,b,2", 14, "b=2"), [3, 2, 2]);
+    assert_eq!(shape(array, "a,b,2", 14, "a=3,b=2"), [3, 2, 2]);
+    // No quotient could give this one.
+    assert_eq!(shape(array, "a,b,2", 0, "a=3,b=0"), [3, 0, 2]);
+    assert_eq!(shape("Matrix Int 2 a*b", "2,a*b", 14, "b=2"), [2, 6]);
+    assert_eq!(shape("Matrix Int 2*a b", "2*a,b", 14, "b=2"), [6, 2]);
+    assert_eq!(shape("Matrix Int a _", "a,_", 14, "b=2"), [3, 4]);
+    for (result, axes, count, dims, message) in [
+        (
+            "Matrix Int a a",
+            "a,a",
+            14,
+            "b=2",
+            "reshape changes element count",
+        ),
+        ("Matrix Int a _", "a,_", 2, "a=0,b=2", "zero divisor"),
+        ("Matrix Int a*a _", "a*a,_", 14, "b=2", "exact divisibility"),
+        (array, "a,b,2", 0, "a=4000000000,b=0", "element limit"),
+    ] {
+        let failure = run(result, axes, count, dims).unwrap_err();
+        assert!(failure.message.contains(message), "{axes}: {failure}");
+    }
+}
+
+#[test]
+fn cross_entropy_reports_the_first_failing_row() {
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    let source = "f : Matrix F32 m n × Vec F32 m → Vec F32 m\nf(x,t) ← crossEntropy(x,t)\n";
+    let run = |rows: [f32; 4], labels: [f32; 2]| {
+        let cells = [&rows[..], &labels].concat();
+        ranked(source, &cells, "m=2,n=2", encode)
+    };
+    // The distance to the maximum overflows for a label, not for a weight.
+    let wide = [f32::MAX, f32::MIN, 1.0, 1.0];
+    let (got, _) = run(wide, [0.0, 1.0]);
+    let expected = [0.0, 2f32.ln()].map(encode).to_vec();
+    assert_eq!(got, Ok((Value::Dense(expected), vec![2])));
+    for (rows, labels, class, message) in [
+        (
+            wide,
+            [1.0, 1.0],
+            FailureClass::Arithmetic,
+            "non-finite cross entropy",
+        ),
+        (
+            wide,
+            [1.0, 2.0],
+            FailureClass::Arithmetic,
+            "non-finite cross entropy",
+        ),
+        (wide, [2.0, 1.0], FailureClass::Bounds, "invalid token ID"),
+        (wide, [0.0, 0.5], FailureClass::Bounds, "invalid token ID"),
+    ] {
+        let (got, lanes) = run(rows, labels);
+        let failure = got.unwrap_err();
+        assert_eq!(failure.class, class, "{labels:?}");
+        assert!(failure.message.contains(message), "{labels:?}: {failure}");
+        assert_eq!(lanes, [None]);
+    }
+}
+
 #[test]
 fn compact_copies_the_logical_elements() {
     let source =

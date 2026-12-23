@@ -543,6 +543,7 @@ impl Flow<'_> {
             | Op::Padding(_)
             | Op::Checked(..)
             | Op::CheckedExp(_)
+            | Op::CheckedLog(_)
             | Op::CheckedSqrt(_)
             | Op::CheckedHypot(..)
             | Op::SignBit(_)

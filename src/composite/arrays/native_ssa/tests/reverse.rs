@@ -40,6 +40,132 @@ const REVERSE: &[(&str, char)] = &[
     ("attention(x,x,x)²", 'x'),
 ];
 
+/// Rows of scores with labels, and square matrices, which exist only for F32.
+#[test]
+fn f32_probability_kernels_match_the_oracle() {
+    const POOLS: &[&[f32]] = &[
+        &[1., -2., 3., 0.5, -0.25, 7., 1.5],
+        &[-0.0, 0.0, 1.],
+        &[5.],
+        // Weights that vanish, and differences that overflow.
+        &[0., -87., -103.5, -104., -200.],
+        &[f32::MAX, 1., f32::MIN, 0.],
+        &[1e38, -3e38, 2e38, 1e-45],
+    ];
+    const LABELS: &[&[f32]] = &[&[0., 1.], &[1., -0.0], &[2., 0.], &[0., 0.5], &[-1., 1e30]];
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    let mut seen = [0; 4];
+    let mut check = |source: &str, cells: &[f32], dims: &str| {
+        let kind = match ranked(source, cells, dims, encode).0 {
+            Ok(_) => 0,
+            Err(failure) if failure.message.contains("invalid token ID") => 1,
+            Err(failure) if failure.message.contains("non-finite cross entropy") => 2,
+            Err(_) => 3,
+        };
+        seen[kind] += 1;
+    };
+    let cycle = |pool: &[f32], count: usize| -> Vec<f32> {
+        pool.iter().copied().cycle().take(count).collect()
+    };
+    for body in [
+        "crossEntropy(x,t)",
+        "grad(sum (crossEntropy(x,t)),x)",
+        "grad(sum (crossEntropy(x,t) × crossEntropy(x × 1e19,t)),x)",
+    ] {
+        let result = if body.contains("grad") {
+            "Matrix F32 m n"
+        } else {
+            "Vec F32 m"
+        };
+        let source = format!("f : Matrix F32 m n × Vec F32 m → {result}\nf(x,t) ← {body}\n");
+        for [m, n] in [[2, 3], [1, 1], [3, 2], [0, 2], [2, 0], [0, 0]] {
+            for pool in POOLS {
+                for labels in LABELS {
+                    let cells = [cycle(pool, m * n), cycle(labels, m)].concat();
+                    check(&source, &cells, &format!("m={m},n={n}"));
+                }
+            }
+        }
+    }
+    for body in [
+        "causalSoftmax(x)",
+        "grad(sum (causalSoftmax(x) × z),x)",
+        "grad(sum (causalSoftmax(x)² × x),x)",
+    ] {
+        for shape in ["Matrix F32 n n", "Array F32 [b,n,n]"] {
+            let source = format!("f : {shape} × {shape} → {shape}\nf(x,z) ← {body}\n");
+            for [b, n] in [[1, 3], [1, 1], [2, 4], [1, 0], [0, 2]] {
+                let (dims, count) = match shape.contains('b') {
+                    true => (format!("b={b},n={n}"), b * n * n),
+                    false => (format!("n={n}"), n * n),
+                };
+                for pool in POOLS {
+                    for factor in POOLS {
+                        let cells = [cycle(pool, count), cycle(factor, count)].concat();
+                        check(&source, &cells, &dims);
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|&count| count > 5), "{seen:?}");
+}
+
+/// Repeated tokens add to one row in token order, also when the table is used
+/// again later, and a sum that overflows stops there.
+#[test]
+fn embedding_gradients_match_the_oracle() {
+    const WEIGHTS: &[&[f32]] = &[
+        &[0.1, -0.7, 1e-3, 3.3],
+        // The order of these sums shows in the last bits, or overflows.
+        &[1e8, 1., -1e8, 0.3, 7.],
+        &[3e38, 3e38, -3e38],
+        &[-0.0],
+    ];
+    const TOKENS: &[&[f32]] = &[&[1., 0.], &[0.], &[1., 1., 0., 1., -0.0], &[0., 2.], &[0.5]];
+    let encode = |x: f32| Constant::F32(x.to_bits());
+    let cycle = |pool: &[f32], count: usize| -> Vec<f32> {
+        pool.iter().copied().cycle().take(count).collect()
+    };
+    let (mut good, mut bad, mut large) = (0, 0, 0);
+    for body in [
+        "grad(sum (embedding(e,t) × w),e)",
+        "grad(sum (embedding(e,t)² × w),e)",
+        "grad(sum ((embedding(e,t) × w) @ (e → transpose)),e)",
+        "grad(sum (embedding(e × 2.0,t) × w) + sum (embedding(e,t) × w),e)",
+    ] {
+        let source = format!(
+            "f : Matrix F32 v d × Vec F32 n × Matrix F32 n d → Matrix F32 v d\nf(e,t,w) ← {body}\n"
+        );
+        for [v, d, n] in [
+            [2, 2, 5],
+            [2, 1, 3],
+            [3, 2, 0],
+            [2, 0, 3],
+            [0, 2, 0],
+            [0, 2, 1],
+        ] {
+            for weights in WEIGHTS {
+                for tokens in TOKENS {
+                    let cells = [
+                        cycle(&[0.05, -0.125, 0.3], v * d),
+                        cycle(tokens, n),
+                        cycle(weights, n * d),
+                    ];
+                    let dims = format!("v={v},d={d},n={n}");
+                    match ranked(&source, &cells.concat(), &dims, encode).0 {
+                        Ok(_) => good += 1,
+                        Err(error) if error.message.contains("invalid token ID") => bad += 1,
+                        Err(error) if error.message.contains("non-finite gradient") => large += 1,
+                        Err(_) => (),
+                    }
+                }
+            }
+        }
+    }
+    assert!(good > 50 && bad > 50 && large > 3, "{good} {bad} {large}");
+}
+
 fn source((body, target): (&str, char), real: &str) -> String {
     let result = if target == 'y' { "n p" } else { "m n" };
     format!(
@@ -79,9 +205,8 @@ fn reverse_kernels_match_the_oracle_on_values_and_failures() {
     let mut backward = 0;
     for &case in REVERSE {
         let real = source(case, "Real");
-        // Binary32 exponentials stay outside the native subset, and the
-        // language has no F32 `layerNorm` over another axis.
-        let single = (!["softmax", "layerNorm 0", "attention", "exp"]
+        // The language has no F32 form of these.
+        let single = (!["softmax 0", "layerNorm 0", "attention", "exp"]
             .iter()
             .any(|name| case.0.contains(name)))
         .then(|| source(case, "F32"));

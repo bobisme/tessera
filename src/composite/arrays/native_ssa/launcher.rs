@@ -178,7 +178,7 @@ impl NativeArray<'_> {
                         append_count(&mut bytes, site.0)?;
                         let sample = usize::MAX.to_string();
                         let marker = match lanes {
-                            0 => "",
+                            0 | &Layout::TOKEN => "",
                             1 => &sample,
                             _ => array_wire::DETAIL,
                         };
@@ -339,7 +339,18 @@ impl NativeArray<'_> {
                 }
             }
         }
-        Launcher::array(self.module.functions.len(), maps, bytes)
+        // A lifted body takes its extents from slots, so steps show them all.
+        let entry = self.steps.iter().any(|step| match step {
+            StepAction::Reshape { axes, .. } => axes.iter().any(|axis| match axis {
+                ViewAxis::Entry(_) => true,
+                ViewAxis::Product(factors) => factors
+                    .iter()
+                    .any(|factor| matches!(factor, ViewFactor::Entry(_))),
+                _ => false,
+            }),
+            _ => false,
+        });
+        Launcher::array(self.module.functions.len(), maps, entry, bytes)
     }
 }
 
@@ -372,6 +383,10 @@ fn view_axes(bytes: &mut Vec<u8>, axes: &[ViewAxis]) -> Result<(), ExecutionFail
                 append_count(bytes, *slot)?;
                 bytes.push(*axis as u8);
             }
+            ViewAxis::Entry(name) => {
+                bytes.push(4);
+                append_text(bytes, name)?;
+            }
             ViewAxis::Product(factors) => {
                 bytes.push(3);
                 bytes.push(factors.len() as u8);
@@ -385,6 +400,10 @@ fn view_axes(bytes: &mut Vec<u8>, axes: &[ViewAxis]) -> Result<(), ExecutionFail
                             bytes.push(2);
                             append_count(bytes, *slot)?;
                             bytes.push(*axis as u8);
+                        }
+                        ViewFactor::Entry(name) => {
+                            bytes.push(3);
+                            append_text(bytes, name)?;
                         }
                     }
                 }

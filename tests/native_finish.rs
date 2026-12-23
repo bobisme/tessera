@@ -15,9 +15,10 @@ mod link_audit;
 
 use std::{
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 use tessera::native_link::{check_image, finish_image};
 
@@ -144,6 +145,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
         "exponent.tes",
         "main(xs) : Vec Real n → Vec Real n ← exp xs\n",
     );
+    let entropy = package.source("entropy.tes", ENTROPY);
     let words = Path::new(ROOT).join("examples/std-word-count.tes");
     let tasks = Path::new(ROOT).join("tests/fixtures/tasks");
     let pair = tasks.join("concurrent-pair.tes");
@@ -153,6 +155,7 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
     for (source, flags) in [
         (&fallible, &[][..]),
         (&exponent, &[]),
+        (&entropy, &[]),
         (&words, &[]),
         (&pair, &["--native-tasks"]),
         (&cancel, &["--native-tasks"]),
@@ -173,6 +176,65 @@ fn finished_programs_mean_what_a_real_linker_makes_of_them() {
                 let build = build.args(flags).env("PATH", package.path("empty"));
                 success(&build.output().unwrap());
                 assert!(read(&output) == finished, "{source:?} {backend} {linker}");
+            }
+        }
+    }
+}
+
+const ENTROPY: &str = "main(x, t) : Matrix F32 m n × Vec F32 m → Vec F32 m ← crossEntropy(x, t)\n";
+
+/// The F32 functions of libm that a program binds, with their versions.
+fn math_imports(program: &Path) -> Vec<String> {
+    let output = Command::new("nm").arg("-D").arg(program).output().unwrap();
+    success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let symbols = text.lines().filter_map(|line| line.split(' ').next_back());
+    let known = ["expf@", "logf@"];
+    let mut found: Vec<_> = symbols
+        .filter(|symbol| known.iter().any(|name| symbol.starts_with(name)))
+        .map(str::to_owned)
+        .collect();
+    found.sort();
+    found
+}
+
+/// glibc has two versions of `expf` and `logf`. With every linker, a program
+/// must bind the ones that the interpreter binds. Those can be indirect
+/// functions, which the loader resolves at start under `-z now`.
+#[test]
+fn f32_math_binds_the_functions_of_the_interpreter() {
+    let package = Package::new();
+    let source = package.source("entropy.tes", ENTROPY);
+    let expected = ["expf@GLIBC_2.27", "logf@GLIBC_2.27"];
+    assert_eq!(math_imports(Path::new(TESSERA)), expected);
+    let run = |command: &mut Command| {
+        let mut child = command
+            .args(["--dims", "m=2,n=3"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(b"0.5 -1.25 3 100 -3e38 99 2 1").unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        success(&output);
+        output.stdout
+    };
+    let mut reference = Command::new(TESSERA);
+    let reference = run(reference.arg("run").arg(&source).arg("-"));
+    let mut linkers = vec!["system", "builtin"];
+    linkers.extend(mold().then_some("mold"));
+    for backend in distribution::llvm_helper::backends() {
+        for linker in &linkers {
+            let output = package.path(&format!("entropy-{backend}-{linker}"));
+            let mut build = package.build(&source, &output, linker, backend);
+            success(&build.output().unwrap());
+            assert_eq!(math_imports(&output), expected, "{backend} {linker}");
+            for now in ["", "1"] {
+                let mut program = Command::new(&output);
+                assert_eq!(run(program.env("LD_BIND_NOW", now)), reference);
             }
         }
     }

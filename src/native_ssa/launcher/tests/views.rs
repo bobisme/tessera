@@ -525,12 +525,12 @@ fn fused_region_consumes_flattened_shape_and_keeps_reuse_disabled() {
 }
 
 #[test]
-fn unsupported_reverse_rule_is_refused_before_native_entry() {
+fn gradient_through_an_unsupported_operation_is_refused_before_native_entry() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     fs::write(
         &entry,
-        "main(x,ids) : Matrix F32 v d × Vec F32 t → Matrix F32 v d ← grad(sum (embedding(x,ids)),x)\n",
+        "main(x) : Matrix F32 v d → Matrix F32 v d ← grad(sum ((x → sign) × x),x)\n",
     )
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
@@ -540,8 +540,7 @@ fn unsupported_reverse_rule_is_refused_before_native_entry() {
         })
         .unwrap_err();
     assert_eq!(error.class, FailureClass::UnsupportedTarget);
-    assert_eq!(error.operation.as_deref(), Some("embedding"));
-    assert!(error.message.contains("reverse rule"), "{error}");
+    assert_eq!(error.operation.as_deref(), Some("sign"));
 }
 
 #[test]

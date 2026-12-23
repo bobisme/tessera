@@ -27,6 +27,7 @@ pub(crate) struct Launcher {
     entry: FunctionId,
     array_functions: Option<usize>,
     array_maps: bool,
+    entry_axes: bool,
     text: bool,
     snapshots: bool,
     flat: bool,
@@ -240,6 +241,7 @@ impl Launcher {
             bytes,
             array_functions: None,
             array_maps: false,
+            entry_axes: false,
             text,
             snapshots,
             flat: false,
@@ -253,6 +255,7 @@ impl Launcher {
     pub(crate) fn array(
         functions: usize,
         maps: bool,
+        entry_axes: bool,
         bytes: Vec<u8>,
     ) -> Result<Self, ExecutionFailure> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
@@ -262,6 +265,7 @@ impl Launcher {
             entry: FunctionId(0),
             array_functions: Some(functions),
             array_maps: maps,
+            entry_axes,
             bytes,
             text: false,
             snapshots: false,
@@ -275,6 +279,10 @@ impl Launcher {
 
     pub(crate) fn uses_array_maps(&self) -> bool {
         self.array_maps
+    }
+
+    pub(crate) fn uses_entry_axes(&self) -> bool {
+        self.entry_axes
     }
 
     pub(crate) fn uses_text(&self) -> bool {

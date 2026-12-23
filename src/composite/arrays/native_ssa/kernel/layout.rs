@@ -110,6 +110,8 @@ pub(in super::super) struct Definition<'a> {
     pub(in super::super) ranks: &'a [usize],
     pub(in super::super) roles: &'a Roles,
     pub(in super::super) mixed: Option<Mixed<'a>>,
+    /// Whether the kernel reads token IDs that nothing has checked yet.
+    pub(in super::super) tokens: bool,
 }
 
 /// Define a function and record the storage contract its roles imply. The
@@ -128,6 +130,7 @@ pub(super) fn define(
         ranks,
         roles,
         mixed,
+        tokens,
     } = definition;
     let origin = module.add_origin(origin);
     let mut site = |class, message: Option<&str>| {
@@ -145,7 +148,9 @@ pub(super) fn define(
             FailureClass::Diagnostic,
             Some("invalid native array kernel extent or bounds"),
         )?),
-        token: None,
+        token: tokens
+            .then(|| site(FailureClass::Bounds, None))
+            .transpose()?,
     };
     let cell = |arg: &Arg| match (mixed, arg) {
         (Some(mixed), Arg::Primal(slot)) => mixed.slots[*slot],
@@ -223,6 +228,9 @@ pub(in super::super) enum Forward<'a> {
     },
     /// Uses one scratch row with a cell per key.
     Attention([usize; 3]),
+    Causal(usize),
+    /// Scores by row and class, and a label per row.
+    CrossEntropy(usize, usize),
 }
 
 pub(in super::super) fn compile(
@@ -245,6 +253,8 @@ pub(in super::super) fn compile(
                 layer,
             } => b.normalize(frame, source, axis, layer),
             Forward::Attention(slots) => b.attention(frame, slots),
+            Forward::Causal(source) => b.causal(frame, source),
+            Forward::CrossEntropy(source, labels) => b.cross_entropy(frame, source, labels),
         }
         .map(|()| vec![])
     })
@@ -393,10 +403,92 @@ impl LoopBuilder<'_, '_> {
                     .map(drop)
             } else if layer {
                 b.layer_lane(count, (output, base, step), read).map(drop)
+            } else if frame.element == Scalar::F32 {
+                b.softmax_lane32(count, (output, base, step), read)
             } else {
                 b.softmax_lane(count, (output, base, step), read)
             }
         })
+    }
+
+    /// Visit the rows of square matrices as `(offset, visible cells)`: row
+    /// `i` of each matrix shows its first `i + 1` cells.
+    pub(super) fn causal_rows(
+        &mut self,
+        extents: &[ValueId],
+        strides: &[ValueId],
+        mut body: impl FnMut(&mut Self, ValueId, ValueId) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let h = extents.len() - 2;
+        self.same_extent(extents[h], extents[h + 1])?;
+        let steps: Vec<_> = strides[..h].iter().copied().map(Some).collect();
+        let origin = self.int(0)?;
+        let one = self.int(1)?;
+        self.each(&axes(&extents[..h], &[steps]), &[origin], |b, at| {
+            b.fold(extents[h], None, |b, row, _| {
+                let base = b.offset(at[0], row, strides[h])?;
+                let visible = b.one(Op::WrapAdd(row, one))?;
+                body(b, base, visible).map(|()| None)
+            })
+            .map(drop)
+        })
+    }
+
+    /// The buffer starts zeroed, so the hidden cells already hold +0.
+    fn causal(&mut self, frame: &Frame<'_>, source: usize) -> Result<(), Error> {
+        let output = frame.value(Arg::Output);
+        let input = frame.primal(source);
+        let extents = frame.extents(source);
+        let strides = self.strides(&extents, frame.buffers(source).into_iter().chain([output]))?;
+        let unit = self.int(1)?;
+        self.causal_rows(&extents, &strides, |b, base, visible| {
+            b.softmax_lane32(visible, (output, base, unit), |b, i| {
+                let at = b.one(Op::WrapAdd(base, i))?;
+                b.read(input, at)
+            })
+        })
+    }
+
+    fn cross_entropy(
+        &mut self,
+        frame: &Frame<'_>,
+        source: usize,
+        labels: usize,
+    ) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let site = self.sites.arithmetic.unwrap();
+        let token = self.sites.token.unwrap();
+        let output = frame.value(Arg::Output);
+        let (input, ids) = (frame.primal(source), frame.primal(labels));
+        let extents = frame.extents(source);
+        let strides = self.strides(&extents, frame.buffers(source))?;
+        self.strides(
+            &extents[..1],
+            frame.buffers(labels).into_iter().chain([output]),
+        )?;
+        let width = extents[1];
+        let zero = self.number(Scalar::F32, 0.)?;
+        self.fold(extents[0], None, |b, row, _| {
+            let label = b.token(ids, row, width, token)?;
+            let base = b.one(Op::WrapMul(row, strides[0]))?;
+            let read = |b: &mut Self, i| {
+                let at = b.one(Op::WrapAdd(base, i))?;
+                b.read(input, at)
+            };
+            let max = b.largest(Scalar::F32, width, &read)?;
+            let total = b.total(width, Type::F32, zero, |b, i, total| {
+                let x = read(b, i)?;
+                let weight = b.weight32(x, max)?;
+                b.calc(Math::Add, total, weight, bounds)
+            })?;
+            // The total is at least 1, so its logarithm is finite.
+            let log = b.flagged(Op::CheckedLog(total), bounds)?;
+            let score = read(b, label)?;
+            let gap = b.calc(Math::Sub, max, score, site)?;
+            let loss = b.calc(Math::Add, gap, log, site)?;
+            b.put(output, row, loss).map(|()| None)
+        })
+        .map(drop)
     }
 
     /// Scaled scores of one query against every key, normalized in `row`.

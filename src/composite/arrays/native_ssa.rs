@@ -231,7 +231,7 @@ impl<'a> NativeArray<'a> {
                     );
                 }
                 let axes = axes.iter().map(|axis| reshape::bind_axis(plan, step, index, axis))
-                    .collect::<Option<Vec<_>>>().ok_or_else(|| entry.refuse(index, "reshape axes require fixed dimensions, one inferred axis, or direct prior shape witnesses"))?;
+                    .collect::<Option<Vec<_>>>().ok_or_else(|| entry.refuse(index, "reshape axes require fixed dimensions, one inferred axis, dimensions of the entry, or direct prior shape witnesses"))?;
                 entry.steps.push(StepAction::Reshape {
                     source: step.src,
                     axes,
@@ -512,6 +512,7 @@ impl<'a> NativeArray<'a> {
                         shape: vec![count],
                         elements: 0..count,
                     }],
+                    env: Bindings::new(),
                 }
             }
         };
@@ -548,6 +549,7 @@ impl<'a> NativeArray<'a> {
                 self.bind_flat(*len, "")?;
                 bind::InputBinding {
                     inputs: vec![layout],
+                    env: Bindings::new(),
                 }
             }
         };
@@ -799,7 +801,7 @@ impl BoundArray<'_, '_> {
                 StepAction::Reshape { source, axes } => {
                     let len = volume_checked(&shapes[*source])
                         .map_err(|error| entry.array_failure(index, error))?;
-                    let axes = view_ops::resolve_axes(axes, &shapes)
+                    let axes = view_ops::resolve_axes(axes, &shapes, &self.binding.env)
                         .ok_or_else(protocol_error)?
                         .map_err(|error| entry.array_failure(index, error))?;
                     let shape = view_ops::reshape_dimensions(len, &axes)
@@ -1044,12 +1046,9 @@ fn ranked_kernel(
             let rank = plan.slots[index + 1].len();
             (Kernel::Binary { math, dense, rank }, vec![step.src, rhs])
         }
-        // The reference evaluates F32 `exp` in binary64, checks finiteness
-        // there and then narrows; the SSA core has no narrowing conversion.
+        // The language itself refuses this one.
         Unary("exp") if element != ssa::Scalar::F64 => {
-            return Err(
-                "only Real exp is supported; F32 exp needs binary64 evaluation and narrowing",
-            );
+            return Err("only Real exp is supported");
         }
         Unary("exp") => (
             Kernel::Exp {
