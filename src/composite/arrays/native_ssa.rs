@@ -199,15 +199,11 @@ impl<'a> NativeArray<'a> {
             plan.structured.then_some(&plan.result_layout),
             "arrays",
         )?;
-        if plan
-            .inputs
-            .iter()
-            .any(|input| input.range.is_some() || input.shape.len() > 8)
-            || plan.slots.iter().any(|shape| shape.len() > 8)
-        {
+        let shapes = plan.inputs.iter().map(|input| &input.shape);
+        if shapes.chain(&plan.slots).any(|shape| shape.len() > 8) {
             return Err(unsupported(
                 "entry",
-                "native arrays require unrefined inputs and rank at most eight",
+                "native arrays require rank at most eight",
             ));
         }
         let element = match plan.precision() {
@@ -478,13 +474,14 @@ impl<'a> NativeArray<'a> {
                 "the in-process kernel runner does not check contract clauses",
             ));
         }
-        if let Source::Vector(_, input) = self.source
-            && (input.range.is_some()
-                || self
-                    .steps
-                    .iter()
-                    .any(|step| matches!(step, StepAction::Layout(_))))
-        {
+        let refused = match self.source {
+            Source::Ranked(plan) => plan.inputs.iter().any(|input| input.range.is_some()),
+            Source::Vector(_, input) => {
+                input.range.is_some()
+                    || (self.steps.iter()).any(|step| matches!(step, StepAction::Layout(_)))
+            }
+        };
+        if refused {
             return Err(unsupported(
                 "run",
                 "the in-process kernel runner does not check refined inputs \

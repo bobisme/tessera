@@ -454,6 +454,7 @@ fn number_axes<'a>(params: &'a [Layout<'_>]) -> Option<Numbers<'a>> {
             Layout::Array(extents, storage) => {
                 let whole = match typed(storage).1 {
                     Layout::Leaf(kind) => whole(*kind)?,
+                    Layout::Range(..) => true,
                     Layout::Collection(Container::Sequence, item) => match typed(item).1 {
                         Layout::Leaf(kind) => whole(*kind)?,
                         Layout::Range(..) => true,
@@ -660,6 +661,30 @@ fn fixed_extent(extent: &Layout<'_>) -> Option<u64> {
     }
 }
 
+/// An Int with bounds, whose type has this name.
+fn bounded(
+    name: &str,
+    bounds: std::ops::RangeInclusive<i64>,
+    value: &Value,
+) -> Result<i64, String> {
+    let value = value.as_i64().filter(|value| bounds.contains(value));
+    value.ok_or_else(|| format!("expected {name}"))
+}
+
+/// The cells of an array of Int, with or without bounds. `None` for any other
+/// element.
+fn admit_integers<'v>(
+    storage: &Layout<'_>,
+    cells: impl Iterator<Item = &'v Value>,
+) -> Option<Result<Vec<i64>, String>> {
+    let (name, item) = typed(storage);
+    Some(match item {
+        Layout::Leaf(Kind::Sequence) => cells.map(integer).collect(),
+        Layout::Range(min, max) => cells.map(|cell| bounded(name, *min..=*max, cell)).collect(),
+        _ => return None,
+    })
+}
+
 /// Admit the cells of an array as the `Seq` that stores them. Only a sequence
 /// numbers the element that it refuses.
 fn admit_cells(
@@ -737,8 +762,7 @@ fn admit_value(
         (Layout::Leaf(kind), value) => admit(*kind, value, args, spans)?,
         (Layout::Unit, Value::Null) => {}
         (Layout::Range(min, max), value) => {
-            let value = value.as_i64().filter(|value| (min..=max).contains(&value));
-            args.push(value.ok_or_else(expected)? as u64);
+            args.push(bounded(name, *min..=*max, value)? as u64);
         }
         (Layout::Vector(extent), value) => {
             let items = array_items(*extent, value)?;
@@ -749,21 +773,23 @@ fn admit_value(
         }
         (Layout::Array(extents, storage), value) => {
             let extents: Vec<_> = extents.iter().map(fixed_extent).collect();
+            let mut admit_words = |words: Vec<i64>, args: &mut Vec<u64>| {
+                args.extend([words.as_ptr() as u64, words.len() as u64]);
+                spans.push(Input::Words(words));
+            };
             if let [extent] = extents[..] {
                 let items = array_items(extent, value)?;
-                admit_cells(storage, value, args, spans)?;
+                match admit_integers(storage, items.iter()) {
+                    Some(words) => admit_words(words?, args),
+                    None => admit_cells(storage, value, args, spans)?,
+                }
                 check_volume(&[items.len()])?;
             } else {
                 let mut cells = Vec::new();
                 let shape = walk_axes(&extents, value, &mut cells);
                 // A bad cell that the walk has met comes before what ended it.
-                if let Layout::Leaf(Kind::Sequence) = **storage {
-                    let words = cells
-                        .into_iter()
-                        .map(integer)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    args.extend([words.as_ptr() as u64, words.len() as u64]);
-                    spans.push(Input::Words(words));
+                if let Some(words) = admit_integers(storage, cells.iter().copied()) {
+                    admit_words(words?, args);
                 } else {
                     let cells = Value::Array(cells.into_iter().cloned().collect());
                     admit_cells(storage, &cells, args, spans)?;

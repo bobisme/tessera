@@ -1135,7 +1135,6 @@ fn the_rest_is_refused() {
     let packaged = Packaged::new();
     let input = "[[[1,2]],\"s\"]";
     let rows = "cannot loop over the rows of a matrix yet; loop over the row numbers and index the matrix (bn-f1mlw)";
-    let bounds = |ty: &str, seq: &str| format!("a {ty} argument yet; take a {seq} instead");
     let cases = [
         (
             "loop",
@@ -1166,18 +1165,6 @@ fn the_rest_is_refused() {
             "count(x) : Seq (Seq Int) → Int ← length(x)\nmain(m, s) : Matrix Int _ _ × String → Int ← count(m)\n",
             "array to Seq",
             "only a one-dimensional array can be read as a Seq without a copy".into(),
-        ),
-        (
-            "bytes",
-            "main(m, s) : Matrix Byte _ _ × String → String ← s\n",
-            "launcher",
-            bounds("Matrix Byte _ _", "Seq (Seq Byte)"),
-        ),
-        (
-            "digits",
-            "main(m, s) : Matrix Int[0..9] 1 2 × String → String ← s\n",
-            "launcher",
-            bounds("Matrix Int[0..9] 1 2", "Seq (Seq Int[0..9])"),
         ),
     ];
     for (name, source, operation, message) in cases {

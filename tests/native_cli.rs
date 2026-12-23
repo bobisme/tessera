@@ -811,6 +811,22 @@ fn array_maps(packaged: &Packaged, backend: &str, path: &Path) {
     let refused = "does not advertise reshapes to a factor of an input axis";
     let programs = [("factor", factor, "", refused), ("direct", direct, "", "")];
     bytes::older_package(packaged.root(), backend, path, "entry-axes", &programs);
+    let ranked = "f(x) : Matrix UInt8 m n → Vec Int m ← x → sumAxis 1\n";
+    let vector = "main(a, s) : Vec Byte _ × String → Int ← length(a)\n";
+    let nested = "main(r, s) : ⟨m: Matrix Int[0..9] _ _⟩ × String → Int ← length(r.m)\n";
+    // These had their bounds checked before the feature.
+    let sum = "f(x) : Vec UInt8 n → Int ← sum x\n";
+    let seq = "main(a, s) : Seq Byte × String → (Vec Byte _, Byte) ← (stack(a), a[0])\n";
+    let refused = "does not advertise array arguments whose items have bounds";
+    let programs = [
+        ("ranked", ranked, "", refused),
+        ("vector", vector, "", refused),
+        ("nested", nested, "", refused),
+        ("sum", sum, "", ""),
+        ("seq", seq, "", ""),
+        ("plain", plain, "", ""),
+    ];
+    bytes::older_package(packaged.root(), backend, path, "array-bounds", &programs);
 }
 
 fn moved_values(packaged: &Packaged, backend: &str, path: &Path) {

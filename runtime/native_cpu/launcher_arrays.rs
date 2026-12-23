@@ -287,7 +287,8 @@ fn admit<'r, T: Cell>(
     index: usize,
 ) -> Result<Value<'r, T>, Failure<'static>> {
     let value = inputs.get(index).ok_or_else(protocol)?;
-    T::validate(value.cells.as_ref(), None)
+    let bounds = *program.bounds.get(index).ok_or_else(protocol)?;
+    T::validate(value.cells.as_ref(), bounds)
         .map_err(|error| tensor_failure(&program.input_error, error))?;
     Ok(Value {
         cells: Cow::Borrowed(value.cells.as_ref()),

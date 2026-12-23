@@ -88,24 +88,21 @@ impl Layouts<'_> {
             Kind::Seq(item) => Value::Collection(Container::Sequence, child(item)?.into()),
             // Any other array has the storage of a `Seq` of its element.
             Kind::Dense(item, shape) => {
-                let element = item.as_ref();
-                let element = match element {
-                    // The launcher would have to check the bounds (bn-2uma1).
-                    Kind::Int(Some(_)) if self.argument => {
-                        let nested = |item, _: &_| Kind::seq(item);
-                        let seq = shape.iter().fold(element.clone(), nested);
-                        return Err(refuse(format!(
-                            "native builds cannot check the bounds of the items of a {kind} argument yet; take a {seq} instead"
-                        )));
+                let storage = match item.as_ref() {
+                    // The launcher compares each item with the bounds.
+                    Kind::Int(Some(_)) if self.argument => child(item)?,
+                    element => {
+                        let element = match element {
+                            Kind::Int(_) => Kind::INT,
+                            element => element.clone(),
+                        };
+                        let plain = Self {
+                            argument: false,
+                            ..self
+                        };
+                        plain.value(&Kind::seq(element), depth + 1)?
                     }
-                    Kind::Int(_) => Kind::INT,
-                    element => element.clone(),
                 };
-                let plain = Self {
-                    argument: false,
-                    ..self
-                };
-                let storage = plain.value(&Kind::seq(element), depth + 1)?;
                 if !self.argument && shape.len() == 1 {
                     return Ok(storage);
                 }

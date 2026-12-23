@@ -146,3 +146,58 @@ fn fused_regions_keep_published_fields_materialized() {
         })
         .unwrap();
 }
+
+/// The bounds of ranked inputs follow the shapes, and a program without them
+/// has the encoding from before the feature.
+#[test]
+fn bounds_of_ranked_inputs_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |source: &str, test: &dyn Fn(&[u8], &str)| {
+        let entry = dir.path().join("bounds.tes");
+        fs::write(&entry, source).unwrap();
+        let linked = Project::load(&entry).unwrap().link().unwrap();
+        linked
+            .with_native_launcher(false, true, |module, launcher, barriers| {
+                let mut explanation = String::new();
+                (launcher.explain(module, false, barriers, &mut explanation)).unwrap();
+                test(&launcher.bytes, &explanation);
+            })
+            .unwrap();
+    };
+    // The element is byte 8 and the kind of the inputs byte 9.
+    let kind = array_wire::MAGIC.len() + 1;
+    let source = "f(x, y) : Matrix UInt8 m n × Matrix Int m n → Matrix Int m n ← x + y\n";
+    check(source, &|bytes, explanation| {
+        let program = array_wire::Array::decode(bytes).unwrap();
+        assert_eq!(program.bounds, [Some((0, 255)), None]);
+        assert!(!program.vector && bytes[kind] == 4);
+        assert!(explanation.contains("admit input=0 result-slot=0 bounds=0..255\n"));
+        assert!(explanation.contains("admit input=1\n"), "{explanation}");
+        for end in 0..bytes.len() {
+            assert!(array_wire::Array::decode(&bytes[..end]).is_none(), "{end}");
+        }
+        let table = [&[1][..], &0i64.to_le_bytes(), &255i64.to_le_bytes(), &[0]].concat();
+        let at = bytes.windows(table.len()).position(|w| w == table).unwrap();
+        let with = |kind_of: u8, element: u8, table: &[u8]| {
+            let mut changed = [&bytes[..at], table, &bytes[at + 18..]].concat();
+            changed[kind - 1] = element;
+            changed[kind] = kind_of;
+            array_wire::Array::decode(&changed).is_some()
+        };
+        let int = wire::Kind::I64 as u8;
+        assert!(with(4, int, &table));
+        // No input has bounds, a flag that is neither, a missing entry, a
+        // header that announces none, and items that are not Ints.
+        assert!(with(0, int, &[]));
+        assert!(!with(4, int, &[0, 0]));
+        assert!(!with(4, int, &[&[2], &table[1..]].concat()));
+        assert!(!with(4, int, &table[..17]));
+        assert!(!with(0, int, &table));
+        assert!(!with(4, wire::Kind::F64 as u8, &table));
+    });
+    check(&source.replace("UInt8", "Int"), &|bytes, explanation| {
+        let program = array_wire::Array::decode(bytes).unwrap();
+        assert_eq!(program.bounds, [None, None]);
+        assert!(bytes[kind] == 0 && !explanation.contains("bounds="));
+    });
+}

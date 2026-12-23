@@ -364,41 +364,185 @@ main(b, t) : Vec Bool n × ⟨t: Vec String n⟩ → Int ←
     assert!(runs[1..].iter().all(|run| run.stdout.is_empty()));
 }
 
-/// The launcher cannot compare the items of these with their bounds yet
-/// (bn-2uma1). A `Seq` of the same items is the way round.
+/// Items with bounds are checked as a scalar argument of their type is, without
+/// an element number, after the lengths that come before them (bn-2uma1).
 #[test]
-fn bounded_elements_are_refused() {
-    let packaged = Packaged::new();
-    let field = "⟨a: Vec Int[0..9] n ∥ s: String⟩";
-    let cases = [
+fn bounded_elements_match() {
+    // An element type, its bounds, and one past each.
+    let elements = [
+        ("Byte", ["0", "255"], ["-1", "256"]),
+        ("UInt8", ["0", "255"], ["-1", "256"]),
+        ("Int[-3..9]", ["-3", "9"], ["-4", "10"]),
         (
-            "bytes",
-            "Vec Byte _",
-            "[3]",
-            "of a Vec Byte _ argument yet; take a Seq Byte instead",
-        ),
-        (
-            "digits",
-            field,
-            r#"{"a":[3],"s":"s"}"#,
-            "Vec Int[0..9] _ argument yet; take a Seq Int[0..9] instead",
+            "Int[-9223372036854775807..9223372036854775806]",
+            ["-9223372036854775807", "9223372036854775806"],
+            ["-9223372036854775808", "9223372036854775807"],
         ),
     ];
-    for (name, ty, value, message) in cases {
-        let source = format!("main(a, s) : {ty} × String → String ← s\n");
-        let program = packaged.program(name, &source);
-        packaged.refuses(
-            &program,
-            ("", &format!(r#"[{value},"s"]"#)),
-            ("launcher", message),
+    let packaged = Packaged::new();
+    each(&elements, |&(element, [low, high], [below, above])| {
+        let name = |place: &str| format!("{place}-{}", element.replace(['[', ']', '.'], ""));
+        let compare = |place: &str, source: &str, inputs: &[String]| {
+            let name = name(place);
+            let program = packaged.program(&name, &source.replace("ITEM", element));
+            let cases: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+            packaged.compare(&program, &cases)
+        };
+        let runs = compare(
+            "vector",
+            "main(a, b, s) : Vec ITEM n × Vec Int n × String → (Vec ITEM n, Vec Int _, Int, String) ← (a, a → sort, sum(b), s)\n",
+            &[
+                format!("[[{low},{high},0],[1,2,3],\"s\"]"),
+                "[[],[],\"s\"]".into(),
+                format!("[[0,{below}],[1,2],\"s\"]"),
+                format!("[[{above},0],[1,2],\"s\"]"),
+                format!("[[{above}],[1,2],\"s\"]"),
+                format!("[[{above}],[\"x\"],\"s\"]"),
+                format!("[[0],[\"x\"],{above}]"),
+                format!("[[0,1.5,{above}],[1,2,3],\"s\"]"),
+                "[[9223372036854775808],[1],\"s\"]".into(),
+                "[[null],[1],\"s\"]".into(),
+                "[5,[1],\"s\"]".into(),
+            ],
         );
-    }
-    let source = "main(a, s) : Seq Byte × String → (Seq Byte, String) ← (a, s)\n";
-    let inputs = [r#"[[0,255],"s"]"#, r#"[[256],"s"]"#, r#"[[-1],"s"]"#];
-    packaged.compare(
-        &packaged.program("seq", source),
-        &inputs.map(|input| ("", input)),
-    );
+        assert!(runs[0].status.success() && runs[1].status.success());
+        let message = diagnostic(&runs[2])["message"].to_string();
+        // UInt8 is another name of Byte.
+        let expected = format!("argument 1: expected {}", element.replace("UInt8", "Byte"));
+        assert!(message.contains(&expected), "{message}");
+        // The shape and the cells are read together, axis by axis.
+        let runs = compare(
+            "matrix",
+            "main(m, s) : Matrix ITEM r 2 × String → (Matrix ITEM r 2, Int, String) ← (m, length(m), s)\n",
+            &[
+                format!("[[[{low},{high}],[0,0]],\"s\"]"),
+                "[[],\"s\"]".into(),
+                format!("[[[0,0],[0,{above}]],\"s\"]"),
+                format!("[[[0,{below}],[0]],\"s\"]"),
+                format!("[[[0],[{above}]],\"s\"]"),
+                format!("[[[0,0],[{above},0,0]],\"s\"]"),
+                "[[[0,0],5],\"s\"]".into(),
+            ],
+        );
+        assert!(runs[0].status.success() && runs[1].status.success());
+        assert!(runs[2..].iter().all(|run| !run.status.success()));
+        // A field, an item of a sequence, and an option that may be absent.
+        let runs = compare(
+            "nested",
+            "main(r, q, o) : ⟨a: Vec ITEM _ ∥ s: String⟩ × Seq (Array ITEM [_,1,1]) × Option (Vec ITEM 1) → (Vec ITEM _, Seq (Array ITEM [_,1,1]), Option (Vec ITEM 1)) ← (r.a, q, o)\n",
+            &[
+                format!(r#"[{{"a":[{low}],"s":""}},[[[[{high}]]],[]],{{"some":[0]}}]"#),
+                r#"[{"a":[],"s":""},[],null]"#.into(),
+                format!(r#"[{{"a":[{above}],"s":""}},[[[[{above}]]]],null]"#),
+                format!(r#"[{{"a":[0],"s":""}},[[[[0]]],[[[{below}]]]],{{"some":[{above}]}}]"#),
+                format!(r#"[{{"a":[0],"s":""}},[],{{"some":[{above}]}}]"#),
+            ],
+        );
+        assert!(runs[0].status.success() && runs[1].status.success());
+        assert!(runs[2..].iter().all(|run| !run.status.success()));
+    });
+    // Numbers without a list, and lengths from --dims.
+    let source = "main(a, k) : Vec Byte n × Int → (Vec Byte n, Int) ← (a, k)\n";
+    let program = packaged.program("plain", source);
+    let cases = [
+        ("n=2", "1 255 7"),
+        ("", "1 255 7"),
+        ("n=2", "1 256 7"),
+        ("n=2", "1 -1 256"),
+        ("n=2", "1 256"),
+        ("n=3", "[[1,256],7]"),
+    ];
+    packaged.compare(&program, &cases);
+}
+
+/// An array program compares each input with its bounds where it admits it:
+/// after every word and the shapes, in the order of the inputs, and before the
+/// guards that follow (bn-3au77).
+#[test]
+fn ranked_inputs_with_bounds_match() {
+    const WIDE: &str = "Int[-9223372036854775807..9223372036854775806]";
+    let packaged = Packaged::new();
+    let sums = "main(a, b, c) : Matrix UInt8 m n × Matrix Int n n × Array Int[-3..9] [n,1] → ⟨rows: Vec Int m ∥ all: Int⟩ ←\n  ⟨rows: a → sumAxis 1 ∥ all: sum b + sum c⟩\n";
+    let sums = sums.replace("Array Int[-3..9] [n,1]", "Matrix Int[-3..9] n 1");
+    let guard = "main(a, b) : Matrix UInt8 m n × Matrix Int[-1..1] p q → Matrix Int m q ← a @ (b → reshape [n,q])\n";
+    let wide = format!("main(a) : Matrix {WIDE} m n → Vec Int m ← a → sumAxis 1\n");
+    let programs: [(&str, &str, &[(&str, &str)]); 3] = [
+        (
+            "sums",
+            &sums,
+            &[
+                ("m=2,n=1", "0 255 -7 -3"),
+                ("m=1,n=1", "7 300 9"),
+                ("m=0,n=0", ""),
+                ("m=2,n=1", "0 256 -7 -3"),
+                ("m=2,n=1", "-1 0 -7 10"),
+                ("m=2,n=1", "0 0 -7 -4"),
+                ("m=2,n=1", "0 0 -7 10"),
+                // The count comes before the bounds, and overflow after them.
+                ("m=2,n=1", "0 256 -7"),
+                ("m=1,n=1", "0 9223372036854775807 9"),
+                ("m=1,n=1", "0 9223372036854775807 10"),
+                ("", "0 256 -7 -3"),
+                ("k=1", "0 256 -7 -3"),
+            ],
+        ),
+        (
+            "guard",
+            guard,
+            &[
+                ("m=1,n=1,p=1,q=1", "9 1"),
+                ("m=1,n=1,p=2,q=2", "9 1 1 0 1"),
+                ("m=1,n=1,p=2,q=2", "300 1 1 0 1"),
+                ("m=1,n=1,p=2,q=2", "9 1 1 0 2"),
+                ("m=1,n=1,p=2,q=2", "300 1 1 0 2"),
+            ],
+        ),
+        (
+            "wide",
+            &wide,
+            &[
+                ("m=1,n=1", "9223372036854775806"),
+                ("m=1,n=1", "-9223372036854775807"),
+                ("m=1,n=1", "9223372036854775807"),
+                ("m=1,n=1", "-9223372036854775808"),
+                ("m=1,n=2", "9223372036854775806 9"),
+            ],
+        ),
+    ];
+    each(&programs, |&(name, source, cases)| {
+        let runs = packaged.compare(&packaged.program(name, source), cases);
+        assert!(runs[0].status.success(), "{name}: {:?}", runs[0]);
+        let refused = runs.iter().filter(|run| !run.status.success());
+        let bounds = refused.filter(|run| {
+            let failure = diagnostic(run);
+            failure["message"]
+                .as_str()
+                .unwrap()
+                .contains("input outside [")
+                && failure["class"] == "precondition"
+                && failure["operation"] == "input"
+        });
+        assert!(bounds.count() >= 2, "{name}");
+    });
+    // Stock Rust has other words for a word that is no Int.
+    let mut program = packaged.program("words", &sums);
+    program.stock = false;
+    let cases = [
+        ("m=2,n=1", "0 256 x -3"),
+        ("m=2,n=1", "0 x -7 10"),
+        ("m=2,n=1", "0 9223372036854775808 -7 10"),
+    ];
+    packaged.compare(&program, &cases);
+    // Fused steps start after the inputs too.
+    let source = "main(a, b) : Vec UInt8 n × Vec UInt8 n → Int ← sum ((a × b) + a)\n";
+    let mut program = packaged.program("fused", source);
+    program.fusion = true;
+    let cases = [
+        ("n=2", "1 2 3 4"),
+        ("n=2", "1 256 3 4"),
+        ("n=2", "1 2 3 256"),
+    ];
+    packaged.compare(&program, &cases);
 }
 
 /// bn-lh11r, and the way round that the message names.
@@ -609,10 +753,13 @@ fn filters_match() {
         ("bool-items", "main(v, m, s) : Seq Bool × Seq Bool × String → (Seq Bool, String) ← (filter(m, v), s)", &BOOLS),
         ("number", "main(v, k, m) : Vec Int 3 × Seq Int × Seq Bool → (Vec Int 2, Seq Int) ← (filter(m, v), k)", &KEPT),
         ("name", "main(v, k, m) : Vec Int n × Vec Int k × Seq Bool → (Vec Int k, String) ← (filter(m, v), \"\")", &KEPT),
-        // Native builds do not take arrays of Ints with bounds as arguments
-        // yet (bn-2uma1), so the program makes them.
         (
             "bytes",
+            "main(b, m, s) : Vec Byte _ × Seq Bool × String → (Vec Byte _, String) ← (filter(m, b), s)",
+            &BYTES,
+        ),
+        (
+            "stacked",
             "main(b, m, s) : Seq Byte × Seq Bool × String → (Vec Byte _, String) ← (filter(m, stack(b)), s)",
             &BYTES,
         ),

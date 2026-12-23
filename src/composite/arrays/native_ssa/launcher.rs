@@ -3,7 +3,7 @@ use super::*;
 use crate::native_ssa::launcher::{
     Launcher, append_count, append_text,
     array_wire::{self, Action},
-    json, tag,
+    json, tag, wire,
 };
 
 impl NativeArray<'_> {
@@ -36,13 +36,17 @@ impl NativeArray<'_> {
         let mut bytes = array_wire::MAGIC.to_vec();
         let mut maps = false;
         bytes.push(tag(ssa::Type::Scalar(self.element))? as u8);
+        let bounded = match self.source {
+            Source::Ranked(plan) => plan.inputs.iter().any(|input| input.range.is_some()),
+            Source::Vector(..) => false,
+        };
         let axis = match self.source {
             Source::Vector(_, input) => input.axis(),
             Source::Ranked(_) => String::new(),
         };
         let (inputs, label, shape_error, input_error) = match self.source {
             Source::Ranked(plan) => {
-                bytes.push(0);
+                bytes.push(if bounded { 4 } else { 0 });
                 (
                     plan.inputs
                         .iter()
@@ -62,8 +66,7 @@ impl NativeArray<'_> {
                     if let Some(len) = input.len {
                         bytes.extend_from_slice(&(len as u64).to_le_bytes());
                     }
-                    bytes.extend_from_slice(&lo.to_le_bytes());
-                    bytes.extend_from_slice(&hi.to_le_bytes());
+                    wire::encode_bounds(&mut bytes, (lo, hi));
                     append_text(&mut bytes, &input.element())?;
                 } else if let Some(len) = input.len {
                     bytes.push(2);
@@ -109,6 +112,16 @@ impl NativeArray<'_> {
             bytes.push(shape.len() as u8);
             for axis in shape {
                 append_text(&mut bytes, axis)?;
+            }
+        }
+        if let Source::Ranked(plan) = self.source
+            && bounded
+        {
+            for input in &plan.inputs {
+                bytes.push(u8::from(input.range.is_some()));
+                if let Some(bounds) = input.range {
+                    wire::encode_bounds(&mut bytes, bounds);
+                }
             }
         }
         append_count(&mut bytes, self.steps.len() + 1)?;
@@ -355,7 +368,8 @@ impl NativeArray<'_> {
             }),
             _ => false,
         });
-        Launcher::array(self.module.functions.len(), maps, entry, bytes)
+        let functions = self.module.functions.len();
+        Launcher::array(functions, [maps, entry, bounded], bytes)
     }
 }
 

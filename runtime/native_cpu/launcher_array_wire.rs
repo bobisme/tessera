@@ -1,6 +1,6 @@
 //! Private payload of an array launcher metadata object.
 #![allow(dead_code)]
-use super::wire::{Cursor, Kind};
+use super::wire::{Bounds, Cursor, Kind};
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN02";
 /// Advertised by a launcher that decodes [`Action::Each`] and [`Action::Stack`].
@@ -410,6 +410,8 @@ pub struct Array<'a> {
     pub shape_error: Diagnostic<'a>,
     pub input_error: Diagnostic<'a>,
     pub inputs: Vec<Vec<&'a str>>,
+    /// The bounds of the items of each input, if its type has them.
+    pub bounds: Vec<Option<Bounds>>,
     pub boundaries: Vec<Boundary<'a>>,
     pub fusions: Vec<Fusion>,
     pub contracts: Vec<Contract<'a>>,
@@ -634,6 +636,7 @@ impl<'a> Array<'a> {
             return None;
         }
         let mut vector_range = None;
+        let mut bounded = false;
         let (vector, vector_len) = match cursor.byte()? {
             0 => (false, None),
             1 => (true, None),
@@ -644,9 +647,13 @@ impl<'a> Array<'a> {
                     1 => Some(cursor.wide()?),
                     _ => return None,
                 };
-                let [lo, hi] = [cursor.wide()? as i64, cursor.wide()? as i64];
+                let (lo, hi) = cursor.bounds()?;
                 vector_range = Some((lo, hi, cursor.text()?));
                 (true, len)
+            }
+            4 if element == Kind::I64 => {
+                bounded = true;
+                (false, None)
             }
             _ => return None,
         };
@@ -669,6 +676,17 @@ impl<'a> Array<'a> {
                 (0..rank).map(|_| cursor.text()).collect::<Option<Vec<_>>>()
             })
             .collect::<Option<Vec<_>>>()?;
+        let bounds = if bounded {
+            let bounds = inputs.iter().map(|_| match cursor.byte()? {
+                0 => Some(None),
+                1 => cursor.bounds().map(Some),
+                _ => None,
+            });
+            // One encoding for each program.
+            (bounds.collect::<Option<Vec<_>>>()).filter(|all| all.iter().any(Option::is_some))?
+        } else {
+            vec![None; input_count]
+        };
         let count = cursor.number()?;
         if count == 0 || result >= count || count > cursor.0.len() {
             return None;
@@ -833,6 +851,7 @@ impl<'a> Array<'a> {
             shape_error,
             input_error,
             inputs,
+            bounds,
             boundaries,
             fusions,
             contracts,

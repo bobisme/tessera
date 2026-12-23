@@ -28,6 +28,8 @@ pub(crate) struct Launcher {
     array_functions: Option<usize>,
     array_maps: bool,
     entry_axes: bool,
+    /// An input of an array program has items with bounds.
+    array_bounds: bool,
     text: bool,
     snapshots: bool,
     flat: bool,
@@ -242,6 +244,7 @@ impl Launcher {
             array_functions: None,
             array_maps: false,
             entry_axes: false,
+            array_bounds: false,
             text,
             snapshots,
             flat: false,
@@ -254,8 +257,7 @@ impl Launcher {
 
     pub(crate) fn array(
         functions: usize,
-        maps: bool,
-        entry_axes: bool,
+        [maps, entry_axes, array_bounds]: [bool; 3],
         bytes: Vec<u8>,
     ) -> Result<Self, ExecutionFailure> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
@@ -266,6 +268,7 @@ impl Launcher {
             array_functions: Some(functions),
             array_maps: maps,
             entry_axes,
+            array_bounds,
             bytes,
             text: false,
             snapshots: false,

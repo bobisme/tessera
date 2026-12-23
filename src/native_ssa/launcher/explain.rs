@@ -76,7 +76,12 @@ fn explain_array(
         .unwrap();
     }
 
-    out.push_str("; ordered: admit input=0 result-slot=0\n");
+    // The bounds that the launcher compares with every item of an input.
+    let bounds = |index: usize| match array.bounds.get(index) {
+        Some(Some((min, max))) => format!(" bounds={min}..{max}"),
+        _ => String::new(),
+    };
+    writeln!(out, "; ordered: admit input=0 result-slot=0{}", bounds(0)).unwrap();
     for (index, boundary) in array.boundaries.iter().enumerate() {
         // A boundary checks its guards before executing its stage, including
         // the final boundary, which has no stage.
@@ -91,7 +96,9 @@ fn explain_array(
         let Some(stage) = &boundary.stage else { break };
         write!(out, "; ordered: stage={index} result-slot={} ", index + 1).unwrap();
         match stage.action {
-            Action::Input => writeln!(out, "admit input={}", stage.index).unwrap(),
+            Action::Input => {
+                writeln!(out, "admit input={}{}", stage.index, bounds(stage.index)).unwrap();
+            }
             Action::Alias => writeln!(out, "alias source-slot={}", stage.index).unwrap(),
             Action::Take => writeln!(
                 out,

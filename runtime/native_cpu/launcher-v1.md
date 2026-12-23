@@ -347,6 +347,13 @@ of the element has. The launcher checks the length before any element,
 and refuses more than 16,777,216 after the last one, as for an Int vector. A
 result has the plain layout of the `Seq`.
 
+The `array-bounds` feature adds arrays whose items are Ints with bounds, such as
+`Byte` or `Int[0..9]`, in arguments. Instead of the layout of a `Seq`, tag 33 then
+has the layout of one item: tag 28 with the name of its type, and tag 23 with the
+bounds. The words are those of the same array of Int. The launcher compares each
+item as it compares a scalar argument, after the lengths that `tessera run`
+checks first. The feature also covers the inputs of array programs (`TSLAUN02`).
+
 The `flat-shapes` feature adds arrays of rank two to eight, with tag 33 in
 arguments and results: an extent (tag 24 or 32) for each axis, then the layout of
 a `Seq` of the element, which may also be Int. The first tag that is not an
@@ -444,6 +451,13 @@ whose value the launcher has bound before the first stage. A program needs it
 if it reshapes to a dimension that no earlier slot has as a whole axis, such as
 `b` in `Vec F32 b*c`. An unknown name is a protocol error.
 
+The `array-bounds` feature adds kind 4 to the header of `TSLAUN02`, for ranked
+inputs of which at least one has items with bounds. The shapes are then followed
+by a flag for each input and, if it is 1, the first and the last Int as signed
+64-bit words. The launcher compares the items when it admits the input, with the
+code and the message of `tessera run`. A program without such an input keeps kind
+0. Kernels do not use the bounds.
+
 The `array-maps` feature adds stage tags 21 (`Each`) and 22 (`Stack`). They delimit the body of `map` or
 `mapRows`. `Each` names its source slot and its closing stage, the result axes
 for a source without items, and optionally the same body lifted over a block of
@@ -486,8 +500,8 @@ Limits of the pure launcher:
 - Scalar and array operation support is bounded by their checked native
   lowering. Arrays and vectors return one result or a flat named record of
   at most 64 array or scalar fields; nested products and tuples are refused
-  before code generation. Arrays require unrefined homogeneous numeric
-  inputs and rank at most eight. Real `exp` (dense or after a reduction)
+  before code generation. Arrays require homogeneous numeric
+  inputs and rank at most eight. The items of an input may have bounds. Real `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`
   and `sign` refuse. `sqrt` is admitted for Real and F32. `einsum` is admitted for every element type;

@@ -93,6 +93,10 @@ impl Launcher {
         self.flat_metadata().is_some_and(|flat| flat.needs_arrays())
     }
 
+    pub(crate) fn uses_bounds(&self) -> bool {
+        self.array_bounds || self.flat_metadata().is_some_and(|flat| flat.needs_bounds())
+    }
+
     pub(crate) fn uses_shapes(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_shapes())
     }
@@ -304,6 +308,7 @@ impl Launcher {
             array_functions: None,
             array_maps: false,
             entry_axes: false,
+            array_bounds: false,
             text: false,
             snapshots: false,
             flat: true,

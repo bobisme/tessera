@@ -7,6 +7,17 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
 /// The payloads of `provider_wire` and then of `launcher_flat_wire`.
 pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE2";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
+/// Advertised by a launcher that compares the items of an array argument with
+/// the bounds of their type: a ranked input of `TSLAUN02`, and an array of a
+/// flat layout.
+pub const BOUNDS_FEATURE: &str = "array-bounds";
+/// The first and the last Int of a type such as `Int[0..9]`.
+pub type Bounds = (i64, i64);
+
+pub fn encode_bounds(bytes: &mut Vec<u8>, (min, max): Bounds) {
+    bytes.extend(min.to_le_bytes());
+    bytes.extend(max.to_le_bytes());
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +164,11 @@ pub fn split_provider(bytes: &[u8]) -> Option<(usize, &[u8], &[u8])> {
 pub struct Cursor<'a>(pub &'a [u8]);
 
 impl<'a> Cursor<'a> {
+    pub fn bounds(&mut self) -> Option<Bounds> {
+        let mut word = || Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?));
+        Some((word()?, word()?))
+    }
+
     pub fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (bytes, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;

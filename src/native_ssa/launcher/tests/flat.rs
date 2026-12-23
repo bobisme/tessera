@@ -206,6 +206,73 @@ fn array_arguments_are_strict_metadata() {
     }
 }
 
+/// An array of Ints with bounds has the layout of one item, in arguments only.
+/// The lanes are those of the same array without bounds.
+#[test]
+fn bounded_arrays_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "main(v, m, s) : Vec Byte n × Matrix Int[-3..9] _ 2 × String → (Matrix Int[-3..9] _ 2, String) ← (m, s)\n";
+    let bytes = metadata(dir.path(), source);
+    let decoded = Metadata::decode(&bytes).unwrap();
+    assert!(decoded.needs_bounds());
+    let item =
+        |name: &'static str, min, max| Value::Typed(name.into(), Value::Range(min, max).into());
+    let any = || Value::Vector(None);
+    let expected = [
+        (vec![Value::Named("n".into())], item("Byte", 0, 255), 2),
+        (
+            vec![any(), Value::Vector(Some(2))],
+            item("Int[-3..9]", -3, 9),
+            4,
+        ),
+    ];
+    for (param, (extents, storage, words)) in decoded.params.iter().zip(expected) {
+        let Value::Typed(_, array) = param else {
+            panic!("{param:?}");
+        };
+        assert_eq!(**array, Value::Array(extents, storage.into()));
+        assert_eq!(array.words(), words);
+    }
+    let plain = source.replace("Byte", "Int").replace("[-3..9]", "");
+    let plain = metadata(dir.path(), &plain);
+    assert!(!Metadata::decode(&plain).unwrap().needs_bounds());
+    for end in 0..bytes.len() {
+        assert!(Metadata::decode(&bytes[..end]).is_none(), "prefix {end}");
+    }
+    let encoded = |value: &Value<'_>| {
+        let mut bytes = Vec::new();
+        value.encode(&mut bytes);
+        bytes[1..].to_vec()
+    };
+    let replaced = |from: &Value<'_>, to: &Value<'_>| {
+        let (from, to) = (encoded(from), encoded(to));
+        let at = bytes.windows(from.len()).position(|w| w == from).unwrap();
+        let changed = [&bytes[..at], &to[..], &bytes[at + from.len()..]].concat();
+        Metadata::decode(&changed).is_some()
+    };
+    let argument = |storage: Value<'static>| {
+        let array = Value::Array(vec![any(), Value::Vector(Some(2))], storage.into());
+        replaced(
+            &Value::Array(
+                vec![any(), Value::Vector(Some(2))],
+                item("Int[-3..9]", -3, 9).into(),
+            ),
+            &array,
+        )
+    };
+    assert!(argument(item("Byte", 0, 255)));
+    // The diagnostic needs the name, and only an Int has bounds.
+    assert!(!argument(Value::Range(0, 255)));
+    assert!(!argument(Value::Typed(
+        "Int".into(),
+        Value::Leaf(Kind::Scalar(wire::Kind::I64)).into()
+    )));
+    let ints = Value::Array(vec![any(), any()], Value::Leaf(Kind::Sequence).into());
+    let bounded = Value::Array(vec![any(), any()], item("Byte", 0, 255).into());
+    assert!(replaced(&ints, &ints));
+    assert!(!replaced(&ints, &bounded));
+}
+
 /// A matrix has two to eight extents and then its cells, also in a result,
 /// where no extent is known. The lanes are the cells and a word for each extent.
 #[test]

@@ -285,7 +285,8 @@ pub enum Value<'a> {
     Named(Cow<'a, str>),
     /// Any other array: `Vector` or `Named` for each extent, and the layout
     /// that a `Seq` of the element has. From rank two on, a word for each extent
-    /// follows the storage. A result knows none of its extents.
+    /// follows the storage. A result knows none of its extents. An argument
+    /// whose items are Ints with bounds has the layout of one item instead.
     Array(Vec<Self>, Box<Self>),
     Tuple(Vec<Self>),
     Record(Vec<(Cow<'a, str>, Self)>),
@@ -339,7 +340,7 @@ impl<'a> Value<'a> {
             }
             Self::Typed(_, value) => value.lanes(lane),
             Self::Array(extents, storage) => {
-                storage.lanes(lane);
+                storage.stored().lanes(lane);
                 if extents.len() > 1 {
                     (extents.iter()).for_each(|_| lane(Some(Kind::Scalar(wire::Kind::I64))));
                 }
@@ -402,6 +403,20 @@ impl<'a> Value<'a> {
         }
     }
 
+    /// Whether this is an Int with bounds, as the storage of an array has it.
+    fn is_bounded(&self) -> bool {
+        matches!(self, Self::Typed(_, item) if matches!(**item, Self::Range(..)))
+    }
+
+    /// The layout of an array's cells. Bounds are compared on admission only.
+    fn stored(&self) -> &Self {
+        if self.is_bounded() {
+            &Self::Leaf(Kind::Sequence)
+        } else {
+            self
+        }
+    }
+
     /// Whether this is an array of rank two or more.
     pub fn is_matrix(&self) -> bool {
         matches!(self, Self::Array(extents, _) if extents.len() > 1)
@@ -410,8 +425,10 @@ impl<'a> Value<'a> {
     /// Whether this is an array whose encoding only an argument may have. The
     /// program compares every extent of a result itself.
     fn only_in_arguments(&self) -> bool {
-        matches!(self, Self::Array(extents, _)
-            if extents.len() < 2 || extents.iter().any(|extent| *extent != Self::Vector(None)))
+        matches!(self, Self::Array(extents, storage)
+            if extents.len() < 2
+                || storage.is_bounded()
+                || extents.iter().any(|extent| *extent != Self::Vector(None)))
     }
 
     pub fn words(&self) -> usize {
@@ -460,8 +477,7 @@ impl<'a> Value<'a> {
             Self::Unit => bytes.push(UNIT),
             Self::Range(min, max) => {
                 bytes.push(RANGE);
-                bytes.extend(min.to_le_bytes());
-                bytes.extend(max.to_le_bytes());
+                wire::encode_bounds(bytes, (*min, *max));
             }
             Self::Vector(extent) => {
                 bytes.push(VECTOR);
@@ -544,7 +560,10 @@ impl<'a> Value<'a> {
         budget.nodes = budget.nodes.checked_sub(1)?;
         Some(match cursor.byte()? {
             UNIT => Self::Unit,
-            RANGE => Self::Range(decode_word(cursor)? as i64, decode_word(cursor)? as i64),
+            RANGE => {
+                let (min, max) = cursor.bounds()?;
+                Self::Range(min, max)
+            }
             VECTOR => Self::Vector(Some(decode_word(cursor)?).filter(|&extent| extent != u64::MAX)),
             NAMED => Self::Named(cursor.text().filter(|name| !name.is_empty())?.into()),
             ARRAY => {
@@ -559,7 +578,8 @@ impl<'a> Value<'a> {
                 };
                 // A rank-one array of Int has a layout of its own.
                 let words = extents.len() > 1 && storage == Self::Leaf(Kind::Sequence);
-                ((1..=MAX_RANK).contains(&extents.len()) && (words || storage.stores_elements()))
+                let known = words || storage.stores_elements() || storage.is_bounded();
+                ((1..=MAX_RANK).contains(&extents.len()) && known)
                     .then_some(Self::Array(extents, storage.into()))?
             }
             OPTION => Self::Option(Self::decode_nested(cursor, depth + 1, budget)?.into()),
@@ -1000,6 +1020,13 @@ impl<'a> Metadata<'a> {
         self.params.iter().any(|value| value.any(array))
     }
 
+    /// Whether a launcher without [`wire::BOUNDS_FEATURE`] would reject it.
+    pub fn needs_bounds(&self) -> bool {
+        let bounded =
+            |value: &Value<'_>| matches!(value, Value::Array(_, storage) if storage.is_bounded());
+        self.params.iter().any(|value| value.any(bounded))
+    }
+
     /// Whether a launcher without [`SHAPE_FEATURE`] would reject it, or would
     /// reserve too few words for a failure. The second depends on every site of
     /// the module, also in a program without a matrix at its entry.
@@ -1151,7 +1178,7 @@ pub mod descriptor {
             }
             Value::Typed(_, layout) => describe_lanes(layout, lanes, entries),
             Value::Array(extents, storage) => {
-                describe_lanes(storage, lanes, entries);
+                describe_lanes(storage.stored(), lanes, entries);
                 if extents.len() > 1 {
                     lanes.extend(extents.iter().map(|_| Lane::Word));
                 }

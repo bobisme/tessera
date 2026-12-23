@@ -237,6 +237,7 @@ fn build_in(
             tessera::native_build::ARRAY_MAPS_FEATURE.into(),
             tessera::native_build::FLOAT_MATH_FEATURE.into(),
             tessera::native_build::ENTRY_AXES_FEATURE.into(),
+            tessera::native_build::ARRAY_BOUNDS_FEATURE.into(),
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
             tessera::native_build::FLAT_STRUCTURED_FEATURE.into(),
             tessera::native_build::FLAT_TEXT_FEATURE.into(),

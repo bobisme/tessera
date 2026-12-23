@@ -59,6 +59,9 @@ pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MA
 /// Advertised by a launcher that can reshape to a dimension which only occurs
 /// in a product, such as `b` in `Vec F32 b*c`.
 pub const ENTRY_AXES_FEATURE: &str = crate::native_ssa::launcher::array_wire::ENTRY_AXES_FEATURE;
+/// Advertised by a launcher that compares the items of an array argument with
+/// the bounds of their type, such as `UInt8`.
+pub const ARRAY_BOUNDS_FEATURE: &str = crate::native_ssa::launcher::wire::BOUNDS_FEATURE;
 /// Advertised by a package whose array programs can use F32 `exp` and `ln`.
 pub const FLOAT_MATH_FEATURE: &str = crate::native_ssa::launcher::array_wire::FLOAT_MATH_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
@@ -322,6 +325,11 @@ fn build_entry(
                 launcher.uses_shapes(),
                 SHAPE_FEATURE,
                 "arrays of rank two or more and their diagnostics",
+            ),
+            (
+                launcher.uses_bounds(),
+                ARRAY_BOUNDS_FEATURE,
+                "array arguments whose items have bounds",
             ),
             (
                 launcher.uses_error_set(),
