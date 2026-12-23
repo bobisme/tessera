@@ -24,6 +24,7 @@ mod elementwise;
 mod extents;
 mod flat_launcher;
 mod layouts;
+mod lengths;
 mod lower;
 mod matrices;
 pub(super) mod parts;
@@ -42,6 +43,8 @@ pub(in crate::composite) use sequence::failure as sequence_failure;
     target_env = "gnu"
 ))]
 mod growth_tests;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod lengths_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod retention_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -529,6 +532,12 @@ impl Plan {
         } else {
             parts::Joined::default()
         };
+        // Only arithmetic on arrays of unknown lengths needs it.
+        let lengths = lengths::Lazy {
+            plan: self,
+            linked,
+            table: std::cell::OnceCell::new(),
+        };
         // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
             .steps
@@ -620,7 +629,8 @@ impl Plan {
                         return Ok(None);
                     }
                     values::operation(
-                        self, step, index, &origin, &shape_of, &layouts, concat, module, contracts,
+                        self, step, index, &origin, &shape_of, &layouts, &lengths, concat, module,
+                        contracts,
                     )
                 };
                 let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)

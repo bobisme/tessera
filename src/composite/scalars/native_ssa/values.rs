@@ -203,6 +203,7 @@ pub(super) fn operation<'a>(
     origin: &Origin,
     shape_of: &dyn Fn(&Kind) -> Result<aggregate::Shape, &'static str>,
     layouts: &Layouts<'_>,
+    lengths: &super::lengths::Lazy<'_>,
     concat: Option<super::parts::Parts<'a>>,
     module: &mut Module,
     contracts: &mut Contracts,
@@ -541,9 +542,10 @@ pub(super) fn operation<'a>(
             if let Some(sort) = sort {
                 return Ok(Some(Operation::Sort(sort)));
             }
-            let each =
-                elementwise::operation(plan, step, index, origin, layouts, module, contracts)
-                    .map_err(refuse)?;
+            let each = elementwise::operation(
+                plan, step, index, origin, layouts, lengths, module, contracts,
+            )
+            .map_err(|why| refuse(&why))?;
             if let Some(each) = each {
                 return Ok(Some(Operation::Elementwise(each)));
             }

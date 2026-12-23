@@ -1,10 +1,12 @@
 //! Admit elementwise arithmetic on sequences and rank-one arrays.
 use super::{
     layouts::Layouts,
+    lengths,
     sequence::{self, Cell, INVALID_CURSOR, REFUSED},
     *,
 };
 use crate::FailureClass;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
@@ -17,14 +19,25 @@ pub(super) enum Operand {
     },
 }
 
+/// The site of a difference between two lengths.
+#[derive(Clone, Copy)]
+pub(super) enum Compare {
+    /// A failure of the program, which names both lengths.
+    Program(SiteId),
+    /// A fault of the compiler, with a fixed message.
+    Compiler(SiteId),
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Elementwise {
     pub(super) op: Math,
     pub(super) ty: Type,
     pub(super) operands: [Operand; 2],
     pub(super) output: Cell,
-    /// Fails if two sequences differ in length; arrays agree by type.
-    pub(super) lengths: Option<SiteId>,
+    /// Fails if two sequences differ in length. Arrays of a fixed length agree
+    /// by type. Where only [`lengths`] says that two arrays agree, a difference
+    /// is a fault of the compiler, and without this a silent wrong result.
+    pub(super) lengths: Option<Compare>,
     /// These name the item that failed.
     pub(super) failure: SiteId,
     pub(super) divide_by_zero: Option<SiteId>,
@@ -40,15 +53,16 @@ pub(super) fn operation(
     index: usize,
     origin: &Origin,
     layouts: &Layouts<'_>,
+    lengths: &lengths::Lazy<'_>,
     module: &mut Module,
     contracts: &mut Contracts,
-) -> Result<Option<Elementwise>, &'static str> {
+) -> Result<Option<Elementwise>, Cow<'static, str>> {
     let ScalarOp::Elementwise(op, rhs) = step.op else {
         return Ok(None);
     };
     let result = &plan.slots[index + 1];
     let (Some(output), Some(ty)) = (layouts.cell(result), scalar_type(result.cell())) else {
-        return Err("elementwise arithmetic needs sequences or rank-one arrays");
+        return Err("elementwise arithmetic needs sequences or rank-one arrays".into());
     };
     let operand = |slot: usize| {
         let kind = &plan.slots[slot];
@@ -68,17 +82,29 @@ pub(super) fn operation(
         Ok(Operand::Items(slot, cell))
     };
     let operands = [operand(step.src)?, operand(rhs)?];
-    let mut lengths = false;
+    let mut compare = None;
     if let [Operand::Items(a, _), Operand::Items(b, _)] = operands
         && a != b
     {
         match [a, b].map(|slot| &plan.slots[slot]) {
-            [Kind::Dense(_, a), Kind::Dense(_, b)] => {
-                if a != b || a.iter().any(Option::is_none) {
-                    return Err("elementwise arithmetic on arrays needs equal static extents");
+            [Kind::Dense(_, left), Kind::Dense(_, right)] => match [left[0], right[0]] {
+                [Some(left), Some(right)] if left == right => {}
+                fixed => {
+                    let [left, right] = [a, b].map(|slot| lengths.axis(slot, 0));
+                    if left != right {
+                        let [left, right] =
+                            [(fixed[0], left), (fixed[1], right)].map(|(fixed, length)| {
+                                fixed.map_or_else(|| lengths.describe(&length), |n| n.to_string())
+                            });
+                        return Err(format!(
+                            "elementwise arithmetic on arrays needs equal lengths, but {left} and {right} are not known to be equal"
+                        )
+                        .into());
+                    }
+                    compare = Some(true);
                 }
-            }
-            _ => lengths = true,
+            },
+            _ => compare = Some(false),
         }
     }
     let class = step.op.failure_class();
@@ -92,7 +118,7 @@ pub(super) fn operation(
         Binary::Sub => Math::Sub,
         Binary::Mul => Math::Mul,
         Binary::Div => Math::Div,
-        _ => return Err("operation is outside the native scalar subset"),
+        _ => return Err("operation is outside the native scalar subset".into()),
     };
     let failure = match ty {
         Type::I64 => "integer overflow",
@@ -104,9 +130,14 @@ pub(super) fn operation(
         ty,
         operands,
         output,
-        lengths: lengths
-            .then(|| site(class, sequence::LENGTHS))
-            .transpose()?,
+        lengths: match compare {
+            None => None,
+            Some(false) => Some(Compare::Program(site(class, sequence::LENGTHS)?)),
+            Some(true) => {
+                let site = site(FailureClass::Diagnostic, &unequal(origin))?;
+                Some(Compare::Compiler(site))
+            }
+        },
         failure: site(class, &format!("{failure}{item}"))?,
         divide_by_zero: (math == Math::Div)
             .then(|| site(class, &format!("division by zero{item}")))
@@ -119,3 +150,14 @@ pub(super) fn operation(
 }
 
 const CONVERT: &str = "elementwise arithmetic between Int and Real needs `map(toReal, xs)` first";
+
+/// `run` has no such failure, so the message must not look like one of the
+/// program.
+fn unequal(origin: &Origin) -> String {
+    let line = origin.operation.as_ref();
+    let line = line.map(|span| format!(" on line {}", span.line));
+    format!(
+        "internal error in the Tessera compiler, not in this program: it took the lengths of the two arrays{} as equal, but they differ; please report it",
+        line.unwrap_or_default()
+    )
+}

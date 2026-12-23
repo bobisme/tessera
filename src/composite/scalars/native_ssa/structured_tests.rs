@@ -64,7 +64,7 @@ fn expected(mut text: &str, layout: &[Leaf]) -> Vec<Word> {
     words
 }
 
-fn link(root: &Path, source: &str) -> Linked {
+pub(super) fn link(root: &Path, source: &str) -> Linked {
     let entry = root.join("entry.tes");
     fs::write(&entry, source).unwrap();
     Project::load(&entry).unwrap().link().unwrap()

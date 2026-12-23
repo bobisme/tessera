@@ -380,8 +380,10 @@ tagged values and collections, `mapErr`, `toByte` and refined conversions, strin
 interpolation of scalars, `String` and `IOError`, `trim`, `split`, `sliceBytes`,
 `distinct` of Int, Rune and String, `sort`, `sortBy`, `sum` and `product` of
 any number type, and elementwise `+ - × ÷` on sequences and rank-one arrays of
-one number type. Two arrays need equal static extents, and an Int sequence does
-not mix with a Real one . Local closures are
+one number type. Two arrays need the same fixed length, or one that `lengths.rs`
+traces to the same place, such as a name in the signature of the entry. There the
+program compares the lengths once before the loop, and a difference is reported
+as an internal error of the compiler. An Int sequence does not mix with a Real one. Local closures are
 inlined, so they may capture borrowed storage. A rank-one Int array is an
 Int span, and an array of another element has the storage of the `Seq` of that
 element. Fixed extents are checked at run time where the interpreter checks

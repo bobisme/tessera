@@ -4,7 +4,7 @@ use super::{
     sequences::{Extent, guard_pair},
 };
 use crate::composite::scalars::native_ssa::{
-    elementwise::{Elementwise, Operand},
+    elementwise::{self, Elementwise, Operand},
     sequence::Cell,
 };
 use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId};
@@ -25,12 +25,19 @@ impl Lowering<'_> {
         }
         let (slot, cell) = counts[0];
         let count = self.item_count(builder, *block, slot, cell, metadata)?;
-        if let Some(site) = spec.lengths {
+        if let Some(compare) = spec.lengths {
             let (slot, cell) = counts[1];
             let other = self.item_count(builder, *block, slot, cell, metadata)?;
             let differ = Op::Compare(Compare::Ne, count, other);
             let differ = one(builder, *block, differ, metadata)?;
-            guard_pair(builder, block, differ, site, [count, other], metadata)?;
+            match compare {
+                elementwise::Compare::Program(site) => {
+                    guard_pair(builder, block, differ, site, [count, other], metadata)?;
+                }
+                elementwise::Compare::Compiler(site) => {
+                    guard(builder, block, differ, site, metadata)?;
+                }
+            }
         }
         let mut scalars = [None; 2];
         for (scalar, operand) in scalars.iter_mut().zip(spec.operands) {
