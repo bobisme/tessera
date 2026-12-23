@@ -1,43 +1,43 @@
 ---
 title: "Formal verification with Lean"
-summary: "Prove that a program keeps every promise for every allowed input, with a proof that a separate checker accepts."
+summary: "Machine-checked Lean proofs for contracts and optimizations, verified by an independent kernel."
 group: "trust"
 order: 4
 limits:
-  - "Proofs cover integer selections, rankings and summary reports so far."
-  - "They are about a mathematical model of the program. The interpreter and the compilers that run it are tested, not proved."
-  - "Lean 4.36.0 has to be installed, and it doesn’t run in this page, so these outputs are recorded."
+  - "Proof generation currently covers integer selections, frequency rankings, and summary reports."
+  - "Proofs target a mathematical model of the graph; the interpreter, Lean translation, and native code generators are tested, not proved."
+  - "Requires Lean 4.36.0 locally and does not run in WebAssembly, so the outputs below are recorded."
 docs:
   - { label: "Check contract and optimization proofs", href: "/docs/reference/guide/check-a-program/#check-contract-and-optimization-proofs" }
   - { label: "Certify a synthesized program", href: "/docs/reference/guide/generate-a-program-from-a-contract/#certify-a-synthesized-program" }
   - { label: "Theorems and proof boundaries", href: "https://github.com/bobisme/tessera/blob/main/verification/README.md" }
 ---
 
-## How each claim was checked
+## Separating evidence by strength
 
-Tessera's report keeps different kinds of evidence apart. From weakest to strongest:
+Tessera never conflates a passing test with a proof. Every obligation in a check report is tagged with the exact method that discharged it:
 
-| Method | What it tells you |
+| Method | Guarantee |
 |---|---|
-| [Testing](/features/tests/) | It worked on these inputs. |
-| [Counterexample search](/features/comparing-edits/) | We searched for a failure, within limits. |
-| [Model checking](/features/model-checking/) | No state the model can reach breaks the rule. |
-| Formal proof | It holds for every allowed input, in a mathematical model of the program. |
+| [Testing](/features/tests/) | Passed on concrete or generated inputs. |
+| [Counterexample search](/features/comparing-edits/) | No violation found within the bounded search space. |
+| [Model checking](/features/model-checking/) | No reachable state in the finite model violates the invariant. |
+| Formal proof | Holds for every admitted input in the mathematical model. |
 
-`tessera check` labels each promise with how it was established:
+`tessera check` reports the provenance of each clause:
 
 <Example id="evidence" />
 
-## Proving a generated program
+## Certifying synthesized code
 
-Tessera writes the proof, and [Lean](https://lean-lang.org), a separate proof checker, checks it. Here it writes the program from its contract and proves it:
+Tessera emits a proof term and hands it to [Lean](https://lean-lang.org) for independent verification. Here it synthesizes an implementation from its spec and certifies it in one step:
 
 <Example id="certify" />
 
-With `--certify --source`, you get code only if the proof is accepted. `--certificate` exports the proof as a Lean file for someone else to check.
+Pass `--certify --source` to emit code only if Lean accepts the proof, or `--certificate` to export the standalone `.lean` file for external auditing.
 
-## Proving the faster version
+## Certifying compiler rewrites
 
-The plan Tessera runs keeps three values instead of sorting the whole list. `tessera certify` proves that the plan matches the program it came from, including when it fails:
+The optimized execution plan retains only three candidates instead of sorting the entire input. `tessera certify` proves that the optimized plan agrees with the source semantics—including failure cases:
 
 <Example id="certify-plan" />

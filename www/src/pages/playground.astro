@@ -3,11 +3,11 @@ import Site from "../layouts/Site.astro";
 import Playground from "../components/Playground.astro";
 ---
 
-<Site title="Playground" description="Edit and run Tessera programs in your browser.">
+<Site title="Playground" description="Run the Tessera CLI directly in your browser via WebAssembly.">
   <div class="wrap">
     <header class="page-head">
       <h1>Playground</h1>
-      <p class="lede">This is the real <code>tessera</code> command, compiled to WebAssembly. Your programs stay in this page.</p>
+      <p class="lede">The full <code>tessera</code> CLI, compiled to WebAssembly. Everything runs locally in your browser.</p>
     </header>
     <div id="notes" data-linkable><Playground /></div>
   </div>

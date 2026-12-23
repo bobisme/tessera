@@ -1,40 +1,77 @@
 ---
 title: "Test a program"
-description: "Tables, properties, coverage and mutation checks."
+description: "Inline test tables, property-based testing, mutation analysis, coverage, and benchmarks."
 ---
 
 import Example from "../../../components/Example.astro";
 
-Tests live in the same file as the code, or under `tests/` in a package.
+Tests live beside the functions they exercise, or under `tests/` in a package.
 
 <Example id="tests" />
 
-## Tables
+## Table tests
 
-`test average` lists inputs and expected results, one per line. The quoted label is optional, and shows up in the output.
+A table test names the function under test and pairs inputs with expected outputs via `⇒`, one case per line. The leading string label is optional and appears in test output:
 
-## Named tests
+```tessera
+test average
+  "singleton": [4] ⇒ 4
+  "pair": [1, 2] ⇒ 1.5
+  [2, 4, 6] ⇒ 4
+```
+
+## Named assertions
 
 ```tessera
 test "total of a singleton"
   assert total([2]) = 2
 ```
 
-## Properties
+## Property tests
 
-A property describes something that holds for every input. Tessera generates inputs, aiming for 100 that fit the `requires` lines, and shrinks a failing one. Use `--seed` to repeat a run.
+Properties check invariants over generated inputs—numbers, strings, bytes, sequences, records, maps, and variants. Tessera targets 100 inputs satisfying any `requires` clauses and shrinks a failing case to a minimal counterexample:
 
-## Find missing tests
+```tessera
+quoted(field) : String → String ← f"\"{field}\""
 
-`tessera test --mutate` changes the program in small ways and reports the changes no test noticed, with an input that shows each one:
+unquote(text) : String → String ←
+  if length(text) > 2 then slice(1, length(text) - 1, text) else text
+
+property "quoting round-trips"
+  for field: String
+    assert unquote(quoted(field)) = field
+```
+
+Because `length(text) > 2` misses the empty string, `tessera test` shrinks the failure to `""`:
+
+```text
+FAIL src/lib::property "quoting round-trips"
+  fails for field = ""
+  src/lib.tes:8: assertion was false: left "\"\"", right ""
+  1 draws; 1 valid; 0 rejected
+```
+
+Pass `--seed N` to replay a failing draw deterministically.
+
+## Deterministic simulation
+
+Unit tests are pure and cannot touch files, clocks, or sockets. To test effectful code under failures, write a `sim` scenario beside the program and run it with `tessera test --sim`:
+
+<Example id="sim" />
+
+Every run replays deterministically from its seed and recorded scheduler choices. See [Simulation and fault injection](/features/simulation/) for `--seeds`, `--faults`, `--schedules`, and `--interrupt`.
+
+## Mutation testing
+
+`tessera test --mutate` injects small faults into the implementation and reports surviving mutants alongside a distinguishing input:
 
 <Example id="mutate" />
 
-`--write` adds those tests to the file, with the answers the program gives now. Review each answer before you keep it.
+Pass `--write` to append candidate cases with the current outputs; review each generated expectation before keeping it.
 
-## Benchmarks
+## Microbenchmarks
 
-The last line of a `bench` is timed. The lines above it prepare the input:
+In a `bench` block, only the final expression is timed; preceding bindings set up the input:
 
 ```tessera
 bench "total of eight"
@@ -43,20 +80,20 @@ bench "total of eight"
 ```
 
 ```sh
-tessera bench --save before      # keep this version
-tessera bench --against before   # after an edit, compare with it
+tessera bench --save before      # snapshot baseline
+tessera bench --against before   # compare after an edit
 ```
 
-Each benchmark is compiled to native code, and the comparison comes with a confidence interval. [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function) explains how to read it.
+Benchmarks compile to native code and report comparisons with confidence intervals. See [Benchmark a function](/docs/reference/guide/run-native-tests/#benchmark-a-function).
 
-## Other checks
+## Additional flags
 
-| Command | What it does |
+| Command | Purpose |
 |---|---|
-| `tessera test --spec` | generates tests from a spec |
-| `tessera test --coverage` | shows which lines ran |
-| `tessera coverage --diff main --fail-under 90` | checks only the lines that changed |
-| `tessera test --sim FILE` | runs `sim` scenarios. See [Simulation](/features/simulation/). |
-| `tessera test --ci` | writes a report for CI |
+| `tessera test --spec` | derive test cases directly from a contract |
+| `tessera test --coverage` | report line coverage |
+| `tessera coverage --diff main --fail-under 90` | gate coverage on changed lines only |
+| `tessera test --sim FILE` | run `sim` fault-injection scenarios (see [Simulation](/features/simulation/)) |
+| `tessera test --ci` | emit a versioned JSON report for CI |
 
-[Run native tests](/docs/reference/guide/run-native-tests/) has the details.
+See [Run native tests](/docs/reference/guide/run-native-tests/) for full flag documentation.

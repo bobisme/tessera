@@ -1,24 +1,24 @@
 ---
-title: "Inspecting every value"
-summary: "See the type, shape and value after every step, without adding a print."
+title: "Step-by-step inspection"
+summary: "Inspect the type, shape, and intermediate value of every node in a calculation without adding print statements."
 group: "write"
 order: 2
 limits:
-  - "`inspect` runs the program exactly as written, so a slow calculation stays slow. `run` uses the faster plan."
-  - "Every value is printed in full, so keep the input small."
+  - "`inspect` evaluates the unoptimized reference semantics, so slow expressions stay slow. `run` executes the optimized plan."
+  - "Every intermediate value is materialized in full, so keep sample inputs small."
 docs:
   - { label: "Run and inspect", href: "/docs/reference/guide/run-and-inspect/" }
 ---
 
-A program is a short pipeline over whole arrays, so there is a value to look at after every step.
+Because calculations lower to a typed dataflow graph, `tessera inspect` can display the exact type, shape, and value produced at every node.
 
-## Three fastest times
+## Inspecting a pipeline
 
 <Example id="inspect" />
 
-## The same thing, drawn
+## Interactive dataflow view
 
-This is `inspect` on a larger program, with one tile per value. Point at a number to see everywhere it goes, or at a step to see its inputs.
+Here is `inspect` on a multi-output report, rendered with one tile per value. Hover over a value to trace where it flows, or over a step to highlight its inputs:
 
 <Example id="report" folded />
 

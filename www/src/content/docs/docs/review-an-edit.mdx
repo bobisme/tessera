@@ -1,38 +1,38 @@
 ---
 title: "Review an agent's edit"
-description: "Check what an edit changed without reading the code."
+description: "Verify what an edit changed using behavioral diffs, spec checks, and effect limits."
 ---
 
 import Example from "../../../components/Example.astro";
 
-Say an agent changed `podium.tes` and saved it as `edited.tes`. These checks tell you whether to accept it.
+Suppose an agent edited `podium.tes` and wrote `edited.tes`. Run these four checks before accepting the change.
 
-## 1. Did the answers change?
+## 1. Check for behavioral regressions
 
 <Example id="against" />
 
-Tessera prints an input where the two versions disagree. If the change was meant to alter that answer, good. If not, send the counterexample back to the agent.
+Tessera returns a minimal input where the two versions diverge. If that behavior change was intentional, update the spec; otherwise, send the counterexample straight back to the agent.
 
-Finding no difference means the search came up empty within its limits. It isn't a proof.
+An empty result means no divergence turned up within the search bounds—not a proof of equivalence.
 
-## 2. Did the promises change?
+## 2. Verify the spec wasn't weakened
 
-A weaker spec is easier to keep. Check that the edited file still allows only one answer:
+An agent can pass checks by loosening the contract. Confirm that the edited spec still uniquely determines the output:
 
 ```sh
 tessera spec edited.tes
 ```
 
-## 3. Can it touch anything new?
+## 3. Audit the effect surface
 
 <Example id="effects-listed" />
 
-Compare the list with the one from the old version. Something new, like `fs.write` or a network call, needs a reason.
+Compare the inferred effects against the baseline. Any newly introduced capability—such as `fs.write` or network access—requires explicit justification.
 
-## 4. Do the tests still pass?
+## 4. Run tests and mutation checks
 
 ```sh
 tessera test edited.tes
 ```
 
-Tests can be edited too, so look at which ones changed. `tessera test --mutate` shows whether they would notice a bug.
+Because an agent can also weaken tests, inspect any test changes and run `tessera test --mutate` to verify the suite still catches injected faults.

@@ -1,26 +1,26 @@
 ---
 title: "Durable workflows"
-summary: "Write a process that waits for days as ordinary code, and have it survive a restart."
+summary: "Long-lived processes written as direct-style code, with statically checked persistence across restarts."
 group: "run"
 order: 5
 limits:
-  - "Standalone workflows can wait on timers. Other effects are more limited."
-  - "The buttons here run the check. Surviving a real restart takes a native Linux build, which keeps its state in a SQLite journal."
+  - "Standalone durable builds currently support timers; other effect types remain limited."
+  - "The browser examples run static durability checks. Surviving an actual process restart requires a native Linux build backed by a SQLite journal."
 docs:
   - { label: "Check durable continuations", href: "/docs/reference/guide/inspect-possible-effects/#check-durable-continuations" }
   - { label: "Deploy a durable timer workflow", href: "/docs/reference/guide/inspect-possible-effects/#deploy-a-durable-timer-workflow" }
 ---
 
-## Saving only what's needed
+## Live-variable checkpointing
 
-A workflow can sleep for days, so its state has to outlive the process. Tessera works out which values are still needed after each wait, and saves only those.
+A workflow may sleep for hours or days across process restarts. The compiler performs liveness analysis at each suspension point and checkpoints only the values still needed after resumption:
 
 <Example id="durable" />
 
-After the first wait, `total` needs both fields of `retained`. After the second, only `total` and `request` are left to use.
+After the first timer, `total` depends on both fields of `retained`. After the second, only `total` and `request` remain live.
 
-## Things that can't be saved
+## Rejecting non-serializable state
 
-Hold a network connection open across a wait and the check refuses. It names where the connection was opened, where the workflow sleeps and where it's used next:
+Holding a live network socket or file handle across a suspension point is a static error. The checker reports where the resource was acquired, where the workflow suspends, and where it is referenced afterward:
 
 <Example id="durable-refused" />

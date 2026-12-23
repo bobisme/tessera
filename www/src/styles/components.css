@@ -960,9 +960,30 @@ pre + .example-file,
   }
 
   ul {
-    margin: 1rem 0 0;
+    margin: 0.5rem 0 0;
     padding: 0;
     list-style: none;
+  }
+
+  .primitive-group {
+    margin-top: 2rem;
+
+    summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1rem;
+      padding: 0.4rem 0;
+      border-bottom: 1px solid var(--grout);
+      font-family: var(--serif);
+      font-size: 1.3rem;
+      cursor: pointer;
+    }
+
+    summary .says {
+      font-family: var(--mono);
+      font-size: 0.875rem;
+    }
   }
 
   li {

@@ -1,46 +1,46 @@
 ---
 title: "Connect an agent"
-description: "Use Tessera's checks from an agent, by command or by protocol."
+description: "Integrate Tessera's checks into an AI agent via CLI flags or the JSON-RPC session server."
 ---
 
 import Example from "../../../components/Example.astro";
 
-An agent with a terminal can use the ordinary commands. Most accept `--json`, and exit with a nonzero status when a check fails.
+Any agent with shell access can drive the standard `tessera` CLI. Most subcommands support `--json` for structured output and exit nonzero on check failures.
 
-## Commands worth telling it about
+## Agent instructions snippet
 
-Paste something like this into your agent's instructions:
+Add instructions like these to your agent's system prompt or `AGENTS.md`:
 
 ```txt wrap
-- Write the spec before the code. Run `tessera spec FILE` until it says "Complete".
+- Write the spec before the implementation. Run `tessera spec FILE` until it reports "Complete".
 - After every edit, run `tessera check FILE --no-lean` and `tessera test FILE`.
 - Before replacing a working version, run `tessera check NEW --against OLD --no-lean`.
-- When a result looks wrong, run `tessera inspect FILE INPUT` and read each step.
-- Look up an operation with `tessera primitives NAME`.
-- Run `tessera fmt FILE` when you finish.
+- When an output looks wrong, run `tessera inspect FILE INPUT` to trace intermediate values.
+- Look up primitive signatures and failure modes with `tessera primitives NAME`.
+- Run `tessera fmt FILE` before finishing.
 ```
 
-## Keep a session open
+## Stateful JSON-RPC sessions
 
-`tessera serve` answers JSON-RPC 2.0 requests on standard input and output. Each message starts with a `Content-Length` header and a blank line, as in the Language Server Protocol.
+`tessera serve` speaks JSON-RPC 2.0 over stdio using `Content-Length` framing (the same framing as LSP):
 
 <Example id="serve" />
 
-Opening or editing a program makes a new numbered revision, and old ones stay available. So an agent can try something, compare it and go back.
+Each `open` or `edit` creates a numbered revision while keeping prior revisions addressable, so an agent can evaluate speculative edits, compare execution plans, and revert cleanly.
 
-| Method | What it does |
+| Method | Purpose |
 |---|---|
-| `tessera/open` | open a program |
-| `tessera/edit` | make a changed copy |
-| `tessera/run` | run a revision. Add `inspect: true` for every step. |
-| `tessera/spec` | check whether a spec allows only one answer |
-| `tessera/synthesize` | write a program from a spec |
-| `tessera/check` | check a revision against its promises |
-| `tessera/comparePlans` | compare two revisions |
-| `tessera/primitives` | look up operations |
+| `tessera/open` | load a source buffer as a new revision |
+| `tessera/edit` | apply an edit to create a new revision |
+| `tessera/run` | evaluate a revision (set `inspect: true` for node-level traces) |
+| `tessera/spec` | check contract completeness |
+| `tessera/synthesize` | synthesize an implementation from a contract |
+| `tessera/check` | verify a revision against its contract |
+| `tessera/comparePlans` | diff execution plans across two revisions |
+| `tessera/primitives` | query primitive signatures and metadata |
 
-A failure has a `class`, such as `bounds` or `arithmetic`, so an agent doesn't have to parse the message. The [session protocol](https://github.com/bobisme/tessera/blob/main/verification/session.md) documents every method.
+Structured errors include a machine-readable `class` (such as `bounds` or `arithmetic`) so agents never have to parse diagnostic prose. See the [session protocol specification](https://github.com/bobisme/tessera/blob/main/verification/session.md) for the full method list.
 
-## Editors
+## Editor integration
 
-Point your editor's language client at `tessera lsp` for `*.tes` files.
+Configure your editor's LSP client to launch `tessera lsp` for `*.tes` files.

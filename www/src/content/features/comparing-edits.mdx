@@ -1,30 +1,30 @@
 ---
 title: "Comparing edits"
-summary: "Search for an input where the old and new versions of a program give different answers."
+summary: "Behavioral diffing that finds a concrete input where two versions of a function disagree."
 group: "trust"
 order: 3
 limits:
-  - "Finding no difference within the search limits is not a proof that two versions match."
-  - "Works on programs that take a list of integers."
+  - "Finding no counterexample within the search budget is not a proof of equivalence."
+  - "Currently limited to functions over lists of integers."
 docs:
   - { label: "Review an agent’s edit", href: "/docs/review-an-edit/" }
   - { label: "Find a behavior change", href: "/docs/reference/guide/check-a-program/#find-a-behavior-change" }
 ---
 
-A code diff only helps someone who reads code. `check --against` compares what two versions do.
+Syntax diffs tell you which lines moved; `check --against` tells you whether behavior actually changed.
 
-## An edit that breaks the answer
+## Catching a logic regression
 
-An agent took three times first and sorted them after:
+Here, a refactor slices the first three elements before sorting instead of after:
 
 <Example id="against" />
 
-The answer is a short input, with both results side by side.
+Tessera returns a minimal input with both outputs side by side.
 
-## A cleanup that looks right
+## Catching a subtle tie-breaking bug
 
-This edit ranks once instead of twice, and reverses the ranking to get the least frequent numbers. It's shorter and faster, but reversing also reverses the ties:
+This optimization ranks once and reverses the result to get the least frequent keys. It looks clean and avoids a second ranking, but reversing the list also reverses first-appearance tie breaking:
 
 <Example id="against-ties" />
 
-All four numbers appear once, so both rankings should start with 2, 3 and 5.
+Every number in `[2, 3, 5, 7]` appears once, so both rankings should begin with `2, 3, 5`.

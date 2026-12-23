@@ -17,7 +17,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Tessera",
-      description: "A language for code that agents write and people don't have to read.",
+      description: "An effect-tracked functional language built so you can trust what agents write without reading the code.",
       favicon: "/favicon.svg",
       head: ICONS,
       routeMiddleware: "./src/social/starlight.ts",
@@ -42,11 +42,11 @@ export default defineConfig({
       sidebar: [
         {
           label: "Start here",
-          items: ["docs", "docs/install", "docs/first-program", "docs/syntax"],
+          items: ["docs", "docs/install", "docs/connect-an-agent", "docs/review-an-edit"],
         },
         {
-          label: "Working with agents",
-          items: ["docs/write-a-spec", "docs/review-an-edit", "docs/tests", "docs/connect-an-agent"],
+          label: "Language & verification",
+          items: ["docs/first-program", "docs/write-a-spec", "docs/tests", "docs/syntax"],
         },
         {
           label: "Reference",

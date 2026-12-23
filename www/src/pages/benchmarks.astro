@@ -27,25 +27,25 @@ const tstat = [
 ] as const;
 ---
 
-<Site title="Benchmarks" description="Tessera against handwritten Rust on small single-core kernels and one whole application, wins and losses.">
+<Site title="Benchmarks" description="Single-core benchmarks against handwritten Rust: small kernels, unseen workloads, and one full application—wins and losses.">
   <div class="wrap article">
     <header class="page-head">
       <h1>Benchmarks against Rust</h1>
-      <p class="lede">The goal is to match or beat hand-optimized Rust on the same hardware. Most of these are small single-core kernels, and Tessera loses some of them. On the one whole application measured so far, it’s well behind.</p>
+      <p class="lede">Tessera aims to match or beat hand-optimized Rust on the same hardware. On small single-core kernels, it wins on a regression suite and trails on unseen programs; on the first full application measured so far, it is still well behind.</p>
     </header>
 
-    <h2 id="fifty">Fifty short programs</h2>
-    <p>Each program is paired with a Rust expression written before the compiler work, on 4,096 integers, including output formatting. Tessera compiles each one to native code.</p>
+    <h2 id="fifty">50-kernel regression suite</h2>
+    <p>Fifty short programs paired with handwritten Rust baselines written before compiler optimization, each run on 4,096 integers including output formatting. Tessera compiles each kernel to native code.</p>
     <dl class="figures">
-      <div><dt>programs faster than Rust</dt><dd>{d.faster} of 50</dd></div>
-      <div><dt>programs within twice Rust’s time</dt><dd>{d.within_two} of 50</dd></div>
-      <div><dt>median time compared with Rust</dt><dd>{d.median}×</dd></div>
+      <div><dt>kernels faster than Rust</dt><dd>{d.faster} of 50</dd></div>
+      <div><dt>kernels within 2× of Rust</dt><dd>{d.within_two} of 50</dd></div>
+      <div><dt>median runtime vs. Rust</dt><dd>{d.median}×</dd></div>
     </dl>
     <Frozen />
-    <p>Read this as a regression suite, not a general result. The optimizer never sees the list, but its authors used the losses to decide what to build. The Rust side assumes bounded input and has had no independent expert review.</p>
+    <p>Treat this as a regression bar, not a general claim. The optimizer never sees the suite directly, but losses here guided what passes were built. The Rust baselines assume bounded inputs and have not undergone independent expert tuning.</p>
 
-    <h2 id="unseen">Programs it hadn’t seen</h2>
-    <p>A second trial draws new programs and inputs after the optimizer is frozen, and compares the interpreter’s chosen plans with Rust specialized for each family. Tessera won 10 of 48 and lost 38. The median case took 1.23× as long.</p>
+    <h2 id="unseen">Unseen kernels</h2>
+    <p>A held-out trial generates new programs and inputs after the optimizer is frozen, comparing interpreter plans against family-specialized Rust. Tessera won 10 of 48 and lost 38, with a 1.23× median runtime.</p>
     <div class="scroll">
       <table class="numbers">
         <thead><tr><th>Family</th><th>Time vs Rust</th><th>Wins</th><th>Losses</th></tr></thead>
@@ -54,10 +54,10 @@ const tstat = [
         </tbody>
       </table>
     </div>
-    <p>Wins need a ratio below 0.95 and losses above 1.05. From the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; it hasn’t been rerun since.</p>
+    <p>Wins require a ratio below 0.95 and losses above 1.05. Recorded in the <a href="https://github.com/bobisme/tessera/blob/main/performance/discovery/followup.md">held-out follow-up</a> at revision <code>084fb26</code>; not rerun since.</p>
 
-    <h2 id="application">A whole application</h2>
-    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints statistics for each group. The Rust version does the same job with only the standard library, and isn’t tuned. Times are CPU seconds on one core.</p>
+    <h2 id="application">Full application: tstat</h2>
+    <p><a href="https://github.com/bobisme/tessera/tree/main/examples/packages/tstat">tstat</a> reads a CSV file and prints per-group summary statistics. The Rust baseline uses only the standard library and is untuned. Times are single-core CPU seconds.</p>
     <div class="scroll">
       <table class="numbers">
         <thead><tr><th>File</th><th>Rows</th><th>Rust</th><th>Tessera</th><th>Time vs Rust</th></tr></thead>
@@ -66,10 +66,10 @@ const tstat = [
         </tbody>
       </table>
     </div>
-    <p>From the <a href="https://github.com/bobisme/tessera/blob/main/performance/tstat/README.md">tstat comparison</a> on December 22, 2026, using the opt-in Cranelift compiler with the changes in <code>3945563d</code>.</p>
+    <p>From the <a href="https://github.com/bobisme/tessera/blob/main/performance/tstat/README.md">tstat comparison</a> on December 22, 2026, compiled with the opt-in Cranelift backend at revision <code>3945563d</code>.</p>
 
-    <h2 id="matrices">Matrix products</h2>
-    <p>One compiled <code>sum (a @ b)</code> over seven shapes, against a handwritten Rust loop with no explicit SIMD or blocking. Times are in microseconds.</p>
+    <h2 id="matrices">Matrix multiplication</h2>
+    <p>A single shape-polymorphic <code>sum (a @ b)</code> binary across seven shapes, measured against a handwritten Rust loop with no explicit SIMD or cache blocking. Times are in microseconds.</p>
     <div class="scroll">
       <table class="numbers">
         <thead><tr><th>Shape m × k × n</th><th>Rust</th><th>Tessera</th><th>Time vs Rust</th></tr></thead>
@@ -78,6 +78,6 @@ const tstat = [
         </tbody>
       </table>
     </div>
-    <p>Run on December 21, 2026 at revision <code>2bfe1acd</code>, medians of three runs. Several shapes are slower than in the <a href="https://github.com/bobisme/tessera/blob/main/performance/arrays/README.md">December 19 run</a>, while the Rust times held steady. The cause hasn’t been tracked down.</p>
+    <p>Measured on December 21, 2026 at revision <code>2bfe1acd</code> (medians of three runs). Several shapes regressed compared to the <a href="https://github.com/bobisme/tessera/blob/main/performance/arrays/README.md">December 19 run</a> while Rust held steady; the regression is still under investigation.</p>
   </div>
 </Site>

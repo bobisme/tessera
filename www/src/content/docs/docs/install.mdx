@@ -1,11 +1,11 @@
 ---
 title: "Install Tessera"
-description: "Build Tessera from source."
+description: "Build and install the Tessera CLI from source."
 ---
 
-Tessera is built from source. There are no prebuilt downloads yet.
+Tessera is currently distributed as source; prebuilt binaries are not yet published.
 
-You need Git and a current stable [Rust toolchain](https://rustup.rs).
+Requires Git and a current stable [Rust toolchain](https://rustup.rs).
 
 ```sh
 git clone https://github.com/bobisme/tessera
@@ -13,21 +13,21 @@ cd tessera
 cargo install --locked --path .
 ```
 
-Check that it works:
+Verify the installation:
 
 ```sh
 echo '5 5 2 3 3 3 1 7' | tessera run examples/day1.tes
 # ⟨most: 30, least: 14⟩
 ```
 
-To try it without installing anything, use the [playground](/playground/).
+To try Tessera without installing anything, open the [browser playground](/playground/).
 
-## Optional tools
+## Optional dependencies
 
-| For | Install |
+| Capability | Requirement |
 |---|---|
-| Proofs | [Lean](https://lean-lang.org) 4.36.0, on `PATH` or named by `TESSERA_LEAN` |
-| Running GPU programs | An NVIDIA GPU and driver. See the [GPU guide](/docs/reference/gpu/). |
-| Editor support | The [Neovim](https://github.com/bobisme/tessera/blob/main/editors/nvim/README.md) or [Sublime Text](https://github.com/bobisme/tessera/blob/main/editors/sublime/README.md) plugin |
+| Formal proofs | [Lean](https://lean-lang.org) 4.36.0 on `PATH` or pointed to by `TESSERA_LEAN` |
+| GPU execution | An NVIDIA GPU and driver (no CUDA Toolkit needed; see the [GPU guide](/docs/reference/gpu/)) |
+| Editor integration | The [Neovim](https://github.com/bobisme/tessera/blob/main/editors/nvim/README.md) or [Sublime Text](https://github.com/bobisme/tessera/blob/main/editors/sublime/README.md) plugin |
 
-Without Lean, add `--no-lean` to `check` and `synth`.
+Without Lean installed, pass `--no-lean` to `check` and `synth`.

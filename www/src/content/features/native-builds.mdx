@@ -1,18 +1,18 @@
 ---
 title: "Native builds"
-summary: "Compile a program to a standalone CPU executable or to NVIDIA GPU code."
+summary: "Ahead-of-time compilation to standalone CPU binaries and NVIDIA PTX kernels."
 group: "run"
 order: 6
 limits:
-  - "Native builds cover part of the language. The capability matrix lists what each target accepts."
-  - "The default CPU build calls `rustc`, so a Rust toolchain has to be installed. Two compilers that don’t need it are opt-in, on x86-64 Linux."
+  - "Native compilation covers a defined subset of the language; see the capability matrix for exact target support."
+  - "The default CPU backend invokes `rustc`. Opt-in Cranelift and LLVM backends (no Rust toolchain required) are available on x86-64 Linux."
 docs:
   - { label: "GPU compilation", href: "/docs/reference/gpu/" }
   - { label: "Capability matrix", href: "https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md" }
   - { label: "Native CPU backends", href: "https://github.com/bobisme/tessera/blob/main/notes/language/native-backend-guide.md" }
 ---
 
-## CPU executables
+## Standalone CPU binaries
 
 ```sh
 tessera build podium.tes -o podium
@@ -20,10 +20,10 @@ echo '61 58 64 57 60' | ./podium
 # ⟨result: [57, 58, 60]⟩
 ```
 
-The executable runs the optimized plan and keeps the same checked failures.
+Compiled binaries execute the optimized plan while preserving the same checked failures as the interpreter.
 
-Whole applications build too. [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) reads CSV files of benchmark results, then summarizes or compares them. It's slower than the same tool in Rust, and the [benchmarks](/benchmarks/#application) say by how much.
+Full applications compile as well: [tstat](https://github.com/bobisme/tessera/tree/main/examples/packages/tstat) is a standalone CSV summary and diff CLI written in Tessera. It currently trails an untuned Rust baseline; see the [benchmarks](/benchmarks/#application) for exact numbers.
 
-## GPU code
+## NVIDIA GPU targets
 
-`--target cuda` writes PTX for supported array programs. That doesn't need the CUDA Toolkit, only the driver to run it. The [GPU guide](/docs/reference/gpu/) builds up to training a small Transformer.
+`--target cuda` emits PTX directly for supported numeric array graphs—no CUDA Toolkit installation required, only an NVIDIA driver at runtime. The [GPU guide](/docs/reference/gpu/) walks through examples up to a batched Transformer training loop.

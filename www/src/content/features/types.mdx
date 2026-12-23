@@ -1,39 +1,39 @@
 ---
 title: "Types and pattern matching"
-summary: "Describe the states a program can be in, and keep private data out of code that shouldn't read it."
+summary: "Algebraic data types, exhaustive pattern matching, and module-scoped opaque types for sensitive data."
 group: "write"
 order: 3
 limits:
-  - "Contracts, synthesis and proofs work on arrays and numbers so far, not on variants."
-  - "Native builds accept some of these programs. The interpreter runs all of them."
+  - "Contracts, synthesis, and Lean proofs currently cover numeric arrays and scalars, not nominal variants."
+  - "The interpreter runs all typed programs; native builds support a subset."
 docs:
   - { label: "Nominal variants", href: "/docs/reference/types/nominal-variants/" }
   - { label: "Parameterized opaque variants", href: "/docs/reference/types/nominal-variants/#parameterized-opaque-variants" }
   - { label: "How inference works", href: "/docs/reference/types/how-inference-works/" }
 ---
 
-Records, tuples, variants and pattern matching cover the parts of a program that aren't arrays.
+Records, tuples, nominal variants, and exhaustive `match` expressions model structured domain data alongside numeric arrays.
 
-## Matching on two values at once
+## Exhaustive matching
 
 <Example id="variants" />
 
-## Missing cases
+## Catching unhandled cases
 
-Handle only some of the combinations and the program is refused, with one that was missed:
+Omit any reachable branch and the checker rejects the program with a concrete missing pattern:
 
 <Example id="variants-missing" />
 
 ## Opaque types
 
-An opaque type can only be built and opened by the file that defines it. That suits data most code should carry but never read, such as a Social Security number. Here, `patient.tes` lets other files see only the last four digits. When `intake.tes` logs the whole patient record, the number stays hidden:
+An `opaque` type can only be constructed or pattern-matched inside the module that defines it. Callers can pass the value around, but cannot inspect its internals. Here, `patient.tes` exposes only the last four digits of an `Ssn`; when `intake.tes` formats the patient record, the full number stays redacted:
 
 <Example id="opaque" />
 
-Code in another file can't open the value to get the digits:
+Attempting to match or unpack the value from another module fails at check time:
 
 <Example id="opaque-forged" />
 
-To see how an `Ssn` can be read, you review `patient.tes`, not every place an agent used one.
+To audit every place an `Ssn` can be read, you review `patient.tes`—not every call site an agent touched.
 
-This protects the number once it's an `Ssn`. `intake.tes` receives the digits as plain text, so review the code that reads them in too. Other files can also compare two `Ssn` values for equality, which lets them test a guess. For stricter rules, a Rust application that embeds Tessera can mark what a program reads as [secret](/docs/reference/guide/restrict-information-flow-in-an-embedded-application/).
+This boundary protects values once wrapped as an `Ssn`, so you still review the ingestion code in `intake.tes` that parses the raw string. External modules can also compare two `Ssn` values for equality; for strict non-interference, a Rust host embedding Tessera can mark inputs as [secret](/docs/reference/guide/restrict-information-flow-in-an-embedded-application/).

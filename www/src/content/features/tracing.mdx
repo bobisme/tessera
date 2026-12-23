@@ -1,32 +1,32 @@
 ---
 title: "Checked failures and tracing"
-summary: "Get an error that names the line, and see which operations ran before it."
+summary: "Source-linked checked errors, static failure search, and zero-instrumentation execution traces."
 group: "run"
 order: 2
 limits:
-  - "Recordings cover integer programs in the interpreter so far."
-  - "They show the order things ran in, not how long they took."
+  - "Execution recordings currently cover integer programs in the interpreter."
+  - "Traces capture causal execution order, not wall-clock timings."
 docs:
   - { label: "Record an integer run", href: "/docs/reference/guide/record-an-integer-run/" }
   - { label: "Observability design", href: "https://github.com/bobisme/tessera/blob/main/notes/observability/README.md" }
 ---
 
-## Failures that stop the run
+## Checked failures by default
 
-Too few values, or an integer overflow, stops the run. You never get a short list or a wrapped number without being told.
+Insufficient elements, out-of-bounds slices, and 64-bit integer overflows halt immediately with a source location—Tessera never silently truncates or wraps:
 
 <Example id="short-input" />
 
-## Finding a failure before it happens
+## Finding failing inputs statically
 
-`check --find-failure` searches for an input that makes the program fail:
+`check --find-failure` searches for an admitted input that triggers a runtime error:
 
 <Example id="find-failure" />
 
-## Tracing without logging calls
+## Zero-instrumentation traces
 
-Tessera can record which operations ran, which one failed and which never started. The compiler already knows every operation in the program, so the source needs no logging or tracing calls.
+Because every operation in the graph carries its source span, Tessera can record which operations completed, which failed, and which never ran—without adding logging calls to your code:
 
 <Recording />
 
-Recordings hold no input values. Turn them on with `--trace-out`. The idea is inspired by [BoundaryML](https://boundaryml.com).
+Enable trace capture with `--trace-out`. Recordings omit raw input values by default. Inspired by [BoundaryML](https://boundaryml.com).

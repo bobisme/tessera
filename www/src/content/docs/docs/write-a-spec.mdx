@@ -1,49 +1,49 @@
 ---
-title: "Write a spec"
-description: "Write promises that rule out wrong answers."
+title: "Specs and completeness"
+description: "How Tessera catches underspecified contracts before any implementation is accepted."
 ---
 
 import Example from "../../../components/Example.astro";
 
-An agent can keep every promise you wrote and still be wrong, if the promises were too weak. So write the spec first, and check the spec before asking for code.
+An underspecified contract lets an agent pass every check while still returning the wrong answer. In Tessera's workflow, the agent authors the `spec` block first and runs `tessera spec` until the contract uniquely determines the output. When the spec is still ambiguous, Tessera surfaces concrete example inputs so a human can choose the intended behavior without reading or writing spec syntax.
 
-## 1. Start with a hole
+## 1. Check the spec with a typed hole
 
-Write what you know, and leave `?` where the code would go:
+A spec can be checked before any implementation exists by leaving `← ?` in place of the body:
 
 <Example id="spec-loose" />
 
-Tessera found an input with two different answers that both fit. Ask which one you meant. Here it's the one in order.
+Tessera found an input with two distinct outputs that both satisfy the contract. Rather than guessing, the agent can ask a human which output is right—here, the sorted list.
 
-## 2. Close the gap
+## 2. Tighten until complete
 
 <Example id="spec-tight" />
 
-"Exactly one output per admitted input" means no wrong answer can keep all the promises.
+`Complete: every admitted input has a unique output` means no wrong implementation can satisfy the spec.
 
-If you're not sure what to add, `tessera spec podium.tes --repair` proposes clauses.
+When a spec is incomplete, `tessera spec podium.tes --repair` proposes candidate clauses to close the gap.
 
-## 3. Get the code
+## 3. Synthesize or implement
 
-Hand the file to an agent, or let Tessera fill the hole:
+Once the spec is complete, the agent can write the body—or let `tessera synth` fill the hole directly:
 
 <Example id="synth" />
 
-## 4. Check the result
+## 4. Verify the implementation
 
-`tessera check` compares code with its spec. This version takes three times before sorting, and one promise breaks:
+`tessera check` verifies the body against its spec. Here, taking three elements before sorting violates the contract and produces a counterexample:
 
 <Example id="spec-broken" />
 
-## Useful promises
+## Common contract clauses
 
 | Clause | Meaning |
 |---|---|
-| `requires input nonempty` | only allow inputs with at least one value |
-| `ensures result length = 3` | exactly three values |
-| `ensures result smallest-of input` | the smallest values, including repeats |
-| `ensures result nondecreasing` | in order |
-| `ensures result ∈ input` | one of the inputs |
-| `ensures count(input < result) ≤ length(input) ÷ 2` | at most half the values are below it |
+| `requires input nonempty` | input contains at least one element |
+| `ensures result length = 3` | output has length 3 |
+| `ensures result smallest-of input` | output holds the smallest elements, preserving multiplicity |
+| `ensures result nondecreasing` | output is sorted in nondecreasing order |
+| `ensures result ∈ input` | output is an element of the input |
+| `ensures count(input < result) ≤ length(input) ÷ 2` | at most half the elements are strictly smaller |
 
-[Generate a program from a contract](/docs/reference/guide/generate-a-program-from-a-contract/) covers rankings and reports.
+See [Generate a program from a contract](/docs/reference/guide/generate-a-program-from-a-contract/) for frequency rankings and multi-field reports.

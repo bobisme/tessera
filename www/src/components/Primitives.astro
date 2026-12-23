@@ -3,46 +3,135 @@
 // `bun run record` from `tessera primitives --json`).
 import catalogue from "../data/primitives.json";
 
-const primitives = catalogue.toSorted((a, b) => a.name.localeCompare(b.name, "en"));
+const CORE = new Set([
+  "true", "false", "not", "and", "or", "if", "where", "for", "equality", "order",
+  "Some", "None", "Ok", "Err", "isOk", "mapErr", "pair", "fold", "foldWhile",
+  "tryFold", "scan", "loopFuel", "loopDecreasing", "iterate", "filter", "map",
+  "mapRows", "parMap", "parSum", "display", "discard", "compact", "get", "getOr",
+  "index", "length", "slice", "take", "takeUpTo", "reverse", "sort", "sortBy",
+  "distinct", "positive", "containsKey",
+]);
+const MATH = new Set([
+  "add", "subtract", "multiply", "divide", "quotient", "quotientResult", "negate",
+  "abs", "sign", "sqrt", "exp", "intAnd", "toInt", "toReal", "toF32", "toByte",
+  "realFromDecimal", "realCall", "equalEach", "sum", "product", "indexed_sum",
+  "scanSum", "rowSum", "windowSum", "lagDiff", "frequencies", "keysByCount",
+  "selectRank", "sumAxis", "sliceAxis", "flatten", "reshape", "transpose",
+  "swapAxes", "stack", "matmul", "einsum", "grad", "embedding", "softmax",
+  "causalSoftmax", "layerNorm", "attention", "crossEntropy", "vectorOnly",
+]);
+const COLLECTIONS = new Set([
+  "mapEntries", "mapFromEntries", "mapGet", "mapInsert", "mapRemove",
+  "setFromItems", "setInsert", "setItems", "setRemove", "serializeSorted",
+  "streamFile", "streamFrom", "unfoldStream", "mapStream", "cancelStream",
+  "fileChannel",
+]);
+const CONCURRENCY = new Set([
+  "scope", "spawn", "join", "joinUntil", "both", "bothUntil", "mapConcurrent",
+  "mapConcurrentUntil", "cancel", "yield", "channel", "send", "receive",
+  "receiveUntil", "closeSend", "closeReceive", "drainUntil", "after", "sleep",
+  "sleepUntil", "reached", "milliseconds", "seconds", "nanoseconds",
+  "asNanoseconds", "addDuration", "subtractDuration", "since", "monotonicNow",
+  "wallNow", "unixNanoseconds", "fromUnixNanoseconds", "formatTimestamp",
+]);
+const IO = new Set([
+  "args", "decode", "fromNative", "print", "printError", "printOrFail",
+  "tryPrint", "ioTextOk", "openFile", "readFile", "readUpTo", "withFile",
+]);
+const TEXT_INTRINSICS = new Set([
+  "decodeUtf8", "decodeUtf8Lossy", "encodeUtf8", "graphemes", "fromRunes",
+  "toRunes", "fromText", "runeIds", "regexSpans", "sha256Hex",
+]);
+
+const SECTIONS = [
+  { id: "core", title: "Core language & sequences", collapsed: false },
+  { id: "math", title: "Numbers, arrays & ML", collapsed: false },
+  { id: "collections", title: "Maps, sets & streams", collapsed: false },
+  { id: "concurrency", title: "Concurrency & time", collapsed: false },
+  { id: "io", title: "I/O, files & networking", collapsed: false },
+  { id: "text-intrinsics", title: "Stdlib intrinsics: text, bytes, JSON & crypto", collapsed: true },
+  { id: "origin-intrinsics", title: "Stdlib intrinsics: origin & randomness", collapsed: true },
+  { id: "other", title: "Other intrinsics", collapsed: true },
+] as const;
+
+const classify = (name: string) => {
+  if (name.startsWith("std.net.") || name.startsWith("std.http.") || IO.has(name)) return "io";
+  if (name.startsWith("origin.") || name.startsWith("random")) return "origin-intrinsics";
+  if (name.startsWith("json") || name.startsWith("unicode") || name.startsWith("byte") || name.startsWith("utf8") || TEXT_INTRINSICS.has(name)) return "text-intrinsics";
+  if (CORE.has(name)) return "core";
+  if (MATH.has(name)) return "math";
+  if (COLLECTIONS.has(name)) return "collections";
+  if (CONCURRENCY.has(name)) return "concurrency";
+  return "other";
+};
+
+const sorted = catalogue.toSorted((a, b) => a.name.localeCompare(b.name, "en"));
+const groups = SECTIONS.map((section) => ({
+  ...section,
+  items: sorted.filter((p) => classify(p.name) === section.id),
+})).filter((g) => g.items.length > 0);
 ---
 
 <div class="primitives not-content" data-primitives>
   <label data-filter hidden><span>Filter</span><input type="search" placeholder="sort, ⍖, Matrix, fs.read…" /></label>
-  <p class="says" data-count role="status">{primitives.length} operations</p>
-  <ul>
-    {
-      primitives.map((p) => (
-        <li>
-          <p class="primitive-name">
-            <code>{p.name}</code>
-            {p.glyphs.map((g) => <code class="chip">{g}</code>)}
-          </p>
-          <p class="primitive-type"><code>{p.signature}</code></p>
-          {p.laws.map((law) => <p>{law}</p>)}
-          <p class="says">
-            {[
-              `runs on ${p.targets.join(", ")}`,
-              p.effects.length && `effects: ${p.effects.join(", ")}`,
-              p.failures.length && `can fail: ${p.failures.join(", ").replaceAll("_", " ")}`,
-            ].filter(Boolean).join(" · ")}
-          </p>
-        </li>
-      ))
-    }
-  </ul>
+  <p class="says" data-count role="status">{sorted.length} operations across {groups.length} groups</p>
+  {
+    groups.map((group) => (
+      <details class="primitive-group" open={!group.collapsed} data-group data-default-open={!group.collapsed ? "true" : "false"}>
+        <summary>
+          <span>{group.title}</span>
+          <span class="says" data-group-count>{group.items.length}</span>
+        </summary>
+        <ul>
+          {group.items.map((p) => (
+            <li>
+              <p class="primitive-name">
+                <code>{p.name}</code>
+                {p.glyphs.map((g) => <code class="chip">{g}</code>)}
+              </p>
+              <p class="primitive-type"><code>{p.signature}</code></p>
+              {p.laws.map((law) => <p>{law}</p>)}
+              <p class="says">
+                {[
+                  `runs on ${p.targets.join(", ")}`,
+                  p.effects.length && `effects: ${p.effects.join(", ")}`,
+                  p.failures.length && `can fail: ${p.failures.join(", ").replaceAll("_", " ")}`,
+                ].filter(Boolean).join(" · ")}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </details>
+    ))
+  }
 </div>
 
 <script>
   for (const root of document.querySelectorAll<HTMLElement>("[data-primitives]")) {
     const label = root.querySelector<HTMLElement>("[data-filter]")!;
     const count = root.querySelector("[data-count]")!;
-    const items = [...root.querySelectorAll("li")];
+    const groups = [...root.querySelectorAll<HTMLDetailsElement>("[data-group]")];
     label.hidden = false;
     label.querySelector("input")!.addEventListener("input", (event) => {
       const words = (event.target as HTMLInputElement).value.toLowerCase().split(/\s+/).filter(Boolean);
-      for (const item of items) item.hidden = !words.every((word) => item.textContent!.toLowerCase().includes(word));
-      const left = items.filter((item) => !item.hidden).length;
-      count.textContent = `${left} ${left === 1 ? "operation" : "operations"}`;
+      let total = 0;
+      let visibleGroups = 0;
+      for (const group of groups) {
+        const items = [...group.querySelectorAll("li")];
+        let shown = 0;
+        for (const item of items) {
+          const match = words.every((word) => item.textContent!.toLowerCase().includes(word));
+          item.hidden = !match;
+          if (match) shown++;
+        }
+        group.hidden = shown === 0;
+        group.querySelector("[data-group-count]")!.textContent = String(shown);
+        if (words.length > 0 && shown > 0) group.open = true;
+        else if (words.length === 0) group.open = group.dataset.defaultOpen === "true";
+        total += shown;
+        if (shown > 0) visibleGroups++;
+      }
+      count.textContent = `${total} ${total === 1 ? "operation" : "operations"} across ${visibleGroups} ${visibleGroups === 1 ? "group" : "groups"}`;
     });
   }
 </script>

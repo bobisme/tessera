@@ -1,28 +1,28 @@
 ---
-title: "What works today"
-description: "What Tessera supports, and what it doesn't yet."
+title: "Current status"
+description: "What Tessera supports today, its proof boundaries, and what remains unimplemented."
 ---
 
-Tessera is a research prototype. Syntax, commands and file formats can change without notice.
+Tessera is a research prototype. Syntax, CLI flags, and file formats may change without notice.
 
-## What each part covers
+## Support matrix
 
-| Part | Covers | Doesn't cover yet |
+| Subsystem | Supported today | Not yet supported |
 |---|---|---|
-| Interpreter | everything in these docs, unless a page says otherwise | |
-| Specs, synthesis and comparing edits | lists of integers: selections, rankings and reports | text, variants, files |
-| Lean proofs | the same programs, in a mathematical model | the interpreter and compilers themselves |
-| Model checking | state machines with a fixed set of events | events that carry open-ended data |
-| CPU builds | reports, arrays and selected applications | the rest of the language |
-| GPU builds | numeric array programs on NVIDIA | everything else |
-| Durable workflows | timers, on Linux | most other effects |
+| Interpreter | Everything documented on this site unless noted otherwise | |
+| Contracts, synthesis, and behavioral diffs | Integer-list pipelines: selections, rankings, and numeric reports | Strings, nominal variants, file I/O |
+| Lean proofs | The same integer-list fragment, over a mathematical graph model | The interpreter, Lean translator, and native compilers |
+| Model checking | State machines with finite event domains | Events carrying unbounded data |
+| Native CPU builds | Numeric reports, shaped arrays, and selected applications | Full language parity |
+| GPU builds | Numeric array graphs on NVIDIA GPUs | General-purpose code and non-NVIDIA targets |
+| Durable workflows | Timer persistence on Linux | Most other effect types |
 
-The [capability matrix](https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md) has the full list by target.
+See the [capability matrix](https://github.com/bobisme/tessera/blob/main/notes/language/capability-matrix.md) for target-by-target coverage.
 
-## What has been tested, and what has been proved
+## Trust boundaries
 
-Proofs are about a model of the program. The interpreter, the translation to Lean and the native compilers are tested against each other, not proved. A search that finds no counterexample leaves the question open.
+Lean proofs verify properties of a mathematical model of the graph. The interpreter, Lean code generator, and native backends are validated against each other through differential testing rather than formally proved. A bounded search that finds no counterexample leaves equivalence open.
 
-## Speed
+## Performance
 
-See the [benchmarks](/benchmarks/). Tessera is faster than handwritten Rust on some small programs and slower on others.
+See [Benchmarks against Rust](/benchmarks/). Tessera beats handwritten Rust on parts of a 50-kernel regression suite, trails on unseen kernels, and is currently behind Rust on its first full application (`tstat`).

@@ -1,38 +1,38 @@
 ---
 title: "Contracts"
-summary: "Say what must be true of the result, and find out whether that is enough to rule out wrong answers."
+summary: "Catch underspecified contracts before any code is written, then verify implementations against them."
 group: "trust"
 order: 1
 limits:
-  - "Completeness checks cover integer selections, rankings and reports. Other specs get runtime checks only."
-  - "A contract covers successful returns. A program can still stop with a checked failure."
+  - "Completeness checks cover integer selections, rankings, and numeric reports. Other contracts are checked at runtime."
+  - "Contracts constrain successful returns; a function can still halt with a checked failure."
 docs:
-  - { label: "Write a spec", href: "/docs/write-a-spec/" }
+  - { label: "Specs and completeness", href: "/docs/write-a-spec/" }
   - { label: "Check a program", href: "/docs/reference/guide/check-a-program/" }
 ---
 
-`requires` says what inputs are allowed. `ensures` says what a successful result promises. Both are enforced when the program runs, and Tessera works out from the code which promises always hold.
+`requires` declares preconditions on inputs; `ensures` declares postconditions on successful outputs. Tessera enforces both at runtime and statically infers which postconditions hold for all admitted inputs.
 
-## Checking the promises themselves
+## Checking the spec before the code
 
-A program can keep every promise and still be wrong, if the promises are too weak. `tessera spec` looks at the contract alone, before any code exists. This one is meant to find the three fastest times, in order:
+An implementation can satisfy every clause in a contract and still be wrong if the contract leaves room for unintended behavior. `tessera spec` checks the contract on its own, with no implementation at all. This spec is meant to return the three fastest times in order:
 
 <Example id="spec-loose" />
 
-Both outputs keep every promise, so the contract doesn't say what the author meant. One more line settles it:
+Both outputs satisfy every clause, so the spec is underdetermined. Adding `nondecreasing` pins down a unique answer:
 
 <Example id="spec-tight" />
 
-## A median that isn't one yet
+## Catching subtle ambiguities
 
-The same check catches subtler gaps. This contract describes the middle of a list, and for an even number of values there are two:
+The same completeness check catches edge cases that are easy to miss by eye. For an even-length list, a naive median spec admits two valid values:
 
 <Example id="spec-median" />
 
-`tessera spec --repair` proposes a clause for each answer, so you can pick the one you meant.
+`tessera spec --repair` suggests the missing clause for each branch so you can choose the exact semantics you want.
 
-## Checking code against its contract
+## Verifying an implementation
 
-When the code breaks a promise, the report shows an input that proves it. Here the first three times are taken before sorting:
+When code violates a postcondition, `tessera check` surfaces a concrete counterexample. Here, taking three elements before sorting breaks the contract:
 
 <Example id="spec-broken" />

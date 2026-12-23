@@ -7,8 +7,8 @@ export const LINKS = [
 ];
 
 export const GROUPS = {
-  trust: { title: "Checking programs", about: "What a program promises, what it can touch, and what an edit changed." },
-  write: { title: "Writing programs", about: "The language, and the parts Tessera can write or test for you." },
-  run: { title: "Running programs", about: "Making a clear program fast, and handling failures, waits and restarts." },
+  trust: { title: "Verification & safety", about: "Contracts, inferred effects, behavioral diffs, model checking, and Lean proofs." },
+  write: { title: "Language & tooling", about: "Types, synthesis, step-by-step inspection, built-in tests, and agent protocols." },
+  run: { title: "Execution & performance", about: "Algorithmic rewrites, structured concurrency, fault simulation, durability, and native builds." },
 } as const;
 export type Group = keyof typeof GROUPS;

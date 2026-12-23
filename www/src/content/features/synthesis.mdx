@@ -1,28 +1,28 @@
 ---
 title: "Program synthesis"
-summary: "Describe the result, leave a question mark where the code would go, and let Tessera write the program."
+summary: "Leave a typed hole (`← ?`) under a contract and let Tessera synthesize a conforming implementation."
 group: "write"
 order: 1
 limits:
-  - "Covers selections, frequency rankings, order statistics and numeric reports over lists of integers."
-  - "It searches for a program that fits the contract. If the contract is too loose, the program may not be the one you meant."
+  - "Covers selections, frequency rankings, order statistics, and numeric reports over integer lists."
+  - "Synthesis returns any candidate that satisfies the contract; an underspecified contract can admit unintended behavior."
 docs:
   - { label: "Generate a program from a contract", href: "/docs/reference/guide/generate-a-program-from-a-contract/" }
-  - { label: "Write a spec", href: "/docs/write-a-spec/" }
+  - { label: "Specs and completeness", href: "/docs/write-a-spec/" }
 ---
 
-## Filling a hole
+## Filling typed holes
 
-A definition can end with `← ?`. Tessera searches for code that keeps every promise:
+Any definition can end with `← ?`. `tessera synth` searches backward from the postconditions to construct a matching implementation:
 
 <Example id="synth" />
 
-It worked backward from the promises and checked three candidates. `--write` puts the result in your file, and `--source` prints only the code.
+Pass `--write` to splice the synthesized body back into the source file, or `--source` to print only the generated code.
 
-## When the contract allows two answers
+## Refusing to guess on ambiguity
 
-Tessera won't guess. It reports two outputs that both fit, and waits for a stricter contract. See [Contracts](/features/contracts/).
+When a contract allows two distinct outputs for the same input, Tessera stops, presents both legal answers, and waits for a tighter spec. See [Contracts](/features/contracts/).
 
-## Proving the result
+## Certifying the output
 
-Add `--certify` and Lean checks that the program keeps every promise for every allowed input. See [Formal verification](/features/verification/).
+Add `--certify` to have Lean verify that the synthesized program satisfies every contract clause on all admitted inputs. See [Formal verification with Lean](/features/verification/).

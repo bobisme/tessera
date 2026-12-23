@@ -1,31 +1,31 @@
 ---
 title: "Structured concurrency"
-summary: "Run tasks together, with results in input order and no async to thread through callers."
+summary: "Scoped tasks with deterministic output order, explicit cancellation points, and no async coloring."
 group: "run"
 order: 3
 limits:
-  - "Deadlines don't interrupt a long calculation, or a file or socket call in progress."
-  - "Concurrent programs run in the interpreter. Native builds support only some of them."
+  - "Deadlines do not preempt tight CPU loops or blocking file and socket syscalls."
+  - "Full concurrency runs in the interpreter; native builds support a subset."
 docs:
   - { label: "Run pure callbacks in parallel", href: "/docs/reference/guide/run-pure-callbacks-in-parallel/" }
   - { label: "Task pairs, concurrent maps and deadlines", href: "/docs/reference/guide/inspect-possible-effects/#run-a-task-pair-or-bounded-concurrent-map" }
   - { label: "std.task", href: "/docs/reference/stdlib/task/" }
 ---
 
-## Tasks that belong to a call
+## Scoped tasks, no function coloring
 
-Tasks can't outlive the call that started them. Results come back in input order, and a checked failure in one cancels the others.
+Child tasks cannot outlive their parent scope. Results always return in input order, and a checked failure in one task cancels its siblings:
 
 <Example id="tasks" />
 
-`both` runs two tasks, and `mapConcurrent` runs at most two of its three at a time. `main` needs no special marking for calling them.
+`both` runs two tasks concurrently; `mapConcurrent` caps concurrency at two across three inputs. Callers like `main` need no `async` annotation—suspension is tracked through effects.
 
-## When a task can be cancelled
+## Explicit cancellation boundaries
 
-A task can be cancelled before it starts or while it waits, such as in a sleep, a blocked receive or a join. It can't be cancelled anywhere else, so steps with no wait between them are never split up.
+A task can only be cancelled before it starts or at an explicit suspension point (sleep, blocked channel receive, or join). Straight-line code between suspension points runs atomically with respect to cancellation.
 
-Here, `perBox` divides by zero while order 7 is waiting to send its email:
+Here, `perBox` divides by zero while order 7 is suspended before sending its email:
 
 <Example id="cancel" />
 
-The stock was reserved and the card charged. The email came after a wait, so it was never sent. If the email had to go out with every charge, it would belong before the sleep.
+Stock was reserved and the card charged, while the email—placed after the sleep—was cancelled. If the email must always accompany a charge, moving it before the suspension point guarantees they cannot split.

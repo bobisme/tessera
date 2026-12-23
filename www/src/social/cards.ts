@@ -8,7 +8,7 @@ export interface Card {
   text?: string;
 }
 
-const HOME: Card = { title: "A language for code that agents write and people don’t have to read." };
+const HOME: Card = { title: "Verify what agents write, without reading the code." };
 
 let found: Promise<Map<string, Card>> | undefined;
 
@@ -16,9 +16,9 @@ export const cards = () =>
   (found ??= (async () => {
     const list = new Map<string, Card>([
       ["home", HOME],
-      ["features", { title: "Features", text: "Real programs with their real output, and what doesn’t work yet." }],
-      ["playground", { title: "Playground", text: "Edit and run Tessera programs in your browser." }],
-      ["benchmarks", { title: "Benchmarks against Rust", text: "Small kernels and one whole application, wins and losses." }],
+      ["features", { title: "Features", text: "Recorded examples, live runs, and explicit limits for every part of the language." }],
+      ["playground", { title: "Playground", text: "Run the Tessera CLI directly in your browser via WebAssembly." }],
+      ["benchmarks", { title: "Benchmarks against Rust", text: "Single-core kernels and one full application—wins and losses." }],
     ]);
     for (const { id, data } of await getCollection("features")) list.set(`features-${id}`, { title: data.title, text: data.summary });
     for (const { id, data } of await getCollection("docs")) {

@@ -1,28 +1,30 @@
 ---
-title: "Tessera docs"
-description: "Where to start with Tessera."
+title: "Tessera documentation"
+description: "Guides and reference for installing Tessera, connecting an agent, and auditing agent-written code."
 ---
 
-Tessera is an experimental language for code that agents write and people don't have to read. These docs cover installing it, writing programs, and checking what an agent wrote.
+Tessera is a statically typed, effect-tracked functional language built for code that agents write and humans never have to read. Agents author the `.tes` source, specs, and tests; humans install the toolchain, answer concrete disambiguating questions when a spec is loose, and audit the verification reports.
 
 ## Start here
 
-- [Install Tessera](/docs/install/)
-- [Write a first program](/docs/first-program/), and check, test and compile it
-- [Learn the syntax](/docs/syntax/) on one page
+- [Install Tessera](/docs/install/) from source
+- [Connect an agent](/docs/connect-an-agent/) via CLI flags or JSON-RPC
+- [Review an agent’s edit](/docs/review-an-edit/) using behavioral diffs, spec checks, and effect limits
 
-## Working with agents
+## Language & verification
 
-- [Write a spec](/docs/write-a-spec/) that rules out wrong answers
-- [Review an agent's edit](/docs/review-an-edit/) without reading the code
-- [Test a program](/docs/tests/)
-- [Connect an agent](/docs/connect-an-agent/) to the same checks
+Reference guides for agents—and for humans who want to see how the checks work under the hood:
+
+- [A first program](/docs/first-program/) — tour of `run`, `inspect`, `check`, and `build`
+- [Specs and completeness](/docs/write-a-spec/) — how Tessera catches underspecified contracts and surfaces ambiguities
+- [Tests and mutation checks](/docs/tests/) — inline tables, property tests, mutation analysis, and benchmarks
+- [Syntax reference](/docs/syntax/) on one page
 
 ## Reference
 
-- [Operations](/docs/primitives/), with types, symbols and failures
+- [Operations](/docs/primitives/) — types, glyphs, failure modes, and target support
 - [Standard library](/docs/reference/stdlib/)
-- [Command guide](/docs/reference/guide/), the long version of everything here
-- [Types](/docs/reference/types/), [arrays](/docs/reference/arrays/) and [GPU](/docs/reference/gpu/)
+- [Command guide](/docs/reference/guide/) — complete CLI reference
+- [Types](/docs/reference/types/), [arrays](/docs/reference/arrays/), and [GPU](/docs/reference/gpu/)
 
-Tessera is a research prototype. See [what works today](/docs/status/) before relying on it.
+Tessera is a research prototype. Review [current language support](/docs/status/) before relying on it in production.

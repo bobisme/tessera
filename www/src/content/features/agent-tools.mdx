@@ -1,27 +1,27 @@
 ---
-title: "Tools for agents and editors"
-summary: "Give an agent or an editor the same checks over a protocol, with structured answers."
+title: "Agent and editor protocols"
+summary: "JSON-RPC sessions with revisioned edits, structured failure classes, and full LSP support."
 group: "write"
 order: 7
 limits:
-  - "`serve` works on programs over lists of integers, and runs numeric array programs on the CPU."
-  - "One request runs at a time, and a running request can’t be cancelled."
+  - "`serve` supports integer-list graphs and CPU evaluation of numeric array programs."
+  - "Requests execute serially; in-flight requests cannot yet be cancelled."
 docs:
   - { label: "Connect an agent", href: "/docs/connect-an-agent/" }
   - { label: "Session protocol", href: "https://github.com/bobisme/tessera/blob/main/verification/session.md" }
   - { label: "Work on packages in an editor", href: "/docs/reference/guide/work-on-packages-in-an-editor/" }
 ---
 
-## Sessions for agents
+## Stateful JSON-RPC sessions
 
-`tessera serve` keeps programs open and answers JSON-RPC requests. An agent can try an edit, run it, compare it with the original and keep whichever it likes. Failures say what went wrong in a form a program can act on.
+`tessera serve` exposes a stateful JSON-RPC 2.0 session over stdio. Every edit creates a new numbered revision while preserving prior ones, letting an agent evaluate, diff execution plans, and roll back without touching disk. Errors carry machine-readable failure classes so agents don't scrape prose diagnostics:
 
 <Example id="serve" />
 
-## Editors
+## Language Server Protocol
 
-`tessera lsp` gives any editor with language server support diagnostics, hover, rename, completion and formatting. There are plugins for [Neovim](https://github.com/bobisme/tessera/blob/main/editors/nvim/README.md) and [Sublime Text](https://github.com/bobisme/tessera/blob/main/editors/sublime/README.md).
+`tessera lsp` provides diagnostics, hover types, go-to-definition, scope-aware rename, completion, and formatting for any LSP-compatible editor, with ready-made plugins for [Neovim](https://github.com/bobisme/tessera/blob/main/editors/nvim/README.md) and [Sublime Text](https://github.com/bobisme/tessera/blob/main/editors/sublime/README.md).
 
-## Packages
+## Offline-first packages
 
-Packages can depend on local folders and Git repositories, with a lock file. The standard library ships inside Tessera, so using it needs no download.
+Packages resolve local paths and Git dependencies against a lockfile. The standard library is embedded directly in the `tessera` binary—no network access required.

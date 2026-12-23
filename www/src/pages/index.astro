@@ -7,7 +7,7 @@ import Playground from "../components/Playground.astro";
 import FeatureGroups from "../components/FeatureGroups.astro";
 import d from "../data/frozen.json";
 
-const description = "A programming language for code that agents write and people don’t have to read. See what a program promises, what it can touch and what an edit changed.";
+const description = "An effect-tracked functional language with contracts, deterministic simulation, and native compilation—verify what agents write without reading the code.";
 const url = new URL("/", Astro.site).href;
 const schema = {
   "@context": "https://schema.org",
@@ -18,32 +18,32 @@ const schema = {
 };
 ---
 
-<Site title="Tessera: a programming language for agent-written code" wholeTitle description={description} schema={schema}>
+<Site title="Tessera — an effect-tracked functional language for agent-written code" wholeTitle description={description} schema={schema}>
   <div class="wrap">
     <section class="hero">
       <div>
-        <h1>A language for code that agents write and people don’t have to read.</h1>
-        <p class="lede">If nobody reads the code, people need another reason to trust it. Tessera shows what a program promises, what it can touch, what an edit changed, and how each claim was checked.</p>
-        <p class="actions"><a href="/docs/first-program/">Write a first program</a><a href="/playground/">Open the playground</a></p>
+        <h1>Verify what agents write, without reading the code.</h1>
+        <p class="lede">Tessera is a statically typed, effect-tracked functional language with contracts, deterministic simulation, and native compilation. Instead of reviewing diffs line by line, inspect what a program guarantees, what it can access, and where an edit changed behavior.</p>
+        <p class="actions"><a href="/docs/connect-an-agent/">Connect an agent</a><a href="/playground/">Open the playground</a></p>
       </div>
       <Mosaic />
     </section>
 
     <section class="band">
-      <h2>What the compiler knows about a program</h2>
-      <p>This one summarizes a list of times. It looks fine, but it can fail in four ways. Limit the input, and the compiler rules three of them out.</p>
+      <h2>See every failure mode before you run</h2>
+      <p>This function summarizes a list of race times. It looks straightforward, yet it can fail in four distinct ways. Tighten the input constraints below and watch the compiler eliminate three of them statically.</p>
       <Notes />
-      <p>The overflow is still possible, so the program checks for it and stops with an error instead of returning a wrong total. <a href="/playground/#notes">Edit this program in the playground</a></p>
+      <p>Integer overflow remains possible, so Tessera keeps a checked guard and halts cleanly instead of wrapping silently. <a href="/playground/#notes">Open this program in the playground</a></p>
     </section>
 
     <section class="band">
-      <h2>Trust without reading the code</h2>
-      <p>Tessera answers four questions about a program. Most of these examples check one that finds the three fastest times.</p>
+      <h2>Four answers before you merge</h2>
+      <p>Line-by-line review doesn’t scale to agent-generated code. Tessera replaces it with four concrete checks, shown here on a function that returns the three fastest times.</p>
 
       <div class="question">
         <div>
-          <h3>What it promises</h3>
-          <p>A spec says what must be true of the result. <code>tessera spec</code> checks the promises themselves, because an agent can keep a weak promise and still be wrong. This one forgot to say the times come back in order.</p>
+          <h3>What it guarantees</h3>
+          <p>Contracts state preconditions and postconditions on the result. <code>tessera spec</code> checks the contract itself before any code is written, because an agent can satisfy an underspecified contract and still return the wrong answer. Here, the spec forgets to require sorted output.</p>
           <p><a href="/features/contracts/">Contracts</a></p>
         </div>
         <Example id="spec-loose" />
@@ -51,8 +51,8 @@ const schema = {
 
       <div class="question">
         <div>
-          <h3>What it can touch</h3>
-          <p>Tessera works out what a program can reach: files, network, clock, output. This one says it only reads, but it also writes, so it’s refused before it runs.</p>
+          <h3>What it can access</h3>
+          <p>Effects are inferred across the entire call graph—files, network, clock, and standard streams. This function declares read-only access, tries to write, and is rejected before it ever runs.</p>
           <p><a href="/features/effects/">Effect limits</a></p>
         </div>
         <Example id="effects-refused" />
@@ -60,8 +60,8 @@ const schema = {
 
       <div class="question">
         <div>
-          <h3>What changed</h3>
-          <p>A code diff only helps someone who reads code. This searches for an input where the old and new versions behave differently, and shows both answers. Here an agent took three times first and sorted them after.</p>
+          <h3>What an edit changed</h3>
+          <p>A syntax diff only helps if you’re reading the code. <code>check --against</code> searches for an input where the old and new versions disagree and shows both outputs side by side. Here, an edit took three elements before sorting.</p>
           <p><a href="/features/comparing-edits/">Comparing edits</a></p>
         </div>
         <Example id="against" />
@@ -69,8 +69,8 @@ const schema = {
 
       <div class="question">
         <div>
-          <h3>How each claim was checked</h3>
-          <p>Proved, worked out from the code, tested and assumed are different things, so the report keeps them apart.</p>
+          <h3>How each claim was verified</h3>
+          <p>A Lean proof, static inference, a bounded search, and an unverified assumption are not equivalent. The check report labels every obligation with the exact evidence behind it.</p>
           <p><a href="/features/verification/">Formal verification with Lean</a></p>
         </div>
         <Example id="evidence" />
@@ -78,53 +78,53 @@ const schema = {
     </section>
 
     <section class="band">
-      <h2>Try it here</h2>
-      <p>The real <code>tessera</code> command runs in this page. Edit the program or its input and it runs again.</p>
+      <h2>Run it in the browser</h2>
+      <p>The full <code>tessera</code> CLI, compiled to WebAssembly. Edit the source or input below and watch it re-evaluate locally.</p>
       <Playground />
     </section>
 
     <section class="band">
-      <h2>Features</h2>
+      <h2>What’s in the language</h2>
       <FeatureGroups />
     </section>
 
     <section class="band">
-      <h2>Speed</h2>
-      <p>Tessera replaces slow calculations with faster ones that give the same answer, then compiles to native code. These are small single-core kernels against handwritten Rust.</p>
+      <h2>Native speed, measured against Rust</h2>
+      <p>Tessera rewrites clear definitions into faster algorithms—partial selection instead of full sorts, single-pass reductions instead of quadratic loops—and compiles to native code. Below are single-core benchmarks against handwritten Rust.</p>
       <dl class="figures">
-        <div><dt>short programs faster than Rust, from a list its authors have worked on</dt><dd>{d.faster} of 50</dd></div>
-        <div><dt>median time compared with Rust on that list</dt><dd>{d.median}×</dd></div>
-        <div><dt>wins on programs it hadn’t seen, where the median took 1.23× as long as Rust</dt><dd>10 of 48</dd></div>
+        <div><dt>faster than Rust on the 50-kernel regression suite</dt><dd>{d.faster} of 50</dd></div>
+        <div><dt>median runtime vs. Rust on that suite</dt><dd>{d.median}×</dd></div>
+        <div><dt>wins on 48 unseen kernels (1.23× median vs. Rust)</dt><dd>10 of 48</dd></div>
       </dl>
-      <p><a href="/benchmarks/">All the benchmarks, including the losses</a></p>
+      <p>The 50-kernel suite guided compiler development, so treat it as a regression bar rather than a general claim; on the one full application measured so far, Tessera is still behind Rust. <a href="/benchmarks/">Read the full benchmarks, including the losses</a></p>
     </section>
 
     <section class="band">
-      <h2>Current status</h2>
+      <h2>Where Tessera stands</h2>
       <div class="status-lists">
         <div class="is-done">
-          <h3>Works today</h3>
+          <h3>Working today</h3>
           <ul>
-            <li>Interpreter, plus CPU and NVIDIA GPU builds for supported programs</li>
-            <li>Spec checks, synthesis and edit comparison for parts of the language</li>
-            <li>Effect limits, model checking, simulation and durable timers</li>
-            <li>Lean proofs for supported programs, in a mathematical model</li>
+            <li>Interpreter, plus native CPU and NVIDIA GPU backends for supported workloads</li>
+            <li>Contract completeness checks, synthesis, and behavioral diffing over integer pipelines</li>
+            <li>Inferred effect limits, state-machine model checking, fault simulation, and durable timers</li>
+            <li>Machine-checked Lean proofs for supported programs and rewrites</li>
           </ul>
         </div>
         <div class="is-doing">
           <h3>In progress</h3>
           <ul>
-            <li>Native compiler that doesn’t need <code>rustc</code> (opt-in for now)</li>
-            <li><code>check</code> accepting everything <code>run</code> does</li>
-            <li>Speeding up <code>tstat</code>, the first real program in Tessera, to match its Rust version</li>
+            <li>Standalone native compiler without a <code>rustc</code> dependency (opt-in today)</li>
+            <li>Bringing <code>check</code> to full parity with <code>run</code></li>
+            <li>Closing the performance gap with Rust on <code>tstat</code>, the first real Tessera application</li>
           </ul>
         </div>
         <div>
-          <h3>Next</h3>
+          <h3>Up next</h3>
           <ul>
-            <li>One review report a person can read</li>
-            <li>Typed text patterns, for reading fields out of a line</li>
-            <li>Simulating every possible schedule, within a budget</li>
+            <li>A single human-readable review report combining specs, effects, diffs, and evidence</li>
+            <li>Typed text patterns for structured line parsing</li>
+            <li>Exhaustive schedule exploration within a bounded simulation budget</li>
           </ul>
         </div>
       </div>

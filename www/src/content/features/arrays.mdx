@@ -1,33 +1,33 @@
 ---
-title: "Array shapes and gradients"
-summary: "Name the dimensions in a type, and get a mismatch as an error before anything runs."
+title: "Shaped arrays and gradients"
+summary: "Symbolic array dimensions checked in types, einsum contractions, and reverse-mode automatic differentiation."
 group: "write"
 order: 4
 limits:
-  - "Shapes are checked before the program runs when they are known, and at run time when they aren’t."
-  - "Gradients work on numeric array programs with a single number as the objective."
+  - "Shapes are verified statically when known and checked at runtime when symbolic."
+  - "Reverse-mode differentiation supports numeric array graphs with a scalar objective."
 docs:
   - { label: "Shape-polymorphic arrays", href: "/docs/reference/arrays/" }
   - { label: "Reverse-mode differentiation", href: "/docs/reference/arrays/reverse-mode-differentiation/" }
   - { label: "Transformer attention", href: "/docs/reference/arrays/transformer-attention/" }
 ---
 
-## Dimensions with names
+## Symbolic dimensions
 
-Two inputs that share `k` must agree on it, and one compiled product accepts any sizes:
+Shared dimension variables like `k` enforce matching inner extents across inputs, while a single compiled binary remains polymorphic over `m`, `k`, and `n`:
 
 <Example id="matmul" />
 
-## Naming the axes of a product
+## Tensor contractions with einsum
 
-`einsum` spells out which axes are kept and which are summed. `tessera type` shows the shape of every step without any data:
+`einsum` names contracted and output axes explicitly. `tessera type` infers the shape of every intermediate tensor without running on sample data:
 
 <Example id="einsum" />
 
-## Automatic differentiation
+## Reverse-mode differentiation
 
-`grad(loss, w)` has the same shape as `w`. `inspect` shows the derivatives next to the values they came from:
+`grad(loss, w)` produces a gradient matching the shape of `w`, and `inspect` displays forward values alongside their derivatives:
 
 <Example id="gradient" />
 
-Softmax, layer normalization and attention are built in. The [examples](https://github.com/bobisme/tessera/blob/main/examples/README.md) go up to a small Transformer that trains on Shakespeare.
+Softmax, layer normalization, and scaled dot-product attention are built in. The [examples](https://github.com/bobisme/tessera/blob/main/examples/README.md) scale up to a small Transformer trained on Tiny Shakespeare.

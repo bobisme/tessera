@@ -1,20 +1,20 @@
 ---
 title: "Simulation and fault injection"
-summary: "Run a program against virtual files, clocks and streams, and make the failure you name happen."
+summary: "Deterministic fault injection against virtual files, clocks, and streams, with exact seed replay."
 group: "run"
 order: 4
 limits:
-  - "A simulation tries the schedules and faults you ask for. It doesn’t try every possible order yet."
-  - "Virtual files and networks are models. They don’t cover everything a real one can do."
+  - "Simulation explores seeded schedules and scripted faults; exhaustive schedule enumeration is not yet implemented."
+  - "Virtual filesystem and network providers are simplified models and do not reproduce every OS-level quirk."
 docs:
   - { label: "Run native simulation scenarios", href: "/docs/reference/guide/inspect-possible-effects/#run-native-simulation-scenarios" }
   - { label: "Simulation design", href: "https://github.com/bobisme/tessera/blob/main/notes/language/systems.md" }
 ---
 
-## A write that fails
+## Scripting a failed write
 
-The scenario sits next to the program. This one makes the next write fail, then checks that the old contents are still there:
+`sim` scenarios live beside the code they test. This scenario injects a failure on the next file write, then asserts that the original contents remain intact:
 
 <Example id="sim" />
 
-The seed and the recorded choices replay the run exactly. `--seeds`, `--faults` and `--schedules` try many combinations. `--interrupt` repeats a run with one delay or one failure at a time, to test what your program does when a task is cancelled.
+Every run is reproducible from its seed and recorded scheduler choices. Use `--seeds`, `--faults`, and `--schedules` to sweep combinations, or `--interrupt` to inject single delays and cancellations systematically across a run.
