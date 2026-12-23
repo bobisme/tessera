@@ -1,0 +1,334 @@
+# LLVM build of tstat: measurements (bn-3di60)
+
+2026-12-22, commit 905eff2a, release CLI, packaged helper (LLVM 23). A busy machine, so compare user instructions; times are single runs.
+clang-23 -O3 on the captured kernel.ll gives a byte-identical object to the helper, so its -ftime-report describes the helper.
+
+## Whole build
+tstat with LLVM: 7.5 s. The helper alone: 51.3G instructions, 7.65 s of CPU.
+tstat with Cranelift: object 0.44 s, lower and verify 0.21 s, link 0.01 s.
+
+## Time per pass, 6.70 s of passes (user and system)
+Register Coalescer 13.5%, CorrelatedValuePropagation 11.3%, Greedy Register Allocator 10.3%, InstCombine 6.6%, SimplifyCFG 4.7%, LCSSA 4.6%, SLPVectorizer 4.4%, Live Interval Analysis 4.3%, instruction selection 4.1%, JumpThreading 3.7%. Everything else below 2.5% each.
+
+## IR given to LLVM
+tstat: 15 functions, 246,776 instructions, 54,196 blocks. tessera_fn_0 alone has 246,462 instructions (99.9%), 54,156 blocks, 21,162 allocas, 9,435 runtime calls with a status check.
+Rust tstat, before LLVM's passes: 707 functions, 31,197 instructions, 6,342 blocks; the largest has 1,019 instructions.
+
+## What tessera_fn_0 consists of
+release of storage 38% (7,134 calls), other runtime calls 20% (2,301 calls), empty blocks that only jump 10%, recording a failure 10% (3,896 blocks), everything else 23%.
+
+## Copies of the same helper body
+Plan of main (counted on c1abedce with the bn-tt0bz changes; same 15,641 steps): 1,351 expanded calls of 108 typed helpers. 13,880 steps (89%) are in later copies of a helper that already appears.
+Native IR before LLVM: 42,590 of 50,682 instructions (84%) are at later copies of their source operation.
+Copies: read 3, csv.finish 3, csv.feed 3, splitLine 6, splitRow 15 (53% of all steps), splitQuoted 15, addField 30, fieldProblem 45, pieces 183.
+
+## Growth with copies of `read` (variants of tstat with fewer calls to it)
+0 copies: 25,457 IR instructions, 2.9G. 1 copy: 99,183, 16.0G. 2 copies: 172,915, 31.3G. 3 copies (tstat): 246,776, 51.3G.
+So LLVM needs 114k, 162k, 181k and 208k instructions for each IR instruction.
+
+## rustc -O on performance/tstat/tstat.rs
+Default: 5.65G instructions, 0.83 s of CPU, 0.35 s elapsed. One codegen unit: 4.87G, 0.70 s. Type checking alone: 0.17G. That is about 151k for each IR instruction.
+
+## Settings, clang on the same IR (as built: 48.8G)
+-O2 48.8G; -O1 53.8G; -O0 4.9G with 4 times the code; no vectorizers 46.4G; no unrolling 48.7G; basic register allocator 43.1G; no register coalescing 43.0G.
+
+## Changes to the IR text that keep its meaning
+One trap block for each function instead of 9,435: 41.2G (-16%). The same with no register coalescing: 36.8G (-25%). Release checks not inlined: 59.3G (+22%).
+
+## Limits only (parts deleted, not a correct program)
+No status checks after runtime calls: 33.3G (-32%). No releases at all: 20.8G (-57%). One copy of `read` and no releases: 7.4G (-85%).
+
+# Scripts behind the measurements, one after another. WS is the workspace, TOOLS this directory, CLANG the clang-23 of the helper build; the measured runs had fixed paths in their place.
+
+=== shape.py
+"""Functions of a textual IR module: size, blocks, calls, and copies that differ only in names or constants."""
+import collections, hashlib, re, sys
+
+text = open(sys.argv[1]).read()
+top = int(sys.argv[2]) if len(sys.argv) > 2 else 25
+funcs = {}
+for m in re.finditer(r"^define ([^\n]*?)@(\"[^\"]*\"|[\w.$]+)\(([^\n]*)\{\n(.*?)^\}", text, re.M | re.S):
+    head, name, rest, body = m.groups()
+    lines = [l.strip() for l in body.split("\n")]
+    code = [l for l in lines if l and not l.startswith(";") and not re.match(r'^("[^"]*"|[\w.$-]+):', l)]
+    blocks = 1 + sum(bool(re.match(r'^("[^"]*"|[\w.$-]+):', l)) for l in lines)
+    ids = {}
+    def number(x):
+        return ids.setdefault(x.group(0), f"%{len(ids)}")
+    norm = re.sub(r'%("[^"]*"|[\w.$-]+)', number, "\n".join(re.sub(r"[;!].*", "", l) for l in lines))
+    loose = re.sub(r"(?<![%\w.])-?\d+", "#", re.sub(r"@[\w.$]+", "@f", norm))
+    calls = re.findall(r"call [^@\n]*@([\w.$]+)\(", body)
+    funcs[name] = dict(n=len(code), blocks=blocks, head=(head + rest)[-60:], exact=hashlib.md5(norm.encode()).hexdigest(),
+                       loose=hashlib.md5(loose.encode()).hexdigest(), calls=calls, attrs=head + rest, bytes=len(body),
+                       ops=collections.Counter(re.sub(r"^%\S+ = ", "", l).split(" ")[0] for l in code), allocas=body.count(" alloca "))
+total = sum(f["n"] for f in funcs.values())
+called = collections.Counter(c for f in funcs.values() for c in f["calls"])
+print(f"{len(funcs)} functions, {total} instructions, {sum(f['blocks'] for f in funcs.values())} blocks, {len(text)} bytes")
+print("largest:")
+for name, f in sorted(funcs.items(), key=lambda x: -x[1]["n"])[:top]:
+    print(f"  {f['n']:7} {f['n']/total:5.1%} {f['blocks']:6} blocks {f['allocas']:5} allocas, called from {called[name]:3} places, makes {len(f['calls']):5} calls  {name}")
+for key in ("exact", "loose"):
+    groups = collections.defaultdict(list)
+    for name, f in funcs.items():
+        groups[f[key]].append(name)
+    extra = sum(funcs[g[0]]["n"] * (len(g) - 1) for g in groups.values())
+    print(f"copies, {key}: {extra} instructions ({extra/total:.1%}) in {sum(len(g) - 1 for g in groups.values())} functions beyond the first")
+    for g in sorted(groups.values(), key=lambda g: -funcs[g[0]]["n"] * (len(g) - 1))[:8]:
+        if len(g) > 1:
+            print(f"    {len(g)} x {funcs[g[0]]['n']}: {', '.join(g[:4])}")
+ops = sum((f["ops"] for f in funcs.values()), collections.Counter())
+print("instructions:", ", ".join(f"{k} {v}" for k, v in ops.most_common(16)))
+print("callees:", ", ".join(f"{k} {v}" for k, v in called.most_common(20)))
+
+=== kinds.py
+"""What the instructions of tessera_fn_0 are for, by the call or block they are named after."""
+import collections, re, sys
+
+text = open(sys.argv[1]).read()
+body = re.search(r"^define i32 @tessera_fn_0\([^\n]*\{\n(.*?)^\}", text, re.M | re.S).group(1)
+callee = {}
+for m in re.finditer(r"%(b\d+i\d+)\.status = call i32 @([\w.$]+)\(", body):
+    callee[m.group(1)] = m.group(2)
+blocks, name = collections.OrderedDict(), "entry"
+for l in body.split("\n"):
+    m = re.match(r"([\w.$]+):$", l)
+    if m:
+        name = m.group(1)
+        blocks[name] = []
+    elif l.strip():
+        blocks.setdefault(name, []).append(l.strip())
+kinds, groups = collections.Counter(), collections.Counter()
+for name, lines in blocks.items():
+    for l in lines:
+        m = re.search(r"[%](b\d+i\d+)\.", l)
+        own = re.match(r"(b\d+i\d+)\.(badstatus|success)", name)
+        if name.startswith("edge") or (len(lines) == 1 and l.startswith("br label")):
+            k = "empty blocks that only jump"
+        elif own and own.group(2) == "badstatus":
+            c = callee.get(own.group(1), "?")
+            k = "release of storage" if "release" in c else "other runtime calls"
+        elif m and m.group(1) in callee:
+            k = "release of storage" if "release" in callee[m.group(1)] else "other runtime calls"
+        elif "%fail" in l:
+            k = "recording a failure"
+        else:
+            k = "everything else"
+        kinds[k] += 1
+total = sum(kinds.values())
+for k, n in kinds.most_common():
+    print(f"{n:7} {n/total:4.0%} {k}")
+rel = sum("release" in c for c in callee.values())
+print(f"{rel} release calls, {len(callee) - rel} other calls with a status; {len(blocks)} blocks; {sum(1 for b in blocks if b.startswith('fail') or any('%fail' in l for l in blocks[b]))} failure blocks")
+
+=== copies.py
+"""How many plan steps of tstat's main are repeated copies of the same helper body, from the counting build."""
+import collections, subprocess, sys
+
+exe, target, entry = sys.argv[1:4]
+r = subprocess.run([exe, "check", target], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+calls, steps, on = [], 0, False
+for l in r.stderr.splitlines():
+    if l.startswith("COUNT entry"):
+        e = l
+    elif l.startswith("COUNT plan"):
+        on = f"helper '{entry}'" in e
+        if on:
+            steps = int(l.split()[3])
+            calls = []
+    elif on and l.startswith("COUNT call"):
+        a, b, f, k, o = l[11:].split(" ", 4)
+        calls.append((int(a), int(b), o))
+# Shared bodies: keep the first copy of each helper wherever it appears, and drop the rest.
+seen, dropped, end = set(), 0, 0
+for a, b, o in calls:
+    if a < end:
+        continue
+    if o in seen:
+        dropped += b - a
+        end = b
+    else:
+        seen.add(o)
+print(f"{entry}: {steps} steps, {len(calls)} expanded calls of {len(set(o for *_, o in calls))} typed helpers; {dropped} steps ({dropped/steps:.0%}) are later copies")
+n, size, own = collections.Counter(), collections.Counter(), collections.Counter()
+for i, (a, b, o) in enumerate(calls):
+    n[o] += 1
+    size[o] += b - a
+for o, s in size.most_common(28):
+    print(f"  {s:6} {s/steps:4.0%} {n[o]:4} x {s//n[o]:5}  {o.split('/')[-1]}")
+
+=== ssa_copies.py
+"""Share of the native IR, before LLVM, that belongs to later copies of a source position."""
+import collections, re, sys
+
+lines = open(sys.argv[1]).read().split("\n")
+where, graph = {}, {}
+body = []
+for l in lines:
+    m = re.match(r"origin(\d+) graph=%(\d+) operation=(\S+ ?\S*)", l)
+    if m:
+        where[int(m.group(1))] = l.split("operation=")[1].split(" inlined-at")[0]
+        graph[int(m.group(1))] = int(m.group(2))
+    else:
+        body.append(l)
+print("sample:", *body[200:203], sep="\n  ")
+print("largest graph step", max(graph.values()), "distinct source operations", len(set(where.values())))
+n, first, later = 0, 0, 0
+kept = {}
+for l in body:
+    m = re.search(r"origin(\d+)", l)
+    if not m:
+        continue
+    o = int(m.group(1))
+    if o not in where:
+        continue
+    n += 1
+    g = kept.setdefault(where[o], graph[o])
+    if g == graph[o]:
+        first += 1
+    else:
+        later += 1
+print(f"{n} instructions with an origin: {first} ({first/max(n,1):.0%}) at the first step for their source operation, {later} ({later/max(n,1):.0%}) at later ones")
+
+=== variants.py
+"""Time the helper's compiler on variants of an IR file: flags, and textual changes that keep the meaning."""
+import glob, os, re, subprocess, sys
+
+os.chdir(os.environ["WS"] + "/target/p")
+clang = os.environ["CLANG"]
+base = sys.argv[1]
+text = open(base).read()
+
+
+def run(label, path, *flags, level="-O3"):
+    r = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u,task-clock:u", clang, "-target", "x86_64-pc-linux-gnu", level,
+                        "-fPIC", "-x", "ir", "-c", path, "-o", "v.o", *flags], capture_output=True, text=True)
+    if r.returncode:
+        print(f"{label}: failed: {r.stderr[:300]}")
+        return
+    v = {l.split(",")[2]: float(l.split(",")[0]) for l in r.stderr.splitlines() if l.count(",") > 3}
+    s = subprocess.run(["size", "v.o"], capture_output=True, text=True).stdout.split("\n")[1].split()[0]
+    print(f"{v['instructions:u']/1e9:7.1f}G {v['task-clock:u']/1e3:6.2f} s  {int(s):8} bytes of code  {label}", flush=True)
+
+
+def write(name, t):
+    open(name, "w").write(t)
+    return name
+
+
+run("as built, -O3", base)
+if "flags" in sys.argv:
+    run("-O2", base, level="-O2")
+    run("-O1", base, level="-O1")
+    run("-O0", base, level="-O0")
+    run("no SLP or loop vectorizer", base, "-fno-slp-vectorize", "-fno-vectorize")
+    run("no loop unrolling", base, "-fno-unroll-loops")
+    run("basic register allocator", base, "-mllvm", "-regalloc=basic")
+    run("no register coalescing", base, "-mllvm", "-join-liveintervals=false")
+    run("terminal rule off", base, "-mllvm", "-terminal-rule=false")
+
+# One trap block for each function instead of one for each call.
+traps = re.findall(r"^([\w.$]+):\n  call void @llvm\.trap\(\)\n  unreachable\n", text, re.M)
+names = set(traps)
+one = re.sub(r"^([\w.$]+):\n  call void @llvm\.trap\(\)\n  unreachable\n", "", text, flags=re.M)
+one = re.sub(r"label %([\w.$]+)", lambda m: "label %the_trap" if m.group(1) in names else m.group(0), one)
+one = re.sub(r"(^define [^\n]*\{\n.*?)^\}", lambda m: m.group(1) + ("the_trap:\n  call void @llvm.trap()\n  unreachable\n}" if "%the_trap" in m.group(1) else "}"), one, flags=re.M | re.S)
+run(f"one trap block instead of {len(traps)}", write("v-trap.ll", one))
+calls = re.sub(r"(define internal i32 @nc_\w+release_v1\.unless_empty\([^)]*\)) alwaysinline", r"\1 noinline", text)
+run("release checks not inlined", write("v-release.ll", calls))
+both = re.sub(r"(define internal i32 @nc_\w+release_v1\.unless_empty\([^)]*\)) alwaysinline", r"\1 noinline", one)
+run("both", write("v-both.ll", both))
+
+=== reads.py
+"""tstat with fewer calls to `read`, to see how the helper's time grows with copies of one body."""
+import os, shutil
+
+ws = os.environ["WS"]
+src = open(f"{ws}/examples/packages/tstat/src/main.tes").read()
+
+
+def sub(t, a, b):
+    assert t.count(a) == 1, a
+    return t.replace(a, b)
+
+
+two = sub(src, "      new ← read(after)?\n      Ok(changeTable(compare(old, new)))", "      Ok(changeTable(compare(old, old)))")
+one = sub(two, "      old ← read(before)?\n", "      old ← noMeasurements()\n") + "\nnoMeasurements() → Seq Measurement ← []\n"
+none = sub(one, "      rows ← read(table)?\n", "      rows ← noMeasurements()\n")
+for name, text in (("read0", none), ("read1", one), ("read2", two)):
+    d = f"{ws}/target/p/src-{name}"
+    if not os.path.exists(d):
+        shutil.copytree(f"{ws}/examples/packages/tstat", d)
+    open(f"{d}/src/main.tes", "w").write(text)
+
+=== reads.sh
+cd $WS
+python3 $TOOLS/reads.py
+T="taskset -c 40-47"
+C=$CLANG
+for n in read0 read1 read2; do
+  $T python3 $TOOLS/capture.py target/p/src-$n $n --native-effects 2>&1 | grep exit
+done
+cd target/p
+for n in read0 read1 read2 tstat; do
+  python3 $TOOLS/shape.py $n.ll 1 | sed -n '1p;3p' | cut -c1-120
+  $T perf stat -e instructions:u,task-clock pkg/tessera-llvm -O3 $n.ll $n.o 2>&1 | grep -E "instr|task"
+  $T $C -target x86_64-pc-linux-gnu -O3 -fPIC -x ir -c $n.ll -o $n-clang.o -ftime-report 2> $n-time.txt
+done
+
+=== ceiling.py
+"""Limits only: IR with parts deleted, which would not be a correct program. Shows what those parts cost to compile."""
+import glob, os, re, subprocess
+
+os.chdir(os.environ["WS"] + "/target/p")
+clang = os.environ["CLANG"]
+
+
+def run(label, path):
+    r = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u,task-clock:u", clang, "-target", "x86_64-pc-linux-gnu", "-O3",
+                        "-fPIC", "-x", "ir", "-c", path, "-o", "c.o"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[:400]
+    v = {l.split(",")[2]: float(l.split(",")[0]) for l in r.stderr.splitlines() if l.count(",") > 3}
+    print(f"{v['instructions:u']/1e9:6.1f}G {v['task-clock:u']/1e3:6.2f} s  {label}", flush=True)
+
+
+for n in ("tstat", "read1"):
+    t = open(f"{n}.ll").read()
+    run(f"{n} as built", f"{n}.ll")
+    none = re.sub(r"= call i32 @nc_\w+release_v1\.unless_empty\([^\n]*\)", "= add i32 0, 0", t)
+    open("c.ll", "w").write(none)
+    run(f"{n} without any release", "c.ll")
+    # A call cannot fail here, so its status check and trap go.
+    quiet = re.sub(r"%(b\d+i\d+)\.ok = icmp eq i32 %\1\.status, 0", r"%\1.ok = or i1 true, true", t)
+    open("c.ll", "w").write(quiet)
+    run(f"{n} without checks of call statuses", "c.ll")
+
+=== capture.py
+"""Build a program with LLVM and keep a copy of the IR that the helper is given."""
+import glob, os, shutil, subprocess, sys, time
+
+ws = os.environ["WS"]
+os.chdir(ws)
+source, name = sys.argv[1:3]
+flags = sys.argv[3:]
+tmp = f"{ws}/target/p/tmp-{name}"
+os.makedirs(tmp, exist_ok=True)
+out = f"target/p/out/{name}"
+if os.path.exists(out):
+    os.unlink(out)
+start = time.time()
+p = subprocess.Popen(["target/p/tessera", "build", source, "--backend", "llvm", "--runtime-dir", "target/p/pkg",
+                      "--runtime-requirement", "target/p/req.json", "-o", out, *flags], env={**os.environ, "TMPDIR": tmp})
+size = -1
+kept = None
+while p.poll() is None:
+    for path in glob.glob(f"{tmp}/**/kernel.ll", recursive=True) + glob.glob(f"{tmp}/.*/kernel.ll"):
+        try:
+            now = os.stat(path).st_size
+            if now and now == size and kept != path:
+                shutil.copy(path, f"target/p/{name}.ll")
+                kept = path
+            size = now
+        except FileNotFoundError:
+            pass
+    time.sleep(0.02)
+print(name, "exit", p.returncode, f"{time.time() - start:.1f} s; IR", os.path.getsize(f"target/p/{name}.ll") if kept else None, "last seen", size)

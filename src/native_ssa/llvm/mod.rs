@@ -97,6 +97,7 @@ pub(crate) fn emit(
                 module,
                 symbols: &symbols,
                 texts: &mut texts,
+                traps: false,
             }
             .emit();
             ir.push_str("}\n");
@@ -168,6 +169,8 @@ struct FunctionEmitter<'a, 'm> {
     symbols: &'a [String],
     /// Static bytes, defined after every function as `@text.N`.
     texts: &'a mut Vec<std::sync::Arc<str>>,
+    /// Whether a call can branch to the block that traps.
+    traps: bool,
 }
 
 impl FunctionEmitter<'_, '_> {
@@ -218,6 +221,11 @@ impl FunctionEmitter<'_, '_> {
                 self.instruction(op, &format!("b{index}i{instruction}"));
             }
             self.terminator(index, &block.exit.as_ref().unwrap().term);
+        }
+        // LLVM would merge a block for each call too, but only after many passes.
+        if self.traps {
+            self.ir
+                .push_str("badstatus:\n  call void @llvm.trap()\n  unreachable\n");
         }
     }
 
@@ -703,14 +711,10 @@ impl FunctionEmitter<'_, '_> {
         writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();
         writeln!(
             self.ir,
-            "  br i1 %{key}.ok, label %{key}.success, label %{key}.badstatus"
+            "  br i1 %{key}.ok, label %{key}.success, label %badstatus\n{key}.success:"
         )
         .unwrap();
-        writeln!(
-            self.ir,
-            "{key}.badstatus:\n  call void @llvm.trap()\n  unreachable\n{key}.success:"
-        )
-        .unwrap();
+        self.traps = true;
         self.unpack(&results_ptr, results, "");
     }
 

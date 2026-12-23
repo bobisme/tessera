@@ -1,0 +1,10 @@
+# Investigation workspace configuration. Unknown top-level keys are rejected.
+# Read this workspace with investigation --workspace DIR brief, where DIR is this directory;
+# do not read state/ or cache/ files directly. See README.txt.
+# Add an import root with investigation init DIR --import-root SOURCE_DIR, not by editing this file.
+# state/ is canonical evidence and journal data; do not open, edit or sync it as notes.
+# cache/ is rebuildable and can be deleted by cache maintenance.
+# local/ stores machine-specific, noncanonical bookkeeping.
+# Import roots are read-only inputs. They do not authorize writes or external actions.
+schema_version = "inv.workspace-config.v1"
+import_roots = []

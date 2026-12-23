@@ -789,6 +789,80 @@ uint32_t fixture_helper_v1(const uint64_t *args, uint64_t *result, uint64_t *fai
     with_llvm(tempfile::tempdir().unwrap().path(), &module, &source);
 }
 
+/// Every call in a function traps in the same block if its status is not zero,
+/// before anything reads or publishes a result.
+#[test]
+fn a_bad_status_from_any_call_traps_before_its_result_is_used() {
+    let mut module = Module::default();
+    let signature = Signature {
+        params: vec![Type::I64],
+        results: vec![Type::I64],
+        effects: [Effect::Host].into(),
+        ..Signature::default()
+    };
+    let helper = module
+        .declare("fixture_helper_v1", signature.clone())
+        .unwrap();
+    let twice = module.declare("twice", signature).unwrap();
+    module
+        .define(twice, plain(), |b| {
+            let entry = b.entry();
+            let first = b.params(entry)?.to_vec();
+            let second = b.emit(entry, Op::Call(helper, first), plain())?;
+            let result = b.emit(entry, Op::Call(helper, second), plain())?;
+            end(b, entry, Terminator::Return(result))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    let admitted = [("fixture_helper_v1", &module.functions[helper.0].signature)];
+    let ir = emit(verified, &admitted).unwrap();
+    assert_eq!(ir.matches("call void @llvm.trap()").count(), 1);
+    let source = r#"
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern uint32_t tessera_fn_1(const uint64_t *, uint64_t *, uint64_t *);
+static uint64_t bad;
+
+uint32_t fixture_helper_v1(const uint64_t *args, uint64_t *result, uint64_t *failure) {
+    (void)failure;
+    result[0] = args[0] + 1;
+    return args[0] == bad;
+}
+
+int main(void) {
+    FILE *temporary = tmpfile();
+    assert(temporary && ftruncate(fileno(temporary), 4096) == 0);
+    uint64_t *shared = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED,
+                            fileno(temporary), 0);
+    assert(shared != MAP_FAILED);
+    uint64_t args[] = {5}, failure[] = {90, 91, 92};
+    // The first call, the second call, neither.
+    for (bad = 5; bad < 8; bad++) {
+        shared[0] = 888;
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) _exit((int)tessera_fn_1(args, shared, failure));
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        if (bad < 7) {
+            assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL && shared[0] == 888);
+        } else {
+            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0 && shared[0] == 7);
+        }
+    }
+    return 0;
+}
+"#;
+    with_llvm(tempfile::tempdir().unwrap().path(), &module, source);
+}
+
 fn script(dir: &Path, name: &str, body: &str) -> Helper {
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
