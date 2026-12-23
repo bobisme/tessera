@@ -38,8 +38,9 @@ pub(crate) fn simplify(module: &mut Module) -> Result<(), Error> {
 struct Values {
     block: Vec<usize>,
     padding: Vec<bool>,
-    /// The operands of each `Select`.
-    choices: Vec<Option<[ValueId; 2]>>,
+    /// The operands of each `Select`. The condition is one of them, because a
+    /// Bool lane becomes a word of a row by choosing between 1 and 0.
+    choices: Vec<Option<[ValueId; 3]>>,
     /// What the edges pass to each parameter that may be removed.
     incoming: Vec<Option<Vec<ValueId>>>,
 }
@@ -64,8 +65,8 @@ impl Values {
                 for &result in &instruction.results {
                     values.block[result.1] = at;
                     values.padding[result.1] = matches!(instruction.op, Op::Padding(_));
-                    if let Op::Select(_, yes, no) = instruction.op {
-                        values.choices[result.1] = Some([yes, no]);
+                    if let Op::Select(condition, yes, no) = instruction.op {
+                        values.choices[result.1] = Some([condition, yes, no]);
                     }
                 }
             }
@@ -295,6 +296,24 @@ mod tests {
             one(b, at, Op::Select(same, one_or_two[0], one_or_two[1])).unwrap()
         };
         assert_eq!(padded(equal), 1);
+    }
+
+    #[test]
+    fn a_flag_that_is_returned_as_a_word_keeps_its_padding() {
+        let [_, after] = params(1, |b, entry, [_, _, flag]| {
+            let [yes, no] = [b.block(&[], plain())?, b.block(&[], plain())?];
+            let join = b.block(&[Type::BOOL], plain())?;
+            let branch = Terminator::Branch(flag, Edge::new(yes, []), Edge::new(no, []));
+            end(b, entry, branch)?;
+            end(b, yes, Terminator::Jump(Edge::new(join, [flag])))?;
+            let padding = one(b, no, Op::Padding(Scalar::Bool))?;
+            end(b, no, Terminator::Jump(Edge::new(join, [padding])))?;
+            let merged = b.params(join)?[0];
+            let [set, clear] = [1, 0].map(|n| one(b, join, Op::Const(Constant::I64(n))).unwrap());
+            let word = one(b, join, Op::Select(merged, set, clear))?;
+            end(b, join, Terminator::Return(vec![word]))
+        });
+        assert_eq!(after[3], 1);
     }
 
     #[test]

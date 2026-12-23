@@ -454,6 +454,34 @@ fn nested_collections_and_row_pipelines_match_in_packaged_builds() {
     });
 }
 
+/// A row keeps every lane, also those of the case that is not selected, and
+/// equality of rows reads all of them (bn-2zj8r).
+#[test]
+fn bools_of_unselected_cases_do_not_reach_rows() {
+    let packaged = Packaged::new();
+    let source = "\
+pick(k, v) : Int × Bool → Option Bool ← if k > 5 then Some(v) else None
+
+one(r) : Option Bool → Seq (Option Bool) ← [r]
+
+same(a, b) : Seq (Option Bool) × Seq (Option Bool) → Bool ← a = b
+
+main(k) : Int → (Bool, Seq (Option Bool)) ←
+  picked ← one(pick(k, k > 1))
+  (same(picked, one(None)), picked)
+";
+    let program = packaged.program("unselected-bool", source);
+    let outcomes = packaged.compare(&program, &[("", "1"), ("", "2"), ("", "7")]);
+    let expected = [
+        "⟨result: (true, [None])⟩\n",
+        "⟨result: (true, [None])⟩\n",
+        "⟨result: (false, [Some(true)])⟩\n",
+    ];
+    for (outcome, expected) in outcomes.iter().zip(expected) {
+        assert_eq!(std::str::from_utf8(&outcome.stdout).unwrap(), expected);
+    }
+}
+
 #[test]
 fn unsupported_suite_programs_are_refused_without_an_artifact() {
     let packaged = Packaged::new();
