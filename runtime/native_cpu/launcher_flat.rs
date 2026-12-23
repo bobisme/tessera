@@ -91,6 +91,7 @@ pub(super) fn run(
     let mut args = Vec::new();
     let mut spans = Inputs::default();
     let mut values = Vec::new();
+    let settled: Vec<_>;
     let arity = |actual| {
         let expected = metadata.params.len();
         if actual == expected {
@@ -113,7 +114,23 @@ pub(super) fn run(
         values = serde_json::from_str::<Vec<Value>>(&raw)
             .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))?;
         arity(values.len())?;
+        let mut extents = Vec::new();
         for (i, (layout, value)) in metadata.params.iter().zip(&values).enumerate() {
+            compare_extents(layout, value, &format!("argument {}", i + 1), &mut extents)
+                .map_err(&precondition)?;
+        }
+        let mut params = &metadata.params;
+        if metadata.needs_extents() {
+            settled = (params.iter().enumerate())
+                .map(|(i, layout)| {
+                    settle_extents(layout, &extents)
+                        .map(|(_, layout)| layout)
+                        .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))
+                })
+                .collect::<Result<_, _>>()?;
+            params = &settled;
+        }
+        for (i, (layout, value)) in params.iter().zip(&values).enumerate() {
             admit_value(layout, value, &mut args, &mut spans)
                 .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?;
         }
@@ -477,6 +494,89 @@ fn admit_word(layout: &Layout<'_>, word: &str, args: &mut Vec<u64>) -> Result<()
         _ => return Err(expected()),
     }
     Ok(())
+}
+
+/// The name of an extent, its length, and where that was found.
+type Extent<'a> = (&'a str, usize, String);
+
+/// Compare the lengths that share a name, before any argument is decoded. A
+/// value of another type is left for the decoder to report, as in the
+/// interpreter (`observe` in src/composite/scalars/symbolic/entry.rs).
+fn compare_extents<'a>(
+    layout: &'a Layout<'_>,
+    value: &Value,
+    origin: &str,
+    known: &mut Vec<Extent<'a>>,
+) -> Result<(), String> {
+    match (typed(layout).1, value) {
+        (Layout::Named(name), Value::Array(items)) => {
+            let here = format!("{origin} axis 0");
+            let actual = items.len();
+            match known.iter().find(|(known, ..)| known == name) {
+                Some((_, expected, first)) if *expected != actual => {
+                    return Err(format!(
+                        "Nat '{name}' from {first} is {expected}, but {here} has {actual}"
+                    ));
+                }
+                Some(_) => {}
+                None => known.push((name, actual, here)),
+            }
+        }
+        (Layout::Tuple(layouts), Value::Array(items)) => {
+            for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
+                compare_extents(layout, item, &format!("{origin}.{i}"), known)?;
+            }
+        }
+        (Layout::Record(layouts), Value::Object(fields)) => {
+            for (key, layout) in layouts {
+                if let Some(item) = fields.get(key.as_ref()) {
+                    compare_extents(layout, item, &format!("{origin}.{key}"), known)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// An argument with the lengths that its shared names have, and its type with
+/// them, which diagnostics name. No array gave a length that is missing.
+fn settle_extents(
+    layout: &Layout<'static>,
+    known: &[Extent<'_>],
+) -> Result<(String, Layout<'static>), String> {
+    let (name, inner) = match layout {
+        Layout::Leaf(kind) => return Ok((kind.stock_name().into(), layout.clone())),
+        Layout::Typed(name, inner) => (name.as_ref(), inner.as_ref()),
+        inner => ("", inner),
+    };
+    let (name, inner) = match inner {
+        Layout::Named(name) => {
+            let (_, extent, _) = (known.iter().find(|(known, ..)| known == name))
+                .ok_or_else(|| format!("cannot infer Nat '{name}' from empty input axes"))?;
+            let vector = Layout::Vector(Some(*extent as u64));
+            (format!("Vec Int {extent}"), vector)
+        }
+        Layout::Tuple(items) => {
+            let items = items.iter().map(|item| settle_extents(item, known));
+            let (names, items): (Vec<_>, _) =
+                items.collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+            (format!("({})", names.join(", ")), Layout::Tuple(items))
+        }
+        Layout::Record(fields) => {
+            let mut names = Vec::new();
+            let mut settled = Vec::new();
+            for (key, field) in fields {
+                let (name, field) = settle_extents(field, known)?;
+                names.push(format!("{key}: {name}"));
+                settled.push((key.clone(), field));
+            }
+            (format!("⟨{}⟩", names.join(" ∥ ")), Layout::Record(settled))
+        }
+        // An entry names extents only in its own products.
+        inner => (name.into(), inner.clone()),
+    };
+    Ok((name.clone(), Layout::Typed(name.into(), inner.into())))
 }
 
 /// Append the lanes of one argument. An absent alternative has zero words,
@@ -1034,7 +1134,9 @@ fn render<'a>(
         Layout::Range(..) => {
             out.push_str(&next(leaves)?.format(Kind::Scalar(wire::Kind::I64))?);
         }
-        Layout::Vector(_) => out.push_str(&next(leaves)?.format(Kind::Sequence)?),
+        Layout::Vector(_) | Layout::Named(_) => {
+            out.push_str(&next(leaves)?.format(Kind::Sequence)?)
+        }
         Layout::Typed(_, layout) => render(layout, leaves, scope, out)?,
         Layout::Tuple(items) => {
             out.push('(');

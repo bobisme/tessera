@@ -144,9 +144,212 @@ main(xs) : Seq (Vec Int _) → Result (Vec Int 2, Int) String ←
     ),
 ];
 
+const fn input(message: &'static str) -> Option<(&'static str, &'static str)> {
+    Some(("input", message))
+}
+
+/// Inputs that share a name have one length (bn-f3xbs). The lengths are
+/// compared before any argument is decoded, so a mismatch comes before the
+/// report of a malformed argument.
+const NAMES: &[Case] = &[
+    (
+        "shared",
+        "main(a, b, s) : Vec Int n × Vec Int n × String → Int ← sum(a) + sum(b) + length(s)\n",
+        &[
+            (r#"[[1,2],[3,4],"longer than any inline text"]"#, None),
+            (r#"[[],[],"s"]"#, None),
+            (
+                r#"[[1],[1,2],"s"]"#,
+                input("Nat 'n' from argument 1 axis 0 is 1, but argument 2 axis 0 has 2"),
+            ),
+            (
+                r#"[[],[1],"s"]"#,
+                input("is 0, but argument 2 axis 0 has 1"),
+            ),
+            (
+                r#"[[1],[],"s"]"#,
+                input("is 1, but argument 2 axis 0 has 0"),
+            ),
+            // A malformed argument beside a mismatch, and alone.
+            (r#"[["x"],[1,2],"s"]"#, input("Nat 'n'")),
+            (r#"[[1],[1,2],5]"#, input("Nat 'n'")),
+            (r#"[["x"],[1],"s"]"#, input("argument 1: ")),
+            (r#"[[1],[1.5],"s"]"#, input("argument 2: ")),
+            (r#"[[1],5,"s"]"#, input("argument 2: ")),
+            (r#"[5,[1],"s"]"#, input("argument 1: ")),
+            (
+                r#"[[1],[1,2]]"#,
+                input("expected 3 scalar arguments, got 2"),
+            ),
+            // The number of arguments, and the JSON, come first.
+            (
+                r#"[[1],[1,2],"s",0]"#,
+                input("expected 3 scalar arguments, got 4"),
+            ),
+            (
+                r#"[[1],[1,2]"#,
+                input("EOF while parsing a list at line 1 column 10"),
+            ),
+            (r#"[[1],[1,2],"#, input("EOF while parsing a value")),
+            (r#"[[1],[1,2],"s"] 5"#, input("trailing characters")),
+            ("{}", input("invalid type: map")),
+            ("", input("EOF while parsing a value")),
+            // No array gives a length.
+            (r#"[5,null,"s"]"#, input("argument 1: cannot infer Nat 'n'")),
+        ],
+    ),
+    (
+        // The first of three gives the length.
+        "three",
+        "main(a, m, b, s, c) : Vec Int n × Vec Int m × Vec Int n × String × Vec Int n → (Int, Int) ← (length(a) + length(b) + length(c), length(m))\n",
+        &[
+            (r#"[[1],[1,2,3],[2],"s",[3]]"#, None),
+            (
+                r#"[[1],[],[2,3],"s",[3,4]]"#,
+                input("from argument 1 axis 0 is 1, but argument 3 axis 0 has 2"),
+            ),
+            (
+                r#"[[1],[],[2],"s",[]]"#,
+                input("from argument 1 axis 0 is 1, but argument 5 axis 0 has 0"),
+            ),
+            // The next one gives it if the first is malformed.
+            (
+                r#"[null,[],[2],"s",[]]"#,
+                input("from argument 3 axis 0 is 1, but argument 5 axis 0 has 0"),
+            ),
+        ],
+    ),
+    (
+        // Two names, both wrong: the one found first is reported.
+        "two-names",
+        "main(a, b, c, d, s) : Vec Int n × Vec Int m × Vec Int m × Vec Int n × String → Int ← sum(a) + sum(b) + sum(c) + sum(d)\n",
+        &[
+            (r#"[[1],[2,3],[4,5],[6],"s"]"#, None),
+            (
+                r#"[[1],[2,3],[4],[5,6],"s"]"#,
+                input("Nat 'm' from argument 2"),
+            ),
+            (
+                r#"[[1],[2,3],[4,5],[],"s"]"#,
+                input("Nat 'n' from argument 1"),
+            ),
+        ],
+    ),
+    (
+        "fields",
+        "main(p) : ⟨a: Vec Int n ∥ s: String ∥ b: Vec Int n⟩ → String ← f\"{sum(p.a)} {sum(p.b)} {p.s}\"\n",
+        &[
+            (
+                r#"[{"a":[1],"s":"longer than any inline text","b":[2]}]"#,
+                None,
+            ),
+            // The order of the signature, not of the input.
+            (
+                r#"[{"b":[2,3],"s":"x","a":[1]}]"#,
+                input("Nat 'n' from argument 1.a axis 0 is 1, but argument 1.b axis 0 has 2"),
+            ),
+            (
+                r#"[{"a":[1],"s":"x"}]"#,
+                input("argument 1: expected ⟨a: Vec Int 1 ∥ s: String ∥ b: Vec Int 1⟩"),
+            ),
+            (
+                r#"[{"a":[1],"b":[1],"c":1}]"#,
+                input("argument 1: expected ⟨a: Vec Int 1"),
+            ),
+            (r#"[{"s":"x"}]"#, input("argument 1: cannot infer Nat 'n'")),
+            (r#"[{"a":[1],"b":[],"c":1}]"#, input("Nat 'n'")),
+            (r#"[[[1],[2]]]"#, input("argument 1: ")),
+        ],
+    ),
+    (
+        // An array and a field share a name. The program takes the item at
+        // the last argument, and would fail on 7.
+        "array-and-field",
+        "main(a, r, k) : Vec Int n × ⟨t: String ∥ v: Vec Int n⟩ × Int → Int ← length(a) + r.v[k]\n",
+        &[
+            (r#"[[1],{"t":"x","v":[4]},0]"#, None),
+            (r#"[[1],{"t":"x","v":[4]},7]"#, Some(("index", ""))),
+            (
+                r#"[[1],{"t":"x","v":[4,5]},7]"#,
+                input("Nat 'n' from argument 1 axis 0 is 1, but argument 2.v axis 0 has 2"),
+            ),
+            (r#"[[1],{"t":"x","v":[4,5]},"k"]"#, input("Nat 'n'")),
+            (r#"[[1],{"t":5,"v":[4,5]},0]"#, input("Nat 'n'")),
+            (
+                r#"[["x"],{"t":5,"v":[4]},"k"]"#,
+                input("argument 1: expected Int"),
+            ),
+            (
+                r#"[[1],{"t":5,"v":[4]},"k"]"#,
+                input("argument 2: field t: "),
+            ),
+            (
+                r#"[[1],{"v":[4]},"k"]"#,
+                input("argument 2: expected ⟨t: String ∥ v: Vec Int 1⟩"),
+            ),
+        ],
+    ),
+    (
+        // The type in a message has the lengths, at every level, and the text
+        // of the other types.
+        "types",
+        "main(a, p) : Vec Int n × (⟨x: Vec Int n ∥ i: Int[0..9]⟩, Vec Int 2, ⟨o: Option Int ∥ m: Map String Int ∥ q: Seq (Int, String) ∥ u: Unit ∥ y: (Vec Int n, Seq Bool)⟩) → Int ← length(a) + length(p.2.y.0)\n",
+        &[
+            (
+                r#"[[1],5]"#,
+                input("argument 2: expected (⟨x: Vec Int 1 ∥ i: Int[0..9]⟩, Vec Int 2, "),
+            ),
+            (
+                r#"[[1],[5,[1,2],6]]"#,
+                input("member 1: expected ⟨x: Vec Int 1 ∥ i: Int[0..9]⟩"),
+            ),
+            (r#"[[1],[{"x":[1],"i":10},[1,2],6]]"#, input("Int[0..9]")),
+            (r#"[[1],[{"x":[1],"i":1},[1],6]]"#, input("member 2: ")),
+            (
+                r#"[[1],[{"x":[1],"i":1},[1,2],6]]"#,
+                input("member 3: expected ⟨o: Option Int ∥ m: Map String Int"),
+            ),
+        ],
+    ),
+    (
+        "nested",
+        "main(p, q) : (String, ⟨x: (Vec Int n, Int) ∥ y: Vec Int m⟩) × (Vec Int m, Vec Int n) → (Int, Vec Int n, Vec Int m) ← (p.1.x.1, q.1, p.1.y)\n",
+        &[
+            (r#"[["s",{"x":[[1],2],"y":[]}],[[],[3]]]"#, None),
+            (
+                r#"[["s",{"x":[[1],2],"y":[]}],[[],[3,4]]]"#,
+                input("Nat 'n' from argument 1.1.x.0 axis 0 is 1, but argument 2.1 axis 0 has 2"),
+            ),
+            (
+                r#"[["s",{"x":[[1],2],"y":[]}],[[5],[3,4]]]"#,
+                input("Nat 'm' from argument 1.1.y axis 0 is 0, but argument 2.0 axis 0 has 1"),
+            ),
+            // Too few and too many members.
+            (r#"[["s"],[[5],[3,4]]]"#, input("argument 1: ")),
+            (
+                r#"[["s",{"x":[[1],2],"y":[]}],[[],[3],[4]]]"#,
+                input("argument 2: "),
+            ),
+        ],
+    ),
+    (
+        // The result has the length that all of them have.
+        "result",
+        "main(a, b, xs) : Vec Int n × Vec Int n × Seq (Vec Int _) → Vec Int n ← xs[length(b) - 1]\n",
+        &[
+            ("[[1],[2],[[3]]]", None),
+            (
+                "[[1],[2],[[3,4]]]",
+                result("shape [2] does not match expected [1]"),
+            ),
+            ("[[1],[2,3],[[3,4],[5,6]]]", input("Nat 'n'")),
+        ],
+    ),
+];
+
 const STEPS: &[Case] = &[
     (
-        // What the refusal of a shared name suggests (bn-f3xbs).
+        // A program can compare lengths itself, and then returns its own error.
         "own-names",
         "main(a, b, s) : Vec Int n × Vec Int m × String → Result Int String ← if length(a) = length(b) then Ok(sum(a) + sum(b)) else Err(\"lengths differ\")\n",
         &[
@@ -583,6 +786,38 @@ fn results_keep_their_declared_extents() {
 }
 
 #[test]
+fn inputs_that_share_a_name_have_one_length() {
+    verify(NAMES);
+}
+
+/// The lengths are compared before the program starts, so it prints nothing.
+#[test]
+fn a_shared_name_is_compared_before_effects() {
+    let packaged = Packaged::new();
+    let source = "use std.io (printOrFail)
+main(a, b, s) : Vec Int n × Vec Int n × String → Int ←
+  printOrFail(s)
+  sum(a) + sum(b)\n";
+    let good: &[Input] = &[(r#"[[1],[2],"one"]"#, None)];
+    check(&packaged, "names-effects", source, good, Some("one"));
+    let bad: &[Input] = &[
+        (r#"[[1],[2,3],"one"]"#, input("Nat 'n'")),
+        (r#"[[1],["x"],"one"]"#, input("argument 2: ")),
+        (r#"[[1],[2,3],1]"#, input("Nat 'n'")),
+    ];
+    let mut program = packaged.program("names-effects-refused", source);
+    program.effects = true;
+    let cases: Vec<_> = bad.iter().map(|&(input, _)| ("", input)).collect();
+    for ((given, expected), run) in bad.iter().zip(packaged.compare(&program, &cases)) {
+        let (operation, message) = expected.unwrap();
+        assert!(run.stdout.is_empty(), "{given}: {run:?}");
+        let failure = diagnostic(&run);
+        assert_eq!(failure["operation"], operation, "{given}");
+        assert!(failure["message"].as_str().unwrap().contains(message));
+    }
+}
+
+#[test]
 fn steps_keep_their_declared_extents() {
     verify(STEPS);
 }
@@ -921,29 +1156,103 @@ fn a_loose_length_is_compared_later() {
     });
 }
 
-/// Native builds cannot make these comparisons yet, so they are refused.
+/// Every other place for a shared name is refused: by the interpreter too
+/// inside an `Option` or `Seq`, and by native builds for other arrays.
 #[test]
-fn extents_that_are_not_compared_are_refused() {
-    const SHARED: &str = "the extent 'n' names more than one input axis, and native builds cannot compare them yet; give each axis its own name and compare the lengths in the body";
+fn names_elsewhere_are_refused() {
     let packaged = Packaged::new();
-    let cases = [
+    let main = |ty: &str| format!("main(a, b, s) : Vec Int n × {ty} × String → Int ← length(a)\n");
+    let nested = [
+        ("option", "Option (Vec Int n)", "null"),
         (
-            // bn-f3xbs
-            "shared-name",
-            "main(a, b, s) : Vec Int n × Vec Int n × String → Int ← sum(a) + sum(b)\n",
-            r#"[[1],[2],"s"]"#,
-            ("entry", SHARED),
+            "option-field",
+            "⟨o: Option (Vec Int n)⟩",
+            r#"{"o":{"some":[1,2]}}"#,
+        ),
+        ("option-record", "Option ⟨v: Vec Int n⟩", "null"),
+        ("items", "Seq (Vec Int n)", "[]"),
+    ];
+    each(&nested, |&(name, ty, value)| {
+        let program = packaged.program(name, &main(ty));
+        let mut run = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        run.args(["run", "--json"]).arg(&program.source).arg("-");
+        let run = call(&mut run, &format!(r#"[[1],{value},"s"]"#));
+        let why = "argument 2: entry requires concrete element types";
+        assert_eq!(diagnostic(&run)["message"], why, "{name}");
+        for backend in ["rust"]
+            .into_iter()
+            .chain(packaged::distribution::llvm_helper::backends())
+        {
+            let (built, binary) = packaged.build(&program, backend);
+            assert!(
+                !built.status.success() && !binary.exists(),
+                "{name}: {built:?}"
+            );
+            let message = diagnostic(&built)["message"].as_str().unwrap().to_owned();
+            assert!(message.contains(why), "{name} {backend}: {message}");
+        }
+    });
+    let arrays = [
+        (
+            "bools",
+            "Vec Bool n",
+            "[true]",
+            ("launcher", "boundary type Vec Bool _"),
         ),
         (
-            "shared-field-name",
-            "main(p, s) : ⟨a: Vec Int n ∥ b: Vec Int n⟩ × String → Int ← sum(p.a)\n",
-            r#"[{"a":[1],"b":[2]},"s"]"#,
-            ("entry", SHARED),
+            "texts",
+            "Vec String n",
+            r#"["a"]"#,
+            ("launcher", "boundary type Vec String _"),
+        ),
+        (
+            "matrix",
+            "Matrix Int n 1",
+            "[[1]]",
+            ("entry", "input type Matrix Int _ 1"),
         ),
     ];
-    each(&cases, |&(name, source, input, expected)| {
-        packaged.refuses(&packaged.program(name, source), ("", input), expected);
+    each(&arrays, |&(name, ty, value, expected)| {
+        let input = format!(r#"[[1],{value},"s"]"#);
+        packaged.refuses(&packaged.program(name, &main(ty)), ("", &input), expected);
     });
+}
+
+/// The launcher does not know a name that only one array has, so its message
+/// has other text (bn-2jtn4). The class and the argument are the same.
+#[test]
+fn a_name_used_once_fails_in_the_same_place() {
+    let packaged = Packaged::new();
+    let main =
+        "main(p, a, s) : ⟨v: Vec Int n ∥ s: String⟩ × Vec Int m × String → Int ← length(a)\n";
+    let program = packaged.program("once", main);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    command
+        .args(["run", "--json"])
+        .arg(&program.source)
+        .arg("-");
+    let place = |run: &std::process::Output| {
+        let mut failure = diagnostic(run);
+        let message = failure["message"].as_str().unwrap();
+        failure["message"] = message.split_once(": ").unwrap().0.into();
+        failure
+    };
+    for backend in packaged::distribution::llvm_helper::backends() {
+        let (built, binary) = packaged.build(&program, backend);
+        assert!(built.status.success(), "{built:?}");
+        for input in [
+            r#"[{"v":[1]},[1],"s"]"#,
+            r#"[{"v":[1],"s":"a","t":1},[1],"s"]"#,
+            r#"[{"s":"a"},[1],"s"]"#,
+            r#"[{"v":[1],"s":"a"},5,"s"]"#,
+        ] {
+            let (expected, actual) = (
+                call(&mut command, input),
+                call(Command::new(&binary).arg("--json"), input),
+            );
+            assert_eq!(place(&actual), place(&expected), "{backend} {input}");
+        }
+    }
 }
 
 /// A type with a length in each vector.

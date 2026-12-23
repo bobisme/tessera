@@ -157,6 +157,17 @@ impl Layouts<'_> {
     }
 }
 
+/// The part of an argument that these product fields lead to.
+fn vector_at<'a, 'b>(value: &'a mut Value<'b>, path: &[usize]) -> &'a mut Value<'b> {
+    match (value, path) {
+        (Value::Typed(_, value), _) => vector_at(value, path),
+        (Value::Tuple(items), [field, path @ ..]) => vector_at(&mut items[*field], path),
+        (Value::Record(fields), [field, path @ ..]) => vector_at(&mut fields[*field].1, path),
+        (value @ Value::Vector(None), []) => value,
+        (value, path) => unreachable!("no vector at {path:?} of {value:?}"),
+    }
+}
+
 fn row_field(field: rows::Field) -> RowField {
     match field {
         rows::Field::Int => RowField::Int,
@@ -273,6 +284,24 @@ impl Plan {
         })
     }
 
+    /// Name the extents that several inputs share, for the launcher to compare
+    /// them. `named_extents` has refused every one that is not of a vector.
+    fn name_extents(&self, params: &mut [Value<'_>]) {
+        let Some(signature) = &self.extent_signature else {
+            return;
+        };
+        let names = signature.input_names();
+        let mut uses = std::collections::BTreeMap::new();
+        for extent in names.iter().flatten() {
+            *uses.entry(&extent.name).or_insert(0) += 1;
+        }
+        for (param, names) in params.iter_mut().zip(&names) {
+            for extent in names.iter().filter(|extent| uses[&extent.name] > 1) {
+                *vector_at(param, &extent.path) = Value::Named(extent.name.clone().into());
+            }
+        }
+    }
+
     pub(in crate::composite) fn with_flat_launcher<T>(
         &self,
         linked: &Linked,
@@ -319,11 +348,12 @@ impl Plan {
             argument: true,
             variants: None,
         };
-        let params = self
+        let mut params = self
             .inputs
             .iter()
             .map(|kind| layouts.value(kind, 0))
             .collect::<Result<Vec<_>, _>>()?;
+        self.name_extents(&mut params);
         let memory_refusal = self
             .check_execution_limits(crate::ExecutionLimits {
                 memory: Some(0),

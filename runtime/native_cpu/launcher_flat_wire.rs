@@ -37,6 +37,8 @@ pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
+/// Arguments that share a named extent, which the launcher compares.
+pub const EXTENT_FEATURE: &str = "named-extents";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
@@ -61,6 +63,7 @@ const TYPED: u8 = 28;
 const COLLECTION: u8 = 29;
 const RECURSIVE: u8 = 30;
 const MASK: u8 = 31;
+const NAMED: u8 = 32;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 80;
 /// Set in the tag of [`Kind::Rows`] only.
@@ -262,6 +265,8 @@ pub enum Value<'a> {
     Range(i64, i64),
     /// A rank-one Int array and its extent, if fixed.
     Vector(Option<u64>),
+    /// The same in an argument, whose extent has the name of others.
+    Named(Cow<'a, str>),
     Tuple(Vec<Self>),
     Record(Vec<(Cow<'a, str>, Self)>),
     /// None is 0 and Some is 1.
@@ -295,7 +300,7 @@ impl<'a> Value<'a> {
             Self::Unit => {}
             Self::Leaf(kind) => lane(Some(*kind)),
             Self::Range(..) => lane(Some(Kind::Scalar(wire::Kind::I64))),
-            Self::Vector(_) => lane(Some(Kind::Sequence)),
+            Self::Vector(_) | Self::Named(_) => lane(Some(Kind::Sequence)),
             Self::Tuple(items) => items.iter().for_each(|item| item.lanes(lane)),
             Self::Record(fields) => fields.iter().for_each(|(_, field)| field.lanes(lane)),
             Self::Option(item) => {
@@ -324,7 +329,7 @@ impl<'a> Value<'a> {
     fn needs_nested(&self) -> bool {
         match self {
             Self::Leaf(kind) => *kind == Kind::Mask,
-            Self::Unit | Self::Range(..) | Self::Vector(_) => false,
+            Self::Unit | Self::Range(..) | Self::Vector(_) | Self::Named(_) => false,
             Self::Collection(..) | Self::Recursive(_) => true,
             Self::Tuple(items) => items.iter().any(Self::needs_nested),
             Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_nested()),
@@ -341,7 +346,11 @@ impl<'a> Value<'a> {
     fn needs_timestamps(&self) -> bool {
         match self {
             Self::Leaf(kind) => *kind == Kind::Timestamp,
-            Self::Unit | Self::Range(..) | Self::Vector(_) | Self::Recursive(_) => false,
+            Self::Unit
+            | Self::Range(..)
+            | Self::Vector(_)
+            | Self::Named(_)
+            | Self::Recursive(_) => false,
             Self::Tuple(items) => items.iter().any(Self::needs_timestamps),
             Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_timestamps()),
             Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
@@ -352,6 +361,18 @@ impl<'a> Value<'a> {
                 .iter()
                 .flat_map(|case| &case.fields)
                 .any(Self::needs_timestamps),
+        }
+    }
+
+    /// Whether an extent has a name. An entry names extents only in its own
+    /// products.
+    fn holds_name(&self) -> bool {
+        match self {
+            Self::Named(_) => true,
+            Self::Typed(_, value) => value.holds_name(),
+            Self::Tuple(items) => items.iter().any(Self::holds_name),
+            Self::Record(fields) => fields.iter().any(|(_, field)| field.holds_name()),
+            _ => false,
         }
     }
 
@@ -407,6 +428,10 @@ impl<'a> Value<'a> {
             Self::Vector(extent) => {
                 bytes.push(VECTOR);
                 bytes.extend(extent.unwrap_or(u64::MAX).to_le_bytes());
+            }
+            Self::Named(name) => {
+                bytes.push(NAMED);
+                text(bytes, name);
             }
             Self::Option(item) => {
                 bytes.push(OPTION);
@@ -476,6 +501,7 @@ impl<'a> Value<'a> {
             UNIT => Self::Unit,
             RANGE => Self::Range(decode_word(cursor)? as i64, decode_word(cursor)? as i64),
             VECTOR => Self::Vector(Some(decode_word(cursor)?).filter(|&extent| extent != u64::MAX)),
+            NAMED => Self::Named(cursor.text().filter(|name| !name.is_empty())?.into()),
             OPTION => Self::Option(Self::decode_nested(cursor, depth + 1, budget)?.into()),
             TUPLE => Self::Tuple(Self::decode_list(cursor, depth, budget)?),
             FIELDS => {
@@ -859,6 +885,11 @@ impl<'a> Metadata<'a> {
     pub fn needs_timestamps(&self) -> bool {
         self.result == Output::Single(Kind::Timestamp)
             || (self.params.iter().chain(self.result.values())).any(Value::needs_timestamps)
+    }
+
+    /// Whether a launcher without [`EXTENT_FEATURE`] would reject it.
+    pub fn needs_extents(&self) -> bool {
+        self.params.iter().any(Value::holds_name)
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.

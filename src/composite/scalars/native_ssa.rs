@@ -1281,11 +1281,8 @@ impl Plan {
                     return Err(extents::REFUSED.into());
                 }
                 let extent = extents::Extent::Input { argument, lane };
-                if bound.insert(name.clone(), extent).is_some() {
-                    return Err(format!(
-                        "the extent '{name}' names more than one input axis, and native builds cannot compare them yet; give each axis its own name and compare the lengths in the body"
-                    ));
-                }
+                // The launcher has compared the others with the first.
+                bound.entry(name).or_insert(extent);
             }
         }
         let outputs = signature

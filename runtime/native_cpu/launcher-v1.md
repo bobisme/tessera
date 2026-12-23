@@ -321,6 +321,10 @@ in words, from its last two arguments.
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
 signed nanoseconds since 1970, in arguments and results.
 
+The `named-extents` feature adds layout tag 32: an Int vector in an argument
+and the name of its extent, which other vectors in the arguments share. The
+launcher compares their lengths before it decodes any argument.
+
 The `io-error-sets` feature lets `main` return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 

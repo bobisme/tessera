@@ -173,7 +173,9 @@ impl Packaged {
                 );
                 if stock && !expected.status.success() {
                     // Stock Rust orders the fields differently.
-                    assert_eq!(diagnostic(&actual), diagnostic(&expected), "{context}");
+                    let (actual, mut expected) = (diagnostic(&actual), diagnostic(&expected));
+                    known_stock_gap(&actual, &mut expected);
+                    assert_eq!(actual, expected, "{context}");
                 } else {
                     assert_eq!(text(&actual.stderr), text(&expected.stderr), "{context}");
                 }
@@ -231,6 +233,27 @@ impl Packaged {
             effects: false,
             flags: &[],
         }
+    }
+}
+
+/// Stock Rust omits where the JSON parser stopped, and which argument has an
+/// unknown extent (bn-299a8). Only the text that it omits is not compared.
+fn known_stock_gap(actual: &Value, expected: &mut Value) {
+    let (Some(given), Some(full)) = (actual["message"].as_str(), expected["message"].as_str())
+    else {
+        return;
+    };
+    let shorter = match full.split_once(": ") {
+        Some((json @ "expected a JSON argument array", _)) => json,
+        Some((at, extent))
+            if at.starts_with("argument ") && extent.starts_with("cannot infer Nat ") =>
+        {
+            extent
+        }
+        _ => return,
+    };
+    if given == shorter {
+        expected["message"] = given.into();
     }
 }
 

@@ -215,6 +215,19 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         "main(xs, s) : Seq Int × String → (Int, String) ← (length(xs), s)\n",
         "⟨result: (2, \"é\")⟩\n",
     );
+    // An older launcher would not compare the lengths that share a name.
+    let missing = "does not advertise arguments that share a named extent";
+    let shared = "main(a, b, s) : Vec Int n × Vec Int n × String → Int ← sum(a) + sum(b)\n";
+    let field = "main(a, r) : Vec Int n × ⟨v: Vec Int n ∥ s: String⟩ → Int ← sum(a)\n";
+    let effects = "use std.io (printOrFail)\nmain(a, b, s) : Vec Int n × Vec Int n × String → Int ←\n  printOrFail(s)\n  sum(a) + sum(b)\n";
+    let once = "main(a, b, s) : Vec Int n × Vec Int m × String → Int ← sum(a) + sum(b)\n";
+    let programs = [
+        ("shared", shared, "", missing),
+        ("field", field, "", missing),
+        ("effects", effects, "native-effects", missing),
+        ("once", once, "", ""),
+    ];
+    super::bytes::older_package(root, backend, tools, "named-extents", &programs);
 }
 
 /// A package from before a feature cannot decode its layouts, or lacks its

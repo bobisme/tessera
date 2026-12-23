@@ -48,6 +48,7 @@ pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const TIMESTAMP_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_FEATURE;
+pub const EXTENT_FEATURE: &str = crate::native_ssa::launcher::flat::EXTENT_FEATURE;
 /// Advertised by a launcher that runs `map` and `mapRows` over dense arrays.
 pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MAPS_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
@@ -275,6 +276,11 @@ fn build_entry(
                         launcher.uses_timestamps(),
                         TIMESTAMP_FEATURE,
                         "Timestamp arguments and results",
+                    ),
+                    (
+                        launcher.uses_named_extents(),
+                        EXTENT_FEATURE,
+                        "arguments that share a named extent",
                     ),
                     (
                         launcher.uses_error_set(),
