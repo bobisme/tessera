@@ -43,6 +43,16 @@ pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 pub const EXTENT_FEATURE: &str = "named-extents";
 /// Rank-one arrays in arguments whose elements are not Int.
 pub const ARRAY_FEATURE: &str = "flat-dense";
+/// Arrays of rank two to eight on either side of an entry, and
+/// [`Detail::Holes`], whose record is longer than that of an earlier launcher.
+pub const SHAPE_FEATURE: &str = "flat-shapes";
+/// The most integers that a failure can report.
+pub const FAILURE_LANES: usize = 16;
+/// What an entry may write when it fails: the site, the number of lanes and
+/// the lanes. The caller of any entry with [`Detail::Holes`] reserves this.
+pub const FAILURE_WORDS: usize = 2 + FAILURE_LANES;
+/// The place of a lane in the message of a [`Detail::Holes`] site.
+pub const HOLE: char = '\u{1}';
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
@@ -70,6 +80,7 @@ const MASK: u8 = 31;
 const NAMED: u8 = 32;
 const ARRAY: u8 = 33;
 const MAX_NODES: usize = 4096;
+const MAX_RANK: usize = 8;
 const MAX_DEPTH: usize = 80;
 /// Set in the tag of [`Kind::Rows`] only.
 const ROWS: u8 = 0x40;
@@ -272,9 +283,10 @@ pub enum Value<'a> {
     Vector(Option<u64>),
     /// The same in an argument, whose extent has a name.
     Named(Cow<'a, str>),
-    /// Any other rank-one array in an argument: `Vector` or `Named` for its
-    /// extent, and the layout that a `Seq` of the element has.
-    Array(Box<Self>, Box<Self>),
+    /// Any other array: `Vector` or `Named` for each extent, and the layout
+    /// that a `Seq` of the element has. From rank two on, a word for each extent
+    /// follows the storage. A result knows none of its extents.
+    Array(Vec<Self>, Box<Self>),
     Tuple(Vec<Self>),
     Record(Vec<(Cow<'a, str>, Self)>),
     /// None is 0 and Some is 1.
@@ -325,7 +337,13 @@ impl<'a> Value<'a> {
                     field.lanes(lane);
                 }
             }
-            Self::Typed(_, value) | Self::Array(_, value) => value.lanes(lane),
+            Self::Typed(_, value) => value.lanes(lane),
+            Self::Array(extents, storage) => {
+                storage.lanes(lane);
+                if extents.len() > 1 {
+                    (extents.iter()).for_each(|_| lane(Some(Kind::Scalar(wire::Kind::I64))));
+                }
+            }
             Self::Collection(container, _) => {
                 lane(Some(Kind::Nested(*container != Container::Sequence)));
             }
@@ -348,7 +366,9 @@ impl<'a> Value<'a> {
                 Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
                     item.any(test)
                 }
-                Self::Array(extent, storage) => extent.any(test) || storage.any(test),
+                Self::Array(extents, storage) => {
+                    extents.iter().any(|extent| extent.any(test)) || storage.any(test)
+                }
                 Self::Result(cases) => cases.iter().any(|case| case.any(test)),
                 Self::Variant(cases) => {
                     (cases.iter().flat_map(|case| &case.fields)).any(|field| field.any(test))
@@ -380,6 +400,18 @@ impl<'a> Value<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether this is an array of rank two or more.
+    pub fn is_matrix(&self) -> bool {
+        matches!(self, Self::Array(extents, _) if extents.len() > 1)
+    }
+
+    /// Whether this is an array whose encoding only an argument may have. The
+    /// program compares every extent of a result itself.
+    fn only_in_arguments(&self) -> bool {
+        matches!(self, Self::Array(extents, _)
+            if extents.len() < 2 || extents.iter().any(|extent| *extent != Self::Vector(None)))
     }
 
     pub fn words(&self) -> usize {
@@ -439,9 +471,11 @@ impl<'a> Value<'a> {
                 bytes.push(NAMED);
                 text(bytes, name);
             }
-            Self::Array(extent, storage) => {
+            Self::Array(extents, storage) => {
                 bytes.push(ARRAY);
-                extent.encode_nested(bytes);
+                extents
+                    .iter()
+                    .for_each(|extent| extent.encode_nested(bytes));
                 storage.encode_nested(bytes);
             }
             Self::Option(item) => {
@@ -514,11 +548,19 @@ impl<'a> Value<'a> {
             VECTOR => Self::Vector(Some(decode_word(cursor)?).filter(|&extent| extent != u64::MAX)),
             NAMED => Self::Named(cursor.text().filter(|name| !name.is_empty())?.into()),
             ARRAY => {
-                let extent = Self::decode_nested(cursor, depth + 1, budget)?;
-                let storage = Self::decode_nested(cursor, depth + 1, budget)?;
-                let valid = matches!(extent, Self::Vector(_) | Self::Named(_));
-                (valid && storage.stores_elements())
-                    .then_some(Self::Array(extent.into(), storage.into()))?
+                // The first node that is not an extent is the storage.
+                let mut extents = Vec::new();
+                let storage = loop {
+                    let node = Self::decode_nested(cursor, depth + 1, budget)?;
+                    if !matches!(node, Self::Vector(_) | Self::Named(_)) {
+                        break node;
+                    }
+                    extents.push(node);
+                };
+                // A rank-one array of Int has a layout of its own.
+                let words = extents.len() > 1 && storage == Self::Leaf(Kind::Sequence);
+                ((1..=MAX_RANK).contains(&extents.len()) && (words || storage.stores_elements()))
+                    .then_some(Self::Array(extents, storage.into()))?
             }
             OPTION => Self::Option(Self::decode_nested(cursor, depth + 1, budget)?.into()),
             TUPLE => Self::Tuple(Self::decode_list(cursor, depth, budget)?),
@@ -758,6 +800,8 @@ pub enum Detail {
     Item = 7,
     /// Two lanes: the lengths of two operands.
     Lengths = 8,
+    /// A lane for each [`HOLE`] in the message, in order.
+    Holes = 9,
 }
 
 impl Detail {
@@ -772,6 +816,7 @@ impl Detail {
             Self::SortBy,
             Self::Item,
             Self::Lengths,
+            Self::Holes,
         ]
         .into_iter()
         .find(|detail| *detail as u8 == tag)
@@ -810,6 +855,28 @@ pub struct Site<'a> {
     pub json: &'a str,
 }
 
+impl Site<'_> {
+    /// The interpreter's message for `lanes`, if the site has that many.
+    pub fn complete(&self, lanes: &[u64]) -> Option<String> {
+        if self.detail != Detail::Holes {
+            let detail = self.detail.message(lanes)?;
+            return Some(format!("{}{detail}", self.message));
+        }
+        fill(self.message, lanes)
+    }
+}
+
+/// Write each lane where the message has a hole for it.
+pub fn fill(message: &str, lanes: &[u64]) -> Option<String> {
+    let mut parts = message.split(HOLE);
+    let mut text = parts.next()?.to_owned();
+    for lane in lanes {
+        text += &lane.to_string();
+        text += parts.next()?;
+    }
+    parts.next().is_none().then_some(text)
+}
+
 impl<'a> Metadata<'a> {
     pub fn decode(bytes: &'a [u8]) -> Option<Self> {
         if bytes.len() > wire::MAX_METADATA_BYTES {
@@ -825,6 +892,9 @@ impl<'a> Metadata<'a> {
         } else {
             Output::Single(Kind::decode(result)?)
         };
+        if (result.values()).any(|value| value.any(Value::only_in_arguments)) {
+            return None;
+        }
         let params = tags
             .iter()
             .map(|&tag| match tag {
@@ -917,6 +987,15 @@ impl<'a> Metadata<'a> {
         self.params.iter().any(|value| value.any(array))
     }
 
+    /// Whether a launcher without [`SHAPE_FEATURE`] would reject it, or would
+    /// reserve too few words for a failure. The second depends on every site of
+    /// the module, also in a program without a matrix at its entry.
+    pub fn needs_shapes(&self) -> bool {
+        let mut sites = Cursor(self.sites);
+        (self.params.iter().chain(self.result.values())).any(|value| value.any(Value::is_matrix))
+            || std::iter::from_fn(|| read_site(&mut sites)).any(|site| site.detail == Detail::Holes)
+    }
+
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.
     pub fn needs_values(&self) -> bool {
         let mut sites = Cursor(self.sites);
@@ -955,7 +1034,12 @@ fn read_site<'a>(cursor: &mut Cursor<'a>) -> Option<Site<'a>> {
     let detail = Detail::decode(cursor.byte()?)?;
     let message = cursor.text()?;
     let json = cursor.text()?;
-    (!json.is_empty()).then_some(Site {
+    let holes = message.matches(HOLE).count();
+    let valid = match detail {
+        Detail::Holes => (1..=FAILURE_LANES).contains(&holes),
+        _ => holes == 0,
+    };
+    (valid && !json.is_empty()).then_some(Site {
         detail,
         message,
         json,

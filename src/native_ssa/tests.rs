@@ -718,8 +718,8 @@ fn paired_failure_lanes_are_checked_and_evaluated_in_order() {
         .define(function, plain(), |b| {
             let entry = b.entry();
             let params = b.params(entry)?;
-            let lanes = [params[1], params[0]];
-            end(b, entry, Terminator::FailPair { site, lanes })
+            let lanes = vec![params[1], params[0]];
+            end(b, entry, Terminator::FailLanes { site, lanes })
         })
         .unwrap();
     let verified = module.verify().unwrap();
@@ -733,9 +733,9 @@ fn paired_failure_lanes_are_checked_and_evaluated_in_order() {
             eval::Limits::default(),
         )
         .outcome,
-        Err(eval::EvalError::FailedPair {
+        Err(eval::EvalError::FailedLanes {
             site,
-            lanes: [-9, 4]
+            lanes: vec![-9, 4]
         })
     );
 
@@ -762,6 +762,78 @@ fn paired_failure_lanes_are_checked_and_evaluated_in_order() {
             actual: Type::F64,
         }
     );
+}
+
+/// More than two lanes need a site with a hole for each, and callers that
+/// reserve the longer record. The others would write past a record of four words.
+#[test]
+fn lanes_fill_the_holes_of_a_site_that_its_callers_have_room_for() {
+    let build = |count: usize, message: String, wide: bool| {
+        let mut module = Module {
+            wide_failures: wide,
+            ..Module::default()
+        };
+        let signature = Signature {
+            params: vec![Type::I64],
+            can_fail: true,
+            ..Signature::default()
+        };
+        let function = module.declare("shape", signature).unwrap();
+        let site = SiteId(0);
+        module.failure_sites.push(FailureSite {
+            class: crate::FailureClass::Postcondition,
+            operation: "result".into(),
+            message: Some(message),
+            origin: None,
+        });
+        // The builder checks the lanes, and the verifier the room for them.
+        let defined = module.define(function, plain(), |b| {
+            let entry = b.entry();
+            let lanes = vec![b.params(entry)?[0]; count];
+            end(b, entry, Terminator::FailLanes { site, lanes })
+        });
+        defined.map(|()| (module, function))
+    };
+    let holes = |count| format!("shape {}", HOLE.to_string().repeat(count));
+    for count in [1, 2, 3, FAILURE_LANES] {
+        let (module, function) = build(count, holes(count), true).unwrap();
+        let run = eval::execute(
+            module.verify().unwrap(),
+            function,
+            &[Constant::I64(7).into()],
+            &mut [],
+            eval::Limits::default(),
+        );
+        let lanes = vec![7; count];
+        let failed = match run.outcome.unwrap_err() {
+            eval::EvalError::FailedLanes { lanes, .. } => lanes,
+            error => {
+                assert_eq!(count, 1, "{error:?}");
+                continue;
+            }
+        };
+        assert_eq!(failed, lanes);
+    }
+    let problem = |count, message, wide| match build(count, message, wide) {
+        Ok((module, _)) => module.verify().unwrap_err().kind,
+        Err(error) => error.kind,
+    };
+    let site = SiteId(0);
+    for count in [1, 3, FAILURE_LANES] {
+        assert_eq!(
+            problem(count, holes(count), false),
+            Problem::WideFailure(site)
+        );
+    }
+    let above = FAILURE_LANES + 1;
+    assert_eq!(
+        problem(above, holes(above), true),
+        Problem::WideFailure(site)
+    );
+    for (count, message) in [(2, holes(3)), (4, holes(3)), (0, holes(1)), (3, holes(0))] {
+        let kind = problem(count, message, true);
+        assert_eq!(kind, Problem::FailureLanes(site), "{count}");
+    }
 }
 
 #[test]

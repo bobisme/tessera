@@ -22,6 +22,7 @@ mod effects;
 mod elementwise;
 mod extents;
 mod joins;
+mod matrices;
 mod moves;
 mod rows;
 mod sequences;

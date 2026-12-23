@@ -281,21 +281,19 @@ impl FunctionEmitter<'_, '_> {
 
     /// Write `[site, lane count, lanes...]`; an absent lane is a zero word.
     fn record(&mut self, block: usize, site: SiteId, lanes: &[ValueId]) {
-        let first = lanes
-            .first()
-            .map_or_else(|| "0".to_string(), |&lane| Name(lane).to_string());
-        let mut words = vec![
-            ("site", site.0.to_string()),
-            ("has_lane", lanes.len().to_string()),
-            ("lane", first),
-        ];
-        words.extend(
-            lanes
-                .get(1)
-                .map(|&lane| ("second_lane", Name(lane).to_string())),
-        );
-        for (index, (name, word)) in words.into_iter().enumerate() {
-            self.write_word("%failure", index, &format!("%fail{block}.{name}"), &word);
+        let mut words = vec![site.0.to_string(), lanes.len().to_string()];
+        words.extend(lanes.iter().map(|&lane| Name(lane).to_string()));
+        if lanes.is_empty() {
+            words.push("0".into());
+        }
+        assert!(words.len() <= FAILURE_WORDS, "verified failure lanes");
+        for (index, word) in words.into_iter().enumerate() {
+            let name = match index {
+                0 => format!("%fail{block}.site"),
+                1 => format!("%fail{block}.count"),
+                _ => format!("%fail{block}.lane{}", index - 2),
+            };
+            self.write_word("%failure", index, &name, &word);
         }
     }
 
@@ -768,7 +766,7 @@ impl FunctionEmitter<'_, '_> {
                 self.pack("%results", &format!("return{block}"), values);
                 self.ir.push_str("  ret i32 0\n");
             }
-            Terminator::Fail { .. } | Terminator::FailPair { .. } => {
+            Terminator::Fail { .. } | Terminator::FailLanes { .. } => {
                 let (site, lanes) = term.failure().expect("a failure");
                 self.record(block, site, lanes);
                 self.ir.push_str("  ret i32 1\n");

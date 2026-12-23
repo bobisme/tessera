@@ -15,7 +15,7 @@ use super::modules::{
 use super::{
     Failure, Options, Rejection, flat,
     flat::Host,
-    flat_wire::{self, Kind},
+    flat_wire::{self, FAILURE_WORDS, Kind},
     provider_wire::{self as wire, Diagnostic, EntryError, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
@@ -646,7 +646,7 @@ impl Invocation {
     }
 
     /// Why a body failed: what a call recorded, or the site's own diagnostic.
-    fn stopped(&mut self, failure: [u64; 4]) -> Stop {
+    fn stopped(&mut self, failure: [u64; FAILURE_WORDS]) -> Stop {
         match self.failure.take() {
             Some((expected, stop)) if expected as u64 == failure[0] => stop,
             Some(_) => Stop::Failed(Report::protocol()),
@@ -668,6 +668,8 @@ impl Invocation {
 
     /// Returns a status, a payload and, for some transports, a value: an
     /// owner, or a view of the argument. A failure returns an empty value.
+    /// These four words are not a failure record: the site of a checked failure
+    /// stays in the kernel, so no lane passes through them.
     unsafe fn dispatch(&mut self, transport: u64, args: *const u64) -> [u64; 4] {
         let index = unsafe { args.read() } as usize;
         let args = unsafe { args.add(1) };

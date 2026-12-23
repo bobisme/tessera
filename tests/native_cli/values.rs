@@ -266,6 +266,49 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
         ),
     ];
     super::bytes::older_package(root, backend, tools, "flat-dense", &programs);
+    // It would not decode the layout of a matrix, and its record of a failure
+    // is too short for the message of a ragged literal.
+    let missing = "does not advertise arrays of rank two or more and their diagnostics";
+    let programs = [
+        (
+            "argument",
+            "main(m, s) : Matrix Int _ _ × String → Int ← length(m)\n",
+            "",
+            missing,
+        ),
+        (
+            "result",
+            "main(k, s) : Int × String → (Matrix Int 1 1, String) ← ([[k]], s)\n",
+            "",
+            missing,
+        ),
+        (
+            "ragged",
+            "main(a, b, s) : Seq Int × Vec Int _ × String → Int ← length([b, [length(a)]])\n",
+            "",
+            missing,
+        ),
+        (
+            "ragged-effects",
+            "use std.io (printOrFail)\nmain(b, s) : Vec Int _ × String → Int ←\n  printOrFail(s)\n  length([b, [1]])\n",
+            "native-effects",
+            missing,
+        ),
+        // Neither the launcher nor a failure sees this matrix.
+        (
+            "inside",
+            "main(k, s) : Int × String → Int ← [[k, 1], [2, 3]][1][k]\n",
+            "",
+            "",
+        ),
+        (
+            "vector",
+            "main(a, s) : Vec Bool 2 × String → (Vec Bool 2, String) ← (a, s)\n",
+            "",
+            "",
+        ),
+    ];
+    super::bytes::older_package(root, backend, tools, "flat-shapes", &programs);
 }
 
 /// A package from before a feature cannot decode its layouts, or lacks its

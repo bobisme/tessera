@@ -7,6 +7,7 @@ use super::{
     super::{LinkedTypes, Plan},
     Kind, Type,
     aggregate::{Lane, Leaves, Shape},
+    matrices,
     readers::Readers,
     rows,
     sequence::{self, Cell},
@@ -99,6 +100,10 @@ impl<'a> Layouts<'a> {
     /// The layout of the rows of a table or sequence. Outside the general
     /// value profile only small rows have one.
     pub(super) fn rows(&self, kind: &Kind) -> Result<usize, &'static str> {
+        // The cells of a matrix have rows, but not the matrix.
+        if matrices::is_matrix(kind) {
+            return Err(super::COLLECTIONS);
+        }
         // An array has the rows of a sequence.
         let small = match kind {
             Kind::Dense(item, _) => rows::row(&Kind::Seq(item.clone())),
@@ -294,11 +299,14 @@ fn table_key(kind: &Kind) -> Result<&Kind, &'static str> {
 }
 
 /// Forget what does not change the storage of an element: the bounds of an
-/// Int lane and the extent of an array.
+/// Int lane and the extents of an array.
 fn canonical(kind: &Kind) -> Kind {
     match kind {
         Kind::Int(_) => Kind::INT,
         Kind::Dense(item, shape) if shape.len() == 1 => Kind::seq(canonical(item)),
+        Kind::Dense(item, shape) => {
+            Kind::Dense(canonical(item).into(), shape.iter().map(|_| None).collect())
+        }
         Kind::Tuple(items) => Kind::Tuple(items.iter().map(canonical).collect()),
         Kind::Record(fields) => Kind::Record(
             fields

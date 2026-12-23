@@ -1290,9 +1290,6 @@ fn names_elsewhere_are_refused() {
             assert!(message.contains(why), "{name} {backend}: {message}");
         }
     });
-    let matrix = packaged.program("matrix", &main("Matrix Int n 1"));
-    let refusal = ("entry", "input type Matrix Int _ 1");
-    packaged.refuses(&matrix, ("", r#"[[1],[[1]],"s"]"#), refusal);
 }
 
 /// A type with a length in each vector.
@@ -1301,6 +1298,8 @@ enum Tree {
     Int,
     Text,
     Vector(usize),
+    /// At least one row, because no other tells an unknown width.
+    Matrix(usize, usize),
     Option(Box<Tree>),
     Result(Box<Tree>, Box<Tree>),
     Tuple(Vec<Tree>),
@@ -1327,12 +1326,14 @@ impl Draw {
             return match self.below(6) {
                 0 => Tree::Int,
                 1 => Tree::Text,
+                2 | 3 => Tree::Matrix(1 + self.below(3), self.below(4)),
                 _ => Tree::Vector(self.below(4)),
             };
         }
         let inner = |draw: &mut Self| Box::new(draw.tree(depth - 1, item));
         match self.below(if item { 7 } else { 11 }) {
-            0 | 1 => Tree::Vector(self.below(4)),
+            0 => Tree::Vector(self.below(4)),
+            1 => Tree::Matrix(1 + self.below(3), self.below(4)),
             2 | 3 => Tree::Option(inner(self)),
             4 => Tree::Result(inner(self), inner(self)),
             5 => Tree::Tuple(vec![*inner(self), *inner(self)]),
@@ -1345,19 +1346,22 @@ impl Draw {
     /// The type. A `loose` one fixes nothing, and another one fixes most
     /// extents.
     fn ty(&mut self, tree: &Tree, loose: bool) -> String {
-        if let Tree::Vector(length) = tree {
+        let mut extent = |length: &usize| {
             let any = loose || self.below(5) == 0;
-            return if any {
-                "Vec Int _".into()
-            } else {
-                format!("Vec Int {length}")
-            };
+            if any { "_".into() } else { length.to_string() }
+        };
+        match tree {
+            Tree::Vector(length) => return format!("Vec Int {}", extent(length)),
+            Tree::Matrix(rows, columns) => {
+                return format!("Matrix Int {} {}", extent(rows), extent(columns));
+            }
+            _ => {}
         }
         let mut inner = |tree: &Tree| self.ty(tree, loose);
         match tree {
             Tree::Int => "Int".into(),
             Tree::Text => "String".into(),
-            Tree::Vector(_) => unreachable!(),
+            Tree::Vector(_) | Tree::Matrix(..) => unreachable!(),
             Tree::Option(some) => format!("Option ({})", inner(some)),
             Tree::Result(ok, error) => format!("Result ({}) ({})", inner(ok), inner(error)),
             Tree::Tuple(items) => format!("({}, {})", inner(&items[0]), inner(&items[1])),
@@ -1367,7 +1371,7 @@ impl Draw {
         }
     }
 
-    /// A value in which one of `wrong` vectors has another length.
+    /// A value in which one of `wrong` arrays has another shape.
     fn value(&mut self, tree: &Tree, wrong: usize) -> String {
         match tree {
             Tree::Int => (self.below(9)).to_string(),
@@ -1382,6 +1386,19 @@ impl Draw {
                 };
                 let items: Vec<_> = (0..length).map(|item| item.to_string()).collect();
                 format!("[{}]", items.join(","))
+            }
+            &Tree::Matrix(rows, columns) => {
+                let (rows, columns) = if self.below(wrong) == 0 {
+                    (1 + self.below(3), self.below(4))
+                } else {
+                    (rows, columns)
+                };
+                let row = |row: usize| {
+                    let items: Vec<_> = (0..columns).map(|item| (item * row).to_string()).collect();
+                    format!("[{}]", items.join(","))
+                };
+                let rows: Vec<_> = (0..rows).map(row).collect();
+                format!("[{}]", rows.join(","))
             }
             Tree::Option(_) if self.below(4) == 0 => "null".into(),
             Tree::Option(some) => format!("{{\"some\":{}}}", self.value(some, wrong)),

@@ -757,7 +757,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 let status = self.builder.ins().iconst(I32, 0);
                 self.builder.ins().return_(&[status]);
             }
-            Terminator::Fail { .. } | Terminator::FailPair { .. } => {
+            Terminator::Fail { .. } | Terminator::FailLanes { .. } => {
                 let (site, lanes) = term.failure().expect("a failure");
                 self.record(site, lanes);
                 self.fail();
@@ -784,6 +784,10 @@ impl<'a, 'b> Lowering<'a, 'b> {
         if lanes.is_empty() {
             words.push(self.builder.ins().iconst(I64, 0));
         }
+        assert!(
+            words.len() <= super::FAILURE_WORDS,
+            "verified failure lanes"
+        );
         for (index, value) in words.into_iter().enumerate() {
             self.builder
                 .ins()

@@ -230,7 +230,7 @@ impl Model<'_> {
             Terminator::Unwind { cleanup, .. } => edge(cleanup, state),
             Terminator::Return(_)
             | Terminator::Fail { .. }
-            | Terminator::FailPair { .. }
+            | Terminator::FailLanes { .. }
             | Terminator::Resume => {}
         }
     }

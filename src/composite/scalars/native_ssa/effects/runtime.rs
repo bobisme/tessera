@@ -4,6 +4,7 @@ use crate::composite::scalars::{
     streams::{Stream, StreamOp},
 };
 use crate::modules::ScopedFile;
+use crate::native_ssa::FAILURE_WORDS;
 use crate::{FailureClass, products::render_outputs};
 use std::{
     ffi::{OsStr, c_void},
@@ -78,7 +79,7 @@ impl Invocation<'_> {
                 .map(|ty| if matches!(ty, Type::Buffer(_)) { 2 } else { 1 })
                 .sum();
             let mut words = vec![0; result_count];
-            let mut failure = [0; 3];
+            let mut failure = [0; FAILURE_WORDS];
             let status = unsafe { entry(args.as_ptr(), words.as_mut_ptr(), failure.as_mut_ptr()) };
             match status {
                 0 if run.failure.is_none() && run.scopes.is_empty() => (),

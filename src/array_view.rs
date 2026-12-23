@@ -301,3 +301,25 @@ impl<T: Copy> ArrayView<T> {
         Ok(data)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The launcher of native programs and the literal of a matrix count with
+    /// this too (bn-lsy2).
+    #[test]
+    fn an_empty_axis_does_not_hide_the_others_from_the_limit() {
+        assert_eq!(element_count(&[4096, 4096]), Ok(LIMIT));
+        assert_eq!(element_count(&[0, LIMIT]), Ok(0));
+        assert_eq!(element_count(&[LIMIT, 0]), Ok(0));
+        for shape in [&[4096, 4097][..], &[0, LIMIT + 1], &[LIMIT, 0, 2]] {
+            let counted = element_count(shape);
+            assert!(
+                matches!(counted, Err(ViewError::ElementLimit(_))),
+                "{shape:?}"
+            );
+        }
+        assert_eq!(element_count(&[2, usize::MAX]), Err(ViewError::Overflow));
+    }
+}

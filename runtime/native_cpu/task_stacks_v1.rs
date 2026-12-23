@@ -9,6 +9,7 @@
 //! then leaves through its own failure path and releases what it owns.
 use super::{
     Invocation, Report, Success,
+    flat_wire::FAILURE_WORDS,
     rows_v1::{self, Block},
     wire::{Diagnostic, Op},
 };
@@ -743,7 +744,7 @@ impl Runtime {
         let [address, count] = captures.handle();
         let args = [body, context, address, count];
         let mut value = [0; 2];
-        let mut failure = [0; 4];
+        let mut failure = [0; FAILURE_WORDS];
         let status = unsafe {
             tessera_task_entry_v1(args.as_ptr(), value.as_mut_ptr(), failure.as_mut_ptr())
         };

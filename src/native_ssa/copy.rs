@@ -68,7 +68,7 @@ pub(super) fn reads(term: &mut Terminator, mut value: impl FnMut(&mut ValueId)) 
         Terminator::TryCall { args, .. } => args.iter_mut().for_each(value),
         Terminator::Return(results) => results.iter_mut().for_each(value),
         Terminator::Fail { lane, .. } => lane.iter_mut().for_each(value),
-        Terminator::FailPair { lanes, .. } => lanes.iter_mut().for_each(value),
+        Terminator::FailLanes { lanes, .. } => lanes.iter_mut().for_each(value),
         Terminator::Unwind { lanes, .. } => lanes.iter_mut().for_each(value),
     }
 }
@@ -84,7 +84,7 @@ pub(super) fn edges(term: &mut Terminator, mut edge: impl FnMut(&mut Edge)) {
         Terminator::TryCall { .. }
         | Terminator::Return(_)
         | Terminator::Fail { .. }
-        | Terminator::FailPair { .. }
+        | Terminator::FailLanes { .. }
         | Terminator::Resume => {}
     }
 }

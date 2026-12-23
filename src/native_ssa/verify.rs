@@ -55,8 +55,12 @@ impl Verified<'_> {
 
 impl Module {
     pub(crate) fn verify(&self) -> Result<Verified<'_>, Error> {
-        for site in &self.failure_sites {
+        for (index, site) in self.failure_sites.iter().enumerate() {
             check::origin(self, site.origin, Location::default())?;
+            let room = if self.wide_failures { FAILURE_LANES } else { 0 };
+            if site.holes() > room {
+                return Err(Location::default().error(Problem::WideFailure(SiteId(index))));
+            }
         }
         let mut names = BTreeMap::new();
         for (index, function) in self.functions.iter().enumerate() {

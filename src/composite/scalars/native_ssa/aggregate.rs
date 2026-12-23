@@ -176,6 +176,12 @@ impl Shape {
                 Self::Leaf(super::sequence::BUFFER)
             }
             _ if host && super::effects::held(kind) => Self::Handle,
+            // Row-major cells, then the extents.
+            kind if values && let Some((cell, extents)) = super::matrices::parts(kind) => {
+                let mut lanes = vec![child(&super::matrices::cells(cell))?];
+                lanes.extend(extents.iter().map(|_| Self::Leaf(Type::I64)));
+                Self::Product(lanes)
+            }
             Kind::Seq(_) | Kind::Dense(..) | Kind::Map(..) | Kind::Set(_) if rows => Self::Rows {
                 table: matches!(kind, Kind::Map(..) | Kind::Set(_)),
                 item: layouts.ok_or(super::COLLECTIONS)?.rows(kind)?,

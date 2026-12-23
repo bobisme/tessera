@@ -25,6 +25,7 @@ mod extents;
 mod flat_launcher;
 mod layouts;
 mod lower;
+mod matrices;
 pub(super) mod parts;
 pub(super) mod readers;
 mod rows;
@@ -447,7 +448,11 @@ impl Plan {
         };
         result_types.resize(result_modes.len(), Type::BOOL);
 
-        let mut module = Module::default();
+        let mut module = Module {
+            // Only the flat launcher runs general values.
+            wide_failures: with_values,
+            ..Module::default()
+        };
         let name = linked
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
@@ -565,6 +570,9 @@ impl Plan {
                     return Err(refuse(
                         "only a one-dimensional array can be read as a Seq without a copy",
                     ));
+                }
+                if with_values && let Some(why) = matrices::refusal(self, step) {
+                    return Err(refuse(why));
                 }
                 // Outside the value profile, a nested value must be flattened.
                 let nested = with_sequence
@@ -1229,6 +1237,10 @@ impl Plan {
                         })
                         .map_err(|error| (error.to_string(), true))
                 };
+                extents::add_sites(&mut parts, &mut |message| {
+                    let class = crate::FailureClass::Postcondition;
+                    site(class, "result", format!("{name}: {message}"))
+                })?;
                 checks.push(extents::Check {
                     slot: None,
                     parts,
@@ -1275,11 +1287,13 @@ impl Plan {
                     lane += range.start;
                     shape = inner;
                 }
-                // The length of a lane is an extent only for a vector.
-                if (axis, rank) != (0, 1) {
-                    return Err(extents::REFUSED.into());
-                }
-                let extent = extents::Extent::Input { argument, lane };
+                let extent = if rank == 1 {
+                    extents::Extent::Input { argument, lane }
+                } else {
+                    // The words follow the cells.
+                    let lane = lane + 1 + axis;
+                    extents::Extent::Word { argument, lane }
+                };
                 // The launcher has compared the others with the first.
                 bound.entry(name).or_insert(extent);
             }
@@ -1364,7 +1378,11 @@ impl Plan {
             _ => step.op.failure_class(),
         };
         let mut mismatches = Vec::new();
-        for (demand, _) in &checks {
+        for (demand, parts) in &mut checks {
+            extents::add_sites(parts, &mut |message| match demand.field {
+                None => site(class, &message),
+                Some(field) => site(class, &format!("field {field}: {message}")),
+            })?;
             let known = mismatches.last().copied();
             mismatches.push(match (demand.field, known) {
                 (None, Some(known)) => known,

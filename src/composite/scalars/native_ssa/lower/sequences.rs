@@ -530,7 +530,7 @@ impl Lowering<'_> {
 
     /// Copy the flat sequence in `source` into `output` starting at `at`.
     #[allow(clippy::too_many_arguments)]
-    fn copy_into(
+    pub(super) fn copy_into(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
@@ -599,6 +599,25 @@ impl Lowering<'_> {
         }
         // Both endpoints are nonnegative and ordered.
         let count = one(builder, *block, Op::WrapSub(end, start), metadata)?;
+        let allocation = (allocate, refused);
+        self.copy_range(
+            builder, block, source, start, count, allocation, invalid, metadata,
+        )
+    }
+
+    /// Copy `count` words from `start` on.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_range(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        start: ValueId,
+        count: ValueId,
+        (allocate, refused): (FunctionId, SiteId),
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
         let output = self.allocate(builder, block, allocate, refused, count, metadata)?;
         self.counted_loop(
             builder,
@@ -939,6 +958,18 @@ pub(super) fn guard_pair(
     lanes: [ValueId; 2],
     metadata: &Metadata,
 ) -> Result<(), Error> {
+    guard_lanes(builder, block, bad, site, lanes.into(), metadata)
+}
+
+/// Fail with every lane that the diagnostic of the site names.
+pub(super) fn guard_lanes(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    bad: ValueId,
+    site: SiteId,
+    lanes: Vec<ValueId>,
+    metadata: &Metadata,
+) -> Result<(), Error> {
     let failure = builder.block(&[], Metadata::default())?;
     let next = builder.block(&[], Metadata::default())?;
     builder.terminate(
@@ -948,7 +979,7 @@ pub(super) fn guard_pair(
     )?;
     builder.terminate(
         failure,
-        Terminator::FailPair { site, lanes },
+        Terminator::FailLanes { site, lanes },
         metadata.clone(),
     )?;
     *block = next;

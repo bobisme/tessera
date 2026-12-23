@@ -155,7 +155,7 @@ fn array_arguments_are_strict_metadata() {
         let Value::Typed(_, array) = param else {
             panic!("{param:?}");
         };
-        assert_eq!(**array, Value::Array(extent.into(), storage.into()));
+        assert_eq!(**array, Value::Array(vec![extent], storage.into()));
         assert_eq!(array.words(), 2);
     }
     for end in 0..bytes.len() {
@@ -204,6 +204,120 @@ fn array_arguments_are_strict_metadata() {
     ] {
         assert!(!replaced(&numbers, &other), "{other:?}");
     }
+}
+
+/// A matrix has two to eight extents and then its cells, also in a result,
+/// where no extent is known. The lanes are the cells and a word for each extent.
+#[test]
+fn matrices_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "main(m, w, s) : Matrix Int n 2 × Matrix Bool _ _ × String → (Matrix Int _ 2, String) ← (m, s)\n";
+    let bytes = metadata(dir.path(), source);
+    let decoded = Metadata::decode(&bytes).unwrap();
+    assert!(decoded.needs_shapes() && decoded.needs_extents());
+    let Value::Typed(_, first) = &decoded.params[0] else {
+        panic!("{:?}", decoded.params);
+    };
+    let any = || Value::Vector(None);
+    let ints = |extents| Value::Array(extents, Value::Leaf(Kind::Sequence).into());
+    let named = ints(vec![Value::Named("n".into()), Value::Vector(Some(2))]);
+    assert_eq!(**first, named);
+    assert_eq!(first.words(), 4);
+    let Output::Unnamed(result) = &decoded.result else {
+        panic!("{:?}", decoded.result);
+    };
+    let text = Value::Leaf(Kind::STRING);
+    assert_eq!(*result, Value::Tuple(vec![ints(vec![any(), any()]), text]));
+    for end in 0..bytes.len() {
+        assert!(Metadata::decode(&bytes[..end]).is_none(), "prefix {end}");
+    }
+
+    let replaced = |from: &[u8], to: &[u8]| {
+        let at = bytes.windows(from.len()).position(|w| w == from).unwrap();
+        let changed = [&bytes[..at], to, &bytes[at + from.len()..]].concat();
+        Metadata::decode(&changed).is_some()
+    };
+    let encoded = |value: &Value<'_>| {
+        let mut bytes = Vec::new();
+        value.encode(&mut bytes);
+        bytes[1..].to_vec()
+    };
+    // The argument, then the first field of the result.
+    let bools = |extents| Value::Array(extents, Value::Leaf(Kind::Mask).into());
+    let argument = encoded(&bools(vec![any(), any()]));
+    let field = encoded(&ints(vec![any(), any()]));
+    let of = |rank: usize, cells: Kind| {
+        encoded(&Value::Array(
+            (0..rank).map(|_| any()).collect(),
+            Value::Leaf(cells).into(),
+        ))
+    };
+    for rank in 2..=8 {
+        assert!(replaced(&argument, &of(rank, Kind::Mask)), "{rank}");
+        assert!(replaced(&argument, &of(rank, Kind::Sequence)), "{rank}");
+        assert!(replaced(&field, &of(rank, Kind::Mask)), "{rank}");
+    }
+    assert!(replaced(&argument, &of(1, Kind::Mask)));
+    for (rank, cells) in [
+        (0, Kind::Mask),
+        (9, Kind::Mask),
+        // A vector of Int has a layout of its own.
+        (1, Kind::Sequence),
+        (2, Kind::STRING),
+        (2, Kind::Pairs),
+        (2, Kind::Scalar(wire::Kind::I64)),
+    ] {
+        assert!(!replaced(&argument, &of(rank, cells)), "{rank} {cells:?}");
+    }
+    // A vector in a result has the layout of a `Seq`, and the program compares
+    // the extents of a result.
+    assert!(!replaced(&field, &of(1, Kind::Mask)));
+    let known = [Value::Vector(Some(2)), Value::Named("n".into())];
+    for extent in known {
+        assert!(!replaced(&field, &encoded(&ints(vec![any(), extent]))));
+    }
+}
+
+/// A site with holes, whichever program has it, needs the longer record.
+#[test]
+fn holes_are_strict_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let ragged = "main(a, b, s) : Vec Bool _ × Vec Bool _ × String → Int ← length([a, b])\n";
+    let bytes = metadata(dir.path(), ragged);
+    let decoded = Metadata::decode(&bytes).unwrap();
+    let whole = "element \u{1} has shape [\u{1}]; expected [\u{1}]";
+    let site = (0..)
+        .map_while(|at| decoded.site(at))
+        .find(|site| site.message.contains(whole))
+        .unwrap();
+    assert!(decoded.needs_shapes());
+    assert_eq!(
+        site.complete(&[2, 1, 3]).unwrap(),
+        "element 2 has shape [1]; expected [3]"
+    );
+    for lanes in [&[][..], &[2], &[2, 1], &[2, 1, 3, 4]] {
+        assert!(site.complete(lanes).is_none(), "{lanes:?}");
+    }
+
+    let from = text(site.message);
+    let at = bytes.windows(from.len()).position(|w| w == from).unwrap();
+    let detail = bytes[..at].iter().rposition(|&byte| byte == 9).unwrap();
+    let with = |tag: u8, message: &str| {
+        let mut changed = bytes[..at].to_vec();
+        changed[detail] = tag;
+        let changed = [&changed, &text(message)[..], &bytes[at + from.len()..]].concat();
+        Metadata::decode(&changed).map(|decoded| decoded.needs_shapes())
+    };
+    let holes = |count| "\u{1}".repeat(count);
+    assert_eq!(with(9, &holes(16)), Some(true));
+    assert_eq!(with(9, &holes(17)), None);
+    assert_eq!(with(9, "no hole"), None);
+    assert_eq!(with(0, "no hole"), Some(false));
+    assert_eq!(with(0, whole), None);
+
+    let plain = "main(a, b, s) : Vec Bool 2 × Vec Bool 2 × String → Int ← length([a, b])\n";
+    let bytes = metadata(dir.path(), plain);
+    assert!(!Metadata::decode(&bytes).unwrap().needs_shapes());
 }
 
 /// A trusted kernel never returns these words. The launcher still refuses to
@@ -329,6 +443,101 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
     ] {
         let (status, stdout, stderr) = run(mode);
         assert_eq!((status, stdout.as_str()), (Some(1), ""), "{mode}: {stderr}");
+        assert!(stderr.contains(why), "{mode}: {stderr}");
+    }
+}
+
+/// The extents of a matrix have to count its cells, and a failure has to fill
+/// the record as its site says.
+#[test]
+fn malformed_matrices_and_records_publish_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source =
+        "main(k, a, b) : Int × Seq Bool × Vec Int _ → Matrix Int _ _ ← [b, [k, length(a)]]\n";
+    let entry = root.join("main.tes");
+    fs::write(&entry, source).unwrap();
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let (metadata, site, id) = linked
+        .with_native_ssa_launcher(|_, entry, launcher| {
+            let decoded = Metadata::decode(&launcher.bytes).unwrap();
+            let site = (0..)
+                .map_while(|at| decoded.site(at))
+                .position(|site| site.message.contains('\u{1}'));
+            (launcher.object().unwrap(), site.unwrap(), entry.0)
+        })
+        .unwrap();
+    fs::write(root.join("metadata.o"), metadata).unwrap();
+    fs::write(
+        root.join("kernel.c"),
+        format!(
+            r#"
+#include <stdint.h>
+#include <stdlib.h>
+int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
+    int64_t mode = (int64_t)args[0];
+    if (mode >= 20) {{
+        failure[0] = {site};
+        failure[1] = mode == 24 ? UINT64_MAX : mode == 23 ? 17 : mode == 22 ? 4 : mode == 21 ? 2 : 3;
+        failure[2] = 2; failure[3] = 5; failure[4] = 6;
+        if (mode == 25) failure[17] = 1;
+        return 1;
+    }}
+    /* A capacity word, then six items. */
+    int64_t *p = calloc(7, 8);
+    p[0] = 6;
+    for (int j = 0; j < 6; j++) p[1 + j] = j + 1;
+    out[0] = (uint64_t)(p + 1); out[1] = 6; out[2] = 2; out[3] = 3;
+    switch (mode) {{
+    case 1: out[3] = 2; break;                        // too few cells
+    case 2: out[2] = 0; break;                        // no cells
+    case 3: out[2] = UINT64_MAX; break;               // a negative extent
+    case 4: out[2] = 1ull << 63; out[3] = 2; break;   // a product that wraps
+    case 5: out[1] = 0; out[0] = 0; free(p);
+            out[2] = 1ull << 40; out[3] = 0; break;   // too many empty rows
+    }}
+    return 0;
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let launcher = distribution_launcher(root);
+    let executable = root.join("app");
+    checked(
+        Command::new("cc")
+            .current_dir(root)
+            .args(["kernel.c", "metadata.o"])
+            .arg(&launcher)
+            .arg("-o")
+            .arg(&executable),
+    );
+    let run = |mode: i64| {
+        let input = format!("[{mode},[true],[1]]");
+        let output = invoke(&mut Command::new(&executable), input.as_bytes());
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let good = "⟨result: [[1, 2, 3], [4, 5, 6]]⟩\n";
+    assert_eq!(run(0), (Some(0), good.into(), String::new()));
+    let (status, stdout, stderr) = run(20);
+    assert_eq!((status, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.contains("element 2 has shape [5]; expected [6]"),
+        "{stderr}"
+    );
+    for mode in [1, 2, 3, 4, 5, 21, 22, 23, 24, 25] {
+        let (status, stdout, stderr) = run(mode);
+        assert_eq!((status, stdout.as_str()), (Some(1), ""), "{mode}: {stderr}");
+        let why = if mode < 20 {
+            "invalid flat collection result"
+        } else {
+            "invalid failure lane"
+        };
         assert!(stderr.contains(why), "{mode}: {stderr}");
     }
 }

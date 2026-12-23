@@ -107,7 +107,7 @@ pub(super) fn is_table(kind: &Kind) -> bool {
 }
 
 fn is_sequence(kind: &Kind) -> bool {
-    matches!(kind, Kind::Seq(_) | Kind::Dense(..))
+    matches!(kind, Kind::Seq(_)) || matches!(kind, Kind::Dense(_, shape) if shape.len() == 1)
 }
 
 pub(super) fn held(kind: &Kind) -> bool {

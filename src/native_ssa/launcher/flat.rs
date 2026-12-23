@@ -13,10 +13,11 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    ARRAY_FEATURE, BUILDER_FEATURE, BYTES_FEATURE, Case, Container, EXTENT_FEATURE, FEATURE,
-    FROM_RUNES_FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output,
-    ROWS_GROW_FEATURE, RowField, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE,
-    TIMESTAMP_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor,
+    ARRAY_FEATURE, BUILDER_FEATURE, BYTES_FEATURE, Case, Container, EXTENT_FEATURE, FAILURE_LANES,
+    FAILURE_WORDS, FEATURE, FROM_RUNES_FEATURE, HOLE, Kind, LOSSY_FEATURE, MAX_FIELDS,
+    MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField, SHAPE_FEATURE,
+    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE,
+    VALUES_FEATURE, Value, descriptor, fill,
 };
 
 pub(crate) fn admitted(
@@ -90,6 +91,10 @@ impl Launcher {
 
     pub(crate) fn uses_arrays(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_arrays())
+    }
+
+    pub(crate) fn uses_shapes(&self) -> bool {
+        self.flat_metadata().is_some_and(|flat| flat.needs_shapes())
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {
@@ -195,10 +200,11 @@ impl Launcher {
                 Some(Dynamic::Lengths) => Detail::Lengths,
                 Some(Dynamic::Shape) => Detail::Shape,
                 Some(Dynamic::Overflow) => Detail::Overflow,
+                Some(Dynamic::Holes) => Detail::Holes,
             };
             // Render sample lanes, then keep only the static prefix.
             let sample: &[u64] = match detail {
-                Detail::Static => &[],
+                Detail::Static | Detail::Holes => &[],
                 Detail::Index | Detail::Overflow | Detail::Item => &[0],
                 Detail::Slice
                 | Detail::Filter
@@ -206,8 +212,13 @@ impl Launcher {
                 | Detail::SortBy
                 | Detail::Lengths => &[0, 0],
             };
-            let mut failure = linked
-                .native_sequence_failure(module, site, sample)
+            // A message with holes is complete as it is.
+            let whole = (detail == Detail::Holes)
+                .then(|| module.static_failure(site))
+                .flatten()
+                .map(|failure| linked.execution_failure(failure));
+            let mut failure = whole
+                .or_else(|| linked.native_sequence_failure(module, site, sample))
                 .or_else(|| {
                     // The provider reports the effect that failed here.
                     provider?;
@@ -243,6 +254,8 @@ impl Launcher {
                     (Detail::Static, 0)
                         | (Detail::Index | Detail::Overflow | Detail::Item, 1)
                         | (Detail::Slice, 1 | 2)
+                        // The verifier has counted the holes.
+                        | (Detail::Holes, _)
                         | (
                             Detail::Filter | Detail::Shape | Detail::SortBy | Detail::Lengths,
                             2

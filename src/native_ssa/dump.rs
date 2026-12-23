@@ -254,10 +254,11 @@ fn term(f: &mut fmt::Formatter<'_>, term: &Terminator) -> fmt::Result {
             }
             Ok(())
         }
-        Terminator::FailPair {
-            site,
-            lanes: [first, second],
-        } => write!(f, "fail {site}, lanes=({first}, {second})"),
+        Terminator::FailLanes { site, lanes } => {
+            write!(f, "fail {site}, lanes=(")?;
+            list(f, lanes)?;
+            f.write_str(")")
+        }
         Terminator::Unwind {
             site,
             lanes,

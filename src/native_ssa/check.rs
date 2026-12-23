@@ -253,11 +253,18 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
     }
 
     fn failure(&self, site: SiteId, lanes: &[ValueId]) -> Result<(), Error> {
-        if self.module.failure_sites.get(site.0).is_none() {
+        let Some(declared) = self.module.failure_sites.get(site.0) else {
             return Err(self.error(Problem::MissingSite(site)));
-        }
+        };
         if !self.signature().can_fail {
             return Err(self.error(Problem::UndeclaredFailure));
+        }
+        let agree = match declared.holes() {
+            0 => lanes.len() <= 2,
+            holes => lanes.len() == holes,
+        };
+        if !agree {
+            return Err(self.error(Problem::FailureLanes(site)));
         }
         for &lane in lanes {
             self.expect(lane, Type::I64)?;
@@ -292,11 +299,8 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
             Terminator::Return(values) => {
                 self.arguments("return", values, &self.signature().results)?;
             }
-            Terminator::Fail { .. } | Terminator::FailPair { .. } | Terminator::Unwind { .. } => {
+            Terminator::Fail { .. } | Terminator::FailLanes { .. } | Terminator::Unwind { .. } => {
                 let (site, lanes) = term.failure().expect("a failure");
-                if lanes.len() > 2 {
-                    return Err(self.error(Problem::InvalidCleanup));
-                }
                 self.failure(site, lanes)?;
             }
             Terminator::Resume if !self.signature().can_fail => {

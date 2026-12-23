@@ -519,7 +519,8 @@ impl LoopBuilder<'_, '_> {
             Edge::new(next, []),
         ))?;
         self.current = bad;
-        self.end(Terminator::FailPair { site, lanes })?;
+        let lanes = lanes.into();
+        self.end(Terminator::FailLanes { site, lanes })?;
         self.current = next;
         Ok(())
     }

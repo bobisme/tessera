@@ -314,7 +314,7 @@ pub(super) fn walk(
         match terminator {
             Terminator::Return(_)
             | Terminator::Fail { .. }
-            | Terminator::FailPair { .. }
+            | Terminator::FailLanes { .. }
             | Terminator::Resume => state.clean_exit(at)?,
             // Cleanup only releases owners, so nothing else has to agree
             // between the failures that share a block.

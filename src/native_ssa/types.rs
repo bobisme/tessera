@@ -1,6 +1,8 @@
 use crate::{FailureClass, SourceSpan};
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
+pub(crate) use super::launcher::flat::{FAILURE_LANES, FAILURE_WORDS, HOLE};
+
 macro_rules! arena_ids {
     ($($name:ident => $prefix:literal),+ $(,)?) => {$(
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -197,9 +199,18 @@ pub(crate) struct Origin {
 pub(crate) struct FailureSite {
     pub(crate) class: FailureClass,
     pub(crate) operation: String,
-    /// The oracle message for sites without dynamic diagnostic data.
+    /// The oracle message for sites without dynamic diagnostic data. The
+    /// lanes of a failure replace each [`HOLE`] in it, in order.
     pub(crate) message: Option<String>,
     pub(crate) origin: Option<OriginId>,
+}
+
+impl FailureSite {
+    /// How many lanes complete the message.
+    pub(crate) fn holes(&self) -> usize {
+        let message = self.message.as_deref().unwrap_or_default();
+        message.matches(HOLE).count()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -304,11 +315,12 @@ pub(crate) enum Terminator {
         site: SiteId,
         lane: Option<ValueId>,
     },
-    /// A checked failure whose diagnostic needs two integers. It writes a
-    /// fourth failure word; only launchers that reserve one may admit it.
-    FailPair {
+    /// A checked failure whose diagnostic needs several integers. Two fit
+    /// the record of every caller. More need a site with a hole for each and
+    /// [`Module::wide_failures`].
+    FailLanes {
         site: SiteId,
-        lanes: [ValueId; 2],
+        lanes: Vec<ValueId>,
     },
     /// Record a failure and release owners before returning it. The edge
     /// enters a chain of cleanup blocks that failures share; it ends in
@@ -327,7 +339,7 @@ impl Terminator {
     pub(crate) fn failure(&self) -> Option<(SiteId, &[ValueId])> {
         match self {
             Self::Fail { site, lane } => Some((*site, lane.as_slice())),
-            Self::FailPair { site, lanes } => Some((*site, lanes)),
+            Self::FailLanes { site, lanes } => Some((*site, lanes)),
             Self::Unwind { site, lanes, .. } => Some((*site, lanes)),
             _ => None,
         }
@@ -341,7 +353,7 @@ impl Terminator {
             Self::TryCall { .. }
             | Self::Return(_)
             | Self::Fail { .. }
-            | Self::FailPair { .. }
+            | Self::FailLanes { .. }
             | Self::Resume => [None, None],
         };
         edges.into_iter().flatten()
@@ -390,6 +402,10 @@ pub(crate) struct Module {
     pub(crate) failure_sites: Vec<FailureSite>,
     /// Contract clauses, innermost first, whose predicate contains a site.
     pub(crate) clauses: std::collections::BTreeMap<SiteId, Vec<SourceSpan>>,
+    /// Whether every caller reserves [`FAILURE_WORDS`] for a failure. The
+    /// others keep a record of four words, so only a module that sets this may
+    /// have a site with holes.
+    pub(crate) wide_failures: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -449,6 +465,10 @@ pub(crate) enum Problem {
     /// A cleanup block that does more than release, or that ordinary control
     /// can enter or leave.
     InvalidCleanup,
+    /// A failure whose lanes do not fill the holes of its site.
+    FailureLanes(SiteId),
+    /// A site with more holes than its callers reserve words for.
+    WideFailure(SiteId),
     Unreachable,
     Arity {
         role: &'static str,
@@ -505,6 +525,12 @@ impl fmt::Display for Error {
             Problem::DoesNotDominate(id) => write!(f, "{id} does not dominate its use"),
             Problem::MissingOrigin(id) => write!(f, "unknown origin {id}"),
             Problem::MissingSite(id) => write!(f, "unknown failure site {id}"),
+            Problem::FailureLanes(id) => {
+                write!(f, "the lanes of a failure do not match failure {id}")
+            }
+            Problem::WideFailure(id) => {
+                write!(f, "the callers have no room for the lanes of failure {id}")
+            }
             Problem::MissingTerminator => f.write_str("missing terminator"),
             Problem::AfterTerminator => f.write_str("block already terminated"),
             Problem::Unreachable => f.write_str("block is unreachable"),

@@ -379,6 +379,27 @@ main(xs) : Vec Int 2 → Vec Int 2 ←
 ",
         &[("", "9223372036854775807"), ("", "9223372036854775806")],
     ),
+    (
+        "collection-values",
+        include_str!("fixtures/collection-values.tes"),
+        &[("", "")],
+    ),
+    (
+        "matrix-index",
+        "main(s) : String → Int ← [[1, 2], [3, 4]][1][0]\n",
+        &[("", "[\"s\"]")],
+    ),
+    (
+        "dense-record",
+        "type Row ← ⟨matrix: Matrix F32 _ _ ∥ price: Int ∥ mask: Vec Bool _ ∥ counts: Vec Int _ ∥ label: String⟩
+main(r) : Row → Row ← bump(r)
+bump(r) ← ⟨r ∥ price: r.price + 1⟩
+",
+        &[(
+            "",
+            r#"[{"matrix":[[1,2]],"price":7,"mask":[true,false],"counts":[4,8],"label":"old"}]"#,
+        )],
+    ),
 ];
 
 /// Joined text sequences, collections inside collections, and pipelines over
@@ -461,46 +482,34 @@ const ENTRIES: &[(&str, &[Input])] = &[
 /// Dense values inside a program are bn-lsy2.
 const REFUSED: &[Refusal] = &[
     (
-        "collection-values",
-        include_str!("fixtures/collection-values.tes"),
-        ("", ""),
-        ("entry", DENSE),
-    ),
-    (
-        "matrix-index",
-        "f() : () → Int ← [[1, 2], [3, 4]][1][0]\n",
-        ("", ""),
-        ("literal", DENSE),
-    ),
-    (
         "stack-inferred",
         "f(xs) : Seq (Seq Int) → Matrix Int _ _ ← xs → stack\n",
         ("", "[[[1,2],[3,4]]]"),
-        ("entry", DENSE),
+        ("stack", OUTSIDE),
     ),
     (
         "stack-declared",
         "f(xs) : Seq (Seq Int) → Matrix Int _ 3 ← stack(xs)\n",
         ("", "[[]]"),
-        ("entry", DENSE),
+        ("stack", OUTSIDE),
     ),
     (
         "stack-rows",
         "f(xs) : Seq (Vec Int 3) → Matrix Int _ _ ← stack(xs)\n",
         ("", "[[]]"),
-        ("entry", DENSE),
+        ("stack", OUTSIDE),
     ),
     (
         "stack-empty",
         "f() : () → Matrix Int 0 3 ← stack([])\n",
         ("", ""),
-        ("entry", DENSE),
+        ("stack", OUTSIDE),
     ),
     (
         "stack-equal",
         "f(a, b) : Seq (Vec Int 3) × Seq (Vec Int 4) → Bool ← stack(a) = stack(b)\n",
         ("", "[[],[]]"),
-        ("stack", DENSE),
+        ("stack", OUTSIDE),
     ),
     (
         "vector-filters",
@@ -516,20 +525,7 @@ const REFUSED: &[Refusal] = &[
         ("", "[[1,2,3]]"),
         ("filter", OUTSIDE),
     ),
-    (
-        "dense-record",
-        "type Row ← ⟨matrix: Matrix F32 _ _ ∥ price: Int ∥ mask: Vec Bool _ ∥ counts: Vec Int _ ∥ label: String⟩
-main(r) : Row → Row ← bump(r)
-bump(r) ← ⟨r ∥ price: r.price + 1⟩
-",
-        (
-            "",
-            r#"[{"matrix":[[1,2]],"price":7,"mask":[true,false],"counts":[4,8],"label":"old"}]"#,
-        ),
-        ("entry", DENSE),
-    ),
 ];
-const DENSE: &str = "native collections require admitted flat Int, Rune or String layouts";
 const OUTSIDE: &str = "operation is outside the native scalar subset";
 
 fn verify(programs: &[Case]) {

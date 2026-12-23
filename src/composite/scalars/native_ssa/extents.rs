@@ -11,9 +11,10 @@ use super::{
     },
     aggregate::{Case, Shape},
     layouts::Layouts,
+    matrices,
 };
 use crate::composite::scalars::patterns::SumCase;
-use crate::native_ssa::SiteId;
+use crate::native_ssa::{HOLE, SiteId};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -33,6 +34,11 @@ pub(super) enum Extent {
         argument: usize,
         lane: usize,
     },
+    /// An extent that has a lane of its own there.
+    Word {
+        argument: usize,
+        lane: usize,
+    },
 }
 
 /// One comparison, or one loop of comparisons.
@@ -47,11 +53,56 @@ pub(super) struct Part {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Test {
     Length(Extent),
+    /// Every extent of an array of rank two or more at once, as the
+    /// interpreter compares them. `None` accepts any. The words follow the
+    /// lane of the cells. The site has a hole for each actual extent, then for
+    /// each named one.
+    Shape(Vec<Option<Extent>>, Option<SiteId>),
     /// Every item of a collection in order. The lanes are those of its row.
     Items {
         row: usize,
         parts: Vec<Part>,
     },
+}
+
+impl Part {
+    /// The lanes that the comparison reads besides the tags.
+    pub(super) fn reads(&self) -> std::ops::Range<usize> {
+        match &self.test {
+            Test::Shape(extents, _) => self.lane + 1..self.lane + 1 + extents.len(),
+            _ => self.lane..self.lane + 1,
+        }
+    }
+}
+
+/// The mismatch of a matrix, with a hole for each number that only the run
+/// knows.
+pub(super) fn shape_message(expected: &[Option<Extent>]) -> String {
+    let extent = |extent: &Option<Extent>| match extent {
+        None => "_".into(),
+        Some(Extent::Fixed(extent)) => extent.to_string(),
+        Some(_) => HOLE.to_string(),
+    };
+    format!(
+        "shape {} does not match expected [{}]",
+        matrices::holes(expected.len()),
+        expected.iter().map(extent).collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// Give the comparisons of matrices their sites.
+pub(super) fn add_sites<E>(
+    parts: &mut [Part],
+    add: &mut dyn FnMut(String) -> Result<SiteId, E>,
+) -> Result<(), E> {
+    for part in parts {
+        match &mut part.test {
+            Test::Length(_) => {}
+            Test::Shape(extents, site) => *site = Some(add(shape_message(extents))?),
+            Test::Items { parts, .. } => add_sites(parts, add)?,
+        }
+    }
+    Ok(())
 }
 
 /// The comparisons of one value, in the order of the interpreter.
@@ -242,6 +293,8 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
             .is_some_and(|actual| proves(result, &actual)),
         // The items of a `Seq` are compared.
         ScalarOp::Collection(items) => match result {
+            // Such a literal compares its extents itself.
+            kind if matrices::is_matrix(kind) => true,
             Kind::Dense(..) => result
                 .element()
                 .is_some_and(|item| items.iter().all(|&id| proves(&item, slot(id)))),
@@ -434,6 +487,12 @@ impl Walk<'_> {
                     Kind::Seq(_) => None,
                     _ => return Err(REFUSED),
                 };
+                let matrix = axes.len() > 1;
+                if matrix && known.is_none() {
+                    return Err(REFUSED);
+                }
+                let mut compared = vec![];
+                let before = self.compared;
                 for (axis, &extent) in axes.iter().enumerate() {
                     let named = path
                         .as_ref()
@@ -441,23 +500,34 @@ impl Walk<'_> {
                     let extent = match (extent, named) {
                         (Some(extent), _) if known.is_some_and(|k| k[axis] == Some(extent)) => {
                             self.proved += 1;
+                            compared.push(Some(Extent::Fixed(extent as i64)));
                             continue;
                         }
                         (Some(extent), _) => {
                             Extent::Fixed(i64::try_from(extent).map_err(|_| REFUSED)?)
                         }
                         (None, Some(&extent)) => extent,
-                        (None, None) => continue,
+                        (None, None) => {
+                            compared.push(None);
+                            continue;
+                        }
                     };
-                    // One count travels with the cells, so only one axis.
-                    if axes.len() != 1 {
-                        return Err(REFUSED);
-                    }
                     self.compared += 1;
+                    if matrix {
+                        compared.push(Some(extent));
+                        continue;
+                    }
                     parts.push(Part {
                         lane,
                         when: when.to_vec(),
                         test: Test::Length(extent),
+                    });
+                }
+                if matrix && self.compared > before {
+                    parts.push(Part {
+                        lane,
+                        when: when.to_vec(),
+                        test: Test::Shape(compared, None),
                     });
                 }
                 Ok(())
@@ -485,8 +555,12 @@ impl Walk<'_> {
                 let fields = fields.map(|((_, expected), (_, actual))| (expected, actual));
                 self.fields(fields, shape, lane, when, path, parts)
             }
-            (Kind::Seq(item), Kind::Seq(known) | Kind::Dense(known, _))
-            | (Kind::Map(_, item), Kind::Map(_, known)) => {
+            (Kind::Seq(item), Kind::Seq(_) | Kind::Dense(..))
+            | (Kind::Map(_, item), Kind::Map(..)) => {
+                let known = match actual {
+                    Kind::Seq(known) | Kind::Map(_, known) => known.as_ref(),
+                    _ => &actual.element().ok_or(REFUSED)?,
+                };
                 let before = self.compared;
                 if declared(item, &Names::new()) == 0 {
                     return Ok(());
@@ -495,6 +569,10 @@ impl Walk<'_> {
                 if proves(item, known) {
                     self.proved += declared(item, &Names::new());
                     return Ok(());
+                }
+                // The rows of a matrix are not stored apart (bn-3qtj5).
+                if matrices::is_matrix(actual) {
+                    return Err(REFUSED);
                 }
                 let row = self.layouts.rows(expected)?;
                 let shape = self.layouts.row_shape(row).ok_or(REFUSED)?;
@@ -553,7 +631,8 @@ pub(super) fn proves(expected: &Kind, actual: &Kind) -> bool {
                     .zip(actual.iter())
                     .all(|(expected, actual)| expected.is_none() || expected == actual)
         }
-        (Kind::Seq(a), Kind::Seq(b) | Kind::Dense(b, _))
+        (Kind::Seq(a), Kind::Dense(..)) => actual.element().is_some_and(|item| proves(a, &item)),
+        (Kind::Seq(a), Kind::Seq(b))
         | (Kind::Map(_, a), Kind::Map(_, b))
         | (Kind::Option(a), Kind::Option(b)) => proves(a, b),
         (Kind::Result(a, b), Kind::Result(c, d)) => proves(a, c) && proves(b, d),

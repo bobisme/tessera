@@ -32,6 +32,14 @@ fn unsupported_type(kind: &Kind) -> ExecutionFailure {
     ))
 }
 
+/// The layout has this number for an extent that is not known.
+fn extent(extent: Option<usize>) -> Result<Value<'static>, ExecutionFailure> {
+    match extent.map(|extent| extent as u64) {
+        Some(u64::MAX) => Err(refuse(super::extents::REFUSED.to_owned())),
+        extent => Ok(Value::Vector(extent)),
+    }
+}
+
 /// Describes values whose lanes follow the aggregate layout of their kind.
 #[derive(Clone, Copy)]
 struct Layouts<'a> {
@@ -63,9 +71,7 @@ impl Layouts<'_> {
             Kind::Unit | Kind::Bottom => Value::Unit,
             Kind::Int(Some((min, max))) if self.argument => Value::Range(*min, *max),
             Kind::Int(Some(_)) => Value::Leaf(WireKind::Scalar(wire::Kind::I64)),
-            Kind::Dense(_, shape) if sequence::is_vector(kind) => {
-                Value::Vector(shape[0].map(|extent| extent as u64))
-            }
+            Kind::Dense(_, shape) if sequence::is_vector(kind) => extent(shape[0])?,
             Kind::Tuple(items) => Value::Tuple(items.iter().map(child).collect::<Result<_, _>>()?),
             Kind::Record(fields) => Value::Record(
                 fields
@@ -81,14 +87,15 @@ impl Layouts<'_> {
             Kind::ErrorSet(ids) => self.variant(kind, ids, depth)?,
             Kind::Seq(item) => Value::Collection(Container::Sequence, child(item)?.into()),
             // Any other array has the storage of a `Seq` of its element.
-            Kind::Dense(item, shape) if shape.len() == 1 => {
+            Kind::Dense(item, shape) => {
                 let element = item.as_ref();
                 let element = match element {
                     // The launcher would have to check the bounds (bn-2uma1).
-                    Kind::Int(_) if self.argument => {
+                    Kind::Int(Some(_)) if self.argument => {
+                        let nested = |item, _: &_| Kind::seq(item);
+                        let seq = shape.iter().fold(element.clone(), nested);
                         return Err(refuse(format!(
-                            "native builds cannot check the bounds of the items of a {kind} argument yet; take a {} instead",
-                            Kind::seq(element.clone())
+                            "native builds cannot check the bounds of the items of a {kind} argument yet; take a {seq} instead"
                         )));
                     }
                     Kind::Int(_) => Kind::INT,
@@ -99,11 +106,13 @@ impl Layouts<'_> {
                     ..self
                 };
                 let storage = plain.value(&Kind::seq(element), depth + 1)?;
-                if !self.argument {
+                if !self.argument && shape.len() == 1 {
                     return Ok(storage);
                 }
-                let extent = Value::Vector(shape[0].map(|extent| extent as u64));
-                Value::Array(extent.into(), storage.into())
+                // The program compares the extents of a result.
+                let declared = |known: &Option<usize>| extent(known.filter(|_| self.argument));
+                let extents = shape.iter().map(declared).collect::<Result<_, _>>()?;
+                Value::Array(extents, storage.into())
             }
             Kind::Map(key, value) => {
                 let entry = Value::Tuple(vec![child(key)?, child(value)?]);
@@ -179,15 +188,15 @@ impl Layouts<'_> {
     }
 }
 
-/// The part of an argument that these product fields lead to.
-fn vector_at<'a, 'b>(value: &'a mut Value<'b>, path: &[usize]) -> &'a mut Value<'b> {
+/// The extent of this axis of the array that these product fields lead to.
+fn extent_at<'a, 'b>(value: &'a mut Value<'b>, path: &[usize], axis: usize) -> &'a mut Value<'b> {
     match (value, path) {
-        (Value::Typed(_, value), _) => vector_at(value, path),
-        (Value::Tuple(items), [field, path @ ..]) => vector_at(&mut items[*field], path),
-        (Value::Record(fields), [field, path @ ..]) => vector_at(&mut fields[*field].1, path),
-        (Value::Array(extent, _), []) => extent,
+        (Value::Typed(_, value), _) => extent_at(value, path, axis),
+        (Value::Tuple(items), [field, path @ ..]) => extent_at(&mut items[*field], path, axis),
+        (Value::Record(fields), [field, path @ ..]) => extent_at(&mut fields[*field].1, path, axis),
+        (Value::Array(extents, _), []) => &mut extents[axis],
         (value @ Value::Vector(None), []) => value,
-        (value, path) => unreachable!("no vector at {path:?} of {value:?}"),
+        (value, path) => unreachable!("no array at {path:?} of {value:?}"),
     }
 }
 
@@ -308,15 +317,14 @@ impl Plan {
     }
 
     /// Name the extents of the inputs. The launcher compares those that share a
-    /// name, and reports the others as the interpreter does. `named_extents`
-    /// has refused every one that is not of a vector.
+    /// name, and reports the others as the interpreter does.
     fn name_extents(&self, params: &mut [Value<'_>]) {
         let Some(signature) = &self.extent_signature else {
             return;
         };
         for (param, names) in params.iter_mut().zip(signature.input_names()) {
             for extent in names {
-                *vector_at(param, &extent.path) = Value::Named(extent.name.into());
+                *extent_at(param, &extent.path, extent.axis) = Value::Named(extent.name.into());
             }
         }
     }

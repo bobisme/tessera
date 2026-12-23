@@ -1,6 +1,11 @@
 //! Emit the comparisons that `extents.rs` planned. They only read, and a
 //! mismatch leaves like any other failure, so cleanup releases what is live.
-use super::{Builder, Lowering, guard, one, sequences::guard_pair};
+use super::{
+    Builder, Lowering, guard,
+    matrices::any_differs,
+    one,
+    sequences::{guard_lanes, guard_pair},
+};
 use crate::composite::scalars::native_ssa::{
     Operation,
     extents::{Check, Extent, Part, Test},
@@ -66,37 +71,61 @@ impl Lowering<'_> {
         metadata: &Metadata,
     ) -> Result<(), Error> {
         for part in parts {
-            let value = lanes[&part.lane];
             match &part.test {
                 &Test::Length(extent) => {
-                    let length = one(builder, *block, Op::Len(value), metadata)?;
-                    let extent = match extent {
-                        Extent::Fixed(extent) => int(builder, *block, extent, metadata)?,
-                        Extent::Input { argument, lane } => {
-                            let input = self.params[argument][lane];
-                            one(builder, *block, Op::Len(input), metadata)?
-                        }
-                    };
+                    let length = Op::Len(lanes[&part.lane]);
+                    let length = one(builder, *block, length, metadata)?;
+                    let extent = self.extent(builder, *block, extent, metadata)?;
                     let differ = Op::Compare(Compare::Ne, length, extent);
-                    let mut differ = one(builder, *block, differ, metadata)?;
-                    // The lanes of a case that is not selected are inert.
-                    for &(tag, case) in &part.when {
-                        let case = int(builder, *block, case as i64, metadata)?;
-                        let selected = Op::Compare(Compare::Eq, lanes[&tag], case);
-                        let selected = one(builder, *block, selected, metadata)?;
-                        let no = one(builder, *block, Op::Const(Constant::Bool(false)), metadata)?;
-                        differ = one(builder, *block, Op::Select(selected, differ, no), metadata)?;
-                    }
+                    let differ = one(builder, *block, differ, metadata)?;
+                    let differ = selected(builder, *block, part, lanes, differ, metadata)?;
                     let lengths = [length, extent];
                     guard_pair(builder, block, differ, check.mismatch, lengths, metadata)?;
                 }
+                Test::Shape(extents, site) => {
+                    let mut words: Vec<_> = part.reads().map(|lane| lanes[&lane]).collect();
+                    let mut pairs = Vec::new();
+                    let mut named = Vec::new();
+                    for (&word, extent) in words.iter().zip(extents) {
+                        let &Some(extent) = extent else { continue };
+                        let value = self.extent(builder, *block, extent, metadata)?;
+                        pairs.push((word, value));
+                        if !matches!(extent, Extent::Fixed(_)) {
+                            named.push(value);
+                        }
+                    }
+                    let differ = any_differs(builder, *block, &pairs, metadata)?;
+                    let differ = selected(builder, *block, part, lanes, differ, metadata)?;
+                    words.extend(named);
+                    let site = site.expect("a comparison with a site");
+                    guard_lanes(builder, block, differ, site, words, metadata)?;
+                }
                 // An inert collection has no items.
                 Test::Items { row, parts } => {
+                    let value = lanes[&part.lane];
                     self.compare_items(builder, block, check, value, *row, parts, metadata)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The word that a length has to equal.
+    fn extent(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        extent: Extent,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        match extent {
+            Extent::Fixed(extent) => int(builder, block, extent, metadata),
+            Extent::Input { argument, lane } => {
+                let input = self.params[argument][lane];
+                one(builder, block, Op::Len(input), metadata)
+            }
+            Extent::Word { argument, lane } => Ok(self.params[argument][lane]),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -133,7 +162,7 @@ impl Lowering<'_> {
         let mut lanes = Lanes::new();
         for part in parts {
             let tags = part.when.iter().map(|&(tag, _)| tag);
-            for lane in tags.chain([part.lane]) {
+            for lane in tags.chain(part.reads()) {
                 if let Entry::Vacant(entry) = lanes.entry(lane) {
                     let place = [items, at];
                     let value =
@@ -187,6 +216,26 @@ impl Lowering<'_> {
         guard(builder, block, absent, check.invalid, metadata)?;
         Ok(cell[0])
     }
+}
+
+/// Whether a comparison failed in a case that is selected. The lanes of any
+/// other are inert.
+fn selected(
+    builder: &mut Builder<'_>,
+    block: BlockId,
+    part: &Part,
+    lanes: &Lanes,
+    mut differ: ValueId,
+    metadata: &Metadata,
+) -> Result<ValueId, Error> {
+    for &(tag, case) in &part.when {
+        let case = int(builder, block, case as i64, metadata)?;
+        let selected = Op::Compare(Compare::Eq, lanes[&tag], case);
+        let selected = one(builder, block, selected, metadata)?;
+        let no = one(builder, block, Op::Const(Constant::Bool(false)), metadata)?;
+        differ = one(builder, block, Op::Select(selected, differ, no), metadata)?;
+    }
+    Ok(differ)
 }
 
 fn int(

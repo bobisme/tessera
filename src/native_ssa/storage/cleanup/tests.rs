@@ -528,7 +528,10 @@ fn every_rule_for_shared_cleanup_is_enforced() {
         Terminator::Unwind { lanes, .. } => *lanes = new,
         _ => unreachable!(),
     };
-    assert_eq!(broken.structure(|b| lanes(b, vec![bad; 3])), invalid);
+    assert!(matches!(
+        broken.structure(|b| lanes(b, vec![bad; 3])),
+        Problem::FailureLanes(_)
+    ));
     assert!(matches!(
         broken.structure(|b| lanes(b, vec![bad])),
         Problem::Type { .. }

@@ -35,19 +35,32 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EvalError {
     MissingFunction(FunctionId),
     ExternalFunction(FunctionId),
-    ArgumentArity { expected: usize, actual: usize },
-    ArgumentType { index: usize, expected: Type },
+    ArgumentArity {
+        expected: usize,
+        actual: usize,
+    },
+    ArgumentType {
+        index: usize,
+        expected: Type,
+    },
     InvalidBuffer(usize),
     MemoryLimit,
     StepLimit,
     CallDepthLimit,
     UnsupportedCall(FunctionId),
-    Failed { site: SiteId, lane: Option<i64> },
-    FailedPair { site: SiteId, lanes: [i64; 2] },
+    Failed {
+        site: SiteId,
+        lane: Option<i64>,
+    },
+    /// More than one lane; at most [`FAILURE_LANES`].
+    FailedLanes {
+        site: SiteId,
+        lanes: Vec<i64>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,7 +223,7 @@ impl Runner<'_, '_> {
                         .collect());
                 }
                 term @ (Terminator::Fail { .. }
-                | Terminator::FailPair { .. }
+                | Terminator::FailLanes { .. }
                 | Terminator::Unwind { .. }) => {
                     let (site, lanes) = term.failure().expect("a failure");
                     let lane = |at: usize| integer(value_at(&values, lanes[at]));
@@ -220,9 +233,9 @@ impl Runner<'_, '_> {
                             site,
                             lane: Some(lane(0)),
                         },
-                        _ => EvalError::FailedPair {
+                        count => EvalError::FailedLanes {
                             site,
-                            lanes: [lane(0), lane(1)],
+                            lanes: (0..count).map(lane).collect(),
                         },
                     };
                     let Terminator::Unwind { cleanup, .. } = term else {

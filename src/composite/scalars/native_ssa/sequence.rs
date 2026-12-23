@@ -39,13 +39,18 @@ pub(super) fn is_span(kind: &Kind, tables: bool) -> bool {
 }
 
 pub(super) fn holds_mask(kind: &Kind) -> bool {
-    is_mask(kind) || parts(kind).into_iter().any(holds_mask)
+    is_mask(kind)
+        || matrices::parts(kind).is_some_and(|(cell, _)| *cell == Kind::Bool)
+        || parts(kind).into_iter().any(holds_mask)
 }
 
 /// Whether a value contains any collection span, directly or in a product
 /// or alternative.
 fn holds_span(kind: &Kind) -> bool {
-    is_span(kind, true) || is_nested(kind) || parts(kind).into_iter().any(holds_span)
+    is_span(kind, true)
+        || is_nested(kind)
+        || matrices::is_matrix(kind)
+        || parts(kind).into_iter().any(holds_span)
 }
 
 pub(super) fn holds_pairs(kind: &Kind) -> bool {
@@ -786,6 +791,8 @@ pub(crate) enum Dynamic {
     Item,
     /// Two lanes: the lengths of the operands of elementwise arithmetic.
     Lengths,
+    /// A lane for each hole in the site's message.
+    Holes,
 }
 
 /// Ends the message of a site whose lane is the index of an item.
@@ -799,6 +806,9 @@ const PRODUCT: TextOp = TextOp::Reduce(Binary::Mul);
 impl Dynamic {
     pub(crate) fn of(module: Verified<'_>, site: SiteId) -> Option<Self> {
         let site = module.failure_sites.get(site.0)?;
+        if site.holes() > 0 {
+            return Some(Self::Holes);
+        }
         if let Some(message) = &site.message {
             return match message.as_str() {
                 LENGTHS => Some(Self::Lengths),
@@ -853,6 +863,10 @@ pub(in crate::composite) fn failure(
         }
         (Some(Dynamic::Lengths), &[left, right]) => {
             value_ops::equal_lengths_message(left as usize, right as usize)
+        }
+        (Some(Dynamic::Holes), lanes) => {
+            let message = module.failure_sites.get(site.0)?.message.as_deref()?;
+            crate::native_ssa::launcher::flat::fill(message, lanes)?
         }
         (Some(Dynamic::SortBy), &[keys, items]) => {
             value_ops::sort_length_message(keys as usize, items as usize)

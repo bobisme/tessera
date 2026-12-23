@@ -85,6 +85,7 @@ pub(super) enum Operation<'a> {
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
+    Matrix(matrices::Operation<'a>),
 }
 
 #[derive(Clone)]
@@ -179,7 +180,9 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
             }
             (Kind::Option(a), Kind::Option(b)) => shares_cells(a, b),
             (Kind::Result(a, b), Kind::Result(c, d))
-            | (Kind::Transition(a, b), Kind::Transition(c, d)) => shares_cells(a, c) && shares_cells(b, d),
+            | (Kind::Transition(a, b), Kind::Transition(c, d)) => {
+                shares_cells(a, c) && shares_cells(b, d)
+            }
             (Kind::Tuple(a), Kind::Tuple(b)) => {
                 a.iter().zip(b.iter()).all(|(a, b)| shares_cells(a, b))
             }
@@ -251,6 +254,10 @@ pub(super) fn operation<'a>(
             flatten,
             refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
         })));
+    }
+    let matrix = matrices::operation(plan, step, index, origin, layouts, module, contracts)?;
+    if let Some(matrix) = matrix {
+        return Ok(Some(Operation::Matrix(matrix)));
     }
     Ok(Some(match &step.op {
         ScalarOp::Ascribe(..) if result.accepts(input) && result.has_shape() => {

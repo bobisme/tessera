@@ -3,7 +3,7 @@
 use super::{
     Failure, Options, Rejection, bytes_v1,
     flat_wire::{
-        Container, Detail, Kind, Metadata, Output, RowField, Value as Layout,
+        Container, Detail, FAILURE_WORDS, Kind, Metadata, Output, RowField, Value as Layout,
         descriptor::{self, Child, Lane},
     },
     format_result, parse, read_input,
@@ -147,8 +147,7 @@ pub(super) fn run(
         args.push(host.context(&metadata));
     }
     let mut result = vec![0; metadata.result.words()];
-    // Range diagnostics use a second lane, the fourth word.
-    let mut failure = [0; 4];
+    let mut failure = [0; FAILURE_WORDS];
     // Verified word signature and disjoint result/failure buffers. The
     // parsed strings and canonical word spans stay live through the call.
     let status = unsafe {
@@ -315,8 +314,12 @@ fn describe_lanes(layout: &Layout<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<
                 describe_lanes(case, lanes, entries);
             }
         }
-        Layout::Typed(_, layout) | Layout::Array(_, layout) => {
-            describe_lanes(layout, lanes, entries);
+        Layout::Typed(_, layout) => describe_lanes(layout, lanes, entries),
+        Layout::Array(extents, storage) => {
+            describe_lanes(storage, lanes, entries);
+            if extents.len() > 1 {
+                lanes.extend(extents.iter().map(|_| Lane::Word));
+            }
         }
         // An argument with a variant is refused before it is read.
         layout => layout.lanes(&mut |kind| {
@@ -476,7 +479,9 @@ fn requires_json(layout: &Layout<'_>) -> bool {
 fn is_numeric(layout: &Layout<'_>) -> bool {
     match layout {
         Layout::Vector(_) | Layout::Named(_) => true,
-        Layout::Array(_, storage) => matches!(**storage, Layout::Collection(..)),
+        Layout::Array(extents, storage) => {
+            extents.len() == 1 && matches!(**storage, Layout::Collection(..))
+        }
         _ => false,
     }
 }
@@ -520,20 +525,10 @@ fn compare_extents<'a>(
     known: &mut Vec<Extent<'a>>,
 ) -> Result<(), String> {
     match (typed(layout).1, value) {
-        (Layout::Named(name), Value::Array(items)) => {
-            let here = format!("{origin} axis 0");
-            let actual = items.len();
-            match known.iter().find(|(known, ..)| known == name) {
-                Some((_, expected, first)) if *expected != actual => {
-                    return Err(format!(
-                        "Nat '{name}' from {first} is {expected}, but {here} has {actual}"
-                    ));
-                }
-                Some(_) => {}
-                None => known.push((name, actual, here)),
-            }
+        (extent @ Layout::Named(_), value) => {
+            compare_axes(std::slice::from_ref(extent), value, origin, known)?;
         }
-        (Layout::Array(extent, _), value) => compare_extents(extent, value, origin, known)?,
+        (Layout::Array(extents, _), value) => compare_axes(extents, value, origin, known)?,
         (Layout::Tuple(layouts), Value::Array(items)) => {
             for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
                 compare_extents(layout, item, &format!("{origin}.{i}"), known)?;
@@ -551,6 +546,60 @@ fn compare_extents<'a>(
     Ok(())
 }
 
+/// The same for the axes of one array. The first item stands for the others,
+/// which the decoder compares with it.
+fn compare_axes<'a>(
+    extents: &'a [Layout<'_>],
+    value: &Value,
+    origin: &str,
+    known: &mut Vec<Extent<'a>>,
+) -> Result<(), String> {
+    let mut next = Some(value);
+    for (axis, extent) in extents.iter().enumerate() {
+        let Some(Value::Array(items)) = next else {
+            break;
+        };
+        next = items.first();
+        let Layout::Named(name) = extent else {
+            continue;
+        };
+        let here = format!("{origin} axis {axis}");
+        let actual = items.len();
+        match known.iter().find(|(known, ..)| known == name) {
+            Some((_, expected, first)) if *expected != actual => {
+                return Err(format!(
+                    "Nat '{name}' from {first} is {expected}, but {here} has {actual}"
+                ));
+            }
+            Some(_) => {}
+            None => known.push((name, actual, here)),
+        }
+    }
+    Ok(())
+}
+
+/// The length that a name has.
+fn settled(symbol: &str, known: &[Extent<'_>]) -> Result<usize, String> {
+    let found = known.iter().find(|(known, ..)| *known == symbol);
+    found
+        .map(|(_, extent, _)| *extent)
+        .ok_or_else(|| format!("cannot infer Nat '{symbol}' from empty input axes"))
+}
+
+/// The name of an array type, with `extent` instead of the `_` of this axis.
+fn name_axis(name: &str, rank: usize, axis: usize, extent: usize) -> String {
+    let (separator, end) = if rank > 2 { (',', "]") } else { (' ', "") };
+    let body = name.strip_suffix(end).unwrap_or(name);
+    // The first two ranks separate an extent from the element by a space.
+    let mut parts: Vec<_> = body.rsplitn(rank - axis + 1, separator).collect();
+    let at = rank - axis - 1;
+    let extent = extent.to_string();
+    let part = parts[at].replace('_', &extent);
+    parts[at] = &part;
+    parts.reverse();
+    parts.join(&separator.to_string()) + end
+}
+
 /// An argument with the lengths that its names have, and its type with
 /// them, which diagnostics name. No array gave a length that is missing.
 fn settle_extents(
@@ -564,16 +613,24 @@ fn settle_extents(
     };
     let (name, inner) = match inner {
         Layout::Named(symbol) => {
-            let (_, extent, _) = (known.iter().find(|(known, ..)| known == symbol))
-                .ok_or_else(|| format!("cannot infer Nat '{symbol}' from empty input axes"))?;
-            // The type ends with `_` for the name.
-            let name = format!("{}{extent}", name.trim_end_matches('_'));
-            (name, Layout::Vector(Some(*extent as u64)))
+            let extent = settled(symbol, known)?;
+            let layout = Layout::Vector(Some(extent as u64));
+            (name_axis(name, 1, 0, extent), layout)
         }
-        Layout::Array(extent, storage) => {
-            let extent = Layout::Typed(name.to_owned().into(), extent.clone());
-            let (name, extent) = settle_extents(&extent, known)?;
-            (name, Layout::Array(extent.into(), storage.clone()))
+        Layout::Array(extents, storage) => {
+            let mut name = name.to_owned();
+            let mut found = Vec::with_capacity(extents.len());
+            for (axis, extent) in extents.iter().enumerate() {
+                found.push(match extent {
+                    Layout::Named(symbol) => {
+                        let extent = settled(symbol, known)?;
+                        name = name_axis(&name, extents.len(), axis, extent);
+                        Layout::Vector(Some(extent as u64))
+                    }
+                    extent => extent.clone(),
+                });
+            }
+            (name, Layout::Array(found, storage.clone()))
         }
         Layout::Tuple(items) => {
             let items = items.iter().map(|item| settle_extents(item, known));
@@ -611,6 +668,62 @@ fn array_items(extent: Option<u64>, value: &Value) -> Result<&[Value], String> {
     }
 }
 
+fn fixed_extent(extent: &Layout<'_>) -> Option<u64> {
+    match extent {
+        Layout::Vector(extent) => *extent,
+        _ => None,
+    }
+}
+
+/// Admit the cells of an array as the `Seq` that stores them. Only a sequence
+/// numbers the element that it refuses.
+fn admit_cells(
+    storage: &Layout<'_>,
+    cells: &Value,
+    args: &mut Vec<u64>,
+    spans: &mut Inputs,
+) -> Result<(), String> {
+    admit_value(storage, cells, args, spans).map_err(|why| {
+        why.split_once(": ")
+            .map_or(why.clone(), |(_, why)| why.into())
+    })
+}
+
+/// The shape of an array, whose cells are added in row-major order. After a
+/// refusal `cells` holds those that the interpreter has already decoded.
+fn walk_axes<'v>(
+    extents: &[Option<u64>],
+    value: &'v Value,
+    cells: &mut Vec<&'v Value>,
+) -> Result<Vec<usize>, String> {
+    let items = array_items(extents[0], value)?;
+    let mut shape = vec![items.len()];
+    if extents.len() == 1 {
+        cells.extend(items);
+    } else {
+        let mut shapes = Vec::with_capacity(items.len());
+        for item in items {
+            shapes.push(walk_axes(&extents[1..], item, cells)?);
+        }
+        if let Some((first, rest)) = shapes.split_first() {
+            if let Some(at) = rest.iter().position(|shape| shape != first) {
+                let (at, other) = (at + 2, &rest[at]);
+                return Err(format!(
+                    "element {at} has shape {other:?}; expected {first:?}"
+                ));
+            }
+            shape.extend(first);
+        } else {
+            for extent in &extents[1..] {
+                let known = extent.ok_or("empty collection needs a known element shape")?;
+                shape.push(known as usize);
+            }
+        }
+    }
+    check_volume(&shape)?;
+    Ok(shape)
+}
+
 /// Refuse an array with more cells than the interpreter admits. It counts them
 /// after it has read them, so a bad item is reported first.
 fn check_volume(shape: &[usize]) -> Result<(), String> {
@@ -645,18 +758,29 @@ fn admit_value(
             args.extend([words.as_ptr() as u64, words.len() as u64]);
             spans.push(Input::Words(words));
         }
-        (Layout::Array(extent, storage), value) => {
-            let extent = match typed(extent).1 {
-                Layout::Vector(extent) => *extent,
-                _ => None,
-            };
-            let items = array_items(extent, value)?;
-            // Only a sequence numbers the element that it refuses.
-            admit_value(storage, value, args, spans).map_err(|why| {
-                why.split_once(": ")
-                    .map_or(why.clone(), |(_, why)| why.into())
-            })?;
-            check_volume(&[items.len()])?;
+        (Layout::Array(extents, storage), value) => {
+            let extents: Vec<_> = extents.iter().map(fixed_extent).collect();
+            if let [extent] = extents[..] {
+                let items = array_items(extent, value)?;
+                admit_cells(storage, value, args, spans)?;
+                check_volume(&[items.len()])?;
+            } else {
+                let mut cells = Vec::new();
+                let shape = walk_axes(&extents, value, &mut cells);
+                // A bad cell that the walk has met comes before what ended it.
+                if let Layout::Leaf(Kind::Sequence) = **storage {
+                    let words = cells
+                        .into_iter()
+                        .map(integer)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    args.extend([words.as_ptr() as u64, words.len() as u64]);
+                    spans.push(Input::Words(words));
+                } else {
+                    let cells = Value::Array(cells.into_iter().cloned().collect());
+                    admit_cells(storage, &cells, args, spans)?;
+                }
+                args.extend(shape?.iter().map(|&extent| extent as u64));
+            }
         }
         (Layout::Tuple(layouts), Value::Array(items)) if layouts.len() == items.len() => {
             for (i, (layout, item)) in layouts.iter().zip(items).enumerate() {
@@ -778,26 +902,24 @@ fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> 
 #[cfg_attr(not(feature = "ordered-provider"), allow(dead_code))]
 pub(super) fn diagnostic(
     metadata: &Metadata<'static>,
-    failure: [u64; 4],
+    failure: [u64; FAILURE_WORDS],
 ) -> Result<Rejection<'static>, Failure<'static>> {
     let site = metadata
         .site(failure[0] as usize)
         .ok_or_else(|| Failure::internal("native kernel returned an unknown failure site"))?;
     let invalid = || Failure::internal("native kernel returned an invalid failure lane");
-    let lanes = match failure[1..] {
-        [0, 0, 0] => &[][..],
-        [1, _, 0] => &failure[2..3],
-        [2, _, _] => &failure[2..],
-        _ => return Err(invalid()),
-    };
+    let count = usize::try_from(failure[1]).map_err(|_| invalid())?;
+    let (lanes, rest) = failure[2..].split_at_checked(count).ok_or_else(invalid)?;
+    if rest.iter().any(|&word| word != 0) {
+        return Err(invalid());
+    }
     if site.detail == Detail::Static && lanes.is_empty() {
         return Ok(Rejection::Static {
             message: site.message,
             json: site.json,
         });
     }
-    let detail = site.detail.message(lanes).ok_or_else(invalid)?;
-    let message = format!("{}{detail}", site.message);
+    let message = site.complete(lanes).ok_or_else(invalid)?;
     let mut record: serde_json::Map<String, Value> = serde_json::from_str(site.json)
         .map_err(|_| Failure::internal("invalid native failure metadata"))?;
     record.insert("message".into(), Value::String(message.clone()));
@@ -949,18 +1071,22 @@ fn format_timestamp(nanos: u64) -> String {
     format!("Timestamp({}ns)", nanos as i64)
 }
 
+fn format_cell(rows: Rows<'_>, row: usize, at: usize, field: RowField) -> Option<String> {
+    match (field, rows.cell(row, at)?) {
+        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
+        (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
+        (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
+        _ => None,
+    }
+}
+
 fn format_rows(
     container: Container,
     key: RowField,
     value: Option<RowField>,
     rows: Rows<'_>,
 ) -> Option<String> {
-    let format = |row, at, field| match (field, rows.cell(row, at)?) {
-        (RowField::Int, Cell::Word(word)) => Some(word.to_string()),
-        (RowField::Rune, Cell::Word(word)) => format_rune(word as u64),
-        (RowField::String, Cell::Text(text)) => Some(format!("{text:?}")),
-        _ => None,
-    };
+    let format = |row, at, field| format_cell(rows, row, at, field);
     let mut out = String::from(match container {
         Container::Sequence => "[",
         Container::Map => "Map [",
@@ -1181,6 +1307,20 @@ fn render<'a>(
         Layout::Vector(_) | Layout::Named(_) => {
             out.push_str(&next(leaves)?.format(Kind::Sequence)?)
         }
+        Layout::Array(extents, storage) if extents.len() > 1 => {
+            let cells = next(leaves)?;
+            let mut shape = Vec::with_capacity(extents.len());
+            for _ in extents {
+                shape.push(tag(leaves)?);
+            }
+            let (count, cell) = cells_of(storage, cells)?;
+            // The bound also limits the empty rows that follow.
+            let counted = super::arrays::array_view::element_count(&shape).ok()?;
+            if counted != count {
+                return None;
+            }
+            render_axes(&shape, &mut 0, &cell, out)?;
+        }
         Layout::Typed(_, layout) | Layout::Array(_, layout) => {
             render(layout, leaves, show, scope, out)?;
         }
@@ -1269,27 +1409,92 @@ fn render<'a>(
                 if row > 0 {
                     out.push_str(", ");
                 }
-                let lanes: Vec<_> = rows
-                    .lanes(row)
-                    .map(|(kind, words)| match kind {
-                        rows_v1::STRING => Leaf::Text(words),
-                        rows_v1::SPAN => Leaf::Span(words),
-                        rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
-                        rows_v1::ERROR if words[0] != 0 => {
-                            Leaf::Shown(show(Kind::IoError, words[0]))
-                        }
-                        _ => Leaf::Word(words[0]),
-                    })
-                    .collect();
-                let mut lanes = lanes.as_slice();
-                render(item, &mut lanes, show, scope, out)?;
-                if !lanes.is_empty() {
-                    return None;
-                }
+                render_row(item, rows, row, show, scope, out)?;
             }
             out.push(']');
         }
     }
+    Some(())
+}
+
+/// Render one row of a nested collection.
+fn render_row<'a>(
+    item: &'a Layout<'a>,
+    rows: Rows<'_>,
+    row: usize,
+    show: Show<'_>,
+    scope: &mut Scope<'a>,
+    out: &mut String,
+) -> Option<()> {
+    let lanes: Vec<_> = rows
+        .lanes(row)
+        .map(|(kind, words)| match kind {
+            rows_v1::STRING => Leaf::Text(words),
+            rows_v1::SPAN => Leaf::Span(words),
+            rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
+            rows_v1::ERROR if words[0] != 0 => Leaf::Shown(show(Kind::IoError, words[0])),
+            _ => Leaf::Word(words[0]),
+        })
+        .collect();
+    let mut lanes = lanes.as_slice();
+    render(item, &mut lanes, show, scope, out)?;
+    lanes.is_empty().then_some(())
+}
+
+/// Writes one cell of an array.
+type WriteCell<'a> = Box<dyn Fn(usize, &mut String) -> Option<()> + 'a>;
+
+/// The number of cells in the storage of an array, and how to write each.
+fn cells_of<'a>(storage: &'a Layout<'a>, cells: &'a Leaf) -> Option<(usize, WriteCell<'a>)> {
+    match (storage, cells) {
+        (Layout::Leaf(kind @ (Kind::Sequence | Kind::Mask)), Leaf::Span(words)) => {
+            let words = span(*words);
+            let write = move |at, out: &mut String| write_word(*kind, words[at], out);
+            Some((words.len(), Box::new(write)))
+        }
+        (
+            Layout::Leaf(Kind::Rows(Container::Sequence, field, None)),
+            Leaf::Rows([address, count]),
+        ) => {
+            let rows = unsafe { Rows::read(*address, *count) };
+            let write = move |at, out: &mut String| {
+                out.push_str(&format_cell(rows, at, 0, *field)?);
+                Some(())
+            };
+            Some((rows.len(), Box::new(write)))
+        }
+        (Layout::Collection(Container::Sequence, item), Leaf::Rows([address, count])) => {
+            let rows = unsafe { Rows::read(*address, *count) };
+            // The cells are numbers, which need no host.
+            let write = move |at, out: &mut String| {
+                render_row(item, rows, at, &|_, _| None, &mut Vec::new(), out)
+            };
+            Some((rows.len(), Box::new(write)))
+        }
+        _ => None,
+    }
+}
+
+/// Render the cells from `at` as nested lists of this shape.
+fn render_axes(
+    shape: &[usize],
+    at: &mut usize,
+    cell: &WriteCell<'_>,
+    out: &mut String,
+) -> Option<()> {
+    let Some((&extent, inner)) = shape.split_first() else {
+        cell(*at, out)?;
+        *at += 1;
+        return Some(());
+    };
+    out.push('[');
+    for item in 0..extent {
+        if item > 0 {
+            out.push_str(", ");
+        }
+        render_axes(inner, at, cell, out)?;
+    }
+    out.push(']');
     Some(())
 }
 
@@ -1323,16 +1528,21 @@ fn format_span(kind: Kind, words: &[i64]) -> Option<String> {
         }
         if let [key, value] = entry {
             write!(out, "({key}, {value})").unwrap();
-        } else if kind == Kind::Mask {
-            out.push_str(match entry[0] {
-                0 => "false",
-                1 => "true",
-                _ => return None,
-            });
         } else {
-            write!(out, "{}", entry[0]).unwrap();
+            write_word(kind, entry[0], &mut out)?;
         }
     }
     out.push(']');
     Some(out)
+}
+
+/// One item of a span of Int or Bool.
+fn write_word(kind: Kind, word: i64, out: &mut String) -> Option<()> {
+    match (kind, word) {
+        (Kind::Mask, 0) => out.push_str("false"),
+        (Kind::Mask, 1) => out.push_str("true"),
+        (Kind::Mask, _) => return None,
+        (_, word) => write!(out, "{word}").unwrap(),
+    }
+    Some(())
 }

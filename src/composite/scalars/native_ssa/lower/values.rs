@@ -273,6 +273,7 @@ impl<'a> Lowering<'a> {
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
             &Operation::Sort(spec) => self.sort(builder, block, index, spec),
+            Operation::Matrix(op) => self.matrix(builder, block, source, op, metadata),
         }
     }
 

@@ -173,7 +173,7 @@ pub(super) fn terminal(term: &Terminator) -> bool {
         term,
         Terminator::Return(_)
             | Terminator::Fail { .. }
-            | Terminator::FailPair { .. }
+            | Terminator::FailLanes { .. }
             | Terminator::Resume
     )
 }

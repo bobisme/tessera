@@ -334,6 +334,21 @@ of the element has. The launcher checks the length before any element,
 and refuses more than 16,777,216 after the last one, as for an Int vector. A
 result has the plain layout of the `Seq`.
 
+The `flat-shapes` feature adds arrays of rank two to eight, with tag 33 in
+arguments and results: an extent (tag 24 or 32) for each axis, then the layout of
+a `Seq` of the element, which may also be Int. The first tag that is not an
+extent is the storage. The lanes are those of the cells in row-major order, then
+a word for each extent. The launcher checks the shape as `tessera run` does, axis
+by axis, and reports an earlier bad element first. In a result every extent is
+unknown (tag 24 without a number), because the kernel has compared the declared
+ones. The launcher refuses extents that do not count the cells.
+
+A failure of such an array can report up to 16 integers. Site detail 9 marks a
+message that holds the character U+0001 for each of them, in order. A failure
+record has 18 words: the site, the number of lanes and the lanes. A launcher
+without the feature reserves four, so a build also requires it for any kernel
+with such a site, whether or not an array is an argument or a result.
+
 The `io-error-sets` feature lets the entry return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 

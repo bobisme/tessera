@@ -50,6 +50,7 @@ pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW
 pub const TIMESTAMP_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_FEATURE;
 pub const EXTENT_FEATURE: &str = crate::native_ssa::launcher::flat::EXTENT_FEATURE;
 pub const ARRAY_FEATURE: &str = crate::native_ssa::launcher::flat::ARRAY_FEATURE;
+pub const SHAPE_FEATURE: &str = crate::native_ssa::launcher::flat::SHAPE_FEATURE;
 /// Advertised by a launcher that runs `map` and `mapRows` over dense arrays.
 pub const ARRAY_MAPS_FEATURE: &str = crate::native_ssa::launcher::array_wire::MAPS_FEATURE;
 /// Advertised by a provider launcher that takes general values at the entry.
@@ -280,6 +281,11 @@ fn build_entry(
                 launcher.uses_arrays(),
                 ARRAY_FEATURE,
                 "arrays of elements other than Int as arguments",
+            ),
+            (
+                launcher.uses_shapes(),
+                SHAPE_FEATURE,
+                "arrays of rank two or more and their diagnostics",
             ),
             (
                 launcher.uses_error_set(),

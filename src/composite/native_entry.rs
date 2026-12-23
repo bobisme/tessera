@@ -171,7 +171,9 @@ impl Linked {
         let plan = program.scalars.as_ref().ok_or_else(|| {
             unsupported("entry", "collection lowering requires a typed scalar plan")
         })?;
-        let (module, entry, contracts) = lower(plan)?;
+        let (mut module, entry, contracts) = lower(plan)?;
+        // The callers of this ABI keep a failure record of four words.
+        module.wide_failures = false;
         let verified = module
             .verify()
             .map_err(invalid_ssa)?
