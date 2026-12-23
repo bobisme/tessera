@@ -152,6 +152,24 @@ misuse(k, unit) ←
 
 pub checks(k) : Int → (Option Int, Option (Option Int), Option (Option Int)) ← task.scope(misuse(k))
 
+## An inner scope uses a ticket and a channel of the outer one.
+borrow(k, h, s, r, unit) ←
+  _ ← (if k = 0 then task.cancel(h) else ())
+  joined ← (if k = 1 then task.join(h) else None)
+  _ ← (if k = 2 then discard(task.send(s, 1)) else ())
+  got ← (if k = 3 then task.receive(r) else None)
+  _ ← (if k = 4 then task.closeSend(s) else ())
+  _ ← (if k = 5 then task.closeReceive(r) else ())
+  _ ← (if k = 6 then again(r) else ())
+  getOr(joined, k) + getOr(got, 0)
+
+lend(k, unit) ←
+  c ← task.channel(1, 0)
+  h ← task.spawn(unit ↦ k, [])
+  task.scope(borrow(k, h, c.sender, c.receiver))
+
+pub foreign(k) : Int → Int ← task.scope(lend(k))
+
 ## A thousand tasks wait at once, in nested scopes.
 blocked(s, i, unit) ←
   own ← [i, i + 1]

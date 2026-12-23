@@ -13,9 +13,6 @@ pub(crate) enum Shim {
     Entry(usize),
     /// The first argument word selects one of this many functions.
     Select(usize),
-    /// Define `main` for the task driver, with a table of the distances from
-    /// itself to this many functions.
-    Tasks(usize),
 }
 
 /// `jmp rel32`, whose target the linker fills in.
@@ -63,26 +60,11 @@ impl Writer {
 
     fn relocate(&mut self, section: SectionId, offset: usize, symbol: SymbolId) {
         // A jump is relative to the end of its four-byte operand.
-        self.relocation(section, offset, symbol, -4, elf::R_X86_64_PLT32);
-    }
-
-    /// Store the distance to a symbol from `before` bytes before the place.
-    fn relocate_from(&mut self, section: SectionId, offset: usize, symbol: SymbolId, before: i64) {
-        self.relocation(section, offset, symbol, before, elf::R_X86_64_PC32);
-    }
-
-    fn relocation(
-        &mut self,
-        section: SectionId,
-        offset: usize,
-        symbol: SymbolId,
-        addend: i64,
-        r_type: u32,
-    ) {
+        let r_type = elf::R_X86_64_PLT32;
         let relocation = Relocation {
             offset: offset as u64,
             symbol,
-            addend,
+            addend: -4,
             flags: object::RelocationFlags::Elf { r_type },
         };
         self.0
@@ -106,26 +88,16 @@ pub(crate) fn write(
     let rodata = section(&mut out, ".rodata", SectionKind::ReadOnlyData);
 
     let function = |id: usize| format!("tessera_fn_{id}");
-    let (name, code, align, jumps) = match shim {
-        Shim::Entry(id) => (
-            "tessera_launcher_entry_v1",
-            JUMP.to_vec(),
-            1,
-            vec![(1, function(id))],
-        ),
-        Shim::Select(0) => ("tessera_launcher_entry_v1", INVALID.to_vec(), 1, Vec::new()),
+    let name = "tessera_launcher_entry_v1";
+    let (code, align, jumps) = match shim {
+        Shim::Entry(id) => (JUMP.to_vec(), 1, vec![(1, function(id))]),
+        Shim::Select(0) => (INVALID.to_vec(), 1, Vec::new()),
         Shim::Select(count) => {
             let (code, jumps) = select(count)?;
             let jumps = jumps.into_iter().enumerate();
             let jumps = jumps.map(|(id, at)| (at, function(id))).collect();
-            ("tessera_launcher_entry_v1", code, 4, jumps)
+            (code, 4, jumps)
         }
-        Shim::Tasks(_) => (
-            "main",
-            JUMP.to_vec(),
-            1,
-            vec![(1, "tessera_task_launcher_main_v1".into())],
-        ),
     };
     out.define(name, SymbolKind::Text, text, 0, code.len());
     out.0.append_section_data(text, &code, align);
@@ -150,35 +122,6 @@ pub(crate) fn write(
         for (offset, &id) in jumps.into_iter().zip(bodies) {
             let target = out.undefined(&function(id));
             out.relocate(text, at as usize + offset, target);
-        }
-    }
-
-    if let Shim::Tasks(count) = shim {
-        let at = out
-            .0
-            .append_section_data(rodata, &(count as u64).to_le_bytes(), 8);
-        out.define(
-            "tessera_task_entry_count_v1",
-            SymbolKind::Data,
-            rodata,
-            at,
-            8,
-        );
-        // Distances need no work at load time, so the program has no writable
-        // data (bn-2gbg).
-        let size = count * 4;
-        let at = out.0.append_section_data(rodata, &vec![0; size], 4);
-        out.define(
-            "tessera_task_entries_v1",
-            SymbolKind::Data,
-            rodata,
-            at,
-            size,
-        );
-        for id in 0..count {
-            let target = out.undefined(&function(id));
-            let offset = id * 4;
-            out.relocate_from(rodata, at as usize + offset, target, offset as i64);
         }
     }
 

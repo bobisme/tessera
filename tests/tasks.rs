@@ -115,6 +115,21 @@ fn failures_of_cancelled_tasks_keep_their_place() {
     assert_eq!(paths("halts", "[[0,0,0,0]]"), "root(root/0/0() root/1/0())");
 }
 
+#[test]
+fn tickets_and_channels_work_only_in_their_own_scope() {
+    let project = Project::load("tests/fixtures/tasks/native-channels.tes").unwrap();
+    let ticket = "task ticket belongs to a different scope or has already been joined";
+    let channel = "channel endpoint belongs to a different task scope";
+    let receiver = "channel receiver already has an owner or belongs to a different scope";
+    let expected = [ticket, ticket, channel, channel, channel, channel, receiver];
+    for (k, message) in expected.into_iter().enumerate() {
+        let failure = ran(&project, "foreign", &k.to_string()).0.unwrap_err();
+        assert_eq!(failure.class, FailureClass::Precondition, "{k}");
+        assert_eq!(failure.message.split(" [").next().unwrap(), message, "{k}");
+    }
+    assert_eq!(printed(&project, "foreign", "7").0, "⟨result: 7⟩");
+}
+
 /// The result of an entry and what it printed.
 fn printed(project: &Project, entry: &str, input: &str) -> (String, String) {
     let (result, output) = ran(project, entry, input);

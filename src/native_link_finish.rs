@@ -50,11 +50,7 @@ const IMPORTS: [&[u8]; 7] = [
 /// The imports from libm, which other programs do not load.
 const MATH_IMPORTS: [&[u8]; 2] = [b"exp", b"hypot"];
 /// Functions of the program that an image can call.
-const OPENINGS: [&[u8]; 3] = [
-    b"tessera_launcher_entry_v1",
-    b"tessera_task_entry_v1",
-    b"main",
-];
+const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry_v1"];
 /// `jmp rel32` before its target is known.
 const OPENING: [u8; 5] = [0xe9, 0, 0, 0, 0];
 
@@ -562,7 +558,7 @@ fn relative(target: u64, addend: i64, place: u64) -> Result<[u8; 4]> {
 
 /// A function of the runtime or the C library that a program may call.
 fn supplied(image: &Image<'_>, name: &[u8]) -> Result<u64> {
-    let found = if name.starts_with(b"nc_") || name == b"tessera_task_launcher_main_v1" {
+    let found = if name.starts_with(b"nc_") {
         image.defined.get(name)
     } else if IMPORTS.contains(&name) {
         image.defined.get(&*[PREFIX, name].concat())
@@ -942,14 +938,13 @@ pub fn check_image(data: &[u8]) -> Result<()> {
     if !segment(elf::PT_GNU_RELRO) || !flags.any(|entry| entry.d_val(LE) & wanted == wanted) {
         return Err(bad_image("it is not bound and protected at start"));
     }
-    let tasks = image.openings()?.iter().any(|&(name, ..)| name == b"main");
-    let [kernel, metadata] = sample(tasks)?;
+    let [kernel, metadata] = sample()?;
     let finished = finish(data, &[&kernel, &metadata])?;
     super::executable::inspect(&finished).map(|_| ())
 }
 
 /// The objects of a program with one function that only returns.
-fn sample(tasks: bool) -> Result<[Vec<u8>; 2]> {
+fn sample() -> Result<[Vec<u8>; 2]> {
     use crate::native_ssa::launcher::object::{Shim, write};
     use object::{SymbolFlags, SymbolKind, SymbolScope, write};
     let mut kernel = write::Object::new(
@@ -970,9 +965,6 @@ fn sample(tasks: bool) -> Result<[Vec<u8>; 2]> {
         flags: SymbolFlags::None,
     });
     let kernel = kernel.write().map_err(|e| e.to_string())?;
-    let metadata = match tasks {
-        true => write(Shim::Tasks(1), None, &[])?,
-        false => write(Shim::Entry(0), Some(&[]), &[])?,
-    };
+    let metadata = write(Shim::Entry(0), Some(&[]), &[])?;
     Ok([kernel, metadata])
 }

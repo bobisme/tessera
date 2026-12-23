@@ -13,7 +13,6 @@ use crate::native_ssa::{
 use crate::{ExecutionFailure, FailureClass};
 
 mod tasks;
-pub(crate) use tasks::TaskLauncher;
 
 pub(crate) const TARGET: &str = "native-ssa";
 

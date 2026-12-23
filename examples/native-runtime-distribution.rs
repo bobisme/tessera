@@ -18,16 +18,13 @@ use std::{
 };
 use tessera::native_build::{
     LAUNCHER_COMPONENT as LAUNCHER, LLVM_HELPER, LLVM_HELPER_FEATURE,
-    PROVIDER_COMPONENT as PROVIDER, TASK_CONTINUATION_FEATURE,
-    TASK_LAUNCHER_COMPONENT as TASK_LAUNCHER,
+    PROVIDER_COMPONENT as PROVIDER,
 };
 
 const LAUNCHER_FILE: &str = "launcher-v1.o";
 const PROVIDER_FILE: &str = "provider-launcher-v1.o";
-const TASK_LAUNCHER_FILE: &str = "task-launcher-v1.o";
 const IMAGE_FILE: &str = "launcher-v1.image";
 const PROVIDER_IMAGE_FILE: &str = "provider-launcher-v1.image";
-const TASK_IMAGE_FILE: &str = "task-launcher-v1.image";
 /// Licenses of the code inside the helper.
 const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
@@ -147,11 +144,6 @@ fn build_in(
         source.with_file_name("launcher_wire.rs"),
         source.with_file_name("launcher_flat_wire.rs"),
         source.with_file_name("launcher_flat.rs"),
-        source.with_file_name("launcher_tasks.rs"),
-        source.with_file_name("launcher_task_wire.rs"),
-        source.with_file_name("task_plan_v1.rs"),
-        source.with_file_name("task_continuations_v1.rs"),
-        source.with_file_name("scheduler_v1.rs"),
         source.with_file_name("task_stacks_v1.rs"),
         runtime_dir.join("../../src/task/path.rs"),
         runtime_dir.join("../../src/task/scope.rs"),
@@ -212,7 +204,6 @@ fn build_in(
         .chain(launcher_build::FLAGS)
         .chain(launcher_build::ROOTS)
         .chain(launcher_build::PROVIDER_ROOTS)
-        .chain(launcher_build::TASK_ROOTS)
         .chain(STRIP_FLAGS)
         .chain(image_build::FLAGS)
     {
@@ -258,7 +249,6 @@ fn build_in(
             tessera::native_build::EFFECTS_FEATURE.into(),
             tessera::native_build::ERROR_SET_FEATURE.into(),
             tessera::native_build::LAUNCHER_IMAGE_FEATURE.into(),
-            TASK_CONTINUATION_FEATURE.into(),
             tessera::native_build::TASK_STACK_FEATURE.into(),
             tessera::native_build::TASK_EFFECT_FEATURE.into(),
         ]),
@@ -273,10 +263,8 @@ fn build_in(
         "cpu-core-v1.o",
         LAUNCHER_FILE,
         PROVIDER_FILE,
-        TASK_LAUNCHER_FILE,
         IMAGE_FILE,
         PROVIDER_IMAGE_FILE,
-        TASK_IMAGE_FILE,
         "runtime-manifest.json",
     ];
     if helper.is_some() {
@@ -322,21 +310,16 @@ fn build_in(
     let (mut command, archive) =
         launcher_build::archive(runtime_dir, &launcher_target.join("plain"));
     checked(&mut command)?;
-    for (file, roots) in [
-        (LAUNCHER_FILE, launcher_build::ROOTS),
-        (TASK_LAUNCHER_FILE, launcher_build::TASK_ROOTS),
-    ] {
-        let object = stage.join(file);
-        checked(
-            Command::new(&cc)
-                .arg("-r")
-                .args(roots)
-                .arg("-o")
-                .arg(&object)
-                .arg(&archive),
-        )?;
-        checked(Command::new(&strip).args(STRIP_FLAGS).arg(&object))?;
-    }
+    let launcher_object = stage.join(LAUNCHER_FILE);
+    checked(
+        Command::new(&cc)
+            .arg("-r")
+            .args(launcher_build::ROOTS)
+            .arg("-o")
+            .arg(&launcher_object)
+            .arg(&archive),
+    )?;
+    checked(Command::new(&strip).args(STRIP_FLAGS).arg(&launcher_object))?;
     let provider_object = stage.join(PROVIDER_FILE);
     let (mut command, archive) =
         launcher_build::archive_with_provider(runtime_dir, &launcher_target.join("provider"), true);
@@ -353,38 +336,19 @@ fn build_in(
     checked(Command::new(strip).args(STRIP_FLAGS).arg(&provider_object))?;
     let mut tools = BTreeMap::new();
     let entry = "tessera_launcher_entry_v1";
-    for (component, file, output, openings, constants, core) in [
-        (
-            LAUNCHER,
-            LAUNCHER_FILE,
-            IMAGE_FILE,
-            &[entry][..],
-            &[][..],
-            true,
-        ),
+    for (component, file, output, openings) in [
+        (LAUNCHER, LAUNCHER_FILE, IMAGE_FILE, &[entry][..]),
         (
             PROVIDER,
             PROVIDER_FILE,
             PROVIDER_IMAGE_FILE,
             &[entry, "tessera_task_entry_v1"],
-            &[],
-            true,
-        ),
-        (
-            TASK_LAUNCHER,
-            TASK_LAUNCHER_FILE,
-            TASK_IMAGE_FILE,
-            &["main"],
-            &["tessera_task_entries_v1", "tessera_task_entry_count_v1"],
-            false,
         ),
     ] {
-        let mut objects = vec![stage.join(file)];
-        objects.extend(core.then(|| object.clone()));
+        let objects = [stage.join(file), object.clone()];
         let image = image_build::Image {
             objects: &objects,
             openings,
-            constants,
             output: &stage.join(output),
         };
         image_build::link(&image, &cc, stage, &checked)?;
@@ -415,13 +379,11 @@ fn build_in(
                 ("cpu-core-v1".into(), "cpu-core-v1.o".into()),
                 (LAUNCHER.into(), LAUNCHER_FILE.into()),
                 (PROVIDER.into(), PROVIDER_FILE.into()),
-                (TASK_LAUNCHER.into(), TASK_LAUNCHER_FILE.into()),
             ]),
             component_requirements: BTreeMap::from([
                 ("cpu-core-v1".into(), system.clone()),
                 (LAUNCHER.into(), system.clone()),
                 (PROVIDER.into(), system.clone()),
-                (TASK_LAUNCHER.into(), system.clone()),
             ]),
             component_dependencies: BTreeMap::new(),
             tools,

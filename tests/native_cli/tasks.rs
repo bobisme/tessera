@@ -55,15 +55,21 @@ pub(super) fn verify(
             input,
         )
     };
+    let many: Vec<i64> = (-150..150).collect();
+    // The failing item starts after 256 others have ended.
+    let mut late = many.clone();
+    late[278] = i64::MAX;
     let rows = [
         "[[]]".to_string(),
         "[[4,-3,2]]".into(),
-        json!([(-150..150).collect::<Vec<_>>()]).to_string(),
+        json!([many]).to_string(),
         "[[7,9223372036854775807,-9223372036854775808]]".into(),
         "[[true]]".into(),
         "[42]".into(),
         "[]".into(),
         "[".into(),
+        "[[1]]".into(),
+        json!([late]).to_string(),
     ];
     let expected: Vec<_> = rows.iter().map(|row| reference(&pair, row)).collect();
     assert!(expected[..3].iter().all(|output| output.status.success()));
@@ -72,6 +78,12 @@ pub(super) fn verify(
     assert_eq!(
         arithmetic["message"],
         "integer overflow [task root/1/1] [task root/1]"
+    );
+    success(&expected[8]);
+    let late: Value = serde_json::from_slice(&expected[9].stderr).unwrap();
+    assert_eq!(
+        late["message"],
+        "integer overflow [task root/1/278] [task root/1]"
     );
     let cancelled = reference(&cancel, "");
     success(&cancelled);
@@ -142,6 +154,35 @@ pub(super) fn verify(
     assert_eq!(failure["class"], "unsupported_target");
     assert_eq!(failure["operation"], "monotonicNow");
     assert!(!rejected.exists());
+
+    // An entry without tasks is refused, by its effect if it has one.
+    let effect = "--native-tasks builds a program without effects; use --native-effects";
+    let none = "--native-tasks requires an entry that opens a task scope or group";
+    for (text, operation, message) in [
+        ("main(n) : Int → Int ← n + 1\n", "entry", none),
+        (
+            "use std.task as task\nmain(n) : Int → Int ←\n  _ ← task.yield()\n  n\n",
+            "entry",
+            none,
+        ),
+        (
+            "use std.fs as fs\nmain(p) : String → Result Bytes IOError ←\n  fs.withFile(p, ReadOnly, file ↦ fs.readUpTo(1, file))\n",
+            "withFile",
+            effect,
+        ),
+    ] {
+        fs::write(&provider, text).unwrap();
+        let output = build(backend, &provider, &rejected, tools)
+            .args(["--native-tasks", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(failure["class"], "unsupported_target", "{failure}");
+        assert_eq!(failure["operation"], operation, "{failure}");
+        assert_eq!(failure["message"], message, "{failure}");
+        assert!(!rejected.exists());
+    }
 
     fs::remove_file(pair).unwrap();
     fs::remove_file(cancel).unwrap();

@@ -31,8 +31,6 @@ mod sequence_i64_v1;
 #[cfg_attr(feature = "ordered-provider", allow(dead_code))]
 #[path = "launcher_snapshot.rs"]
 mod snapshot;
-#[path = "launcher_tasks.rs"]
-mod tasks;
 mod tokens_v1;
 #[path = "utf8_v1.rs"]
 mod utf8_v1;
@@ -612,14 +610,6 @@ unsafe fn owned_text(result: [u64; 2]) -> Option<String> {
 /// when linking a generated application against the prebuilt launcher object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
-    unsafe { launch(argc, argv, run) }
-}
-
-unsafe fn launch(
-    argc: c_int,
-    argv: *const *const c_char,
-    run: impl FnOnce(Options<'_>) -> Result<String, Rejection<'static>>,
-) -> c_int {
     let mut parsed = Options::default();
     // SAFETY: the C runtime owns `argc` valid NUL-terminated argument strings.
     let args = unsafe { slice::from_raw_parts(argv, argc as usize) };

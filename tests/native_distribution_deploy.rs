@@ -499,25 +499,28 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     ok(&supported_interpreter);
 
     for backend in ["cranelift", "llvm"] {
-        let map = "native-task-launcher-v1";
-        for (fixture, launcher, components, rows) in [
+        for (fixture, rows) in [
             (
                 "task-pair",
-                map,
-                &["cpu-core-v1", map][..],
                 &[
                     "[[4,-3,2]]",
                     "[[7,9223372036854775807,-9223372036854775808]]",
                 ][..],
             ),
-            ("task-cancel", "native-provider-v1", &["cpu-core-v1"], &[""]),
+            ("task-cancel", &[""]),
         ] {
             let build = traced_profile(root, backend, fixture, "-opt-in", &["--native-tasks"]);
             let report: Value = serde_json::from_slice(&build.stdout).unwrap();
             let executable = root
                 .join("output")
                 .join(format!("{backend}-{fixture}-opt-in"));
-            let elf = inventory_with_launcher(&executable, backend, &report, launcher, components);
+            let elf = inventory_with_launcher(
+                &executable,
+                backend,
+                &report,
+                "native-provider-v1",
+                &["cpu-core-v1"],
+            );
             for input in rows {
                 let reference = run(
                     build_sandbox(root).args([

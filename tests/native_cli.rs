@@ -834,7 +834,7 @@ fn task_cancels(packaged: &Packaged, backend: &str, path: &Path) {
 
 fn task_failures(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
-    let entries = ["competing", "scopes", "checks"];
+    let entries = ["competing", "scopes", "checks", "foreign"];
     channels::verify(packaged.root(), path, build, &entries);
 }
 

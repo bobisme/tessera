@@ -77,7 +77,8 @@ collection, except in the results of `mapConcurrent`, which are a collection.
 `Bytes` and streams cannot pass between tasks. Deadlines are refused, and so is
 a callback that calls itself.
 
-`--native-tasks` promises a program without effects. With `--native-effects`,
+`--native-tasks` promises a program without effects, whose entry opens a scope
+or a group. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `cli.args` and `cli.decode`, if the
 package has the feature `task-effects-v1`. `withFile` and file streams are

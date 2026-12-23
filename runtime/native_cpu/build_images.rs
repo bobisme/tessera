@@ -56,8 +56,6 @@ pub(crate) struct Image<'a> {
     pub(crate) objects: &'a [PathBuf],
     /// Functions of the program that the launcher calls.
     pub(crate) openings: &'a [&'a str],
-    /// Constants of the program beside its metadata.
-    pub(crate) constants: &'a [&'a str],
     pub(crate) output: &'a Path,
 }
 
@@ -96,7 +94,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     let glue = assemble("glue", glue + NOTES + STACK)?;
     // The launcher reads these through imports, which a build redirects.
     let mut stub = String::from(".data\n");
-    for name in CONSTANTS.iter().chain(image.constants) {
+    for name in CONSTANTS {
         stub +=
             &format!(".globl {name}\n.type {name},@object\n{name}:\n  .quad 0\n.size {name},8\n");
     }
@@ -116,7 +114,7 @@ pub(crate) fn link(image: &Image<'_>, cc: &Path, stage: &Path, run: Run<'_>) -> 
     let mut roots: BTreeSet<_> = listed
         .lines()
         .filter_map(|line| line.split(' ').next())
-        .filter(|name| name.starts_with("nc_") || *name == "tessera_task_launcher_main_v1")
+        .filter(|name| name.starts_with("nc_"))
         .map(str::to_owned)
         .collect();
     roots.extend(

@@ -2,7 +2,6 @@
 
 use crate::{
     ExecutionFailure,
-    composite::TaskLauncher,
     modules::Linked,
     native_link::{
         self, CpuPolicy, FinishRequest, LinkReport, LinkRequest, LinkerChoice, TARGET,
@@ -66,7 +65,7 @@ const SYSV: &str = "x86_64-linux-gnu-sysv";
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod task_probe;
 mod tasks;
-pub use tasks::{TASK_CONTINUATION_FEATURE, TASK_LAUNCHER_COMPONENT, build_tasks};
+pub use tasks::build_tasks;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -171,12 +170,6 @@ enum Mode {
     Fused,
     Snapshot,
     Provider,
-    Tasks,
-}
-
-enum BuildLauncher {
-    Stock(Launcher),
-    Tasks(TaskLauncher),
 }
 
 fn build_entry(
@@ -188,7 +181,7 @@ fn build_entry(
     backend.check()?;
     let mut timings = Timings::default();
     let start = Instant::now();
-    let emit = |module: Verified<'_>, launcher: BuildLauncher, barriers: &[FusionBarrier]| {
+    let emit = |module: Verified<'_>, launcher: Launcher, barriers: &[FusionBarrier]| {
         timings.lower_verify = start.elapsed();
         let stage = |name: &str, error: &dyn std::fmt::Display| {
             format!("{} backend {name}: {error}", backend.name())
@@ -196,154 +189,130 @@ fn build_entry(
         let start = Instant::now();
         let mut requirement =
             load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
-        let mut launcher_objects = match &launcher {
-            BuildLauncher::Stock(launcher) => {
-                for (used, feature, message) in [
-                    (launcher.uses_text(), "text", "text"),
-                    (launcher.uses_snapshots(), "snapshot", "snapshots"),
-                    (
-                        launcher.uses_array_maps(),
-                        ARRAY_MAPS_FEATURE,
-                        "maps over arrays",
-                    ),
-                    (
-                        launcher.uses_flat(),
-                        FLAT_COLLECTION_FEATURE,
-                        "flat collections",
-                    ),
-                    (
-                        launcher.uses_structured(),
-                        FLAT_STRUCTURED_FEATURE,
-                        "structured flat results",
-                    ),
-                    (
-                        // A table inside the program needs the runtime too.
-                        launcher.uses_flat_text()
-                            || !crate::native_ssa::rows::admitted(module).is_empty(),
-                        FLAT_TEXT_FEATURE,
-                        "flat text collections and tables",
-                    ),
-                    (
-                        launcher.uses_flat_values() || crate::native_ssa::rows::uses_values(module),
-                        FLAT_VALUES_FEATURE,
-                        "variants, Result and nested values",
-                    ),
-                    (
-                        launcher.uses_flat_nested() || crate::native_ssa::rows::uses_nested(module),
-                        FLAT_NESTED_FEATURE,
-                        "nested collections and updates in place",
-                    ),
-                    (
-                        crate::native_ssa::rows::uses_moves(module),
-                        FLAT_MOVES_FEATURE,
-                        "nested values that move out of their collection",
-                    ),
-                    (
-                        launcher.uses_flat_bytes()
-                            || crate::native_ssa::bytes::uses_extended(
-                                module,
-                                launcher.uses_provider(),
-                            ),
-                        FLAT_BYTES_FEATURE,
-                        "operations between String and Bytes",
-                    ),
-                    (
-                        crate::native_ssa::bytes::uses_builder(module),
-                        BYTES_EXTEND_FEATURE,
-                        "byte builders",
-                    ),
-                    (
-                        crate::native_ssa::bytes::uses_tokens(module)
-                            || crate::native_ssa::rows::uses_join(module),
-                        TOKENS_FEATURE,
-                        "joined text and JSON tokens",
-                    ),
-                    (
-                        crate::native_ssa::bytes::uses_lossy(module),
-                        LOSSY_FEATURE,
-                        "replacement of malformed UTF-8",
-                    ),
-                    (
-                        crate::native_ssa::text::uses_extend(module),
-                        TEXT_EXTEND_FEATURE,
-                        "appending to a String",
-                    ),
-                    (
-                        crate::native_ssa::rows::uses_places(module),
-                        ROWS_GROW_FEATURE,
-                        "writing rows in place",
-                    ),
-                    (
-                        launcher.uses_timestamps(),
-                        TIMESTAMP_FEATURE,
-                        "Timestamp arguments and results",
-                    ),
-                    (
-                        launcher.uses_named_extents(),
-                        EXTENT_FEATURE,
-                        "arguments with a named extent",
-                    ),
-                    (
-                        launcher.uses_arrays(),
-                        ARRAY_FEATURE,
-                        "arrays of elements other than Int as arguments",
-                    ),
-                    (
-                        launcher.uses_error_set(),
-                        ERROR_SET_FEATURE,
-                        "error sets that contain IOError",
-                    ),
-                    (
-                        launcher.uses_tasks(),
-                        TASK_STACK_FEATURE,
-                        "structured tasks and channels",
-                    ),
-                    (
-                        launcher.uses_tasks() && !launcher.host_effects().is_empty(),
-                        TASK_EFFECT_FEATURE,
-                        "effects in programs with tasks",
-                    ),
-                ] {
-                    if used && !requirement.identity.features.contains(feature) {
-                        return Err(backend.unavailable(format!(
-                            "the packaged runtime does not advertise {message}"
-                        )));
-                    }
-                }
-                let launcher_component = if launcher.uses_provider() {
-                    if !requirement.identity.features.contains(EFFECTS_FEATURE) {
-                        return Err(backend.unavailable(
-                            "the packaged runtime does not advertise ordered effects with general values",
-                        ));
-                    }
-                    PROVIDER_COMPONENT
-                } else {
-                    LAUNCHER_COMPONENT
-                };
-                requirement.components = BTreeSet::from([launcher_component.into()]);
-                let objects = match options.linker {
-                    LinkerChoice::Builtin => Vec::new(),
-                    _ => runtime_package::verified_components(
-                        options.runtime_directory,
-                        &requirement,
-                    )
-                    .map_err(|e| stage("runtime", &e))?,
-                };
-                requirement.components = BTreeSet::from([CORE.into()]);
-                objects
+        for (used, feature, message) in [
+            (launcher.uses_text(), "text", "text"),
+            (launcher.uses_snapshots(), "snapshot", "snapshots"),
+            (
+                launcher.uses_array_maps(),
+                ARRAY_MAPS_FEATURE,
+                "maps over arrays",
+            ),
+            (
+                launcher.uses_flat(),
+                FLAT_COLLECTION_FEATURE,
+                "flat collections",
+            ),
+            (
+                launcher.uses_structured(),
+                FLAT_STRUCTURED_FEATURE,
+                "structured flat results",
+            ),
+            (
+                // A table inside the program needs the runtime too.
+                launcher.uses_flat_text() || !crate::native_ssa::rows::admitted(module).is_empty(),
+                FLAT_TEXT_FEATURE,
+                "flat text collections and tables",
+            ),
+            (
+                launcher.uses_flat_values() || crate::native_ssa::rows::uses_values(module),
+                FLAT_VALUES_FEATURE,
+                "variants, Result and nested values",
+            ),
+            (
+                launcher.uses_flat_nested() || crate::native_ssa::rows::uses_nested(module),
+                FLAT_NESTED_FEATURE,
+                "nested collections and updates in place",
+            ),
+            (
+                crate::native_ssa::rows::uses_moves(module),
+                FLAT_MOVES_FEATURE,
+                "nested values that move out of their collection",
+            ),
+            (
+                launcher.uses_flat_bytes()
+                    || crate::native_ssa::bytes::uses_extended(module, launcher.uses_provider()),
+                FLAT_BYTES_FEATURE,
+                "operations between String and Bytes",
+            ),
+            (
+                crate::native_ssa::bytes::uses_builder(module),
+                BYTES_EXTEND_FEATURE,
+                "byte builders",
+            ),
+            (
+                crate::native_ssa::bytes::uses_tokens(module)
+                    || crate::native_ssa::rows::uses_join(module),
+                TOKENS_FEATURE,
+                "joined text and JSON tokens",
+            ),
+            (
+                crate::native_ssa::bytes::uses_lossy(module),
+                LOSSY_FEATURE,
+                "replacement of malformed UTF-8",
+            ),
+            (
+                crate::native_ssa::text::uses_extend(module),
+                TEXT_EXTEND_FEATURE,
+                "appending to a String",
+            ),
+            (
+                crate::native_ssa::rows::uses_places(module),
+                ROWS_GROW_FEATURE,
+                "writing rows in place",
+            ),
+            (
+                launcher.uses_timestamps(),
+                TIMESTAMP_FEATURE,
+                "Timestamp arguments and results",
+            ),
+            (
+                launcher.uses_named_extents(),
+                EXTENT_FEATURE,
+                "arguments with a named extent",
+            ),
+            (
+                launcher.uses_arrays(),
+                ARRAY_FEATURE,
+                "arrays of elements other than Int as arguments",
+            ),
+            (
+                launcher.uses_error_set(),
+                ERROR_SET_FEATURE,
+                "error sets that contain IOError",
+            ),
+            (
+                launcher.uses_tasks(),
+                TASK_STACK_FEATURE,
+                "structured tasks and channels",
+            ),
+            (
+                launcher.uses_tasks() && !launcher.host_effects().is_empty(),
+                TASK_EFFECT_FEATURE,
+                "effects in programs with tasks",
+            ),
+        ] {
+            if used && !requirement.identity.features.contains(feature) {
+                return Err(backend
+                    .unavailable(format!("the packaged runtime does not advertise {message}")));
             }
-            BuildLauncher::Tasks(_) => {
-                tasks::select(
-                    backend,
-                    options.runtime_directory,
-                    &mut requirement,
-                    options.linker,
-                )?;
-                // The task main shim lives in metadata; the separately verified
-                // task runtime component contains only the fixed driver.
-                Vec::new()
+        }
+        let launcher_component = if launcher.uses_provider() {
+            if !requirement.identity.features.contains(EFFECTS_FEATURE) {
+                return Err(backend.unavailable(
+                    "the packaged runtime does not advertise ordered effects with general values",
+                ));
             }
+            PROVIDER_COMPONENT
+        } else {
+            LAUNCHER_COMPONENT
         };
+        requirement.components = BTreeSet::from([launcher_component.into()]);
+        let mut launcher_objects = match options.linker {
+            LinkerChoice::Builtin => Vec::new(),
+            _ => runtime_package::verified_components(options.runtime_directory, &requirement)
+                .map_err(|e| stage("runtime", &e))?,
+        };
+        requirement.components = BTreeSet::from([CORE.into()]);
         // The builtin linker reads one image instead of the objects.
         let image = if options.linker == LinkerChoice::Builtin {
             if !requirement
@@ -355,15 +324,10 @@ fn build_entry(
                     "the runtime package has no launcher images, which --linker builtin needs; use a package that includes them, or another linker",
                 ));
             }
-            let component = match &launcher {
-                BuildLauncher::Stock(launcher) if launcher.uses_provider() => PROVIDER_COMPONENT,
-                BuildLauncher::Stock(_) => LAUNCHER_COMPONENT,
-                BuildLauncher::Tasks(_) => TASK_LAUNCHER_COMPONENT,
-            };
             let image = runtime_package::verified_bytes(
                 options.runtime_directory,
                 &requirement,
-                &launcher_image(component),
+                &launcher_image(launcher_component),
             );
             Some(image.map_err(|e| stage("runtime", &e))?)
         } else {
@@ -396,9 +360,7 @@ fn build_entry(
             }
             // Keep the project and any preexisting dumps intact.
             let mut dump = module.dump(options.source_root);
-            if let BuildLauncher::Stock(launcher) = &launcher {
-                launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
-            }
+            launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
             write_dump(path, &dump)?;
         }
 
@@ -417,18 +379,12 @@ fn build_entry(
         };
         let kernel = scratch.join("kernel.o");
         let admitted = match &launcher {
-            BuildLauncher::Stock(launcher) if launcher.uses_provider() => {
+            launcher if launcher.uses_provider() => {
                 crate::composite::scalars::admitted_provider_imports(module)
             }
-            BuildLauncher::Stock(launcher) if launcher.uses_snapshots() => {
-                crate::native_ssa::snapshot::admitted(module)
-            }
-            BuildLauncher::Stock(launcher) if launcher.uses_flat() => {
-                crate::native_ssa::launcher::flat::admitted(module)
-            }
-            BuildLauncher::Stock(launcher) if launcher.uses_text() => {
-                crate::native_ssa::text::admitted(module)
-            }
+            launcher if launcher.uses_snapshots() => crate::native_ssa::snapshot::admitted(module),
+            launcher if launcher.uses_flat() => crate::native_ssa::launcher::flat::admitted(module),
+            launcher if launcher.uses_text() => crate::native_ssa::text::admitted(module),
             _ => Vec::new(),
         };
         let start = Instant::now();
@@ -458,19 +414,7 @@ fn build_entry(
 
         let start = Instant::now();
         let metadata_object = scratch.join("metadata.o");
-        let (object, name, host_effects) = match launcher {
-            BuildLauncher::Stock(launcher) => {
-                let name = if launcher.uses_provider() {
-                    PROVIDER_COMPONENT
-                } else {
-                    LAUNCHER_COMPONENT
-                };
-                (launcher.object(), name, launcher.host_effects())
-            }
-            BuildLauncher::Tasks(launcher) => {
-                (launcher.object(), TASK_LAUNCHER_COMPONENT, Vec::new())
-            }
-        };
+        let object = launcher.object();
         let object = object.map_err(|e| stage("write metadata", &e))?;
         fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
         timings.metadata_write = start.elapsed();
@@ -500,21 +444,18 @@ fn build_entry(
             }
         };
         let mut report = report.map_err(|e| scratch_error("link", &e))?;
-        report.launcher = name;
-        report.host_effects = host_effects;
+        report.launcher = launcher_component;
+        report.host_effects = launcher.host_effects();
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };
     match mode {
-        Mode::Scalar => linked.with_native_ssa_launcher(|module, _, launcher| {
-            emit(module, BuildLauncher::Stock(launcher), &[])
-        })?,
-        Mode::Snapshot => linked.with_snapshot_launcher(|module, launcher| {
-            emit(module, BuildLauncher::Stock(launcher), &[])
-        })?,
-        Mode::Tasks => linked.with_task_launcher(|module, launcher| {
-            emit(module, BuildLauncher::Tasks(launcher), &[])
-        })?,
+        Mode::Scalar => {
+            linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher, &[]))?
+        }
+        Mode::Snapshot => {
+            linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
+        }
         Mode::Provider => {
             let ordered = linked.ordered_plan()?.ok_or_else(|| {
                 ExecutionFailure::unsupported_target(
@@ -523,14 +464,12 @@ fn build_entry(
                     "--native-effects requires an ordered host entry",
                 )
             })?;
-            ordered.with_standalone_provider(|module, launcher| {
-                emit(module, BuildLauncher::Stock(launcher), &[])
-            })?
+            ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Ordered | Mode::Fused => linked.with_native_launcher(
             mode == Mode::Fused,
             options.dump_ssa.is_some(),
-            |module, launcher, barriers| emit(module, BuildLauncher::Stock(launcher), barriers),
+            |module, launcher, barriers| emit(module, launcher, barriers),
         )?,
     }
 }

@@ -202,8 +202,8 @@ clauses in source order. A false clause fails at its own site. A checked
 failure inside a predicate keeps its operation and spans, becomes
 `predicate_evaluation`, and lists the clause as related. A call compares its
 parameters' declared lengths, checks `requires`, runs the body, compares the
-result's declared lengths and then checks `ensures`. `--native-snapshots` and
-the workers of `--native-tasks` still refuse scalar contracts.
+result's declared lengths and then checks `ensures`. `--native-snapshots`
+still refuses scalar contracts.
 
 See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for the supported signature and runtime profile, and for the effects that tasks

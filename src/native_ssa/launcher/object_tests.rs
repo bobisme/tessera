@@ -40,15 +40,10 @@ fn dispatch(out: &mut String, prefix: &str, functions: &[usize]) {
 
 fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
     let mut out = String::from(".text\n");
-    let name = if let Shim::Tasks(_) = shim {
-        "main"
-    } else {
-        "tessera_launcher_entry_v1"
-    };
+    let name = "tessera_launcher_entry_v1";
     write!(out, ".globl {name}\n.type {name},@function\n{name}:\n").unwrap();
     match shim {
         Shim::Entry(id) => writeln!(out, "  jmp tessera_fn_{id}").unwrap(),
-        Shim::Tasks(_) => out.push_str("  jmp tessera_task_launcher_main_v1\n"),
         Shim::Select(count) => dispatch(&mut out, "", &(0..count).collect::<Vec<_>>()),
     }
     writeln!(out, ".size {name},.-{name}").unwrap();
@@ -70,19 +65,6 @@ fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
         .unwrap();
     };
     const RODATA: &str = ".section .rodata\n.balign 8";
-    if let Shim::Tasks(count) = shim {
-        object(
-            RODATA,
-            "tessera_task_entry_count_v1",
-            format!(".quad {count}"),
-        );
-        let entries = (0..count).map(|id| format!(".long tessera_fn_{id}-.Lentries\n"));
-        object(
-            ".section .rodata\n.balign 4",
-            "tessera_task_entries_v1",
-            format!(".Lentries:\n{}", entries.collect::<String>()),
-        );
-    }
     let size = format!(".quad {}", metadata.len());
     object(RODATA, "tessera_launcher_metadata_size_v1", size);
     let bytes = metadata.iter().map(|byte| format!(".byte {byte}\n"));
@@ -204,9 +186,6 @@ fn written_objects_equal_assembled_objects() {
         Shim::Select(127),
         Shim::Select(128),
         Shim::Select(1000),
-        Shim::Tasks(0),
-        Shim::Tasks(1),
-        Shim::Tasks(9),
     ];
     for (at, shim) in shims.into_iter().enumerate() {
         for size in [0, 1, 7 + at, 256] {
@@ -232,17 +211,6 @@ fn written_and_assembled_objects_link_to_the_same_program() {
     let kernel = "#include <stdint.h>
 extern const uint64_t tessera_launcher_metadata_size_v1;
 extern const uint8_t tessera_launcher_metadata_v1[];
-#ifdef TASKS
-extern const uint64_t tessera_task_entry_count_v1;
-extern const int32_t tessera_task_entries_v1[];
-typedef int (*Entry)(const uint64_t *);
-#define ENTRY(i) ((Entry)((const char *)tessera_task_entries_v1 + tessera_task_entries_v1[i]))
-int tessera_fn_0(const uint64_t *a) { return *a + 1; }
-int tessera_fn_1(const uint64_t *a) { return *a + 10; }
-int tessera_task_launcher_main_v1(void) {
-    uint64_t a = 3; int n = tessera_task_entry_count_v1 != 2;
-    n |= ENTRY(0)(&a) != 4 || ENTRY(1)(&a) != 13;
-#else
 extern int tessera_launcher_entry_v1(const uint64_t *);
 int tessera_fn_0(const uint64_t *a) { return *a + 1; }
 int tessera_fn_1(const uint64_t *a) { return *a + 10; }
@@ -256,7 +224,6 @@ int main(void) {
     uint64_t b[][2] = {{0, 3}, {1, 3}, {2, 3}}; int want[] = {13, 4, 2};
     for (int i = 0; i < 3; i++) n |= tessera_task_entry_v1(b[i]) != want[i];
 #endif
-#endif
     return n | tessera_launcher_metadata_size_v1 != 5 | tessera_launcher_metadata_v1[4] != 9;
 }
 ";
@@ -267,7 +234,6 @@ int main(void) {
     for (shim, bodies, define) in [
         (Shim::Entry(1), Some(&[1, 0][..]), "-DENTRY"),
         (Shim::Select(2), None, "-DSELECT"),
-        (Shim::Tasks(2), None, "-DTASKS"),
     ] {
         checked(Command::new("cc").current_dir(root).args([
             "-c",

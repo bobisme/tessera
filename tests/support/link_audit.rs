@@ -160,7 +160,7 @@ impl<'a> Linked<'a> {
             |a: u64, name: &str| self.at.get(&a).is_some_and(|n| n.iter().any(|n| n == name));
         if code[0] == 0xe9 {
             let next = self.operand(address + 1) + 4;
-            for opening in ["tessera_launcher_entry_v1", "tessera_task_entry_v1", "main"] {
+            for opening in ["tessera_launcher_entry_v1", "tessera_task_entry_v1"] {
                 if named(address, opening) && named(next, opening) {
                     return Target::Address(next);
                 }
@@ -574,11 +574,7 @@ fn unchanged(image: &[u8], finished: &[u8]) {
     let load = || segments.iter().filter(|s| s.p_type(LE) == elf::PT_LOAD);
     for symbol in table.iter() {
         let name = table.symbol_name(LE, symbol).unwrap();
-        let opening = [
-            &b"main"[..],
-            b"tessera_launcher_entry_v1",
-            b"tessera_task_entry_v1",
-        ];
+        let opening = [&b"tessera_launcher_entry_v1"[..], b"tessera_task_entry_v1"];
         if opening.contains(&name) && symbol.st_size(LE) == 5 {
             let address = symbol.st_value(LE);
             let segment = load().rfind(|s| s.p_vaddr(LE) <= address).unwrap();
