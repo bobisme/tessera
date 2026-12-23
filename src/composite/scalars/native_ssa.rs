@@ -1322,6 +1322,9 @@ impl Plan {
         module: &mut Module,
     ) -> Result<Vec<extents::Check>, &'static str> {
         let step = &self.steps[index];
+        if extents::overclaims(self, index) {
+            return Err(extents::UNCOMPARED);
+        }
         let none = extents::Names::new();
         let mut checks = Vec::new();
         for demand in extents::demands(self, index) {

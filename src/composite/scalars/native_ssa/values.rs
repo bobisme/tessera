@@ -452,8 +452,13 @@ pub(super) fn operation<'a>(
             let Some(cell) = layouts.cell(input) else {
                 return Err(refuse(ITEMS));
             };
-            if !matches!(result, Kind::Result(ok, _) if same_state(&plan.slots[*seed], ok)) {
+            // The type of the step repeats the type of the seed. What the state
+            // becomes is in the type of the body.
+            let Kind::Result(next, _) = &plan.slots[body.result] else {
                 return Err(refuse(EXTENT));
+            };
+            if !same_state(&plan.slots[*seed], next) {
+                return Err(refuse(extents::UNCOMPARED));
             }
             Operation::Repeat(Repeat {
                 items: Some((cell, *item)),

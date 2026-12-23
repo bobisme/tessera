@@ -5,7 +5,10 @@
 //! an extent that a decision forgets is an internal error, never a program
 //! that ignores it.
 use super::{
-    super::{Kind, Plan, ScalarOp, TextOp, streams::StreamOp, tables::TableOp},
+    super::{
+        Kind, Plan, ScalarOp, TextOp, context, json::JsonOp, streams::StreamOp, sums::Sum,
+        tables::TableOp,
+    },
     aggregate::{Case, Shape},
     layouts::Layouts,
 };
@@ -15,6 +18,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(super) const REFUSED: &str = "this fixed extent cannot be compared at run time yet";
+pub(super) const UNCOMPARED: &str = "its type fixes a length that nothing compares (bn-138nh); pass the vector whose length is fixed through any(v) : Vec Int _ → Vec Int _ ← v, and the length is compared where a later type fixes it";
 const FORGOTTEN: &str = "internal error: a declared extent was neither proved nor compared";
 
 /// Ends the message of a site whose lanes are a length and its extent.
@@ -133,8 +137,10 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
             .collect(),
         ScalarOp::TryFold { seed, body, .. } => vec![Demand {
             slot: body.result,
-            actual: match result {
-                Kind::Result(ok, _) => ok,
+            // The type of the step holds the type of the seed, so it proves
+            // nothing about the state that the body returns.
+            actual: match &plan.slots[body.result] {
+                Kind::Result(next, _) => next,
                 other => other,
             },
             expected: Cow::Borrowed(&plan.slots[*seed]),
@@ -195,6 +201,110 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         | ScalarOp::LoopInput { .. }
         | ScalarOp::Transition { .. } => vec![],
     }
+}
+
+/// Whether the type of a step fixes an extent that neither the types of the
+/// values it returns prove nor the step compares.
+///
+/// Type inference lets an unknown extent stand where a type fixes one. Where
+/// branches meet, or where a tuple takes its type from a sibling, the type of
+/// the step can then promise a length that nobody compared (bn-138nh). The
+/// interpreter compares the value later, but [`demands`] takes the types of the
+/// slots as proof. So every step has to be honest: if the slots it reads are,
+/// its own slot is too.
+pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
+    let step = &plan.steps[index];
+    let result = &plan.slots[index + 1];
+    let slot = |id: usize| &plan.slots[id];
+    let returns = |id: usize| proves(result, slot(id));
+    let honest = match &step.op {
+        ScalarOp::Product(layout, _) => Kind::from_layout(layout, |&id| Some(slot(id).clone()))
+            .is_some_and(|actual| proves(result, &actual)),
+        // The items of a `Seq` are compared.
+        ScalarOp::Collection(items) => match result {
+            Kind::Dense(..) => result
+                .element()
+                .is_some_and(|item| items.iter().all(|&id| proves(&item, slot(id)))),
+            _ => true,
+        },
+        ScalarOp::Select { arms, .. } => arms.iter().all(|arm| returns(arm.result)),
+        ScalarOp::Match(_) => context::branch_results(&step.op).into_iter().all(returns),
+        // An error that returns early has the error type of the boundary.
+        ScalarOp::Boundary(block) => returns(block.result),
+        ScalarOp::Sum(op) => match (op, result, slot(step.src)) {
+            (&Sum::GetOr(other), _, Kind::Option(value) | Kind::Result(value, _)) => {
+                proves(result, value) && returns(other)
+            }
+            (Sum::Some, Kind::Option(value), actual)
+            | (Sum::Ok, Kind::Result(value, _), actual)
+            | (Sum::Err, Kind::Result(_, value), actual) => proves(value, actual),
+            (Sum::Propagate, _, Kind::Result(value, _)) => proves(result, value),
+            (Sum::None | Sum::Discard, ..) => true,
+            _ => false,
+        },
+        ScalarOp::Transition { .. } => match result {
+            Kind::Transition(state) => proves(state, slot(step.src)),
+            _ => false,
+        },
+        ScalarOp::Map { body, .. } => match result {
+            Kind::Seq(item) => proves(item, slot(body.result)),
+            _ => false,
+        },
+        ScalarOp::MapErr { mapper, .. } => match (result, slot(step.src)) {
+            (Kind::Result(ok, error), Kind::Result(actual, _)) => {
+                proves(ok, actual) && proves(error, slot(mapper.result))
+            }
+            _ => false,
+        },
+        // `demands` lists the value of a map entry. A key fixes no extent,
+        // because no dense value is hashable.
+        ScalarOp::Text(TextOp::Json(JsonOp::Push), [Some(value), _]) => match result {
+            Kind::Seq(item) => proves(item, slot(*value)),
+            _ => true,
+        },
+        // The type is the one that the function declares, which proves nothing
+        // here about the value that comes back.
+        ScalarOp::Recurse(..) => !fixes(result),
+        // `demands` lists what these return.
+        ScalarOp::Ascribe(..)
+        | ScalarOp::ToSeq
+        | ScalarOp::Construct(..)
+        | ScalarOp::RecordUpdate(_)
+        | ScalarOp::TryFold { .. }
+        | ScalarOp::Repeat(_)
+        | ScalarOp::Stream(_)
+        // `concurrency::uncompared` refuses a channel that fixes an extent.
+        | ScalarOp::Channel(..)
+        // These return their operand, a part of it, or a type of their own.
+        | ScalarOp::Argument(_)
+        | ScalarOp::Constant(..)
+        | ScalarOp::Field(_)
+        | ScalarOp::MatchProject(_)
+        | ScalarOp::Unary(_)
+        | ScalarOp::Binary(..)
+        | ScalarOp::Elementwise(..)
+        | ScalarOp::Text(..)
+        | ScalarOp::Interpolate(_)
+        | ScalarOp::Host(..)
+        | ScalarOp::Task(..)
+        | ScalarOp::TaskGroup(_)
+        | ScalarOp::Origin(_)
+        | ScalarOp::WithFile { .. }
+        | ScalarOp::ReadUpTo { .. }
+        | ScalarOp::ArrayCall(..)
+        | ScalarOp::Near { .. }
+        | ScalarOp::ExpectFailure { .. }
+        | ScalarOp::Contract { .. }
+        | ScalarOp::MapErrInput
+        | ScalarOp::ParSum
+        | ScalarOp::MapItem
+        | ScalarOp::FoldItem
+        | ScalarOp::FoldState
+        | ScalarOp::Logical { .. }
+        | ScalarOp::Chain(_)
+        | ScalarOp::LoopInput { .. } => true,
+    };
+    !honest
 }
 
 /// Whether a type fixes an extent at any depth.

@@ -11,7 +11,8 @@
 #[path = "support/packaged.rs"]
 mod packaged;
 
-use packaged::{Packaged, diagnostic, each, text};
+use packaged::{Packaged, call, diagnostic, each, text};
+use std::process::Command;
 
 /// An input and the failure it needs: an operation and part of its message,
 /// or nothing if the run succeeds.
@@ -386,6 +387,130 @@ main(k, xs) : Seq (Vec Int 2) × Seq (Vec Int _) → {ty} ← task.scope(run(k, 
         let mut program = packaged.program(name, source);
         program.effects = true;
         packaged.refuses(&program, ("", "[[[5,6]],[[1,2]]]"), ("channel", WHY));
+    });
+}
+
+/// The type of a step can fix a length that no value in it proves, and that
+/// nothing compares. Every program here gave a wrong result with exit code 0
+/// before it was refused (bn-138nh). The interpreter compares each of them.
+#[test]
+fn lengths_that_only_a_type_claims_are_refused() {
+    const WHY: &str = "its type fixes a length that nothing compares (bn-138nh); pass the vector whose length is fixed through any(v) : Vec Int _ → Vec Int _ ← v, and the length is compared where a later type fixes it";
+    const TWO: &str = "[[[1],[1,2]],[0,0],[7]]";
+    const ONE: &str = "[[[1]],[0,0],[7]]";
+    let main = |ty: &str, body: &str| {
+        format!("main(xs, z, q) : Seq (Vec Int _) × Vec Int 2 × Seq Int → {ty} ← {body}\n")
+    };
+    // The last item alone has the right length, so the result does too.
+    let state = |ty: &str, next: &str, seed: &str| {
+        main(
+            &format!("Result ({ty}) String"),
+            &format!(
+                "tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok({next}), {seed}, xs)"
+            ),
+        )
+    };
+    let pair = "Option (Seq Int, Vec Int 2)";
+    let shape = "shape [1] does not match expected [2]";
+    let cases = [
+        ("try", "tryFold", TWO, state("Vec Int 2", "x", "z")),
+        (
+            "try-option",
+            "tryFold",
+            TWO,
+            state("Option (Vec Int 2)", "Some(x)", "Some(z)"),
+        ),
+        (
+            "try-tuple",
+            "tryFold",
+            TWO,
+            state("(Int, Vec Int 2)", "(s.0 + 1, x)", "(0, z)"),
+        ),
+        (
+            "try-literal",
+            "tryFold",
+            TWO,
+            state("Vec Int 2", "x", "[0, 0]"),
+        ),
+        (
+            "try-items",
+            "tryFold",
+            "[[[[1]],[[1,2]]],[]]",
+            "main(xs, z) : Seq (Seq (Vec Int _)) × Seq (Vec Int 2) → Result (Seq (Vec Int 2)) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), z, xs)\n".into(),
+        ),
+        (
+            "if",
+            "if",
+            ONE,
+            main(pair, "if length(xs) = 0 then Some((q, z)) else Some((z, xs[0]))"),
+        ),
+        (
+            "match",
+            "match",
+            ONE,
+            main(
+                pair,
+                "\n  match length(xs)\n    0 → Some((q, z))\n    _ → Some((z, xs[0]))",
+            ),
+        ),
+        (
+            // A tuple takes its type from the map or fallback beside it.
+            "insert",
+            "literal",
+            "[[[1]],[]]",
+            "main(xs, m) : Seq (Vec Int _) × Map Int (Seq Int, Vec Int 2) → Int ← length(mapInsert(1, ([1], xs[0]), m))\n".into(),
+        ),
+        (
+            "fallback",
+            "literal",
+            "[[[1]],null]",
+            "main(xs, p) : Seq (Vec Int _) × Option (Seq Int, Vec Int 2) → (Seq Int, Vec Int 2) ← getOr(p, ([1], xs[0]))\n".into(),
+        ),
+        (
+            "sibling",
+            "literal",
+            ONE,
+            main("Int", "length([(q, z), ([1], xs[0])])"),
+        ),
+    ];
+    let packaged = Packaged::new();
+    each(&cases, |(name, operation, input, source)| {
+        let program = packaged.program(name, source);
+        let mut reference = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        let run = call(reference.arg("run").arg(&program.source).arg("-"), input);
+        assert!(!run.status.success(), "{name}: {run:?}");
+        assert!(text(&run.stderr).contains(shape), "{name}: {run:?}");
+        let good = input.replace("[1]", "[1,2]");
+        packaged.refuses(&program, ("", &good), (operation, WHY));
+    });
+}
+
+/// What the refusal advises.
+#[test]
+fn a_loose_length_is_compared_later() {
+    const ANY: &str = "any(v) : Vec Int _ → Vec Int _ ← v\n";
+    let packaged = Packaged::new();
+    let cases = [
+        (
+            "loose-state",
+            format!(
+                "{ANY}main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Result (Vec Int 2) String ← tryFold((s, x) ↦ if length(x) = 9 then Err(\"nine\") else Ok(x), any(z), xs)\n"
+            ),
+        ),
+        (
+            "loose-branch",
+            format!(
+                "{ANY}main(xs, z) : Seq (Vec Int _) × Vec Int 2 → Option (Seq Int, Vec Int 2) ← if length(xs) = 0 then Some(([1], any(z))) else Some((z, xs[length(xs) - 1]))\n"
+            ),
+        ),
+    ];
+    each(&cases, |(name, source)| {
+        let inputs: &[Input] = &[
+            ("[[],[0,0]]", None),
+            ("[[[1,2]],[0,0]]", None),
+            ("[[[1,2],[1]],[0,0]]", result("shape [1]")),
+        ];
+        check(&packaged, name, source, inputs, None);
     });
 }
 
