@@ -3,8 +3,9 @@ use tessera::{
     ExecutionFailure, FailureClass,
     modules::{
         Capability, Duration, EffectBindings, EffectGrants, EffectProvider, Instant, IoError,
-        Project, ProviderError, ScopedFile, Timestamp, VirtualClock, VirtualProvider,
+        OrderedPlan, Project, ProviderError, ScopedFile, Timestamp, VirtualClock, VirtualProvider,
     },
+    simulation::scheduler::SpawnPath,
 };
 
 const HEADER: &str = include_str!("fixtures/resources/header.tes");
@@ -539,6 +540,8 @@ struct Script {
     fail_release: bool,
     fail_print: Option<&'static str>,
     cancel_after_read: Option<&'static str>,
+    /// Pick the next task with this seed instead of in turn.
+    schedule: Option<u64>,
 }
 
 #[derive(Default)]
@@ -565,6 +568,19 @@ impl EffectProvider for ScriptedProvider {
                 | Capability::MonotonicClock
                 | Capability::Timer
         )
+    }
+
+    fn schedules_tasks(&self) -> bool {
+        self.0.borrow().script.schedule.is_some()
+    }
+
+    fn choose_task(&mut self, runnable: Vec<SpawnPath>) -> Result<usize, ExecutionFailure> {
+        let mut state = self.0.borrow_mut();
+        let seed = state.script.schedule.as_mut().unwrap();
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        Ok((*seed >> 33) as usize % runnable.len())
     }
 
     fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
@@ -678,6 +694,14 @@ fn run_script(
     let (_dir, entry) = fixture(source);
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let (outcome, events) = run_plan(&plan, script);
+    (outcome, events, entry)
+}
+
+fn run_plan(
+    plan: &OrderedPlan<'_>,
+    script: Script,
+) -> (Result<String, ExecutionFailure>, Vec<String>) {
     let grants = EffectGrants::default()
         .read("outer")
         .read("inner")
@@ -694,7 +718,196 @@ fn run_script(
         .run_entry(r#"["outer"]"#, false, &mut bindings)
         .map(|(output, _)| output);
     let events = std::mem::take(&mut state.borrow_mut().events);
-    (outcome, events, entry)
+    (outcome, events)
+}
+
+/// Tasks that are inside one `withFile` expression at the same time.
+const SHARED: &str = r#"use std.task as task
+use std.fs as fs
+use std.io (print)
+body(f) ←
+  first ← fs.readUpTo(1, f)?
+  _ ← task.yield()
+  rest ← fs.readUpTo(9, f)?
+  Ok((first, rest))
+hold(name) ← fs.withFile(name, ReadOnly, f ↦ body(f))
+kid(name, unit) ← hold(name)
+"#;
+
+#[test]
+fn tasks_inside_the_same_with_file_read_their_own_file() {
+    let grants = EffectGrants::default().read("outer").read("inner");
+    for main in [
+        r#"run(names, unit) ←
+  tickets ← map(name ↦ task.spawn(kid(name), ["fs.readFile"]), names)
+  map(ticket ↦ f"{task.join(ticket)}", tickets)
+main(names) : Seq String → Seq String ← task.scope(run(names))
+"#,
+        r#"main(names) : Seq String → Seq String ←
+  task.mapConcurrent(2, name ↦ f"{Some(hold(name))}", names, ["fs.readFile"])
+"#,
+    ] {
+        let (_dir, entry) = fixture(&format!("{SHARED}{main}"));
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        for reference in [false, true] {
+            let mut provider = VirtualProvider::default()
+                .with_file("outer", "abc")
+                .with_file("inner", "xy");
+            let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+            let raw = r#"[["outer","inner"]]"#;
+            let (value, _) = if reference {
+                plan.reference(raw, false, &mut bindings)
+            } else {
+                plan.run(raw, false, &mut bindings)
+            }
+            .unwrap();
+            assert_eq!(
+                value,
+                r#"⟨result: ["Some(Ok(([97], [98, 99])))", "Some(Ok(([120], [121])))"]⟩"#
+            );
+        }
+    }
+}
+
+/// How often each step of a file's life happened, and that it ended last.
+fn assert_closed_once(events: &[String], context: &str) {
+    for path in ["outer", "inner"] {
+        let own: Vec<_> = events
+            .iter()
+            .filter_map(|event| event.strip_prefix(path)?.strip_prefix(':'))
+            .collect();
+        let count = |name| own.iter().filter(|event| **event == name).count();
+        for name in ["join", "release"] {
+            assert_eq!(count(name), count("open"), "{context}: {events:?}");
+        }
+        assert!(count("open") <= 1, "{context}: {events:?}");
+        assert!(
+            own.is_empty() || own.ends_with(&["join", "release"]),
+            "{context}: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn files_in_the_same_with_file_close_once_when_tasks_succeed_fail_or_are_cancelled() {
+    // `n = 0` fails after the first yield: in the task that holds "outer", or
+    // in a third task while both others hold their file.
+    let source = |fails: &str| {
+        format!(
+            r#"{SHARED}risky(name, n, unit) ←
+  fs.withFile(name, ReadOnly, f ↦ step(name, n, f))
+step(name, n, f) ←
+  bytes ← fs.readUpTo(1, f)?
+  _ ← task.yield()
+  k ← if name = "outer" then quotient(1, n) else 1
+  _ ← discard(print(f"{{name}} went on"))
+  Ok(length(bytes) + k)
+third(n, unit) ←
+  _ ← task.yield()
+  quotient(1, n)
+run(path, n, unit) ←
+  rights ← ["fs.readFile", "io.stdout"]
+  tickets ← map(name ↦ task.spawn(risky(name, {fails}), rights), [path, "inner"])
+  other ← task.spawn(third(n), [])
+  results ← map(ticket ↦ f"{{task.join(ticket)}}", tickets)
+  (results, task.join(other))
+main(path) : String → (Seq String, Option Int) ← task.scope(run(path, length(path) - MINUS))
+"#
+        )
+    };
+    let cases = [
+        ("success", source("n").replace("MINUS", "4")),
+        ("own failure", source("n").replace("MINUS", "5")),
+        ("another task fails", source("1").replace("MINUS", "5")),
+    ];
+    for (name, source) in &cases {
+        let (_dir, entry) = fixture(source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        for fail_release in [false, true] {
+            for schedule in std::iter::once(None).chain((0..40).map(Some)) {
+                let context = format!("{name}, release fails {fail_release}, seed {schedule:?}");
+                let script = Script {
+                    fail_release,
+                    schedule,
+                    ..Script::default()
+                };
+                let (outcome, events) = run_plan(&plan, script);
+                assert_closed_once(&events, &context);
+                if *name == "success" {
+                    let closed = if fail_release { "Err(Denied)" } else { "Ok(2)" };
+                    assert_eq!(
+                        outcome.unwrap(),
+                        format!(r#"⟨result: (["Some({closed})", "Some({closed})"], Some(1))⟩"#),
+                        "{context}"
+                    );
+                    continue;
+                }
+                let failure = outcome.unwrap_err();
+                assert_eq!(failure.class, FailureClass::Arithmetic, "{context}");
+                if schedule.is_none() {
+                    // In turn: both files are open when the failure comes.
+                    assert_eq!(
+                        events[..4],
+                        ["outer:open", "outer:read", "inner:open", "inner:read"],
+                        "{context}"
+                    );
+                    let printed = events.iter().any(|event| event.starts_with("printed:"));
+                    assert!(!printed, "{context}: {events:?}");
+                    // A cancelled task still reports that its file failed to close.
+                    let text = failure.to_string();
+                    assert_eq!(text.contains("release"), fail_release, "{context}: {text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_error_is_located_by_the_files_around_it_not_by_another_tasks_file() {
+    let bare = "entry returned Err(Denied)";
+    let located = "tryPrint: Denied";
+    for (body, expected) in [
+        ("run(path, unit) ← joined(task.spawn(bad, rights()))", bare),
+        (
+            "run(path, unit) ←\n  _ ← task.spawn(kid(path), rights())\n  joined(task.spawn(bad, rights()))",
+            bare,
+        ),
+        // The task was started before the file was opened.
+        (
+            "run(path, unit) ←\n  ticket ← task.spawn(bad, rights())\n  fs.withFile(path, ReadOnly, f ↦ joined(ticket))",
+            bare,
+        ),
+        // The file encloses the scope of the task, at any depth.
+        (
+            "deep(unit) ← task.scope(unit ↦ joined(task.spawn(bad, rights())))\ninner(unit) ← joined(task.spawn(deep, rights()))\nrun(path, unit) ← fs.withFile(path, ReadOnly, f ↦ task.scope(inner))",
+            located,
+        ),
+        (
+            "run(path, unit) ← fs.withFile(path, ReadOnly, f ↦ task.both(bad, unit ↦ 1, rights()).0)",
+            located,
+        ),
+    ] {
+        let source = format!(
+            r#"{}rights() ← ["fs.readFile", "io.stdout"]
+bad(unit) ←
+  _ ← task.yield()
+  tryPrint("x")
+joined(ticket) ← getOr(task.join(ticket), Ok(()))
+{body}
+main(path) : String → Result Unit IOError ← task.scope(run(path))
+"#,
+            SHARED.replace("use std.io (print)", "use std.io (tryPrint)")
+        );
+        let script = Script {
+            fail_print: Some("x"),
+            ..Script::default()
+        };
+        let (outcome, events, _) = run_script(&source, script);
+        assert_closed_once(&events, body);
+        assert_eq!(outcome.unwrap_err().to_string(), expected, "{body}");
+    }
 }
 
 #[test]

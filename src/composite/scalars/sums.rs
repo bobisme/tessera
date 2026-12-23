@@ -273,7 +273,6 @@ impl Plan {
                 warnings: Vec::new(),
                 output: None,
                 provider: None,
-                files: Default::default(),
                 reference: false,
                 optimize: true,
                 worker: true,

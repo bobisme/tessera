@@ -263,6 +263,7 @@ impl Plan {
             };
             let id = run.tasks.next_scope;
             run.tasks.next_scope += 1;
+            run.tasks.mark_file_scope(id);
             if let Some(parent) = run.tasks.actor.running {
                 run.tasks.scope_parents.insert(id, parent);
             }
@@ -464,6 +465,7 @@ impl Plan {
     fn finish_group(id: u64, step: &Step, run: &mut Evaluation<'_, '_, '_>) -> Result<(), Exit> {
         let group = run.tasks.groups.remove(&id).unwrap();
         run.tasks.scope_parents.remove(&id);
+        run.tasks.file_scopes.remove(&id);
         if let Some(provider) = run.provider.as_deref_mut() {
             if let Some(timer) = group.deadline.and_then(|deadline| deadline.timer) {
                 provider.cancel_task_timer(timer);

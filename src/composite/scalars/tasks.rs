@@ -1,5 +1,5 @@
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
-use crate::modules::{Capability, Instant, SocketDeadline, SocketOwner, TaskOp};
+use crate::modules::{Capability, Instant, ScopedFile, SocketDeadline, SocketOwner, TaskOp};
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::{SleepRequest, Timer};
 use crate::task::{Path, Scope, Ticket};
@@ -94,6 +94,9 @@ struct Actor {
     owned_scope: Option<u64>,
     ceiling: Option<BTreeSet<Capability>>,
     group: Option<u64>,
+    /// Files open in this task's `withFile` callbacks, by scope position.
+    /// Another task may be inside the same callback.
+    files: BTreeMap<usize, Box<dyn ScopedFile>>,
 }
 
 #[derive(Default)]
@@ -105,6 +108,8 @@ pub(super) struct Tasks {
     active: usize,
     channels: Channels,
     timed_scopes: BTreeSet<u64>,
+    /// Scopes and groups opened inside a `withFile` callback.
+    file_scopes: BTreeSet<u64>,
     network_deadline: Option<SocketDeadline>,
     groups: BTreeMap<u64, groups::Group>,
     last_dispatched: Option<u64>,
@@ -127,6 +132,39 @@ impl Tasks {
 
     pub(super) fn in_task_scope(&self) -> bool {
         self.actor.owned_scope.is_some() || self.actor.running.is_some()
+    }
+
+    pub(super) fn open_file(&mut self, scope: usize, file: Box<dyn ScopedFile>) {
+        assert!(
+            self.actor.files.insert(scope, file).is_none(),
+            "duplicate live file scope"
+        );
+    }
+
+    pub(super) fn file(&mut self, scope: usize) -> &mut dyn ScopedFile {
+        let file = self.actor.files.get_mut(&scope);
+        file.expect("active file scope").as_mut()
+    }
+
+    pub(super) fn close_file(&mut self, scope: usize) -> Box<dyn ScopedFile> {
+        self.actor.files.remove(&scope).expect("active file scope")
+    }
+
+    /// Whether the running step is inside a `withFile` callback, its own or
+    /// one that encloses its task's scope. A file of any other task, which
+    /// may be open at the moment, does not count.
+    pub(super) fn in_file_scope(&self) -> bool {
+        !self.actor.files.is_empty()
+            || self
+                .actor
+                .running
+                .is_some_and(|(scope, _)| self.file_scopes.contains(&scope))
+    }
+
+    fn mark_file_scope(&mut self, id: u64) {
+        if self.in_file_scope() {
+            self.file_scopes.insert(id);
+        }
     }
 
     fn wake_timers(&mut self, timers: &[Timer]) {
@@ -463,6 +501,7 @@ impl Plan {
         run.tasks.active += 1;
         let id = run.tasks.next_scope;
         run.tasks.next_scope += 1;
+        run.tasks.mark_file_scope(id);
         let previous = run.tasks.actor.owned_scope.replace(id);
         if let Some(parent) = run.tasks.actor.running {
             run.tasks.scope_parents.insert(id, parent);
@@ -519,6 +558,7 @@ impl Plan {
         let mut cleanup = Self::drain_cancelled(id, step, run);
         let scope = run.tasks.scopes.remove(&id).unwrap();
         run.tasks.scope_parents.remove(&id);
+        run.tasks.file_scopes.remove(&id);
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.close_scope_sockets(id);
         }

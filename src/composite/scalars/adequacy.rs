@@ -401,7 +401,6 @@ impl Plan {
             warnings: vec![],
             output: None,
             provider: None,
-            files: BTreeMap::new(),
             reference: true,
             optimize: false,
             tasks: tasks::Tasks::default(),

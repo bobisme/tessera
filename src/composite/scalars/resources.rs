@@ -193,8 +193,8 @@ pub(super) fn eval_read(
     };
     let limit = read_count(step, count)?;
     let provider = run.provider.as_deref_mut().expect("explicit provider");
-    let file = run.files.get_mut(&scope).expect("active file scope");
-    match provider.read_file(file.as_mut(), limit) {
+    let file = run.tasks.file(scope);
+    match provider.read_file(file, limit) {
         Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
         Err(error) => provider_error(step, "readUpTo", error),
     }
@@ -229,12 +229,9 @@ impl Plan {
             Ok(file) => file,
             Err(error) => return provider_error(step, "withFile.acquire", error),
         };
-        assert!(
-            run.files.insert(scope, file).is_none(),
-            "duplicate live file scope"
-        );
+        run.tasks.open_file(scope, file);
         let result = self.eval_boundary::<RECORD>(body, run, record);
-        let file = run.files.remove(&scope).expect("active file scope");
+        let file = run.tasks.close_file(scope);
         let provider = run.provider.as_deref_mut().expect("explicit provider");
         finish_file(
             step,

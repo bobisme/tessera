@@ -6,7 +6,7 @@ use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
 use crate::modules::{
     Capability, ChannelOp, EffectBindings, EffectGrants, HostOp, ProviderError, ProviderSignature,
-    ScopedFile, TaskOp, provider_grant_denied, time_values,
+    TaskOp, provider_grant_denied, time_values,
 };
 use crate::observe::{
     Progress,
@@ -1715,7 +1715,6 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     warnings: Vec<String>,
     output: Option<String>,
     provider: Option<&'provider mut EffectBindings<'grants>>,
-    files: BTreeMap<usize, Box<dyn ScopedFile>>,
     reference: bool,
     optimize: bool,
     tasks: tasks::Tasks,
@@ -3661,7 +3660,7 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     failure
                 })?;
-                resources::locate_modeled(&mut scalar, step, op.name(), !run.files.is_empty());
+                resources::locate_modeled(&mut scalar, step, op.name(), run.tasks.in_file_scope());
                 Ok(scalar)
             }
             ScalarOp::Task(op, body) => {
@@ -4373,7 +4372,6 @@ impl Plan {
             warnings: self.lints.clone(),
             output: inspect.then(String::new),
             provider,
-            files: BTreeMap::new(),
             reference: mode.reference || mode.limits.enabled(),
             optimize,
             tasks: tasks::Tasks::default(),
