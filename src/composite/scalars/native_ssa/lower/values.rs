@@ -279,7 +279,8 @@ impl<'a> Lowering<'a> {
 
     /// Run the body once per item or count. The header and the exit are joins:
     /// each iteration hands an independent owner of every state lane to the
-    /// next, and the owners it replaces end with the iteration.
+    /// next, and the owners it replaces end with the iteration. A scan also
+    /// copies each state into its output, an owner older than the loop.
     fn repeat(
         &mut self,
         builder: &mut Builder<'_>,
@@ -300,7 +301,20 @@ impl<'a> Lowering<'a> {
             let negative = one(builder, *block, negative, metadata)?;
             guard(builder, block, negative, site, metadata)?;
         }
-        let exit = self.begin_join(builder, shape.types(), copy, metadata)?;
+        let output = match (spec.output, spec.items) {
+            (Some(storage), Some((cell, _))) => {
+                let count = self.item_count(builder, *block, source, cell, metadata)?;
+                let owner = self.allocate_items(builder, block, storage, count, metadata)?;
+                Some((storage, owner))
+            }
+            _ => None,
+        };
+        let results = if output.is_some() {
+            vec![]
+        } else {
+            shape.types()
+        };
+        let exit = self.begin_join(builder, results, copy, metadata)?;
         let mut types = vec![Type::I64];
         types.extend(state.types());
         let header = self.begin_join(builder, types, copy, metadata)?;
@@ -352,7 +366,11 @@ impl<'a> Lowering<'a> {
         } else {
             (spec.advance == Advance::Try).then_some(&ok)
         };
-        let result = finish(builder, done, last, current)?;
+        let result = if output.is_some() {
+            vec![]
+        } else {
+            finish(builder, done, last, current)?
+        };
         self.enter_join(builder, done, &exit, result, None, metadata)?;
         self.collection_owners.clone_from(&owners);
 
@@ -430,6 +448,11 @@ impl<'a> Lowering<'a> {
                 }
             }
         };
+        if let Some(((cell, _, refused), owner)) = output {
+            let sites = [refused, spec.invalid];
+            let to = (owner, cell);
+            self.store_state(builder, &mut work, to, lane, state, &next, sites, metadata)?;
+        }
         let step = int(builder, work, 1, metadata)?;
         // The header proved lane < count, so lane + 1 cannot wrap.
         let mut back = vec![one(builder, work, Op::WrapAdd(lane, step), metadata)?];
@@ -439,7 +462,38 @@ impl<'a> Lowering<'a> {
         // Header parameters dominate the exit.
         self.rebind_collection_owners(owners[..exit.owners].iter().map(|&(_, owner)| owner));
         *block = exit.block;
-        self.finish_join(builder, exit)
+        let result = self.finish_join(builder, exit)?;
+        Ok(output.map_or(result, |(_, owner)| vec![self.collection_owners[owner].1]))
+    }
+
+    /// Copy the state of a scan into item `lane` of its output.
+    #[allow(clippy::too_many_arguments)]
+    fn store_state(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        to: (usize, Cell),
+        lane: ValueId,
+        state: &Shape,
+        values: &[ValueId],
+        [refused, invalid]: [SiteId; 2],
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        let Cell::Row(row) = to.1 else {
+            return self.store_values(builder, block, to, lane, values, invalid, metadata);
+        };
+        let shape = self.layouts().shape(row);
+        let values = Emit {
+            builder,
+            block: *block,
+            metadata,
+        }
+        .widen(state, shape, values)?;
+        let output = self.collection_owners[to.0].1;
+        let sites = [refused, invalid];
+        self.write_lanes(
+            builder, block, output, shape, 0, lane, &values, sites, metadata,
+        )
     }
 
     /// Continue in a new block while `go` holds, and otherwise in `stop`.

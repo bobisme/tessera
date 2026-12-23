@@ -113,15 +113,9 @@ impl Lowering<'_> {
         let metadata = &metadata;
         let invalid = spec.invalid_cursor;
         let output = if let Some((cell, allocate, site)) = spec.output {
-            let mut count = self.item_count(builder, *block, source_slot, spec.cell, metadata)?;
-            if cell == Cell::Pair {
-                count = scaled(builder, block, count, 2, site, metadata)?;
-            }
-            let owner = if let Cell::Row(row) = cell {
-                self.allocate_rows(builder, block, row, count, site, metadata)?
-            } else {
-                self.allocate(builder, block, allocate, site, count, metadata)?
-            };
+            let count = self.item_count(builder, *block, source_slot, spec.cell, metadata)?;
+            let storage = (cell, allocate, site);
+            let owner = self.allocate_items(builder, block, storage, count, metadata)?;
             Some((cell, owner, site))
         } else {
             None
@@ -195,6 +189,25 @@ impl Lowering<'_> {
             },
         )?;
         Ok(output.map_or_else(|| end[0], |(_, owner, _)| self.collection_owners[owner].1))
+    }
+
+    /// Allocate a sequence of `count` items and return its owner index.
+    pub(super) fn allocate_items(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        (cell, allocate, refused): (Cell, FunctionId, SiteId),
+        mut count: ValueId,
+        metadata: &Metadata,
+    ) -> Result<usize, Error> {
+        if cell == Cell::Pair {
+            count = scaled(builder, block, count, 2, refused, metadata)?;
+        }
+        if let Cell::Row(row) = cell {
+            self.allocate_rows(builder, block, row, count, refused, metadata)
+        } else {
+            self.allocate(builder, block, allocate, refused, count, metadata)
+        }
     }
 
     /// The number of logical items in the span of `slot`.

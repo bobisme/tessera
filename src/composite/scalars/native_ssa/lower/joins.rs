@@ -22,6 +22,13 @@ use crate::native_ssa::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+thread_local! {
+    /// Let regions take the owners that `hold` keeps for the next iteration.
+    pub(in crate::composite::scalars::native_ssa) static MISS_HOLDS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone)]
 pub(super) struct Join {
     pub(super) block: BlockId,
@@ -96,6 +103,10 @@ impl<'a> Lowering<'a> {
     /// Keep the first `owners` owners in place until `unhold`.
     pub(super) fn hold(&mut self, owners: usize) -> usize {
         let floor = self.ownership.floor;
+        #[cfg(test)]
+        if MISS_HOLDS.get() {
+            return floor;
+        }
         self.ownership.floor = floor.max(owners);
         floor
     }

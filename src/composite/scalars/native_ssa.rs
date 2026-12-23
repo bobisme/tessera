@@ -624,7 +624,7 @@ impl Plan {
                     )
                 };
                 let narrow_loop = matches!(&step.op, ScalarOp::Repeat(repeat)
-                    if matches!(repeat.kind, Repetition::Fold)
+                    if matches!(repeat.kind, Repetition::Fold | Repetition::Scan)
                         && repeat.state.is_some_and(|slot| self.slots[slot] == Kind::INT))
                     && !sequence::arguments_inside_step(self, step);
                 let value_op = if rows_op.is_none() && table_op.is_none() && !narrow_loop {

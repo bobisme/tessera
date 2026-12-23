@@ -145,6 +145,8 @@ pub(super) struct Repeat<'a> {
     pub(super) advance: Advance,
     /// Exhausting the count returns Err(state) and stopping returns Ok(state).
     pub(super) fuel: bool,
+    /// Where a scan stores each state: the cell, and what allocates them.
+    pub(super) output: Option<(Cell, FunctionId, SiteId)>,
     pub(super) body: &'a Block,
     pub(super) invalid: SiteId,
 }
@@ -481,6 +483,7 @@ pub(super) fn operation<'a>(
                 state: Some((*state, *seed)),
                 advance: Advance::Try,
                 fuel: false,
+                output: None,
                 body,
                 invalid: invalid(module)?,
             })
@@ -489,6 +492,7 @@ pub(super) fn operation<'a>(
             if matches!(
                 repeat.kind,
                 Repetition::Fold
+                    | Repetition::Scan
                     | Repetition::Iterate
                     | Repetition::FoldWhile
                     | Repetition::LoopFuel
@@ -513,12 +517,21 @@ pub(super) fn operation<'a>(
                 let cell = layouts.cell(input).ok_or_else(|| refuse(ITEMS))?;
                 (Some((cell, repeat.item.expect("typed loop item"))), None)
             };
+            let output = if repeat.kind == Repetition::Scan {
+                let cell = layouts.cell(result).ok_or_else(|| refuse(STATES))?;
+                let (allocate, refused) =
+                    sequence::storage(cell, step, origin, layouts, module, contracts)?;
+                Some((cell, allocate, refused))
+            } else {
+                None
+            };
             Operation::Repeat(Repeat {
                 items,
                 negative,
                 state,
                 advance,
                 fuel: repeat.kind == Repetition::LoopFuel,
+                output,
                 body: &repeat.body,
                 invalid: invalid(module)?,
             })
@@ -542,6 +555,8 @@ pub(super) fn operation<'a>(
 
 const ITEMS: &str =
     "loops traverse Seq values of Int, Bool, Rune, String or pairs of Int, Rune and String";
+
+const STATES: &str = "native builds cannot store the states of this scan in a sequence";
 
 /// Whether the step joins values from several paths, so that each owned lane
 /// of its result, or of its loop state, needs an independent owner.

@@ -22,6 +22,8 @@ mod effects;
 mod elementwise;
 mod extents;
 mod joins;
+#[cfg(test)]
+pub(super) use joins::MISS_HOLDS;
 mod matrices;
 mod moves;
 mod rows;

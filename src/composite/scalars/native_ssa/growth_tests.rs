@@ -409,6 +409,63 @@ fn a_missed_read_refuses_the_build() {
     assert!(accepted.is_empty(), "{}", accepted.join("\n"));
 }
 
+/// A step that took an owner from outside its loop would leave the next
+/// iteration a dead or changed value. `hold` prevents that. Without it, the
+/// back edge lacks an owner that the loop was entered with, and storage
+/// verification has to refuse the program. A step whose result is the outer
+/// owner itself copies it with or without a hold.
+#[test]
+fn a_loop_step_that_takes_an_outer_owner_is_refused() {
+    let owners = "  a ← one(n)\n  t ← f\"{n} outer\"\n  m ← c.mapFromEntries([(n, one(1))])\n";
+    let lower = |expr: &str, holds: bool| {
+        super::lower::MISS_HOLDS.set(!holds);
+        let result = lowered(&format!("main(n) : Int → Int ←\n{owners}  {expr}\n"));
+        super::lower::MISS_HOLDS.set(false);
+        result
+    };
+    for expr in [
+        "length(fold((s, x) ↦ a, none(), [n, 2]))",
+        "length(scan((s, x) ↦ a, none(), [n, 2]))",
+        "length(scan((s, x) ↦ (a, a), (none(), none()), [n, 2]))",
+    ] {
+        let held = lower(expr, true).unwrap();
+        assert_eq!(lower(expr, false), Ok(held), "{expr}");
+    }
+    let mut accepted = Vec::new();
+    for expr in [
+        // An update in place: a list, a text and a table.
+        "fold((s, x) ↦ s + length(seq.append(a, one(x))), 0, [n, 2])",
+        "length(fold((s, x) ↦ seq.append(a, one(x)), none(), [n, 2]))",
+        "length(fold((s, x) ↦ f\"{t}{x}\", \"\", [n, 2]))",
+        "length(fold((s, x) ↦ c.mapInsert(x, none(), m), c.mapFromEntries([(0, none())]), [n, 2]))",
+        "length(scan((s, x) ↦ seq.append(a, one(x)), none(), [n, 2]))",
+        "length(scan((s, x) ↦ s + length(seq.append(a, one(x))), 0, [n, 2]))",
+        "length(scan((s, x) ↦ f\"{t}{x}\", \"\", [n, 2]))",
+        "length(scan((s, x) ↦ c.mapInsert(x, none(), m), c.mapFromEntries([(0, none())]), [n, 2]))",
+        // The owner itself becomes the state in one arm.
+        "length(fold((s, x) ↦ if x > 1 then a else s, none(), [n, 2]))",
+        "length(scan((s, x) ↦ if x > 1 then a else s, none(), [n, 2]))",
+        // A value moves out of an outer table and back.
+        "fold((s, x) ↦ s + length(c.mapInsert(n, seq.append(c.mapGet(n, m), one(x)), m)), 0, [n, 2])",
+        "length(scan((s, x) ↦ (x, length(c.mapInsert(n, seq.append(c.mapGet(n, m), one(x)), m))), (0, 0), [n, 2]))",
+        // The other loops.
+        "length(iterate(s ↦ seq.append(a, one(length(s))), n, none()))",
+        "length(map(x ↦ seq.append(a, one(x)), [n, 2]))",
+    ] {
+        if let Err(refusal) = lower(expr, true) {
+            panic!("{expr}\n{refusal}");
+        }
+        match lower(expr, false) {
+            Ok(_) => accepted.push(expr),
+            Err(refusal) => assert!(
+                refusal.contains("incoming edges disagree on live owners"),
+                "{expr}\n{refusal}"
+            ),
+        }
+    }
+    assert!(accepted.is_empty(), "{}", accepted.join("\n"));
+}
+
 /// Neither joins nor failures multiply with the owners that live across them.
 #[test]
 fn code_size_adds_owners_and_branches() {
