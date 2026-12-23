@@ -444,7 +444,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<BlockId, Error> {
         let mut next = 0;
         while let Some(&index) = statements.get(next) {
-            if let Some(group) = self.joined_loops(&statements[next..]) {
+            if let Some(group) = self.joined_loops(&statements[next..], &range) {
                 let members = &statements[next..next + group.length];
                 next += group.length;
                 block = self.join_loops(builder, block, group, members)?;

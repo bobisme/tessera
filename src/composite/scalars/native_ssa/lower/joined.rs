@@ -18,6 +18,7 @@ use crate::native_ssa::{
     BlockId, Constant, Edge, Error, FunctionId, Math, Op, SiteId, Terminator, ValueId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Bodies are written twice, so bound what a group may repeat.
@@ -27,6 +28,8 @@ const MAX_STEPS: usize = 128;
 pub(super) struct State {
     /// Set while the separate loops of a group are written.
     separate: bool,
+    /// Set while the joined loop is written.
+    pub(super) inside: bool,
     /// Steps that read a sequence of the group at the current item.
     reads: BTreeMap<usize, usize>,
     /// The current item of each sequence of the group.
@@ -89,8 +92,12 @@ pub(super) struct Group<'a> {
 
 impl<'a> Lowering<'a> {
     /// The loops that start these statements and can join, if there are two.
-    pub(super) fn joined_loops(&mut self, statements: &[usize]) -> Option<Group<'a>> {
-        if self.joined.separate || self.snapshots.is_some() || !self.joined.reads.is_empty() {
+    pub(super) fn joined_loops(
+        &mut self,
+        statements: &[usize],
+        range: &Range<usize>,
+    ) -> Option<Group<'a>> {
+        if self.joined.separate || self.joined.inside || self.snapshots.is_some() {
             return None;
         }
         let mut constants = Vec::new();
@@ -107,6 +114,10 @@ impl<'a> Lowering<'a> {
         for (at, &index) in statements.iter().enumerate() {
             let step: &'a Prepared<'a> = &self.steps[index];
             if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
+                break;
+            }
+            // The last step of a called body can be a loop.
+            if self.shared_at(index, range).is_some() || self.closure_at(index, range).is_some() {
                 break;
             }
             if self.constant_int(index + 1).is_some() {
@@ -299,6 +310,10 @@ impl<'a> Lowering<'a> {
             if step.meter.is_some() || !step.checks.is_empty() || step.warn.is_some() {
                 return None;
             }
+            // A failure in a call would not leave for the separate loops.
+            if self.closure_at(index, &body.steps).is_some() {
+                return None;
+            }
             match step.op {
                 Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(sequence::Operation::Index { offset, .. })
@@ -404,6 +419,7 @@ impl<'a> Lowering<'a> {
         let owners = self.collection_owners.clone();
         let separate = builder.block(&[], metadata.clone())?;
         self.joined.reads = reads;
+        self.joined.inside = true;
         builder.redirect(Some(separate));
         let ends = self.counted_loop(
             builder,
@@ -432,6 +448,7 @@ impl<'a> Lowering<'a> {
             },
         )?;
         builder.redirect(None);
+        self.joined.inside = false;
         self.joined.reads.clear();
         self.joined.current.clear();
         let mut ends = ends.into_iter();

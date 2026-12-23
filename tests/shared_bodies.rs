@@ -383,6 +383,52 @@ impl Random {
     }
 }
 
+/// Loops that run as one leave for the separate loops at any failure, because
+/// an earlier loop may fail at a later item. A shared body in such a loop has to
+/// do the same. A body with a loop is a call among loops.
+#[test]
+fn joined_loops_around_shared_bodies_keep_the_first_failure() {
+    let inside = format!(
+        "part(x, d) : Int × Int → Int ←
+  y ← {}
+  quotient(y, x)
+main(xs, s) : Seq Int × String → (Int, String) ←
+  a ← map(x ↦ x + 1, xs)
+  b ← map(x ↦ part(x - 1, 1) + part(x - 1, 2), a)
+  (fold((t, x) ↦ t + x, 0, b), s)
+",
+        work("d")
+    );
+    let max = i64::MAX;
+    // The first map overflows at the second item, the next one divides by zero
+    // at the first.
+    let both = format!("[[0,{max}],\"s\"]");
+    let cases = [
+        ("[[1,2],\"s\"]", &[][..]),
+        (both.as_str(), &[5]),
+        ("[[1,0],\"s\"]", &[3, 6]),
+        ("[[],\"s\"]", &[]),
+    ];
+    compare("inside", &inside, false, 2, &cases);
+    let last = format!(
+        "total(xs, d) : Seq Int × Int → Int ←
+  y ← {}
+  fold((t, x) ↦ t + x * y, 0, xs)
+main(xs, s) : Seq Int × String → (Int, Int, Int, String) ←
+  n ← length(s)
+  m ← n + 1
+  c ← fold((t, x) ↦ t + x, 0, xs)
+  a ← total(xs, n)
+  b ← total(xs, m)
+  (a, b, c, s)
+",
+        work("d")
+    );
+    let large = format!("[[{max}],\"s\"]");
+    let cases = [("[[1,2],\"s\"]", &[][..]), (large.as_str(), &[3])];
+    compare("last", &last, false, 2, &cases);
+}
+
 /// Programs from fixed seeds. The heap checker finds a block that is freed
 /// twice or read after its release.
 #[test]

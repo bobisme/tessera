@@ -114,7 +114,12 @@ impl<'a> Lowering<'a> {
             .any(|&(_, owner)| owner == value)
     }
 
+    /// The call that a body uses here. A joined loop expands every body, because
+    /// a failure in a call would not leave for the separate loops.
     pub(super) fn shared_at(&self, index: usize, range: &Range<usize>) -> Option<&'a Call> {
+        if self.joined.inside {
+            return None;
+        }
         self.shared?.at(index + 1, range, &self.expanded)
     }
 
