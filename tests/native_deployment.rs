@@ -13,6 +13,8 @@ use tessera::{composite::NativePlan, modules::Project};
 
 #[path = "support/clean_cpu.rs"]
 mod clean_cpu;
+#[path = "support/contract_programs.rs"]
+mod contract_programs;
 
 fn cli(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -641,123 +643,25 @@ main(count) : Int → Result Bytes IOError ←
 fn contract_cases(isolated: bool) {
     let build = tempfile::tempdir().unwrap();
     let root = build.path();
-    for (name, source) in [
-        (
-            "register.tes",
-            include_str!("../examples/replicated-register.tes"),
-        ),
-        (
-            "contractChecks.tes",
-            include_str!("fixtures/native-deployment/contractChecks.tes"),
-        ),
-        (
-            "contracts.tes",
-            include_str!("fixtures/native-deployment/contracts.tes"),
-        ),
-        (
-            "ordered.tes",
-            include_str!("fixtures/native-deployment/contracts-effects.tes"),
-        ),
-        ("entry.tes", include_str!("fixtures/result-contracts.tes")),
-        (
-            "scalars.tes",
-            include_str!("fixtures/native-deployment/scalarContracts.tes"),
-        ),
-    ] {
-        fs::write(root.join(name), source).unwrap();
-    }
-    let initial = json!({"version": 1, "value": "first"});
-    let latest = json!({"version": 2, "value": "second"});
-    let delivery = |replica, incoming: &Value| json!({"replica": replica, "incoming": incoming});
-    let deliveries = [
-        delivery(0, &latest),
-        delivery(1, &latest),
-        delivery(1, &initial),
-        delivery(2, &latest),
-        delivery(2, &latest),
-    ];
-    let register_cases = [
-        json!([initial, latest, deliveries, true]),
-        json!([initial, latest, deliveries[..3], true]),
-        json!([initial, latest, deliveries[..3], false]),
-        json!([
-            initial,
-            latest,
-            [delivery(0, &json!({"version": 1, "value": "conflict"}))],
-            true
-        ]),
-        json!([initial, latest, [delivery(3, &latest)], true]),
-    ]
-    .map(|value| value.to_string());
-    let checked = [
-        ("6", None),
-        ("-1", Some(("precondition", "requires", 6))),
-        ("2", Some(("precondition", "requires", 7))),
-        ("0", Some(("postcondition", "ensures", 9))),
-        ("3", Some(("postcondition", "ensures", 10))),
-        ("4", Some(("predicate_evaluation", "quotient", 2))),
-        ("5", Some(("arithmetic", "quotient", 13))),
-        (
-            "9223372036854775807",
-            Some(("predicate_evaluation", "add", 8)),
-        ),
-    ];
+    contract_programs::write(root);
     let deployment = tempfile::tempdir().unwrap();
     let mut groups = Vec::new();
-    for (name, ordered, inputs) in [
-        (
-            "register.tes",
-            false,
-            &[
-                (register_cases[0].as_str(), None),
-                (register_cases[1].as_str(), None),
-                (register_cases[2].as_str(), None),
-                (
-                    register_cases[3].as_str(),
-                    Some(("returned_error", "result", 35)),
-                ),
-                (
-                    register_cases[4].as_str(),
-                    Some(("returned_error", "result", 35)),
-                ),
-            ][..],
-        ),
-        ("contracts.tes", false, &checked),
-        ("ordered.tes", true, &checked),
-        (
-            "entry.tes",
-            true,
-            &[
-                ("6", None),
-                ("-1", Some(("precondition", "requires", 10))),
-                ("0", Some(("returned_error", "result", 8))),
-                ("4", Some(("predicate_evaluation", "quotient", 12))),
-            ],
-        ),
-        (
-            "scalars.tes",
-            false,
-            &[
-                ("0", None),
-                ("-1", Some(("precondition", "requires", 10))),
-                ("8", Some(("precondition", "requires", 4))),
-                ("4", Some(("arithmetic", "quotient", 6))),
-                ("5", Some(("postcondition", "ensures", 5))),
-                ("3", Some(("postcondition", "ensures", 11))),
-                ("1", Some(("predicate_evaluation", "quotient", 12))),
-            ],
-        ),
-    ] {
+    for contract_programs::Program {
+        name,
+        ordered,
+        cases,
+    } in contract_programs::programs()
+    {
         let binary = deployment.path().join(name.trim_end_matches(".tes"));
         let report = inventory(root, name, binary.to_str().unwrap());
         assert_eq!(report["external_services"], json!([]));
         assert_eq!(report["storage"], json!([]));
-        let cases = inputs
-            .iter()
-            .map(|&(input, expected)| {
+        let cases = cases
+            .into_iter()
+            .map(|(input, expected)| {
                 let reference = run(
                     cli(root, &["run", name, "--json"]).args(ordered.then_some("--stdout")),
-                    input,
+                    &input,
                 );
                 (input, expected, reference)
             })
@@ -779,7 +683,7 @@ fn contract_cases(isolated: bool) {
             };
             let native = run(
                 command.arg("--json").args(ordered.then_some("--stdout")),
-                input,
+                &input,
             );
             assert_eq!(
                 native.status.code(),
@@ -804,23 +708,8 @@ fn contract_cases(isolated: bool) {
             } else {
                 assert!(native.status.success(), "{name}: {input}\n{native:?}");
             }
-            if name == "ordered.tes" {
-                let stdout = if expected.is_none() {
-                    "after\n⟨result: Ok(2)⟩\n".as_bytes()
-                } else {
-                    b""
-                };
-                assert_eq!(native.stdout, stdout);
-            }
-            if name == "entry.tes" && expected.is_some() {
-                assert_eq!(
-                    native.stdout,
-                    if input == "-1" {
-                        b""
-                    } else {
-                        b"before\n".as_slice()
-                    }
-                );
+            if let Some(stdout) = contract_programs::stdout(name, &input, expected.is_some()) {
+                assert_eq!(native.stdout, stdout.as_bytes(), "{name}: {input}");
             }
         }
     }

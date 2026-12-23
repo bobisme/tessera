@@ -3,6 +3,8 @@
 #[path = "support/clean_cpu.rs"]
 #[allow(dead_code)]
 mod clean_cpu;
+#[path = "support/contract_programs.rs"]
+mod contract_programs;
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
@@ -1250,4 +1252,76 @@ fn provider_build(root: &Path, backend: &str, name: &str) -> Output {
         ]),
         b"",
     )
+}
+
+/// The packaged counterpart of `native_contracts_clean_cpu_namespace`: neither
+/// the build nor the run sees Rust, and the run sees no source.
+#[test]
+#[ignore = "release gate: requires bubblewrap, private namespaces, tessera-llvm and native-cranelift"]
+fn contract_programs_are_isolated_for_both_backends() {
+    assert!(
+        cfg!(feature = "native-cranelift"),
+        "release gate requires --features native-cranelift; refusing a zero-coverage run"
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["inputs", "runtime", "output"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    toolbin(root);
+    contract_programs::write(&root.join("inputs"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
+    let requirement = distribution::build_shared(&root.join("runtime"), &source, "cc").unwrap();
+    fs::write(root.join("requirement.json"), requirement).unwrap();
+    for program in contract_programs::programs() {
+        let (name, ordered) = (program.name, program.ordered);
+        let fixture = name.trim_end_matches(".tes");
+        let (flags, launcher): (&[&str], _) = if ordered {
+            (&["--native-effects"], "native-provider-v1")
+        } else {
+            (&[], "native-launcher-v1")
+        };
+        let binaries = ["cranelift", "llvm"].map(|backend| {
+            let build = traced_profile(root, backend, fixture, "", flags);
+            let report: Value = serde_json::from_slice(&build.stdout).unwrap();
+            let binary = root.join("output").join(format!("{backend}-{fixture}"));
+            let elf =
+                inventory_with_launcher(&binary, backend, &report, launcher, &["cpu-core-v1"]);
+            (backend, binary, elf)
+        });
+        for (input, expected) in program.cases {
+            let options = ["--json"].into_iter().chain(ordered.then_some("--stdout"));
+            let mut reference = build_sandbox(root);
+            reference.args(["/compiler/tessera", "run", &format!("/inputs/{name}")]);
+            let reference = run(reference.args(options.clone()), input.as_bytes());
+            let failure = expected.map(|(class, operation, line)| {
+                let failure: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                assert_eq!(failure["class"], class, "{name}: {input}");
+                assert_eq!(failure["operation"], operation, "{name}: {input}");
+                assert_eq!(failure["declaration"]["line"], line, "{name}: {input}");
+                failure
+            });
+            assert_eq!(
+                reference.status.success(),
+                failure.is_none(),
+                "{name}: {input}"
+            );
+            if let Some(stdout) = contract_programs::stdout(name, &input, failure.is_some()) {
+                assert_eq!(reference.stdout, stdout.as_bytes(), "{name}: {input}");
+            }
+            for (backend, binary, elf) in &binaries {
+                let mut sandbox = execution_sandbox(binary, elf);
+                let actual = run(sandbox.args(options.clone()), input.as_bytes());
+                assert_eq!(
+                    (actual.status.code(), &actual.stdout, &actual.stderr),
+                    (
+                        reference.status.code(),
+                        &reference.stdout,
+                        &reference.stderr
+                    ),
+                    "{backend}/{name}: {input}",
+                );
+            }
+        }
+    }
 }

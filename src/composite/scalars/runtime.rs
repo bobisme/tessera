@@ -953,6 +953,7 @@ pub(crate) enum Binary {
 }
 
 pub(super) const DIVISION_BY_ZERO: &str = "DivisionByZero";
+pub(super) const OVERFLOW: &str = "Overflow";
 
 impl Binary {
     #[inline(always)]
@@ -1001,7 +1002,7 @@ impl Binary {
                 Ok(match x.checked_div(y) {
                     Some(value) => Scalar::ok(Int(value)),
                     None if y == 0 => Scalar::Result(Err(String(DIVISION_BY_ZERO.into()).into())),
-                    None => Scalar::Result(Err(String("Overflow".into()).into())),
+                    None => Scalar::Result(Err(String(OVERFLOW.into()).into())),
                 })
             }
             (Kind::INT, Int(x), Int(y)) => self.checked_int(x, y).map(Int),

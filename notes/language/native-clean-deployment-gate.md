@@ -9,6 +9,8 @@ compares admitted program behavior against the interpreter and Rust.
 The deployment fixtures cover scalar/helper, scalar snapshots, UTF-8,
 filtered vector outputs and reduction, ranked transpose/matrix
 multiplication, flat sequences, and ordered stdout and stderr.
+A second test in the file builds and runs the five contract programs of the
+`contracts-effects` coverage row, with every input that stock Rust runs.
 
 On Linux x86-64 GNU with GCC, the [LLVM helper](native-backend-guide.md#build-the-llvm-helper),
 `nm` (distribution assembly only), `readelf`, `strace`, bubblewrap and

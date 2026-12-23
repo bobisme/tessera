@@ -197,10 +197,13 @@ compiles the production line-write, rooted-open and bounded-read sources.
 Checked failures release live scopes inside out and leave earlier writes
 committed.
 
-This profile also checks `requires` and `ensures` clauses in source order. A
-false clause fails at its own site. A checked failure inside a predicate keeps
-its operation and spans, becomes `predicate_evaluation`, and lists the clause
-as related. Other native profiles still refuse scalar contracts.
+Packaged scalar builds, with or without effects, check `requires` and `ensures`
+clauses in source order. A false clause fails at its own site. A checked
+failure inside a predicate keeps its operation and spans, becomes
+`predicate_evaluation`, and lists the clause as related. A call compares its
+parameters' declared lengths, checks `requires`, runs the body, compares the
+result's declared lengths and then checks `ensures`. `--native-snapshots` and
+the workers of `--native-tasks` still refuse scalar contracts.
 
 See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-file-reads-and-arguments)
 for the supported signature and runtime profile. File writes, `openFile`,

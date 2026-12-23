@@ -510,14 +510,12 @@ impl Plan {
                 }
                 failure
             })?;
-        // Checked host plans evaluate contracts. Inner clauses precede outer ones.
+        // Inner clauses precede outer ones.
         let clauses: Vec<_> = self
             .steps
             .iter()
             .filter_map(|step| match &step.op {
-                ScalarOp::Contract { predicate, .. } if host.is_some() => {
-                    Some((predicate.steps.clone(), step))
-                }
+                ScalarOp::Contract { predicate, .. } => Some((predicate.steps.clone(), step)),
                 _ => None,
             })
             .collect();
@@ -741,9 +739,7 @@ impl Plan {
                         return Err(refuse("a contract predicate must be pure"));
                     }
                     Operation::Effect(op)
-                } else if let ScalarOp::Contract { predicate, result } = &step.op
-                    && host.is_some()
-                {
+                } else if let ScalarOp::Contract { predicate, result } = &step.op {
                     Operation::Contract {
                         predicate,
                         postcondition: result.is_some(),

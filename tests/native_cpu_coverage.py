@@ -93,6 +93,12 @@ def inventory():
         if "native_tasks" in row and (row["native_tasks"] is not True
                                       or row.get("native_effects") or row.get("run_args")):
             raise ValueError(f"expected an effect-free task row in {name}")
+        if "modules" in row and (
+            not row.get("after_source_removal") or not isinstance(row["modules"], list)
+            or not all(module.endswith(".tes") and (ROOT / module).is_file()
+                       for module in row["modules"])
+        ):
+            raise ValueError(f"expected module files that are removed with the source in {name}")
         if "launcher" in row and (row["launcher"] != "native-provider-v1"
                                   or "native_tasks" not in row):
             raise ValueError(f"only a row that opens a task scope names its launcher in {name}")
@@ -340,6 +346,10 @@ def case_evidence(row, tessera, stage, package, suite_env):
     if row.get("after_source_removal"):
         source = stage / f"{name}.tes"
         source.write_bytes((ROOT / row["source"]).read_bytes())
+        # Modules keep their names, since the source imports them by name.
+        modules = [stage / Path(module).name for module in row.get("modules", [])]
+        for module, copy in zip(row.get("modules", []), modules):
+            copy.write_bytes((ROOT / module).read_bytes())
     options = [*(["--dims", row["dims"]] if "dims" in row else []),
                *row.get("run_args", []), "--json"]
     oracle = None
@@ -357,6 +367,8 @@ def case_evidence(row, tessera, stage, package, suite_env):
         cells[backend] = build_backend(tessera, row, source, backend, destination, package)
     if row.get("after_source_removal"):
         source.unlink()
+        for module in modules:
+            module.unlink()
     for backend, destination in destinations.items():
         cell = cells[backend]
         if cell["kind"] != "built":

@@ -42,6 +42,8 @@ pub(super) enum Operation<'a> {
         shape: aggregate::Shape,
         lanes: Vec<Same>,
     },
+    /// The quotient by the operand, or the name of the reason it has none.
+    QuotientResult(usize),
     Trim {
         callee: FunctionId,
         invalid: SiteId,
@@ -370,6 +372,7 @@ pub(super) fn operation<'a>(
                 lanes,
             }
         }
+        &ScalarOp::Binary(Binary::QuotientResult, rhs) => Operation::QuotientResult(rhs),
         ScalarOp::Text(TextOp::Reduce(op), _)
             if let (Some(cell), Some(ty)) = (layouts.cell(input), scalar_type(input.cell()))
                 && ty != Type::BOOL =>

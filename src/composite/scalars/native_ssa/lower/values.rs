@@ -8,9 +8,10 @@ use crate::composite::scalars::native_ssa::{
     values::{Advance, Operation, Part, Repeat, Same},
 };
 use crate::composite::scalars::patterns::SumCase;
+use crate::composite::scalars::runtime::{DIVISION_BY_ZERO, OVERFLOW};
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type,
-    ValueId,
+    BlockId, Compare, Constant, Edge, Error, FunctionId, Math, Metadata, Op, SiteId, Terminator,
+    Type, ValueId,
 };
 
 impl<'a> Lowering<'a> {
@@ -124,6 +125,35 @@ impl<'a> Lowering<'a> {
                     )?;
                 }
                 Ok(vec![equal])
+            }
+            &Operation::QuotientResult(rhs) => {
+                let [left, right] = [source, rhs].map(|slot| self.value(slot));
+                // A division that fails gives zero, and only a zero divisor or
+                // an overflow makes it fail.
+                let divide = Op::Checked(Math::Div, left, right);
+                let quotient = builder.emit(*block, divide, metadata.clone())?;
+                let (value, failed) = (quotient[0], quotient[1]);
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let zero = emit.one(Op::Const(Constant::I64(0)))?;
+                let by_zero = emit.one(Op::Compare(Compare::Eq, right, zero))?;
+                let division = emit.one(Op::Text(DIVISION_BY_ZERO.into()))?;
+                let overflow = emit.one(Op::Text(OVERFLOW.into()))?;
+                let reason = emit.one(Op::Select(by_zero, division, overflow))?;
+                let none = emit.one(Op::EmptyText)?;
+                let reason = emit.one(Op::Select(failed, reason, none))?;
+                let [ok, error] = [SumCase::Ok, SumCase::Err].map(Case::Sum);
+                let [ok, error] = [ok, error].map(|case| shape.alternative(&case));
+                let [good, bad] = [ok.0, error.0].map(|tag| Op::Const(Constant::I64(tag as i64)));
+                let (good, bad) = (emit.one(good)?, emit.one(bad)?);
+                let tag = emit.one(Op::Select(failed, bad, good))?;
+                let mut values = vec![tag; shape.width()];
+                values[ok.2.start] = value;
+                values[error.2.start] = reason;
+                Ok(values)
             }
             &Operation::Trim { callee, invalid } => {
                 let call = Op::Call(callee, vec![self.value(source)]);

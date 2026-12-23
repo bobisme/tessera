@@ -4,7 +4,7 @@
 
 #[path = "../../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
-mod distribution;
+pub mod distribution;
 
 use serde_json::Value;
 use std::{
@@ -60,6 +60,8 @@ pub struct Program<'a> {
     pub fusion: bool,
     /// Build with `--native-effects`, and let every run print.
     pub effects: bool,
+    /// More options for the native builds.
+    pub flags: &'static [&'static str],
 }
 
 impl Program<'_> {
@@ -96,6 +98,7 @@ impl Packaged {
             if program.effects {
                 command.arg("--native-effects");
             }
+            command.args(program.flags);
             // The same variable as in native_cli.rs.
             if let Ok(linker) = std::env::var("TESSERA_TEST_LINKER") {
                 let linker = if linker == "absent" { "auto" } else { &linker };
@@ -221,6 +224,7 @@ impl Packaged {
             stock: true,
             fusion: false,
             effects: false,
+            flags: &[],
         }
     }
 }
