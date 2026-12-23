@@ -39,7 +39,7 @@ def load(name):
 
 
 def provider_grants(row):
-    """Stdout always; a checked-in root with exact keys only for file effects."""
+    """Stdout always; the clock or a checked-in root with exact keys only for their effects."""
     if "control" in row:
         # A refused build never launches, so it grants and reports nothing.
         return "run_args" not in row and "host_effects" not in row
@@ -48,6 +48,9 @@ def provider_grants(row):
         return False
     if effects == ["io.stdout"]:
         return args == ["--stdout"] and "host_effects" not in row
+    if effects == ["io.stdout", "time.wall"]:
+        return args == ["--stdout", "--clock-wall"] or (
+            args == ["--stdout"] and row["expected"] == "missing_provider")
     if effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"]):
         return False
     if len(args) == 1:
@@ -87,7 +90,7 @@ def inventory():
             raise ValueError(f"only a refusal control may select another target in {name}")
         if "native_effects" in row and (row["native_effects"] is not True
                                         or not provider_grants(row)):
-            raise ValueError(f"expected explicit stdout and file grants for provider row {name}")
+            raise ValueError(f"expected explicit stdout, clock and file grants for provider row {name}")
         if "host_effects" in row and "native_effects" not in row:
             raise ValueError(f"host effects without a provider in {name}")
         if "native_tasks" in row and (row["native_tasks"] is not True

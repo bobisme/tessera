@@ -1,0 +1,9 @@
+use std.io (printOrFail)
+use std.time (milliseconds, sleep, unixNanoseconds, wallNow)
+
+# The virtual wall clock moves only with the virtual timer.
+main() : () → Int ←
+  a ← wallNow()
+  _ ← printOrFail(f"{a}")
+  _ ← sleep(milliseconds(1))
+  unixNanoseconds(wallNow()) - unixNanoseconds(a)

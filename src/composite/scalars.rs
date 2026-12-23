@@ -5406,7 +5406,9 @@ Ok(started.elapsed().as_nanos() as u64)
                 include_str!("scalars/items.rs"),
                 "\n}\nmod time_values {\n",
                 include_str!("../modules/time_values.rs"),
-                if host_types { "\nmod clock {\n" } else { "" },
+                if host_types { "\nmod wall_clock {\n" } else { "" },
+                if host_types { include_str!("../modules/wall_clock.rs") } else { "" },
+                if host_types { "\n}\nmod clock {\n" } else { "" },
                 if host_types { include_str!("../modules/time.rs") } else { "" },
                 if host_types {
                     "\n}\npub(crate) use clock::{SystemClock, VirtualClock};\n\

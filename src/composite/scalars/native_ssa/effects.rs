@@ -44,6 +44,11 @@ pub(super) enum Action {
         modeled: bool,
         failure: SiteId,
     },
+    /// A call without arguments whose payload is a word.
+    Ask {
+        control: FunctionId,
+        failure: SiteId,
+    },
     /// Borrow the argument as text, or return the modeled error.
     Decode {
         function: FunctionId,
@@ -304,6 +309,11 @@ impl<'a> EffectPlan<'a> {
                     failure: site(module)?,
                 }
             }
+            // Only the packaged provider reads a clock.
+            ScalarOp::Host(HostOp::Time(TimeOp::WallNow), _) if !self.metered => Action::Ask {
+                control: Helper::Control.declare(module, contracts)?,
+                failure: site(module)?,
+            },
             ScalarOp::WithFile { .. } if text => Action::Open {
                 function: Helper::Text.declare(module, contracts)?,
                 control: Helper::Control.declare(module, contracts)?,

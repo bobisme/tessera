@@ -406,37 +406,51 @@ pub(super) fn operation<'a>(
             }
         }
         ScalarOp::Interpolate(parts) => {
-            let parts = parts
-                .iter()
-                .map(|part| {
-                    let slot = match part {
-                        Interpolation::Text(text) => return Ok(Part::Literal(text)),
-                        Interpolation::Value(slot) => *slot,
-                    };
-                    let helper = match &plan.slots[slot] {
-                        Kind::String => return Ok(Part::Text(slot)),
-                        Kind::Rune => RowsHelper::FormatRune,
-                        Kind::Bool => RowsHelper::FormatBool,
-                        Kind::F32 => RowsHelper::FormatF32,
-                        Kind::Real => RowsHelper::FormatReal,
-                        kind if kind.integer() => RowsHelper::FormatInt,
-                        Kind::IoError => {
-                            let (callee, failure) =
-                                effects::error_text(origin, step.op.name(), module, contracts)?;
-                            return Ok(Part::Error(callee, failure, slot));
-                        }
-                        _ => {
-                            return Err(refuse(
-                                "only scalars, String and IOError values are formatted",
-                            ));
-                        }
-                    };
-                    Ok(Part::Format(
-                        rows::declare(helper, module, contracts)?,
-                        slot,
-                    ))
-                })
-                .collect::<Result<Vec<_>, ExecutionFailure>>()?;
+            let mut shown = Vec::with_capacity(parts.len());
+            for part in parts {
+                let slot = match part {
+                    Interpolation::Text(text) => {
+                        shown.push(Part::Literal(text));
+                        continue;
+                    }
+                    Interpolation::Value(slot) => *slot,
+                };
+                let mut around = None;
+                let helper = match &plan.slots[slot] {
+                    Kind::String => {
+                        shown.push(Part::Text(slot));
+                        continue;
+                    }
+                    Kind::Rune => RowsHelper::FormatRune,
+                    Kind::Bool => RowsHelper::FormatBool,
+                    Kind::F32 => RowsHelper::FormatF32,
+                    Kind::Real => RowsHelper::FormatReal,
+                    kind if kind.integer() => RowsHelper::FormatInt,
+                    Kind::Timestamp => {
+                        around = Some(["Timestamp(", "ns)"]);
+                        RowsHelper::FormatInt
+                    }
+                    Kind::IoError => {
+                        let (callee, failure) =
+                            effects::error_text(origin, step.op.name(), module, contracts)?;
+                        shown.push(Part::Error(callee, failure, slot));
+                        continue;
+                    }
+                    _ => {
+                        return Err(refuse(
+                            "only scalars, String, Timestamp and IOError values are formatted",
+                        ));
+                    }
+                };
+                let text = Part::Format(rows::declare(helper, module, contracts)?, slot);
+                match around {
+                    Some([before, after]) => {
+                        shown.extend([Part::Literal(before), text, Part::Literal(after)]);
+                    }
+                    None => shown.push(text),
+                }
+            }
+            let parts = shown;
             let extend = matches!(parts[..], [Part::Text(_), _, ..])
                 .then(|| text(TextHelper::Extend, module, contracts))
                 .transpose()?;

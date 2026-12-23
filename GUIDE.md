@@ -5842,10 +5842,17 @@ The system timer blocks the interpreter thread.
 date with nine fractional digits. The pinned proleptic Gregorian rules
 also accept fixed offsets such as `"+05:30"`; named IANA zones,
 daylight-saving transitions and leap seconds are not supported. Pure
-time operations need no clock grants. Time operations currently run in
-the ordered interpreter; native kernels do not execute them. Integration
+time operations need no clock grants. Integration
 suites can use pure time operations, but their virtual file and output
 provider does not bind clocks.
+
+The interpreter runs every time operation. Stock Rust builds do too, in a
+program that has effects. Packaged native builds with `--native-effects` run
+`wallNow`, `fromUnixNanoseconds` and `unixNanoseconds`, outside programs that
+open a task scope. As with `tessera run`, a program that calls `wallNow` needs
+`--clock-wall` when it runs. One difference is known: packaged programs
+reject `--clock-monotonic` and `--timer` as unknown flags, because no packaged
+program has those operations yet, while `tessera run` accepts them.
 
 ## Bind scoped TCP and HTTP
 

@@ -973,7 +973,7 @@ main(n) : Int → Result Int IOError ←
     .unwrap();
 }
 
-/// The provider section of `ordered-values-v1`, written out by hand so that a
+/// The provider section of `ordered-values-v2`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -988,11 +988,11 @@ fn provider_payload_layout_is_frozen() {
         text(bytes, "{\"message\":\"");
         text(bytes, "\"}");
     }
-    let mut payload = vec![wire::STDOUT | wire::ARGS]; // Package ceilings.
+    let mut payload = vec![wire::STDOUT | wire::ARGS | wire::CLOCK]; // Package ceilings.
     payload.extend(1u32.to_le_bytes()); // One package with one read key.
     payload.extend(1u32.to_le_bytes());
     text(&mut payload, "data");
-    for _ in 0..32 {
+    for _ in 0..64 {
         text(&mut payload, ""); // Preflight message and JSON per grant mask.
     }
     payload.push(1);
@@ -1010,9 +1010,14 @@ fn provider_payload_layout_is_frozen() {
     payload.extend(1u32.to_le_bytes());
     payload.extend(0u32.to_le_bytes());
     template(&mut payload, "arguments");
-    let decoded = wire::Provider::decode(&payload, 3, 2).unwrap();
+    payload.push(24); // The wall clock at failure site zero.
+    payload.extend([0; 8]);
+    template(&mut payload, "clock");
+    text(&mut payload, "out of range");
+    text(&mut payload, "{}");
+    let decoded = wire::Provider::decode(&payload, 4, 2).unwrap();
     assert_eq!(decoded.packages, [[b"data"]]);
-    assert_eq!(decoded.effects(), ["fs.readFile", "cli.args"]);
+    assert_eq!(decoded.effects(), ["fs.readFile", "cli.args", "time.wall"]);
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
@@ -1027,9 +1032,15 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 3, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 3, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 3, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 4, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 4, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 4, 1).is_none());
+    // Files have exact keys, not a ceiling here.
+    for ceiling in [wire::FILES, 32] {
+        let mut other = payload.clone();
+        other[0] |= ceiling;
+        assert!(wire::Provider::decode(&other, 4, 2).is_none());
+    }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();
     bytes.extend(3u32.to_le_bytes());

@@ -15,6 +15,8 @@ mod csv;
 mod distribution;
 #[path = "native_cli/effects.rs"]
 mod effects;
+#[path = "support/fake_clock.rs"]
+mod fake_clock;
 #[path = "native_cli/files.rs"]
 mod files;
 #[path = "native_cli/flat.rs"]
@@ -39,6 +41,8 @@ mod task_effects;
 mod task_errors;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
+#[path = "native_cli/time.rs"]
+mod time;
 #[path = "native_cli/values.rs"]
 mod values;
 
@@ -498,6 +502,10 @@ on_each_backend! {
     bytes_and_views,
     bytes_and_offsets,
     bytes_programs,
+    timestamps,
+    wall_clock,
+    clock_refusals,
+    timestamp_tasks,
     byte_builders,
     json_documents,
     json_numbers,
@@ -932,6 +940,28 @@ fn bytes_programs(packaged: &Packaged, backend: &str, path: &Path) {
         packaged.build(backend, input, destination, path)
     };
     bytes::verify_programs(packaged.root(), backend, path, &build);
+}
+
+fn timestamps(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |backend: &str, input: &Path, destination: &Path, path: &Path| {
+        packaged.build(backend, input, destination, path)
+    };
+    time::verify(packaged.root(), backend, path, &build);
+}
+
+fn wall_clock(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    time::verify_clock(packaged.root(), backend, path, &build);
+}
+
+fn clock_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    time::verify_clock_refusals(packaged.root(), backend, &build);
+}
+
+fn timestamp_tasks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    time::verify_tasks(packaged.root(), backend, path, &build);
 }
 
 // LLVM takes minutes on whole programs, because every helper is inlined into

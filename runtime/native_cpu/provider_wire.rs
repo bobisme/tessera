@@ -3,17 +3,18 @@
 use super::wire::Cursor;
 use std::fmt;
 
-/// Launcher bindings. Package ceilings cover the first three here and exact
-/// read keys separately.
+/// Launcher bindings. Package ceilings cover exact read keys separately, and
+/// the others here.
 pub(crate) const STDOUT: u8 = 1;
 pub(crate) const STDERR: u8 = 2;
 pub(crate) const ARGS: u8 = 4;
 pub(crate) const FILES: u8 = 8;
-pub(crate) const BINDINGS: usize = 16;
+pub(crate) const CLOCK: u8 = 16;
+pub(crate) const BINDINGS: usize = 32;
 
 /// A provider launcher that takes general values at the entry and owns byte
 /// and argument storage. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v1";
+pub(crate) const FEATURE: &str = "ordered-values-v2";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -109,6 +110,7 @@ pub(crate) enum Op {
     Receive,
     CloseSend,
     CloseReceive,
+    WallNow,
 }
 
 /// The class of a static check of a task operation.
@@ -222,6 +224,7 @@ impl Op {
             Receive,
             CloseSend,
             CloseReceive,
+            WallNow,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -235,7 +238,8 @@ impl Op {
 
     /// Whether this is one provider call that leaves nothing open. Only these
     /// may appear in a program with tasks: a task cannot wait while it holds a
-    /// file, and stream handles have one last use in the whole program.
+    /// file, and stream handles have one last use in the whole program. The
+    /// wall clock is one such call, but no program with tasks may read it yet.
     pub(crate) fn single_call(self) -> bool {
         matches!(
             self,
@@ -260,6 +264,7 @@ impl Op {
             | Self::TryReadBytes
             | Self::StreamFile => FILES,
             Self::Args => ARGS,
+            Self::WallNow => CLOCK,
             _ => 0,
         }
     }
@@ -272,6 +277,7 @@ impl Op {
             Self::WithFile | Self::ReadUpTo | Self::StreamFile => "fs.readFile",
             Self::ReadBytes | Self::TryReadBytes => "fs.read",
             Self::Args => "cli.args",
+            Self::WallNow => "time.wall",
             _ => return None,
         })
     }
@@ -286,7 +292,8 @@ impl Op {
             | Self::ReadBytes
             | Self::TryReadBytes
             | Self::Args
-            | Self::Decode => &[""],
+            | Self::Decode
+            | Self::WallNow => &[""],
             Self::WithFile => &["acquire", "join", "release"],
             Self::StreamFile => &["acquire", "read", "join", "release"],
             _ => &[],
@@ -296,7 +303,7 @@ impl Op {
     /// Number of static argument or move diagnostics in `Site::checks`.
     pub(crate) fn checks(self) -> usize {
         match self {
-            Self::ReadUpTo | Self::StreamFile | Self::CancelStream => 1,
+            Self::ReadUpTo | Self::StreamFile | Self::CancelStream | Self::WallNow => 1,
             Self::TakeUpTo => 2, // the bound, then the consumed stream
             _ => self.task_checks().len(),
         }
@@ -363,6 +370,7 @@ impl<'a> Provider<'a> {
             "fs.read",
             "fs.readFile",
             "cli.args",
+            "time.wall",
         ]
         .into_iter()
         .filter(|&name| {
@@ -375,7 +383,7 @@ impl<'a> Provider<'a> {
     pub(crate) fn decode(bytes: &'a [u8], slots: usize, failure_sites: usize) -> Option<Self> {
         let mut cursor = Cursor(bytes);
         let allowed = cursor.byte()?;
-        if allowed > STDOUT | STDERR | ARGS {
+        if allowed & !(STDOUT | STDERR | ARGS | CLOCK) != 0 {
             return None;
         }
         let mut packages = Vec::new();

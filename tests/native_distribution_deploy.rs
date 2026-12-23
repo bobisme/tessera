@@ -978,7 +978,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     no_provider["identity"]["features"]
         .as_array_mut()
         .unwrap()
-        .retain(|feature| feature != "ordered-values-v1");
+        .retain(|feature| feature != "ordered-values-v2");
     fs::write(&requirement_path, serde_json::to_vec(&no_provider).unwrap()).unwrap();
     for backend in ["cranelift", "llvm"] {
         let binary = format!("{backend}-missing-provider");

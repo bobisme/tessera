@@ -36,6 +36,26 @@ index d1df9c6..cc14f3b 100644
      writes: BTreeSet<OsString>,
      stdin: bool,
      stdout: bool,
+diff --git a/src/native_link.rs b/src/native_link.rs
+--- a/src/native_link.rs
++++ b/src/native_link.rs
+@@ -348,7 +348,7 @@ pub struct FinishRequest<'a> {
+ /// Connect one program to a verified launcher image. On success the new
+ /// executable is atomically installed without clobbering.
+ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
+-    use std::{io::Write, os::unix::fs::PermissionsExt};
++    use std::io::Write;
+     let emitter = symbols(request.emitter_object)?;
+     if !emitter.kernel_entry || emitter.main.is_some() {
+         return Err(KERNEL_RULE.into());
+@@ -363,7 +363,6 @@ pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
+     let parent = staging_parent(request.destination);
+     let staged = tempfile::Builder::new()
+         .prefix(".tessera-link-")
+-        .permissions(fs::Permissions::from_mode(0o777))
+         .tempfile_in(parent);
+     let mut staged =
+         staged.map_err(|e| format!("cannot stage executable in {}: {e}", parent.display()))?;
 diff --git a/src/native_runtime_package.rs b/src/native_runtime_package.rs
 index adf7e05..8d21148 100644
 --- a/src/native_runtime_package.rs

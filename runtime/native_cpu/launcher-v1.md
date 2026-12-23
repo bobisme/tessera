@@ -301,6 +301,9 @@ The `rows-grow` feature adds `nc_rows_grow_v1`, which adds zeroed rows to a
 sequence that it takes. `nc_rows_set_text_v1` then reads the place of its lane,
 in words, from its last two arguments.
 
+The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
+signed nanoseconds since 1970, in arguments and results.
+
 The `io-error-sets` feature lets `main` return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 
@@ -469,7 +472,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v1` and carries
+`--native-effects`. The distribution advertises `ordered-values-v2` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -519,6 +522,18 @@ as text: UTF-8 is itself, and other bytes are a NUL, which no process argument
 contains, and hexadecimal digits. The form is injective, so equality is exact.
 It is never shown: an entry result that holds a native string is refused.
 
+`--clock-wall` binds and grants the system's wall clock for `wallNow`. The
+reading comes from `src/modules/wall_clock.rs`, which the interpreter and stock
+programs also use: nanoseconds as the system reports them, negative before
+1970, and a checked `arithmetic` failure outside a signed 64-bit integer.
+Without the flag, a program that may read the clock fails before it reads its
+input. If the package does not grant `wall_clock`, the call itself is `Denied`.
+
+- `--clock-monotonic` and `--timer` are unknown flags here, because the launcher
+  has neither operation. `tessera run` accepts both.
+- A program that opens a task scope cannot read the clock.
+- `formatTimestamp`, durations, the monotonic clock and timers are refused.
+
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat
 collections cross effects, joins and the entry boundary, and `main` may return
@@ -542,8 +557,9 @@ loop, by name and source line.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
-and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, and
-`length` of the bytes or chunks read. File writes, `openFile`, text reads,
+and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, `wallNow`,
+`fromUnixNanoseconds` and `unixNanoseconds`, and `length` of the bytes or chunks
+read. File writes, `openFile`, text reads,
 stream transforms, `Path` keys, other host capabilities, fusion,
 snapshots and execution limits are refused. An entry that opens a task scope
 admits fewer of these; see above. When `main` returns an error set

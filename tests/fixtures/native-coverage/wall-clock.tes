@@ -1,0 +1,9 @@
+use std.io (printOrFail)
+use std.time (fromUnixNanoseconds, unixNanoseconds, wallNow)
+
+# The result never depends on the time: any clock is past the year 2023.
+main(n) : Int → ⟨past: Bool ∥ stamps: Seq Timestamp ∥ text: String⟩ ←
+  _ ← printOrFail("before")
+  now ← if n = 0 then 0 else unixNanoseconds(wallNow())
+  _ ← printOrFail("after")
+  ⟨past: now > 1700000000000000000 ∥ stamps: [fromUnixNanoseconds(n), fromUnixNanoseconds(-n)] ∥ text: f"{fromUnixNanoseconds(n)}"⟩

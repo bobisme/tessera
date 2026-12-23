@@ -8,12 +8,14 @@ use crate::composite::scalars::{
     resources::{at, modeled},
     streams::CONSUMED_STREAM,
 };
-use crate::modules::{Capability, ChannelOp, EffectGrants, EffectProvider, IoError, TaskOp};
+use crate::modules::{
+    Capability, ChannelOp, EffectGrants, EffectProvider, IoError, TIME_OVERFLOW, TaskOp,
+};
 use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments and explicit file reads by String key";
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads by String key";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// Every modeled error the packaged provider can return, in both spellings.
@@ -39,6 +41,9 @@ const UNSUPPORTED_TASKS: &str =
     "packaged tasks support scope, spawn, join, cancel, yield and channels of values";
 const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope cannot use withFile or file streams; read a file with readBytes";
 
+const CLOCK_WITH_TASKS: &str =
+    "a packaged program that opens a task scope cannot read the wall clock";
+
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
 
@@ -48,6 +53,7 @@ impl EffectProvider for Bound {
             Capability::Stdout => wire::STDOUT,
             Capability::Stderr => wire::STDERR,
             Capability::Arguments => wire::ARGS,
+            Capability::WallClock => wire::CLOCK,
             Capability::ReadText | Capability::ReadFile => wire::FILES,
             _ => return false,
         };
@@ -72,6 +78,9 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             HostOp::TryReadBytes if text_key => wire::Op::TryReadBytes,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
+            HostOp::Time(TimeOp::WallNow) => wire::Op::WallNow,
+            // Conversions of a word, without a provider.
+            HostOp::Time(TimeOp::FromUnixNanoseconds | TimeOp::UnixNanoseconds) => return Ok(None),
             _ => return Err(()),
         },
         ScalarOp::WithFile { .. } if text_key => wire::Op::WithFile,
@@ -164,6 +173,10 @@ impl OrderedPlan<'_> {
                 UNSUPPORTED_TASKS
             } else if file && source.opens_task_scope() {
                 FILES_WITH_TASKS
+            } else if matches!(step.op, ScalarOp::Host(HostOp::Time(TimeOp::WallNow), _))
+                && source.opens_task_scope()
+            {
+                CLOCK_WITH_TASKS
             } else {
                 REFUSAL
             };
@@ -196,7 +209,8 @@ impl OrderedPlan<'_> {
                     |capability| bindings.preflight_grant(capability, &[], [None; 2]).is_ok();
                 Ok((u8::from(permits(Capability::Stdout)) * wire::STDOUT)
                     | (u8::from(permits(Capability::Stderr)) * wire::STDERR)
-                    | (u8::from(permits(Capability::Arguments)) * wire::ARGS))
+                    | (u8::from(permits(Capability::Arguments)) * wire::ARGS)
+                    | (u8::from(permits(Capability::WallClock)) * wire::CLOCK))
             })
         })?;
         payload.push(allowed);
@@ -325,12 +339,16 @@ impl OrderedPlan<'_> {
                         CONSUMED_STREAM,
                     ],
                     wire::Op::CancelStream => &[CONSUMED_STREAM],
+                    wire::Op::WallNow => &[TIME_OVERFLOW],
                     _ => &[],
                 };
                 debug_assert_eq!(checks.len(), op.checks());
                 for message in checks {
-                    let failure =
-                        ExecutionFailure::new(FailureClass::Precondition, step.op.name(), *message);
+                    let class = match op {
+                        wire::Op::WallNow => FailureClass::Arithmetic,
+                        _ => FailureClass::Precondition,
+                    };
+                    let failure = ExecutionFailure::new(class, step.op.name(), *message);
                     let failure = linked.execution_failure(at(step, step.op.name(), failure));
                     append_diagnostic(&mut payload, Some(&failure))?;
                 }
@@ -385,6 +403,9 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     }
     if mask & wire::ARGS != 0 {
         grants = grants.args();
+    }
+    if mask & wire::CLOCK != 0 {
+        grants = grants.wall_clock();
     }
     use_bindings(&mut EffectBindings::new(
         &mut Bound(mask),

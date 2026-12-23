@@ -89,11 +89,13 @@ pub(crate) use provider::{
     provider_grant_denied,
 };
 mod time;
+pub(crate) use time::OVERFLOW as TIME_OVERFLOW;
 pub use time::VirtualClock;
 pub(crate) mod time_values;
 pub use time_values::{ClockDomain, Duration, Instant, Timestamp};
 mod resolve;
 mod stdlib;
+mod wall_clock;
 pub(crate) use stdlib::std_alternative;
 mod syntax;
 pub use package::*;

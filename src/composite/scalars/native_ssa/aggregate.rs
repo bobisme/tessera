@@ -185,6 +185,8 @@ impl Shape {
             Kind::Bytes if values => Self::Leaf(Type::BYTES),
             // The offset of the first invalid byte.
             Kind::Utf8Error if values => Self::Leaf(Type::I64),
+            // Nanoseconds since the Unix epoch.
+            Kind::Timestamp if values => Self::Leaf(Type::I64),
             Kind::IoError if host => Self::Error,
             // Numbers that only the scheduler resolves.
             Kind::Task(_) | Kind::Sender(_) | Kind::Receiver(_) if host => Self::Leaf(Type::I64),

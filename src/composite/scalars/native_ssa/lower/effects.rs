@@ -109,6 +109,13 @@ impl Lowering<'_> {
                     vec![value]
                 })
             }
+            Action::Ask { control, failure } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let zero = integer(builder, *block, 0, metadata)?;
+                let ask = Op::Call(control, vec![context, site, zero, zero, zero]);
+                let [_, payload] = call(builder, block, ask, failure, metadata)?;
+                Ok(word(payload))
+            }
             Action::Decode { function, failure } => {
                 let site = integer(builder, *block, index, metadata)?;
                 let text = self.value(source);

@@ -35,6 +35,8 @@ pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 /// The helper that adds rows to an owner in place, and a helper that sets a
 /// text by the place of its lane.
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
+/// Timestamp on either side of an entry.
+pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Result tag of a value described by a trailing layout.
 pub const STRUCTURED: u8 = 11;
 pub const MAX_FIELDS: usize = 64;
@@ -46,6 +48,7 @@ const BYTES: u8 = 15;
 const IO_ERROR: u8 = 16;
 const CHUNKS: u8 = 17;
 const UTF8_ERROR: u8 = 18;
+const TIMESTAMP: u8 = 19;
 /// Introduces a general layout, or marks an argument that has one.
 const VALUES: u8 = 21;
 const UNIT: u8 = 22;
@@ -121,6 +124,8 @@ pub enum Kind {
     Chunks,
     /// The offset of the first invalid byte.
     Utf8Error,
+    /// Nanoseconds since the Unix epoch.
+    Timestamp,
 }
 
 impl Kind {
@@ -139,6 +144,7 @@ impl Kind {
             Self::IoError => IO_ERROR,
             Self::Chunks => CHUNKS,
             Self::Utf8Error => UTF8_ERROR,
+            Self::Timestamp => TIMESTAMP,
             Self::Rows(container, key, value) => {
                 ROWS | (container as u8) << 4 | value.map_or(0, |v| v as u8) << 2 | key as u8
             }
@@ -156,6 +162,7 @@ impl Kind {
             IO_ERROR => Self::IoError,
             CHUNKS => Self::Chunks,
             UTF8_ERROR => Self::Utf8Error,
+            TIMESTAMP => Self::Timestamp,
             _ if tag & 0xc0 == ROWS => {
                 let key = RowField::decode(tag & 3)?;
                 let value = match tag >> 2 & 3 {
@@ -201,6 +208,7 @@ impl Kind {
             Self::IoError => "IOError",
             Self::Chunks => "Seq Bytes",
             Self::Utf8Error => "Utf8Error",
+            Self::Timestamp => "Timestamp",
         })
     }
 
@@ -233,7 +241,7 @@ impl Kind {
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
-            Self::Rune | Self::IoError | Self::Chunks | Self::Utf8Error => 1,
+            Self::Rune | Self::IoError | Self::Chunks | Self::Utf8Error | Self::Timestamp => 1,
             _ => 2,
         }
     }
@@ -326,6 +334,24 @@ impl<'a> Value<'a> {
                 .iter()
                 .flat_map(|case| &case.fields)
                 .any(Self::needs_nested),
+        }
+    }
+
+    /// Whether a Timestamp appears anywhere, also in the items of collections.
+    fn needs_timestamps(&self) -> bool {
+        match self {
+            Self::Leaf(kind) => *kind == Kind::Timestamp,
+            Self::Unit | Self::Range(..) | Self::Vector(_) | Self::Recursive(_) => false,
+            Self::Tuple(items) => items.iter().any(Self::needs_timestamps),
+            Self::Record(fields) => fields.iter().any(|(_, field)| field.needs_timestamps()),
+            Self::Collection(_, item) | Self::Option(item) | Self::Typed(_, item) => {
+                item.needs_timestamps()
+            }
+            Self::Result(cases) => cases.iter().any(Self::needs_timestamps),
+            Self::Variant(cases) => cases
+                .iter()
+                .flat_map(|case| &case.fields)
+                .any(Self::needs_timestamps),
         }
     }
 
@@ -827,6 +853,12 @@ impl<'a> Metadata<'a> {
     pub fn needs_bytes(&self, provider: bool) -> bool {
         let [argument, result] = self.holds(|kind| kind == Kind::Bytes);
         argument || result && !provider || self.holds(|kind| kind == Kind::Utf8Error) != [false; 2]
+    }
+
+    /// Whether a launcher without [`TIMESTAMP_FEATURE`] would reject it.
+    pub fn needs_timestamps(&self) -> bool {
+        self.result == Output::Single(Kind::Timestamp)
+            || (self.params.iter().chain(self.result.values())).any(Value::needs_timestamps)
     }
 
     /// Whether a launcher without [`VALUES_FEATURE`] would reject it.

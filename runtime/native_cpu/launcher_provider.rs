@@ -1,5 +1,6 @@
 //! Standalone ordered invocation for the versioned effect shims: explicit
-//! stream, argument and file grants, scoped reads and one-shot file streams.
+//! stream, argument, clock and file grants, scoped reads and one-shot file
+//! streams.
 //! Every provider call of the entry and of its tasks passes `Invocation::call`,
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
@@ -32,6 +33,8 @@ use std::{
 
 #[path = "task_stacks_v1.rs"]
 mod tasks;
+#[path = "../../src/modules/wall_clock.rs"]
+mod wall_clock;
 use tasks::{Runtime, Stop, Tasks};
 
 type Rejected = Rejection<'static>;
@@ -43,7 +46,8 @@ unsafe extern "C" {
 /// Authority named on the command line. Nothing is bound by default.
 #[derive(Default)]
 pub(super) struct Grants<'a> {
-    pub(super) streams: u8,
+    /// The bindings that one flag grants: the streams and the clock.
+    pub(super) flags: u8,
     root: Option<&'a OsStr>,
     reads: BTreeSet<&'a OsStr>,
     /// The words after `--`, once `--args` grants them.
@@ -287,7 +291,7 @@ impl From<IoFailure> for Exit {
 /// Bound providers and the operator's exact grants. Every dispatch checks
 /// the grants before a provider sees the request.
 struct Bindings {
-    streams: u8,
+    flags: u8,
     root: Option<DirectoryProvider>,
     reads: BTreeSet<Box<OsStr>>,
     args: Option<Vec<Box<OsStr>>>,
@@ -350,8 +354,16 @@ impl Bindings {
         Ok(ManuallyDrop::new(block).handle())
     }
 
+    /// The clock's nanoseconds since 1970, unless they are outside `i64`.
+    fn wall_now(&self, allowed: u8) -> Result<Option<i64>, IoError> {
+        if self.flags & allowed & wire::CLOCK == 0 {
+            return Err(IoError::Denied);
+        }
+        Ok(wall_clock::unix_nanos())
+    }
+
     fn print(&mut self, allowed: u8, channel: u8, text: &str) -> Result<(), IoError> {
-        if self.streams & allowed & channel == 0 {
+        if self.flags & allowed & channel == 0 {
             return Err(IoError::Denied);
         }
         if channel == wire::STDOUT {
@@ -442,7 +454,7 @@ impl Invocation {
                     .map_err(|error| Failure::diagnostic(format!("--fs-root={root:?}: {error}")))
             })
             .transpose()?;
-        let bound = grants.streams
+        let bound = grants.flags
             | if root.is_some() { wire::FILES } else { 0 }
             | if grants.args.is_some() { wire::ARGS } else { 0 };
         let (message, json) = metadata.preflight[usize::from(bound)];
@@ -461,7 +473,7 @@ impl Invocation {
         Ok(Box::new(Self {
             metadata,
             host: Bindings {
-                streams: grants.streams,
+                flags: grants.flags,
                 root,
                 reads: grants.reads.iter().map(|&key| key.into()).collect(),
                 args: args.map(|args| args.iter().map(|&word| word.into()).collect()),
@@ -711,7 +723,7 @@ impl Invocation {
             && !tasks.allows(effect, &metadata.capabilities)
         {
             return Err(match current.op {
-                Op::PrintOrFail | Op::ReadBytes => host_abort(IoError::Denied),
+                Op::PrintOrFail | Op::ReadBytes | Op::WallNow => host_abort(IoError::Denied),
                 _ => host_error(IoError::Denied),
             });
         }
@@ -742,6 +754,11 @@ impl Invocation {
                 .arguments(metadata.allowed)
                 .map(Success::Value)
                 .map_err(host_error),
+            (Op::WallNow, CONTROL) => {
+                let now = host.wall_now(metadata.allowed).map_err(host_abort)?;
+                let now = now.ok_or_else(|| check(current, 0))?;
+                Ok(Success::Word(now as u64))
+            }
             (Op::Decode, DECODE) => {
                 let text = unsafe { read_text(args) }.ok_or_else(invalid)?;
                 if text.starts_with('\0') {

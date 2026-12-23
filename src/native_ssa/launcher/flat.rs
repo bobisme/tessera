@@ -15,7 +15,8 @@ use metadata::Detail;
 pub(crate) use metadata::{
     BUILDER_FEATURE, BYTES_FEATURE, Case, Container, FEATURE, Kind, LOSSY_FEATURE, MAX_FIELDS,
     MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField, STRUCTURED_FEATURE,
-    TEXT_EXTEND_FEATURE, TEXT_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor,
+    TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE, VALUES_FEATURE, Value,
+    descriptor,
 };
 
 pub(crate) fn admitted(
@@ -35,7 +36,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
-        Kind::Rune | Kind::IoError | Kind::Chunks | Kind::Utf8Error => Type::I64,
+        Kind::Rune | Kind::IoError | Kind::Chunks | Kind::Utf8Error | Kind::Timestamp => Type::I64,
         Kind::Bytes => Type::BYTES,
         Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
         _ => sequence::BUFFER,
@@ -75,6 +76,11 @@ impl Launcher {
         let provider = self.provider.is_some();
         self.flat_metadata()
             .is_some_and(|flat| flat.needs_bytes(provider))
+    }
+
+    pub(crate) fn uses_timestamps(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_timestamps())
     }
 
     pub(crate) fn uses_flat_values(&self) -> bool {

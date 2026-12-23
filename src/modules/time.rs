@@ -133,10 +133,13 @@ fn civil_date(mut days: i64) -> (i64, usize, i64) {
     unreachable!("day is within the selected year")
 }
 
+/// Also reported by the packaged launcher.
+pub(crate) const OVERFLOW: &str = "signed time nanoseconds overflow";
+
 fn overflow() -> ExecutionFailure {
     ExecutionFailure {
         class: FailureClass::Arithmetic,
-        ..ExecutionFailure::from("signed time nanoseconds overflow")
+        ..ExecutionFailure::from(OVERFLOW)
     }
 }
 
@@ -176,11 +179,9 @@ impl SystemClock {
     }
 
     pub(crate) fn wall_now() -> Result<Timestamp, ExecutionFailure> {
-        let value = match time::SystemTime::now().duration_since(time::UNIX_EPOCH) {
-            Ok(after) => nanos(after),
-            Err(before) => -nanos(before.duration()),
-        };
-        Ok(Timestamp(i64::try_from(value).map_err(|_| overflow())?))
+        super::wall_clock::unix_nanos()
+            .map(Timestamp)
+            .ok_or_else(overflow)
     }
 
     pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ExecutionFailure> {

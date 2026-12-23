@@ -5,7 +5,7 @@ use super::{
 };
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
-use crate::modules::Linked;
+use crate::modules::{HostOp, Linked, TimeOp};
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
     Type, merges,
@@ -1449,6 +1449,11 @@ impl Plan {
             ScalarOp::Unary(Unary::ToReal) if source.integer() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
             ScalarOp::Unary(Unary::ToInt) if source.integer() => Operation::Alias,
+            // A Timestamp is stored as its nanoseconds.
+            ScalarOp::Host(
+                HostOp::Time(TimeOp::FromUnixNanoseconds | TimeOp::UnixNanoseconds),
+                _,
+            ) if aggregates => Operation::Alias,
             ScalarOp::Unary(Unary::ToInt) if matches!(source, Kind::Real | Kind::F32) => {
                 Operation::FloatToI64
             }
@@ -1457,7 +1462,9 @@ impl Plan {
             }
             ScalarOp::Binary(op, rhs) => {
                 let types = [source, &self.slots[*rhs]].map(|kind| match kind {
-                    Kind::Rune if with_rows && *source == self.slots[*rhs] => Some(Type::I64),
+                    Kind::Rune | Kind::Timestamp if with_rows && *source == self.slots[*rhs] => {
+                        Some(Type::I64)
+                    }
                     kind => scalar_type(kind),
                 });
                 if let Some(cmp) = comparison(*op) {

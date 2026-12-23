@@ -9,8 +9,31 @@ use std::{
 
 #[path = "support/clean_cpu.rs"]
 mod clean_cpu;
+#[path = "support/fake_clock.rs"]
+mod fake_clock;
 
 const SCHEDULE: &str = "tests/fixtures/native-simulation/schedule.tes";
+const SIMULATED_CLOCK: &str = include_str!("fixtures/time/simulated-clock.tes");
+/// A scenario cannot grant `wallNow`, but its world has a wall clock.
+const SCENARIO: &str = "use std.io (printOrFail)
+use std.time (milliseconds, sleep)
+
+main() : () → Unit ←
+  _ ← sleep(milliseconds(1))
+  printOrFail(\"woke\")
+
+sim \"the wall clock is virtual\"
+  setup
+    sim.model(\"process/1\")
+    sim.model(\"virtual-monotonic/1\")
+    sim.grantStdout()
+    sim.grantTimer()
+    sim.epoch(-5)
+  run
+    first ← main()
+  expect
+    sim.wallNow() = 999995
+";
 const FAILURE: &str = "tests/fixtures/native-simulation/failure.tes";
 
 fn tessera() -> Command {
@@ -480,4 +503,66 @@ fn reject_unsupported_profiles() {
         assert_eq!(failure(output)["class"], "unsupported_target");
         assert!(!bin.exists());
     }
+}
+
+/// Simulated and replayed programs answer from a virtual clock. The preloaded
+/// one shows that they never read the system's, whatever time it is.
+#[test]
+fn simulated_clocks_never_read_the_system_clock() {
+    const TIMES: [&str; 2] = ["1766443200 123456789", "-9223372037 145224191"];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(&path, SIMULATED_CLOCK).unwrap();
+    let [simulate, replay, production] = ["simulation", "replay", "production"].map(|profile| {
+        let binary = dir.path().join(profile);
+        build(&path, &binary, profile);
+        binary
+    });
+    let clock = fake_clock::FakeClock::new(dir.path());
+    let at = |time: &str, command: &mut Command| {
+        clock.set(command, time);
+        (command.output().unwrap(), clock.log())
+    };
+    let trace = |at: usize| dir.path().join(format!("trace-{at}"));
+    let mut runs = Vec::new();
+    for (i, time) in TIMES.into_iter().enumerate() {
+        let mut command = deployed(&simulate);
+        command.args(["--seed", "42", "--record"]).arg(trace(i));
+        command.args(["--stdout", "--timer", "--clock-wall"]);
+        let (output, log) = at(time, &mut command);
+        assert_success(&output);
+        assert_eq!(output.stdout, "⟨result: 1000000⟩\n".as_bytes());
+        assert!(!log.contains('r'), "{log}");
+        // Replay at the other time.
+        for binary in [&simulate, &replay] {
+            let mut command = deployed(binary);
+            let command = command.arg("--replay").arg(trace(i));
+            let (replayed, log) = at(TIMES[1 - i], command);
+            assert_eq!(replayed, output);
+            assert!(!log.contains('r'), "{log}");
+        }
+        runs.push(fs::read(trace(i)).unwrap());
+    }
+    assert_eq!(runs[0], runs[1]);
+
+    let scenario = dir.path().join("scenario.tes");
+    fs::write(&scenario, SCENARIO).unwrap();
+    let [first, second] = TIMES.map(|time| {
+        let (output, log) = at(time, tessera().arg("sim").arg(&scenario).arg("--json"));
+        assert_success(&output);
+        assert!(!log.contains('r'), "{log}");
+        output.stdout
+    });
+    assert_eq!(first, second);
+
+    // The same preload does reach a program that reads the system clock.
+    let mut live = deployed(&production);
+    live.args(["--stdout", "--timer", "--clock-wall", "--json"]);
+    let (output, log) = at(TIMES[0], &mut live);
+    assert_success(&output);
+    assert_eq!(
+        output.stdout,
+        "Timestamp(1766443200123456789ns)\n⟨result: 1⟩\n".as_bytes()
+    );
+    assert_eq!(log.matches('r').count(), 2, "{log}");
 }
