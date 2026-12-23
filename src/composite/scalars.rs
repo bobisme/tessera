@@ -34,6 +34,7 @@ mod context;
 mod crypto;
 mod data_plan;
 mod durable;
+mod equality;
 mod error_sets;
 mod expectations;
 mod flow;
@@ -5410,6 +5411,8 @@ Ok(started.elapsed().as_nanos() as u64)
                 "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
                 "\nuse super::{items, scalar as runtime, table_storage, json};\nmod value_ops {\n",
                 include_str!("scalars/value_ops.rs"),
+                "\n}\nmod equality {\n",
+                include_str!("scalars/equality.rs"),
                 "\n}\n",
                 include_str!("scalars/dense_runtime.rs"),
                 r#"

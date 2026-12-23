@@ -502,7 +502,7 @@ impl fmt::Display for Kind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Scalar {
     Int(i64),
     Real(f64),
