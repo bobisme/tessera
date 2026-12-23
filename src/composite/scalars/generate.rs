@@ -194,7 +194,36 @@ impl Domain<'_> {
             .collect()
     }
 
+    /// Whether a value can be built without any of the variants in `avoid`.
+    fn ends(&self, kind: &Kind, avoid: &mut Vec<Kind>) -> bool {
+        match kind {
+            Kind::Result(ok, error) => self.ends(ok, avoid) || self.ends(error, avoid),
+            Kind::Dense(cell, _) => self.ends(cell, avoid),
+            Kind::Tuple(items) => items.iter().all(|item| self.ends(item, avoid)),
+            Kind::Record(fields) => fields.iter().all(|(_, item)| self.ends(item, avoid)),
+            Kind::Nominal(id) | Kind::Applied(id, _) => {
+                if avoid.contains(kind) {
+                    return false;
+                }
+                avoid.push(kind.clone());
+                let cases = self.cases(id, kind).expect("checked variant");
+                let ends = cases
+                    .iter()
+                    .any(|(_, payload)| payload.iter().all(|item| self.ends(item, avoid)));
+                avoid.pop();
+                ends
+            }
+            _ => true,
+        }
+    }
+
     fn simplest(&self, kind: &Kind) -> Scalar {
+        self.simplest_without(kind, &mut vec![])
+    }
+
+    /// The simplest value that has none of the variants in `avoid`, which
+    /// grows on the way down, so a type that holds itself ends.
+    fn simplest_without(&self, kind: &Kind, avoid: &mut Vec<Kind>) -> Scalar {
         match kind {
             Kind::Int(range) => Scalar::Int(range.map_or(0, |(low, high)| 0.clamp(low, high))),
             Kind::Real => Scalar::Real(0.0),
@@ -208,24 +237,38 @@ impl Domain<'_> {
             Kind::Map(..) => Scalar::Map(Table::default().into()),
             Kind::Set(_) => Scalar::Set(Table::default().into()),
             Kind::Option(_) => Scalar::Option(None),
-            Kind::Result(ok, _) => Scalar::Result(Ok(self.simplest(ok).into())),
-            Kind::Dense(cell, shape) => dense(shape, |_| self.simplest(cell)),
-            Kind::Tuple(items) => Scalar::Tuple(items.iter().map(|k| self.simplest(k)).collect()),
+            Kind::Result(ok, error) => Scalar::Result(if self.ends(ok, avoid) {
+                Ok(self.simplest_without(ok, avoid).into())
+            } else {
+                Err(self.simplest_without(error, avoid).into())
+            }),
+            Kind::Dense(cell, shape) => dense(shape, |_| self.simplest_without(cell, avoid)),
+            Kind::Tuple(items) => Scalar::Tuple(
+                items
+                    .iter()
+                    .map(|k| self.simplest_without(k, avoid))
+                    .collect(),
+            ),
             Kind::Record(fields) => Scalar::Record(
                 fields
                     .iter()
-                    .map(|(name, kind)| (name.as_str().into(), self.simplest(kind)))
+                    .map(|(name, kind)| (name.as_str().into(), self.simplest_without(kind, avoid)))
                     .collect(),
             ),
             Kind::Nominal(id) | Kind::Applied(id, _) => {
-                // Recursion passes through a Seq or Map, so this terminates.
+                avoid.push(kind.clone());
                 let (case, payload) = self
                     .cases(id, kind)
                     .expect("checked variant")
                     .into_iter()
+                    .filter(|(_, payload)| payload.iter().all(|item| self.ends(item, avoid)))
                     .min_by_key(|(_, payload)| payload.len())
-                    .expect("a variant has a case");
-                let items = payload.iter().map(|k| self.simplest(k)).collect();
+                    .expect("a variant has a finite value");
+                let items = payload
+                    .iter()
+                    .map(|k| self.simplest_without(k, avoid))
+                    .collect();
+                avoid.pop();
                 Scalar::Variant(id.clone(), case, items)
             }
             _ => unreachable!("checked property input"),

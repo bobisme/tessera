@@ -670,6 +670,18 @@ impl Space<'_> {
         }
     }
 
+    /// Variants always have a value, unless an argument has none.
+    fn skippable(&self, ty: &Kind) -> bool {
+        match ty {
+            Kind::Nominal(id) => self.delta.is_none_or(|delta| delta.variant != id),
+            Kind::Applied(id, args) => {
+                self.delta.is_none_or(|delta| delta.variant != id)
+                    && args.iter().all(|arg| !matches!(arg, Kind::Bottom))
+            }
+            _ => false,
+        }
+    }
+
     fn witness(
         &self,
         kinds: &[Kind],
@@ -716,6 +728,19 @@ impl Space<'_> {
                 }
             }
             return self.witness(kinds, &split, query, budget, depth + 1);
+        }
+        // No arm looks at this part, so its cases do not matter. Going through
+        // them would not end for a type that holds itself.
+        if self.skippable(&kinds[0])
+            && rows
+                .iter()
+                .map(|row| row[0])
+                .chain([*first])
+                .all(|pattern| matches!(pattern, Pattern::Any))
+        {
+            let rows: Vec<_> = rows.iter().map(|row| row[1..].to_vec()).collect();
+            let found = self.witness(&kinds[1..], &rows, tail, budget, depth + 1)?;
+            return Ok(found.map(|rest| std::iter::once("_".into()).chain(rest).collect()));
         }
         let qualify_case = matches!(kinds[0], Kind::ErrorSet(_));
         let heads = self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first]));

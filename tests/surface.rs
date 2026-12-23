@@ -314,3 +314,100 @@ test xs
     let (ok, text) = run(dir, stray, "5");
     assert!(!ok && text.contains("unexpected ']'"), "{text}");
 }
+
+#[test]
+fn a_case_can_hold_its_own_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"type Expr ←
+  | Add(Expr, Expr)
+  | Neg(Expr)
+  | Num(Int)
+
+type Chain ← More(⟨head: Int ∥ next: Chain⟩) | Stop2
+
+type Node ← Node(⟨name: String ∥ parent: Option Node⟩)
+
+value(e: Expr) → Int ← match e
+  Add(a, b) → value(a) + value(b)
+  Neg(a) → 0 - value(a)
+  Num(n) → n
+
+simplify(e: Expr) → Expr ← match e
+  Neg(Neg(x)) → simplify(x)
+  Neg(x) → Neg(simplify(x))
+  Add(Num(0), x) → simplify(x)
+  Add(a, b) → Add(simplify(a), simplify(b))
+  Num(n) → Num(n)
+
+total(c: Chain) → Int ← match c
+  More(r) → length([r.head]) + total(r.next)
+  Stop2 → 0
+
+root(n: Node) → String ← match n
+  Node(r) → match r.parent
+    Some(p) → root(p)
+    None → r.name
+
+main(n: Int) → (Int, Expr, Int, String, Bool) ←
+  e ← Add(Num(0), Neg(Neg(Add(Num(n), Num(1)))))
+  c ← More(⟨head: 1 ∥ next: More(⟨head: 2 ∥ next: Stop2⟩)⟩)
+  d ← Node(⟨name: "b" ∥ parent: Some(Node(⟨name: "a" ∥ parent: None()⟩))⟩)
+  (value(e), simplify(e), total(c), root(d), e = simplify(e))
+
+property "chains"
+  for c : Chain, d : Node
+    assert total(c) ≥ 0 and root(d) = root(d)
+
+property "no chain is longer than one"
+  for c : Chain
+    assert total(c) ≤ 1
+"#;
+    let expected = r#"⟨result: (6, Add(Num(5), Num(1)), 2, "a", false)⟩"#;
+    assert_eq!(run(dir, source, "5"), (true, expected.into()));
+    // Drawn values end, and a failing one shrinks.
+    let (_, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(text.contains("unit: 1 passed; 1 failed"), "{text}");
+    let small = "More(⟨head: 0 ∥ next: More(⟨head: 0 ∥ next: Stop2()⟩)⟩)";
+    assert!(text.contains(small), "{text}");
+
+    // The drawn result can only end through its error.
+    let result = r#"type Step ← Then(Result Step Int)
+
+property "steps"
+  for s : Step
+    assert s = s
+"#;
+    fs::write(dir.join("main.tes"), result).unwrap();
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok, "{text}");
+
+    let matched = r#"type Expr ← Add(Expr, Expr) | Neg(Expr) | Num(Int)
+
+main(n: Int) → Int ←
+  e ← if n > 3 then Neg(Num(n)) else Num(n)
+  match e
+    Neg(Num(k)) → k
+    Num(k) → 0 - k
+    Neg(_) → 1
+    Add(_, _) → 7
+"#;
+    assert_eq!(run(dir, matched, "5"), (true, "⟨result: 5⟩".into()));
+    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    assert!(ok, "{text}");
+    let input = fs::File::open(dir.join("input")).unwrap();
+    let native = Command::new(dir.join("program")).stdin(input).output();
+    let native = String::from_utf8(native.unwrap().stdout).unwrap();
+    assert_eq!(native.trim(), "⟨result: 5⟩");
+    let (ok, text) = run(dir, &matched.replace("    Neg(_) → 1\n", ""), "5");
+    assert!(!ok && text.contains("missing Neg(Add(_, _))"), "{text}");
+
+    // Building a long chain does not nest calls.
+    let long = r#"type Nat ← Zero | Next(Nat)
+
+main(n: Int) → Bool ←
+  make ← () ↦ iterate(k ↦ Next(k), n, Zero)
+  make() = make()
+"#;
+    assert_eq!(run(dir, long, "20000"), (true, "⟨result: true⟩".into()));
+}

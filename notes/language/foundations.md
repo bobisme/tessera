@@ -124,8 +124,8 @@ structural and ordered. Require matching labels, order and types; reorder
 by explicit construction. Reject duplicate fields. Variants are nominal
 by package instance and definition, including single-case wrappers. An
 `Int` cannot substitute for `UserId`. Allow recursion through a variant
-with an indirect payload, e.g. JSON children in `Seq`; reject an unguarded
-alias cycle. Opaque modules may export a type without its constructors.
+if some value of it is finite, e.g. `Neg(Expr)` beside `Num(Int)`; reject a
+cycle of aliases. Opaque modules may export a type without its constructors.
 
 Equality returns one `Bool` for equal-typed values with equality, including
 shapes and all elements. Use `equalEach` for a mask. Preserve existing

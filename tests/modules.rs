@@ -764,7 +764,10 @@ fn std_roots_and_conflicting_import_bindings_are_rejected() {
     let file = pkg.join("src/main.tes");
     for (import, expected) in [
         ("use std.array (sum)", "prelude name; remove the import"),
-        ("use std.array (length as sum)", "prelude name; remove the import"),
+        (
+            "use std.array (length as sum)",
+            "prelude name; remove the import",
+        ),
         ("use std.array (*)", "prelude name; remove the import"),
         (
             "use std.array (sum as measure, length as measure)",
@@ -1870,10 +1873,13 @@ fn guarded_json_variants_execute_and_unguarded_cycles_are_rejected() {
     for (source, message) in [
         ("type A ← B\ntype B ← A", "unguarded type alias cycle"),
         ("type A ← Seq A", "unguarded type alias cycle"),
-        ("type Loop ← End | Again(Loop)", "unguarded recursive type"),
+        (
+            "type Loop ← Again(Loop) | Twice(Loop, Int)",
+            "every value of type 'Loop' would contain another one",
+        ),
         (
             "type A ← B\ntype B ← Back(⟨child: A⟩)",
-            "unguarded recursive type",
+            "every value of type 'B' would contain another one",
         ),
         ("type A ← A(Missing)", "invalid constructor payload type"),
     ] {

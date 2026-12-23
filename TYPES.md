@@ -827,10 +827,24 @@ Run a nullary example with `tessera run example.tes </dev/null`. `type`,
 `check --no-lean`, and `run` check constructor payloads and annotated
 function boundaries. A `UserId` is distinct from `Int`, from other declared
 types, and from the `UserId` in a different package revision. Import
-renaming and re-exporting preserve its identity. Recursion may pass through
-a variant case with a `Seq` payload or a value in `Map` (including through
-an alias); direct recursive payloads and cycles made only of aliases are
-rejected.
+renaming and re-exporting preserve its identity.
+
+A case can hold its own type, directly or inside other types:
+
+```tessera
+type Expr ← Add(Expr, Expr) | Negate(Expr) | Number(Int)
+
+value(e: Expr) → Int ← match e
+  Add(a, b) → value(a) + value(b)
+  Negate(a) → 0 - value(a)
+  Number(n) → n
+
+main(n: Int) → Int ← value(Add(Number(n), Negate(Number(1))))
+```
+
+At least one case must be able to end, as `Number` does. A cycle made only of
+aliases is rejected; wrap one of them in a case, as in
+`type Node ← Node(⟨name: String ∥ parent: Option Node⟩)`.
 
 A public variant exports its cases. A public opaque variant exports its type
 and keeps all its constructors private:

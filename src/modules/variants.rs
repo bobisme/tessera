@@ -436,98 +436,124 @@ impl Project {
         {
             return Ok(());
         }
-        let mut edges = BTreeMap::new();
+        // A type may hold itself anywhere as long as some value of it is finite.
+        // Cycles made only of aliases are checked by the resolver.
+        let mut needs = BTreeMap::new();
         for def in &resolved.module.definitions {
-            let mut dependencies = Vec::new();
-            for part in def.type_parts() {
-                // Dropping indirect edges is valid only for cycles containing
-                // a variant. Alias-only cycles are checked by the resolver.
-                for path in unguarded_paths(part)? {
-                    if resolved.bindings.contains_key(&path[0].text)
-                        && let Some(r) = self.resolve_reference(resolved, &path)?
-                        && r.target.module == file
-                    {
-                        dependencies.push(r.target.definition.unwrap());
-                    }
-                }
-            }
-            edges.insert(def.name.text.clone(), dependencies);
+            let need = |part: &Fragment| {
+                let layout = products::parse_type_with_unit(&part.text, true)?;
+                self.need(resolved, part, layout)
+            };
+            let need = match &def.variant {
+                Some(variant) => Need::Any(
+                    variant
+                        .cases
+                        .iter()
+                        .map(|case| {
+                            let parts = case.payload.iter().map(need);
+                            Ok(Need::All(parts.collect::<Result<_, String>>()?))
+                        })
+                        .collect::<Result<_, String>>()?,
+                ),
+                None => Need::All(def.type_parts().map(need).collect::<Result<_, _>>()?),
+            };
+            needs.insert(def.name.text.clone(), (need, def));
         }
-        let mut done = BTreeSet::new();
-        for name in edges.keys() {
-            let mut active = BTreeSet::new();
-            let mut work = vec![(name, false)];
-            while let Some((name, leaving)) = work.pop() {
-                if leaving {
-                    active.remove(name);
-                    done.insert(name);
-                } else if !done.contains(name) {
-                    if !active.insert(name) {
-                        return Err(format!(
-                            "{}: unguarded recursive type '{name}'; put a recursive payload behind Seq or in a Map value",
-                            file.display()
-                        ));
-                    }
-                    work.push((name, true));
-                    work.extend(edges[name].iter().map(|next| (next, false)));
+        let mut finite = BTreeSet::new();
+        loop {
+            let before = finite.len();
+            for (name, (need, _)) in &needs {
+                if need.met(&finite) {
+                    finite.insert(name.clone());
                 }
             }
+            if finite.len() == before {
+                break;
+            }
+        }
+        let endless = needs
+            .values()
+            .find(|(_, def)| def.variant.is_some() && !finite.contains(&def.name.text));
+        if let Some((_, def)) = endless {
+            return Err(format!(
+                "{}: every value of type '{}' would contain another one without end; add a case that does not hold a '{}'",
+                location(file, &def.name),
+                def.name.text,
+                def.name.text
+            ));
         }
         Ok(())
     }
-}
 
-fn unguarded_paths(part: &Fragment) -> Result<Vec<Vec<Fragment>>, String> {
-    fn visit(layout: products::Layout<&str>, owner: &Fragment, out: &mut Vec<Vec<Fragment>>) {
-        match layout {
-            products::Layout::Leaf(text) => {
-                // Parsing `()` produces a synthetic `Unit` leaf rather than
-                // a slice of the source type.
-                if !owner
-                    .text
-                    .as_bytes()
-                    .as_ptr_range()
-                    .contains(&text.as_ptr())
-                {
-                    return;
-                }
-                if let Some((head, tail)) = text.split_once(char::is_whitespace) {
-                    match head {
-                        "Seq" => return,
-                        "Map" | "Set" => {
-                            // A Map value can be absent, like a Seq element.
-                            // Keys still need finite, hashable types.
-                            let key = products::split_where(tail.trim(), char::is_whitespace)
-                                .find(|s| !s.is_empty());
-                            if let Some(key) = key
-                                && let Ok(key) = products::parse_type_with_unit(key, true)
-                            {
-                                visit(key, owner, out);
-                            }
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
-                out.extend(super::aliases::type_paths(&fragment(owner, text)));
-            }
-            products::Layout::Tuple(items) => {
-                for item in items {
-                    visit(item, owner, out);
-                }
-            }
+    /// What a value of the type must contain.
+    fn need(
+        &self,
+        resolved: &Resolved,
+        owner: &Fragment,
+        layout: products::Layout<&str>,
+    ) -> Result<Need, String> {
+        let all = |items: Vec<products::Layout<&str>>| {
+            let items = items.into_iter();
+            let needs = items.map(|item| self.need(resolved, owner, item));
+            Ok(Need::All(needs.collect::<Result<_, String>>()?))
+        };
+        let text = match layout {
+            products::Layout::Tuple(items) => return all(items),
             products::Layout::Record(fields) => {
-                for (_, item) in fields {
-                    visit(item, owner, out);
+                return all(fields.into_iter().map(|(_, item)| item).collect());
+            }
+            products::Layout::Leaf(text) => text,
+        };
+        // Parsing `()` gives a `Unit` that is not a slice of the source.
+        if !owner
+            .text
+            .as_bytes()
+            .as_ptr_range()
+            .contains(&text.as_ptr())
+        {
+            return Ok(Need::All(vec![]));
+        }
+        if let Some((head, tail)) = text.split_once(char::is_whitespace) {
+            match head {
+                // These have an empty value.
+                "Seq" | "Map" | "Set" | "Option" => return Ok(Need::All(vec![])),
+                "Result" => {
+                    let sides = products::split_where(tail.trim(), char::is_whitespace)
+                        .filter(|side| !side.is_empty())
+                        .map(|side| {
+                            let layout = products::parse_type_with_unit(side, true)?;
+                            self.need(resolved, owner, layout)
+                        });
+                    return Ok(Need::Any(sides.collect::<Result<_, String>>()?));
                 }
+                _ => {}
             }
         }
+        let mut needs = vec![];
+        for path in super::aliases::type_paths(&fragment(owner, text)) {
+            if resolved.bindings.contains_key(&path[0].text)
+                && let Some(r) = self.resolve_reference(resolved, &path)?
+                && r.target.module == resolved.module.file
+            {
+                needs.push(Need::Type(r.target.definition.unwrap()));
+            }
+        }
+        Ok(Need::All(needs))
     }
-    let mut out = Vec::new();
-    visit(
-        products::parse_type_with_unit(&part.text, true)?,
-        part,
-        &mut out,
-    );
-    Ok(out)
+}
+
+enum Need {
+    All(Vec<Need>),
+    Any(Vec<Need>),
+    Type(String),
+}
+
+impl Need {
+    fn met(&self, finite: &BTreeSet<String>) -> bool {
+        match self {
+            Self::All(needs) => needs.iter().all(|need| need.met(finite)),
+            Self::Any(needs) => needs.iter().any(|need| need.met(finite)),
+            Self::Type(name) => finite.contains(name),
+        }
+    }
 }
