@@ -42,9 +42,11 @@ impl<T> Default for Axis<T> {
 pub enum Interrupt {
     #[default]
     Never,
-    /// Try every interruption, up to this many runs per case.
-    Each(NonZeroUsize),
-    Exact(Interruption),
+    /// Try every interruption, up to `limit` runs per case. With `pairs`,
+    /// interrupt each run that cancelled a task once more.
+    Each { limit: NonZeroUsize, pairs: bool },
+    /// One interruption, and one at a later event.
+    Exact(Interruption, Option<Interruption>),
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -88,6 +90,8 @@ pub struct Trial {
     pub schedule_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interruption: Option<Interruption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_interruption: Option<Interruption>,
     /// Tasks cancelled in an interrupted run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cancelled: Vec<CancelledTask>,
@@ -245,7 +249,7 @@ struct At {
     seed: u64,
     fault_mask: u64,
     schedule: usize,
-    interruption: Option<Interruption>,
+    interruptions: [Option<Interruption>; 2],
 }
 
 #[derive(Clone)]
@@ -404,7 +408,7 @@ fn run_cases(
         .iter()
         .map(|case| exploration.coordinates(case))
         .collect::<Result<Vec<_>, _>>()?;
-    if let (Interrupt::Exact(_), true) = (exploration.interrupt, cases.len() > 1) {
+    if let (Interrupt::Exact(..), true) = (exploration.interrupt, cases.len() > 1) {
         return Err("--delay and --fail repeat one scenario; select it with --only".into());
     }
     if !matches!(exploration.interrupt, Interrupt::Never)
@@ -482,7 +486,7 @@ pub(crate) fn run_restricted(source: &str, only: &str) -> Result<Trial, Restrict
         seed: case.config.seed,
         fault_mask: 0,
         schedule: 0,
-        interruption: None,
+        interruptions: [None; 2],
     };
     Ok(case.run_trial(&programs, at, None).0)
 }
@@ -508,12 +512,13 @@ impl Case {
         interrupt: Interrupt,
     ) -> CaseReport {
         let exact = match interrupt {
-            Interrupt::Exact(interruption) => Some(interruption),
-            _ => None,
+            Interrupt::Exact(first, second) => [Some(first), second],
+            _ => [None; 2],
         };
         let mut sweep = match interrupt {
-            Interrupt::Each(limit) => Some(InterruptionReport::new(
+            Interrupt::Each { limit, pairs } => Some(InterruptionReport::new(
                 limit.get(),
+                pairs,
                 !self.properties.is_empty(),
             )),
             _ => None,
@@ -526,7 +531,7 @@ impl Case {
                         seed,
                         fault_mask,
                         schedule,
-                        interruption: exact,
+                        interruptions: exact,
                     };
                     let (trial, found) = self.run_trial(programs, at, None);
                     if let Some(sweep) = &mut sweep
@@ -572,12 +577,12 @@ impl Case {
             seed,
             fault_mask,
             schedule,
-            interruption,
+            interruptions,
         } = at;
         let mut config = self.config.clone();
         config.seed = seed;
         let mut world = World::new(config);
-        if let Some(interruption) = interruption {
+        for interruption in interruptions.into_iter().flatten() {
             world.interrupt(interruption);
         }
         let rules = self
@@ -615,7 +620,7 @@ impl Case {
             }
             Err(stop) => (Err(stop), Vec::new(), Vec::new()),
         };
-        let found = world.interruptions();
+        let found = world.possible_interruptions();
         for task in &mut world.cancelled {
             task.site = task
                 .site
@@ -627,8 +632,9 @@ impl Case {
             fault_mask,
             schedule,
             schedule_name: self.schedules[schedule].name.clone(),
-            interruption,
-            cancelled: match interruption {
+            interruption: interruptions[0],
+            second_interruption: interruptions[1],
+            cancelled: match interruptions[0] {
                 Some(_) => std::mem::take(&mut world.cancelled),
                 None => Vec::new(),
             },
@@ -672,7 +678,10 @@ impl Case {
             );
         }
         // An injected failure can end a call, which its checks then see.
-        let failing = matches!(world.interruption, Some(Interruption::Fail { .. }));
+        let failing = world
+            .interruptions
+            .iter()
+            .any(|interruption| matches!(interruption, Interruption::Fail { .. }));
         let mut results = BTreeMap::new();
         let mut handles = BTreeMap::new();
         for action in &schedule.actions {
@@ -690,7 +699,7 @@ impl Case {
                         }) => Err(Some(injection)),
                         Err(Stop::Failed(failure))
                             if failing
-                                && world.interrupted_at.is_some()
+                                && !world.interruption_pending()
                                 && world.violation.is_none()
                                 && is_injected(&failure, world) =>
                         {
@@ -798,7 +807,7 @@ impl Case {
             let passed = property.holds(programs, world, &results)?;
             verdicts.push((property.line, passed, Some(&property.function)));
         }
-        if world.interruption.is_some() && world.interrupted_at.is_none() {
+        if world.interruption_pending() {
             return Err(ExecutionFailure::new(
                 FailureClass::Precondition,
                 "simulation.interrupt",
@@ -807,9 +816,9 @@ impl Case {
             .into());
         }
         // The other assertions describe the undisturbed run.
-        let exact = match world.interruption {
-            Some(_) => &[][..],
-            None => &self.assertions,
+        let exact = match &world.interruptions[..] {
+            [] => &self.assertions,
+            _ => &[][..],
         };
         for assertion in exact {
             let passed = match &assertion.check {
@@ -911,14 +920,24 @@ fn is_injected(failure: &ExecutionFailure, world: &World) -> bool {
         world.transitions().iter().rev().find(|transition| {
             transition.outcome == OperationOutcome::IoError(IoError::Unavailable)
         });
-    let injected = world.interruption.map(Interruption::event);
-    if last.map(|transition| transition.event) != injected {
+    let injected = |event| world.interruptions.iter().any(|i| i.event() == event);
+    if !last.is_some_and(|transition| injected(transition.event)) {
         return false;
     }
-    failure.class == FailureClass::HostOperation
-        && failure.message.contains(&IoError::Unavailable.to_string())
-        && failure.cleanup().is_empty()
-        && !failure.message.contains("secondary task failure")
+    // Two injected failures can end two tasks, or a task and its cleanup.
+    fn only_unavailable(failure: &ExecutionFailure) -> bool {
+        let error = IoError::Unavailable.to_string();
+        let secondary = "secondary task failure";
+        failure.class == FailureClass::HostOperation
+            && failure.message.contains(&error)
+            && failure
+                .message
+                .lines()
+                .all(|line| !line.contains(secondary) || line.contains(&error))
+            && failure.cleanup().iter().all(only_unavailable)
+    }
+    let alone = failure.cleanup().is_empty() && !failure.message.contains("secondary task failure");
+    only_unavailable(failure) && (alone || world.interruptions.len() > 1)
 }
 
 fn io_result(result: Result<(), IoError>) -> ApplicationResult {

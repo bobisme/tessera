@@ -190,6 +190,12 @@ pub trait EffectProvider {
 
     fn set_task_path(&mut self, _path: &crate::simulation::scheduler::SpawnPath) {}
 
+    /// Whether the run has ended, for example in a simulated crash. Nothing
+    /// is released then.
+    fn halted(&self) -> bool {
+        false
+    }
+
     /// A deadline operation compared `deadline` with the clock, or closed.
     fn observe_deadline(&mut self, _deadline: &Instant) {}
 
@@ -840,6 +846,10 @@ impl<'a> EffectBindings<'a> {
 
     pub(crate) fn set_task_path(&mut self, path: &crate::simulation::scheduler::SpawnPath) {
         self.provider.set_task_path(path);
+    }
+
+    pub(crate) fn halted(&self) -> bool {
+        self.provider.halted()
     }
 
     pub(crate) fn observe_deadline(&mut self, deadline: &Instant) {
@@ -2202,6 +2212,7 @@ host_ops! { TaskOp {
     BothUntil, "bothUntil", 4, Some(Capability::Timer);
     MapConcurrent, "mapConcurrent", 4, None;
     MapConcurrentUntil, "mapConcurrentUntil", 5, Some(Capability::Timer);
+    Bracket, "runBracket", 2, None;
 } }
 
 impl TaskOp {
@@ -2223,7 +2234,7 @@ impl TaskOp {
     pub(crate) fn callbacks(self) -> &'static [usize] {
         match self {
             Self::Scope | Self::Spawn => &[0],
-            Self::Both | Self::BothUntil => &[0, 1],
+            Self::Both | Self::BothUntil | Self::Bracket => &[0, 1],
             Self::MapConcurrent | Self::MapConcurrentUntil => &[1],
             _ => &[],
         }

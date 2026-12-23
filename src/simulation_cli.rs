@@ -7,7 +7,7 @@ use tessera::simulation::{
 /// Runs per case that `--interrupt` makes unless told otherwise.
 const INTERRUPTIONS: NonZeroUsize = NonZeroUsize::new(1_000).unwrap();
 
-pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT] [--suggest-faults] [--interrupt [--limit COUNT] | --delay EVENT:TICK | --fail EVENT]\n       tessera sim PATH --list [--json]";
+pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT] [--suggest-faults] [--interrupt [--pairs] [--limit COUNT] | (--delay EVENT:TICK | --fail EVENT)...]\n       tessera sim PATH --list [--json]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if args == ["--help"] {
@@ -17,7 +17,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut path, mut only, mut seeds, mut faults, mut schedules) = (None, None, None, None, None);
     let (mut json, mut list) = (false, false);
     let mut suggest_faults = false;
-    let (mut each, mut limit, mut exact) = (false, None, None);
+    let (mut each, mut pairs, mut limit) = (false, false, None);
+    let mut exact = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let value = || format!("expected a value after {arg}");
@@ -29,24 +30,23 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--list" if !list => list = true,
             "--suggest-faults" if !suggest_faults => suggest_faults = true,
             "--interrupt" if !each => each = true,
+            "--pairs" if !pairs => pairs = true,
             "--limit" if limit.is_none() => limit = Some(count(args.next())?),
-            "--delay" if exact.is_none() => {
-                exact = args
-                    .next()
-                    .and_then(|n| n.split_once(':'))
-                    .and_then(|(event, until)| {
-                        Some(Interruption::Delay {
-                            event: event.parse().ok()?,
-                            until: until.parse().ok()?,
-                        })
-                    });
-                exact.ok_or("expected EVENT:TICK after --delay")?;
+            "--delay" if exact.len() < 2 => {
+                let delay =
+                    args.next()
+                        .and_then(|n| n.split_once(':'))
+                        .and_then(|(event, until)| {
+                            Some(Interruption::Delay {
+                                event: event.parse().ok()?,
+                                until: until.parse().ok()?,
+                            })
+                        });
+                exact.push(delay.ok_or("expected EVENT:TICK after --delay")?);
             }
-            "--fail" if exact.is_none() => {
-                exact = Some(Interruption::Fail {
-                    event: count(args.next())?.get(),
-                })
-            }
+            "--fail" if exact.len() < 2 => exact.push(Interruption::Fail {
+                event: count(args.next())?.get(),
+            }),
             "--only" if only.is_none() => only = Some(args.next().ok_or_else(value)?.as_str()),
             "--seeds" if seeds.is_none() => seeds = Some(Axis::First(count(args.next())?)),
             "--faults" if faults.is_none() => faults = Some(Axis::First(count(args.next())?)),
@@ -74,10 +74,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             _ => return Err(format!("usage: {USAGE}")),
         }
     }
-    let interrupt = match (each, limit, exact) {
-        (false, None, None) => Interrupt::Never,
-        (true, limit, None) => Interrupt::Each(limit.unwrap_or(INTERRUPTIONS)),
-        (false, None, Some(interruption)) => Interrupt::Exact(interruption),
+    exact.sort_by_key(|interruption: &Interruption| interruption.event());
+    let interrupt = match (each, &exact[..]) {
+        (false, []) if limit.is_none() && !pairs => Interrupt::Never,
+        (true, []) => Interrupt::Each {
+            limit: limit.unwrap_or(INTERRUPTIONS),
+            pairs,
+        },
+        (false, &[first]) if limit.is_none() && !pairs => Interrupt::Exact(first, None),
+        (false, &[first, second])
+            if limit.is_none() && !pairs && first.event() < second.event() =>
+        {
+            Interrupt::Exact(first, Some(second))
+        }
         _ => return Err(format!("usage: {USAGE}")),
     };
     let path = path.ok_or_else(|| format!("usage: {USAGE}"))?;
@@ -265,11 +274,13 @@ fn print_interruptions(name: &str, report: &InterruptionReport) {
             first += &format!("; {more} more like it");
         }
         println!("      {}", first.trim_start_matches(", "));
-        let replay = match trial.interruption {
-            Some(Interruption::Delay { event, until }) => format!("--delay {event}:{until}"),
-            Some(Interruption::Fail { event }) => format!("--fail {event}"),
-            None => continue,
-        };
+        let replay: Vec<_> = interruptions(trial)
+            .map(|interruption| match interruption {
+                Interruption::Delay { event, until } => format!("--delay {event}:{until}"),
+                Interruption::Fail { event } => format!("--fail {event}"),
+            })
+            .collect();
+        let replay = replay.join(" ");
         println!(
             "      replay: --only '{}' --seed {} --fault-mask {} --schedule {} {replay}",
             name.replace('\'', r"'\''"),
@@ -282,21 +293,23 @@ fn print_interruptions(name: &str, report: &InterruptionReport) {
 
 /// What was done to a trial, and the tasks that were cancelled in it.
 fn disturbance(trial: &Trial) -> String {
-    let mut text = match trial.interruption {
-        None => return String::new(),
-        Some(Interruption::Delay { event, until }) => {
-            format!(", clock moved to {until} ns before event {event}")
-        }
-        Some(Interruption::Fail { event }) => {
-            let failed = trial.transitions.iter().find(|t| t.event == event);
-            match failed {
-                Some(transition) => {
-                    format!(", event {event} ({:?}) failed", transition.operation)
-                }
-                None => format!(", event {event} failed"),
+    let mut text = String::new();
+    for interruption in interruptions(trial) {
+        text += &match interruption {
+            Interruption::Delay { event, until } => {
+                format!(", clock moved to {until} ns before event {event}")
             }
-        }
-    };
+            Interruption::Fail { event } => {
+                let failed = trial.transitions.iter().find(|t| t.event == event);
+                match failed {
+                    Some(transition) => {
+                        format!(", event {event} ({:?}) failed", transition.operation)
+                    }
+                    None => format!(", event {event} failed"),
+                }
+            }
+        };
+    }
     for CancelledTask { task, site } in &trial.cancelled {
         text += &match site {
             Some(site) => {
@@ -308,6 +321,13 @@ fn disturbance(trial: &Trial) -> String {
         };
     }
     text
+}
+
+fn interruptions(trial: &Trial) -> impl Iterator<Item = Interruption> {
+    trial
+        .interruption
+        .into_iter()
+        .chain(trial.second_interruption)
 }
 
 fn verdict(outcome: &Verdict) -> String {

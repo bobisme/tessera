@@ -379,6 +379,96 @@ fn deadline_cancels_pending_reply_and_scope_releases_listener_before_return() {
 }
 
 #[test]
+fn a_release_can_still_reply_after_the_deadline_of_its_group() {
+    let linked = link("task-bracket");
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default()
+        .net_listen(LOCAL.parse().unwrap())
+        .timer()
+        .monotonic_clock();
+    let mut transport = Transport::default();
+    let wire = Wire::new("POST /task HTTP/1.1\r\nHost: local\r\nContent-Length: 1\r\n\r\nx");
+    let transcript = wire.transcript.clone();
+    for wire in [Some(wire), None] {
+        transport.server.push_back(Listener {
+            address: LOCAL.parse().unwrap(),
+            wire,
+            dropped: Default::default(),
+        });
+    }
+    let mut provider =
+        VirtualProvider::default().with_clock(VirtualClock::new(Timestamp::from_unix_nanos(0)));
+    let mut bindings =
+        EffectBindings::new(&mut provider, &grants, &grants, &grants).with_network(&mut transport);
+    let output = plan
+        .run(r#"["127.0.0.1:18080"]"#, false, &mut bindings)
+        .unwrap()
+        .0;
+    assert_eq!(output, "⟨timedOut: true, rebound: true⟩");
+    assert_eq!(transport.relisten_after_drop, [true]);
+    assert!(transport.previous_listener.unwrap().get());
+    let transcript = transcript.borrow();
+    assert!(transcript.dropped);
+    assert!(transcript.sent.starts_with(b"HTTP/1.1 200"));
+}
+
+#[test]
+fn a_deadline_set_by_a_release_reaches_its_sockets() {
+    let linked = link("release-deadline");
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default()
+        .net_listen(LOCAL.parse().unwrap())
+        .timer()
+        .monotonic_clock();
+    let mut transport = Transport::default();
+    let wire = Wire::new("POST /task HTTP/1.1\r\nHost: local\r\nContent-Length: 1\r\n\r\nx");
+    let transcript = wire.transcript.clone();
+    for wire in [Some(wire)] {
+        transport.server.push_back(Listener {
+            address: LOCAL.parse().unwrap(),
+            wire,
+            dropped: Default::default(),
+        });
+    }
+    let mut provider =
+        VirtualProvider::default().with_clock(VirtualClock::new(Timestamp::from_unix_nanos(0)));
+    let mut bindings =
+        EffectBindings::new(&mut provider, &grants, &grants, &grants).with_network(&mut transport);
+    plan.run(r#"["127.0.0.1:18080"]"#, false, &mut bindings)
+        .unwrap();
+    let timeout = transcript.borrow().timeout.unwrap();
+    assert!(timeout <= Duration::from_millis(300), "{timeout:?}");
+}
+
+#[test]
+fn a_release_that_yields_does_not_lift_the_deadline_of_a_sibling() {
+    let linked = link("release-sibling");
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default()
+        .net_listen(LOCAL.parse().unwrap())
+        .timer()
+        .monotonic_clock();
+    let mut transport = Transport::default();
+    let wire = Wire::new("POST /task HTTP/1.1\r\nHost: local\r\nContent-Length: 1\r\n\r\nx");
+    let transcript = wire.transcript.clone();
+    for wire in [Some(wire)] {
+        transport.server.push_back(Listener {
+            address: LOCAL.parse().unwrap(),
+            wire,
+            dropped: Default::default(),
+        });
+    }
+    let mut provider =
+        VirtualProvider::default().with_clock(VirtualClock::new(Timestamp::from_unix_nanos(0)));
+    let mut bindings =
+        EffectBindings::new(&mut provider, &grants, &grants, &grants).with_network(&mut transport);
+    plan.run(r#"["127.0.0.1:18080"]"#, false, &mut bindings)
+        .unwrap();
+    let timeout = transcript.borrow().timeout.unwrap();
+    assert!(timeout <= Duration::from_millis(300), "{timeout:?}");
+}
+
+#[test]
 fn resolver_and_transport_cannot_widen_the_granted_endpoint() {
     let linked = link("get");
     let plan = linked.ordered_plan().unwrap().unwrap();

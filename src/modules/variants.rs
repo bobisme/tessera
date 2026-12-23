@@ -203,6 +203,11 @@ impl Project {
     }
 
     pub(super) fn validate_public_scalar_boundaries(&self, file: &Path) -> Result<(), String> {
+        // A signature cannot be generic, so `std.task.bracket` cannot have one
+        // (bn-3oksx).
+        if super::in_library(file) {
+            return Ok(());
+        }
         let names = self.nominal_names();
         for def in &self.files[file].module.definitions {
             if def.public && !def.is_type_declaration() && def.signature.is_empty() {

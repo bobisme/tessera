@@ -227,6 +227,17 @@ impl Check<'_> {
                         self.block(i, body, floor.max(body.steps.start), true, moves)?;
                     }
                 }
+                ScalarOp::Bracket(bracket) => {
+                    let [body, release] = &bracket.blocks;
+                    if self.places[body.result].is_some() {
+                        return Err(self.error(
+                            i,
+                            "cannot return an owned value, because release can still use it",
+                        ));
+                    }
+                    self.block(i, body, floor, true, moves)?;
+                    self.block(i, release, floor, true, moves)?;
+                }
                 ScalarOp::Contract { predicate, .. } => {
                     self.block(i, predicate, floor.max(predicate.steps.start), false, moves)?;
                 }
@@ -318,6 +329,7 @@ impl Check<'_> {
                 | ScalarOp::Field(_)
                 | ScalarOp::MatchProject(_)
                 | ScalarOp::MapErrInput
+                | ScalarOp::BracketOutcome
                 | ScalarOp::MapItem
                 | ScalarOp::FoldItem
                 | ScalarOp::FoldState

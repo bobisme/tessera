@@ -245,6 +245,8 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         | ScalarOp::Host(..)
         | ScalarOp::Task(..)
         | ScalarOp::TaskGroup(_)
+        | ScalarOp::Bracket(_)
+        | ScalarOp::BracketOutcome
         | ScalarOp::Channel(..)
         | ScalarOp::Origin(_)
         | ScalarOp::WithFile { .. }
@@ -371,6 +373,8 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         | ScalarOp::Host(..)
         | ScalarOp::Task(..)
         | ScalarOp::TaskGroup(_)
+        | ScalarOp::Bracket(_)
+        | ScalarOp::BracketOutcome
         | ScalarOp::Origin(_)
         | ScalarOp::WithFile { .. }
         | ScalarOp::ReadUpTo { .. }

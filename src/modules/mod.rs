@@ -96,7 +96,7 @@ pub use time_values::{ClockDomain, Duration, Instant, Timestamp};
 mod resolve;
 mod stdlib;
 mod wall_clock;
-pub(crate) use stdlib::std_alternative;
+pub(crate) use stdlib::{in_library, std_alternative};
 mod syntax;
 pub use package::*;
 pub use resolve::*;

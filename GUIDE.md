@@ -4894,6 +4894,29 @@ ship(order) ←
   confirm(order)
 ```
 
+If there has to be a wait between two such effects, put it in a bracket.
+`task.bracket(resource, body, release)` calls `body(resource)` and returns its
+result. Once `body` has started, `release` runs exactly once, however `body`
+ended:
+
+```tessera
+use std.task (Failed, Cancelled)
+
+settle(order, outcome) ← match outcome
+  Ok(_) → confirm(order)
+  Err(Failed) → undo(order)
+  Err(Cancelled) → undo(order)
+
+ship(order) ←
+  _ ← reserve(order)
+  task.bracket(order, order ↦ pack(order), settle)
+```
+
+`release` cannot be cancelled, so it can retry with pauses, send, join and
+start tasks. The [rules for release](notes/language/expansion.md#release)
+say who waits for it and when it does not run. The interpreter and simulations run
+brackets; native builds refuse them.
+
 `tessera run`, simulations and native builds cancel a program at the same
 points. The one exception is a `sleep` inside a `withFile` callback, which
 only `tessera run` accepts and which cannot be cancelled.
@@ -5109,7 +5132,12 @@ it stops at the limit, the report says how many it tried, and the result is
 inconclusive. A delay beyond the horizon is inconclusive too, so set a horizon
 later than the longest deadline with `sim.limits`.
 
-It tries one interruption per run, and does not cover:
+It tries one interruption per run. Add `--pairs` to also interrupt a cleanup:
+each passing run in which a task was cancelled is repeated with every second
+interruption after the first. To replay a pair, give both options, as in
+`--delay 9:101 --fail 14`.
+
+It does not cover:
 
 - failures of network effects or inside a calculation
 - a deadline that the program only compares by hand, for example with

@@ -13,6 +13,7 @@ pub(super) struct Meter {
 struct Counter {
     used: usize,
     limit: usize,
+    exceeded: bool,
 }
 
 impl Counter {
@@ -21,6 +22,7 @@ impl Counter {
             ExecutionFailure::new(FailureClass::ResourceLimit, unit, "resource count overflow")
         })?;
         if requested > self.limit {
+            self.exceeded = true;
             return Err(ExecutionFailure::new(
                 FailureClass::ResourceLimit,
                 unit,
@@ -53,11 +55,23 @@ pub(super) fn buffer(len: usize) -> usize {
 
 impl Meter {
     pub(super) fn new(limits: ExecutionLimits) -> Self {
-        let counter = |limit| Counter { used: 0, limit };
+        let counter = |limit| Counter {
+            used: 0,
+            limit,
+            exceeded: false,
+        };
         Self {
             work: limits.work.map(counter),
             memory: limits.memory.map(counter),
         }
+    }
+
+    /// Whether the program has used up a limit, so nothing more can run.
+    pub(super) fn exceeded(&self) -> bool {
+        [&self.work, &self.memory]
+            .into_iter()
+            .flatten()
+            .any(|counter| counter.exceeded)
     }
 
     pub(super) fn tracks_memory(&self) -> bool {
@@ -109,6 +123,7 @@ impl Meter {
                 ScalarOp::Task(TaskOp::Spawn, _) => 2 * buffer(slots),
                 ScalarOp::Task(TaskOp::Join, _)
                 | ScalarOp::MapErr { .. }
+                | ScalarOp::BracketOutcome
                 | ScalarOp::TryFold { .. }
                 | ScalarOp::Transition { .. }
                 | ScalarOp::Text(TextOp::BadSegmentOffset, _)
@@ -305,6 +320,8 @@ impl Plan {
                 | ScalarOp::Boundary(_)
                 | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput
+                | ScalarOp::BracketOutcome
+                | ScalarOp::Bracket(_)
                 | ScalarOp::MapErr { .. }
                 | ScalarOp::Map {
                     parallel: false, ..

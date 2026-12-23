@@ -179,6 +179,41 @@ not accept `withFile` in a program with tasks.
 `tests/task_cancellation.rs` compares `tessera run` with stock Rust builds
 on random task programs. Simulations are checked on fixed programs only.
 
+### Release
+
+`task.bracket(resource, body, release)` runs `body(resource)`, then
+`release(resource, outcome)`, and returns what `body` returned. The outcome is
+`Ok(value)`, `Err(Failed())` or `Err(Cancelled())`. Acquire the resource just before the
+bracket. No wait separates the two, so no cancellation can.
+
+* `release` runs exactly once after `body` starts. It may do anything a task
+  may do, including wait and start tasks. Cancellation and the deadlines
+  around the task do not reach it. Deadlines that it sets itself do. The
+  tasks that it starts are protected in the same way until it ends.
+* A sibling that was started before the release is cancelled with its scope
+  as usual, and joining it in `release` then gives `None`.
+* Nested brackets release from the inside out. A child that a body started
+  releases before the bracket around that body does.
+* A task cancelled during `release` finishes it. The brackets around it then
+  get `Cancelled`.
+* `joinUntil` returns at its deadline while a cancelled child still releases.
+  `join` waits for the child. A scope or group returns after all its children
+  have released, so `bothUntil` and `mapConcurrentUntil` can return late.
+  A scope inside a child also holds up that child's `joinUntil`, because
+  such a child cannot be suspended.
+* A failure in `release` fails the task. The brackets around it still
+  release. If a release waits for something that can never happen, that wait
+  fails as a deadlock and the others continue. There is no time limit.
+* For a section that must not be cancelled, use a bracket with an empty
+  body and put the section in `release`.
+
+`release` does not run if the process is killed or crashes, on Ctrl-C or
+SIGTERM (bn-34ev3), or after a simulation has used up its budget. The body
+cannot return an owned file, because `release` may use it.
+
+A release function that is used by brackets with different result types must
+ignore the outcome, or be written once per type.
+
 ## Foreign interfaces
 
 Start with a versioned, generated C-compatible adapter for synchronous,

@@ -1336,6 +1336,19 @@ impl<'a> Parser<'a> {
             // The function itself is recorded when it is invoked below.
             Callee::Declared(_) => None,
         };
+        // Library functions such as `bracket` get their effects from the
+        // functions they are given, and each call checks its own types.
+        let owner = match callee {
+            Callee::Named(name) => Some(name),
+            Callee::Lambda(index) => Some(self.lambdas[index].owner),
+            Callee::Declared(_) => None,
+        };
+        let library = owner.is_some_and(|name| {
+            self.linked_types
+                .and_then(|linked| linked.owners.get(name))
+                .is_some_and(|file| crate::modules::in_library(file))
+        });
+        let declaration = declaration.filter(|_| !library);
         let track = self.scalars.is_some()
             && (restriction.is_some() || (declaration.is_some() && self.track_scalar_effects));
         let arguments = if track {
@@ -3653,6 +3666,9 @@ impl<'a> Parser<'a> {
         if op.group() {
             return self.task_group(op, args, site, start);
         }
+        if matches!(op, TaskOp::Bracket) {
+            return self.bracket(args, site, start);
+        }
         let input = match op {
             TaskOp::Scope | TaskOp::Yield => Operand::Slot(0),
             TaskOp::Spawn => self.scalar_value(args[1].0, &site)?,
@@ -3675,6 +3691,33 @@ impl<'a> Parser<'a> {
             None
         };
         self.scalar(input, ScalarOp::Task(op, block), site)
+    }
+
+    fn bracket(
+        &mut self,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        use crate::composite::scalars::Bracket;
+        let [(body, body_site), (release, release_site)] =
+            args.try_into().expect("checked bracket arity");
+        let body = self.lazy_block(|p| {
+            let unit = p.scalar(Operand::Slot(0), ScalarOp::unit(), site.clone())?;
+            p.invoke_sum_callback(body, &[unit], start, body_site)
+        })?;
+        let mut outcome = 0;
+        let release = self.lazy_block(|p| {
+            let value = Operand::Slot(body.result);
+            let argument = p.scalar(value, ScalarOp::BracketOutcome, site.clone())?;
+            outcome = argument.slot(site.line)?;
+            p.invoke_sum_callback(release, &[argument], start, release_site)
+        })?;
+        let bracket = Bracket {
+            blocks: [body, release],
+            outcome,
+        };
+        self.scalar(Operand::Slot(0), ScalarOp::Bracket(bracket), site)
     }
 
     fn task_group(

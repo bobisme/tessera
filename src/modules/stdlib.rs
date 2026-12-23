@@ -10,6 +10,11 @@ pub(super) fn root() -> &'static Path {
     Path::new(ROOT)
 }
 
+/// Whether `file` is part of the standard library.
+pub(crate) fn in_library(file: &Path) -> bool {
+    file.starts_with(root())
+}
+
 pub(super) fn package() -> Package {
     Package {
         name: "std".into(),
@@ -97,7 +102,7 @@ const SOURCES: [(&str, &str, usize); 46] = [
     ("sim.tes", include_str!("../../stdlib/1/sim.tes"), 0),
     ("stats.tes", include_str!("../../stdlib/1/stats.tes"), 0),
     ("table.tes", include_str!("../../stdlib/1/table.tes"), 0),
-    ("task.tes", include_str!("../../stdlib/1/task.tes"), 0),
+    ("task.tes", include_str!("../../stdlib/1/task.tes"), 1),
     ("test.tes", include_str!("../../stdlib/1/test.tes"), 0),
     ("text.tes", include_str!("../../stdlib/1/text.tes"), 6),
     ("time.tes", include_str!("../../stdlib/1/time.tes"), 0),

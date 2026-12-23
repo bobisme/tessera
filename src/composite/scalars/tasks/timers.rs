@@ -32,12 +32,7 @@ impl Tasks {
         }
         // A target on the call stack need not be an ancestor: a task that
         // yields in a file callback runs its siblings on top of itself.
-        let mut ancestors = Vec::new();
-        let mut actor = self.actor.running;
-        while let Some(task) = actor {
-            ancestors.push(task);
-            actor = self.scope_parents.get(&task.0).copied();
-        }
+        let ancestors: Vec<_> = self.cancelling_ancestors().collect();
         let mut earliest: Option<(usize, &Instant)> = None;
         for (index, wait) in self.timed.iter().enumerate() {
             if wait

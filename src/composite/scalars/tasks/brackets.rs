@@ -1,0 +1,266 @@
+//! `std.task.bracket`. Its release always runs once its body has started, and
+//! cannot be cancelled. A cancelled child with an open bracket is not dropped:
+//! its job goes on in its scope, like any other task, until everything it
+//! holds has been released. Its scope ends after that.
+use super::super::{Bracket, Evaluation, Exit, Plan, Scalar, Step};
+use super::{Tasks, deadlock};
+use crate::ExecutionFailure;
+use crate::modules::SocketDeadline;
+use crate::observe::coverage::ScalarEvent;
+
+/// How the body of a bracket ended, and the step where it was cancelled.
+pub(super) struct Ended {
+    result: Result<Scalar, Exit>,
+    cancelled_at: Option<usize>,
+}
+
+impl Default for Ended {
+    fn default() -> Self {
+        Self {
+            result: Ok(Scalar::Unit),
+            cancelled_at: None,
+        }
+    }
+}
+
+/// What applied to the task before it began to release something.
+pub(super) struct Shield {
+    previous: Option<u64>,
+    network_deadline: Option<SocketDeadline>,
+}
+
+impl Tasks {
+    /// Ignore cancellation from outside, and inherited deadlines. Scopes
+    /// opened from now on still cancel their own children.
+    pub(super) fn raise_shield(&mut self) -> Shield {
+        let previous = self.actor.shield.replace(self.next_scope);
+        let network_deadline = self.network_deadline.take();
+        if previous.is_none() {
+            self.actor.suspended_deadline = network_deadline.clone();
+        }
+        Shield {
+            previous,
+            network_deadline,
+        }
+    }
+
+    pub(super) fn lower_shield(&mut self, shield: Shield) {
+        self.actor.shield = shield.previous;
+        self.network_deadline = shield.network_deadline;
+        let outermost = shield.previous.is_none();
+        if outermost {
+            self.actor.suspended_deadline = None;
+        }
+        // Tasks that the release started and did not join are ordinary now.
+        if let Some(id) = self.actor.owned_scope
+            && shield.previous.is_none_or(|first| id >= first)
+        {
+            self.scopes.get_mut(&id).unwrap().end_release(outermost);
+        }
+    }
+
+    /// Whether a job that was cancelled must stop at its current wait.
+    pub(super) fn take_unwind(&mut self) -> bool {
+        self.actor.shield.is_none() && std::mem::take(&mut self.actor.unwind)
+    }
+
+    /// Whether a task in this group, or in a group below it, is on the call
+    /// stack. A task that yields can run its siblings on top of itself.
+    fn running_below(&self, group: u64) -> bool {
+        let mut below = vec![group];
+        for (&id, inner) in self.groups.range(group + 1..) {
+            if inner.owner().is_some_and(|scope| below.contains(&scope)) {
+                below.push(id);
+            }
+        }
+        below.iter().any(|id| self.scopes[id].has_running())
+    }
+
+    /// Pick one task below `root` that waits, and make its wait fail.
+    fn fail_one_wait(&mut self, root: u64) -> bool {
+        let scopes = self.dispatch_scopes(root);
+        self.stuck = scopes.into_iter().rev().find_map(|id| {
+            let slot = self.scopes.get_mut(&id)?.interrupt_wait()?;
+            Some((id, slot))
+        });
+        self.stuck.is_some()
+    }
+
+    /// The running task and the tasks that wait for it, innermost first, as
+    /// far as cancelling one stops the current operation.
+    pub(super) fn cancelling_ancestors(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
+        let first = self.actor.running.filter(|_| self.actor.shield.is_none());
+        std::iter::successors(first, |(scope, slot)| {
+            if self.scopes[scope].shielded(*slot) {
+                return None;
+            }
+            self.scope_parents.get(scope).copied()
+        })
+    }
+}
+
+impl Plan {
+    /// Nothing below a cancelled job may run any more, except to release
+    /// something. An owner that holds something stops its group on its next
+    /// turn, and a job may be cancelled where it cannot be dropped, such as
+    /// when a release ends. So settle all of that before each dispatch.
+    pub(super) fn settle_cancelled(&self, run: &mut Evaluation<'_, '_, '_>) {
+        let mut dropped = Vec::new();
+        let mut next = run.tasks.scopes.first_key_value().map(|(&id, _)| id);
+        while let Some(id) = next {
+            let scope = run.tasks.scopes.get_mut(&id).unwrap();
+            let mut groups: Vec<_> = scope
+                .take_unwound()
+                .into_iter()
+                .filter_map(|job| job.group)
+                .collect();
+            if let Some((_, _, job)) = scope.cancelled_jobs().first() {
+                dropped.push((id, job.body.steps.end));
+                groups.extend(scope.cancelled_jobs().iter().filter_map(|job| job.2.group));
+            }
+            for group in groups {
+                run.tasks.scopes.get_mut(&group).unwrap().cancel_all();
+            }
+            // A group has a higher ID than the scope of its owner.
+            next = run.tasks.scopes.range(id + 1..).next().map(|(&id, _)| id);
+        }
+        for (id, step) in dropped {
+            // Dropping a job drops its groups, and the scopes in them.
+            let Some(scope) = run.tasks.scopes.get(&id) else {
+                continue;
+            };
+            let mut groups = scope.cancelled_jobs().iter().filter_map(|job| job.2.group);
+            if groups.any(|group| run.tasks.running_below(group)) {
+                continue; // That task stops at its next wait.
+            }
+            for failure in Self::drop_cancelled(id, &self.steps[step], run) {
+                let scope = run.tasks.scopes.get_mut(&id).unwrap();
+                scope.cleanup_failed(failure);
+            }
+        }
+    }
+
+    pub(in crate::composite::scalars) fn eval_bracket<const RECORD: bool>(
+        &self,
+        bracket: &Bracket,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let [body, release] = &bracket.blocks;
+        let result = self.eval_boundary::<RECORD>(body, run, record);
+        let ended = Self::begin_release(bracket, result, run)?;
+        let shield = run.tasks.raise_shield();
+        let released = self.eval_boundary::<RECORD>(release, run, record);
+        run.tasks.lower_shield(shield);
+        Self::end_release(ended, released, run)
+    }
+
+    /// Give the release function the outcome of the body. Fail if the whole
+    /// program has stopped, so that nothing more can run.
+    pub(super) fn begin_release(
+        bracket: &Bracket,
+        result: Result<Scalar, Exit>,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Result<Ended, Exit> {
+        let result = match result {
+            Err(Exit::Return(value)) => Ok(value),
+            other => other,
+        };
+        let halted = run.provider.as_ref().is_some_and(|host| host.halted());
+        if result.is_err() && (halted || run.meter.exceeded()) {
+            return Err(result.unwrap_err());
+        }
+        run.values[bracket.outcome] = Scalar::Result(match &result {
+            Ok(value) => Ok(value.clone().into()),
+            Err(exit) => Err(Scalar::Bool(matches!(exit, Exit::Cancelled)).into()),
+        });
+        Ok(Ended {
+            result,
+            cancelled_at: run.tasks.cancelled_at.take(),
+        })
+    }
+
+    pub(super) fn end_release(
+        ended: Ended,
+        released: Result<Scalar, Exit>,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Result<Scalar, Exit> {
+        run.tasks.cancelled_at = ended.cancelled_at;
+        match (ended.result, released) {
+            // The task may have been cancelled during the release. Say so to
+            // the brackets around this one, as the ticket does.
+            (Ok(value), Ok(_) | Err(Exit::Return(_))) => {
+                run.tasks.check_cancelled().map(|()| value)
+            }
+            (result, Ok(_) | Err(Exit::Return(_))) => result,
+            (Err(Exit::Failure(mut failure)), Err(Exit::Failure(release))) => {
+                failure.push_cleanup(release);
+                Err(failure.into())
+            }
+            (_, Err(exit)) => Err(exit),
+        }
+    }
+
+    /// Run the children of a scope or group until none is left. Return the
+    /// failures of dropping cancelled children, and whether the owner was
+    /// cancelled meanwhile.
+    pub(super) fn finish_children<const RECORD: bool>(
+        &self,
+        id: u64,
+        operation: &str,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> (Vec<ExecutionFailure>, bool) {
+        let mut cleanup = Self::drop_cancelled(id, step, run);
+        let mut shield = None;
+        let mut cancelled = false;
+        let mut stopped = run.tasks.scopes[&id].failed();
+        while run.tasks.scopes[&id].unfinished() {
+            let failure = match self.task_turn::<RECORD>(id, run, record) {
+                Ok(true) => None,
+                // Only releases are left, and one of them can never go on.
+                Ok(false) if stopped && run.tasks.fail_one_wait(id) => None,
+                Ok(false) => Some(deadlock(operation)),
+                Err(Exit::Failure(failure)) => Some(failure),
+                Err(Exit::Cancelled) => {
+                    // The owner stops, but not before its children.
+                    run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
+                    shield.get_or_insert_with(|| run.tasks.raise_shield());
+                    cancelled = true;
+                    None
+                }
+                Err(_) => unreachable!("dispatch only returns a checked failure"),
+            };
+            if let Some(failure) = failure {
+                let scope = run.tasks.scopes.get_mut(&id).unwrap();
+                scope.owner_failed(failure);
+                // Cancelled children get one chance to release what they hold.
+                if std::mem::replace(&mut stopped, true) {
+                    scope.abandon();
+                } else {
+                    scope.cancel_all();
+                }
+            }
+            cleanup.extend(Self::drop_cancelled(id, step, run));
+        }
+        if let Some(shield) = shield {
+            run.tasks.lower_shield(shield);
+        }
+        (cleanup, cancelled)
+    }
+
+    /// Release what dropped children owned, and wake the tasks that waited
+    /// for them.
+    fn drop_cancelled(
+        id: u64,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Vec<ExecutionFailure> {
+        let cleanup = Self::drain_cancelled(id, step, run);
+        let channels = &run.tasks.channels;
+        let scope = run.tasks.scopes.get_mut(&id).unwrap();
+        scope.wake(|wait| channels.ready(wait));
+        cleanup
+    }
+}

@@ -1047,6 +1047,9 @@ pub(crate) enum ScalarOp {
     Host(HostOp, [Option<usize>; 2]),
     Task(TaskOp, Option<Block>),
     TaskGroup(TaskGroup),
+    Bracket(Bracket),
+    /// How the body of a bracket ended, for its release.
+    BracketOutcome,
     Channel(ChannelOp, Option<usize>),
     Origin(origins::Op),
     WithFile {
@@ -1112,6 +1115,14 @@ pub(crate) enum ScalarOp {
     Transition {
         stop: bool,
     },
+}
+
+/// `std.task.bracket`: run the first block, then always the second.
+#[derive(Clone, Debug)]
+pub(crate) struct Bracket {
+    pub(crate) blocks: [Block; 2],
+    /// The slot of the second block's `BracketOutcome`.
+    pub(crate) outcome: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1263,6 +1274,7 @@ impl ScalarOp {
             Self::Match(branch) => &branch.blocks,
             Self::Task(_, body) => body.as_slice(),
             Self::TaskGroup(group) => &group.bodies,
+            Self::Bracket(bracket) => &bracket.blocks,
             Self::Boundary(block)
             | Self::ExpectFailure { body: block, .. }
             | Self::Contract {
@@ -1314,6 +1326,7 @@ impl ScalarOp {
             Self::Chain(links) => (&[][..], links.as_slice()),
             Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
             Self::TaskGroup(group) => (&[][..], group.bodies.as_slice()),
+            Self::Bracket(bracket) => (&[][..], bracket.blocks.as_slice()),
             _ => (&[][..], &[][..]),
         };
         extra
@@ -1523,6 +1536,17 @@ impl ScalarOp {
                 op.kind(&slots[src], body.as_ref().map(|body| &slots[body.result]))?
             }
             Self::TaskGroup(ref group) => group.kind(&slots[src], slots)?,
+            Self::Bracket(ref bracket) => {
+                let [body, release] = &bracket.blocks;
+                if slots[release.result] != Kind::Unit {
+                    return Err(format!(
+                        "the release function of bracket must return Unit, got {}",
+                        slots[release.result]
+                    ));
+                }
+                slots[body.result].clone()
+            }
+            Self::BracketOutcome => Kind::result(slots[src].clone(), Kind::Bool),
             Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
             Self::Origin(ref op) => op.kind(&slots[src], slots)?,
             Self::WithFile { ref body, .. } => {
@@ -1723,6 +1747,7 @@ impl ScalarOp {
             Self::Host(op, _) => op.name(),
             Self::Task(op, _) => op.name(),
             Self::TaskGroup(group) => group.op.name(),
+            Self::Bracket(_) | Self::BracketOutcome => "bracket",
             Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
             Self::Origin(op) => op.name(),
@@ -2202,6 +2227,10 @@ fn collection_contexts(
             ScalarOp::Boundary(block) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Scope, Some(block)) => set(block.result, hint),
             ScalarOp::Task(TaskOp::Spawn, _) => set(step.src, Some(Kind::seq(Kind::String))),
+            ScalarOp::Bracket(bracket) => {
+                set(bracket.blocks[0].result, hint);
+                set(bracket.blocks[1].result, Some(Kind::Unit));
+            }
             ScalarOp::TaskGroup(group) => {
                 set(group.rights, Some(Kind::seq(Kind::String)));
                 let hint = if group.op.timed() {
@@ -2294,6 +2323,7 @@ impl Plan {
                 ScalarOp::Host(op, _) => Some(op.name()),
                 ScalarOp::Task(op, _) => Some(op.name()),
                 ScalarOp::TaskGroup(ref group) => Some(group.op.name()),
+                ScalarOp::Bracket(_) => Some(step.op.name()),
                 ScalarOp::Channel(op, _) => Some(op.name()),
                 ScalarOp::Origin(origins::Op::Scope { intrinsic, .. }) => Some(intrinsic.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
@@ -3072,6 +3102,15 @@ impl Plan {
                         if let Some(body) = body {
                             write!(text, " (callback result %{})", body.result).unwrap();
                         }
+                    }
+                    ScalarOp::Bracket(bracket) => write!(
+                        text,
+                        " = bracket %{}, release %{} (on return, failure or cancellation)",
+                        bracket.blocks[0].result, bracket.blocks[1].result
+                    )
+                    .unwrap(),
+                    ScalarOp::BracketOutcome => {
+                        write!(text, " = outcome of %{}", step.src).unwrap()
                     }
                     ScalarOp::TaskGroup(group) => {
                         write!(text, " = {} [task.schedule]", group.op.name()).unwrap();
@@ -3884,6 +3923,9 @@ impl Plan {
             ScalarOp::Task(op, body) => {
                 return self.eval_task::<RECORD>(*op, body.as_ref(), step, run, record);
             }
+            ScalarOp::Bracket(bracket) => {
+                return self.eval_bracket::<RECORD>(bracket, run, record);
+            }
             ScalarOp::TaskGroup(group) => {
                 return self.eval_group::<RECORD>(group, step, run, record);
             }
@@ -3960,6 +4002,7 @@ impl Plan {
                 }
             }
             ScalarOp::MapErrInput
+            | ScalarOp::BracketOutcome
             | ScalarOp::MapItem
             | ScalarOp::FoldState
             | ScalarOp::FoldItem => Ok(values[i + 1].clone()),
@@ -5246,6 +5289,7 @@ impl Plan {
                 ScalarOp::ReadUpTo { .. } =>
                     native_effects::emit_step(code, step, &site),
                 ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
+                | ScalarOp::Bracket(_) | ScalarOp::BracketOutcome
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::Recurse(..)
@@ -5446,6 +5490,7 @@ Ok(started.elapsed().as_nanos() as u64)
                     ScalarOp::Host(..)
                         | ScalarOp::Task(..)
                         | ScalarOp::TaskGroup(_)
+                        | ScalarOp::Bracket(_)
                         | ScalarOp::Channel(..)
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::ReadUpTo { .. }

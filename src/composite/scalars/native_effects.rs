@@ -90,6 +90,7 @@ impl Plan {
                     | ScalarOp::Stream(_)
                     | ScalarOp::Task(..)
                     | ScalarOp::TaskGroup(_)
+                    | ScalarOp::Bracket(_)
                     | ScalarOp::Channel(..)
             ) && !supports(&step.op);
             let operation = step.op.name();

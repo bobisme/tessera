@@ -19,9 +19,33 @@ enum State<J, V> {
     Joined,
 }
 
+/// What cancelling a parked child does to its job.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Only the interpreter runs brackets.
+pub(crate) enum Guard {
+    /// Hand the job back at once.
+    #[default]
+    None,
+    /// Run the job again, so that it can release what it holds.
+    Open,
+    /// Let the job go on. It is releasing something already.
+    Releasing,
+}
+
 struct Child<J, V> {
     path: Path,
     state: State<J, V>,
+    guard: Guard,
+    /// It was cancelled, and still has something to release.
+    unwinding: bool,
+    /// Its ticket has been used while it was unwinding.
+    detached: bool,
+    /// A release function started it, so cancelling a task around that
+    /// release does not reach it.
+    shielded: bool,
+    /// That release still runs, and the scope is older than it. The scope
+    /// then does not cancel this child when it fails.
+    protected: bool,
 }
 
 pub(crate) struct Scope<J, V> {
@@ -31,11 +55,118 @@ pub(crate) struct Scope<J, V> {
     ready: VecDeque<usize>,
     cancelled_timers: Vec<Timer>,
     cancelled_jobs: Vec<(usize, Path, J)>,
+    unwound: Vec<usize>,
     // Only internal group tickets may be recycled; user-visible tickets
     // must remain invalid after joining a child.
     reusable: Option<Vec<usize>>,
     primary: Option<(Path, ExecutionFailure)>,
     secondary: BTreeMap<Path, ExecutionFailure>,
+}
+
+impl<J, V> Child<J, V> {
+    /// A cancelled child stops, unless it is unwinding.
+    fn assert_can_park(&mut self) {
+        let State::Running { cancel } = self.state else {
+            panic!("only a running child can park");
+        };
+        self.unwinding |= cancel;
+        assert!(!cancel || self.guard != Guard::None);
+    }
+}
+
+#[allow(dead_code)] // Only the interpreter runs brackets.
+impl<J, V> Scope<J, V> {
+    /// Say what cancelling `slot` does from now on. Call this before parking it.
+    pub(crate) fn guard(&mut self, slot: usize, guard: Guard) {
+        self.children[slot].guard = guard;
+    }
+
+    pub(crate) fn shield(&mut self, slot: usize, protected: bool) {
+        self.children[slot].shielded = true;
+        self.children[slot].protected = protected;
+    }
+
+    /// The release that started some of the children has ended. `outermost`
+    /// says that no other release is around it.
+    pub(crate) fn end_release(&mut self, outermost: bool) {
+        for slot in 0..self.children.len() {
+            let child = &mut self.children[slot];
+            child.shielded &= !outermost;
+            if std::mem::take(&mut child.protected) && self.primary.is_some() {
+                self.request_cancel(slot);
+            }
+        }
+    }
+
+    pub(crate) fn shielded(&self, slot: usize) -> bool {
+        self.children[slot].shielded
+    }
+
+    /// The jobs that were told to unwind since the last call.
+    pub(crate) fn take_unwound(&mut self) -> Vec<&J> {
+        let slots = std::mem::take(&mut self.unwound);
+        let job = |slot: usize| match &self.children[slot].state {
+            State::Ready(job) => Some(job),
+            _ => None,
+        };
+        slots.into_iter().filter_map(job).collect()
+    }
+
+    /// Jobs that were cancelled and not taken yet.
+    pub(crate) fn cancelled_jobs(&self) -> &[(usize, Path, J)] {
+        &self.cancelled_jobs
+    }
+
+    pub(crate) fn has_running(&self) -> bool {
+        let running = |child: &Child<J, V>| matches!(child.state, State::Running { .. });
+        self.children.iter().any(running)
+    }
+
+    /// Whether a cancelled child still has something to release.
+    pub(crate) fn unwinding(&self, slot: usize) -> bool {
+        let child = &self.children[slot];
+        child.unwinding && !matches!(child.state, State::Finished(_) | State::Joined)
+    }
+
+    /// Make one waiting child runnable, although its wait is not over.
+    pub(crate) fn interrupt_wait(&mut self) -> Option<usize> {
+        let waiting = |child: &Child<J, V>| matches!(child.state, State::Waiting(..));
+        let slot = self.children.iter().position(waiting)?;
+        let State::Waiting(job, _) =
+            std::mem::replace(&mut self.children[slot].state, State::Finished(None))
+        else {
+            unreachable!()
+        };
+        self.children[slot].state = State::Ready(job);
+        self.ready.push_back(slot);
+        Some(slot)
+    }
+
+    /// Cancel every child without letting it release anything.
+    pub(crate) fn abandon(&mut self) {
+        for child in &mut self.children {
+            child.guard = Guard::None;
+            child.protected = false;
+            child.unwinding = false;
+        }
+        self.cancel_all();
+    }
+
+    /// Use the ticket of a child that has finished or was cancelled. A child
+    /// that is still unwinding goes on without it.
+    pub(crate) fn settle(
+        &mut self,
+        owner: &Path,
+        ticket: Ticket,
+    ) -> Result<Option<V>, ExecutionFailure> {
+        if let Some(value) = self.join(owner, ticket)? {
+            return Ok(value);
+        }
+        let child = &mut self.children[ticket.1];
+        assert!(child.unwinding, "completed or cancelled child");
+        child.detached = true;
+        Ok(None)
+    }
 }
 
 impl<J, V> Scope<J, V> {
@@ -47,6 +178,7 @@ impl<J, V> Scope<J, V> {
             ready: VecDeque::new(),
             cancelled_timers: Vec::new(),
             cancelled_jobs: Vec::new(),
+            unwound: Vec::new(),
             reusable: None,
             primary: None,
             secondary: BTreeMap::new(),
@@ -64,6 +196,11 @@ impl<J, V> Scope<J, V> {
         let child = Child {
             path,
             state: State::Ready(job),
+            guard: Guard::None,
+            unwinding: false,
+            detached: false,
+            shielded: false,
+            protected: false,
         };
         if let Some(slot) = self.reusable.as_mut().and_then(Vec::pop) {
             self.children[slot] = child;
@@ -120,9 +257,12 @@ impl<J, V> Scope<J, V> {
         if !matches!(child.state, State::Ready(_)) {
             return None;
         }
-        let State::Ready(job) =
-            std::mem::replace(&mut child.state, State::Running { cancel: false })
-        else {
+        let State::Ready(job) = std::mem::replace(
+            &mut child.state,
+            State::Running {
+                cancel: child.unwinding,
+            },
+        ) else {
             unreachable!()
         };
         Some((slot, child.path.clone(), job))
@@ -130,26 +270,26 @@ impl<J, V> Scope<J, V> {
 
     pub(crate) fn park(&mut self, slot: usize, job: J, wait: Wait) {
         let child = &mut self.children[slot];
-        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.assert_can_park();
         child.state = State::Waiting(job, wait);
     }
 
     pub(crate) fn yield_ready(&mut self, slot: usize, job: J) {
         let child = &mut self.children[slot];
-        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.assert_can_park();
         child.state = State::Ready(job);
         self.ready.push_back(slot);
     }
 
     pub(crate) fn sleep(&mut self, slot: usize, job: J, timer: Timer) {
         let child = &mut self.children[slot];
-        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.assert_can_park();
         child.state = State::Sleeping(job, timer);
     }
 
     pub(crate) fn park_group(&mut self, slot: usize, job: J, group: u64) {
         let child = &mut self.children[slot];
-        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.assert_can_park();
         child.state = State::JoiningGroup(job, group);
     }
 
@@ -217,6 +357,7 @@ impl<J, V> Scope<J, V> {
             .any(|child| !matches!(child.state, State::Finished(_) | State::Joined))
     }
 
+    #[allow(dead_code)] // Only native task drivers ask.
     pub(crate) fn waiting(&self) -> bool {
         self.children.iter().any(|child| {
             matches!(
@@ -238,6 +379,7 @@ impl<J, V> Scope<J, V> {
         let child = &mut self.children[slot];
         assert!(matches!(child.state, State::Running { .. }));
         match outcome {
+            Ok(_) if child.detached => child.state = State::Joined,
             Ok(value) => child.state = State::Finished(value),
             Err(failure) => {
                 child.state = State::Finished(None);
@@ -269,7 +411,9 @@ impl<J, V> Scope<J, V> {
 
     pub(crate) fn cancel_all(&mut self) {
         for slot in 0..self.children.len() {
-            self.request_cancel(slot);
+            if !self.children[slot].protected {
+                self.request_cancel(slot);
+            }
         }
     }
 
@@ -278,6 +422,26 @@ impl<J, V> Scope<J, V> {
         match &mut child.state {
             State::Running { cancel } => *cancel = true,
             State::Finished(_) | State::Joined => {}
+            _ if child.unwinding => {}
+            _ if child.guard == Guard::Releasing => child.unwinding = true,
+            _ if child.guard == Guard::Open => {
+                child.unwinding = true;
+                self.unwound.push(slot);
+                let job = match std::mem::replace(&mut child.state, State::Finished(None)) {
+                    State::Ready(job) => {
+                        child.state = State::Ready(job);
+                        return; // It is in the queue already.
+                    }
+                    State::Waiting(job, _) | State::JoiningGroup(job, _) => job,
+                    State::Sleeping(job, timer) => {
+                        self.cancelled_timers.push(timer);
+                        job
+                    }
+                    _ => unreachable!(),
+                };
+                child.state = State::Ready(job);
+                self.ready.push_back(slot);
+            }
             _ => {
                 let job = match std::mem::replace(&mut child.state, State::Finished(None)) {
                     State::Ready(job) | State::Waiting(job, _) | State::JoiningGroup(job, _) => job,
@@ -302,6 +466,7 @@ impl<J, V> Scope<J, V> {
             && self.owner == *owner
             && let Some(child) = self.children.get_mut(ticket.1)
             && !matches!(child.state, State::Joined)
+            && !child.detached
         {
             return Ok(child);
         }

@@ -382,8 +382,10 @@ pub struct World {
     violation: Option<Violation>,
     trace: Option<EffectTrace>,
     task_choices: ChoiceLog,
-    interruption: Option<Interruption>,
-    interrupted_at: Option<u64>,
+    /// In the order in which they take place.
+    interruptions: Vec<Interruption>,
+    /// How many of them have taken place.
+    interrupted_times: usize,
     /// The number of the first event in each charge, and the tick before it.
     charges: Vec<(usize, u64)>,
     /// Ticks that tasks waited for, in a deadline or a timer, and the first
@@ -411,7 +413,7 @@ pub enum Interruption {
 }
 
 impl Interruption {
-    fn event(self) -> usize {
+    pub fn event(self) -> usize {
         match self {
             Self::Delay { event, .. } | Self::Fail { event } => event,
         }
@@ -466,14 +468,19 @@ impl World {
         }
     }
 
-    /// Disturb this run once. Until then it is the same as without.
+    /// Disturb this run at a later event than any disturbance before. Until
+    /// then it is the same as without.
     pub fn interrupt(&mut self, interruption: Interruption) {
-        self.interruption = Some(interruption);
+        self.interruptions.push(interruption);
     }
 
-    /// The tick at which the interruption took place, if the run reached it.
-    pub fn interrupted_at(&self) -> Option<u64> {
-        self.interrupted_at
+    /// Whether the run has not reached all its interruptions.
+    fn interruption_pending(&self) -> bool {
+        self.interrupted_times < self.interruptions.len()
+    }
+
+    fn next_interruption(&self) -> Option<Interruption> {
+        self.interruptions.get(self.interrupted_times).copied()
     }
 
     /// Tasks that were cancelled, in order.
@@ -484,7 +491,7 @@ impl World {
     /// Every interruption that can change what this finished run did: a
     /// delay past each deadline and timer at each event while a task could
     /// still wait for it, and a failure of each effect that can fail.
-    pub fn interruptions(&self) -> Vec<Interruption> {
+    pub fn possible_interruptions(&self) -> Vec<Interruption> {
         let mut found: Vec<_> = self
             .charges
             .iter()
@@ -582,8 +589,8 @@ impl World {
             violation: None,
             trace,
             task_choices: ChoiceLog::default(),
-            interruption: None,
-            interrupted_at: None,
+            interruptions: Vec::new(),
+            interrupted_times: 0,
             charges: Vec::new(),
             awaited: BTreeMap::new(),
             cancelled: Vec::new(),
@@ -1315,7 +1322,7 @@ impl World {
         let first = self.events + 1;
         self.charges.push((first, self.tick));
         self.events += count;
-        if let Some(Interruption::Delay { event, until }) = self.interruption
+        while let Some(Interruption::Delay { event, until }) = self.next_interruption()
             && (first..=self.events).contains(&event)
         {
             if until > self.budgets.horizon {
@@ -1325,7 +1332,7 @@ impl World {
                 }));
             }
             self.tick = self.tick.max(until);
-            self.interrupted_at = Some(self.tick);
+            self.interrupted_times += 1;
         }
         Ok(())
     }
@@ -1483,14 +1490,14 @@ impl WorldProvider<'_, '_> {
                 }),
             _ => None,
         };
-        let interrupted = match world.interruption {
+        let interrupted = match world.next_interruption() {
             Some(Interruption::Fail { event }) if event == world.events && world.in_entry => {
                 interrupted_error(&key.1)
             }
             _ => None,
         };
         if interrupted.is_some() {
-            world.interrupted_at = Some(world.tick);
+            world.interrupted_times += 1;
         }
         let fault_ordinal = fault
             .map(|(occurrence, _)| occurrence)
@@ -1741,6 +1748,10 @@ impl EffectProvider for WorldProvider<'_, '_> {
             admitted.extend(self.0.admit_at(tick, 0).map_err(interpreter_stop)?);
         }
         Ok(admitted)
+    }
+
+    fn halted(&self) -> bool {
+        self.0.interrupted.is_some() || self.0.check_running().is_err()
     }
 
     fn observe_deadline(&mut self, deadline: &Instant) {

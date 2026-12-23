@@ -115,18 +115,32 @@ pub(super) struct Group {
     output: Vec<Scalar>,
     deadline: Option<Deadline>,
     expired: bool,
+    /// The result, once only children that release something are left.
+    ended: Option<Result<Scalar, Exit>>,
+}
+
+impl Group {
+    /// The scope of the task that waits for this group.
+    pub(super) fn owner(&self) -> Option<u64> {
+        self.owner.map(|(scope, _)| scope)
+    }
+
+    /// An expired group runs nothing until its owner has cancelled it.
+    fn stopped(&self) -> bool {
+        self.expired && self.ended.is_none()
+    }
 }
 
 impl Tasks {
     pub(super) fn dispatch_scopes(&self, root: u64) -> Vec<u64> {
         let mut scopes = Vec::new();
-        if self.groups.get(&root).is_some_and(|group| group.expired) {
+        if self.groups.get(&root).is_some_and(Group::stopped) {
             return scopes;
         }
         scopes.push(root);
         // Scope IDs increase down the tree; parents are seen before their children.
         for (&id, group) in self.groups.range(root..) {
-            if !group.expired
+            if !group.stopped()
                 && group
                     .owner
                     .is_some_and(|(parent, _)| scopes.contains(&parent))
@@ -174,27 +188,42 @@ impl Tasks {
         }
     }
 
+    /// The deadline for the sockets of a child that the current task runs,
+    /// while it drives the scope `root`.
     pub(super) fn child_network_deadline(
         &self,
-        mut scope: u64,
+        root: u64,
+        child: (u64, usize),
     ) -> Result<Option<SocketDeadline>, ExecutionFailure> {
-        let mut effective = self.network_deadline.clone();
-        while let Some(group) = self.groups.get(&scope) {
-            if let Some(socket) = group
-                .deadline
-                .as_ref()
-                .and_then(|deadline| deadline.socket.as_ref())
-            {
-                if let Some(outer) = &mut effective {
-                    outer.intersect(socket)?;
-                } else {
-                    effective = Some(socket.clone());
-                }
+        let mut effective: Option<SocketDeadline> = None;
+        let mut add = |socket: Option<&SocketDeadline>| match (&mut effective, socket) {
+            (Some(outer), Some(socket)) => outer.intersect(socket),
+            (None, Some(socket)) => {
+                effective = Some(socket.clone());
+                Ok(())
             }
-            let Some((parent, _)) = group.owner else {
+            (_, None) => Ok(()),
+        };
+        let (mut scope, mut slot) = child;
+        loop {
+            let group = self.groups.get(&scope);
+            let deadline = group.and_then(|group| group.deadline.as_ref());
+            add(deadline.and_then(|deadline| deadline.socket.as_ref()))?;
+            if scope == root {
+                add(self.network_deadline.as_ref())?;
+                let older = self.actor.shield.is_some_and(|first| root < first);
+                if older && !self.scopes[&scope].shielded(slot) {
+                    add(self.actor.suspended_deadline.as_ref())?;
+                }
+                break;
+            }
+            if self.scopes[&scope].shielded(slot) {
+                break;
+            }
+            let Some(owner) = group.and_then(|group| group.owner) else {
                 break;
             };
-            scope = parent;
+            (scope, slot) = owner;
         }
         Ok(effective)
     }
@@ -256,6 +285,11 @@ impl Plan {
             run.tasks.actor.group = Some(id);
             id
         };
+        let ended = run.tasks.groups.get_mut(&id).unwrap().ended.take();
+        if let Some(result) = ended {
+            let result = run.tasks.check_cancelled().and(result);
+            return self.end_group::<RECORD>(id, result, resumable, step, run, record);
+        }
         let result = (|| {
             loop {
                 run.tasks.check_cancelled()?;
@@ -289,7 +323,6 @@ impl Plan {
         if matches!(result, Err(Exit::JoiningGroup(_))) {
             return result;
         }
-        run.tasks.actor.group = None;
         let scope = run.tasks.scopes.get_mut(&id).unwrap();
         let result = match result {
             Err(Exit::Failure(failure)) => {
@@ -302,8 +335,50 @@ impl Plan {
             }
             other => other,
         };
-        let cleanup = Self::finish_group(id, step, run);
-        cleanup.and(result)
+        self.end_group::<RECORD>(id, result, resumable, step, run, record)
+    }
+
+    /// Finish a group that has its result. Cancelled children may still have
+    /// to release what they hold.
+    fn end_group<const RECORD: bool>(
+        &self,
+        id: u64,
+        mut result: Result<Scalar, Exit>,
+        resumable: bool,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        if run.tasks.scopes[&id].unfinished() {
+            let group = run.tasks.groups.get_mut(&id).unwrap();
+            let timer = group
+                .deadline
+                .as_mut()
+                .and_then(|deadline| deadline.timer.take());
+            if let (Some(timer), Some(provider)) = (timer, run.provider.as_deref_mut()) {
+                provider.cancel_task_timer(timer);
+            }
+            if resumable {
+                group.ended = Some(result);
+                for failure in Self::drain_cancelled(id, step, run) {
+                    let scope = run.tasks.scopes.get_mut(&id).unwrap();
+                    scope.cleanup_failed(failure);
+                }
+                return Err(Exit::JoiningGroup(id));
+            }
+            group.ended = Some(Ok(Scalar::Unit)); // Its children can run again.
+            let (cleanup, cancelled) =
+                self.finish_children::<RECORD>(id, step.op.name(), step, run, record);
+            for failure in cleanup {
+                let scope = run.tasks.scopes.get_mut(&id).unwrap();
+                scope.cleanup_failed(failure);
+            }
+            if cancelled {
+                result = Err(Exit::Cancelled);
+            }
+        }
+        run.tasks.actor.group = None;
+        Self::finish_group(id, step, run).and(result)
     }
 
     fn new_group(
@@ -373,6 +448,7 @@ impl Plan {
             output: vec![Scalar::Unit; count],
             deadline,
             expired: false,
+            ended: None,
         }))
     }
 
@@ -482,7 +558,7 @@ impl Plan {
         step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Vec<ExecutionFailure> {
-        run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
+        run.tasks.scopes.get_mut(&id).unwrap().abandon();
         match Self::finish_group(id, step, run) {
             Ok(()) => Vec::new(),
             Err(Exit::Failure(failure)) => vec![failure],

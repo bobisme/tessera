@@ -1,4 +1,4 @@
-//! Runs of a scenario that are disturbed once: time passes at one event, or
+//! Runs of a scenario that are disturbed once or twice: time passes at one event, or
 //! one effect fails. Cancellation then follows from the program's deadlines
 //! and failures, so every outcome is one that a real run can have.
 use super::{At, Case, Programs, Trial, Verdict};
@@ -10,7 +10,9 @@ pub struct InterruptionReport {
     /// Whether the scenario has a check. Without one it is not interrupted.
     pub checked: bool,
     pub limit: usize,
-    /// Interruptions found in the undisturbed runs.
+    /// Whether runs that cancelled a task were interrupted once more.
+    pub pairs: bool,
+    /// Interruptions found, in undisturbed runs and for pairs.
     pub found: usize,
     pub delays: usize,
     pub failures: usize,
@@ -21,10 +23,11 @@ pub struct InterruptionReport {
 }
 
 impl InterruptionReport {
-    pub(super) fn new(limit: usize, checked: bool) -> Self {
+    pub(super) fn new(limit: usize, pairs: bool, checked: bool) -> Self {
         Self {
             checked,
             limit,
+            pairs,
             found: 0,
             delays: 0,
             failures: 0,
@@ -61,14 +64,21 @@ impl InterruptionReport {
                 Interruption::Delay { .. } => self.delays += 1,
                 Interruption::Fail { .. } => self.failures += 1,
             }
+            let [first, _] = at.interruptions;
             let at = At {
-                interruption: Some(interruption),
+                interruptions: match first {
+                    None => [Some(interruption), None],
+                    Some(_) => [first, Some(interruption)],
+                },
                 ..at
             };
-            let (trial, _) = case.run_trial(programs, at, None);
+            let (trial, mut later) = case.run_trial(programs, at, None);
             self.cancelling += usize::from(!trial.cancelled.is_empty());
             if trial.outcome != Verdict::Passed {
                 self.trials.push(trial);
+            } else if self.pairs && first.is_none() && !trial.cancelled.is_empty() {
+                later.retain(|next| next.event() > interruption.event());
+                self.explore(case, programs, at, &later);
             }
         }
     }

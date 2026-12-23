@@ -7,8 +7,10 @@ use super::super::{
     resources,
     sums::linear_items,
 };
+use super::brackets::Ended;
 use crate::modules::{ChannelOp, HostOp, TaskOp, TimeOp};
 use crate::observe::{Progress, coverage::ScalarEvent};
+use crate::task::Guard;
 use crate::{ExecutionFailure, FailureClass};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,6 +21,8 @@ use std::{
 pub(in crate::composite::scalars) struct Lowering {
     regions: BTreeMap<(usize, usize), Vec<usize>>,
     controls: Vec<bool>,
+    /// Whether any task can hold something that it must release.
+    pub(super) brackets: bool,
 }
 
 impl Lowering {
@@ -31,7 +35,12 @@ impl Lowering {
         }) {
             return Self::default();
         }
-        let mut lowering = Self::default();
+        let mut lowering = Self {
+            brackets: steps
+                .iter()
+                .any(|step| matches!(step.op, ScalarOp::Bracket(_))),
+            ..Self::default()
+        };
         let mut suspends = Vec::with_capacity(steps.len());
         for step in steps {
             let control = match &step.op {
@@ -46,6 +55,7 @@ impl Lowering {
                 }
                 | ScalarOp::TryFold { .. }
                 | ScalarOp::Origin(origins::Op::Scope { .. })
+                | ScalarOp::Bracket(_)
                 | ScalarOp::Repeat(_) => step.op.nested().iter().any(|block| {
                     lowering
                         .statements(steps, block)
@@ -158,6 +168,9 @@ enum Phase {
         output: Vec<Scalar>,
     },
     Repeat(Cursor),
+    /// The body of a bracket.
+    Held,
+    Releasing(Ended),
 }
 
 pub(super) fn parked(exit: &Exit) -> bool {
@@ -215,6 +228,44 @@ impl Plan {
         exit
     }
 
+    /// The group that the owner of an unfinished group is parked at.
+    pub(super) fn group_step(&self, frame: &Frame) -> &Step {
+        let mut region = &frame.root;
+        while let Some(control) = &region.control {
+            region = &control.body;
+        }
+        &self.steps[self.instructions(region)[region.position]]
+    }
+
+    /// What cancelling a job that is about to park must do.
+    pub(super) fn frame_guard(&self, frame: &Frame, group: bool) -> Guard {
+        let mut guard = Guard::None;
+        let mut region = &frame.root;
+        while let Some(control) = &region.control {
+            match control.phase {
+                Phase::Releasing(_) => return Guard::Releasing,
+                Phase::Held => guard = Guard::Open,
+                _ => {}
+            }
+            region = &control.body;
+        }
+        // The children of a group may have something to release.
+        if group && self.continuations.brackets {
+            let ScalarOp::TaskGroup(group) = &self.group_step(frame).op else {
+                unreachable!("a group owner is parked at its group")
+            };
+            let bracket = |step: &Step| matches!(step.op, ScalarOp::Bracket(_));
+            let bodies = group.bodies.iter();
+            if bodies
+                .into_iter()
+                .any(|body| self.steps[body.steps.clone()].iter().any(bracket))
+            {
+                guard = Guard::Open;
+            }
+        }
+        guard
+    }
+
     /// The operation that a parked or cancelled frame is at, or `None` before
     /// its first one.
     pub(super) fn frame_site(&self, frame: &Frame, parked: bool) -> Option<&crate::SourceSpan> {
@@ -243,9 +294,23 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let instructions = self.instructions(region);
+        // A wait that was cancelled fails where it stands, even if it was the
+        // last step. A group first has to stop its children.
+        if region.control.is_none()
+            && !(region.retry && run.tasks.actor.group.is_some())
+            && run.tasks.take_unwind()
+        {
+            return Err(Exit::Cancelled);
+        }
+        if region.control.is_none() && std::mem::take(&mut run.tasks.actor.stuck) {
+            return Err(super::deadlock("bracket").into());
+        }
         while let Some(&i) = instructions.get(region.position) {
-            run.tasks.check_cancelled()?;
             let prior = region.retry || region.control.is_some();
+            // The innermost region decides, because it may be releasing.
+            if !(prior && self.continuations.brackets) {
+                run.tasks.check_cancelled()?;
+            }
             if !prior
                 && run.optimize
                 && let Some(value) = self.folds.value(i + 1)
@@ -334,6 +399,7 @@ impl Plan {
                     (&links[0], Phase::Chain(0))
                 }
                 ScalarOp::Match(_) => self.match_guard::<RECORD>(i, 0, run, record),
+                ScalarOp::Bracket(bracket) => (&bracket.blocks[0], Phase::Held),
                 ScalarOp::MapErr { input, mapper } => {
                     let Scalar::Result(result) = &run.values[step.src] else {
                         unreachable!()
@@ -383,7 +449,12 @@ impl Plan {
             })
         };
         let result = loop {
+            let shield =
+                matches!(control.phase, Phase::Releasing(_)).then(|| run.tasks.raise_shield());
             let result = self.resume_region::<RECORD>(&mut control.body, run, record);
+            if let Some(shield) = shield {
+                run.tasks.lower_shield(shield);
+            }
             if result.as_ref().is_err_and(parked) {
                 if let Some(control) = fresh {
                     *pending = Some(Box::new(control));
@@ -392,6 +463,22 @@ impl Plan {
             }
             match &mut control.phase {
                 Phase::Value => break result,
+                Phase::Held => {
+                    let ScalarOp::Bracket(bracket) = &step.op else {
+                        unreachable!()
+                    };
+                    match Self::begin_release(bracket, result, run) {
+                        Ok(ended) => {
+                            control.body = Region::new(&bracket.blocks[1]);
+                            control.phase = Phase::Releasing(ended);
+                        }
+                        Err(exit) => break Err(exit),
+                    }
+                }
+                Phase::Releasing(ended) => {
+                    let ended = std::mem::take(ended);
+                    break Self::end_release(ended, result, run);
+                }
                 Phase::Boundary => break abrupt_value(result),
                 Phase::MapErr => break Ok(Scalar::Result(Err(abrupt_value(result)?.into()))),
                 Phase::RestoredOrigin => break result.map(Scalar::ok),
@@ -575,6 +662,13 @@ impl Plan {
                         }
                     }
                 }
+                Phase::Held => {
+                    let ScalarOp::Bracket(bracket) = &step.op else {
+                        unreachable!()
+                    };
+                    let release = &bracket.blocks[1];
+                    self.live_suffix(release.steps.start, release, live);
+                }
                 Phase::Loop { index, count, .. } if index + 1 < count => {
                     live.insert(step.src);
                     let body = &control.body.block;
@@ -638,6 +732,8 @@ pub(in crate::composite::scalars) fn step_reads(step: &Step) -> impl Iterator<It
             | ScalarOp::LoopInput { .. }
             | ScalarOp::MapItem
             | ScalarOp::MapErrInput
+            | ScalarOp::Bracket(_)
+            | ScalarOp::BracketOutcome
             | ScalarOp::FoldItem
             | ScalarOp::FoldState
             | ScalarOp::Stream(super::super::StreamOp::Item | super::super::StreamOp::State)

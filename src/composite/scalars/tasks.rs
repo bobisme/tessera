@@ -6,6 +6,7 @@ use crate::task::{Path, Scope, Ticket};
 use crate::{ExecutionFailure, FailureClass};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod brackets;
 mod channels;
 mod deadlines;
 mod frames;
@@ -35,7 +36,9 @@ impl Kind {
             | Self::Seq(value)
             | Self::Set(value)
             | Self::Dense(value, _) => contains(value),
-            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => contains(a) || contains(b),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => {
+                contains(a) || contains(b)
+            }
             Self::Tuple(items) => items.iter().any(contains),
             Self::Record(fields) => fields.iter().any(|(_, kind)| contains(kind)),
             _ => false,
@@ -99,6 +102,14 @@ struct Actor {
     /// Files open in this task's `withFile` callbacks, by scope position.
     /// Another task may be inside the same callback.
     files: BTreeMap<usize, Box<dyn ScopedFile>>,
+    /// Set while the task releases something: the first scope opened since.
+    shield: Option<u64>,
+    /// The socket deadline that does not apply meanwhile.
+    suspended_deadline: Option<SocketDeadline>,
+    /// The wait that the task was resumed from has been cancelled.
+    unwind: bool,
+    /// That wait can never end.
+    stuck: bool,
 }
 
 #[derive(Default)]
@@ -113,6 +124,8 @@ pub(super) struct Tasks {
     timed: Vec<timers::TimedWait>,
     /// Scopes and groups opened inside a `withFile` callback.
     file_scopes: BTreeSet<u64>,
+    /// The task whose wait must fail, because nothing can end it.
+    stuck: Option<(u64, usize)>,
     network_deadline: Option<SocketDeadline>,
     groups: BTreeMap<u64, groups::Group>,
     last_dispatched: Option<u64>,
@@ -193,6 +206,7 @@ impl Tasks {
         if self
             .actor
             .owned_scope
+            .filter(|id| self.actor.shield.is_none_or(|first| *id >= first))
             .is_some_and(|id| self.scopes[&id].failed())
         {
             Err(Exit::Cancelled)
@@ -202,12 +216,10 @@ impl Tasks {
     }
 
     fn check_running_cancelled(&self) -> Result<(), Exit> {
-        let mut actor = self.actor.running;
-        while let Some((scope, slot)) = actor {
-            if self.scopes[&scope].cancelled(slot) || self.group_expired(scope) {
-                return Err(Exit::Cancelled);
-            }
-            actor = self.scope_parents.get(&scope).copied();
+        let cancelled =
+            |(scope, slot)| self.scopes[&scope].cancelled(slot) || self.group_expired(scope);
+        if self.cancelling_ancestors().any(cancelled) {
+            return Err(Exit::Cancelled);
         }
         Ok(())
     }
@@ -290,7 +302,12 @@ impl Tasks {
             next_child: 0,
             group: None,
         };
-        self.scopes.get_mut(&id).unwrap().spawn(path, job)
+        let scope = self.scopes.get_mut(&id).unwrap();
+        let ticket = scope.spawn(path, job)?;
+        if let Some(first) = self.actor.shield {
+            scope.shield(ticket.1, id < first);
+        }
+        Ok(ticket)
     }
 }
 
@@ -306,10 +323,13 @@ impl Plan {
             .get_mut(&scope)
             .unwrap()
             .cancel(&run.tasks.actor.path, ticket)?;
-        let mut cleanup =
+        let mut cleanup = if run.tasks.scopes[&scope].unwinding(ticket.1) {
+            Vec::new() // It can still use its receivers.
+        } else {
             run.tasks
                 .channels
-                .receiver_exit(ticket, step, run.provider.as_deref_mut());
+                .receiver_exit(ticket, step, run.provider.as_deref_mut())
+        };
         cleanup.extend(Self::drain_cancelled(scope, step, run));
         let channels = &run.tasks.channels;
         run.tasks
@@ -527,7 +547,11 @@ impl Plan {
             Ok(()) => Ok(run.values[body.result].clone()),
             Err(Exit::Return(value)) => Ok(value),
             Err(Exit::Failure(failure)) => {
-                run.tasks.scopes.get_mut(&id).unwrap().owner_failed(failure);
+                let scope = run.tasks.scopes.get_mut(&id).unwrap();
+                scope.owner_failed(failure);
+                // If the scope had failed before, a release function may have
+                // started more children since.
+                scope.cancel_all();
                 Err(Exit::Cancelled)
             }
             Err(Exit::Cancelled) => {
@@ -539,31 +563,12 @@ impl Plan {
             }
         };
         // Leaving is a wait, and can be cancelled, only while children remain.
-        while run.tasks.scopes[&id].unfinished() {
-            match self.task_turn::<RECORD>(id, run, record) {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(Exit::Failure(failure)) => {
-                    run.tasks.scopes.get_mut(&id).unwrap().owner_failed(failure);
-                    break;
-                }
-                Err(Exit::Cancelled) => {
-                    run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
-                    result = Err(Exit::Cancelled);
-                    break;
-                }
-                Err(_) => unreachable!("dispatch only returns a checked failure"),
-            }
-        }
-        if run.tasks.scopes[&id].waiting() {
-            run.tasks
-                .scopes
-                .get_mut(&id)
-                .unwrap()
-                .owner_failed(deadlock("scope"));
-        }
         let step = &self.steps[body.steps.end];
-        let mut cleanup = Self::drain_cancelled(id, step, run);
+        let (mut cleanup, cancelled) =
+            self.finish_children::<RECORD>(id, "scope", step, run, record);
+        if cancelled {
+            result = Err(Exit::Cancelled);
+        }
         let scope = run.tasks.scopes.remove(&id).unwrap();
         run.tasks.scope_parents.remove(&id);
         run.tasks.file_scopes.remove(&id);
@@ -611,12 +616,16 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<bool, Exit> {
+        if self.continuations.brackets {
+            self.settle_cancelled(run);
+        }
         Self::admit_timers(id, advance, deadline, run)?;
         let mut scopes = run.tasks.dispatch_scopes(id);
         let provider_chooses = run
             .provider
             .as_ref()
             .is_some_and(|provider| provider.schedules_tasks());
+        let root = id;
         let (id, job) = if provider_chooses {
             let mut runnable = Vec::new();
             for &scope in &scopes {
@@ -666,7 +675,7 @@ impl Plan {
             (scope, job)
         };
         let (slot, path, mut job) = job;
-        let network_deadline = match run.tasks.child_network_deadline(id) {
+        let network_deadline = match run.tasks.child_network_deadline(root, (id, slot)) {
             Ok(deadline) => deadline,
             Err(failure) => {
                 run.tasks
@@ -684,6 +693,12 @@ impl Plan {
                 path,
                 next_child: job.next_child,
                 running: Some((id, slot)),
+                unwind: run.tasks.scopes[&id].cancelled(slot),
+                stuck: run
+                    .tasks
+                    .stuck
+                    .take_if(|stuck| *stuck == (id, slot))
+                    .is_some(),
                 ceiling: Some(job.ceiling.clone()),
                 group: job.group,
                 ..Actor::default()
@@ -713,6 +728,8 @@ impl Plan {
         job.group = exited.group;
         if exit.as_ref().is_err_and(frames::parked) {
             job.site = self.frame_site(&job.frame, true).cloned();
+            let guard = self.frame_guard(&job.frame, job.group.is_some());
+            run.tasks.scopes.get_mut(&id).unwrap().guard(slot, guard);
         }
         let cancelled_at = run.tasks.cancelled_at.take();
         let mut outcome = match exit {

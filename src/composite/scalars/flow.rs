@@ -154,6 +154,7 @@ impl Plan {
                 }
                 ScalarOp::Task(..)
                 | ScalarOp::TaskGroup(_)
+                | ScalarOp::Bracket(_)
                 | ScalarOp::Channel(..)
                 | ScalarOp::Stream(..)
                 | ScalarOp::WithFile { .. }

@@ -381,7 +381,7 @@ impl Search<'_, '_> {
             seed: baseline.seed,
             fault_mask: mask,
             schedule: baseline.schedule,
-            interruption: baseline.interruption,
+            interruptions: [baseline.interruption, baseline.second_interruption],
         };
         let (trial, _) = self
             .case

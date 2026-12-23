@@ -152,8 +152,7 @@ impl Plan {
                         .scopes
                         .get_mut(&scope)
                         .unwrap()
-                        .join(&run.tasks.actor.path, ticket)?
-                        .expect("completed or cancelled child");
+                        .settle(&run.tasks.actor.path, ticket)?;
                     stopped?;
                     Scalar::Option(value.filter(|_| winner).map(Into::into))
                 } else if winner {

@@ -49,7 +49,8 @@ pub openFile(path) ← ?
 ## Borrow an owned handle for a read. After send, use the received or returned handle.
 pub readFile(file, count) ← ?
 
-## Wait for a child or deadline; cancel and join a losing child.
+## Wait for a child or deadline, and cancel a losing child. A child with an
+## open bracket still releases after that.
 pub joinUntil(ticket, deadline) ← ?
 
 ## Wait for a FIFO item, drained end, or absolute monotonic deadline.
@@ -57,3 +58,15 @@ pub receiveUntil(receiver, deadline) ← ?
 
 ## Stop intake and drain buffered ordinary values before the deadline.
 pub drainUntil(receiver, deadline) ← ?
+
+## Why the body of a bracket did not return.
+pub type Stopped ← Failed | Cancelled
+
+## Run body with a resource, then always release it, exactly once. release gets
+## the resource and how body ended: Ok(value), Err(Failed) or Err(Cancelled).
+## body can be cancelled while it waits. release cannot, so it can also wait.
+pub bracket(resource, body, release) ← runBracket(unit ↦ body(resource), outcome ↦ release(resource, mapErr(stopped, outcome)))
+
+stopped(cancelled) : Bool → Stopped ← if cancelled then Cancelled() else Failed()
+
+runBracket(body, release) ← ?

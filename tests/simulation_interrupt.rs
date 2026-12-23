@@ -399,3 +399,48 @@ fn an_interrupted_run_needs_a_check() {
     let program = Program::new(DEADLINE, "check has(sim.stdout())");
     assert_eq!(program.sim(&[]).status.code(), Some(1));
 }
+
+/// The undo is whole when it is the only thing that goes wrong. Only a
+/// second interruption, after the task was cancelled, can break it.
+#[test]
+fn a_pair_of_interruptions_reaches_a_cleanup_and_replays() {
+    let main = r#"
+undo(name, outcome) ← match outcome
+  Ok(_) → print("confirm")
+  Err(_) →
+    _ ← print("undo")
+    print("undone")
+
+order(unit) : Unit → Int ← task.bracket("order", name ↦ pack(name), undo)
+
+pack(name) : String → Int ←
+  _ ← clock.sleep(clock.nanoseconds(50))
+  1
+
+run(unit) ←
+  start ← clock.monotonicNow()
+  child ← task.spawn(order, ["io.stdout", "time.timer"])
+  task.joinUntil(child, clock.after(start, clock.nanoseconds(100))).value
+
+main() : () → Option Int ← task.scope(run)
+
+undone(output) : String → Bool ← has(output, "undo\n") = has(output, "undone")
+"#;
+    let program = Program::new(main, "check undone(sim.stdout())");
+    let (code, report) = sweep(&program, &[]);
+    assert_eq!(code, Some(0), "{report}");
+    let (code, report) = sweep(&program, &["--pairs"]);
+    assert_eq!(code, Some(1), "{report}");
+    let trial = &report["trials"][0];
+    let (delay, fail) = (&trial["interruption"], &trial["second_interruption"]);
+    let delay = format!("{}:{}", delay["event"], delay["until"]);
+    let output = program.sim(&[
+        "--delay",
+        &delay,
+        "--fail",
+        &fail["event"].to_string(),
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(&json(&output)["cases"][0]["trials"][0], trial);
+}
