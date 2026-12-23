@@ -958,7 +958,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             if available || !time.is_lt() {
                 let winner = available && !expired && !time.is_gt();
                 let value = if channel.is_none() {
-                    if !available {
+                    // An expired child looks finished, but was not dropped.
+                    if !available || expired {
                         self.cancel(target, site)?;
                     }
                     let value = self.join(target, site)?;

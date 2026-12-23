@@ -142,7 +142,8 @@ impl Plan {
             if ready || !time.is_lt() {
                 let winner = ready && !expired && !time.is_gt();
                 let value = if let Some(ticket) = ticket {
-                    let stopped = if ready {
+                    // An expired child looks finished, but was not dropped.
+                    let stopped = if ready && !expired {
                         Ok(())
                     } else {
                         Self::cancel_task(scope, ticket, step, run)

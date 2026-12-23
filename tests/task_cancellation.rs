@@ -563,6 +563,18 @@ paired(body, limit) ←
     Some(pair) → pair.0
     None → 0
 
+later(unit) : Unit → Int ←
+  _ ← clock.sleep(clock.nanoseconds(8))
+  _ ← print("too late")
+  1
+
+mixed(unit) : Unit → Int ← task.both(nested, later, RIGHTS).0
+
+lingering(unit) ←
+  value ← joined(mixed, 5, unit)
+  _ ← clock.sleep(clock.nanoseconds(50))
+  value
+
 steps(unit) : Unit → Int ←
   _ ← print("reserve")
   _ ← print("confirm")
@@ -583,7 +595,8 @@ main(case) : Int → Int ←
   else if case = 9 then pairSum(task.both(steps, broken, RIGHTS))
   else if case = 10 then pairSum(task.both(ship, broken, RIGHTS))
   else if case = 11 then paired(busy, 5)
-  else paired(doomedScope, 5)
+  else if case = 12 then paired(doomedScope, 5)
+  else task.scope(lingering)
 
 pairSum(pair) : (Int, Int) → Int ← pair.0 + pair.1
 "#;
@@ -595,7 +608,7 @@ fn a_cancelled_task_stops_at_its_wait_in_every_engine() {
     // The outputs a simulation can have. `run` and stock have the first one.
     let stopped: &[&str] = &["reserve\n"];
     let late: &[&str] = &["reserve\nlate\n"];
-    let cases: [(&[&str], Result<&str, &str>); 13] = [
+    let cases: [(&[&str], Result<&str, &str>); 14] = [
         // A timed join.
         (late, Ok("⟨result: 0⟩")),
         (late, Ok("⟨result: 0⟩")),
@@ -621,6 +634,9 @@ fn a_cancelled_task_stops_at_its_wait_in_every_engine() {
             &["reserve\n", ""],
             Err("division by zero [task root/0/0/0] [task root/0]"),
         ),
+        // The deadline cancels a group whose child waits for its own child.
+        // The other child must not go on while the owner of the join waits.
+        (late, Ok("⟨result: 0⟩")),
     ];
     let live = engines.plan();
     let plan = simulation::compile(&engines.linked).unwrap();
