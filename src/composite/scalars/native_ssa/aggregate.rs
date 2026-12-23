@@ -209,7 +209,13 @@ impl Shape {
             ]),
             Kind::Nominal(id) | Kind::Applied(id, _) => nominal(std::slice::from_ref(id))?,
             Kind::ErrorSet(ids) => nominal(ids)?,
-            Kind::Transition(state) if values => {
+            Kind::Transition(state, stop) if values => {
+                let state = match (&**state, &**stop) {
+                    (Kind::Bottom, stop) => stop,
+                    (state, Kind::Bottom) => state,
+                    (state, stop) if state == stop => state,
+                    _ => return Err("a loop whose Stop has another type than its state"),
+                };
                 Self::Product(vec![Self::Leaf(Type::BOOL), child(state)?])
             }
             _ => Self::Leaf(scalar_type(kind).ok_or("unsupported native aggregate leaf")?),

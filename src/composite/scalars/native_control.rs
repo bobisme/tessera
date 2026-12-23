@@ -226,17 +226,29 @@ impl Plan {
             .unwrap();
             let actual = if while_loop {
                 writeln!(code, "let Scalar::Transition {{ stop, state: result }} = result else {{ unreachable!() }};\nlet next = result.as_ref();").unwrap();
-                let Kind::Transition(actual) = &self.slots[result] else {
+                let Kind::Transition(actual, last) = &self.slots[result] else {
                     unreachable!()
                 };
-                actual
+                [Some(actual.as_ref()), Some(last.as_ref())]
             } else {
                 code.push_str("let next = &result;\n");
-                &self.slots[result]
+                [Some(&self.slots[result]), None]
             };
-            if &self.slots[seed] != actual {
+            let state = &self.slots[seed];
+            let unlike = |kind: Option<&Kind>| kind.is_some_and(|kind| kind != state);
+            // A Stop of another type has nothing to compare with.
+            let (next, last) = (
+                unlike(actual[0]),
+                unlike(actual[1]) && actual[1].is_some_and(|kind| state.accepts(kind)),
+            );
+            if next || last {
                 let failure = format!("{site}.fail(FailureClass::Precondition, e)");
-                code.push_str(&super::rust_check("next", &self.slots[seed], &failure));
+                let check = super::rust_check("next", state, &failure);
+                if while_loop && next != last {
+                    writeln!(code, "if {}stop {{ {check} }}", if next { "!" } else { "" }).unwrap();
+                } else {
+                    code.push_str(&check);
+                }
             }
             code.push_str(if while_loop {
                 "state = Arc::unwrap_or_clone(result);\n"

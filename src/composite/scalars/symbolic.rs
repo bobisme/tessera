@@ -258,7 +258,11 @@ impl Leaf {
         let (head, rest) = ty.split_once(char::is_whitespace).ok_or_else(unsupported)?;
         let rest = rest.trim();
         let args = match head {
-            "Seq" | "Set" | "Option" | "Secret" | "Transition" => vec![rest],
+            "Seq" | "Set" | "Option" | "Secret" => vec![rest],
+            "Transition" => match super::transition_parts(rest) {
+                Some((state, stop)) if application(rest, names).is_none() => vec![state, stop],
+                _ => vec![rest],
+            },
             "Map" | "Result" | "Stream" => {
                 let key = products::split_where(rest, char::is_whitespace)
                     .next()
@@ -461,8 +465,10 @@ impl Leaf {
                         call.check(&args[0], arg, origin)?;
                         actual.clone()
                     }
-                    ("Transition", Kind::Transition(arg)) => {
-                        Kind::Transition(call.check(&args[0], arg, origin)?.into())
+                    ("Transition", Kind::Transition(state, stop)) => {
+                        let state = call.check(&args[0], state, origin)?;
+                        let stop = call.check(args.last().expect("a type"), stop, origin)?;
+                        Kind::Transition(state.into(), stop.into())
                     }
                     ("Map", Kind::Map(a, b))
                     | ("Result", Kind::Result(a, b))

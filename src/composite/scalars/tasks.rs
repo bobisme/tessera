@@ -29,14 +29,13 @@ impl Kind {
         match self {
             Self::Task(_) | Self::Sender(_) | Self::Receiver(_) => true,
             Self::OwnedFile => include_file,
-            Self::Transition(value)
-            | Self::Branded(_, _, value)
+            Self::Branded(_, _, value)
             | Self::Secret(value)
             | Self::Option(value)
             | Self::Seq(value)
             | Self::Set(value)
             | Self::Dense(value, _) => contains(value),
-            Self::Map(a, b) | Self::Result(a, b) => contains(a) || contains(b),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => contains(a) || contains(b),
             Self::Tuple(items) => items.iter().any(contains),
             Self::Record(fields) => fields.iter().any(|(_, kind)| contains(kind)),
             _ => false,

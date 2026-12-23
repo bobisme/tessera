@@ -102,7 +102,9 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         field: None,
     };
     let next = |slot: usize| match &plan.slots[slot] {
-        Kind::Transition(state) => state,
+        // Both are the same here, or one is missing.
+        Kind::Transition(state, stop) if **state == Kind::Bottom => stop,
+        Kind::Transition(state, _) => state,
         state => state,
     };
     match &step.op {
@@ -261,7 +263,10 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
             _ => false,
         },
         ScalarOp::Transition { .. } => match result {
-            Kind::Transition(state) => proves(state, slot(step.src)),
+            Kind::Transition(state, stop) => {
+                let value = if **state == Kind::Bottom { stop } else { state };
+                proves(value, slot(step.src))
+            }
             _ => false,
         },
         ScalarOp::Map { body, .. } => match result {
@@ -342,10 +347,8 @@ fn declared(kind: &Kind, names: &Names) -> usize {
     fn fixed(kind: &Kind) -> usize {
         match kind {
             Kind::Dense(_, shape) => shape.iter().flatten().count(),
-            Kind::Seq(item) | Kind::Map(_, item) | Kind::Option(item) | Kind::Transition(item) => {
-                fixed(item)
-            }
-            Kind::Result(ok, error) => fixed(ok) + fixed(error),
+            Kind::Seq(item) | Kind::Map(_, item) | Kind::Option(item) => fixed(item),
+            Kind::Result(ok, error) | Kind::Transition(ok, error) => fixed(ok) + fixed(error),
             Kind::Tuple(items) => items.iter().map(fixed).sum(),
             Kind::Record(fields) => fields.iter().map(|(_, kind)| fixed(kind)).sum(),
             _ => 0,

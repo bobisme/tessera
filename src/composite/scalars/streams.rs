@@ -345,10 +345,9 @@ impl Kind {
             | Self::Set(el)
             | Self::Dense(el, _)
             | Self::Option(el)
-            | Self::Transition(el)
             | Self::Branded(_, _, el)
             | Self::Secret(el) => el.has_stream(),
-            Self::Map(a, b) | Self::Result(a, b) => a.has_stream() || b.has_stream(),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => a.has_stream() || b.has_stream(),
             Self::Tuple(items) => items.iter().any(Self::has_stream),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.has_stream()),
             _ => false,

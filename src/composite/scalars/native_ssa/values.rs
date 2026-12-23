@@ -177,10 +177,9 @@ pub(super) fn shares_cells(result: &Kind, source: &Kind) -> bool {
             (Kind::Seq(item), Kind::Dense(cell, shape)) => {
                 shape.len() == 1 && (item == cell || item.integer() && cell.integer())
             }
-            (Kind::Option(a), Kind::Option(b)) | (Kind::Transition(a), Kind::Transition(b)) => {
-                shares_cells(a, b)
-            }
-            (Kind::Result(a, b), Kind::Result(c, d)) => shares_cells(a, c) && shares_cells(b, d),
+            (Kind::Option(a), Kind::Option(b)) => shares_cells(a, b),
+            (Kind::Result(a, b), Kind::Result(c, d))
+            | (Kind::Transition(a, b), Kind::Transition(c, d)) => shares_cells(a, c) && shares_cells(b, d),
             (Kind::Tuple(a), Kind::Tuple(b)) => {
                 a.iter().zip(b.iter()).all(|(a, b)| shares_cells(a, b))
             }

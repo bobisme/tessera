@@ -31,11 +31,10 @@ pub(super) fn uncompared(kind: &Kind) -> bool {
         | Kind::Set(item)
         | Kind::Dense(item, _)
         | Kind::Option(item)
-        | Kind::Transition(item)
         | Kind::Secret(item)
         | Kind::Task(item)
         | Kind::Branded(_, _, item) => uncompared(item),
-        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Stream(a, b) => uncompared(a) || uncompared(b),
+        Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) | Kind::Stream(a, b) => uncompared(a) || uncompared(b),
         Kind::Tuple(items) | Kind::Applied(_, items) => items.iter().any(uncompared),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| uncompared(kind)),
         _ => false,

@@ -311,11 +311,10 @@ impl Kind {
             | Self::Dense(inner, _)
             | Self::Option(inner)
             | Self::Secret(inner)
-            | Self::Transition(inner)
             | Self::Task(inner)
             | Self::Sender(inner)
             | Self::Receiver(inner) => contains(inner),
-            Self::Map(a, b) | Self::Result(a, b) | Self::Stream(a, b) => contains(a) || contains(b),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Stream(a, b) | Self::Transition(a, b) => contains(a) || contains(b),
             Self::Tuple(items) | Self::Applied(_, items) => items.iter().any(contains),
             Self::Record(fields) => fields.iter().any(|(_, field)| contains(field)),
             _ => false,

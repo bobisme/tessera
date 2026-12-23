@@ -764,3 +764,71 @@ main(n: Int) → Int ← f(make(n)).n + sizeOf(make(n))
     let (ok, text) = run(dir, &wrong, "5");
     assert!(!ok && text.contains("has no product field m"), "{text}");
 }
+
+#[test]
+fn stop_can_return_another_type_than_the_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"use std.seq (append)
+type Outcome ← Found(Int) | Missing(String)
+type State ← ⟨at: Int ∥ seen: Seq Int⟩
+
+step(limit: Int, state: State) → Transition State Outcome ←
+  if state.at > limit then Stop(Missing("past the limit")) else if state.at × state.at ≥ 50 then Stop(Found(state.at)) else Continue(⟨state ∥ at: state.at + 1⟩)
+
+search(limit: Int, fuel: Int) → Result Outcome State ← loopFuel(step(limit), fuel, ⟨at: 0 ∥ seen: []⟩)
+
+untyped(xs: Seq Int) → Result String Int ← loopFuel(n ↦ if n > 5 then Stop(f"at {n}") else Continue(n + 1), 20, 0)
+
+down(n: Int) → String ← loopDecreasing(k ↦ if k ≤ 2 then Stop("done") else Continue(k - 1), n)
+
+lists(n: Int) → Result (Seq Int) (Seq Int) ← loopFuel(xs ↦ if length(xs) > 2 then Stop([]) else Continue(append(xs, [n])), 9, [])
+
+test "found"
+  assert search(100, 20) = Ok(Found(8))
+test "missing"
+  assert search(3, 20) = Ok(Missing("past the limit"))
+test "fuel"
+  assert search(100, 2) = Err(⟨at: 2 ∥ seen: []⟩)
+test "untyped"
+  assert untyped([1]) = Ok("at 6")
+test "down"
+  assert down(9) = "done"
+test "lists"
+  assert lists(9) = Ok([])
+
+main(n: Int) → Result Outcome State ← search(n, 20)
+"#;
+    assert_eq!(
+        run(dir, source, "3"),
+        (true, "⟨result: Ok(Missing(\"past the limit\"))⟩".into())
+    );
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok && text.contains("6 passed"), "{text}");
+    let swapped = source.replace("Transition State Outcome", "Transition Outcome State");
+    assert!(!run(dir, &swapped, "3").0);
+    // The state is also the result of a fold that never stops.
+    let fold = "main(xs: Seq Int) → Int ← foldWhile((s, x) ↦ if x > 3 then Stop(\"no\") else Continue(s + x), 0, xs)\n";
+    let (ok, text) = run(dir, fold, "[[1]]");
+    assert!(!ok && text.contains("Stop needs Int, got String"), "{text}");
+    // The Rust backend agrees with the interpreter.
+    fs::write(
+        dir.join("built.tes"),
+        "main(n) : Int → Result String Int ← loopFuel(k ↦ if k > 5 then Stop(f\"at {k}\") else Continue(k + 1), n, 0)\n",
+    )
+    .unwrap();
+    let (ok, text) = tessera(
+        dir,
+        &["build", "built.tes", "-o", "built", "--backend", "rust"],
+    );
+    assert!(ok, "{text}");
+    fs::write(dir.join("n"), "9").unwrap();
+    let output = Command::new(dir.join("built"))
+        .stdin(fs::File::open(dir.join("n")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "⟨result: Ok(\"at 6\")⟩"
+    );
+}

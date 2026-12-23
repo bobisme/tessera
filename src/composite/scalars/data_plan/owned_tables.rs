@@ -22,9 +22,9 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 fn holds_table(kind: &Kind) -> bool {
     match kind {
         Kind::Map(..) | Kind::Set(_) | Kind::Nominal(_) | Kind::Applied(..) => true,
-        Kind::Seq(kind) | Kind::Option(kind) | Kind::Transition(kind) => holds_table(kind),
+        Kind::Seq(kind) | Kind::Option(kind) => holds_table(kind),
         Kind::Branded(_, _, kind) => holds_table(kind),
-        Kind::Result(ok, error) => holds_table(ok) || holds_table(error),
+        Kind::Result(ok, error) | Kind::Transition(ok, error) => holds_table(ok) || holds_table(error),
         Kind::Tuple(kinds) => kinds.iter().any(holds_table),
         Kind::Record(fields) => fields.iter().any(|(_, kind)| holds_table(kind)),
         _ => false,

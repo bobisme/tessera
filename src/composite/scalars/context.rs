@@ -41,7 +41,10 @@ fn adoptable(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &
             (ScalarOp::Product(layout, _), _) => product_parts(layout, kind)
                 .is_some_and(|parts| parts.iter().all(|(id, kind)| part(*id, kind))),
             (ScalarOp::Sum(Sum::Some), Kind::Option(item))
-            | (ScalarOp::Transition { .. }, Kind::Transition(item)) => part(step.src, item),
+            | (ScalarOp::Transition { stop: false }, Kind::Transition(item, _))
+            | (ScalarOp::Transition { stop: true }, Kind::Transition(_, item)) => {
+                part(step.src, item)
+            }
             (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
             | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => part(step.src, item),
             _ => false,
@@ -92,7 +95,8 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
         }
         (ScalarOp::Sum(Sum::None), Kind::Option(_)) => {}
         (ScalarOp::Sum(Sum::Some), Kind::Option(item))
-        | (ScalarOp::Transition { .. }, Kind::Transition(item))
+        | (ScalarOp::Transition { stop: false }, Kind::Transition(item, _))
+        | (ScalarOp::Transition { stop: true }, Kind::Transition(_, item))
         | (ScalarOp::Sum(Sum::Ok), Kind::Result(item, _))
         | (ScalarOp::Sum(Sum::Err), Kind::Result(_, item)) => {
             adopt(step.src, item, readers, steps, slots);
@@ -213,14 +217,28 @@ pub(super) fn match_siblings(
     let results = branch_results(op);
     for &id in &results {
         for &other in &results {
-            let kind = slots[other].clone();
+            let (own, kind) = (one_state(&slots[id]), one_state(&slots[other]));
             if kind.mentions_sequence()
-                && slots[id].common(&kind).is_none()
+                && own.common(&kind).is_none()
                 && adoptable(id, &kind, readers, steps, slots)
             {
                 adopt(id, &kind, readers, steps, slots);
             }
         }
+    }
+}
+
+/// `Continue(names)` says nothing about what `Stop` holds. Assume the same type,
+/// so that a literal in the other branch is read that way if it can be.
+fn one_state(kind: &Kind) -> Kind {
+    match kind {
+        Kind::Transition(state, stop) if **state == Kind::Bottom => {
+            Kind::transition(stop.as_ref().clone())
+        }
+        Kind::Transition(state, stop) if **stop == Kind::Bottom => {
+            Kind::transition(state.as_ref().clone())
+        }
+        kind => kind.clone(),
     }
 }
 
@@ -232,7 +250,10 @@ fn guess(op: &ScalarOp, slots: &[Kind]) -> Option<Kind> {
         return Some(match op {
             ScalarOp::Repeat(repeat) if repeat.kind.collects() => Kind::seq(state),
             ScalarOp::Repeat(repeat) if repeat.kind == Repetition::LoopFuel => {
-                Kind::result(state.clone(), state)
+                match &slots[repeat.body.result] {
+                    Kind::Transition(_, stop) => Kind::result(state.stopped(stop), state),
+                    _ => Kind::result(state.clone(), state),
+                }
             }
             ScalarOp::TryFold { .. } => Kind::result(state, Kind::Bottom),
             _ => state,
@@ -258,7 +279,9 @@ fn loop_state(op: &ScalarOp) -> Option<(usize, usize)> {
 fn next_state<'a>(op: &ScalarOp, slots: &'a [Kind]) -> Option<&'a Kind> {
     match op {
         ScalarOp::Repeat(repeat) => Some(match &slots[repeat.body.result] {
-            Kind::Transition(next) if repeat.kind.takes_transition() => next,
+            Kind::Transition(state, stop) if repeat.kind.takes_transition() => {
+                if **state == Kind::Bottom { stop } else { state }
+            }
             next => next,
         }),
         ScalarOp::TryFold { body, .. } => match &slots[body.result] {

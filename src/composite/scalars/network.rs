@@ -50,10 +50,10 @@ impl<'a, F: Fn(&Kind) -> bool> Resources<'a, F> {
             | Kind::Set(item)
             | Kind::Secret(item)
             | Kind::Branded(_, _, item)
-            | Kind::Option(item)
-            | Kind::Transition(item) => self.visit(item, seen),
+            | Kind::Option(item) => self.visit(item, seen),
             Kind::Map(first, second)
             | Kind::Result(first, second)
+            | Kind::Transition(first, second)
             | Kind::Stream(first, second) => self.visit(first, seen) || self.visit(second, seen),
             Kind::Tuple(items) => items.iter().any(|item| self.visit(item, seen)),
             Kind::Record(fields) => fields.iter().any(|(_, field)| self.visit(field, seen)),

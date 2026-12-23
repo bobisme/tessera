@@ -22,7 +22,10 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
         (Scalar::Option(Some(value)), Kind::Option(kind))
         | (Scalar::Result(Ok(value)), Kind::Result(kind, _))
         | (Scalar::Result(Err(value)), Kind::Result(_, kind)) => check_value(value, kind),
-        (Scalar::Transition { state, .. }, Kind::Transition(kind)) => check_value(state, kind),
+        (Scalar::Transition { stop: false, state }, Kind::Transition(kind, _))
+        | (Scalar::Transition { stop: true, state }, Kind::Transition(_, kind)) => {
+            check_value(state, kind)
+        }
         (Scalar::Dense { shape, .. }, Kind::Dense(_, expected)) => check_shape(shape, expected),
         (Scalar::Seq(items), Kind::Seq(el)) if el.has_shape() => {
             items.iter().try_for_each(|item| check_value(item, el))
@@ -79,10 +82,13 @@ pub(super) fn to_seq(value: &Scalar, kind: &Kind) -> Scalar {
         (Scalar::Result(Err(value)), Kind::Result(_, kind)) => {
             Scalar::Result(Err(to_seq(value, kind).into()))
         }
-        (Scalar::Transition { stop, state }, Kind::Transition(kind)) => Scalar::Transition {
-            stop: *stop,
-            state: to_seq(state, kind).into(),
-        },
+        (Scalar::Transition { stop, state }, Kind::Transition(next, last)) => {
+            let kind = if *stop { last } else { next };
+            Scalar::Transition {
+                stop: *stop,
+                state: to_seq(state, kind).into(),
+            }
+        }
         (Scalar::Tuple(items), Kind::Tuple(kinds)) => Scalar::Tuple(
             items
                 .iter()

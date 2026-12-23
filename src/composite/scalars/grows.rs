@@ -92,9 +92,8 @@ fn holds_itself(item: &Kind, types: &LinkedTypes) -> bool {
             | Kind::Set(of)
             | Kind::Option(of)
             | Kind::Secret(of)
-            | Kind::Branded(_, _, of)
-            | Kind::Transition(of) => inner.push(plain(of)),
-            Kind::Map(a, b) | Kind::Result(a, b) => inner.extend([plain(a), plain(b)]),
+            | Kind::Branded(_, _, of) => inner.push(plain(of)),
+            Kind::Map(a, b) | Kind::Result(a, b) | Kind::Transition(a, b) => inner.extend([plain(a), plain(b)]),
             Kind::Tuple(items) => inner.extend(items.iter().map(plain)),
             Kind::Record(fields) => inner.extend(fields.iter().map(|(_, kind)| plain(kind))),
             Kind::ErrorSet(members) => {
@@ -195,7 +194,7 @@ fn opaque(kind: &Kind) -> bool {
         kind,
         Kind::Stream(..)
             | Kind::Secret(_)
-            | Kind::Transition(_)
+            | Kind::Transition(..)
             | Kind::Task(_)
             | Kind::Sender(_)
             | Kind::Receiver(_)

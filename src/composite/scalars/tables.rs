@@ -298,8 +298,8 @@ pub(super) fn json_compatible(kind: &Kind) -> bool {
         Kind::Seq(item)
         | Kind::Set(item)
         | Kind::Dense(item, _)
-        | Kind::Option(item)
-        | Kind::Transition(item) => json_compatible(item),
+        | Kind::Option(item) => json_compatible(item),
+        Kind::Transition(a, b) => json_compatible(a) && json_compatible(b),
         Kind::Tuple(items) => items.iter().all(json_compatible),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| json_compatible(kind)),
         // New resource and opaque types have no wire representation by default.

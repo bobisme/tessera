@@ -616,7 +616,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         | Kind::Applied(..)
         | Kind::ErrorSet(_)
         | Kind::SigningKey
-        | Kind::Transition(_) => {
+        | Kind::Transition(..) => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));

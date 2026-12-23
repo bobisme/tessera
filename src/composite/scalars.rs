@@ -143,6 +143,18 @@ impl TypeNames {
     }
 }
 
+/// `S` and `R` in `Transition S R`, or None for `Transition Seq Int`.
+fn transition_parts(ty: &str) -> Option<(&str, &str)> {
+    let first = products::split_where(ty, char::is_whitespace).next()?;
+    let stop = ty[first.len()..].trim_start();
+    let takes_argument = matches!(
+        first,
+        "Seq" | "Set" | "Option" | "Secret" | "Type" | "Nominal" | "Task" | "Sender" | "Receiver"
+            | "Map" | "Result" | "Stream" | "Vec" | "Matrix" | "Array" | "Transition"
+    );
+    (!takes_argument && !stop.is_empty()).then_some((first, stop))
+}
+
 impl Kind {
     /// The generated accessor for a kind whose values own no storage.
     fn copy_name(&self) -> Option<&'static str> {
@@ -172,7 +184,11 @@ impl Kind {
             Self::Seq(el) => format!("Kind::Seq(({}).into())", el.rust()),
             Self::Set(el) => format!("Kind::Set(({}).into())", el.rust()),
             Self::Option(el) => format!("Kind::Option(({}).into())", el.rust()),
-            Self::Transition(el) => format!("Kind::Transition(({}).into())", el.rust()),
+            Self::Transition(state, stop) => format!(
+                "Kind::Transition(({}).into(), ({}).into())",
+                state.rust(),
+                stop.rust()
+            ),
             Self::Task(el) => format!("Kind::Task(({}).into())", el.rust()),
             Self::Sender(el) => format!("Kind::Sender(({}).into())", el.rust()),
             Self::Receiver(el) => format!("Kind::Receiver(({}).into())", el.rust()),
@@ -298,7 +314,11 @@ impl Kind {
                             .or_else(|| Self::parse_collection(ty, parse))
                             .or_else(|| {
                                 let state = ty.strip_prefix("Transition ")?;
-                                parse(state).map(|state| Self::Transition(state.into()))
+                                if let Some(state) = parse(state) {
+                                    return Some(Self::transition(state));
+                                }
+                                let (state, stop) = transition_parts(state)?;
+                                Some(Self::Transition(parse(state)?.into(), parse(stop)?.into()))
                             })
                     });
             }
@@ -365,7 +385,7 @@ impl Kind {
                 (&Self::INT, Self::Int(_)) => true,
                 (Self::Int(Some((lo, hi))), Self::Int(Some((a, b)))) => a >= lo && b <= hi,
                 (Self::Seq(a), Self::Seq(b)) | (Self::Set(a), Self::Set(b)) => a.accepts(b),
-                (Self::Transition(a), Self::Transition(b)) => a.accepts(b),
+                (Self::Transition(a, b), Self::Transition(c, d)) => a.accepts(c) && b.accepts(d),
                 (Self::Map(k, v), Self::Map(a, b)) => k.accepts(a) && v.accepts(b),
                 (Self::Option(a), Self::Option(b)) => a.accepts(b),
                 (Self::ErrorSet(members), actual) => error_sets::includes(members, actual),
@@ -402,8 +422,8 @@ impl Kind {
                     actual.element().is_some_and(|row| item.takes(&row))
                 }
                 (Self::Seq(a), Self::Seq(b))
-                | (Self::Option(a), Self::Option(b))
-                | (Self::Transition(a), Self::Transition(b)) => a.takes(b),
+                | (Self::Option(a), Self::Option(b)) => a.takes(b),
+                (Self::Transition(a, b), Self::Transition(c, d)) => a.takes(c) && b.takes(d),
                 (Self::Result(a, b), Self::Result(c, d)) => a.takes(c) && b.takes(d),
                 (Self::Tuple(a), Self::Tuple(b)) => {
                     a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.takes(b))
@@ -443,7 +463,9 @@ impl Kind {
                 .map_or_else(|| self.clone(), |row| Self::seq(item.proved_by(&row))),
             (Self::Seq(a), Self::Seq(b)) => Self::seq(a.proved_by(b)),
             (Self::Option(a), Self::Option(b)) => Self::Option(a.proved_by(b).into()),
-            (Self::Transition(a), Self::Transition(b)) => Self::Transition(a.proved_by(b).into()),
+            (Self::Transition(a, b), Self::Transition(c, d)) => {
+                Self::Transition(a.proved_by(c).into(), b.proved_by(d).into())
+            }
             (Self::Map(k, v), Self::Map(_, b)) => Self::Map(k.clone(), v.proved_by(b).into()),
             (Self::Result(a, b), Self::Result(c, d)) => {
                 Self::result(a.proved_by(c), b.proved_by(d))
@@ -480,11 +502,22 @@ impl Kind {
         })
     }
 
+    /// What a loop's step returns if `Continue` and `Stop` hold the same type.
+    fn transition(state: Self) -> Self {
+        let state = std::sync::Arc::new(state);
+        Self::Transition(state.clone(), state)
+    }
+
+    /// What a loop with this state returns after `Stop` with this value.
+    fn stopped(&self, stop: &Self) -> Self {
+        if self.accepts(stop) { self } else { stop }.clone()
+    }
+
     fn mentions_sequence(&self) -> bool {
         match self {
             Self::Seq(_) | Self::Bytes => true,
-            Self::Option(item) | Self::Transition(item) => item.mentions_sequence(),
-            Self::Result(ok, error) => ok.mentions_sequence() || error.mentions_sequence(),
+            Self::Option(item) => item.mentions_sequence(),
+            Self::Result(ok, error) | Self::Transition(ok, error) => ok.mentions_sequence() || error.mentions_sequence(),
             Self::Tuple(items) => items.iter().any(Self::mentions_sequence),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.mentions_sequence()),
             _ => false,
@@ -500,8 +533,15 @@ impl Kind {
             }
             (Self::Int(_), Self::Int(_)) => Some(Self::INT),
             (Self::Seq(a), Self::Seq(b)) => Some(Self::seq(a.common(b)?)),
-            (Self::Transition(a), Self::Transition(b)) => {
-                Some(Self::Transition(a.common(b)?.into()))
+            (Self::Transition(a, b), Self::Transition(c, d)) => {
+                let (state, stop) = (a.common(c)?, b.common(d)?);
+                // `Stop([])` beside `Continue(names)` still means one type.
+                if [&state, &stop].iter().all(|kind| **kind != Self::Bottom)
+                    && (state.accepts(&stop) || stop.accepts(&state))
+                {
+                    return state.common(&stop).map(Self::transition);
+                }
+                Some(Self::Transition(state.into(), stop.into()))
             }
             (Self::Set(a), Self::Set(b)) => Some(Self::Set(a.common(b)?.into())),
             (Self::Map(k, v), Self::Map(a, b)) => {
@@ -1653,7 +1693,14 @@ impl ScalarOp {
                 repeat.seed.map(|id| &slots[id]),
                 &slots[repeat.body.result],
             )?,
-            Self::Transition { .. } => Kind::Transition(slots[src].clone().into()),
+            Self::Transition { stop } => {
+                let (value, other) = (slots[src].clone().into(), Kind::Bottom.into());
+                if stop {
+                    Kind::Transition(other, value)
+                } else {
+                    Kind::Transition(value, other)
+                }
+            }
         })
     }
 
@@ -2080,7 +2127,13 @@ fn collection_contexts(
                     let hint = match repeat.kind {
                         kind if kind.collects() => hint.as_ref().and_then(Kind::element),
                         Repetition::LoopFuel => match hint {
-                            Some(Kind::Result(ok, err)) if ok == err => Some(ok.as_ref().clone()),
+                            Some(Kind::Result(stop, state)) => {
+                                if stop != state {
+                                    let step = Kind::Transition(state.clone(), stop);
+                                    set(repeat.body.result, Some(step));
+                                }
+                                Some(state.as_ref().clone())
+                            }
                             _ => None,
                         },
                         _ => hint,
@@ -2096,9 +2149,10 @@ fn collection_contexts(
                     set(step.src, hint.map(Kind::seq));
                 }
             }
-            ScalarOp::Transition { .. } => {
-                if let Some(Kind::Transition(state)) = hint {
-                    set(step.src, Some(state.as_ref().clone()));
+            ScalarOp::Transition { stop: stops } => {
+                if let Some(Kind::Transition(state, stop)) = hint {
+                    let value = if *stops { stop } else { state };
+                    set(step.src, Some(value.as_ref().clone()));
                 }
             }
             ScalarOp::Product(layout, _) => {

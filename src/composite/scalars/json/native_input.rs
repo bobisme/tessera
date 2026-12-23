@@ -320,7 +320,7 @@ macro_rules! typed_arguments {
                         Kind::Nominal(_)
                         | Kind::Applied(..)
                         | Kind::ErrorSet(_)
-                        | Kind::Transition(_)
+                        | Kind::Transition(..)
                         | Kind::Utf8Error,
                         _,
                     ) => Err(format!(

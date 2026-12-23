@@ -246,10 +246,8 @@ fn product_memory(layout: &crate::products::Layout<usize>) -> usize {
 
 fn supported_kind(kind: &Kind) -> bool {
     match kind {
-        Kind::Seq(item) | Kind::Option(item) | Kind::Transition(item) | Kind::Task(item) => {
-            supported_kind(item)
-        }
-        Kind::Result(ok, err) => supported_kind(ok) && supported_kind(err),
+        Kind::Seq(item) | Kind::Option(item) | Kind::Task(item) => supported_kind(item),
+        Kind::Result(ok, err) | Kind::Transition(ok, err) => supported_kind(ok) && supported_kind(err),
         Kind::Tuple(items) => items.iter().all(supported_kind),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| supported_kind(kind)),
         Kind::Applied(_, args) => args.iter().all(supported_kind),

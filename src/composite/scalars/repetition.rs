@@ -102,17 +102,24 @@ impl Repetition {
             };
         }
         let state = state.expect("stateful repetition");
-        let next = if self.takes_transition() {
+        let (next, stop) = if self.takes_transition() {
             result.require_public(operation)?;
-            let Kind::Transition(next) = result else {
+            let Kind::Transition(next, stop) = result else {
+                let stop = if self == Self::FoldWhile { "state" } else { "result" };
                 return Err(format!(
-                    "{operation} step must return Continue(state) or Stop(state), got {result}"
+                    "{operation} step must return Continue(state) or Stop({stop}), got {result}"
                 ));
             };
-            next.as_ref()
+            (next.as_ref(), stop.as_ref())
         } else {
-            result
+            (result, &Kind::Bottom)
         };
+        // It returns the state as well if the items run out before a Stop.
+        if self == Self::FoldWhile && !state.accepts(stop) {
+            return Err(format!(
+                "foldWhile returns its state if no step stops, so Stop needs {state}, got {stop}"
+            ));
+        }
         if !state.accepts(next) {
             return Err(format!(
                 "{operation} state type must be invariant: seed has type {state}, step returns {next}"
@@ -120,7 +127,8 @@ impl Repetition {
         }
         Ok(match self {
             kind if kind.collects() => Kind::seq(state.clone()),
-            Self::LoopFuel => Kind::Result(state.clone().into(), state.clone().into()),
+            Self::LoopFuel => Kind::result(state.stopped(stop), state.clone()),
+            Self::LoopDecreasing => state.stopped(stop),
             _ => state.clone(),
         })
     }
@@ -245,12 +253,15 @@ impl Cursor {
             }
         }
         if let Some(id) = repeat.seed {
+            let state = &plan.slots[id];
             let actual = match &plan.slots[repeat.body.result] {
-                Kind::Transition(kind) if repeat.kind.takes_transition() => kind,
+                Kind::Transition(_, kind) if stop => kind,
+                Kind::Transition(kind, _) if repeat.kind.takes_transition() => kind,
                 actual => actual,
             };
-            if &plan.slots[id] != actual {
-                collections::check_value(next, &plan.slots[id]).map_err(|e| failure(step, e))?;
+            // A Stop of another type has nothing to compare with.
+            if state != actual && (!stop || state.accepts(actual)) {
+                collections::check_value(next, state).map_err(|e| failure(step, e))?;
             }
         }
         let next = next.clone();

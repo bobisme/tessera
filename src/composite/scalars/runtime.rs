@@ -218,7 +218,8 @@ pub(crate) enum Kind {
     Sender(Arc<Kind>),
     Receiver(Arc<Kind>),
     OwnedFile,
-    Transition(Arc<Kind>),
+    /// What a loop's step returns: the type in `Continue`, and that in `Stop`.
+    Transition(Arc<Kind>, Arc<Kind>),
     NativeString,
     Path,
     NetHandle,
@@ -241,10 +242,8 @@ impl Kind {
     pub(super) fn has_shape(&self) -> bool {
         match self {
             Self::Dense(..) => true,
-            Self::Seq(kind) | Self::Map(_, kind) | Self::Option(kind) | Self::Transition(kind) => {
-                kind.has_shape()
-            }
-            Self::Result(ok, error) => ok.has_shape() || error.has_shape(),
+            Self::Seq(kind) | Self::Map(_, kind) | Self::Option(kind) => kind.has_shape(),
+            Self::Result(ok, error) | Self::Transition(ok, error) => ok.has_shape() || error.has_shape(),
             Self::Tuple(kinds) => kinds.iter().any(Self::has_shape),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.has_shape()),
             _ => false,
@@ -293,7 +292,7 @@ impl Kind {
                 | Self::Sender(_)
                 | Self::Receiver(_)
                 | Self::OwnedFile
-                | Self::Transition(_)
+                | Self::Transition(..)
                 | Self::NativeString
                 | Self::Path
                 | Self::NetHandle
@@ -308,9 +307,8 @@ impl Kind {
             Self::Dense(el, _)
             | Self::Seq(el)
             | Self::Set(el)
-            | Self::Option(el)
-            | Self::Transition(el) => supported(el),
-            Self::Map(a, b) | Self::Result(a, b) => supported(a) && supported(b),
+            | Self::Option(el) => supported(el),
+            Self::Map(a, b) | Self::Result(a, b) | Self::Transition(a, b) => supported(a) && supported(b),
             Self::Stream(item, error) => {
                 ordered && matches!((&**item, &**error), (Self::Bytes, Self::IoError))
             }
@@ -370,7 +368,7 @@ impl Kind {
             | Self::Sender(_)
             | Self::Receiver(_)
             | Self::OwnedFile
-            | Self::Transition(_)
+            | Self::Transition(..)
             | Self::NativeString
             | Self::Path
             | Self::NetHandle => false,
@@ -389,9 +387,11 @@ impl Kind {
             | Self::Option(element)
             | Self::Task(element)
             | Self::Sender(element)
-            | Self::Receiver(element)
-            | Self::Transition(element) => element.is_secret(),
-            Self::Map(key, value) | Self::Result(key, value) | Self::Stream(key, value) => {
+            | Self::Receiver(element) => element.is_secret(),
+            Self::Map(key, value)
+            | Self::Result(key, value)
+            | Self::Transition(key, value)
+            | Self::Stream(key, value) => {
                 key.is_secret() || value.is_secret()
             }
             Self::Tuple(items) => items.iter().any(Self::is_secret),
@@ -407,7 +407,7 @@ impl Kind {
             | Self::Set(_)
             | Self::Dense(..)
             | Self::Secret(_)
-            | Self::Transition(_)
+            | Self::Transition(..)
             | Self::Option(_)
             | Self::Result(..)
             | Self::Stream(..) => {
@@ -491,7 +491,13 @@ impl fmt::Display for Kind {
             Self::Sender(item) => write!(f, "Sender {}", item.type_argument()),
             Self::Receiver(item) => write!(f, "Receiver {}", item.type_argument()),
             Self::OwnedFile => f.write_str("OwnedFile"),
-            Self::Transition(state) => write!(f, "Transition {}", state.type_argument()),
+            Self::Transition(state, stop) => match (&**state, &**stop) {
+                (a, b) if a == b || *b == Self::Bottom => {
+                    write!(f, "Transition {}", a.type_argument())
+                }
+                (Self::Bottom, b) => write!(f, "Transition {}", b.type_argument()),
+                (a, b) => write!(f, "Transition {} {}", a.type_argument(), b.type_argument()),
+            },
             Self::NativeString => f.write_str("NativeString"),
             Self::Path => f.write_str("Path"),
             Self::NetHandle => f.write_str("NetHandle"),

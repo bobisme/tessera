@@ -3068,7 +3068,8 @@ fallback for `None` or `Err`. Both arguments are always evaluated.
 
 - `foldWhile(step, seed, xs)` takes a step returning `Continue(state)` to
   advance or `Stop(state)` to return immediately. A typed step can declare
-  `Transition S` as its result for state type `S`.
+  `Transition S` as its result for state type `S`. `Stop` needs the state's
+  type here, because the state is also the result if no step stops.
 - `iterate(step, count, seed)` takes a unary step and a nonnegative `Int`
   count; zero returns the seed. The step must preserve the state type in
   all four operations. Use a named helper, a scoped lambda, or a partial
@@ -3269,16 +3270,30 @@ These runs use the CPU interpreter. See the
 and ranking measure. `Continue(next)` must satisfy `0 ≤ next < current`;
 the interpreter rejects violations before calling the step again. The step
 also runs at zero so that it can return `Stop(result)`. `Stop` returns
-its `Int` without making another iteration. Checked failures in the step
-propagate normally.
+its value, of any type, without making another iteration. Checked failures
+in the step propagate normally.
 
 `loopFuel(step, fuel, seed)` accepts any supported invariant state type and
-calls its step at most `fuel` times. `Stop(state)` returns `Ok(state)`,
+calls its step at most `fuel` times. `Stop(result)` returns `Ok(result)`,
 including on the last permitted call. If all calls return `Continue`, it
 returns `Err(lastState)`; zero fuel returns `Err(seed)` without calling
 the step. The fuel counts calls, not work within a call. Negative fuel
 is a checked failure. Fuel exhaustion is inconclusive about what would
 happen with more fuel.
+
+In both loops `Stop` may hold another type than the state. A typed step then
+declares `Transition S R`: `S` for the state and `R` for the result. Put a type
+with arguments in parentheses, as in `Transition (Seq Int) (Option Int)`.
+
+```text
+step(limit: Int, n: Int) → Transition Int String ←
+  if n × n > limit then Stop(f"{n} is the first") else Continue(n + 1)
+
+first(limit: Int) → Result String Int ← loopFuel(step(limit), 100, 0)
+```
+
+The interpreter and the Rust backend run such loops. The Cranelift and LLVM
+backends refuse them (bn-2ay8t).
 
 To wait for input, return a tagged state such as `Stop(Await(offset, "more input"))`.
 This is a productive handoff: the driver receives the request and resume state,
