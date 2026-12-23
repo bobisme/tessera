@@ -63,8 +63,10 @@ fn bits(value: EvalValue) -> u64 {
 
 #[test]
 fn converts_signed_integers() {
-    let (module, id, main) = crate::native_ssa::tests::conversion_fixture();
-    run_object(&emit(module.verify().unwrap(), &[]).unwrap(), &[id], &main);
+    for ty in [Type::F64, Type::F32] {
+        let (module, id, main) = crate::native_ssa::tests::conversion_fixture(ty);
+        run_object(&emit(module.verify().unwrap(), &[]).unwrap(), &[id], &main);
+    }
 }
 
 #[test]

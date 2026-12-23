@@ -1,6 +1,7 @@
 use super::{builder::Builder, *};
 
-pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
+/// `i64.to_f64` or `i64.to_f32`, with a C `main` that checks the rounding.
+pub(super) fn conversion_fixture(ty: Type) -> (Module, FunctionId, String) {
     use std::fmt::Write;
     let mut module = Module::default();
     let id = module
@@ -8,16 +9,18 @@ pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
             "convert",
             Signature {
                 params: vec![Type::I64],
-                results: vec![Type::F64],
+                results: vec![ty],
                 ..Signature::default()
             },
         )
         .unwrap();
+    let single = ty == Type::F32;
     module
         .define(id, plain(), |b| {
             let entry = b.entry();
             let input = b.params(entry)?[0];
-            let output = one(b, entry, Op::I64ToF64(input))?;
+            let op = if single { Op::I64ToF32 } else { Op::I64ToF64 };
+            let output = one(b, entry, op(input))?;
             end(b, entry, Terminator::Return(vec![output]))
         })
         .unwrap();
@@ -27,11 +30,19 @@ pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
         -9_007_199_254_740_993,
         -1,
         0,
+        16_777_217,
+        // Rounding to binary64 first would give the other neighbour.
+        (1 << 60) + (1 << 36) + 1,
         9_007_199_254_740_993,
         i64::MAX,
     ] {
+        let bits = if single {
+            u64::from((value as f32).to_bits())
+        } else {
+            (value as f64).to_bits()
+        };
         writeln!(main, "in = UINT64_C({}); assert(tessera_fn_{}(&in, &out, failure) == 0); assert(out == UINT64_C({}));",
-            value as u64, id.0, (value as f64).to_bits()).unwrap();
+            value as u64, id.0, bits).unwrap();
     }
     main.push_str("return 0; }\n");
     (module, id, main)

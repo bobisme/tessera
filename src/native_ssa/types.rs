@@ -252,6 +252,7 @@ pub(crate) enum Op {
     /// separates the two signed zeros.
     SignBit(ValueId),
     I64ToF64(ValueId),
+    I64ToF32(ValueId),
     /// Exact conversion of a binary32 or binary64 value to `i64`. Results are
     /// `(value, failed)`; a fractional, non-finite or unrepresentable input
     /// sets `failed` with a zero payload. Either signed zero converts to 0.

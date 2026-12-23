@@ -36,6 +36,7 @@ pub(super) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
         | Op::EmptyOwner(_)
         | Op::Text(_) => {}
         Op::I64ToF64(a)
+        | Op::I64ToF32(a)
         | Op::CheckedExp(a)
         | Op::CheckedSqrt(a)
         | Op::SignBit(a)

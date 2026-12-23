@@ -560,11 +560,13 @@ fn arithmetic_cases(source: &mut String, module: Verified<'_>, id: FunctionId, c
 
 #[test]
 fn converts_signed_integers() {
-    let (module, _, main) = crate::native_ssa::tests::conversion_fixture();
-    let source = format!(
-        "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_0(const uint64_t *, uint64_t *, uint64_t *);\n{main}"
-    );
-    with_llvm(tempfile::tempdir().unwrap().path(), &module, &source);
+    for ty in [Type::F64, Type::F32] {
+        let (module, _, main) = crate::native_ssa::tests::conversion_fixture(ty);
+        let source = format!(
+            "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_0(const uint64_t *, uint64_t *, uint64_t *);\n{main}"
+        );
+        with_llvm(tempfile::tempdir().unwrap().path(), &module, &source);
+    }
 }
 
 #[test]

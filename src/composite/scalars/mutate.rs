@@ -142,14 +142,17 @@ impl Plan {
     ) -> Result<(), String> {
         for &i in steps {
             let step = &self.steps[i];
-            let (left, kind) = (&self.slots[step.src], &self.slots[i + 1]);
+            let kind = &self.slots[i + 1];
+            let operands =
+                |op, rhs| super::arithmetic_kinds(op, [step.src, rhs], &self.steps, &self.slots);
             let changed = match (&step.op, with) {
                 (ScalarOp::Binary(_, rhs), Operator::Binary(op)) => {
-                    op.kind(left, &self.slots[*rhs])?
+                    let [left, right] = operands(op, *rhs);
+                    op.kind(&left, &right)?
                 }
                 (ScalarOp::Elementwise(_, rhs), Operator::Binary(op)) => {
-                    collections::elementwise_kind(op, left, &self.slots[*rhs])?
-                        .expect("collection operand")
+                    let [left, right] = operands(op, *rhs);
+                    collections::elementwise_kind(op, &left, &right)?.expect("collection operand")
                 }
                 (ScalarOp::Logical { .. }, Operator::And | Operator::Or) => Kind::Bool,
                 _ => unreachable!("replacement of the same family"),

@@ -466,11 +466,16 @@ impl FunctionEmitter<'_, '_> {
                 )
                 .unwrap();
             }
-            Op::I64ToF64(value) => writeln!(
+            Op::I64ToF64(value) | Op::I64ToF32(value) => writeln!(
                 self.ir,
-                "  {} = sitofp i64 {} to double",
+                "  {} = sitofp i64 {} to {}",
                 Name(results[0]),
-                Name(*value)
+                Name(*value),
+                if matches!(instruction.op, Op::I64ToF32(_)) {
+                    "float"
+                } else {
+                    "double"
+                }
             )
             .unwrap(),
             Op::WrapAdd(lhs, rhs) | Op::WrapSub(lhs, rhs) | Op::WrapMul(lhs, rhs) => {

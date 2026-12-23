@@ -147,7 +147,8 @@ quotient rounded toward zero. Division by zero, signed integer overflow
 and non-finite floating results fail. Arithmetic on `F32` stays in `F32`;
 mixing it with a typed `Int` or `Real` requires an explicit conversion. An
 unbound literal can take its `F32` type from the other operand or the result
-annotation. `Int` mixed with `Real` converts to binary64 and warns when the
+annotation, and `length(xs)` can take it from the other operand, so
+`sum(xs) ÷ length(xs)` works for `F32`. `Int` mixed with `Real` converts to binary64 and warns when the
 implicitly converted integer's magnitude exceeds 2⁵³.
 
 For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with

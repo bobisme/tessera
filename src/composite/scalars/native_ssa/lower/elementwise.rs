@@ -1,6 +1,6 @@
 //! Emit elementwise arithmetic as one loop over the items.
 use super::{
-    Builder, Lowering, guard, guard_with_lane, one,
+    Builder, Lowering, from_int, guard, guard_with_lane, one,
     sequences::{Extent, guard_pair},
 };
 use crate::composite::scalars::native_ssa::{
@@ -37,7 +37,7 @@ impl Lowering<'_> {
             if let Operand::Scalar { slot, promote } = operand {
                 let value = self.value(slot);
                 *scalar = Some(if promote {
-                    one(builder, *block, Op::I64ToF64(value), metadata)?
+                    one(builder, *block, from_int(spec.ty, value), metadata)?
                 } else {
                     value
                 });

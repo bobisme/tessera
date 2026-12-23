@@ -235,37 +235,43 @@ fn common_element(a: &Kind, b: &Kind) -> Result<Kind, String> {
     }
 }
 
-pub(super) fn mask_kind(a: &Kind, b: &Kind, numeric: bool) -> Result<Kind, String> {
-    fn parts(kind: &Kind) -> (&Kind, &[Option<usize>]) {
-        match kind {
-            Kind::Dense(el, shape) => (el, shape),
-            scalar => (scalar, &[]),
-        }
+fn dense_parts(kind: &Kind) -> (&Kind, &[Option<usize>]) {
+    match kind {
+        Kind::Dense(el, shape) => (el, shape),
+        scalar => (scalar, &[]),
     }
+}
+
+/// The shape of two operands after broadcasting, or None if they do not fit.
+fn broadcast_shape(a: &Kind, b: &Kind) -> Option<Arc<[Option<usize>]>> {
+    let [(_, a), (_, b)] = [dense_parts(a), dense_parts(b)];
+    let rank = a.len().max(b.len());
+    axes(a, Some(1), rank)
+        .zip(axes(b, Some(1), rank))
+        .map(|(a, b)| match (a, b) {
+            (Some(a), Some(b)) => merge_extent(a, b).map(Some),
+            (Some(n), None) | (None, Some(n)) if n != 1 => Some(Some(n)),
+            _ => Some(None),
+        })
+        .collect()
+}
+
+pub(super) fn mask_kind(a: &Kind, b: &Kind, numeric: bool) -> Result<Kind, String> {
     let fail = || {
         format!(
             "expected compatible {}dense comparison operands, got {a} and {b}",
             if numeric { "numeric " } else { "" }
         )
     };
-    let (el_a, shape_a) = parts(a);
-    let (el_b, shape_b) = parts(b);
-    let rank = shape_a.len().max(shape_b.len());
-    if rank == 0
+    let [(el_a, shape_a), (el_b, shape_b)] = [dense_parts(a), dense_parts(b)];
+    if shape_a.len().max(shape_b.len()) == 0
         || !el_a.dense_element()
         || el_a.common(el_b).is_none()
         || (numeric && !el_a.numeric())
     {
         return Err(fail());
     }
-    let shape = axes(shape_a, Some(1), rank)
-        .zip(axes(shape_b, Some(1), rank))
-        .map(|(a, b)| match (a, b) {
-            (Some(a), Some(b)) => merge_extent(a, b).map(Some).ok_or_else(fail),
-            (Some(n), None) | (None, Some(n)) if n != 1 => Ok(Some(n)),
-            _ => Ok(None),
-        })
-        .collect::<Result<_, _>>()?;
+    let shape = broadcast_shape(a, b).ok_or_else(fail)?;
     Ok(Kind::Dense(Kind::Bool.into(), shape))
 }
 
@@ -291,9 +297,8 @@ pub(super) fn elementwise_kind(op: Binary, a: &Kind, b: &Kind) -> Result<Option<
         }
         (Kind::Seq(_), _) | (_, Kind::Seq(_)) => Kind::seq(result),
         _ => {
-            let Kind::Dense(_, shape) = mask_kind(a, b, true)? else {
-                unreachable!("masks are dense")
-            };
+            let shape = broadcast_shape(a, b)
+                .ok_or_else(|| format!("{} cannot combine {a} and {b}", op.name()))?;
             Kind::Dense(result.into(), shape)
         }
     }))

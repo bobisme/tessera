@@ -9,7 +9,8 @@ use crate::FailureClass;
 #[derive(Clone, Copy)]
 pub(super) enum Operand {
     Items(usize, Cell),
-    /// One value for every item. An exact Int may stand for a Real.
+    /// One value for every item. An exact Int may stand for a Real, and a length
+    /// for an F32.
     Scalar {
         slot: usize,
         promote: bool,
@@ -52,8 +53,8 @@ pub(super) fn operation(
     let operand = |slot: usize| {
         let kind = &plan.slots[slot];
         if let Some(cell) = scalar_type(kind) {
-            let promote = cell == Type::I64 && ty == Type::F64;
-            if cell != ty && !(promote && plan.exact_real_promotion(slot)) {
+            let promote = cell == Type::I64 && ty != Type::I64;
+            if cell != ty && !(promote && (ty == Type::F32 || plan.exact_real_promotion(slot))) {
                 return Err(CONVERT);
             }
             return Ok(Operand::Scalar { slot, promote });

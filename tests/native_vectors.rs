@@ -529,3 +529,39 @@ fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
         assert!(!outcomes[1].status.success(), "{name}");
     }
 }
+
+/// The length of the vector becomes an F32 (bn-yz7qo).
+#[test]
+fn f32_statistics_agree_on_every_backend() {
+    let packaged = Packaged::new();
+    for (name, entry, expected) in [
+        (
+            "mean",
+            "main(x, s) : Vec F32 n × String → F32 ← mean(x)",
+            "2.3333333",
+        ),
+        (
+            "variance",
+            "main(x, s) : Seq F32 × String → F32 ← variance(x)",
+            "1.5555557",
+        ),
+        (
+            "items",
+            "main(x, s) : Seq F32 × String → F32 ← sum(x ÷ length(x)) + toF32(length(s))",
+            "9.333334",
+        ),
+    ] {
+        let source = format!("use std.stats (mean, variance)\n\n{entry}\n");
+        let program = packaged.program(name, &source);
+        let outcomes = packaged.compare(
+            &program,
+            &[("", "[[1, 2, 4], \"seventh\"]"), ("", "[[], \"seventh\"]")],
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&outcomes[0].stdout).trim(),
+            format!("⟨result: {expected}⟩"),
+            "{name}"
+        );
+        assert_eq!(outcomes[1].status.success(), name == "items", "{name}");
+    }
+}

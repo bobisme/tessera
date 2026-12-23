@@ -2067,6 +2067,24 @@ fn specialize_f32(
     Ok(())
 }
 
+/// The kinds of two arithmetic operands. `length(x)` takes F32 from the other
+/// one, as a literal does and as the array evaluator types it.
+fn arithmetic_kinds(op: Binary, ids: [usize; 2], steps: &[Step], slots: &[Kind]) -> [Kind; 2] {
+    let counts = |id: usize| {
+        let step = id.checked_sub(1).and_then(|i| steps.get(i));
+        slots[id] == Kind::INT
+            && step.is_some_and(|step| matches!(step.op, ScalarOp::Text(TextOp::Length, _)))
+    };
+    let arithmetic = matches!(op, Binary::Add | Binary::Sub | Binary::Mul | Binary::Div);
+    [(ids[0], ids[1]), (ids[1], ids[0])].map(|(id, other)| {
+        if arithmetic && *slots[other].cell() == Kind::F32 && counts(id) {
+            Kind::F32
+        } else {
+            slots[id].clone()
+        }
+    })
+}
+
 // Comparison with a directly used integer literal can use the other
 // operand's Real type, provided the literal survives conversion exactly.
 fn specialize_real_literal(id: usize, uses: &[usize], steps: &mut [Step], slots: &mut [Kind]) {
@@ -2802,14 +2820,20 @@ impl Plan {
                     |e| format!("line {line}: {e}{}", parser::call_note(call_lines, line));
                 streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
                 context::match_siblings(op, src, &readers, previous, &mut slots);
-                if let ScalarOp::Binary(arithmetic, rhs) = *op
-                    && collections::elementwise_kind(arithmetic, &slots[src], &slots[rhs])
-                        .map_err(contextual)?
-                        .is_some()
-                {
-                    *op = ScalarOp::Elementwise(arithmetic, rhs);
+                let mut counted = None;
+                if let ScalarOp::Binary(arithmetic, rhs) = *op {
+                    let [a, b] = arithmetic_kinds(arithmetic, [src, rhs], previous, &slots);
+                    let items =
+                        collections::elementwise_kind(arithmetic, &a, &b).map_err(contextual)?;
+                    if items.is_some() {
+                        *op = ScalarOp::Elementwise(arithmetic, rhs);
+                    }
+                    if a != slots[src] || b != slots[rhs] {
+                        counted = Some(items.map_or_else(|| arithmetic.kind(&a, &b), Ok));
+                    }
                 }
                 let mut kind = match op {
+                    _ if counted.is_some() => counted.expect("checked above"),
                     ScalarOp::Ascribe(_, Some(boundary)) => {
                         symbolic_calls.check(boundary, &slots[src])
                     }
@@ -3641,15 +3665,15 @@ impl Plan {
                 Ok(Scalar::Bool((left == right) == matches!(op, Binary::Equal)))
             }
             ScalarOp::Binary(op, rhs) => op.apply(
-                values[step.src].clone(),
-                values[*rhs].clone(),
+                self.arithmetic_value(values, step.src, i),
+                self.arithmetic_value(values, *rhs, i),
                 self.slots[i + 1].clone(),
                 |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
             ScalarOp::Elementwise(op, rhs) => value_ops::elementwise(
                 *op,
-                &values[step.src],
-                &values[*rhs],
+                &self.arithmetic_value(values, step.src, i),
+                &self.arithmetic_value(values, *rhs, i),
                 self.slots[i + 1].cell(),
                 super::arrays::checked_volume,
                 |x| run.warnings.push(runtime::warn(step.line, x)),
@@ -4878,6 +4902,7 @@ impl Plan {
             Binary::Div | Binary::Quotient | Binary::QuotientResult => "",
         };
         let equality = matches!(op, Binary::Equal | Binary::Unequal);
+        let length = |id| self.rust_length(id, kind);
         match number {
             Some(ty) if equality || op.is_order() => (
                 format!("Scalar::Bool(v{src}.as_{ty}() {symbol} v{rhs}.as_{ty}())"),
@@ -4918,12 +4943,32 @@ impl Plan {
             _ => (
                 format!(
                     "Binary::{op:?}.apply({}, {}, {}, |x| {warn}(warn({line}, x)))",
-                    self.rust_value(src),
-                    self.rust_value(rhs),
+                    length(src).unwrap_or_else(|| self.rust_value(src)),
+                    length(rhs).unwrap_or_else(|| self.rust_value(rhs)),
                     kind.rust()
                 ),
                 true,
             ),
+        }
+    }
+
+    /// Whether arithmetic with this result reads slot `id`, a length, as F32.
+    fn length_as_f32(&self, id: usize, result: &Kind) -> bool {
+        *result.cell() == Kind::F32 && self.slots[id] == Kind::INT
+    }
+
+    /// Generated code for a length beside an F32, or None for another operand.
+    fn rust_length(&self, id: usize, result: &Kind) -> Option<String> {
+        self.length_as_f32(id, result)
+            .then(|| format!("Scalar::F32(v{id}.as_int() as f32)"))
+    }
+
+    fn arithmetic_value(&self, values: &[Scalar], id: usize, step: usize) -> Scalar {
+        match values[id] {
+            Scalar::Int(x) if self.length_as_f32(id, &self.slots[step + 1]) => {
+                Scalar::F32(x as f32)
+            }
+            ref value => value.clone(),
         }
     }
 
@@ -5045,8 +5090,10 @@ impl Plan {
                 }
                 ScalarOp::Elementwise(op, rhs) => {
                     let warn = if structured { "host.warn" } else { "warnings.push" };
+                    let [a, b] = [src, *rhs]
+                        .map(|id| self.rust_length(id, kind).unwrap_or_else(|| format!("v{id}")));
                     write!(
-                        code, "value_ops::elementwise(Binary::{op:?}, &v{src}, &v{rhs}, &{}, dense_volume, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
+                        code, "value_ops::elementwise(Binary::{op:?}, &{a}, &{b}, &{}, dense_volume, |x| {warn}(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.cell().rust()
                     ).unwrap();
                 }
                 ScalarOp::Product(layout, _) => {

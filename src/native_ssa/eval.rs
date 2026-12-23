@@ -355,6 +355,9 @@ fn evaluate(
         Op::I64ToF64(value) => {
             Results::One(Constant::F64((integer(get(*value)) as f64).to_bits()).into())
         }
+        Op::I64ToF32(value) => {
+            Results::One(Constant::F32((integer(get(*value)) as f32).to_bits()).into())
+        }
         Op::WrapAdd(lhs, rhs) => {
             Results::One(Constant::I64(integer(get(*lhs)).wrapping_add(integer(get(*rhs)))).into())
         }

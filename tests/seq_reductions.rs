@@ -197,3 +197,85 @@ fn statistics_refuse_a_matrix() {
     let own = "vectorOnly(x) : Int → Int ← x + 1\n\nmain(x) : Int → Int ← vectorOnly(x)\n";
     assert_eq!(run(own, "1"), "⟨result: 2⟩");
 }
+
+/// Another input selects the scalar evaluator, which must accept the element
+/// types that `std.stats` documents and give the same numbers (bn-yz7qo).
+#[test]
+fn statistics_of_every_number_type() {
+    for (function, element, result) in [
+        ("mean", "F32", "F32"),
+        ("variance", "F32", "F32"),
+        ("stddev", "F32", "F32"),
+        ("mean", "Int", "Real"),
+        ("variance", "Int", "Real"),
+        ("variance", "Real", "Real"),
+    ] {
+        let program =
+            |entry| format!("use std.stats ({function})\n\n{entry} → {result} ← {function}(x)\n");
+        let array = program(format!("main(x) : Vec {element} n"));
+        for (numbers, array_input) in [("[3, 1, 4, 1, 5, 9, 2]", "3 1 4 1 5 9 2"), ("[7]", "7")] {
+            let expected = run(&array, array_input);
+            assert!(expected.starts_with("⟨result: "), "{array}{expected}");
+            for (inputs, extra) in [
+                (format!("main(x, s) : Vec {element} n × String"), ", \"s\""),
+                (format!("main(x) : Seq {element}"), ""),
+            ] {
+                let source = program(inputs);
+                let output = run(&source, &format!("[{numbers}{extra}]"));
+                assert_eq!(output, expected, "{source}");
+            }
+        }
+    }
+}
+
+/// Only `length` itself takes F32 from the other operand, as a literal does.
+#[test]
+fn a_length_divides_an_f32_and_another_int_does_not() {
+    for (body, expected) in [
+        ("sum(x) ÷ length(x)", "⟨result: 2.5⟩"),
+        ("length(x) × sum(x)", "⟨result: 40⟩"),
+        ("sum(x ÷ length(x))", "⟨result: 2.5⟩"),
+        ("sum(x) ÷ toF32(length(x) - 1)", "⟨result: 3.3333333⟩"),
+        (
+            "sum(x) ÷ (length(x) - 1)",
+            "main.tes:line 1: cannot mix typed F32 with Int; use an explicit numeric conversion",
+        ),
+        (
+            "sum(x) ÷ k",
+            "main.tes:line 1: cannot mix typed F32 with Int; use an explicit numeric conversion",
+        ),
+    ] {
+        let source = format!("main(x, k) : Seq F32 × Int → F32 ← {body}\n");
+        assert_eq!(run(&source, "[[1, 2, 3, 4], 2]"), expected, "{body}");
+    }
+}
+
+/// An Int array widens beside Real as an Int sequence does, if the shapes fit.
+#[test]
+fn arrays_of_int_and_real_combine() {
+    for (types, input, expected) in [
+        (
+            "Vec Int n × Vec Real n × String → Vec Real n",
+            "[[1, 2], [0.5, 4], \"s\"]",
+            "⟨result: [1.5, 6]⟩",
+        ),
+        (
+            "Matrix Int a b × Vec Real b × String → Matrix Real a b",
+            "[[[1, 2], [3, 4]], [0.5, 1], \"s\"]",
+            "⟨result: [[1.5, 3], [3.5, 5]]⟩",
+        ),
+        (
+            "Vec Int n × Real × String → Vec Real n",
+            "[[1, 2], 0.5, \"s\"]",
+            "⟨result: [1.5, 2.5]⟩",
+        ),
+        (
+            "Vec Int 3 × Vec Real 2 × String → Vec Real 3",
+            "[[1, 2, 3], [0.5, 1], \"s\"]",
+            "main.tes:line 1: add cannot combine Vec Int 3 and Vec Real 2",
+        ),
+    ] {
+        let source = format!("main(x, y, s) : {types} ← x + y\n");
+        assert_eq!(run(&source, input), expected, "{types}");
+    }
+}

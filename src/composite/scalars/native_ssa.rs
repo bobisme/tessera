@@ -65,6 +65,7 @@ enum Operation<'a> {
     Constant(Constant),
     Alias,
     I64ToF64,
+    I64ToF32,
     /// An exact Int, or a failure.
     FloatToI64,
     Sqrt,
@@ -1463,6 +1464,8 @@ impl Plan {
             ScalarOp::Unary(Unary::Not) => Operation::Not,
             ScalarOp::Unary(Unary::ToReal) if source.integer() => Operation::I64ToF64,
             ScalarOp::Unary(Unary::ToReal) if *source == Kind::Real => Operation::Alias,
+            ScalarOp::Unary(Unary::ToF32) if source.integer() => Operation::I64ToF32,
+            ScalarOp::Unary(Unary::ToF32) if *source == Kind::F32 => Operation::Alias,
             ScalarOp::Unary(Unary::ToInt) if source.integer() => Operation::Alias,
             // A Timestamp is stored as its nanoseconds.
             ScalarOp::Host(
@@ -1500,7 +1503,7 @@ impl Plan {
                     };
                     let ty = result()?;
                     let promote =
-                        types.map(|operand| ty == Type::F64 && operand == Some(Type::I64));
+                        types.map(|operand| ty != Type::I64 && operand == Some(Type::I64));
                     if !warns && self.may_warn(index, step) {
                         return Err(
                             "implicit Int to Real conversion could issue a precision warning",

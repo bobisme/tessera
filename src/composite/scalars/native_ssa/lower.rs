@@ -584,6 +584,7 @@ impl<'a> Lowering<'a> {
             Operation::Constant(value) => emit(builder, *block, Op::Const(value)),
             Operation::Alias => Ok(self.value(source)),
             Operation::I64ToF64 => emit(builder, *block, Op::I64ToF64(self.value(source))),
+            Operation::I64ToF32 => emit(builder, *block, Op::I64ToF32(self.value(source))),
             Operation::FloatToI64 => {
                 let op = Op::CheckedFloatToI64(self.value(source));
                 checked_op(builder, block, op, step)
@@ -634,7 +635,7 @@ impl<'a> Lowering<'a> {
                         if let Some(warn) = &step.warn {
                             warn_inexact(builder, block, warn, *arg, metadata)?;
                         }
-                        *arg = emit(builder, *block, Op::I64ToF64(*arg))?;
+                        *arg = emit(builder, *block, from_int(ty, *arg))?;
                     }
                 }
                 if let Some(site) = step.divide_by_zero {
@@ -823,6 +824,14 @@ fn one(
     metadata: &Metadata,
 ) -> Result<ValueId, Error> {
     Ok(builder.emit(block, op, metadata.clone())?[0])
+}
+
+/// Convert an Int operand to the type of its operation.
+fn from_int(ty: Type, value: ValueId) -> Op {
+    match ty {
+        Type::F32 => Op::I64ToF32(value),
+        _ => Op::I64ToF64(value),
+    }
 }
 
 /// Report an Int whose conversion to Real may lose precision.

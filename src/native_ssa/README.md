@@ -48,6 +48,7 @@ dependency inventory reports the resulting `libm.so.6`.
 a fractional, non-finite or out-of-range input sets `failed` with a zero
 payload. It needs no rounding instruction or libcall.
 `i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
+`i64.to_f32` does the same to binary32.
 It has no warning side effect; use it for an explicit conversion or when
 an implicit operation cannot require a warning.
 
