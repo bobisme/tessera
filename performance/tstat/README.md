@@ -152,6 +152,18 @@ of 15 interleaved runs:
 | plain | 313 | 728 | 714 | 2.3 |
 | groups | 1,095 | 2,443 | 2,107 | 1.9 |
 
+Numbers sorted in place, texts copied with their whole block when little of it is
+left out, and a map that only renames fields skipped (`bn-1gsm`). User cycles per
+row, the least of 15 interleaved runs on a busy machine:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 311 | 779 | 604 | 1.9 |
+| quoted | 383 | 1,600 | 1,461 | 3.8 |
+| groups | 1,179 | 2,176 | 2,126 | 1.8 |
+
+Instructions per row fell from 3,860 to 3,336, 7,913 to 7,354 and 9,317 to 8,470.
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

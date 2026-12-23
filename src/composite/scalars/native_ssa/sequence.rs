@@ -2,8 +2,11 @@
 //! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
 use super::{extents::SHAPE, layouts::Layouts, readers::Readers, *};
 use crate::FailureClass;
-use crate::composite::scalars::{TextOp, flow, repetition::Repetition, value_ops};
+use crate::composite::scalars::{
+    TextOp, flow, patterns::Projection, repetition::Repetition, value_ops,
+};
 use crate::native_ssa::{BlockId, Op, ValueId, Verified, builder::Builder};
+use std::collections::BTreeMap;
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(super) mod tests;
@@ -410,6 +413,9 @@ pub(super) fn operation<'a>(
         return Ok(None);
     };
     let output = layouts.cell(result);
+    if with_rows && regroups_items(plan, step, result, [Some(cell), output], layouts) {
+        return Ok(Some(Operation::Alias));
+    }
     let (item, state, body, output) = match &step.op {
         ScalarOp::Text(TextOp::Length, _) if cell != Cell::Pair => {
             return Ok(Some(Operation::Length));
@@ -505,6 +511,73 @@ pub(super) fn operation<'a>(
         output,
         invalid_cursor: invalid_cursor(step, origin, module)?,
     })))
+}
+
+/// Whether a map only gives the fields of each item other names, as in
+/// `map(row ↦ (row.name, row.value), rows)`. If both rows have the same lanes,
+/// the result is the source.
+fn regroups_items(
+    plan: &Plan,
+    step: &Step,
+    result: &Kind,
+    cells: [Option<Cell>; 2],
+    layouts: &Layouts<'_>,
+) -> bool {
+    let (
+        ScalarOp::Map {
+            item,
+            body,
+            parallel: false,
+        },
+        [Some(Cell::Row(from)), Some(Cell::Row(to))],
+        [Kind::Seq(_), Kind::Seq(_)],
+    ) = (&step.op, cells, [&plan.slots[step.src], result])
+    else {
+        return false;
+    };
+    let lanes = |id| {
+        let mut lanes = Vec::new();
+        let shape = layouts.row_shape(id)?;
+        shape.lanes(&mut |ty, lane| lanes.push((ty, lane)));
+        Some(lanes)
+    };
+    let (Some(old), Some(new)) = (lanes(from), lanes(to)) else {
+        return false;
+    };
+    // The lanes of the item in each slot of the callback.
+    let mut slots = BTreeMap::from([(*item, (0..old.len()).collect::<Vec<_>>())]);
+    for index in body.steps.clone() {
+        let step = &plan.steps[index];
+        let found = match &step.op {
+            ScalarOp::MapItem if index + 1 == *item => continue,
+            ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
+                let field = plan.slots[step.src].field(key);
+                let shape = layouts.shape(&plan.slots[step.src]).ok();
+                let part = field.zip(shape).zip(slots.get(&step.src));
+                part.map(|(((field, _), shape), lanes)| lanes[shape.field(field).1].to_vec())
+            }
+            ScalarOp::Product(layout, _) => {
+                let mut lanes = Some(Vec::new());
+                let _: Result<_, std::convert::Infallible> = layout.try_map(&mut |id| {
+                    lanes = lanes.take().zip(slots.get(id)).map(|(mut all, more)| {
+                        all.extend(more);
+                        all
+                    });
+                    Ok(())
+                });
+                lanes
+            }
+            _ => None,
+        };
+        let Some(found) = found else {
+            return false;
+        };
+        slots.insert(index + 1, found);
+    }
+    let all = slots.get(&body.result);
+    old == new
+        && layouts.small(from) == layouts.small(to)
+        && all.is_some_and(|all| all.iter().copied().eq(0..old.len()))
 }
 
 /// Whether a nested Int sequence is stored as its concatenation: a flattened

@@ -8,12 +8,24 @@ use crate::{FailureClass, composite::scalars::TextOp, native_ssa::rows::Helper};
 
 #[derive(Clone, Copy)]
 pub(super) struct Sort {
-    /// How the keys are stored, and where unless the items are their own.
-    pub(super) keys: (Cell, Option<(usize, SiteId)>),
     pub(super) items: Cell,
-    pub(super) order: FunctionId,
-    pub(super) pick: FunctionId,
+    pub(super) by: By,
     pub(super) refused: SiteId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum By {
+    /// The items are their own keys, and this function sorts them.
+    Items(FunctionId),
+    /// How and where the keys are stored, and the failure if there are more or
+    /// fewer of them than items.
+    Keys {
+        cell: Cell,
+        slot: usize,
+        mismatch: SiteId,
+        order: FunctionId,
+        pick: FunctionId,
+    },
 }
 
 pub(super) fn operation(
@@ -32,27 +44,35 @@ pub(super) fn operation(
     let Some(items) = layouts.cell(&plan.slots[step.src]) else {
         return Ok(None);
     };
-    let Some(cell) = layouts.cell(&plan.slots[keys.unwrap_or(step.src)]) else {
-        return Ok(None);
-    };
     let name = step.op.name();
-    let keys = keys
-        .map(|keys| {
-            let class = FailureClass::Precondition;
-            let site = sequence::site(module, origin, class, name, None)?;
-            Ok::<_, ExecutionFailure>((keys, site))
-        })
-        .transpose()?;
-    let [order, pick] = [
-        (cell, Helper::OrderSpan, Helper::Order),
-        (items, Helper::PickSpan, Helper::Pick),
-    ]
-    .map(|(cell, words, rows)| if cell.is_words() { words } else { rows });
+    let either = |cell: Cell, words, rows| if cell.is_words() { words } else { rows };
+    let by = if let Some(slot) = keys {
+        let Some(cell) = layouts.cell(&plan.slots[slot]) else {
+            return Ok(None);
+        };
+        let class = FailureClass::Precondition;
+        By::Keys {
+            cell,
+            slot,
+            mismatch: sequence::site(module, origin, class, name, None)?,
+            order: rows::declare(
+                either(cell, Helper::OrderSpan, Helper::Order),
+                module,
+                contracts,
+            )?,
+            pick: rows::declare(
+                either(items, Helper::PickSpan, Helper::Pick),
+                module,
+                contracts,
+            )?,
+        }
+    } else {
+        let sort = either(items, Helper::SortSpan, Helper::Sort);
+        By::Items(rows::declare(sort, module, contracts)?)
+    };
     Ok(Some(Sort {
-        keys: (cell, keys),
         items,
-        order: rows::declare(order, module, contracts)?,
-        pick: rows::declare(pick, module, contracts)?,
+        by,
         refused: sequence::site(module, origin, FailureClass::HostAbort, name, Some(REFUSED))?,
     }))
 }

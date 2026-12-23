@@ -79,13 +79,16 @@ pub(crate) enum Helper {
     OrderSpan,
     Pick,
     PickSpan,
+    /// A sequence in the order of its own items.
+    Sort,
+    SortSpan,
     /// Exchange an owned collection with the one in a lane.
     Swap,
     SwapSpan,
 }
 
 impl Helper {
-    const ALL: [Self; 55] = [
+    const ALL: [Self; 57] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -139,6 +142,8 @@ impl Helper {
         Self::OrderSpan,
         Self::Pick,
         Self::PickSpan,
+        Self::Sort,
+        Self::SortSpan,
         Self::Swap,
         Self::SwapSpan,
     ];
@@ -365,6 +370,8 @@ impl Helper {
             Self::Order => ("nc_rows_order_v1", &[LOAN], &[WORDS, FLAG], BUILD),
             Self::OrderSpan => ("nc_rows_order_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
             Self::Pick => ("nc_rows_pick_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
+            Self::Sort => ("nc_rows_sort_v1", &[LOAN], &[OWNER, FLAG], BUILD),
+            Self::SortSpan => ("nc_rows_sort_span_v1", &[SPAN, INT], &[WORDS, FLAG], BUILD),
             Self::PickSpan => (
                 "nc_rows_pick_span_v1",
                 &[SPAN, SPAN, INT],

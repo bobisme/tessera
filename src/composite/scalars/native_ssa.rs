@@ -587,7 +587,8 @@ impl Plan {
                         .or_else(|| dense_type(&self.slots[index + 1]))
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
-                let rows_op = if with_rows {
+                // A literal of parts is stored as their concatenation instead.
+                let rows_op = if with_rows && concat.is_none() {
                     rows::operation(
                         self,
                         step,

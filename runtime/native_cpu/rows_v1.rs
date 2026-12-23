@@ -49,6 +49,7 @@ use std::{
     hash::{BuildHasher, RandomState},
     marker::PhantomData,
     mem::ManuallyDrop,
+    ops::Range,
     ptr, slice, str,
     sync::OnceLock,
 };
@@ -325,6 +326,9 @@ impl Cell<'_> {
 
 type Row<'a> = [Cell<'a>; 2];
 
+/// The waste of a nested collection, which shares its arena.
+const UNKNOWN: usize = usize::MAX;
+
 /// A borrowed collection.
 #[derive(Clone, Copy)]
 pub(super) struct Rows<'a> {
@@ -336,6 +340,8 @@ pub(super) struct Rows<'a> {
     /// Arena bytes in use; zero for a nested collection, which cannot tell.
     used: usize,
     nested: bool,
+    /// Arena bytes in use that belong to no lane, or [`UNKNOWN`].
+    waste: usize,
     /// Whether some lanes may be [`APART`].
     holds: bool,
     borrow: PhantomData<&'a [u64]>,
@@ -353,6 +359,7 @@ impl<'a> Rows<'a> {
             arena: ptr::null(),
             used: 0,
             nested: false,
+            waste: UNKNOWN,
             holds: false,
             borrow: PhantomData,
         };
@@ -374,7 +381,7 @@ impl<'a> Rows<'a> {
                 ..empty
             };
         }
-        let [_, arena, used, _, capacity, _] = unsafe { block.cast::<[u64; HEADER]>().read() };
+        let [_, arena, used, _, capacity, waste] = unsafe { block.cast::<[u64; HEADER]>().read() };
         Self {
             schema: schema & !(HOLDS | ROOM),
             holds: schema & HOLDS != 0,
@@ -383,6 +390,7 @@ impl<'a> Rows<'a> {
             cells: unsafe { block.add(HEADER) },
             arena: arena as *const u8,
             used: used as usize,
+            waste: waste as usize,
             ..empty
         }
     }
@@ -398,6 +406,7 @@ impl<'a> Rows<'a> {
             arena: ptr::null(),
             used: 0,
             nested: true,
+            waste: UNKNOWN,
             holds: false,
             borrow: PhantomData,
         }
@@ -580,6 +589,9 @@ impl<'a> Rows<'a> {
     /// Arena bytes that a copy of every row may need.
     fn payload(self) -> usize {
         if let Some(texts) = Texts::of(self.schema) {
+            if self.waste == 0 {
+                return self.used;
+            }
             let rows = self.flat_rows(0..self.len);
             return rows.map(|cells| unsafe { texts.bytes(cells) }).sum();
         }
@@ -599,6 +611,20 @@ impl<'a> Rows<'a> {
             }),
             None => picks.try_fold(0usize, |bytes, row| bytes.checked_add(self.row_bytes(row))),
         }
+    }
+
+    /// Whether to copy these rows with the whole arena rather than text by
+    /// text: the lanes with texts, and the bytes that are waste in the copy.
+    fn in_bulk(self, picks: &Range<usize>) -> Option<(Texts, usize)> {
+        let left = self.len - picks.len();
+        if self.waste == UNKNOWN || left > self.len / 8 {
+            return None;
+        }
+        let texts = Texts::of(self.schema)?;
+        let others = self.flat_rows((0..picks.start).chain(picks.end..self.len));
+        let others: usize = others.map(|cells| unsafe { texts.bytes(cells) }).sum();
+        let waste = self.waste + others;
+        (waste <= self.used / 8).then_some((texts, waste))
     }
 
     /// The first word of each of these rows.
@@ -767,7 +793,13 @@ impl Arena {
         unsafe {
             let (cells, start) = self.nested(schema, source.len);
             if let Some(texts) = Texts::of(source.schema) {
-                self.flat(cells, source, 0..source.len, &texts);
+                let all = 0..source.len;
+                // Its size was measured without waste.
+                if source.waste == 0 {
+                    self.whole(cells, source, all, &texts);
+                } else {
+                    self.flat(cells, source, all, &texts);
+                }
             } else {
                 for row in 0..source.len {
                     self.row(cells.add(row * row_width(schema)), schema, source, row);
@@ -803,6 +835,32 @@ impl Arena {
         }
     }
 
+    /// [`Self::flat`] for rows in sequence, with the arena of their source as
+    /// it is. That moves all texts by the same distance.
+    unsafe fn whole(
+        &mut self,
+        cells: *mut u64,
+        source: Rows<'_>,
+        picks: Range<usize>,
+        texts: &Texts,
+    ) {
+        let width = row_width(source.schema);
+        unsafe {
+            let start = self.bytes(source.arena, source.used);
+            let from = source.cells.add(picks.start * width);
+            ptr::copy_nonoverlapping(from, cells, picks.len() * width);
+            #[cfg(test)]
+            accounting::copied((width - texts.count * 2) * 8 * picks.len());
+            if start != 0 {
+                for row in 0..picks.len() {
+                    for &at in texts.places() {
+                        *cells.add(row * width + at) += start;
+                    }
+                }
+            }
+        }
+    }
+
     unsafe fn row(&mut self, cells: *mut u64, schema: u64, source: Rows<'_>, row: usize) {
         for lane in lanes(schema) {
             unsafe { self.lane(cells.add(lane.at), lane, source, row, lane.at) };
@@ -832,6 +890,7 @@ unsafe fn index_rows(
         arena,
         used: 0,
         nested: true,
+        waste: UNKNOWN,
         holds: false,
         borrow: PhantomData,
     };
@@ -1331,6 +1390,24 @@ impl Block {
         Some(block)
     }
 
+    /// Copy rows in sequence into a block.
+    fn slice(rows: Rows<'_>, part: Range<usize>) -> Option<Self> {
+        let schema = rows.schema & !TABLE;
+        let bulk = if part.is_empty() {
+            None
+        } else {
+            rows.in_bulk(&part)
+        };
+        let Some((texts, waste)) = bulk else {
+            return Self::gather(schema, rows, part);
+        };
+        let mut block = Self::with_room(schema, part.len(), part.len(), rows.used)?;
+        block.header()[5] = waste as u64;
+        let cells = block.cells();
+        block.write(|arena| unsafe { arena.whole(cells, rows, part, &texts) });
+        Some(block)
+    }
+
     /// Copy the picked rows into one block with an exact arena.
     fn gather(
         schema: u64,
@@ -1361,6 +1438,21 @@ impl Block {
             return false;
         }
         self.append_reserved(first, source, picks, texts.as_ref());
+        true
+    }
+
+    /// [`Self::append`] for every row of the source.
+    fn append_all(&mut self, first: usize, source: Rows<'_>) -> bool {
+        let all = 0..source.len;
+        let Some((texts, waste)) = source.in_bulk(&all) else {
+            return self.append(first, source, all);
+        };
+        if !self.reserve(source.used) {
+            return false;
+        }
+        self.header()[5] += waste as u64;
+        let cells = unsafe { self.cells().add(first * row_width(source.schema)) };
+        self.write(|arena| unsafe { arena.whole(cells, source, all, &texts) });
         true
     }
 
@@ -1401,7 +1493,7 @@ impl Block {
             if spare != 0 && !block.reserve(rows.payload().checked_mul(2)?) {
                 return None;
             }
-            if !block.append(0, rows, 0..rows.len) {
+            if !block.append_all(0, rows) {
                 return None;
             }
             block.fill_index(0);
@@ -1509,7 +1601,7 @@ impl Block {
         let Some(count) = len.checked_add(part.len) else {
             return false;
         };
-        if !self.reserve_rows(count, false) || !self.append(len, part, 0..part.len) {
+        if !self.reserve_rows(count, false) || !self.append_all(len, part) {
             return false;
         }
         self.0[1] = count as u64;
@@ -1622,6 +1714,49 @@ impl Block {
         Some(block)
     }
 
+    /// The rows in ascending order. Equal rows keep their order.
+    fn sorted(rows: Rows<'_>) -> Option<Self> {
+        let schema = rows.schema & !TABLE;
+        let mut all = lanes(rows.schema);
+        let (Some(Lane { kind, .. }), None) = (all.next(), all.next()) else {
+            return Self::gather(schema, rows, picked(&order(rows)?));
+        };
+        // Numbers need no row numbers, because equal ones are the same, except
+        // for the two zeros.
+        if rows.len == 0 || !matches!(kind, F64 | INT | RUNE) {
+            return Self::gather(schema, rows, picked(&order(rows)?));
+        }
+        let block = Self::with_room(schema, rows.len, rows.len, 0)?;
+        #[cfg(test)]
+        accounting::copied(rows.len * 8);
+        let source = unsafe { slice::from_raw_parts(rows.cells, rows.len) };
+        let words = unsafe { slice::from_raw_parts_mut(block.cells(), rows.len) };
+        for (to, &word) in words.iter_mut().zip(source) {
+            *to = sortable(kind, word);
+        }
+        words.sort_unstable();
+        if kind != F64 {
+            words.iter_mut().for_each(|word| *word ^= SIGN);
+            return Some(block);
+        }
+        let first = words.partition_point(|&key| key < SIGN);
+        let count = words[first..].partition_point(|&key| key == SIGN);
+        for word in words.iter_mut() {
+            *word = if *word & SIGN == 0 {
+                !*word
+            } else {
+                *word ^ SIGN
+            };
+        }
+        if count != 0 {
+            let zeros = source.iter().filter(|&&word| word & !SIGN == 0);
+            for (to, &zero) in words[first..][..count].iter_mut().zip(zeros) {
+                *to = zero;
+            }
+        }
+        Some(block)
+    }
+
     /// The concatenation of a sequence of sequences.
     fn flatten(parts: Rows<'_>) -> Option<Self> {
         if parts.len == 0 {
@@ -1642,7 +1777,7 @@ impl Block {
         let mut at = 0;
         for row in 0..parts.len {
             let part = part(row);
-            if !block.append(at, part, 0..part.len) {
+            if !block.append_all(at, part) {
                 return None;
             }
             at += part.len;
@@ -2070,7 +2205,7 @@ pub unsafe extern "C" fn nc_rows_slice_v1(args: *const u64, out: *mut u64, _: *m
     let [address, count, start, end] = unsafe { args.cast::<[u64; 4]>().read() };
     let rows = unsafe { Rows::read(address, count) };
     let part = start as usize..(end as usize).min(rows.len);
-    unsafe { publish(Block::gather(rows.schema & !TABLE, rows, part), out) }
+    unsafe { publish(Block::slice(rows, part), out) }
 }
 
 /// Keep the rows whose 0/1 mask word is set. The caller checks the lengths.
@@ -2087,10 +2222,11 @@ pub unsafe extern "C" fn nc_rows_filter_v1(args: *const u64, out: *mut u64, _: *
     unsafe { publish(Block::gather(rows.schema & !TABLE, rows, kept), out) }
 }
 
+const SIGN: u64 = 1 << 63;
+
 /// A word whose unsigned order is that of the number in a lane. Real values
 /// are finite, and the two zeros are equal.
 fn sortable(kind: u64, word: u64) -> u64 {
-    const SIGN: u64 = 1 << 63;
     let bits = match kind {
         F64 => word,
         F32 => f64::from(f32::from_bits(word as u32)).to_bits(),
@@ -2101,6 +2237,11 @@ fn sortable(kind: u64, word: u64) -> u64 {
         bits if bits & SIGN != 0 => !bits,
         bits => bits | SIGN,
     }
+}
+
+/// Row numbers as [`Block::gather`] takes them.
+fn picked(order: &[u64]) -> impl Iterator<Item = usize> + Clone {
+    order.iter().map(|&row| row as usize)
 }
 
 /// The row numbers in ascending order of their lanes, the first lane first.
@@ -2227,10 +2368,45 @@ pub unsafe extern "C" fn nc_rows_order_span_v1(
 pub unsafe extern "C" fn nc_rows_pick_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, order, picks] = unsafe { args.cast::<[u64; 4]>().read() };
     let rows = unsafe { Rows::read(address, count) };
-    let picks = unsafe { words(order, picks) }
-        .iter()
-        .map(|&row| row as usize);
-    unsafe { publish(Block::gather(rows.schema & !TABLE, rows, picks), out) }
+    let picks = unsafe { words(order, picks) };
+    unsafe {
+        publish(
+            Block::gather(
+                rows.schema & !TABLE,
+                rows,
+                picks.iter().map(|&row| row as usize),
+            ),
+            out,
+        )
+    }
+}
+
+/// The rows of a sequence in ascending order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_sort_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    unsafe { publish(Block::sorted(Rows::read(address, count)), out) }
+}
+
+/// `(words, width)`: items of one or two bare words in ascending order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_sort_span_v1(
+    args: *const u64,
+    out: *mut u64,
+    fail: *mut u64,
+) -> u32 {
+    let [_, count, width] = unsafe { args.cast::<[u64; 3]>().read() };
+    unsafe { sequence_i64_v1::nc_seq_i64_copy_v1(args, out, fail) };
+    let items = unsafe { out.read() } as *mut i64;
+    if !items.is_null() {
+        let items = unsafe { slice::from_raw_parts_mut(items, count as usize) };
+        if width == 2 {
+            items.as_chunks_mut::<2>().0.sort_unstable();
+        } else {
+            items.sort_unstable();
+        }
+    }
+    0
 }
 
 /// `(words, order, width)`: items of `width` bare words in that order.

@@ -19,7 +19,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_set_text_v1,-u,nc_rows_grow_v1,-u,nc_rows_set_word_v1,-u,nc_rows_table_v1,-u,nc_rows_change_v1,-u,nc_rows_find_v1,-u,nc_rows_equal_v1",
     "-Wl,-u,nc_rows_frequencies_v1,-u,nc_rows_rune_frequencies_v1,-u,nc_rows_runes_v1,-u,nc_rows_words_v1,-u,nc_rows_slice_v1",
     "-Wl,-u,nc_rows_set_f64_v1,-u,nc_seq_i64_extend_v1",
-    "-Wl,-u,nc_rows_order_v1,-u,nc_rows_order_span_v1,-u,nc_rows_pick_v1,-u,nc_rows_pick_span_v1",
+    "-Wl,-u,nc_rows_order_v1,-u,nc_rows_order_span_v1,-u,nc_rows_pick_v1,-u,nc_rows_pick_span_v1,-u,nc_rows_sort_v1,-u,nc_rows_sort_span_v1",
     "-Wl,-u,nc_rows_span_v1,-u,nc_rows_f32_v1,-u,nc_rows_f64_v1,-u,nc_rows_set_span_v1,-u,nc_rows_set_f32_v1",
     "-Wl,-u,nc_rows_remove_v1,-u,nc_rows_flatten_v1,-u,nc_rows_flatten_span_v1,-u,nc_rows_group_v1,-u,nc_rows_group_i64_v1",
     "-Wl,-u,nc_rows_make_v1,-u,nc_rows_child_v1,-u,nc_rows_set_child_v1,-u,nc_rows_extend_v1,-u,nc_rows_place_v1,-u,nc_rows_swap_v1,-u,nc_rows_swap_span_v1",
