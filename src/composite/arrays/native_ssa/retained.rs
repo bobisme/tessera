@@ -291,6 +291,8 @@ impl<'a> RankedAdapter<'a> {
                                     callee: id,
                                     args: actual,
                                     success,
+                                    cleanup: None,
+                                    sites: None,
                                 },
                                 metadata,
                             )?;

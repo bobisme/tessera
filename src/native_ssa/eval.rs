@@ -210,11 +210,35 @@ impl Runner<'_, '_> {
                     callee,
                     args,
                     success,
+                    cleanup,
+                    sites,
                 } => {
                     let args: Vec<_> = args.iter().map(|&value| value_at(&values, value)).collect();
-                    incoming = self.run(*callee, &args, depth + 1)?;
-                    current = *success;
-                    continue;
+                    let mut result = self.run(*callee, &args, depth + 1);
+                    if let (
+                        Some(sites),
+                        Err(EvalError::Failed { site, .. } | EvalError::FailedLanes { site, .. }),
+                    ) = (sites, &mut result)
+                    {
+                        *site = sites.apply(*site);
+                    }
+                    match (result, cleanup) {
+                        (Ok(results), _) => {
+                            incoming = results;
+                            current = *success;
+                            continue;
+                        }
+                        // Only a failure of the program is cleaned up after,
+                        // not a limit of this evaluator.
+                        (
+                            Err(error @ (EvalError::Failed { .. } | EvalError::FailedLanes { .. })),
+                            Some(cleanup),
+                        ) => {
+                            recorded = Some(error);
+                            cleanup
+                        }
+                        (Err(error), _) => return Err(error),
+                    }
                 }
                 Terminator::Return(results) => {
                     return Ok(results
@@ -867,5 +891,71 @@ mod tests {
             skipped.blocks,
             [BlockId(id, 0), BlockId(id, 2), BlockId(id, 2)]
         );
+    }
+
+    #[test]
+    fn a_failed_call_runs_the_cleanup_of_its_caller() {
+        let site = SiteId(0);
+        // The caller's success and cleanup blocks, of a return and a resume.
+        let module = |success: usize, cleanup: usize| {
+            let mut module = Module::default();
+            let signature = Signature {
+                can_fail: true,
+                ..Signature::default()
+            };
+            module
+                .add_failure_site(FailureSite {
+                    class: crate::FailureClass::Bounds,
+                    operation: "callee".into(),
+                    message: None,
+                    origin: None,
+                })
+                .unwrap();
+            let callee = module.declare("callee", signature.clone()).unwrap();
+            let caller = module.declare("caller", signature).unwrap();
+            module
+                .define(callee, plain(), |b| {
+                    end(b, b.entry(), Terminator::Fail { site, lane: None })
+                })
+                .unwrap();
+            let defined = module.define(caller, plain(), |b| {
+                let mut blocks = vec![b.entry()];
+                for _ in 0..success.max(cleanup) {
+                    blocks.push(b.block(&[], plain())?);
+                }
+                let term = Terminator::TryCall {
+                    callee,
+                    args: vec![],
+                    success: blocks[success],
+                    cleanup: Some(Edge::new(blocks[cleanup], [])),
+                    sites: None,
+                };
+                end(b, blocks[0], term)?;
+                end(b, blocks[cleanup], Terminator::Resume)?;
+                if success != cleanup {
+                    end(b, blocks[success], Terminator::Return(vec![]))?;
+                }
+                Ok(())
+            });
+            let verdict = defined.and_then(|_| module.verify().map(drop));
+            (module, callee, caller, verdict.map_err(|error| error.kind))
+        };
+        let (valid, callee, caller, verdict) = module(1, 2);
+        assert_eq!(verdict, Ok(()));
+        let verified = valid.verify().unwrap();
+        let run = execute(verified, caller, &[], &mut [], Limits::default());
+        assert_eq!(run.outcome, Err(EvalError::Failed { site, lane: None }));
+        let blocks = [(caller, 0), (callee, 0), (caller, 2)];
+        assert_eq!(run.blocks, blocks.map(|(f, at)| BlockId(f, at)));
+        // A limit of the evaluator is not a failure to clean up after.
+        let limits = Limits {
+            steps: 1,
+            ..Limits::default()
+        };
+        let run = execute(verified, caller, &[], &mut [], limits);
+        assert_eq!(run.outcome, Err(EvalError::StepLimit));
+        assert_eq!(run.blocks.last(), Some(&BlockId(caller, 0)));
+        // Success may not enter cleanup, even the cleanup of the same call.
+        assert_eq!(module(1, 1).3, Err(Problem::InvalidCleanup));
     }
 }

@@ -1,7 +1,7 @@
 //! Remap function-local identities without changing operations or metadata.
 use super::*;
 
-pub(super) fn remap(
+pub(crate) fn remap(
     block: &mut Block,
     value: impl Fn(&mut ValueId),
     target: impl Fn(&mut BlockId),
@@ -25,7 +25,7 @@ pub(super) fn remap(
 }
 
 /// Every value that an operation reads.
-pub(super) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
+pub(crate) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
     match op {
         Op::Const(_)
         | Op::Padding(_)
@@ -63,7 +63,7 @@ pub(super) fn operands(op: &mut Op, mut value: impl FnMut(&mut ValueId)) {
 }
 
 /// Every value that a terminator reads itself, not for a block parameter.
-pub(super) fn reads(term: &mut Terminator, mut value: impl FnMut(&mut ValueId)) {
+pub(crate) fn reads(term: &mut Terminator, mut value: impl FnMut(&mut ValueId)) {
     match term {
         Terminator::Jump(_) | Terminator::Resume => {}
         Terminator::Branch(cond, ..) => value(cond),
@@ -75,7 +75,7 @@ pub(super) fn reads(term: &mut Terminator, mut value: impl FnMut(&mut ValueId)) 
     }
 }
 
-pub(super) fn edges(term: &mut Terminator, mut edge: impl FnMut(&mut Edge)) {
+pub(crate) fn edges(term: &mut Terminator, mut edge: impl FnMut(&mut Edge)) {
     match term {
         Terminator::Jump(next) => edge(next),
         Terminator::Branch(_, yes, no) => {
@@ -83,8 +83,8 @@ pub(super) fn edges(term: &mut Terminator, mut edge: impl FnMut(&mut Edge)) {
             edge(no);
         }
         Terminator::Unwind { cleanup, .. } => edge(cleanup),
-        Terminator::TryCall { .. }
-        | Terminator::Return(_)
+        Terminator::TryCall { cleanup, .. } => cleanup.iter_mut().for_each(edge),
+        Terminator::Return(_)
         | Terminator::Fail { .. }
         | Terminator::FailLanes { .. }
         | Terminator::Resume => {}

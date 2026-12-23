@@ -48,7 +48,7 @@ struct Move {
 }
 
 /// One lane of a row, as a call of an accessor reads it.
-struct Access {
+pub(super) struct Access {
     callee: FunctionId,
     rows: ValueId,
     row: ValueId,
@@ -145,7 +145,7 @@ impl Lowering<'_> {
         values.iter().enumerate().map(owner).collect()
     }
 
-    fn access_of(&self, builder: &Builder<'_>, value: ValueId) -> Option<Access> {
+    pub(super) fn access_of(&self, builder: &Builder<'_>, value: ValueId) -> Option<Access> {
         let access = self.rows?;
         let nested = access.nested?;
         let (op, results) = builder.definition(value)?;

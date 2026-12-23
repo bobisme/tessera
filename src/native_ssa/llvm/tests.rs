@@ -160,6 +160,8 @@ fn checked_internal_calls_transport_lane_and_results_in_both_emitters() {
                         callee,
                         args,
                         success,
+                        cleanup: None,
+                        sites: None,
                     },
                 )?;
                 end(b, success, Terminator::Return(b.params(success)?.to_vec()))

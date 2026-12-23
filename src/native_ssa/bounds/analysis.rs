@@ -220,7 +220,12 @@ impl Model<'_> {
                     edge(no, state);
                 }
             }
-            Terminator::TryCall { success, .. } => {
+            Terminator::TryCall {
+                success, cleanup, ..
+            } => {
+                if let Some(cleanup) = cleanup {
+                    edge(cleanup, state.clone());
+                }
                 let mut state = state;
                 for param in &self.body.blocks[success.1].params {
                     state[param.1] = unknown(self.ty(*param));

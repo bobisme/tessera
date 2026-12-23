@@ -8,7 +8,7 @@ pub(crate) mod bytes;
 mod check;
 #[cfg(feature = "native-cranelift")]
 pub(crate) mod clif;
-mod copy;
+pub(crate) mod copy;
 mod dump;
 pub(crate) mod launcher;
 pub(crate) mod llvm;

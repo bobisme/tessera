@@ -1182,3 +1182,272 @@ fn dump_traces_an_output_and_failed_guard_to_linked_source() {
         )
     );
 }
+
+/// A call may rename the sites of its callee only to sites that say the same.
+#[test]
+fn renamed_sites_exist_and_say_the_same() {
+    use crate::FailureClass::{Arithmetic, Bounds};
+    // Sites 0 and 1 belong to the callee, the others to calls of it.
+    let build = |edit: &dyn Fn(&mut Module), shift: SiteShift, fails: bool, lanes: usize| {
+        let mut module = Module::default();
+        for class in [Arithmetic, Bounds, Arithmetic, Bounds] {
+            module
+                .add_failure_site(FailureSite {
+                    class,
+                    operation: "add".into(),
+                    message: Some("integer overflow".into()),
+                    origin: None,
+                })
+                .unwrap();
+        }
+        let plain = Metadata::default;
+        let signature = Signature {
+            params: vec![Type::BOOL, Type::I64],
+            can_fail: true,
+            ..Signature::default()
+        };
+        let callee = module.declare("callee", signature.clone()).unwrap();
+        let caller = module.declare("caller", signature).unwrap();
+        let fail = |site, lane: ValueId| Terminator::Fail {
+            site: SiteId(site),
+            lane: (lanes == 1).then_some(lane),
+        };
+        module
+            .define(callee, plain(), |b| {
+                let entry = b.entry();
+                let params = b.params(entry)?.to_vec();
+                let [yes, no] = [b.block(&[], plain())?, b.block(&[], plain())?];
+                let edges = [yes, no].map(|to| Edge::new(to, []));
+                let [first, second] = edges;
+                b.terminate(entry, Terminator::Branch(params[0], first, second), plain())?;
+                for (at, block) in [yes, no].into_iter().enumerate() {
+                    let term = match fails {
+                        true => fail(at, params[1]),
+                        false => Terminator::Return(vec![]),
+                    };
+                    b.terminate(block, term, plain())?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        module
+            .define(caller, plain(), |b| {
+                let entry = b.entry();
+                let args = b.params(entry)?.to_vec();
+                let [call, own] = [b.block(&[], plain())?, b.block(&[], plain())?];
+                let edges = [call, own].map(|to| Edge::new(to, []));
+                let [first, second] = edges;
+                b.terminate(entry, Terminator::Branch(args[0], first, second), plain())?;
+                // A failure of its own at a site that the call can rename to.
+                let term = Terminator::Fail {
+                    site: SiteId(2),
+                    lane: None,
+                };
+                b.terminate(own, term, plain())?;
+                let done = b.block(&[], plain())?;
+                let term = Terminator::TryCall {
+                    callee,
+                    args,
+                    success: done,
+                    cleanup: None,
+                    sites: Some(shift),
+                };
+                b.terminate(call, term, plain())?;
+                b.terminate(done, Terminator::Return(vec![]), plain())
+            })
+            .map_err(|error| error.kind)?;
+        edit(&mut module);
+        module.verify().map(drop).map_err(|error| error.kind)
+    };
+    let shift = |from, to, count| SiteShift {
+        from: SiteId(from),
+        to: SiteId(to),
+        count,
+    };
+    let keep = |_: &mut Module| ();
+    let good = shift(0, 2, 2);
+    assert_eq!(build(&keep, good, true, 0), Ok(()));
+    assert_eq!(build(&keep, shift(0, 0, 2), true, 0), Ok(()));
+
+    // The target has to be inside the module, and the range exact.
+    let outside = build(&keep, shift(0, 3, 2), true, 0);
+    assert_eq!(outside, Err(Problem::MissingSite(SiteId(3))));
+    for (from, count) in [(0, 1), (0, 3), (1, 1), (1, 2)] {
+        let wrong = build(&keep, shift(from, 0, count), true, 0);
+        assert_eq!(
+            wrong,
+            Err(Problem::ShiftRange(SiteId(from))),
+            "{from} {count}"
+        );
+    }
+    let empty = build(&keep, shift(0, 2, 0), true, 0);
+    assert_eq!(empty, Err(Problem::MissingSite(SiteId(2))));
+
+    // Only the origin may differ.
+    let meaning = Err(Problem::ShiftMeaning(SiteId(1)));
+    let edits: [(&dyn Fn(&mut Module), _); 4] = [
+        (&|m| m.failure_sites[3].class = Arithmetic, meaning),
+        (&|m| m.failure_sites[3].operation = "sub".into(), meaning),
+        (&|m| m.failure_sites[3].message = None, meaning),
+        (
+            &|m| {
+                let origin = m.add_origin(Origin::default());
+                m.failure_sites[3].origin = Some(origin);
+            },
+            Ok(()),
+        ),
+    ];
+    for (edit, expected) in edits {
+        assert_eq!(build(edit, good, true, 0), expected);
+    }
+    // The caller fails at site 2 without a lane.
+    let lanes = build(&keep, good, true, 1);
+    assert_eq!(lanes, Err(Problem::ShiftMeaning(SiteId(0))));
+
+    // A hole is part of the message, so both sites take the same lanes.
+    let holes = |to: usize| {
+        let mut module = Module {
+            wide_failures: true,
+            ..Module::default()
+        };
+        let signature = Signature {
+            params: vec![Type::I64],
+            can_fail: true,
+            ..Signature::default()
+        };
+        for count in [3, 3, 2, 0] {
+            let message = format!("shape {}", HOLE.to_string().repeat(count));
+            module.failure_sites.push(FailureSite {
+                class: Bounds,
+                operation: "shape".into(),
+                message: Some(message),
+                origin: None,
+            });
+        }
+        let callee = module.declare("callee", signature.clone()).unwrap();
+        let caller = module.declare("caller", signature).unwrap();
+        let fail = |b: &mut Builder<'_>| {
+            let entry = b.entry();
+            let lanes = vec![b.params(entry)?[0]; 3];
+            let site = SiteId(0);
+            end(b, entry, Terminator::FailLanes { site, lanes })
+        };
+        module.define(callee, plain(), fail).unwrap();
+        let call = |b: &mut Builder<'_>| {
+            let entry = b.entry();
+            let success = b.block(&[], plain())?;
+            let term = Terminator::TryCall {
+                callee,
+                args: b.params(entry)?.to_vec(),
+                success,
+                cleanup: None,
+                sites: Some(shift(0, to, 1)),
+            };
+            end(b, entry, term)?;
+            end(b, success, Terminator::Return(vec![]))
+        };
+        module.define(caller, plain(), call).unwrap();
+        let verified = module.verify().map_err(|error| error.kind)?;
+        let args = [Constant::I64(7).into()];
+        let run = eval::execute(verified, caller, &args, &mut [], Default::default());
+        let failed = eval::EvalError::FailedLanes {
+            site: SiteId(to),
+            lanes: vec![7; 3],
+        };
+        assert_eq!(run.outcome, Err(failed));
+        // The room for the lanes is a rule of the whole module.
+        module.wide_failures = false;
+        let narrow = module.verify().unwrap_err().kind;
+        assert_eq!(narrow, Problem::WideFailure(SiteId(0)));
+        Ok(())
+    };
+    assert_eq!(holes(1), Ok(()));
+    for to in [2, 3] {
+        assert_eq!(holes(to), Err(Problem::ShiftMeaning(SiteId(0))));
+    }
+
+    // A call keeps a common site, and cannot rename another one to it.
+    let common = |m: &mut Module| m.common_sites = 1;
+    let range = Err(Problem::ShiftRange(SiteId(0)));
+    assert_eq!(build(&common, good, true, 0), range);
+    assert_eq!(build(&common, shift(1, 3, 1), true, 0), Ok(()));
+    let to_common = build(&common, shift(1, 0, 1), true, 0);
+    assert_eq!(to_common, range);
+
+    // Nothing to rename.
+    assert_eq!(build(&keep, good, false, 0), range);
+    let infallible = |m: &mut Module| m.functions[0].signature.can_fail = false;
+    assert_eq!(build(&infallible, good, false, 0), range);
+}
+
+/// The dump names a shared body, and at a call of it which sites it renames
+/// and which blocks release what the caller owns.
+#[test]
+fn dumps_show_shared_calls() {
+    let mut module = Module::default();
+    for _ in 0..2 {
+        module
+            .add_failure_site(FailureSite {
+                class: crate::FailureClass::Arithmetic,
+                operation: "add".into(),
+                message: Some("integer overflow".into()),
+                origin: None,
+            })
+            .unwrap();
+    }
+    let signature = Signature {
+        params: vec![Type::I64],
+        results: vec![Type::I64],
+        can_fail: true,
+        ..Signature::default()
+    };
+    let body = module.declare("shared body", signature.clone()).unwrap();
+    let main = module.declare("main", signature).unwrap();
+    module
+        .define(body, plain(), |b| {
+            let entry = b.entry();
+            let x = b.params(entry)?[0];
+            let [value, failed] = b.emit(entry, Op::Checked(Math::Add, x, x), plain())?[..] else {
+                unreachable!()
+            };
+            let bad = b.block(&[], plain())?;
+            let good = b.block(&[], plain())?;
+            let branch = Terminator::Branch(failed, Edge::new(bad, []), Edge::new(good, []));
+            end(b, entry, branch)?;
+            let site = SiteId(0);
+            end(b, bad, Terminator::Fail { site, lane: None })?;
+            end(b, good, Terminator::Return(vec![value]))
+        })
+        .unwrap();
+    module
+        .define(main, plain(), |b| {
+            let entry = b.entry();
+            let args = b.params(entry)?.to_vec();
+            let done = b.block(&[Type::I64], plain())?;
+            let release = b.block(&[], plain())?;
+            let call = Terminator::TryCall {
+                callee: body,
+                args,
+                success: done,
+                cleanup: Some(Edge::new(release, [])),
+                sites: Some(SiteShift {
+                    from: SiteId(0),
+                    to: SiteId(1),
+                    count: 1,
+                }),
+            };
+            end(b, entry, call)?;
+            end(b, release, Terminator::Resume)?;
+            end(b, done, Terminator::Return(b.params(done)?.to_vec()))
+        })
+        .unwrap();
+    let dump = module.verify().unwrap().dump(None);
+    for line in [
+        "fn0 \"shared body\"(i64) -> (i64) can-fail {",
+        "  try.call fn0(%0) then bb1 else rename site0+1 to site1, cleanup bb2()",
+        "  resume",
+        "fn1 \"main\"(i64) -> (i64) can-fail {",
+    ] {
+        assert!(dump.lines().any(|one| one == line), "{line}\n{dump}");
+    }
+}

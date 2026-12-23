@@ -143,7 +143,7 @@ pub(crate) struct LinkedTypes {
     pub origin_sites: BTreeMap<usize, crate::SourceSpan>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Constructor {
     pub nominal: Nominal,
     pub case: String,

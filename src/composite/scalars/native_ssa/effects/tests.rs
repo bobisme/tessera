@@ -1262,3 +1262,74 @@ fn packaged_streams_cannot_repeat() {
     outlined.functions.push(helper);
     assert!(repeated(&outlined).is_some_and(is_stream));
 }
+
+/// How many bodies the native code of a program shares.
+fn shared_bodies(text: &str) -> Result<usize, crate::ExecutionFailure> {
+    let (_dir, linked) = source(text);
+    let ordered = linked.ordered_plan().unwrap().unwrap();
+    ordered.lower_effects(false, |verified, _| {
+        let module = verified.ssa();
+        let names = module.functions.iter().map(|f| &f.name);
+        names.filter(|name| name.starts_with("shared body")).count()
+    })
+}
+
+/// The selection refuses a body that takes or returns a task or a channel end.
+/// If it misses one, the verifier refuses the program.
+#[test]
+fn a_ticket_or_channel_never_enters_a_shared_body() {
+    use super::super::shared::MISS_RESOURCES;
+    use crate::native_ssa::storage::RESOURCE;
+    let terms: Vec<_> = (1..15).map(|n| format!("{n} * (x + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |body: &str| {
+        format!(
+            "use std.task as task\n\nwork(ends, x) ←\n  n ← {work}\n  {body}\n\nrun(k, unit) ←\n  ends ← task.channel(2, 0)\n  a ← work(ends, k + 1)\n  b ← work(ends, k + 2)\n  _ ← task.send(ends.sender, k)\n  task.receive(ends.receiver)\n\nmain(k) : Int → Option Int ← task.scope(run(k))\n"
+        )
+    };
+    // Only numbers cross here.
+    let plain = program("n");
+    assert_eq!(shared_bodies(&plain).unwrap(), 1);
+    for body in [
+        "if n > x then ends.sender else ends.sender",
+        "n + length([ends.receiver])",
+    ] {
+        let text = program(body);
+        assert_eq!(shared_bodies(&text).unwrap(), 0, "{body}");
+        MISS_RESOURCES.set(true);
+        let missed = shared_bodies(&text);
+        MISS_RESOURCES.set(false);
+        let refusal = missed.unwrap_err();
+        assert!(refusal.to_string().contains(RESOURCE), "{refusal}");
+    }
+}
+
+/// The order of effects and the turns of tasks stay as they are written, so a
+/// body that can do something else than compute is not shared.
+#[test]
+fn a_body_with_an_effect_or_a_turn_is_not_shared() {
+    let terms: Vec<_> = (1..15).map(|n| format!("{n} * (x + {n})")).collect();
+    let work = terms.join(" + ");
+    let shared = |extra: &str| {
+        let text = format!(
+            "use std.fs as fs\nuse std.io as io\nuse std.path as path\nuse std.task as task\nuse std.time as time\n\nleaf(k, unit) ← k\n\nwork(x) ←\n  n ← {work}\n  {extra}\n  n + 1\n\nrun(k, unit) ←\n  first ← task.spawn(leaf(k), [])\n  second ← task.spawn(leaf(k), [])\n  a ← work(k + 1)\n  b ← work(k + 2)\n  _ ← task.join(first)\n  _ ← task.join(second)\n  a + b\n\nmain(k) : Int → Int ← task.scope(run(k))\n"
+        );
+        shared_bodies(&text).unwrap_or_else(|refusal| panic!("{extra}: {refusal}"))
+    };
+    assert_eq!(shared("_ ← n + 1"), 1);
+    // It computes only, and its failures have sites like any other step.
+    let ids = "_ ← discard(runeIds(\"0123\", f\"{x}\"))";
+    assert_eq!(shared(ids), 1);
+    for extra in [
+        "_ ← io.printOrFail(\"x\")",
+        "_ ← time.wallNow()",
+        "_ ← task.yield()",
+        "_ ← fs.readText(\"x\")",
+        "_ ← fs.replaceFileAtomic(\"x\", encodeUtf8(\"y\"))",
+        // Pure, but it needs the invocation.
+        "_ ← path.fromText(\"x\")",
+        "t ← task.spawn(leaf(1), [])\n  _ ← task.cancel(t)\n  _ ← task.join(t)",
+    ] {
+        assert_eq!(shared(extra), 0, "{extra}");
+    }
+}

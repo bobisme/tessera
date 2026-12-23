@@ -137,7 +137,7 @@ impl State {
             {
                 // A view of an owner replaces a constant, and dies with that
                 // owner on both paths.
-                if old.constant != new.constant && !(old.stable_text && new.stable_text) {
+                if old.constant != new.constant {
                     if old.constant {
                         old.root = new.root;
                         changed = true;
@@ -228,7 +228,8 @@ pub(super) fn walk(
                     id,
                     Handle {
                         root: id,
-                        writable: param == Param::Write,
+                        // Like an owner that a helper returned.
+                        writable: matches!(param, Param::Write | Param::Take(Owner::Unique)),
                         length: None,
                         stable_text: param == Param::Read
                             && matches!(body.value_types[id.1], Type::TEXT | Type::ROWS),
@@ -323,9 +324,11 @@ pub(super) fn walk(
                 callee,
                 args,
                 success,
+                cleanup: exit,
+                sites: _,
             } => {
-                // Only obligations handed to the callee may cross the implicit
-                // failure exit. A successful call acquires results separately.
+                // The callee releases what it was handed, also when it fails.
+                // The caller still owns the rest, and no result.
                 let mut failure = state.clone();
                 if let Some(contract) = contracts[callee.0] {
                     for (&arg, mode) in args.iter().zip(&contract.params) {
@@ -334,7 +337,14 @@ pub(super) fn walk(
                         }
                     }
                 }
-                failure.clean_exit(at)?;
+                match (exit, cleanup.as_deref_mut()) {
+                    (Some(exit), _) => enqueue(exit.target, Cow::Borrowed(&failure))?,
+                    (None, Some(schedule)) => {
+                        let order = failure.order.as_deref().unwrap();
+                        schedule.fail(at, &failure.owners, order)?;
+                    }
+                    (None, None) => failure.clean_exit(at)?,
+                }
                 flow.call(
                     &mut state,
                     *callee,
@@ -575,6 +585,7 @@ impl Flow<'_> {
             .zip(contract.into_iter().flat_map(|c| &c.params))
         {
             let handle = match mode {
+                Param::Resource => unreachable!("a refused contract"),
                 Param::Scalar => continue,
                 Param::Read => state.handle(arg, at)?,
                 Param::Write => state.write(arg, at)?,
@@ -602,6 +613,7 @@ impl Flow<'_> {
             .zip(contract.into_iter().flat_map(|c| &c.results))
         {
             let (handle, owner) = match mode {
+                ResultMode::Resource => unreachable!("a refused contract"),
                 ResultMode::Scalar => continue,
                 // A view of a constant is one too, so that a later path into
                 // this block can still show it to be a view of an owner.
@@ -615,6 +627,19 @@ impl Flow<'_> {
                             Type::TEXT | Type::ROWS
                         ) && state.handle(args[arg], at)?.stable_text,
                         constant: state.handle(args[arg], at)?.constant,
+                    },
+                    None,
+                ),
+                ResultMode::Constant => (
+                    Handle {
+                        root: result,
+                        writable: false,
+                        length: None,
+                        stable_text: matches!(
+                            self.body.value_types[result.1],
+                            Type::TEXT | Type::ROWS
+                        ),
+                        constant: true,
                     },
                     None,
                 ),
@@ -668,6 +693,7 @@ impl Flow<'_> {
             let mut transfers = BTreeSet::new();
             for (&value, &mode) in values.iter().zip(&contract.results) {
                 let owner = match mode {
+                    ResultMode::Resource => unreachable!("a refused contract"),
                     ResultMode::Allocate { owner, .. } => Some(owner),
                     ResultMode::OptionalText { present } => {
                         match self.definitions[values[present].1] {
@@ -687,7 +713,21 @@ impl Flow<'_> {
                             }
                         }
                     }
-                    _ => None,
+                    ResultMode::View(arg) => {
+                        let handle = state.handle(value, at)?;
+                        let source = self.body.blocks[0].params[arg];
+                        if handle.root != source && !handle.constant {
+                            return Err(error(at, StorageProblem::EscapingView(value)));
+                        }
+                        None
+                    }
+                    ResultMode::Constant => {
+                        if !state.handle(value, at)?.constant {
+                            return Err(error(at, StorageProblem::EscapingView(value)));
+                        }
+                        None
+                    }
+                    ResultMode::Scalar => None,
                 };
                 if let Some(owner) = owner {
                     let handle = state.handle(value, at)?;

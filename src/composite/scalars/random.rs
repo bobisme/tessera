@@ -18,7 +18,7 @@ impl fmt::Display for KeyValue {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RandomOp {
     Key,
     Derive,

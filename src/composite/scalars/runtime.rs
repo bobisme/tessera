@@ -871,7 +871,7 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
 /// Unicode scalar numbers, which also exclude the surrogates between them.
 pub(super) const SCALARS: (i64, i64) = (0, 0x10FFFF);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Unary {
     Neg,
     Not,

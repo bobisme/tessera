@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ssa::{
+    builder::Builder,
     llvm::{
         self,
         toolchain::{Helper, Optimization},
@@ -108,6 +109,8 @@ fn fixture() -> (Module, Contracts, [FunctionId; 2], ScopeEnds) {
                     callee: body,
                     args: vec![],
                     success,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             end(b, success, Terminator::Return(b.params(success)?.to_vec()))
@@ -565,6 +568,270 @@ fn every_rule_for_shared_cleanup_is_enforced() {
         b[two.1].instructions.push(release);
     });
     assert!(matches!(kind, StorageProblem::DeadBuffer(_)), "{kind:?}");
+}
+
+/// `caller(code)` acquires owners 1 to 4. It lends 1 to a call that takes 3,
+/// then lends 2 to a call that takes 4. A call returns what it took, or fails
+/// after releasing it. Code 1 or 2 fails that call, and 3 fails the caller. The
+/// caller only releases what it gets back, or also reads it.
+fn failing_calls(reads: bool) -> (Module, Contracts, FunctionId, [FunctionId; 1]) {
+    let mut module = Module::default();
+    let mut contracts = Contracts::new();
+    let owned = ResultMode::Allocate {
+        owner: Owner::Unique,
+        length: None,
+    };
+    let mut declare =
+        |name: &str, params: Vec<(Type, Param)>, results: Vec<(Type, ResultMode)>, can_fail| {
+            let (params, modes) = params.into_iter().unzip();
+            let (results, kinds) = results.into_iter().unzip();
+            let signature = Signature {
+                params,
+                results,
+                effects: [Effect::Host, Effect::ReadMemory, Effect::WriteMemory].into(),
+                can_fail,
+            };
+            let id = module.declare(name, signature).unwrap();
+            let contract = Contract {
+                params: modes,
+                results: kinds,
+            };
+            contracts.insert(id, contract);
+            id
+        };
+    let int = (Type::I64, Param::Scalar);
+    let take = declare("take_v1", vec![int], vec![(BUFFER, owned)], false);
+    let release = declare(
+        "release_v1",
+        vec![(BUFFER, Param::Release(Owner::Unique))],
+        vec![],
+        false,
+    );
+    let callee = declare(
+        "callee",
+        vec![
+            (Type::BOOL, Param::Scalar),
+            (BUFFER, Param::Read),
+            (BUFFER, Param::Take(Owner::Unique)),
+        ],
+        vec![(BUFFER, owned)],
+        true,
+    );
+    let caller = declare("caller", vec![int], vec![], true);
+    let [in_callee, in_caller] = ["callee", "caller"].map(|operation| {
+        module
+            .add_failure_site(FailureSite {
+                class: crate::FailureClass::Bounds,
+                operation: operation.into(),
+                message: None,
+                origin: None,
+            })
+            .unwrap()
+    });
+    let fails = |b: &mut Builder<'_>, at, bad, site, lane| {
+        let [fail, next] = [b.block(&[], plain())?, b.block(&[], plain())?];
+        let (yes, no) = (Edge::new(fail, []), Edge::new(next, []));
+        end(b, at, Terminator::Branch(bad, yes, no))?;
+        end(b, fail, Terminator::Fail { site, lane })?;
+        Ok::<_, Error>(next)
+    };
+    module
+        .define(callee, plain(), |b| {
+            let entry = b.entry();
+            let [bad, _, taken] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let seven = one(b, entry, Op::Const(Constant::I64(7)))?;
+            let next = fails(b, entry, bad, in_callee, Some(seven))?;
+            end(b, next, Terminator::Return(vec![taken]))
+        })
+        .unwrap();
+    module
+        .define(caller, plain(), |b| {
+            let mut at = b.entry();
+            let code = b.params(at)?[0];
+
+            let mut is = Vec::new();
+            let mut owners = Vec::new();
+            for n in 1..=4 {
+                let n = one(b, at, Op::Const(Constant::I64(n)))?;
+                is.push(one(b, at, Op::Compare(Compare::Eq, code, n))?);
+                owners.push(one(b, at, Op::Call(take, vec![n]))?);
+            }
+            for call in [0, 1] {
+                let success = b.block(&[BUFFER], plain())?;
+                let term = Terminator::TryCall {
+                    callee,
+                    args: vec![is[call], owners[call], owners[call + 2]],
+                    success,
+                    cleanup: None,
+                    sites: None,
+                };
+                end(b, at, term)?;
+                at = success;
+                if reads {
+                    let returned = b.params(at)?[0];
+                    one(b, at, Op::Len(returned))?;
+                }
+            }
+            let next = fails(b, at, is[2], in_caller, None)?;
+            end(b, next, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    (module, contracts, caller, [release])
+}
+
+#[test]
+fn a_failed_call_releases_what_its_caller_still_owns() {
+    // A call that fails releases what it took. Then its caller releases the
+    // rest, and the newest owner goes first.
+    const ORDER: [&str; 4] = ["4321", "3421", "4321", "4321"];
+    for reads in [false, true] {
+        let (module, contracts, caller, releases) = failing_calls(reads);
+        let none = ScopeEnds::new();
+        let lowered = insert(module.verify().unwrap(), &contracts, &releases, &none).unwrap();
+        let verified = lowered.verify().unwrap();
+        verified.verify_storage(&contracts).unwrap();
+        assert_eq!(
+            lowered,
+            insert(verified, &contracts, &releases, &none).unwrap()
+        );
+        run_failing_calls(&lowered, caller, ORDER);
+    }
+}
+
+/// Run `failing_calls` in both emitters and check the order of the releases.
+fn run_failing_calls(module: &Module, caller: FunctionId, order: [&str; 4]) {
+    let verified = module.verify().unwrap();
+    let admitted: Vec<_> = module.functions[..2]
+        .iter()
+        .map(|f| (f.name.as_str(), &f.signature))
+        .collect();
+    let source = r#"
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+
+extern uint32_t ENTRY(const uint64_t *, uint64_t *, uint64_t *);
+static int64_t cells[5];
+static int live[5];
+static char order[8];
+static int releases;
+
+uint32_t take_v1(const uint64_t *args, uint64_t *results, uint64_t *failure) {
+    (void)failure;
+    live[args[0]]++;
+    results[0] = (uint64_t)&cells[args[0]];
+    results[1] = 1;
+    return 0;
+}
+
+uint32_t release_v1(const uint64_t *args, uint64_t *results, uint64_t *failure) {
+    (void)results;
+    (void)failure;
+    long owner = (int64_t *)args[0] - cells;
+    assert(live[owner] == 1 && args[1] == 1);
+    live[owner] = 0;
+    order[releases++] = (char)('0' + owner);
+    return 0;
+}
+
+int main(void) {
+    const char *expected[] = {ORDER};
+    const uint64_t records[][3] = {{9, 9, 9}, {0, 1, 7}, {0, 1, 7}, {1, 0, 0}};
+    for (uint64_t code = 0; code < 4; code++) {
+        uint64_t result = 5, failure[3] = {9, 9, 9};
+        memset(order, 0, sizeof order);
+        releases = 0;
+        assert(ENTRY(&code, &result, failure) == (code != 0));
+        assert(strcmp(order, expected[code]) == 0);
+        assert(memcmp(failure, records[code], sizeof failure) == 0);
+    }
+    return 0;
+}
+"#
+    .replace("ENTRY", &format!("tessera_fn_{}", caller.0))
+    .replace("ORDER", &order.map(|one| format!("{one:?}")).join(", "));
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(feature = "native-cranelift")]
+    {
+        let path = |name: &str| dir.path().join(name);
+        fs::write(path("main.c"), &source).unwrap();
+        let object = crate::native_ssa::clif::emit(verified, &admitted).unwrap();
+        fs::write(path("clif.o"), object).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-std=c11", "-Wall", "-Wextra", "-Werror"]);
+        cc.args([path("main.c"), path("clif.o")]);
+        let linked = cc.arg("-o").arg(path("clif")).output().unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        let run = Command::new(path("clif")).output().unwrap();
+        assert!(run.status.success(), "Cranelift: {run:?}");
+    }
+    llvm::tests::with_llvm_runtime(dir.path(), verified, &admitted, &source);
+}
+
+#[test]
+fn every_rule_for_the_cleanup_of_a_call_is_enforced() {
+    let (module, contracts, id, releases) = failing_calls(false);
+    let none = ScopeEnds::new();
+    let module = insert(module.verify().unwrap(), &contracts, &releases, &none).unwrap();
+    let body = module.functions[id.0].body.as_ref().unwrap();
+    let calls: Vec<_> = body
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(at, block)| match &block.exit.as_ref().unwrap().term {
+            Terminator::TryCall { cleanup, .. } => Some((at, cleanup.as_ref().unwrap().target)),
+            _ => None,
+        })
+        .collect();
+    let [(first, one), (second, two)] = calls[..] else {
+        panic!("{calls:?}")
+    };
+    let broken = Broken {
+        module: module.clone(),
+        contracts,
+        id,
+    };
+    let enter = |blocks: &mut Vec<Block>, from: usize, target: Option<BlockId>| match term(
+        &mut blocks[from],
+    ) {
+        Terminator::TryCall { cleanup, .. } => *cleanup = target.map(|at| Edge::new(at, [])),
+        _ => unreachable!(),
+    };
+    // A failed call enters cleanup, not the rest of the program.
+    let kind = broken.structure(|b| {
+        let ordinary = b
+            .iter()
+            .position(|block| matches!(block.exit.as_ref().unwrap().term, Terminator::Return(_)));
+        enter(b, second, Some(BlockId(id, ordinary.unwrap())));
+    });
+    assert_eq!(kind, Problem::InvalidCleanup);
+    // The result of a call exists only if it succeeded.
+    assert!(matches!(
+        broken.structure(|b| {
+            enter(b, first, Some(two));
+            enter(b, second, Some(one));
+        }),
+        Problem::DoesNotDominate(_)
+    ));
+    // The second call has handed over what the first one's cleanup releases.
+    let kind = broken.storage(|b| enter(b, second, Some(one)));
+    assert!(matches!(kind, StorageProblem::JoinOwners(_)), "{kind:?}");
+    // The caller must release what it still owns, and only that.
+    let kind = broken.storage(|b| enter(b, second, None));
+    assert!(matches!(kind, StorageProblem::LeakedOwner(_)), "{kind:?}");
+    let kind = broken.storage(|b| match term(&mut b[first]) {
+        Terminator::TryCall { args, .. } => args.swap(1, 2),
+        _ => unreachable!(),
+    });
+    assert!(
+        matches!(
+            kind,
+            StorageProblem::DeadBuffer(_) | StorageProblem::NotOwner(_)
+        ),
+        "{kind:?}"
+    );
 }
 
 #[test]

@@ -46,12 +46,16 @@ struct Read {
 pub(super) struct Uses {
     reads: Vec<Vec<Read>>,
     regions: Vec<Region>,
+    /// Before the operands of each step.
+    before: Vec<Point>,
     /// Just after each step.
     after: Vec<Point>,
     /// After the operands of a step and before its first region.
     entry: Vec<Point>,
     /// After the result of each region of a step.
     end: BTreeMap<(usize, usize), Point>,
+    /// The time, slot and position of every read, in the order of time.
+    order: std::cell::OnceCell<Vec<(usize, usize, usize)>>,
 }
 
 #[cfg(test)]
@@ -94,9 +98,11 @@ impl Uses {
                     exclusive: false,
                     held: false,
                 }],
+                before: vec![start; count],
                 after: vec![start; count],
                 entry: vec![start; count],
                 end: BTreeMap::new(),
+                order: Default::default(),
             },
         };
         walk.region(0..count, 0);
@@ -108,6 +114,43 @@ impl Uses {
 
     pub(super) fn after(&self, step: usize) -> Point {
         self.after[step]
+    }
+
+    /// Before and after a run of whole statements.
+    pub(super) fn around(&self, plan: &Plan, steps: &Range<usize>) -> [Point; 2] {
+        let first = plan.block_steps(steps.clone()).next();
+        [
+            self.before[first.expect("a body has a step")],
+            self.after[steps.end - 1],
+        ]
+    }
+
+    /// The lanes that a run of statements reads of each slot from before it.
+    pub(super) fn reads_in(&self, plan: &Plan, steps: &Range<usize>) -> BTreeMap<usize, Vec<bool>> {
+        let [before, after] = self.around(plan, steps);
+        let mut found = BTreeMap::new();
+        let order = self.order.get_or_init(|| {
+            let slots = self.reads.iter().enumerate();
+            let all = slots.flat_map(|(slot, reads)| {
+                let reads = reads.iter().enumerate();
+                reads.map(move |(at, read)| (read.at.time, slot, at))
+            });
+            let mut all: Vec<_> = all.collect();
+            all.sort_unstable();
+            all
+        });
+        let first = order.partition_point(|read| read.0 < before.time);
+        let inside = order[first..].iter().take_while(|read| read.0 < after.time);
+        for &(_, slot, at) in inside.filter(|read| read.1 <= steps.start) {
+            let read = &self.reads[slot][at];
+            let lanes = found
+                .entry(slot)
+                .or_insert_with(|| vec![false; read.lanes.len()]);
+            for (known, &lane) in lanes.iter_mut().zip(&read.lanes) {
+                *known |= lane;
+            }
+        }
+        found
     }
 
     pub(super) fn entry(&self, step: usize) -> Point {
@@ -292,6 +335,7 @@ impl Walk<'_> {
     fn step(&mut self, index: usize, region: usize) {
         let step = &self.plan.steps[index];
         let blocks = step.op.nested();
+        self.uses.before[index] = self.tick(region);
         if blocks.is_empty() {
             for (slot, lanes) in all_reads(self.plan, index, self.shape, &self.needed[index + 1]) {
                 self.read(slot, lanes, region, Some(index));

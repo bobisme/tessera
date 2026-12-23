@@ -1,6 +1,7 @@
 use super::aggregate::{Emit, Shape, result_types};
 use super::aggregate_calls::Call;
 use super::aggregate_publish;
+use super::shared::Calls;
 use super::{
     BinaryOp, Block, Operation, Plan, Prepared, extents::Check, sequence, text, uses::Point,
 };
@@ -30,6 +31,7 @@ mod moves;
 mod rows;
 mod rune_ids;
 mod sequences;
+mod shared_calls;
 mod sorting;
 mod table;
 mod values;
@@ -117,6 +119,10 @@ pub(super) struct Lowering<'a> {
     boundary: Option<ResultBoundary<'a>>,
     calls: &'a BTreeMap<usize, Call>,
     outlined: Option<usize>,
+    /// Bodies that are a function of their own, and the one that this is.
+    shared: Option<&'a Calls>,
+    /// The bodies that are lowered here although `shared` has them.
+    expanded: Vec<Range<usize>>,
     text_presence: Vec<Option<ValueId>>,
     snapshots: Option<&'a Collectors>,
     /// Live owners in acquisition order; loops and joins rebind them.
@@ -161,6 +167,8 @@ impl<'a> Lowering<'a> {
             boundary: None,
             calls,
             outlined: None,
+            shared: None,
+            expanded: vec![],
             text_presence: vec![None; plan.slots.len()],
             snapshots: None,
             collection_owners: vec![],
@@ -197,6 +205,8 @@ impl<'a> Lowering<'a> {
             inputs,
             calls,
             outlined: Some(outlined),
+            shared: None,
+            expanded: vec![],
             params: vec![],
             slots,
             boundary: None,
@@ -227,6 +237,10 @@ impl<'a> Lowering<'a> {
         lowering.params = vec![vec![]; plan.inputs.len()];
         lowering.params.push(vec![context]);
         lowering
+    }
+
+    pub(super) fn enable_shared(&mut self, shared: &'a Calls) {
+        self.shared = Some(shared);
     }
 
     /// Compare the declared extents of the result before each return.
@@ -402,6 +416,10 @@ impl<'a> Lowering<'a> {
         while end > range.start {
             let index = end - 1;
             statements.push(index);
+            if let Some(call) = self.shared_at(index, &range) {
+                end = call.steps.start;
+                continue;
+            }
             end = self.closure_at(index, &range).map_or_else(
                 || {
                     self.plan.steps[index]
@@ -440,6 +458,10 @@ impl<'a> Lowering<'a> {
             if let Some(call) = self.closure_at(index, &range) {
                 let values = self.outlined_call(builder, &mut block, index, call)?;
                 self.define(builder, index + 1, values);
+                continue;
+            }
+            if let Some(call) = self.shared_at(index, &range) {
+                block = self.call_or_expand(builder, block, call)?;
                 continue;
             }
             if let Some((control, failure)) = self.steps[index].meter {
@@ -538,6 +560,8 @@ impl<'a> Lowering<'a> {
                 callee: call.callee,
                 args,
                 success,
+                cleanup: None,
+                sites: None,
             },
             prepared.metadata.clone(),
         )?;
@@ -545,7 +569,7 @@ impl<'a> Lowering<'a> {
         Ok(builder.params(success)?.to_vec())
     }
 
-    fn values(&self, slot: usize) -> &[ValueId] {
+    pub(super) fn values(&self, slot: usize) -> &[ValueId] {
         self.slots[slot]
             .as_deref()
             .expect("typed region defines the source slot")
@@ -710,6 +734,8 @@ impl<'a> Lowering<'a> {
                         callee,
                         args,
                         success,
+                        cleanup: None,
+                        sites: None,
                     },
                     metadata.clone(),
                 )?;

@@ -1991,7 +1991,7 @@ impl ScopedFile for std::io::Cursor<Vec<u8>> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum HostOp {
     ReadText,
     WithFile,
@@ -2176,7 +2176,7 @@ impl HostOp {
 
 macro_rules! host_ops {
     ($ops:ident { $($variant:ident, $name:literal, $arity:literal, $cap:expr;)* }) => {
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Clone, Copy, Debug, PartialEq)]
         pub(crate) enum $ops { $($variant),* }
 
         impl $ops {

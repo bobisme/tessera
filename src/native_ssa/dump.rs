@@ -239,10 +239,22 @@ fn term(f: &mut fmt::Formatter<'_>, term: &Terminator) -> fmt::Result {
             callee,
             args,
             success,
+            cleanup,
+            sites,
         } => {
             write!(f, "try.call {callee}(")?;
             list(f, args)?;
-            write!(f, ") then {success} else propagate")
+            write!(f, ") then {success} else ")?;
+            if let Some(sites) = sites {
+                write!(f, "rename {}+{} to {}, ", sites.from, sites.count, sites.to)?;
+            }
+            match cleanup {
+                Some(cleanup) => {
+                    f.write_str("cleanup ")?;
+                    edge(f, cleanup)
+                }
+                None => f.write_str("propagate"),
+            }
         }
         Terminator::Return(results) => {
             f.write_str("return (")?;

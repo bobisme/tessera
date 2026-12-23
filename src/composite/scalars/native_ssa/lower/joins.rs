@@ -58,6 +58,8 @@ enum Loan {
     Constant,
     /// The position of an owner that is older than the join.
     Owner(usize),
+    /// An argument that a shared body borrows.
+    Argument(ValueId),
 }
 
 #[derive(Default)]
@@ -73,11 +75,18 @@ pub(super) struct Ownership<'a> {
     /// Owners below this position belong to an enclosing region that needs
     /// them unchanged, such as the next iteration of a loop.
     pub(super) floor: usize,
+    /// The values that a join could have lent.
+    pub(super) asked: std::cell::RefCell<std::collections::BTreeSet<ValueId>>,
     /// Tables that a value was moved out of; see `moves.rs`.
     pub(super) moves: Moves,
     /// The identity of the owner that a lent join result views, or nothing for
     /// a constant.
-    lent: BTreeMap<ValueId, Option<ValueId>>,
+    pub(super) lent: BTreeMap<ValueId, Option<ValueId>>,
+    /// The arguments that a shared body borrows.
+    pub(super) borrowed: Vec<ValueId>,
+    /// Those that a join copies because the caller may own them. If the caller
+    /// passed a view, its own code would lend them.
+    pub(super) held: std::cell::RefCell<std::collections::BTreeSet<ValueId>>,
     /// The edges of each join that is not finished yet.
     open: BTreeMap<BlockId, Vec<Arrival>>,
 }
@@ -156,7 +165,12 @@ impl<'a> Lowering<'a> {
     }
 
     /// Set the values of a slot.
-    pub(super) fn define(&mut self, builder: &Builder<'_>, slot: usize, values: Vec<ValueId>) {
+    pub(in crate::composite::scalars::native_ssa) fn define(
+        &mut self,
+        builder: &Builder<'_>,
+        slot: usize,
+        values: Vec<ValueId>,
+    ) {
         let mut roots = Vec::new();
         for (lane, &value) in values.iter().enumerate() {
             if !matches!(builder.ty(value), Type::Buffer(_)) {
@@ -200,7 +214,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The owners whose storage a value may read.
-    fn roots(&self, builder: &Builder<'_>, value: ValueId, roots: &mut Vec<ValueId>) {
+    pub(super) fn roots(&self, builder: &Builder<'_>, value: ValueId, roots: &mut Vec<ValueId>) {
         let mut value = value;
         loop {
             match builder.definition(value) {
@@ -352,7 +366,7 @@ impl<'a> Lowering<'a> {
                 if !moves {
                     // An edge transfers an owner that it names.
                     let loan = self.loan(builder, *value, join, at);
-                    if let Some(loan) = loan.filter(|_| owner.is_none()) {
+                    if let Some(loan) = loan.filter(|_| !self.owns(*value)) {
                         lent.push(*value);
                         loans.insert(lane, loan);
                         continue;
@@ -397,6 +411,7 @@ impl<'a> Lowering<'a> {
             return None;
         }
         if constant(builder, value) || self.ownership.lent.get(&value) == Some(&None) {
+            self.ownership.asked.borrow_mut().insert(value);
             return Some(Loan::Constant);
         }
         let mut roots = Vec::new();
@@ -405,6 +420,10 @@ impl<'a> Lowering<'a> {
         let &[root] = &roots[..] else {
             return None;
         };
+        self.ownership.asked.borrow_mut().insert(root);
+        if self.ownership.borrowed.contains(&root) {
+            return Some(Loan::Argument(root));
+        }
         let mut owners = self.collection_owners[..join.owners].iter();
         let owner = owners.position(|&(_, owner)| self.identity(owner) == root)?;
         Some(Loan::Owner(owner))
@@ -430,12 +449,18 @@ impl<'a> Lowering<'a> {
                 let Some(first) = owners.next() else {
                     return Some(None);
                 };
-                let Loan::Owner(at) = first else {
-                    unreachable!("constants are filtered")
-                };
-                let same = owners.all(|other| other == first) && !carried.contains(&at);
-                let owner = self.identity(edges[0].owners[at]);
+                let same = owners.all(|other| other == first);
                 let last = edges.last().and_then(|edge| edge.at);
+                let (same, owner) = match first {
+                    Loan::Constant => unreachable!("constants are filtered"),
+                    Loan::Argument(value) => {
+                        return (same && self.lends(value, last)).then_some(Some(value));
+                    }
+                    Loan::Owner(at) => {
+                        let same = same && !carried.contains(&at);
+                        (same, self.identity(edges[0].owners[at]))
+                    }
+                };
                 (same && self.only_viewed(owner, last)).then_some(Some(owner))
             });
             if let Some(owner) = owner {
@@ -451,7 +476,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Whether nothing after `at` might update this owner in place.
-    fn only_viewed(&self, owner: ValueId, at: Option<Point>) -> bool {
+    pub(super) fn only_viewed(&self, owner: ValueId, at: Option<Point>) -> bool {
         let Some((uses, at)) = self.ownership.uses.zip(at) else {
             return false;
         };
@@ -579,7 +604,7 @@ fn empty(ty: Type) -> Op {
 }
 
 /// Whether a value reads storage that no owner holds.
-fn constant(builder: &Builder<'_>, value: ValueId) -> bool {
+pub(super) fn constant(builder: &Builder<'_>, value: ValueId) -> bool {
     let definition = builder.definition(value);
     definition.is_some_and(|(op, _)| {
         matches!(

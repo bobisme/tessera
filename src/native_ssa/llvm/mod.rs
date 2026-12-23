@@ -150,6 +150,10 @@ fn edge_name(block: usize, index: usize) -> String {
     format!("edge{block}_{index}")
 }
 
+fn success_name(block: usize) -> String {
+    format!("success{block}")
+}
+
 struct Name(ValueId);
 
 impl fmt::Display for Name {
@@ -182,7 +186,7 @@ impl FunctionEmitter<'_, '_> {
                 incoming[edge.target.1].push((edge_name(block, index), Some(edge)));
             }
             if let Terminator::TryCall { success, .. } = term {
-                incoming[success.1].push((edge_name(block, 0), None));
+                incoming[success.1].push((success_name(block), None));
             }
         }
 
@@ -711,9 +715,17 @@ impl FunctionEmitter<'_, '_> {
         self.unpack(&results_ptr, results, "");
     }
 
-    fn try_call(&mut self, block: usize, callee: FunctionId, args: &[ValueId], next: BlockId) {
+    fn try_call(
+        &mut self,
+        block: usize,
+        callee: FunctionId,
+        args: &[ValueId],
+        next: BlockId,
+        cleanup: bool,
+        sites: Option<SiteShift>,
+    ) {
         let key = format!("try{block}");
-        let edge = edge_name(block, 0);
+        let edge = success_name(block);
         let results = &self.body.blocks[next.1].params;
         let args_ptr = slot(&key, "args", args);
         let results_ptr = slot(&key, "results", results);
@@ -732,7 +744,21 @@ impl FunctionEmitter<'_, '_> {
             "  br i1 %{key}.ok, label %{edge}, label %{key}.failed"
         )
         .unwrap();
-        writeln!(self.ir, "{key}.failed:\n  ret i32 %{key}.status\n{edge}:").unwrap();
+        writeln!(self.ir, "{key}.failed:").unwrap();
+        if let Some(sites) = sites.filter(|sites| sites.delta() != 0) {
+            let (from, delta) = (sites.from.0, sites.delta());
+            writeln!(
+                self.ir,
+                "  %{key}.site = load i64, ptr %failure\n  %{key}.own = icmp uge i64 %{key}.site, {from}\n  %{key}.shift = select i1 %{key}.own, i64 {delta}, i64 0\n  %{key}.named = add i64 %{key}.site, %{key}.shift\n  store i64 %{key}.named, ptr %failure"
+            )
+            .unwrap();
+        }
+        if cleanup {
+            writeln!(self.ir, "  br label %{}", edge_name(block, 0)).unwrap();
+        } else {
+            writeln!(self.ir, "  ret i32 %{key}.status").unwrap();
+        }
+        writeln!(self.ir, "{edge}:").unwrap();
         self.unpack(&results_ptr, results, &format!(".{edge}"));
         writeln!(self.ir, "  br label %{next}").unwrap();
     }
@@ -754,8 +780,10 @@ impl FunctionEmitter<'_, '_> {
                 callee,
                 args,
                 success,
+                cleanup,
+                sites,
             } => {
-                self.try_call(block, *callee, args, *success);
+                self.try_call(block, *callee, args, *success, cleanup.is_some(), *sites);
             }
             Terminator::Return(values) => {
                 self.pack("%results", &format!("return{block}"), values);

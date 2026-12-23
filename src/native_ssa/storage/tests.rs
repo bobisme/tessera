@@ -131,6 +131,8 @@ fn checked_call_transfers_only_owners_accepted_by_the_callee() {
                     callee,
                     args: b.params(entry)?.to_vec(),
                     success,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             end(b, success, Terminator::Return(vec![]))
@@ -375,6 +377,8 @@ fn checked_call_failure_cannot_drop_a_caller_owned_buffer() {
                     callee: leaf,
                     args: vec![],
                     success,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             b.emit(success, Op::Call(release, vec![owner]), plain())?;
@@ -433,6 +437,8 @@ fn cleanup_releases_checked_call_results_in_reverse_acquisition_order() {
                     callee: leaf,
                     args: vec![],
                     success,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             end(b, success, Terminator::Return(vec![b.params(success)?[1]]))
@@ -1172,4 +1178,88 @@ fn a_walk_visits_each_block_once_without_loops() {
     f.verify().unwrap();
     let blocks = f.body(id).blocks.len();
     assert_eq!(flow::VISITS.get() - before, blocks);
+}
+
+/// A shared body takes and returns memory only. The lowering labels a lane of
+/// any other owner by its type in the source.
+#[test]
+fn a_file_or_task_cannot_cross_the_call_of_a_shared_body() {
+    let mut f = Fixture::default();
+    let id = f.declare(
+        "shared body",
+        vec![Type::I64, BUFFER],
+        vec![Type::I64],
+        vec![Param::Scalar, Param::Take(Owner::Unique)],
+        vec![ResultMode::Scalar],
+        false,
+    );
+    let release = f.release(Owner::Unique);
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let params = b.params(entry)?.to_vec();
+            b.emit(entry, Op::Call(release, vec![params[1]]), plain())?;
+            end(b, entry, Terminator::Return(vec![params[0]]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let refused =
+        |f: &Fixture| f.verify().unwrap_err().kind == StorageProblem::InvalidContract(RESOURCE);
+    // A number, or a collection that holds one.
+    for lane in 0..2 {
+        let known = std::mem::replace(
+            &mut f.contracts.get_mut(&id).unwrap().params[lane],
+            Param::Resource,
+        );
+        assert!(refused(&f), "argument {lane}");
+        f.contracts.get_mut(&id).unwrap().params[lane] = known;
+    }
+    f.contracts.get_mut(&id).unwrap().results[0] = ResultMode::Resource;
+    assert!(refused(&f));
+}
+
+/// A shared body can return a view of an argument that it borrows, or a
+/// constant, and has to show that it is one.
+#[test]
+fn a_body_shows_which_argument_its_result_views() {
+    let build = |returned: usize, mode: ResultMode, first: Param| {
+        let mut f = Fixture::default();
+        let id = f.declare(
+            "shared body",
+            vec![Type::TEXT; 2],
+            vec![Type::TEXT],
+            vec![first, Param::Read],
+            vec![mode],
+            false,
+        );
+        f.module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let empty = one(b, entry, Op::EmptyText)?;
+                let params = b.params(entry)?.to_vec();
+                let value = params.get(returned).copied().unwrap_or(empty);
+                end(b, entry, Terminator::Return(vec![value]))
+            })
+            .unwrap();
+        f.verify().map(drop).map_err(|error| error.kind)
+    };
+    let view = ResultMode::View;
+    let escapes = |result| matches!(result, Err(StorageProblem::EscapingView(_)));
+    let invalid = |result| matches!(result, Err(StorageProblem::InvalidContract(_)));
+    assert_eq!(build(0, view(0), Param::Read), Ok(()));
+    assert!(escapes(build(0, view(1), Param::Read)));
+    // A constant lives as long as any argument, but a view is no constant.
+    assert_eq!(build(2, view(0), Param::Read), Ok(()));
+    assert_eq!(build(2, ResultMode::Constant, Param::Read), Ok(()));
+    assert!(escapes(build(0, ResultMode::Constant, Param::Read)));
+    // What the body takes ends with it.
+    assert!(invalid(build(0, view(0), Param::Take(Owner::Unique))));
+    assert!(invalid(build(0, view(5), Param::Read)));
+
+    // Nothing shows it for an external helper.
+    let mut f = Fixture::default();
+    let results = vec![ResultMode::Constant];
+    f.declare("helper", vec![], vec![Type::TEXT], vec![], results, false);
+    let refused = f.verify().map(drop).map_err(|error| error.kind);
+    assert!(invalid(refused));
 }

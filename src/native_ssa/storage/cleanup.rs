@@ -152,11 +152,16 @@ pub(crate) fn insert(
     for (block, link) in schedule.unwinds {
         let body = lowered.functions[block.0.0].body.as_mut().unwrap();
         let term = &mut body.blocks[block.1].exit.as_mut().unwrap().term;
+        let entry = Edge::new(BlockId(block.0, chain_blocks[&block.0] + link), []);
+        if let Terminator::TryCall { cleanup, .. } = term {
+            *cleanup = Some(entry);
+            continue;
+        }
         let (site, lanes) = term.failure().expect("a scheduled failure");
         *term = Terminator::Unwind {
             site,
             lanes: lanes.to_vec(),
-            cleanup: Edge::new(BlockId(block.0, chain_blocks[&block.0] + link), []),
+            cleanup: entry,
         };
     }
     lowered
@@ -205,7 +210,8 @@ pub(super) struct Schedule<'a> {
     chains: BTreeMap<FunctionId, Chain>,
     /// Owners live at the failures seen so far.
     live: usize,
-    /// The link at which each failure block enters its function's chain.
+    /// The link at which each failure block, and each call that may fail,
+    /// enters its function's chain.
     unwinds: BTreeMap<BlockId, usize>,
 }
 
@@ -225,31 +231,7 @@ impl Schedule<'_> {
             }
         }
         if terminator.failure().is_some() && terminal(terminator) {
-            // Every path into a block has the same owners in the same order,
-            // so another visit would find the same link.
-            if order.is_empty() || self.unwinds.contains_key(&id) {
-                return Ok(());
-            }
-            self.live += order.len();
-            if self.live > MAX_LIVE_AT_FAILURES {
-                return Err(error(at, StorageProblem::TooManyLiveOwners));
-            }
-            let mut link = 0;
-            let mut chain = self.chains.remove(&id.0).unwrap_or_default();
-            for &value in order {
-                link = match chain.index.get(&(link, value)) {
-                    Some(&next) => next,
-                    None => {
-                        let helper = self.helper(at, value, owners[&value])?;
-                        chain.links.push((link, value, helper));
-                        chain.index.insert((link, value), chain.links.len());
-                        chain.links.len()
-                    }
-                };
-            }
-            self.chains.insert(id.0, chain);
-            self.unwinds.insert(id, link);
-            return Ok(());
+            return self.fail(at, owners, order);
         }
         let all = terminal(terminator);
         let mut calls = Vec::new();
@@ -259,6 +241,41 @@ impl Schedule<'_> {
         if !calls.is_empty() {
             self.calls.insert(id, calls);
         }
+        Ok(())
+    }
+
+    /// Release these owners if this block fails, or if its call does.
+    pub(super) fn fail(
+        &mut self,
+        at: Location,
+        owners: &BTreeMap<ValueId, Owner>,
+        order: &[ValueId],
+    ) -> Result<(), StorageError> {
+        let id = at.block.unwrap();
+        // Every path into a block has the same owners in the same order, so
+        // another visit would find the same link.
+        if order.is_empty() || self.unwinds.contains_key(&id) {
+            return Ok(());
+        }
+        self.live += order.len();
+        if self.live > MAX_LIVE_AT_FAILURES {
+            return Err(error(at, StorageProblem::TooManyLiveOwners));
+        }
+        let mut link = 0;
+        let mut chain = self.chains.remove(&id.0).unwrap_or_default();
+        for &value in order {
+            link = match chain.index.get(&(link, value)) {
+                Some(&next) => next,
+                None => {
+                    let helper = self.helper(at, value, owners[&value])?;
+                    chain.links.push((link, value, helper));
+                    chain.index.insert((link, value), chain.links.len());
+                    chain.links.len()
+                }
+            };
+        }
+        self.chains.insert(id.0, chain);
+        self.unwinds.insert(id, link);
         Ok(())
     }
 

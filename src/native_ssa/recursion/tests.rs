@@ -113,6 +113,8 @@ fn tree() -> (Module, FunctionId) {
                     callee: id,
                     args: vec![nodes, child],
                     success: right,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             let left_sum = b.params(right)?[0];
@@ -124,6 +126,8 @@ fn tree() -> (Module, FunctionId) {
                     callee: id,
                     args: vec![nodes, sibling],
                     success: partial,
+                    cleanup: None,
+                    sites: None,
                 },
             )?;
             let right_sum = b.params(partial)?[0];
@@ -233,6 +237,95 @@ fn finite_trees_depth_budget_and_nested_failure_match_ordered_reference() {
                 nodes.iter().copied().map(Constant::I64).collect::<Vec<_>>()
             );
         }
+    }
+}
+
+/// Of the calls that a recursive function makes of itself, the outermost names
+/// the failure, because they keep the site. A shared body around it renames the
+/// site to that of its own call.
+#[test]
+fn a_shared_body_names_its_call_and_recursion_does_not() {
+    let (mut module, id) = tree();
+    // The sites of the same steps at two calls of the body.
+    for line in [21, 22] {
+        let origin = module.add_origin(Origin {
+            operation: Some(crate::SourceSpan {
+                file: None,
+                line,
+                start: 0,
+                end: 1,
+            }),
+            ..Origin::default()
+        });
+        for at in 0..3 {
+            let mut site = module.failure_sites[at].clone();
+            site.origin = Some(origin);
+            module.add_failure_site(site).unwrap();
+        }
+    }
+    let signature = module.functions[id.0].signature.clone();
+    let call = |to: Option<usize>, callee, args, success| Terminator::TryCall {
+        callee,
+        args,
+        success,
+        cleanup: None,
+        sites: to.map(|to| SiteShift {
+            from: SiteId(0),
+            to: SiteId(to),
+            count: 3,
+        }),
+    };
+    let (mut module, mut contracts) =
+        lower(module, Contracts::new(), id, MAX_DEPTH, LIMIT_SITE).unwrap();
+    let shared = module.declare("shared", signature.clone()).unwrap();
+    let main = module.declare("main", signature).unwrap();
+    contracts.insert(shared, contracts[&id].clone());
+    contracts.insert(main, contracts[&id].clone());
+    module
+        .define(shared, plain(), |b| {
+            let entry = b.entry();
+            let args = b.params(entry)?.to_vec();
+            let done = b.block(&[Type::I64], plain())?;
+            end(b, entry, call(None, id, args, done))?;
+            end(b, done, Terminator::Return(b.params(done)?.to_vec()))
+        })
+        .unwrap();
+    // The second call starts at the left child.
+    module
+        .define(main, plain(), |b| {
+            let entry = b.entry();
+            let [nodes, index] = b.params(entry)?[..] else {
+                unreachable!()
+            };
+            let next = b.block(&[Type::I64], plain())?;
+            end(b, entry, call(Some(3), shared, vec![nodes, index], next))?;
+            let done = b.block(&[Type::I64], plain())?;
+            let first = b.params(next)?[0];
+            end(b, next, call(Some(6), shared, vec![nodes, first], done))?;
+            end(b, done, Terminator::Return(b.params(done)?.to_vec()))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    verified.verify_storage(&contracts).unwrap();
+    // The first call finds a bad leaf, or returns a bad index to the second.
+    for (nodes, start, line, expected) in [
+        (vec![1, 2, -3], 0, 21, NODE_SITE.0 + 3),
+        (vec![0], -1, 21, INDEX_SITE.0 + 3),
+        (vec![1, 0, 0, -1], 1, 21, NODE_SITE.0 + 3),
+        (vec![-1, 0], 1, 22, NODE_SITE.0 + 6),
+    ] {
+        let args = [eval::Value::Buffer(0), Constant::I64(start).into()];
+        let mut memory = [eval::Buffer {
+            element: Scalar::I64,
+            cells: nodes.iter().copied().map(Constant::I64).collect(),
+        }];
+        let run = eval::execute(verified, main, &args, &mut memory, eval::Limits::default());
+        let Err(eval::EvalError::Failed { site, .. }) = run.outcome else {
+            panic!("{nodes:?}: {:?}", run.outcome)
+        };
+        assert_eq!(site, SiteId(expected), "{nodes:?}");
+        let failure = verified.static_failure(site).unwrap();
+        assert_eq!(failure.declaration.unwrap().line, line);
     }
 }
 

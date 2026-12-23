@@ -2,7 +2,7 @@
 //! ordinary checked graph, in source evaluation order.
 use crate::Value;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Layout<T> {
     Leaf(T),
     Record(Vec<(String, Self)>),

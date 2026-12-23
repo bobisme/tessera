@@ -43,10 +43,9 @@ impl Graph {
         mut sites: Vec<Call<'_>>,
     ) -> Result<(), String> {
         let slots = |site: &Call<'_>| {
-            site.input
-                .leaf()
-                .copied()
-                .zip(site.output.leaf().copied())
+            site.layouts
+                .as_ref()
+                .and_then(|(input, output)| input.leaf().copied().zip(output.leaf().copied()))
                 .ok_or_else(|| format!("helper {}: contracts require a vector pipeline", site.name))
         };
         let mut validated = BTreeMap::new();

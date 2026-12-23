@@ -303,16 +303,62 @@ impl Edge {
     }
 }
 
+/// How a call renames the failure sites of its callee, so that a body that
+/// several calls share still reports the place of each call.
+///
+/// This is the whole rule for which call a failure names. A call of a shared
+/// body has a shift, and renames only the sites that the body itself can
+/// return, other than the common sites of the module. So the innermost call
+/// decides, and a call further out finds a site of the body that it calls. A
+/// call that a recursive function makes of itself has none, so the outermost
+/// call decides, as it does in the interpreter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SiteShift {
+    /// The first site that the callee can return.
+    pub(crate) from: SiteId,
+    /// What the caller calls that site. The others follow in the same order.
+    pub(crate) to: SiteId,
+    pub(crate) count: usize,
+}
+
+impl SiteShift {
+    pub(crate) fn delta(self) -> i64 {
+        self.to.0 as i64 - self.from.0 as i64
+    }
+
+    pub(crate) fn apply(self, site: SiteId) -> SiteId {
+        // A common site comes before the range.
+        if site < self.from {
+            return site;
+        }
+        let at = site.0 - self.from.0;
+        assert!(at < self.count, "verified site range");
+        SiteId(self.to.0 + at)
+    }
+
+    pub(crate) fn source(self) -> std::ops::Range<usize> {
+        self.from.0..self.from.0 + self.count
+    }
+
+    pub(crate) fn target(self) -> std::ops::Range<usize> {
+        self.to.0..self.to.0 + self.count
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Terminator {
     Jump(Edge),
     Branch(ValueId, Edge, Edge),
     /// Bind the callee's results as the success parameters, or return its
-    /// failure unchanged. The failure path publishes no results.
+    /// failure unchanged. The failure path publishes no results. If owners are
+    /// live, it first enters a chain of cleanup blocks, as `Unwind` does; only
+    /// cleanup insertion adds that edge.
     TryCall {
         callee: FunctionId,
         args: Vec<ValueId>,
         success: BlockId,
+        cleanup: Option<Edge>,
+        sites: Option<SiteShift>,
     },
     Return(Vec<ValueId>),
     Fail {
@@ -328,13 +374,13 @@ pub(crate) enum Terminator {
     },
     /// Record a failure and release owners before returning it. The edge
     /// enters a chain of cleanup blocks that failures share; it ends in
-    /// `Resume`. Only cleanup insertion creates these two.
+    /// `Resume`. Only cleanup insertion creates this and `Resume`.
     Unwind {
         site: SiteId,
         lanes: Vec<ValueId>,
         cleanup: Edge,
     },
-    /// Return the failure that `Unwind` recorded.
+    /// Return the failure that `Unwind` or a callee recorded.
     Resume,
 }
 
@@ -349,16 +395,15 @@ impl Terminator {
         }
     }
 
-    pub(super) fn edges(&self) -> impl DoubleEndedIterator<Item = &Edge> {
+    pub(crate) fn edges(&self) -> impl DoubleEndedIterator<Item = &Edge> {
         let edges = match self {
             Self::Jump(edge) => [Some(edge), None],
             Self::Branch(_, yes, no) => [Some(yes), Some(no)],
             Self::Unwind { cleanup, .. } => [Some(cleanup), None],
-            Self::TryCall { .. }
-            | Self::Return(_)
-            | Self::Fail { .. }
-            | Self::FailLanes { .. }
-            | Self::Resume => [None, None],
+            Self::TryCall { cleanup, .. } => [cleanup.as_ref(), None],
+            Self::Return(_) | Self::Fail { .. } | Self::FailLanes { .. } | Self::Resume => {
+                [None, None]
+            }
         };
         edges.into_iter().flatten()
     }
@@ -418,6 +463,9 @@ pub(crate) struct Module {
     pub(crate) functions: Vec<Function>,
     pub(crate) origins: Vec<Origin>,
     pub(crate) failure_sites: Vec<FailureSite>,
+    /// The sites before this one belong to the module and to no step. A call
+    /// never renames them, so a failure there is the same from every caller.
+    pub(crate) common_sites: usize,
     /// Contract clauses, innermost first, whose predicate contains a site.
     pub(crate) clauses: std::collections::BTreeMap<SiteId, Vec<SourceSpan>>,
     /// Whether every caller reserves [`FAILURE_WORDS`] for a failure. The
@@ -478,6 +526,10 @@ pub(crate) enum Problem {
     DoesNotDominate(ValueId),
     MissingOrigin(OriginId),
     MissingSite(SiteId),
+    /// A call renames other sites than its callee can return.
+    ShiftRange(SiteId),
+    /// A call renames a site to one that says something else.
+    ShiftMeaning(SiteId),
     MissingTerminator,
     AfterTerminator,
     /// A cleanup block that does more than release, or that ordinary control
@@ -543,6 +595,18 @@ impl fmt::Display for Error {
             Problem::DoesNotDominate(id) => write!(f, "{id} does not dominate its use"),
             Problem::MissingOrigin(id) => write!(f, "unknown origin {id}"),
             Problem::MissingSite(id) => write!(f, "unknown failure site {id}"),
+            Problem::ShiftRange(id) => {
+                write!(
+                    f,
+                    "call renames other failure sites than its callee returns, from {id}"
+                )
+            }
+            Problem::ShiftMeaning(id) => {
+                write!(
+                    f,
+                    "call renames {id} to a failure site that says something else"
+                )
+            }
             Problem::FailureLanes(id) => {
                 write!(f, "the lanes of a failure do not match failure {id}")
             }

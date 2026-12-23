@@ -56,20 +56,7 @@ impl TaskGroup {
         slots: &[Kind],
         linked: &LinkedTypes,
     ) -> Result<(), String> {
-        let restricted = |kind: &Kind| {
-            kind.contains_resource(linked, |kind| {
-                matches!(
-                    kind,
-                    Kind::Task(_)
-                        | Kind::Sender(_)
-                        | Kind::Receiver(_)
-                        | Kind::OwnedFile
-                        | Kind::NetHandle
-                        | Kind::Stream(..)
-                        | Kind::Branded(..)
-                )
-            })
-        };
+        let restricted = |kind: &Kind| kind.owns_beyond_memory(linked);
         if self.op.maps() && restricted(&slots[input]) {
             return Err(
                 "a task group cannot receive task resources, streams or scoped origins".into(),

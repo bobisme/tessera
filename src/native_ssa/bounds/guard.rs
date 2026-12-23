@@ -156,6 +156,8 @@ pub(crate) fn add_entry(
                 callee: original,
                 args,
                 success,
+                cleanup: None,
+                sites: None,
             }
         } else {
             let results = b.emit(fallback, Op::Call(original, args), Metadata::default())?;

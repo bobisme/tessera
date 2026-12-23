@@ -651,6 +651,336 @@ grow(s) : Seq String → Seq String ←
     );
 }
 
+fn copies_no_more(body: &str) {
+    let shared = &traffic(body, &[1000])[0];
+    super::shared::EXPAND.set(true);
+    let expanded = &traffic(body, &[1000])[0];
+    super::shared::EXPAND.set(false);
+    assert_eq!(shared.result, expanded.result, "{body}");
+    assert!(
+        shared.copied <= expanded.copied && shared.allocated <= expanded.allocated,
+        "{shared:?}\n{expanded:?}\n{body}"
+    );
+}
+
+/// A shared body copies no more than the code of its caller would. That lends a
+/// view of an argument, and copies an owner that later steps use.
+#[test]
+fn shared_bodies_copy_no_more_than_their_callers() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |ty: &str, value: &str, used: &str| {
+        let small = match ty {
+            "Bytes" => "encodeUtf8(\"k\")",
+            "String" => "\"k\"",
+            _ => "one(1)",
+        };
+        format!(
+            "put(k, v) : Int × {ty} → Int ←
+  y ← {work}
+  z ← if k > 9 then v else v
+  length(c.mapInsert(k, v, c.mapFromEntries([(-1, {small})]))) + {used} + y - y
+turn(k) : Int → Int ←
+  v ← {value}
+  put(k, v) + put(k + 1, v)
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn(k), 0, seq.range(0, n))
+"
+        )
+    };
+    let text = "f\"0123456789 0123456789 0123456789 {k}\"";
+    let cases = [
+        program("Bytes", &format!("encodeUtf8({text})"), "length(z)"),
+        program("Bytes", &format!("encodeUtf8({text})"), "0"),
+        program("String", text, "length(f\"{z}{\"t\"}\")"),
+        program("String", text, "length(iterate(s ↦ f\"{s}ab\", 3, z))"),
+        program(
+            "Seq Int",
+            "seq.append(one(k), one(2))",
+            "length(seq.append(z, one(k)))",
+        ),
+    ];
+    cases.iter().for_each(|body| copies_no_more(body));
+}
+
+/// A conditional copies an owner that it returns, and the next step can append
+/// to the copy in place. It lends a view.
+#[test]
+fn shared_bodies_copy_the_owners_that_an_arm_returns() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |value: &str| {
+        format!(
+            "put(v, k) : String × Int → Int ←
+  y ← {work}
+  t ← f\"{{if k < 0 then \"t\" else v}}{{f\"{{k}}-{{k}}\"}}\"
+  length(t) + length(v) + y - y
+turn(v, k) : String × Int → Int ← put({value}, k) + put({value}, k + 1)
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn(f\"ab{{k}}\", k), 0, seq.range(0, n))
+"
+        )
+    };
+    copies_no_more(&program("f\"{v}{k}\""));
+    copies_no_more(&program("v"));
+    copies_no_more(&program("slice(1, 3, v)"));
+}
+
+/// Code that knows that a text is empty does not copy it.
+#[test]
+fn shared_bodies_do_not_copy_nothing() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let nothing = |part: &str| {
+        format!(
+            "put(k, v) : Int × String → Int ←
+  y ← {work}
+  length({part}) + y - y
+main(n) : Int → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
+"
+        )
+    };
+    // One body calls another one with what it got.
+    let nested = format!(
+        "last(k, v) : Int × String → Int ←
+  y ← {work}
+  length(f\"{{v}}{{k}}\") + y - y
+put(k, v) : Int × String → Int ← last(k, v) + last(k + 1, v)
+main(n) : Int → Int ← fold((sum, k) ↦ sum + put(k, \"\") + put(k + 1, \"\"), 0, seq.range(0, n))
+"
+    );
+    copies_no_more(&nothing("f\"{v}{k}\""));
+    copies_no_more(&nothing("f\"{v}-{k}\""));
+    copies_no_more(&nested);
+    let kept = |ty: &str, empty: &str, longer: &str| {
+        format!(
+            "put(v, k) ←
+  y ← {work}
+  length({longer}) + y - y
+turn(e, k) : {ty} × Int → Int ←
+  a ← put(e, k)
+  b ← put(e, k + 1)
+  a + b + length(e)
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({empty}, k), 0, seq.range(0, n))
+"
+        )
+    };
+    copies_no_more(&kept("Seq Int", "none()", "seq.append(v, one(k))"));
+    copies_no_more(&kept("String", "\"\"", "f\"{v}{k}\""));
+    copies_no_more(&kept(
+        "Seq Int",
+        "none()",
+        "iterate(s ↦ seq.append(s, one(k)), 2, v)",
+    ));
+    copies_no_more(&kept(
+        "Seq Int",
+        "none()",
+        "c.mapGet(k, c.mapFromEntries([(k, v)]))",
+    ));
+}
+
+/// A conditional lends views of the same text. In a shared body they can be
+/// two arguments, which look like views of two texts.
+#[test]
+fn shared_bodies_do_not_copy_two_views_of_one_text() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |a: &str, b: &str| {
+        format!(
+            "pick(a, b, k) : String × String × Int → Int ←
+  y ← {work}
+  t ← if k > 3 then slice(0, 5, a) else slice(1, 7, b)
+  length(t) + y - y
+turn(v, k) : Seq String × Int → Int ← pick({a}, {b}, k) + pick({a}, {b}, k + 1)
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn([\"0123456789\", f\"0123456789{{k}}\"], k), 0, seq.range(0, n))
+"
+        )
+    };
+    copies_no_more(&program("v[0]", "v[1]"));
+    // A constant can be lent together with any view.
+    copies_no_more(&program("\"0123456789\"", "v[1]"));
+    copies_no_more(&program("slice(0, 9, v[1])", "slice(1, 11, v[1])"));
+}
+
+/// A conditional lends a constant, also if a later step appends to it.
+#[test]
+fn shared_bodies_do_not_copy_constants() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |value: &str| {
+        format!(
+            "pick(v, k) ←
+  y ← {work}
+  t ← if y > k then v else \"x\"
+  length(t) + y - y
+turn(v, k) ←
+  a ← pick(v, k + 1)
+  b ← pick(v, k + 2)
+  a + b + length(f\"{{v}}{{k}}\")
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
+"
+        )
+    };
+    copies_no_more(&program("\"0123456789abcdef\""));
+    copies_no_more(&program("f\"0123456789abcdef{k}\""));
+}
+
+/// The caller can append to what a call returns in place, also if that is what
+/// it passed.
+#[test]
+fn shared_bodies_do_not_return_their_arguments_as_views() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |ty: &str, value: &str, longer: &str| {
+        format!(
+            "same(v, k) ←
+  y ← {work}
+  ⟨v: Some(v) ∥ n: y⟩
+both(v, w, k) : {ty} × {ty} × Int → Int ←
+  r ← same(v, k)
+  n ← length(v)
+  s ← same(w, k + 1)
+  m ← length(w)
+  a ← match r.v
+    Some(x) → length({longer})
+    None → 0
+  b ← match s.v
+    Some(x) → length({longer})
+    None → 0
+  a + b + n + m
+main(n) : Int → Int ← fold((sum, k) ↦ sum + both({value}, {value}, k), 0, seq.range(0, n))
+"
+        )
+    };
+    copies_no_more(&program(
+        "String",
+        "f\"0123456789abcdef{k}\"",
+        "f\"{x}{k}\"",
+    ));
+    copies_no_more(&program(
+        "Seq Int",
+        "iterate(s ↦ seq.append(s, one(k)), 9, none())",
+        "seq.append(x, one(k))",
+    ));
+}
+
+/// Whether a body lends a view can depend on what follows a call around it.
+#[test]
+fn calls_inside_equal_bodies_can_differ() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |first: &str, second: &str| {
+        format!(
+            "type T ← ⟨v: String ∥ n: Int⟩
+inner(v, k) : String × Int → T ←
+  y ← {work}
+  t ← f\"{{y}}{{v}}\"
+  q ← if y > k then slice(0, 5, t) else \"x\"
+  ⟨v: t ∥ n: length(q)⟩
+outer(v, k) : String × Int → T ←
+  a ← inner(v, k)
+  b ← inner(a.v, k + 1)
+  ⟨v: b.v ∥ n: a.n + b.n⟩
+first(k) : Int → Int ←
+  r ← outer(\"0123456789\", k)
+  length({first}) + r.n
+second(k) : Int → Int ←
+  r ← outer(\"0123456789\", k)
+  length({second}) + r.n
+main(n) : Int → Int ← fold((sum, k) ↦ sum + first(k) + second(k), 0, seq.range(0, n))
+"
+        )
+    };
+    let [grown, viewed] = ["f\"{r.v}{k}\"", "r.v"];
+    copies_no_more(&program(grown, viewed));
+    copies_no_more(&program(viewed, grown));
+}
+
+/// A body updates in place what the caller's own code would, and nothing else.
+#[test]
+fn shared_bodies_update_what_their_callers_would() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |turn: &str, table: &str| {
+        format!(
+            "add(v, k) ←
+  y ← {work}
+  seq.append(v, one(y))
+turn(t, k) : Map String (Seq Int) × Int → Map String (Seq Int) ← {turn}
+main(n) : Int → Int ← length(c.mapGet(\"a\", fold((t, k) ↦ {table}, c.mapFromEntries([(\"a\", one(3))]), seq.range(0, quotient(n, 10)))))
+"
+        )
+    };
+    let get = "c.mapGet(\"a\", t)";
+    // A value moves out of its table, and back.
+    let nested = format!("c.mapInsert(\"a\", add(add({get}, k), k + 1), t)");
+    copies_no_more(&program(&nested, "turn(t, k)"));
+    // A value that a body returned moves out of its table like any other.
+    for result in [
+        "c.mapGet(\"a\", t)",
+        "slice(0, length(c.mapGet(\"a\", t)), c.mapGet(\"a\", t))",
+    ] {
+        copies_no_more(&format!(
+            "get(t, k) ←
+  y ← {work}
+  ⟨v: Some({result}) ∥ n: y⟩
+grow(o, t, k) : Option (Seq Int) × Map String (Seq Int) × Int → Map String (Seq Int) ← match o
+  Some(v) → c.mapInsert(\"a\", seq.append(v, one(k)), t)
+  None → t
+{}",
+            program(
+                "grow(get(grow(get(t, k).v, t, k), k + 1).v, grow(get(t, k).v, t, k), k)",
+                "turn(t, k)"
+            )
+        ));
+    }
+    // The next turn of the loop reads the value again.
+    let kept = format!("if length(add({get}, k)) = length(add({get}, k + 1)) then t else t");
+    copies_no_more(&program(&kept, "turn(t, k)"));
+    // The table itself is updated by a body.
+    let single = format!("c.mapInsert(\"a\", add({get}, k), t)");
+    copies_no_more(&program(&single, "turn(turn(t, k), k + 1)"));
+}
+
+/// The caller knows what a returned view keeps alive.
+#[test]
+fn shared_bodies_return_views_that_cost_nothing() {
+    let terms: Vec<_> = (1..12).map(|n| format!("{n} * (k + {n})")).collect();
+    let work = terms.join(" + ");
+    let program = |ty: &str, value: &str, part: &str, first: &str, last: &str| {
+        format!(
+            "part(v, k) ←
+  y ← {work}
+  ⟨v: Some({part}) ∥ n: y⟩
+size(o) : Option String → Int ← match o
+  Some(t) → length(t)
+  None → 0
+turn(v, k) : {ty} × Int → Int ←
+  a ← part(v, k)
+  b ← part(v, k + 1)
+  m ← {first}
+  n ← {last}
+  m + n
+main(n) : Int → Int ← fold((sum, k) ↦ sum + turn({value}, k), 0, seq.range(0, n))
+"
+        )
+    };
+    let text = "f\"0123456789abcdef{k}\"";
+    let sizes = "size(a.v) + size(b.v)";
+    for (first, last) in [
+        (sizes, "length(v)"),
+        (sizes, "length(f\"{v}{k}\")"),
+        ("length(f\"{v}{k}\")", sizes),
+    ] {
+        copies_no_more(&program("String", text, "slice(1, 9, v)", first, last));
+    }
+    let texts = "[f\"0123456789{k}\", \"ab\"]";
+    for (first, last) in [
+        (sizes, "length(seq.append(v, [\"c\"]))"),
+        ("length(seq.append(v, [\"c\"]))", sizes),
+    ] {
+        copies_no_more(&program("Seq String", texts, "v[0]", first, last));
+    }
+}
+
 /// A text that a loop appends to grows in place, wherever it is kept.
 #[test]
 fn texts_grow_in_place() {

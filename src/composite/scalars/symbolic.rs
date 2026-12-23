@@ -13,7 +13,7 @@ pub(super) use entry::{Entry, NamedExtent, heterogeneous_inputs, without_names};
 type Bindings = Substitution<Kind, usize, Kind, String>;
 type Pattern = Layout<Leaf>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Leaf {
     Concrete(Kind),
     Type(String),
@@ -23,7 +23,7 @@ enum Leaf {
     Collection(String, Vec<Pattern>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Axis {
     Fixed(usize),
     Wildcard,
@@ -219,6 +219,24 @@ impl Annotation {
 }
 
 impl Boundary {
+    /// The number of the call, and everything that is equal in each expansion.
+    pub(super) fn facts(&self) -> (usize, [(&'static str, &dyn super::regions::Fact); 4]) {
+        let Self {
+            pattern,
+            call,
+            argument,
+            callback,
+            declaration,
+        } = self;
+        let facts: [(_, &dyn super::regions::Fact); 4] = [
+            ("boundary pattern", pattern),
+            ("boundary argument", argument),
+            ("boundary callback", callback),
+            ("boundary declaration", declaration),
+        ];
+        (*call, facts)
+    }
+
     pub fn of_callback(self) -> Self {
         Self {
             callback: true,

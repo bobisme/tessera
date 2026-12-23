@@ -71,6 +71,7 @@ mod process;
 mod random;
 mod regex;
 pub(crate) mod recursion;
+pub(crate) mod regions;
 pub(crate) use random::RandomOp;
 mod refinements;
 mod repetition;
@@ -1846,6 +1847,8 @@ pub(crate) struct Plan {
     slots: Vec<Kind>,
     steps: Vec<Step>,
     closures: BTreeMap<usize, parser::ScalarClosure>,
+    /// The steps of each expanded call, inner calls first.
+    regions: Vec<regions::Region>,
     outputs: Vec<(String, usize)>,
     output_kinds: Vec<Kind>,
     result_layout: crate::products::Layout<usize>,
@@ -2437,6 +2440,7 @@ impl Plan {
             destructured,
             calls,
             closures,
+            regions,
             measured,
             vector_uses,
         } = parser::lower_scalars(
@@ -2986,6 +2990,7 @@ impl Plan {
             slots,
             steps,
             closures,
+            regions,
             outputs: graph.outputs.clone(),
             output_kinds,
             result_layout: layout,

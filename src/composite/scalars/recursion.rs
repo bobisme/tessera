@@ -189,6 +189,15 @@ struct Caller {
 }
 
 impl Callee {
+    pub(super) fn facts(&self) -> (&String, &String, *const ()) {
+        let Self {
+            name,
+            result,
+            function,
+        } = self;
+        (name, result, function.as_ptr().cast())
+    }
+
     pub(super) fn call(
         &self,
         args: &[Scalar],

@@ -3,8 +3,8 @@
 mod lanes;
 use super::rows::{LaneAccess, releases_buffer};
 use super::{
-    Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, SiteId, Terminator,
-    Type, ValueId, Verified,
+    Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, SiteId, SiteShift,
+    Terminator, Type, ValueId, Verified,
 };
 use cranelift_codegen::{
     Context,
@@ -237,6 +237,8 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 callee,
                 args,
                 success,
+                cleanup,
+                sites,
             } = term
             {
                 let status = lowering.invoke(
@@ -246,7 +248,7 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                     call_args,
                     call_results,
                 );
-                lowering.try_call(status, call_results, *success);
+                lowering.try_call(status, call_results, *success, cleanup.as_ref(), *sites);
             } else {
                 lowering.terminate(term);
             }
@@ -567,12 +569,36 @@ impl<'a, 'b> Lowering<'a, 'b> {
         Ok(())
     }
 
-    fn try_call(&mut self, status: Value, result_slot: Value, success: super::BlockId) {
+    fn try_call(
+        &mut self,
+        status: Value,
+        result_slot: Value,
+        success: super::BlockId,
+        cleanup: Option<&Edge>,
+        sites: Option<SiteShift>,
+    ) {
         let unpack = self.builder.create_block();
         let failure = self.builder.create_block();
         self.builder.ins().brif(status, failure, &[], unpack, &[]);
         self.builder.switch_to_block(failure);
-        self.builder.ins().return_(&[status]);
+        // The callee has recorded its failure.
+        if let Some(sites) = sites.filter(|sites| sites.delta() != 0) {
+            let flags = MemFlags::new();
+            let site = self.builder.ins().load(I64, flags, self.failure, 0);
+            let from = sites.from.0 as i64;
+            let own = self
+                .builder
+                .ins()
+                .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, site, from);
+            let named = self.builder.ins().iadd_imm(site, sites.delta());
+            let site = self.builder.ins().select(own, named, site);
+            self.builder.ins().store(flags, site, self.failure, 0);
+        }
+        if let Some(cleanup) = cleanup {
+            self.builder.ins().jump(self.blocks[cleanup.target.1], &[]);
+        } else {
+            self.builder.ins().return_(&[status]);
+        }
 
         // Only success has initialized staging. Pass the decoded values
         // along the edge, leaving the destination's SSA block params intact.

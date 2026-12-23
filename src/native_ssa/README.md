@@ -33,9 +33,9 @@ contracted. A failed computation supplies a deterministic zero payload, and
 does not trap or select a Tessera error on its own. The lowering must inspect
 the flag and use explicit control flow or carry a pending failure according
 to the source plan. A `fail` terminator names the source site and optionally
-supplies a logical lane; it does not encode a native status word. `FailPair`
-supplies two and writes a fourth failure word, so only a launcher that
-reserves one (the flat launcher) admits it.
+supplies a logical lane; it does not encode a native status word. `FailLanes`
+supplies up to 16, so only a launcher that reserves the failure words for them
+(the flat launcher) admits it.
 Sites with a completely static diagnostic also carry the interpreter message.
 `checked.exp` takes one `f64` or `f32` and produces `(value, failed)` like the
 binary checked operations. Both emitters call the C library's `exp` or `expf`,
@@ -65,9 +65,11 @@ writes, host effects, and whether a body can end in `fail`. The verifier
 checks each operation against that declaration, including the effects of a
 callee. Direct calls take and return ordered lists of SSA values. A `try.call`
 terminator calls a defined function and binds its ordered results to the success
-block parameters. On failure it returns the callee's site and optional lane
-unchanged, without entering the success block. Storage verification requires
-the caller to have no live owned buffers at this implicit failure exit.
+block parameters. On failure it does not enter the success block. It returns the
+callee's lanes and site, where `rename` can replace the site (see
+[Shared bodies](#shared-bodies)). With a `cleanup` edge it first runs the blocks
+that release what the caller owns, which end in `resume`. Without one, storage
+verification requires the caller to have no live owned buffers.
 The ordinary verifier rejects recursive call graphs; signatures and effect
 summaries do not grant host permissions.
 
@@ -75,6 +77,120 @@ Origins can identify a Tessera graph slot, an authored operation span, and
 innermost-to-outermost inlining call sites. Guard failure sites reference
 origins independently of the branch or instruction that uses them.
 Optimization reasons are annotations, never proof that a rewrite is legal.
+
+### Shared bodies
+
+The parser expands every call of a helper, so a program has one copy of its
+steps for each call. `composite/scalars/native_ssa/shared.rs` compiles equal
+copies once, as a function that their calls use. Results, messages and the
+order of effects are the same as without it. Its only purpose is a build that
+takes less work.
+
+**What is shared.** The expanded body of a named function or a lambda that
+occurs at least twice with the same steps and has at least 32 of them. Equality
+is decided twice. `regions/compare.rs` compares the steps, their types and
+their operands. Then each copy is lowered on its own, and only copies with the
+same code share a function, since what surrounds a step can change its code. For
+example, a body can append to a list in place only if nothing reads the old list
+after the call. Only copies of the same function or lambda are compared.
+
+Sharing decides only how code is laid out, never whether a program is accepted.
+Before it starts, every step of every copy has been prepared in its own place,
+with what the whole plan says about that place. So a build that refuses one copy
+refuses the program, whatever its other copies are. For example, `x × y` in a
+helper needs two lengths that the plan traces to the same place, and a call with
+other lengths is refused although its steps equal those of a good call.
+
+A `?` returns from the function or lambda it is written in, so it never leaves a
+body. These stay expanded:
+
+- a body that can perform an effect, take a turn of a task, warn, or be metered
+- a body that takes or returns a file, stream, task, channel or scope
+- a body with a value inside, other than its last one, that a later step reads.
+  A function with its own `ensures` is one, because the check follows the result
+- every body of a build with snapshots or a metered provider, and of a program
+  that the scalar, text or flat profile accepts, which is small
+
+A recursive function has its own form (see
+[Captured environments and bounded calls](#captured-environments-and-bounded-calls)).
+
+**Loops.** A call costs up to about 80 instructions. That is too much for a
+small helper that a loop calls for each item, so a call that each turn of its
+loop makes at most once keeps its own copy. That alone would keep almost
+everything: in a parser, one loop over the rows holds most of the program. So
+the exception ends for a body that nests more than two loops which themselves
+call such bodies (`Policy::NATIVE`). Such a body runs long enough for its call
+not to matter, and it has most of the repeated code. The rule reads only the
+structure of the program, not its names or a profile.
+
+**The call.** A `try.call` with the same ABI as any other function of the
+module. The body gets as parameters the lanes that its steps read from outside.
+A call may still have to expand the body, if its own code would know something
+about an argument that the body cannot (see the table below). `prune` removes a
+body that no call uses in the end.
+
+A call adds a frame. A task has a fixed stack of 1 MiB, and nothing computes
+what a program needs, with or without sharing (bn-1evza). Both backends touch
+every page of a frame, so an overflow hits the guard page and ends the program
+with a resource failure.
+
+A known cost: constants are not folded across a call, so a program that nests
+dozens of helpers on constants alone can take LLVM much longer to build and use
+more stack than without sharing (bn-1ugox).
+
+**What the lowering knows about a value.** It chooses between a copy, an update in
+place and a view from facts about a value, and an argument of a shared body has
+lost some of them. *A lowering that makes such a choice has to make the same one
+if the value is a parameter; if it cannot, `shared_call` has to expand the body,
+and this table gets a row and a test.* Expanding is always correct. A mistake here
+costs a copy for each call and never changes a result, so only a test that counts
+copies can find it. The tests are in `growth_tests.rs` unless another place is
+named. To check one, turn its rule off and see it fail.
+
+| Fact, and where it is read | In a shared body | Test |
+|---|---|---|
+| A buffer is known to be empty: `is_empty` in `Publication::emit`, `finish_join` and the comparison of texts | not known. This costs a call that copies nothing, and no block. An empty result is made by the caller | `shared_bodies_do_not_copy_nothing` |
+| A value is an owner that nothing reads again: `takes` in every append, table update and join | `Mode::Take`: expanded unless the call can hand the owner over | `shared_bodies_update_what_their_callers_would` |
+| Something reads the value after the call: `read_later` | `Mode::Keep`: the same, because each copy is compiled in its place | `shared_bodies_copy_no_more_than_their_callers` |
+| A join can lend a value, because later steps only view it: `loan`, `settle_loans`, `only_viewed` | `Pass::join`: expanded unless the caller's own code would do the same | `shared_bodies_copy_no_more_than_their_callers` |
+| A value is an owner and not a view: `owns` in `enter_join` | `Joins::Own`: expanded if a view is passed | `shared_bodies_copy_the_owners_that_an_arm_returns` |
+| A value is a constant: `constant` in `loan` | expanded if the body asked | `shared_bodies_do_not_copy_constants` |
+| Two values have the same owner: `roots` in `settle_loans` | expanded if a join of the body may lend both | `shared_bodies_do_not_copy_two_views_of_one_text` |
+| A result is the argument itself: `takes`, and `advance_text_state` for a state that did not change | not shared | `shared_bodies_do_not_return_their_arguments_as_views` |
+| A result lies in a table and could move out of it: `access_of`, `moves.rs` | not shared, and any call that returns a view of an argument that is updated later is expanded. Either rule is enough. A table with a hole has no owner to hand over | `shared_bodies_update_what_their_callers_would` |
+| A result views an argument: `lent`, `roots` | the caller records whose view it is | `shared_bodies_return_views_that_cost_nothing` |
+| What follows the call: `Uses` at every point, and what `prepare` chose | each copy is compiled in its place, also inside other copies, and has to give the same code | `calls_inside_equal_bodies_can_differ` |
+| Owners from outside a loop or a condition stay: `floor`, `Join::owners` | the same: the caller applies its own to what it hands over, and the body starts with none | `shared_bodies_update_what_their_callers_would` |
+| Owners that the body acquired; loop state; stores into them | the same: nothing outside is asked | |
+| Declared lengths: `Operation::Checked` | the same steps; the caller compares what differs | `tests/shared_bodies.rs` |
+| A separator is a literal: `CountPieces` | not known. This costs a test for an empty separator, and no copy | |
+
+**Failures.** Each copy keeps the failure sites that were prepared for its
+steps, in the same order. The function fails with the sites of the first copy,
+and a call renames them by adding a constant (`rename site63+19 to site1351`).
+So a failure names the lines and calls of the copy that ran. The verifier
+checks that both ranges are in the module and that each pair of sites has the
+same class, operation, message and number of lanes. The first
+`Module::common_sites` belong to no step and are never renamed.
+
+**Memory.** These rules hold for what crosses such a call:
+
+- Only memory buffers are owned across it. The lowering labels a lane
+  `Resource` if its type in the source holds a file, stream, task, channel or
+  scope, on its own or inside another value, and the storage verifier refuses
+  every contract with that label. Freeing memory is not observable; closing a
+  file or ending a task is, so those keep the order of the source.
+- Every block is freed exactly once. An argument that the body takes belongs to
+  the body from the call on, and the body frees it if it fails. Every other
+  owner stays with the caller, whose `cleanup` edge frees it if the call fails.
+- The body frees its own blocks when it returns or fails, where expanded code
+  keeps them to the end of the scope around the call. So a block can be freed
+  earlier than without sharing, in another order, and never later.
+- The body never makes a copy that the code of its caller would not make. A
+  conditional lends a value if nothing can update it later, and copies it
+  otherwise. In a body, that depends on what the caller does with an argument
+  after the call, and on whether the caller owns it or passes a view, which
+  nothing can update. So a call expands the body if its answers differ.
 
 ### Opt-in guarded integer bounds
 

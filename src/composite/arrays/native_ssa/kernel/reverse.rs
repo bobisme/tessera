@@ -221,6 +221,8 @@ pub(in super::super) fn compile(
                 callee: *callee,
                 args,
                 success,
+                cleanup: None,
+                sites: None,
             })?;
             b.current = success;
         }

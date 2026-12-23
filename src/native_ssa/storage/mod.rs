@@ -26,6 +26,9 @@ pub(crate) enum Param {
     Take(Owner),
     /// Infallible destruction of a full owner. Only an approved external helper.
     Release(Owner),
+    /// A lane of a value that names a file, stream, task, channel or scope.
+    /// A shared body never gets one, so every contract with it is refused.
+    Resource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +37,13 @@ pub(crate) enum ResultMode {
     /// A read-only view tied to the root of the indicated read argument.
     /// The helper supplies a validated dense subview, a text field or nested
     /// collection of borrowed rows, the bytes of a text, or bytes that are
-    /// valid text.
+    /// valid text. A defined function can return a constant instead.
     View(usize),
+    /// Static text or empty padding, which no owner holds. Only a defined
+    /// function returns it.
+    Constant,
+    /// As `Param::Resource`.
+    Resource,
     /// One new independent obligation, with initialized dense storage.
     /// An external helper may guarantee an exact logical length.
     Allocate {
@@ -202,6 +210,10 @@ fn error(location: Location, kind: StorageProblem) -> StorageError {
     StorageError { location, kind }
 }
 
+/// Only memory may be owned across the call of a shared body.
+pub(crate) const RESOURCE: &str =
+    "a file, stream, task, channel or scope cannot cross the call of a shared body";
+
 fn check_contract(
     id: FunctionId,
     function: &Function,
@@ -227,6 +239,11 @@ fn check_contract(
         || contract.results.len() != signature.results.len()
     {
         return Err(invalid("arity must match the SSA signature"));
+    }
+    if contract.params.contains(&Param::Resource)
+        || contract.results.contains(&ResultMode::Resource)
+    {
+        return Err(invalid(RESOURCE));
     }
     if external && signature.can_fail {
         return Err(invalid("fallible external helper has no SSA failure edge"));
@@ -276,17 +293,18 @@ fn check_contract(
         }
         match result {
             ResultMode::View(arg)
-                if !external
-                    || contract.params.get(arg) != Some(&Param::Read)
-                    || !signature.params.get(arg).is_some_and(|source| {
-                        source == ty
-                            || *source == Type::ROWS && within_rows(ty)
-                            || super::bytes::same_storage(source, ty)
-                    }) =>
+                if contract.params.get(arg) != Some(&Param::Read)
+                    || !signature
+                        .params
+                        .get(arg)
+                        .is_some_and(|source| can_view(source, ty)) =>
             {
                 return Err(invalid(
-                    "view must refer to a same-type read loan of an external helper, lie in a rows loan, or exchange text and bytes",
+                    "view must refer to a same-type read loan, lie in a rows loan, or exchange text and bytes",
                 ));
+            }
+            ResultMode::Constant if external => {
+                return Err(invalid("a constant result needs a body that shows it"));
             }
             ResultMode::Allocate { owner, length } => {
                 if !signature.effects.contains(&Effect::Host) {
@@ -316,6 +334,13 @@ fn check_contract(
         }
     }
     Ok(())
+}
+
+/// Whether a value of this type can lie in the storage of `source`.
+pub(crate) fn can_view(source: &Type, ty: &Type) -> bool {
+    source == ty
+        || *source == Type::ROWS && within_rows(ty)
+        || super::bytes::same_storage(source, ty)
 }
 
 /// Rows hold text, bytes, word spans and nested rows.

@@ -11,6 +11,23 @@ impl Kind {
         self.contains_resource(types, |kind| matches!(kind, Self::NetHandle))
     }
 
+    /// Whether a value of this kind names something that has to be closed,
+    /// joined or used up, anywhere inside it.
+    pub(super) fn owns_beyond_memory(&self, types: &LinkedTypes) -> bool {
+        self.contains_resource(types, |kind| {
+            matches!(
+                kind,
+                Self::Task(_)
+                    | Self::Sender(_)
+                    | Self::Receiver(_)
+                    | Self::OwnedFile
+                    | Self::NetHandle
+                    | Self::Stream(..)
+                    | Self::Branded(..)
+            )
+        })
+    }
+
     pub(super) fn contains_resource(
         &self,
         types: &LinkedTypes,

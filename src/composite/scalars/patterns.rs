@@ -3,7 +3,7 @@
 use super::{Block, Constructor, Kind, LinkedTypes, Nominal, Scalar, TypeNames};
 use std::{collections::BTreeSet, path::PathBuf};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pattern {
     Any,
     Bool(bool),
@@ -75,7 +75,7 @@ impl SumCase {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Projection {
     Field(String),
     Payload(Constructor, usize),

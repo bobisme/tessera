@@ -6,13 +6,13 @@ use super::{
 use crate::{ExecutionFailure, FailureClass, modules::Capability};
 pub(super) use origin_runtime::DENSE_INDEX_BYTES;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum JoinKind {
     Inner,
     Left,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Intrinsic {
     WithRows,
     Project,

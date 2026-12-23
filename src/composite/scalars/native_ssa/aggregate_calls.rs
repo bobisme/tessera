@@ -161,7 +161,7 @@ pub(super) fn outline(
     Ok(calls)
 }
 
-fn captures(plan: &Plan, body: &Block) -> Vec<usize> {
+pub(super) fn captures(plan: &Plan, body: &Block) -> Vec<usize> {
     let mut captures = BTreeSet::new();
     let mut record = |slot| {
         if slot <= body.steps.start && (slot != 0 || !plan.inputs.is_empty()) {

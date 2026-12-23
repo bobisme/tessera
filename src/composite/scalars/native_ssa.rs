@@ -32,6 +32,7 @@ pub(super) mod readers;
 mod rows;
 mod rune_ids;
 mod sequence;
+mod shared;
 mod sorting;
 mod tables;
 pub(crate) use sequence::Dynamic;
@@ -125,6 +126,8 @@ struct Prepared<'a> {
     /// Copies borrowed spans that leave a conditional region of this step.
     join: Option<sequence::Publication>,
     metadata: Metadata,
+    /// The failure sites that were added for the step.
+    sites: std::ops::Range<usize>,
     /// Declared extents that are compared before the step.
     checks: Vec<extents::Check>,
     failure: Option<SiteId>,
@@ -533,6 +536,7 @@ impl Plan {
         } else {
             parts::Joined::default()
         };
+        module.common_sites = module.failure_sites.len();
         // Only arithmetic on arrays of unknown lengths needs it.
         let lengths = lengths::Lazy {
             plan: self,
@@ -888,6 +892,7 @@ impl Plan {
                         origin: Some(origin),
                         reason: None,
                     },
+                    sites: first_site..module.failure_sites.len(),
                     checks,
                     failure,
                     divide_by_zero,
@@ -1047,7 +1052,30 @@ impl Plan {
             });
             uses::Uses::new(self, &shape, &slots, joined.items())
         });
-        let mut scope_ends = Default::default();
+        // Snapshots and metering follow each source step.
+        let entry_effects = module.functions[entry.0].signature.effects.clone();
+        let sharing = match (&uses, access) {
+            (Some(uses), Some(access)) if !snapshots && !host.is_some_and(|host| host.metered) => {
+                Some(shared::Context {
+                    plan: self,
+                    steps: &steps,
+                    inputs: &input_shapes,
+                    uses,
+                    joined: &joined,
+                    access,
+                    layouts: &layouts,
+                    effects: &entry_effects,
+                    types: linked.and_then(|linked| linked.linked_types.as_ref()),
+                })
+            }
+            _ => None,
+        };
+        let mut shared = match &sharing {
+            Some(context) => context.share(&mut module, &mut contracts),
+            None => Ok(Default::default()),
+        }
+        .map_err(invalid_ssa)?;
+        let mut scope_ends = cleanup::ScopeEnds::new();
         let mut written = Default::default();
         module
             .define(entry, entry_metadata.clone(), |builder| {
@@ -1068,6 +1096,7 @@ impl Plan {
                 if let Some(access) = access {
                     lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
                 }
+                lowering.enable_shared(&shared.calls);
                 lowering.check_results(&result_checks);
                 if let Some(collectors) = &collectors {
                     lowering.enable_snapshots(builder, start, collectors, &entry_metadata)?;
@@ -1132,6 +1161,7 @@ impl Plan {
                     if let Some(access) = access {
                         lowering.enable_rows(access, &layouts, &contracts, uses.as_ref());
                     }
+                    lowering.enable_shared(&shared.calls);
                     lowering.task_body(builder, body, &step.metadata)?;
                     scope_ends.append(&mut lowering.scope_ends());
                     written.1.append(&mut lowering.written().1);
@@ -1139,6 +1169,9 @@ impl Plan {
                 })
                 .map_err(invalid_ssa)?;
         }
+        written.1.append(&mut shared.checked);
+        scope_ends.append(&mut shared.scope_ends);
+        shared.prune(&mut module, &mut contracts, &mut scope_ends);
         let body = module.functions[entry.0].body.as_ref();
         // Nothing above may have skipped a comparison that a step or the entry
         // needs.

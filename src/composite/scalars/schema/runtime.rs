@@ -9,7 +9,7 @@ use crate::shared::Arc;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: usize = 65_536;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SchemaOp {
     WireVersion,
     Parse,

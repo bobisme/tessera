@@ -17,7 +17,7 @@ use std::{borrow::Cow, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TextOp {
     Encode,
     Decode,

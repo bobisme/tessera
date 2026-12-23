@@ -128,7 +128,9 @@ fn verify_calls(module: &Module) -> Result<(), Error> {
     let mut ready: Vec<_> = (0..remaining.len())
         .filter(|&i| remaining[i] == 0)
         .collect();
+    let mut sites = Sites::new(module);
     while let Some(callee) = ready.pop() {
+        sites.function(callee)?;
         for &caller in &callers[callee] {
             remaining[caller] -= 1;
             if remaining[caller] == 0 {
@@ -140,6 +142,99 @@ fn verify_calls(module: &Module) -> Result<(), Error> {
         return Err(Location::function(FunctionId(index)).error(Problem::RecursiveCall));
     }
     Ok(())
+}
+
+/// Checks that a call which renames failure sites cannot change what a failure
+/// says, only where it is.
+struct Sites<'a> {
+    module: &'a Module,
+    /// The least range that holds the sites that each function can return,
+    /// other than the common sites.
+    returned: Vec<Option<std::ops::Range<usize>>>,
+    /// The numbers of lanes that failures at each site have, as a bit set.
+    lanes: Vec<u32>,
+}
+
+impl<'a> Sites<'a> {
+    fn new(module: &'a Module) -> Self {
+        let mut lanes = vec![0; module.failure_sites.len()];
+        let bodies = module.functions.iter().filter_map(|f| f.body.as_ref());
+        for block in bodies.flat_map(|body| &body.blocks) {
+            if let Some((site, values)) = block.exit.as_ref().unwrap().term.failure() {
+                lanes[site.0] |= 1 << values.len();
+            }
+        }
+        Self {
+            module,
+            returned: vec![None; module.functions.len()],
+            lanes,
+        }
+    }
+
+    /// Visit a function after every function that it calls.
+    fn function(&mut self, index: usize) -> Result<(), Error> {
+        let mut all: Option<std::ops::Range<usize>> = None;
+        let module = self.module;
+        let blocks = module.functions[index].body.iter().flat_map(|b| &b.blocks);
+        for (at, block) in blocks.enumerate() {
+            let term = &block.exit.as_ref().unwrap().term;
+            let found = match term {
+                Terminator::TryCall { callee, sites, .. } => match sites {
+                    Some(shift) => {
+                        let at = Location::block(BlockId(FunctionId(index), at));
+                        self.shift(*callee, *shift).map_err(|kind| at.error(kind))?;
+                        Some(shift.target())
+                    }
+                    None => self.returned[callee.0].clone(),
+                },
+                term => term
+                    .failure()
+                    .filter(|(site, _)| site.0 >= module.common_sites)
+                    .map(|(site, _)| site.0..site.0 + 1),
+            };
+            if let Some(found) = found {
+                all = Some(match all {
+                    Some(all) => all.start.min(found.start)..all.end.max(found.end),
+                    None => found,
+                });
+            }
+        }
+        self.returned[index] = all;
+        Ok(())
+    }
+
+    fn shift(&mut self, callee: FunctionId, shift: SiteShift) -> Result<(), Problem> {
+        let returned = self.returned[callee.0].clone();
+        let can_fail = self.module.functions[callee.0].signature.can_fail;
+        if !can_fail || returned != Some(shift.source()) {
+            return Err(Problem::ShiftRange(shift.from));
+        }
+        if shift.to.0 < self.module.common_sites {
+            return Err(Problem::ShiftRange(shift.to));
+        }
+        let sites = &self.module.failure_sites;
+        for (from, to) in shift.source().zip(shift.target()) {
+            // Only the place may differ.
+            let FailureSite {
+                class,
+                operation,
+                message,
+                origin: _,
+            } = &sites[from];
+            let other = sites.get(to).ok_or(Problem::MissingSite(SiteId(to)))?;
+            let same =
+                (class, operation, message) == (&other.class, &other.operation, &other.message);
+            // A site that no failure names itself gets the lanes of this one.
+            if self.lanes[to] == 0 {
+                self.lanes[to] = self.lanes[from];
+            }
+            let lanes = self.lanes[from] == 0 || self.lanes[from] == self.lanes[to];
+            if !same || !lanes {
+                return Err(Problem::ShiftMeaning(SiteId(from)));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -268,10 +363,20 @@ fn cleanup_blocks(
         rank[block] = at;
     }
     let term = |block: usize| &body.blocks[block].exit.as_ref().expect("checked exit").term;
+    // Where a failure leaves a block. The other way out of a call is success.
+    let entered = |block: usize| match term(block) {
+        Terminator::Unwind { cleanup, .. } => Some(cleanup.target.1),
+        Terminator::TryCall { cleanup, .. } => cleanup.as_ref().map(|edge| edge.target.1),
+        _ => None,
+    };
+    let succeeds = |from: usize, to: usize| matches!(term(from), Terminator::TryCall { success, .. } if success.1 == to);
     let mut cleanup = vec![false; body.blocks.len()];
-    let mut ready: Vec<_> = (0..body.blocks.len())
-        .filter(|&block| matches!(term(block), Terminator::Unwind { .. }))
-        .collect();
+    let mut ready = Vec::new();
+    for target in (0..body.blocks.len()).filter_map(entered) {
+        if !std::mem::replace(&mut cleanup[target], true) {
+            ready.push(target);
+        }
+    }
     while let Some(block) = ready.pop() {
         for target in term(block).successors() {
             if !std::mem::replace(&mut cleanup[target.1], true) {
@@ -290,9 +395,9 @@ fn cleanup_blocks(
                 && block.instructions.iter().all(|instruction| {
                     matches!(instruction.op, Op::Call(..)) && instruction.results.is_empty()
                 })
-                && predecessors[index]
-                    .iter()
-                    .all(|&from| cleanup[from] || matches!(term(from), Terminator::Unwind { .. }))
+                && predecessors[index].iter().all(|&from| {
+                    cleanup[from] || entered(from) == Some(index) && !succeeds(from, index)
+                })
         } else {
             !matches!(term(index), Terminator::Resume)
         };

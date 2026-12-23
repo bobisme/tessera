@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 include!("bytes/runtime.rs");
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ByteOp {
     Find,
     PushChunk,

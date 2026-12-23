@@ -293,7 +293,15 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 callee,
                 args,
                 success,
+                cleanup: _,
+                sites,
             } => {
+                if let Some(sites) = sites {
+                    let last = sites.source().end.max(sites.target().end);
+                    if sites.count == 0 || last > self.module.failure_sites.len() {
+                        return Err(self.error(Problem::MissingSite(sites.to)));
+                    }
+                }
                 let target = self.callee(*callee)?;
                 if !self.signature().can_fail {
                     return Err(self.error(Problem::UndeclaredFailure));

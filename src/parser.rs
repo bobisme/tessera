@@ -2,7 +2,7 @@ use super::composite::scalars::polymorphism::{self, Declaration, Member, Restric
 use super::composite::scalars::symbolic::{Annotation, Boundary, Function};
 use super::composite::scalars::{
     Block, Interpolation, Repeat, Repetition, ScalarOp, StreamOp, StreamRegion, Sum, TextOp, Unary,
-    patterns,
+    patterns, regions::Region,
 };
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
@@ -235,12 +235,21 @@ struct Parser<'a> {
     measured: Option<usize>,
 }
 
+/// Where the steps of an expanded call begin and end.
 pub(crate) struct Call<'a> {
     pub name: &'a str,
-    pub line: usize,
-    pub input: Layout<usize>,
-    pub output: Layout<usize>,
+    /// Token where the body of the function or lambda begins.
+    pub code: usize,
+    pub site: SourceSpan,
+    /// How many expanded calls the body is in, with this one.
+    pub depth: usize,
+    /// Slots of the arguments and the result. A lambda has none.
+    pub layouts: Option<(Layout<usize>, Layout<usize>)>,
+    /// First step, which can be a check of an argument.
     pub start: usize,
+    /// First step of the body, after the checks of the arguments.
+    pub body: usize,
+    /// After the last step. The check of the result belongs to the body.
     pub end: usize,
 }
 
@@ -281,6 +290,7 @@ pub(crate) struct ScalarLowering {
     pub destructured: BTreeMap<usize, Vec<String>>,
     pub calls: Vec<polymorphism::Call>,
     pub closures: BTreeMap<usize, ScalarClosure>,
+    pub regions: Vec<Region>,
     /// First operation of a benchmark's last line.
     pub measured: Option<usize>,
     pub vector_uses: Vec<VectorUse>,
@@ -409,6 +419,7 @@ pub(crate) fn lower_scalars<'a>(
         destructured: parser.destructured,
         calls: parser.scalar_calls,
         closures: parser.scalar_closures,
+        regions: parser.sites.into_iter().map(Region::new).collect(),
         measured: parser.measured,
         vector_uses: parser.vector_uses,
     })
@@ -434,13 +445,16 @@ fn lower_with_calls<'a>(
     }
     parser.graph.set_source_spans(source);
     if let Some(calls) = calls {
-        calls.extend(parser.sites.iter().map(|site| ModuleCall {
-            name: site.name.to_string(),
-            input: site.input.clone(),
-            output: site.output.clone(),
-            line: site.line,
-            start: site.start,
-            end: site.end,
+        calls.extend(parser.sites.iter().filter_map(|site| {
+            let (input, output) = site.layouts.clone()?;
+            Some(ModuleCall {
+                name: site.name.to_string(),
+                input,
+                output,
+                line: site.site.line,
+                start: site.start,
+                end: site.end,
+            })
         }));
     }
     let mut scoped = std::collections::BTreeMap::new();
@@ -1085,6 +1099,18 @@ impl<'a> Parser<'a> {
             }
         }
         self.record_array_expansion(before, self.token_span(lambda.code));
+        if self.scalars.is_some() {
+            self.sites.push(Call {
+                name: "lambda",
+                code: lambda.code,
+                site,
+                depth: self.active.len() - 1,
+                layouts: None,
+                start: before,
+                body: before,
+                end,
+            });
+        }
         self.active.pop();
         if let Some(origins) = &mut self.graph.observation_origins {
             origins.parent = parent;
@@ -3946,6 +3972,7 @@ impl<'a> Parser<'a> {
         } else {
             self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
+        let body = self.graph.nodes.len();
         self.scalar_contracts(contracts.clone(), None)?;
         let body_start = self.graph.nodes.len();
         let arguments = (!contracts.is_empty()).then(|| self.names.clone());
@@ -3986,10 +4013,12 @@ impl<'a> Parser<'a> {
         let output = self.call_layout(result)?;
         self.sites.push(Call {
             name,
-            line,
-            input,
-            output,
+            code: start,
+            site,
+            depth: self.active.len(),
+            layouts: Some((input, output)),
             start: before,
+            body,
             end: self.graph.nodes.len(),
         });
         Ok(result)
