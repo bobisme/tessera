@@ -138,6 +138,9 @@ pub(crate) struct LinkedTypes {
     pub recursive: BTreeMap<String, std::sync::Arc<scalars::recursion::Function>>,
     /// The recursive functions that a plan compiled from these types keeps.
     pub owned: Vec<std::sync::Arc<scalars::recursion::Function>>,
+    /// The entry is a recursive function, which compares its result with the
+    /// declared type where it returns, as an expanded call does.
+    pub returns: bool,
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,
     pub scalar_contracts: std::collections::BTreeSet<String>,

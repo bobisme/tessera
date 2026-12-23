@@ -3,8 +3,9 @@
 //! Other calls are expanded in place. A recursive function is compiled once,
 //! as an entry of its own, and called with checked arguments. Only groups that
 //! `modules::descent` accepts get here, so every call finishes unless it
-//! reaches the depth limit.
-use super::{Evaluation, Exit, Plan, Scalar, Step, product_value};
+//! reaches the depth limit. A function compares its result with the declared
+//! type before it returns, so callers may rely on that type.
+use super::{Evaluation, Exit, Plan, Scalar, ScalarOp, Step, product_value};
 use crate::{ExecutionFailure, ExecutionLimits, FailureClass, modules::Linked};
 use std::{
     cell::Cell,
@@ -97,8 +98,11 @@ impl Function {
         }
     }
 
-    pub fn compile(&self, linked: Linked) -> Result<(), String> {
-        let plan = linked.function_plan().map_err(|e| linked.diagnostic(e))?;
+    pub fn compile(&self, mut linked: Linked) -> Result<(), String> {
+        let types = linked.linked_types.as_mut();
+        types.expect("recursion needs linked types").returns = true;
+        let mut plan = linked.function_plan().map_err(|e| linked.diagnostic(e))?;
+        plan.forget_return_site();
         let optimize = plan
             .optimization_refusal(None, ExecutionLimits::default(), false)
             .is_none();
@@ -244,8 +248,18 @@ impl Callee {
         };
         run.meter = meter;
         // Only the outermost call is named. A chain of thousands helps nobody.
-        result.map_err(|failure| {
+        result.map_err(|mut failure| {
+            // Only the comparison of the result has no place of its own. An
+            // expanded call reports that where the function is called.
+            let returned = failure.declaration.is_none();
+            if returned {
+                failure.declaration = step.origin.clone().map(Box::new);
+            }
             if caller.depth > 0 {
+                return failure.into();
+            }
+            if returned {
+                failure.call = step.origin.clone().map(Box::new);
                 return failure.into();
             }
             crate::composite::arrays::ArrayCall::at_scalar_call(
@@ -259,6 +273,19 @@ impl Callee {
 }
 
 impl Plan {
+    /// The step that compares the result has no place of its own, because each
+    /// call reports it at its own site.
+    fn forget_return_site(&mut self) {
+        let mut slot = self.outputs[0].1;
+        if let ScalarOp::Boundary(block) = &self.steps[slot - 1].op {
+            slot = block.result;
+        }
+        let step = &mut self.steps[slot - 1];
+        debug_assert!(matches!(step.op, ScalarOp::Ascribe(..) | ScalarOp::ToSeq));
+        step.origin = None;
+        step.call = None;
+    }
+
     /// Recursive functions reached from this plan. Their steps are not in it.
     pub(crate) fn recursive_functions(&self) -> impl Iterator<Item = &str> {
         self.recursive.iter().map(|function| function.name.as_str())

@@ -245,3 +245,182 @@ main(n: Int) → Int ← g(fold((t, _) ↦ One([t]), Leaf(7), range(0, n)))
         "{text}"
     );
 }
+
+/// A declared length in a result (bn-3jq2a). `CALL|OTHER` is the recursive
+/// call and what an ordinary function has in its place, so that the first
+/// input takes the same path through both.
+const LENGTHS: &[(&str, &str, &str)] = &[
+    (
+        "vector",
+        "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → {last(rest)|[0, 0]}\n  [] → [0, 0]\n",
+        "length(last(xs))",
+    ),
+    (
+        "tuple",
+        "last(xs) : Seq (Vec Int _) → (Int, Vec Int 2) ← match xs\n  [x] → (1, x)\n  [_, ..rest] → {last(rest)|(0, [0, 0])}\n  [] → (0, [0, 0])\n",
+        "length(last(xs).1)",
+    ),
+    (
+        "record",
+        "last(xs) : Seq (Vec Int _) → ⟨n: Int ∥ v: Vec Int 2⟩ ← match xs\n  [x] → ⟨n: 1 ∥ v: x⟩\n  [_, ..rest] → {last(rest)|⟨n: 0 ∥ v: [0, 0]⟩}\n  [] → ⟨n: 0 ∥ v: [0, 0]⟩\n",
+        "length(last(xs).v)",
+    ),
+    (
+        "option",
+        "last(xs) : Seq (Vec Int _) → Option (Int, Vec Int 2) ← match xs\n  [x] → Some((1, x))\n  [_, ..rest] → {last(rest)|None()}\n  [] → None()\n",
+        "match last(xs)\n    Some(p) → length(p.1)\n    None → 0",
+    ),
+    (
+        "items",
+        "same(xs) : Seq (Vec Int _) → Seq (Vec Int _) ← xs\nlast(xs) : Seq (Vec Int _) → Seq (Vec Int 2) ← match xs\n  [_] → same(xs)\n  [_, ..rest] → {last(rest)|[]}\n  [] → []\n",
+        "sum(map(length, last(xs)))",
+    ),
+    (
+        // `?` returns the error early, and the length is in the other case.
+        "propagated",
+        "g(x) : Vec Int _ → Result (Vec Int _) Int ← if length(x) = 9 then Err(1) else Ok(x)\nlast(xs) : Seq (Vec Int _) → Result (Vec Int 2) Int ← match xs\n  [x] → Ok(g(x)?)\n  [_, ..rest] → {last(rest)|Err(3)}\n  [] → Err(0)\n",
+        "match last(xs)\n    Ok(v) → length(v)\n    Err(e) → e",
+    ),
+    (
+        // Fails before `ensures` reads the result, which is false.
+        "ensures",
+        "last(xs: Seq (Vec Int _)) → Result (Vec Int 2) Int\n  spec\n    ensures not isOk(result)\n  ← match xs\n    [x] → Ok(x)\n    [_, ..rest] → {last(rest)|Err(3)}\n    [] → Err(0)\n",
+        "match last(xs)\n    Ok(v) → length(v)\n    Err(e) → e",
+    ),
+    (
+        "mutual",
+        "last(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → {next(rest)|[0, 0]}\n  [] → [0, 0]\nnext(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → {last(rest)|[0, 0]}\n  [] → [0, 0]\n",
+        "length(last(xs))",
+    ),
+];
+
+fn diagnostic(source: &str, input: &str) -> Result<String, serde_json::Value> {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.tes"), source).unwrap();
+    fs::write(dir.path().join("input"), input).unwrap();
+    let (ok, text) = tessera(dir.path(), &["run", "--json", "main.tes", "input"]);
+    if ok {
+        return Ok(text);
+    }
+    let mut failure: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for span in ["declaration", "call"] {
+        failure[span]["file"] = "main.tes".into();
+    }
+    Err(failure)
+}
+
+/// The source with the recursive calls, and with what replaces them.
+fn both(source: &str) -> [String; 2] {
+    [0, 1].map(|form| {
+        let mut parts = source.split(['{', '}']);
+        let mut text = parts.next().unwrap().to_owned();
+        while let Some(choice) = parts.next() {
+            text += choice.split('|').nth(form).unwrap();
+            text += parts.next().unwrap();
+        }
+        text
+    })
+}
+
+#[test]
+fn declared_lengths_are_compared_when_a_call_returns() {
+    for (name, functions, result) in LENGTHS {
+        let main = format!("main(xs) : Seq (Vec Int _) → Int ←\n  {result}\n");
+        let [recursive, ordinary] = both(&format!("{functions}{main}"));
+        let failure = diagnostic(&recursive, "[[[1]]]").unwrap_err();
+        let expected = "shape [1] does not match expected [2]";
+        assert_eq!(failure["message"], expected, "{name}: {failure}");
+        assert_eq!(failure["operation"], "type ascription", "{name}: {failure}");
+        assert_eq!(failure["class"], "precondition", "{name}: {failure}");
+        let call = result.find("last").unwrap() + 2;
+        let line = recursive
+            .lines()
+            .position(|line| line.starts_with("main"))
+            .unwrap()
+            + 2;
+        for span in ["declaration", "call"] {
+            assert_eq!(failure[span]["line"], line, "{name}: {failure}");
+            assert_eq!(failure[span]["start"], call, "{name}: {failure}");
+        }
+        assert_eq!(Err(failure), diagnostic(&ordinary, "[[[1]]]"), "{name}");
+
+        // The innermost call fails first, where it is written.
+        for deep in ["[[[9,9],[1]]]", "[[[9,9],[9,9],[9,9],[1]]]"] {
+            let failure = diagnostic(&recursive, deep).unwrap_err();
+            assert_eq!(failure["message"], expected, "{name}: {failure}");
+            let inner = failure["declaration"]["line"].as_u64().unwrap() as usize - 1;
+            let inner = recursive.lines().nth(inner).unwrap();
+            assert!(inner.contains("..rest] →"), "{name}: {failure}");
+            assert_eq!(failure["call"]["line"], line, "{name}: {failure}");
+            assert_eq!(failure["call"]["start"], call, "{name}: {failure}");
+        }
+        let good = diagnostic(&recursive, "[[[1,2]]]");
+        if *name == "ensures" {
+            let failure = good.unwrap_err();
+            assert_eq!(failure["message"], "postcondition was false", "{failure}");
+        } else {
+            assert_eq!(good, Ok("⟨result: 2⟩".into()), "{name}");
+            let deep = diagnostic(&recursive, "[[[1],[9],[1,2]]]");
+            assert_eq!(deep, Ok("⟨result: 2⟩".into()), "{name}");
+        }
+    }
+}
+
+#[test]
+fn declared_lengths_are_compared_in_callbacks_and_entries() {
+    let tree = |main: &str| {
+        format!(
+            "type Tree ← Leaf(Vec Int _) | Node(Seq Tree)\n\nf(t: Tree) → Vec Int 2 ← match t\n  Leaf(v) → v\n  Node(items) → map(f, items)[0]\n\nmain(xs: Seq (Vec Int _)) → Int ← {main}\n"
+        )
+    };
+    for (main, line, start) in [
+        ("length(f(Node([Node([Leaf(xs[0])])])))", 5, 22),
+        ("sum(map(x ↦ length(f(Leaf(x))), xs))", 7, 59),
+        ("sum(parMap(x ↦ length(f(Leaf(x))), xs))", 7, 62),
+    ] {
+        let source = tree(main);
+        let failure = diagnostic(&source, "[[[1]]]").unwrap_err();
+        assert_eq!(failure["message"], "shape [1] does not match expected [2]");
+        assert_eq!(failure["declaration"]["line"], line, "{main}: {failure}");
+        assert_eq!(failure["declaration"]["start"], start, "{main}: {failure}");
+        assert_eq!(failure["call"]["line"], 7, "{main}: {failure}");
+        assert_eq!(diagnostic(&source, "[[[1,2]]]"), Ok("⟨result: 2⟩".into()));
+    }
+
+    // A helper that calls the function is not named, as for an ordinary call.
+    let (_, last, _) = LENGTHS[0];
+    let helper = "h(xs) : Seq (Vec Int _) → Int ← length(last(xs))\nmain(xs) : Seq (Vec Int _) → Int ← 1 + h(xs)\n";
+    let [recursive, ordinary] = both(&format!("{last}{helper}"));
+    let failure = diagnostic(&recursive, "[[[1]]]").unwrap_err();
+    assert_eq!(failure["call"]["line"], 5, "{failure}");
+    assert_eq!(Err(failure), diagnostic(&ordinary, "[[[1]]]"));
+
+    // The entry itself reports its result, and a call to it the ascription.
+    let entry = "main(xs) : Seq (Vec Int _) → Vec Int 2 ← match xs\n  [x] → x\n  [_, ..rest] → main(rest)\n  [] → [0, 0]\n";
+    for (input, class) in [
+        ("[[[1]]]", "postcondition"),
+        ("[[[9,9],[1]]]", "precondition"),
+    ] {
+        let failure = diagnostic(entry, input).unwrap_err();
+        assert_eq!(failure["class"], class, "{failure}");
+    }
+}
+
+/// An expanded call has a step that compares the result. A recursive call has
+/// it too, and two more: the call, and entering the function.
+#[test]
+fn a_recursive_call_costs_two_steps_more() {
+    let source = "type Tree ← Leaf(Int) | Node(Seq Tree)\n\nf(t: Tree) → Int ← match t\n  Leaf(n) → n\n  Node(items) → {length(map(f, items))|0}\n\nmain(n: Int) → Int ← f(Leaf(n))\n";
+    let dir = tempfile::tempdir().unwrap();
+    let [recursive, ordinary] = both(source).map(|source| {
+        fs::write(dir.path().join("main.tes"), source).unwrap();
+        fs::write(dir.path().join("input"), "5").unwrap();
+        (1..100)
+            .find(|limit| {
+                let limit = format!("--max-work={limit}");
+                tessera(dir.path(), &["run", "main.tes", "input", &limit]).0
+            })
+            .unwrap()
+    });
+    assert_eq!(recursive, ordinary + 2);
+}

@@ -4053,7 +4053,8 @@ impl<'a> Parser<'a> {
     fn named_body(&mut self, entry: &str) -> Result<(), String> {
         let contracts = self.defs[entry].contracts.clone();
         self.scalar_contracts(contracts.clone(), None)?;
-        let arguments = (!contracts.is_empty()).then(|| self.names.clone());
+        let returns = self.linked_types.is_some_and(|types| types.returns);
+        let arguments = (returns || !contracts.is_empty()).then(|| self.names.clone());
         let body_start = self.graph.nodes.len();
         let body_site = self.token_span(self.pos);
         let mut value = self.body_expression(None)?;
