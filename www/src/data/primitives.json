@@ -901,6 +901,62 @@
   ]
  },
  {
+  "name": "unicodeUpper",
+  "glyphs": [],
+  "signature": "String → String",
+  "laws": [
+   "Backing primitive for std.text.upper: Unicode 18.0.0 default full uppercasing, without locale tailoring or normalization."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeIs",
+  "glyphs": [],
+  "signature": "(String, Rune) → Bool",
+  "laws": [
+   "Private std.text primitive: test a rune for a Unicode property: letter, upper, lower or space."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "intAnd",
+  "glyphs": [],
+  "signature": "(Int, Int) → Int",
+  "laws": [
+   "Private std.bits primitive: the bits set in both whole numbers."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "realCall",
+  "glyphs": [],
+  "signature": "(String, Real, Real) → Real",
+  "laws": [
+   "Private std.math primitive: exp, ln, power and the trigonometric functions. A function of one number reads only the second. A result that is not finite fails."
+  ],
+  "failures": [
+   "arithmetic"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "unicodeWords",
   "glyphs": [],
   "signature": "String → Seq String",
@@ -994,6 +1050,21 @@
   ]
  },
  {
+  "name": "regexSpans",
+  "glyphs": [],
+  "signature": "(Int, String, String) → Seq (Seq (Option (Int, Int)))",
+  "laws": [
+   "Private std.regex primitive: byte spans of the first matches, or of all for limit 0. An invalid pattern fails."
+  ],
+  "failures": [
+   "precondition"
+  ],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "realFromDecimal",
   "glyphs": [],
   "signature": "String → Option Real",
@@ -1012,6 +1083,19 @@
   "signature": "(String, String) → Seq String",
   "laws": [
    "Private std.text primitive: search and materialize pieces in one pass without copying a shrinking suffix."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
+  "name": "unicodeJoinLiteral",
+  "glyphs": [],
+  "signature": "(String, Seq String) → String",
+  "laws": [
+   "Private std.text primitive: join pieces in one pass without copying a growing prefix."
   ],
   "failures": [],
   "effects": [],
@@ -1174,9 +1258,9 @@
  {
   "name": "loopFuel",
   "glyphs": [],
-  "signature": "(S → Transition S, Int, S) → Result S S",
+  "signature": "(S → Transition S R, Int, S) → Result R S",
   "laws": [
-   "Call step at most fuel times. Stop(state) returns Ok(state); exhausting fuel returns Err(lastState)."
+   "Call step at most fuel times. Stop(result) returns Ok(result); exhausting fuel returns Err(lastState). The result may have another type than the state."
   ],
   "failures": [
    "precondition"
@@ -1189,9 +1273,9 @@
  {
   "name": "loopDecreasing",
   "glyphs": [],
-  "signature": "(Int → Transition Int, Int) → Int",
+  "signature": "(Int → Transition Int R, Int) → R",
   "laws": [
-   "Each Continue(next) requires 0 ≤ next < current. Stop(state) returns the result."
+   "Each Continue(next) requires 0 ≤ next < current. Stop(result) returns the result, of any type."
   ],
   "failures": [
    "precondition"
@@ -1392,9 +1476,9 @@
  {
   "name": "sortBy",
   "glyphs": [],
-  "signature": "(Seq K | Vec K _, Seq T | Vec T _) → Seq T | Vec T _",
+  "signature": "(T → K | Seq K | Vec K _, Seq T | Vec T _) → Seq T | Vec T _",
   "laws": [
-   "Stable ascending order by the explicit comparable key paired with each item."
+   "Stable ascending order by a comparable key: the result of a function, or the item at the same place in a sequence."
   ],
   "failures": [
    "precondition"

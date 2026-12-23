@@ -731,7 +731,7 @@ impl Plan {
         failure
     }
 
-    pub fn parse(source: &str) -> Result<(Graph, Self), ExecutionFailure> {
+    pub(crate) fn parse(source: &str) -> Result<(Graph, Self), Refusal> {
         let (line, name, sig) = types::signature(source).ok_or("missing array signature")?;
         let mut signatures = BTreeMap::new();
         let mut prefix = line;
@@ -752,7 +752,7 @@ impl Plan {
                 break;
             }
             let decl = calls::Signature::parse(ty, SourceSpan::line(i + 1, text))
-                .map_err(|e| format!("line {}: {e}", i + 1))?;
+                .map_err(|e| e.map_message(|e| format!("line {}: {e}", i + 1)))?;
             decl.check_helper_products()
                 .map_err(|e| format!("line {}: {e}", i + 1))?;
             if signatures.insert(helper, decl).is_some() {
@@ -1001,14 +1001,25 @@ impl Plan {
             };
             let mut d = match map_shape {
                 Some(shape) => shape,
-                None => infer(
-                    &mut op,
-                    &slots[node.source],
-                    &slots,
-                    inputs,
-                    !reshape_axes.is_empty(),
-                )
-                .map_err(|e| format!("line {}: {e}", node.line))?,
+                None => {
+                    // Scalars count the rows of an array of a higher rank.
+                    let rows = matches!(op, Length) && slots[node.source].len() > 1;
+                    infer(
+                        &mut op,
+                        &slots[node.source],
+                        &slots,
+                        inputs,
+                        !reshape_axes.is_empty(),
+                    )
+                    .map_err(|e| {
+                        let message = format!("line {}: {e}", node.line);
+                        if rows {
+                            Refusal::missing(message)
+                        } else {
+                            message.into()
+                        }
+                    })?
+                }
             };
             for axis in &mut d {
                 if let Some(known) = refined.get(axis) {
@@ -2217,10 +2228,12 @@ impl Program {
     /// Parse the tensor subset supported by the source-based execution service.
     pub fn parse_array(source: &str) -> Result<Option<Self>, String> {
         let code = crate::source::strip(source)?;
-        if !recognized(&code) || super::scalars::recognized(&code) {
+        if Evaluator::first(&code) != Evaluator::Array {
             return Ok(None);
         }
-        Self::parse(source).map(Some)
+        Self::parse_routed(source, Evaluator::Array)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 
     /// Run a typed tensor plan on a flat row-major JSON input.

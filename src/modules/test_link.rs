@@ -157,7 +157,14 @@ impl Project {
             test,
             requirements_only,
         };
-        let linked = self.lower_mode(start, reachable, false, false, false, Some(&entry))?;
+        let linked = self.lower_mode(
+            start,
+            reachable,
+            false,
+            false,
+            super::link::EntryAs::Declared,
+            Some(&entry),
+        )?;
         let plan = scalars::Plan::parse_integration(
             &linked.source,
             &linked.hosts,

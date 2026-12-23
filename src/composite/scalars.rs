@@ -239,7 +239,7 @@ impl Kind {
         }
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         Self::parse_in(text, 0, &BTreeMap::new(), &|_| None)
     }
 
@@ -1959,50 +1959,10 @@ fn host_value<T>(
     }
 }
 
-pub(crate) fn recognized(source: &str) -> bool {
+/// Whether the signature, or a record update in the body, needs this evaluator.
+pub(crate) fn declared(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
-        let mut ranked_map = None;
-        signature(sig)
-            || (interpreter_signature(sig) && source::has_record_update(source))
-            || (sig.split_once('→').is_some_and(|(args, _)| {
-                products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
-            }) && crate::syntax_tree::compound_symbols(source, source::scan(source).tokens)
-                .iter()
-                .skip_while(|token| &source[token.span.clone()] != "←")
-                .any(|token| {
-                    let word = &source[token.span.clone()];
-                    matches!(
-                        word,
-                        "stack"
-                            | "filter"
-                            | "equalEach"
-                            | "sortBy"
-                            | "distinct"
-                            | "tryFold"
-                            | "streamFrom"
-                            | "unfoldStream"
-                            | "mapStream"
-                            | "takeUpTo"
-                            | "unicodeWordFrequencies"
-                            | "cancelStream"
-                            | "parMap"
-                            | "parSum"
-                            | "mapErr"
-                            | "discard"
-                            | "Some"
-                            | "None"
-                            | "Ok"
-                            | "Err"
-                            | "for"
-                    ) || Repetition::named(word).is_some()
-                        || (word == "map"
-                            && !*ranked_map.get_or_insert_with(|| {
-                                super::arrays::prefers_ranked_map(source, sig)
-                            }))
-                        || Binary::comparison(word).is_some()
-                        || tables::TableOp::named(word)
-                            .is_some_and(|op| op != tables::TableOp::Frequencies)
-                }))
+        signature(sig) || (interpreter_signature(sig) && source::has_record_update(source))
     })
 }
 
@@ -2028,12 +1988,14 @@ pub(crate) fn signature(sig: &str) -> bool {
 
 pub(crate) fn interpreter_signature(sig: &str) -> bool {
     sig.split_once('→').is_some_and(|(args, result)| {
-        let known = |ty: &str| {
-            let erased = symbolic::without_names(ty);
-            Kind::parse(erased.as_deref().unwrap_or(ty)).is_some()
-        };
-        products::split(args, '×').all(known) && known(result)
+        products::split(args, '×').all(known_type) && known_type(result)
     })
+}
+
+/// Whether this evaluator has the type, whose extents may have names.
+pub(crate) fn known_type(ty: &str) -> bool {
+    let erased = symbolic::without_names(ty);
+    Kind::parse(erased.as_deref().unwrap_or(ty)).is_some()
 }
 
 pub(crate) fn has_repetition(body: &str) -> bool {

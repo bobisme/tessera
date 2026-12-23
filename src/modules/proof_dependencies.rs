@@ -42,7 +42,7 @@ impl Project {
     ) -> Result<(Graph, Vec<Application>), String> {
         let mut calls = vec![];
         let graph = crate::parse_calls(&linked.source, Some(&mut calls))
-            .map_err(|error| linked.diagnostic(error))?;
+            .map_err(|error| linked.diagnostic(error.into()))?;
         let entry = self.definition(start).ok_or("missing proof entry")?;
         let mut names = BTreeMap::new();
         let mut declarations = BTreeMap::new();

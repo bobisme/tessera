@@ -123,12 +123,23 @@ pub(super) struct Signature {
 }
 
 impl Signature {
-    pub fn parse(ty: &str, site: SourceSpan) -> Result<Self, String> {
+    pub fn parse(ty: &str, site: SourceSpan) -> Result<Self, Refusal> {
         let (args, result) = ty.split_once('→').ok_or("expected array inputs → output")?;
         let inputs = args
             .split('×')
-            .map(|s| shape(s, false))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|ty| {
+                shape(ty, false).map_err(|message| {
+                    // Arrays need a name or a number for every input extent.
+                    if ty.split([' ', ',', '[', ']']).any(|dim| dim == "_")
+                        && scalars::known_type(ty)
+                    {
+                        Refusal::missing(message)
+                    } else {
+                        message.into()
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
         if inputs.len() > 64 {
             return Err("expected at most 64 array inputs".into());
         }
@@ -146,13 +157,19 @@ impl Signature {
             }
         }
         let result = crate::products::parse_type(result)?.try_map(&mut |ty| {
-            let output = shape(ty, true)?;
+            let output = shape(ty, true).map_err(|message| {
+                if scalars::known_type(ty) {
+                    Refusal::MissingType(message.into())
+                } else {
+                    message.into()
+                }
+            })?;
             for dim in output.shape.iter().flat_map(|axis| axis.split('*')) {
                 if dim != "_" && dim.parse::<usize>().is_err() {
                     scope.use_symbol(dim, symbols::Kind::Nat, "result".into(), false)?;
                 }
             }
-            Ok::<_, String>(output)
+            Ok::<_, Refusal>(output)
         })?;
         Ok(Self {
             inputs,

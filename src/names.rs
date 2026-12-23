@@ -1690,7 +1690,7 @@ mod tests {
                 let Ok(linked) = crate::modules::Project::load(&path).and_then(|p| p.link()) else {
                     continue;
                 };
-                if !crate::composite::arrays::recognized(&linked.source) {
+                if linked.evaluator != crate::composite::evaluator::Evaluator::Array {
                     continue;
                 }
                 // Tests and definitions the entry does not use are not linked.
@@ -1699,7 +1699,8 @@ mod tests {
                         .filter_map(|line| Some(linked.origin(line)?.1))
                         .collect::<HashSet<_>>(),
                 );
-                crate::types::bindings(&linked.source)
+                linked
+                    .bindings()
                     .unwrap_or_default()
                     .into_iter()
                     .filter_map(|(name, line, ty)| Some((name, linked.origin(line)?.1, ty)))

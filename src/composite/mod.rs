@@ -1,5 +1,6 @@
 //! Mixed programs share the pipeline graph but cannot enter the selection verifier.
 use super::*;
+use evaluator::{Evaluator, Refusal};
 use std::fmt::Write;
 pub(crate) mod arrays;
 #[cfg(feature = "native-ir-trial")]
@@ -16,6 +17,7 @@ pub use arrays::{
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]
 mod discovery;
+pub(crate) mod evaluator;
 mod extract;
 mod fusion;
 mod native;
@@ -155,7 +157,7 @@ impl Program {
     }
 
     pub fn uses_typed_scalars(source: &str) -> bool {
-        scalars::recognized(source)
+        Evaluator::of(source) == Evaluator::Scalar
     }
     pub fn parse(source: &str) -> Result<Self, String> {
         Self::parse_with_failure(source).map_err(|e| e.to_string())
@@ -191,12 +193,62 @@ impl Program {
         trials: usize,
         budget: FoldBudget,
     ) -> Result<Self, crate::ExecutionFailure> {
-        let original = source;
-        let source = &crate::source::strip(&crate::modules::production_source(source))?;
-        if scalars::recognized(source) {
-            return Self::parse_linked_scalars(source, &Default::default(), budget);
+        let text = &crate::source::strip(&crate::modules::production_source(source))?;
+        let evaluator = Evaluator::first(text);
+        if evaluator == Evaluator::Scalar {
+            return Self::parse_linked_scalars(text, &Default::default(), budget);
         }
-        if arrays::recognized(source) {
+        let refusal = match Self::parse_graph(source, text, evaluator, library, trials) {
+            Err(refusal) if refusal.is_missing() && types::signature(text).is_some() => refusal,
+            parsed => return Ok(parsed?),
+        };
+        Ok(refusal.or_scalar(Self::parse_linked_scalars(
+            text,
+            &Default::default(),
+            budget,
+        ))?)
+    }
+
+    /// Why `evaluator` refuses this program, if it does. This only parses, because
+    /// the plans that [`Self::parse_graph`] derives never refuse a program.
+    pub(crate) fn refusal(source: &str, evaluator: Evaluator) -> Option<Refusal> {
+        let text = &crate::source::strip(&crate::modules::production_source(source)).ok()?;
+        if evaluator == Evaluator::Array {
+            return arrays::Plan::parse(text).err();
+        }
+        match Self::has_contract_graph(text) {
+            Ok(true) => Self::contracted(source).err().map(Refusal::from),
+            Ok(false) => types::parse(text).err(),
+            Err(message) => Some(message.into()),
+        }
+    }
+
+    /// Whether the interpreter's own frontend reads this vector program.
+    fn has_contract_graph(source: &str) -> Result<bool, String> {
+        Ok(
+            (crate::report_header(source) || !Self::uses_extensions(source))
+                && crate::parser::has_contract_header(source)?,
+        )
+    }
+
+    /// Compile a program for the vector graph or the array evaluator.
+    pub(crate) fn parse_routed(
+        source: &str,
+        evaluator: Evaluator,
+    ) -> Result<Self, crate::ExecutionFailure> {
+        let text = &crate::source::strip(&crate::modules::production_source(source))?;
+        let library = &mut CircuitLibrary::default();
+        Ok(Self::parse_graph(source, text, evaluator, library, 2048)?)
+    }
+
+    fn parse_graph(
+        original: &str,
+        source: &str,
+        evaluator: Evaluator,
+        library: &mut CircuitLibrary,
+        trials: usize,
+    ) -> Result<Self, Refusal> {
+        if evaluator == Evaluator::Array {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
             return Ok(Self {
@@ -210,10 +262,8 @@ impl Program {
                 scalars: None,
             });
         }
-        if (crate::report_header(source) || !Self::uses_extensions(source))
-            && crate::parser::has_contract_header(source)?
-        {
-            return Self::contracted(original);
+        if Self::has_contract_graph(source)? {
+            return Ok(Self::contracted(original)?);
         }
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);

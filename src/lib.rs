@@ -75,10 +75,13 @@ pub mod workflow_audit;
 pub mod workflow_events;
 use numeric::Binary;
 pub fn parse(source: &str) -> Result<Graph, String> {
-    parse_calls(source, None)
+    Ok(parse_calls(source, None)?)
 }
 
-fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
+fn parse_calls(
+    source: &str,
+    calls: Option<&mut Vec<parser::ModuleCall>>,
+) -> Result<Graph, composite::evaluator::Refusal> {
     parse_graph(source, calls, None)
 }
 
@@ -86,7 +89,7 @@ fn parse_graph(
     source: &str,
     calls: Option<&mut Vec<parser::ModuleCall>>,
     origins: Option<observe::Origins>,
-) -> Result<Graph, String> {
+) -> Result<Graph, composite::evaluator::Refusal> {
     let source = &source::strip(&modules::production_source(source))?;
     // General indexed programs still belong to the composite frontend.
     if source.contains('∑')

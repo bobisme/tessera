@@ -6,6 +6,7 @@ use super::composite::scalars::{
 };
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
+use crate::composite::evaluator::Refusal;
 use crate::modules::variants::LinkedTypes;
 use crate::modules::{HostOp, TaskOp};
 #[cfg(test)]
@@ -203,6 +204,9 @@ struct Parser<'a> {
     array_parameters: HashMap<&'a str, Vec<&'a str>>,
     array_expansions: Vec<ArrayExpansion>,
     array_failure: Option<crate::ExecutionFailure>,
+    /// Set with an error about a construct that only the scalar evaluator has.
+    /// The first error ends a parse, so this describes the one returned.
+    lacks_construct: std::cell::Cell<bool>,
     scalars: Option<usize>,
     scalar_result: Option<&'a str>,
     scalar_ops: Vec<ScalarOp>,
@@ -330,7 +334,7 @@ pub(crate) fn lower(
     source: &str,
     composite: bool,
     calls: Option<&mut Vec<ModuleCall>>,
-) -> Result<Graph, String> {
+) -> Result<Graph, Refusal> {
     Ok(lower_with_calls(source, composite, None, None, calls, None, None)?.graph)
 }
 
@@ -338,7 +342,7 @@ pub(crate) fn lower_integer(
     source: &str,
     calls: Option<&mut Vec<ModuleCall>>,
     origins: Option<crate::observe::Origins>,
-) -> Result<Graph, String> {
+) -> Result<Graph, Refusal> {
     Ok(lower_with_calls(source, false, None, None, calls, origins, None)?.graph)
 }
 
@@ -347,7 +351,7 @@ pub(crate) fn lower_arrays<'a>(
     arity: usize,
     integer: bool,
     signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
-) -> Result<ArrayLowering<'a>, crate::ExecutionFailure> {
+) -> Result<ArrayLowering<'a>, Refusal> {
     let (mut parser, header) = tokens(source, true, Some(arity), None)?;
     if !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
@@ -355,7 +359,10 @@ pub(crate) fn lower_arrays<'a>(
     parser.array_signatures = signatures;
     parser.array_int = integer;
     if let Err(message) = parser.checked_program() {
-        return Err(parser.array_failure.unwrap_or_else(|| message.into()));
+        return Err(match parser.array_failure {
+            Some(failure) => failure.into(),
+            None => parser.refusal(message),
+        });
     }
     Ok(ArrayLowering {
         graph: parser.graph,
@@ -415,14 +422,16 @@ fn lower_with_calls<'a>(
     calls: Option<&mut Vec<ModuleCall>>,
     origins: Option<crate::observe::Origins>,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
-) -> Result<Parser<'a>, String> {
+) -> Result<Parser<'a>, Refusal> {
     let (mut parser, header) = tokens(source, composite, arrays, scalars)?;
     parser.hosts = hosts;
     parser.graph.observation_origins = origins;
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
-    parser.checked_program()?;
+    if let Err(message) = parser.checked_program() {
+        return Err(parser.refusal(message));
+    }
     parser.graph.set_source_spans(source);
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
@@ -468,7 +477,7 @@ fn tokens(
     composite: bool,
     arrays: Option<usize>,
     scalars: Option<usize>,
-) -> Result<(Parser<'_>, Headers<'_>), String> {
+) -> Result<(Parser<'_>, Headers<'_>), Refusal> {
     let scanned = source::execution_tokens(source, scalars.is_some())?;
     let scanned = source::inline_interpolations(source, scanned);
     let scanned = crate::syntax_tree::compound_symbols(source, scanned);
@@ -605,6 +614,7 @@ fn tokens(
         array_parameters: HashMap::new(),
         array_expansions: vec![],
         array_failure: None,
+        lacks_construct: Default::default(),
         scalars,
         scalar_result: None,
         scalar_ops: vec![],
@@ -1036,9 +1046,10 @@ impl<'a> Parser<'a> {
             self.pipeline()?
         };
         if self.pos != body.end {
-            return Err(format!(
-                "line {}: unexpected token in lambda body",
-                self.current().1
+            let (token, line) = self.current();
+            return Err(self.unexpected(
+                token,
+                format!("line {line}: unexpected token in lambda body"),
             ));
         }
         let propagates = self.scalar_propagates;
@@ -1438,6 +1449,29 @@ impl<'a> Parser<'a> {
             ScalarOp::Ascribe(ty.text.clone(), boundary),
             site.clone(),
         )
+    }
+
+    /// Mark an error about a construct that only the scalar evaluator has.
+    fn missing(&self, message: String) -> String {
+        self.lacks_construct.set(self.scalars.is_none());
+        message
+    }
+
+    /// An error at a token that no rule reads. Comparisons are scalar syntax.
+    fn unexpected(&self, token: &str, message: String) -> String {
+        if ScalarOp::comparison(token, 0).is_some() {
+            self.missing(message)
+        } else {
+            message
+        }
+    }
+
+    fn refusal(&self, message: String) -> Refusal {
+        if self.lacks_construct.get() {
+            Refusal::missing(message)
+        } else {
+            message.into()
+        }
     }
 
     /// Parse the program. An error inside a helper also names its call, which
@@ -2019,10 +2053,10 @@ impl<'a> Parser<'a> {
     fn for_expression(&mut self, start: usize) -> Result<Operand, String> {
         let site = self.token_span(start);
         if self.scalars.is_none() {
-            return Err(format!(
+            return Err(self.missing(format!(
                 "line {}: for needs an explicit CPU interpreter signature",
                 site.line
-            ));
+            )));
         }
         if self.control_suite_depth == 64 {
             return Err(format!("line {}: for nesting is too deep", site.line));
@@ -2199,9 +2233,12 @@ impl<'a> Parser<'a> {
         if self.eat(token) {
             Ok(())
         } else {
-            Err(self
-                .lost_lambda()
-                .unwrap_or_else(|| format!("line {line}: expected {token}, found '{found}'")))
+            Err(self.lost_lambda().unwrap_or_else(|| {
+                self.unexpected(
+                    found,
+                    format!("line {line}: expected {token}, found '{found}'"),
+                )
+            }))
         }
     }
 
@@ -2229,11 +2266,17 @@ impl<'a> Parser<'a> {
                 && self.scalars.is_none()
                 && name.starts_with(|c: char| c.is_ascii_digit())
             {
-                return Err(format!(
+                return Err(self.missing(format!(
                     "line {line}: the number {name} needs a function with declared types, such as f(xs: Seq Int) → Int"
-                ));
+                )));
             }
-            return Err(format!("line {line}: expected a name, found '{name}'"));
+            let message = format!("line {line}: expected a name, found '{name}'");
+            // Only the scalar evaluator has list literals.
+            return Err(if name == "[" {
+                self.missing(message)
+            } else {
+                message
+            });
         }
         self.pos += 1;
         Ok(name)
@@ -2422,9 +2465,9 @@ impl<'a> Parser<'a> {
 
     fn if_atom(&mut self, start: usize, line: usize) -> Result<Operand, String> {
         if self.scalars.is_none() {
-            return Err(format!(
+            return Err(self.missing(format!(
                 "line {line}: if needs a scalar entry signature and a scalar Bool condition"
-            ));
+            )));
         }
         let condition = self.pipeline()?;
         self.expect("then")?;
@@ -2781,9 +2824,9 @@ impl<'a> Parser<'a> {
             }
         } else if name == "where" && !self.defs.contains_key(name) {
             if self.scalars.is_none() {
-                return Err(format!(
+                return Err(self.missing(format!(
                     "line {line}: where currently needs a scalar entry signature"
-                ));
+                )));
             }
             self.expect("(")?;
             let condition = self.pipeline()?;
@@ -2930,7 +2973,7 @@ impl<'a> Parser<'a> {
         } else {
             return Err(match crate::modules::std_alternative(name) {
                 Some(hint) => format!("line {line}: {hint}"),
-                None => format!("line {line}: unknown binding {name}"),
+                None => self.missing(format!("line {line}: unknown binding {name}")),
             });
         };
         Ok(id)
@@ -3409,7 +3452,9 @@ impl<'a> Parser<'a> {
                     stage.line
                 ));
             }
-            None => return Err(format!("line {}: unknown stage {name}", stage.line)),
+            None => {
+                return Err(self.missing(format!("line {}: unknown stage {name}", stage.line)));
+            }
         };
         let span = self.flowing_span(input_start, start);
         self.application(callee, actuals, Some((input, span)), start, restriction)
@@ -4069,11 +4114,11 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: {name} is not a function"));
             }
             if extra == "[" && self.scalars.is_none() && self.pos > 0 {
-                return Err(format!(
+                return Err(self.missing(format!(
                     "line {line}: cannot read one item of a Vec here; declare the input as a Seq, such as `Seq Real`"
-                ));
+                )));
             }
-            return Err(format!("line {line}: unexpected '{extra}'"));
+            return Err(self.unexpected(extra, format!("line {line}: unexpected '{extra}'")));
         }
         Ok(())
     }

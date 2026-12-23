@@ -138,11 +138,4 @@ fn index_errors_say_what_to_write() {
         half.contains("divide whole numbers with quotient(a, b)"),
         "{half}"
     );
-    for element in ["Real", "Int"] {
-        let item = run(
-            &format!("main(xs) : Vec {element} n → {element} ← xs[1]"),
-            "1 2",
-        );
-        assert!(item.contains("declare the input as a Seq"), "{item}");
-    }
 }

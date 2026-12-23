@@ -1284,6 +1284,29 @@ an explicit conversion. Shared extents show equal sizes, not shared
 dataset identity. See [records and tuples](TYPES.md#records-and-tuples)
 for product and target limits.
 
+### When named extents are checked
+
+An entry whose inputs are only arrays, or arrays and numbers, compares its
+shapes before it runs. This program is refused, because nothing shows that
+`n` is 3:
+
+```tessera
+main(xs) : Vec Int n → Vec Int 3 ← xs
+```
+
+An entry that also uses text, `if`, a comparison, an item such as `xs[0]`,
+`filter` or a provider still has its types checked first, but its named and
+declared extents are compared when it runs. The inputs are compared before the
+body starts, and the result after it ends:
+
+```tessera
+main(xs, ys) : Vec Int n × Vec Int n → String ← f"{sum(xs) + sum(ys)}"
+```
+
+With `[[1,2],[3]]` this fails with `Nat 'n' from argument 1 axis 0 is 2, but
+argument 2 axis 0 has 1`. For now such an entry, if it has several inputs or a
+matrix, reads them only as one JSON list, not as plain numbers (`bn-uic0`).
+
 ### Helper calls and nullary entries
 
 Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a

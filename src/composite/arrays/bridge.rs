@@ -42,7 +42,7 @@ impl ArrayCall {
             )
         })?;
         let (_, plan) =
-            Plan::parse(&source).map_err(|e| linked.execution_failure(e).to_string())?;
+            Plan::parse(&source).map_err(|e| linked.execution_failure(e.into()).to_string())?;
         Ok(Self {
             name: name.into(),
             linked,

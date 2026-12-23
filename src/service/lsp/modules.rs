@@ -69,7 +69,7 @@ fn types(
         let ty = signature.trim_start_matches(':').trim().to_owned();
         found.push((def.name.text.clone(), def.name.line + 1, ty));
     }
-    let values = tessera::types::bindings(&linked.source).unwrap_or_default();
+    let values = linked.bindings().unwrap_or_default();
     found.extend(values.into_iter().filter_map(|(name, line, ty)| {
         let (origin, line) = linked.origin(line)?;
         (origin == file).then_some((name, line, ty))
@@ -347,12 +347,7 @@ impl Server {
                             bindings.push(found);
                         }
                     }
-                    for (line, what) in
-                        tessera::types::failure_sites_at_calls(&linked.source, &|name| {
-                            linked.source_name(name).unwrap_or(name).to_owned()
-                        })
-                        .unwrap_or_default()
-                    {
+                    for (line, what) in linked.failure_sites_at_calls().unwrap_or_default() {
                         if let Some((file, original)) = linked.origin(line)
                             && file == entry
                             && let Some(at) = original.checked_sub(1)

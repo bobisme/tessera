@@ -20,6 +20,7 @@
 //! [`strip`] removes comments and keeps every line in place, so line numbers
 //! in diagnostics and editor positions refer to the text the author wrote.
 
+use crate::composite::evaluator::Refusal;
 use std::{fmt, ops::Range};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
@@ -534,10 +535,10 @@ pub(crate) fn check(scan: &Scan) -> Result<(), String> {
 
 /// Tokens for execution frontends without support for text values.
 pub(crate) fn runtime_tokens(source: &str) -> Result<Vec<Token>, String> {
-    execution_tokens(source, false)
+    Ok(execution_tokens(source, false)?)
 }
 
-pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<Token>, String> {
+pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<Token>, Refusal> {
     let mut scanned = scan(source);
     check(&scanned)?;
     for token in &scanned.tokens {
@@ -550,11 +551,11 @@ pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<To
             }
             _ => continue,
         };
-        return Err(format!(
+        return Err(Refusal::missing(format!(
             "line {}:{}: {message}",
             token.line + 1,
             token.column + 1
-        ));
+        )));
     }
     scanned
         .tokens

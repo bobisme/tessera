@@ -584,7 +584,7 @@ fn compiler_facts(
     }
     if let Ok((signature, _)) = types::interface_type(&linked.source) {
         out.add(Kind::Type, site.clone(), redact(&signature));
-        if let Ok(checks) = types::failure_sites(&linked.source) {
+        if let Ok(checks) = linked.failure_sites() {
             for (line, check) in checks {
                 if let Some(anchor) = linked.observation_fragment(line)
                     && anchor.file == site.file

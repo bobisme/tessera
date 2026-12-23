@@ -3,6 +3,7 @@
 use super::*;
 use crate::products::Layout;
 use crate::symbols::{Extents, Term};
+use composite::evaluator::{Evaluator, Refusal};
 use composite::stages::Stage;
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -84,13 +85,13 @@ pub(crate) fn signature(source: &str) -> Option<(usize, &str, &str)> {
     Some((i + 1, name.trim(), ty.trim()))
 }
 
-pub(crate) fn parse(source: &str) -> Result<(Graph, Input), String> {
+pub(crate) fn parse(source: &str) -> Result<(Graph, Input), Refusal> {
     parse_calls(source, None)
 }
 pub(crate) fn parse_calls(
     source: &str,
     calls: Option<&mut Vec<parser::ModuleCall>>,
-) -> Result<(Graph, Input), String> {
+) -> Result<(Graph, Input), Refusal> {
     let source = &source::strip(&crate::modules::production_source(source))?;
     let Some((line, name, ty)) = signature(source) else {
         return Ok((parser::lower(source, true, calls)?, Input::default()));
@@ -103,9 +104,7 @@ pub(crate) fn parse_calls(
         .and_then(|s| s.split(['(', '←']).next())
         .map(str::trim);
     if entry != Some(name) {
-        return Err(format!(
-            "line {line}: signature must name the entry function"
-        ));
+        return Err(format!("line {line}: signature must name the entry function").into());
     }
     let (arg, result) = ty
         .split_once('→')
@@ -124,7 +123,9 @@ pub(crate) fn parse_calls(
         },
         len: match *dim {
             "n" => None,
-            n => Some(source::natural(n).map_err(|_| "expected n or a fixed length")?),
+            n => Some(
+                source::natural(n).map_err(|_| Refusal::missing("expected n or a fixed length"))?,
+            ),
         },
     };
     let mut graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
@@ -503,11 +504,22 @@ pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, Stri
 /// The inferred type of each named value: (name, one-based declaration
 /// line, type). A helper inlined at calls with different types lists each.
 pub fn bindings(source: &str) -> Result<Vec<(String, usize, String)>, String> {
+    bindings_of(source, Evaluator::of(source), || {
+        composite::Program::parse_with_failure(source)
+    })
+}
+
+/// [`bindings`] of a source whose evaluator is known.
+pub(crate) fn bindings_of(
+    source: &str,
+    evaluator: Evaluator,
+    compile: impl FnOnce() -> Result<composite::Program, crate::ExecutionFailure>,
+) -> Result<Vec<(String, usize, String)>, String> {
     let program;
     let parsed;
     let (labels, g): (Vec<String>, &Graph) =
-        if composite::arrays::recognized(source) || composite::scalars::recognized(source) {
-            program = composite::Program::parse(source)?;
+        if evaluator != Evaluator::Vector {
+            program = compile().map_err(|e| e.to_string())?;
             program.typed_labels().ok_or("missing typed plan")?
         } else {
             let (g, input) = if composite::Program::uses_extensions(source) {
@@ -627,7 +639,7 @@ fn slot(g: &Graph, id: usize, depth: usize) -> String {
 /// A check inside an inlined helper stays on the helper's line; see
 /// [`failure_sites_at_calls`] to report it where the helper is called.
 pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
-    sites(source, None)
+    sites(source, Evaluator::of(source), None)
 }
 
 /// [`failure_sites`], with each check inside an inlined helper reported at
@@ -638,14 +650,15 @@ pub fn failure_sites_at_calls(
     source: &str,
     name: &dyn Fn(&str) -> String,
 ) -> Result<Vec<(usize, String)>, String> {
-    sites(source, Some(name))
+    sites(source, Evaluator::of(source), Some(name))
 }
 
-fn sites(
+pub(crate) fn sites(
     source: &str,
+    evaluator: Evaluator,
     at_calls: Option<&dyn Fn(&str) -> String>,
 ) -> Result<Vec<(usize, String)>, String> {
-    if composite::arrays::recognized(source) || composite::scalars::recognized(source) {
+    if evaluator != Evaluator::Vector {
         return Ok(vec![]);
     }
     let mut calls = vec![];
@@ -691,11 +704,21 @@ pub fn describe(source: &str) -> Result<String, String> {
 }
 
 pub fn describe_with_failure(source: &str) -> Result<String, crate::ExecutionFailure> {
-    if composite::scalars::recognized(source) {
-        return Ok(composite::Program::parse_with_failure(source)?.explain());
-    }
-    if composite::arrays::recognized(source) {
-        return Ok(composite::Program::parse_with_failure(source)?.array_types()?);
+    describe_of(source, Evaluator::of(source), || {
+        composite::Program::parse_with_failure(source)
+    })
+}
+
+/// [`describe_with_failure`] of a source whose evaluator is known.
+pub(crate) fn describe_of(
+    source: &str,
+    evaluator: Evaluator,
+    compile: impl FnOnce() -> Result<composite::Program, crate::ExecutionFailure>,
+) -> Result<String, crate::ExecutionFailure> {
+    match evaluator {
+        Evaluator::Scalar => return Ok(compile()?.explain()),
+        Evaluator::Array => return Ok(compile()?.array_types()?),
+        Evaluator::Vector => {}
     }
     let (signature, report) = vector_type_report(source)?;
     let mut text = signature;

@@ -76,7 +76,7 @@ impl Project {
         }
         let linked = self.lower(start, reachable, false, true)?;
         let graph = crate::parser::lower_integer(&linked.source, None, None)
-            .map_err(|e| linked.diagnostic(e))?;
+            .map_err(|e| linked.diagnostic(e.into()))?;
         graph.admit(input).map_err(|e| linked.diagnostic(e))?;
         let slot = graph
             .outputs

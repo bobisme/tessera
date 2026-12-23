@@ -4,6 +4,7 @@ use super::variants::LinkedTypes;
 use super::{
     Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
 };
+use crate::composite::evaluator::{Evaluator, Refusal};
 use crate::composite::scalars::{self, TypeNames, recursion::Function};
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
@@ -73,6 +74,19 @@ pub struct Linked {
     pub(super) hosts: BTreeMap<String, HostOp>,
     pub(super) package_grants: Vec<EffectGrants>,
     pub(crate) linked_types: Option<LinkedTypes>,
+    /// The evaluator that runs this program, on every backend.
+    pub(crate) evaluator: Evaluator,
+}
+
+/// How to link an entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryAs {
+    /// For the evaluator that its signature and body select.
+    Declared,
+    /// For the array evaluator, as a helper that a scalar entry calls.
+    Ranked,
+    /// For the scalar evaluator, whatever its signature.
+    Scalar,
 }
 
 /// A resolved, type-checked scalar plan with explicit host dispatch.
@@ -433,6 +447,7 @@ impl Linked {
     pub fn standalone(file: &std::path::Path, source: String) -> Self {
         Self {
             helpers: BTreeMap::new(),
+            evaluator: Evaluator::of(&source),
             source,
             origins: vec![],
             standalone: Some(file.into()),
@@ -466,8 +481,7 @@ impl Linked {
 
     pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
-        if self.hosts.is_empty() && !self.requires_linked_scalars() && !scalars::recognized(&source)
-        {
+        if self.evaluator != Evaluator::Scalar {
             return Err(ExecutionFailure::unsupported_target(
                 "entry",
                 "simulation",
@@ -517,14 +531,41 @@ impl Linked {
         if self.has_host_calls() {
             return Err("ordered host effects require an explicit provider".into());
         }
-        match &self.linked_types {
-            Some(types) => crate::composite::Program::parse_linked_scalars(
+        match self.evaluator {
+            Evaluator::Scalar => crate::composite::Program::parse_linked_scalars(
                 &self.source,
-                types,
+                self.linked_types
+                    .as_ref()
+                    .unwrap_or(&LinkedTypes::default()),
                 scalars::FoldBudget::default(),
             ),
-            None => crate::composite::Program::parse_with_failure(&self.source),
+            evaluator => crate::composite::Program::parse_routed(&self.source, evaluator),
         }
+    }
+
+    /// The inferred type of each named value, as [`crate::types::bindings`].
+    pub fn bindings(&self) -> Result<Vec<(String, usize, String)>, String> {
+        crate::types::bindings_of(&self.source, self.evaluator, || {
+            self.composite_program_with_failure()
+        })
+    }
+
+    /// The types of the program, as [`crate::types::describe_with_failure`].
+    pub fn describe_types(&self) -> Result<String, ExecutionFailure> {
+        crate::types::describe_of(&self.source, self.evaluator, || {
+            self.composite_program_with_failure()
+        })
+    }
+
+    /// Where the program can still fail, as [`crate::types::failure_sites`].
+    pub fn failure_sites(&self) -> Result<Vec<(usize, String)>, String> {
+        crate::types::sites(&self.source, self.evaluator, None)
+    }
+
+    /// As [`crate::types::failure_sites_at_calls`], with the authored names.
+    pub fn failure_sites_at_calls(&self) -> Result<Vec<(usize, String)>, String> {
+        let name = |name: &str| self.source_name(name).unwrap_or(name).to_owned();
+        crate::types::sites(&self.source, self.evaluator, Some(&name))
     }
 
     pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
@@ -1098,13 +1139,12 @@ impl Project {
         if !reachable.iter().any(|target| host_op(target).is_some()) {
             return Ok(false);
         }
-        let repetition = self.reaches_repetition(reachable);
-        Ok(has_scalar_signature(
-            &self.with_expanded_signature(entry, main)?,
-            repetition
-                || self.reaches_record_update(reachable)
-                || self.reaches_sequence_input(reachable),
-        ) || self.uses_nominal_types(reachable, &self.nominal_names())?
+        // Only the scalar evaluator has effects, so any signature selects it.
+        Ok(!self
+            .with_expanded_signature(entry, main)?
+            .signature
+            .is_empty()
+            || self.uses_nominal_types(reachable, &self.nominal_names())?
             || self.uses_secret_types(reachable)?)
     }
 
@@ -1192,7 +1232,40 @@ impl Project {
         check_helpers: bool,
         completions: bool,
     ) -> Result<Linked, String> {
-        self.lower_mode(start, reachable, check_helpers, completions, false, None)
+        let link = |entry_as| {
+            let (start, reachable) = (start.clone(), reachable.clone());
+            self.lower_mode(start, reachable, check_helpers, completions, entry_as, None)
+        };
+        let signed = self
+            .definition(&start)
+            .is_some_and(|def| !def.signature.is_empty());
+        if completions || !signed {
+            return Ok(link(EntryAs::Declared)?);
+        }
+        if reachable.iter().any(|target| host_op(target).is_some()) {
+            return Ok(link(EntryAs::Scalar)?);
+        }
+        let linked = link(EntryAs::Declared);
+        let refusal = match &linked {
+            Ok(linked) if linked.evaluator != Evaluator::Scalar => {
+                crate::composite::Program::refusal(&linked.source, linked.evaluator)
+            }
+            _ => None,
+        };
+        // Compiling the chosen program reports its own refusal.
+        let moves = |refusal: &Refusal, scalar: &Linked| match refusal {
+            Refusal::Missing(_) => scalar.scalar_plan().is_ok(),
+            Refusal::MissingType(_) => true,
+            Refusal::Wrong(_) => false,
+        };
+        if let Some(refusal) = refusal.as_ref().or(linked.as_ref().err())
+            && refusal.is_missing()
+            && let Ok(scalar) = link(EntryAs::Scalar)
+            && moves(refusal, &scalar)
+        {
+            return Ok(scalar);
+        }
+        Ok(linked?)
     }
 
     /// Link `start` and what it reaches. A test case is not a definition of
@@ -1203,16 +1276,16 @@ impl Project {
         reachable: BTreeSet<Target>,
         check_helpers: bool,
         completions: bool,
-        ranked_entry: bool,
+        entry_as: EntryAs,
         test: Option<&super::test_link::TestEntry<'_>>,
-    ) -> Result<Linked, String> {
+    ) -> Result<Linked, Refusal> {
         let mut recursive = BTreeMap::new();
         let mut linked = self.lower_group(
             start,
             reachable,
             check_helpers,
             completions,
-            ranked_entry,
+            entry_as,
             test,
             &mut recursive,
         )?;
@@ -1234,6 +1307,7 @@ impl Project {
         &self,
         target: &Target,
         result: &str,
+        entry_as: EntryAs,
         recursive: &mut BTreeMap<Target, Arc<Function>>,
     ) -> Result<Arc<Function>, String> {
         if let Some(function) = recursive.get(target) {
@@ -1248,7 +1322,7 @@ impl Project {
             reachable,
             false,
             false,
-            false,
+            entry_as,
             None,
             recursive,
         )?;
@@ -1263,11 +1337,12 @@ impl Project {
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
         completions: bool,
-        ranked_entry: bool,
+        entry_as: EntryAs,
         test: Option<&super::test_link::TestEntry<'_>>,
         recursive: &mut BTreeMap<Target, Arc<Function>>,
-    ) -> Result<Linked, String> {
+    ) -> Result<Linked, Refusal> {
         let entry = start.module.clone();
+        let ranked_entry = entry_as == EntryAs::Ranked;
         let names = self.nominal_names();
         let test_entry = test
             .map(|test| self.with_linked_signature(&entry, &test.definition, &names))
@@ -1307,7 +1382,8 @@ impl Project {
                 "{}:{}: symbolic Type and Identity require a helper called from a concrete entry",
                 entry.display(),
                 main.name.line + 1
-            ));
+            )
+            .into());
         }
         if main.takes_function() {
             return Err(format!(
@@ -1315,15 +1391,19 @@ impl Project {
                 entry.display(),
                 main.name.line + 1,
                 main.name.text
-            ));
+            )
+            .into());
         }
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
         let scalar_signature = !ranked_entry
             && (test.is_some()
                 || classified
                 || has_scalar_signature(main, repetition || record_update));
+        // An array signature on the scalar evaluator.
+        let moved = entry_as == EntryAs::Scalar && !scalar_signature;
+        let scalar_signature = scalar_signature || moved;
         let linked_scalar = classified || scalar_signature && repetition;
-        let scalar_record_update = scalar_signature && record_update;
+        let scalar_record_update = scalar_signature && record_update || moved;
         if (!scalar_signature || completions)
             && let Some(target) = reachable.iter().find(|target| self.is_recursive(target))
         {
@@ -1333,7 +1413,8 @@ impl Project {
                 target.module.display(),
                 name.line + 1,
                 name.text
-            ));
+            )
+            .into());
         }
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = ranked_entry
@@ -1390,7 +1471,8 @@ impl Project {
                     return Err(format!(
                         "{}: linked scalar execution does not support contracts or completion analysis",
                         loc()
-                    ));
+                    )
+                    .into());
                 }
                 if (target == &start
                     || (linked_scalar
@@ -1401,7 +1483,8 @@ impl Project {
                     return Err(format!(
                         "{}: linked scalar execution requires an explicit signature",
                         loc()
-                    ));
+                    )
+                    .into());
                 }
                 continue;
             }
@@ -1416,7 +1499,8 @@ impl Project {
                 return Err(format!(
                     "{}: completion analysis requires pure untyped integer-vector bodies and uncontracted implemented helpers",
                     loc()
-                ));
+                )
+                .into());
             }
             if completions && def.is_hole() && target != &start {
                 continue;
@@ -1425,7 +1509,8 @@ impl Project {
                 return Err(format!(
                     "{}: product parameters require a call within a checked integer-vector entry",
                     loc()
-                ));
+                )
+                .into());
             }
             if !def.signature.is_empty()
                 && def.vector_signature()?.is_none()
@@ -1445,12 +1530,13 @@ impl Project {
                         "{}: '{caller}' needs a signature here, because it uses '{}', which has one",
                         start.module.display(),
                         def.name.text
-                    ));
+                    )
+                    .into());
                 }
-                return Err(format!(
+                return Err(Refusal::missing(format!(
                     "{}: execution of module signatures and contracts is not supported yet",
                     loc()
-                ));
+                )));
             }
             if target == &start
                 && def.parameters.as_ref().is_some_and(Vec::is_empty)
@@ -1459,7 +1545,8 @@ impl Project {
                 return Err(format!(
                     "{}: nullary execution is unsupported; main() takes no implicit input",
                     loc()
-                ));
+                )
+                .into());
             }
             if def.parameters.as_ref().is_some_and(|p| p.len() > 1)
                 && !(array_signature && target == &start)
@@ -1470,7 +1557,8 @@ impl Project {
                 return Err(format!(
                     "{}: module execution currently requires unary definitions",
                     loc()
-                ));
+                )
+                .into());
             }
         }
         // Use a fresh prefix so even unresolved source tokens cannot capture
@@ -1536,7 +1624,8 @@ impl Project {
                     result,
                     &types.names,
                 )?;
-                let function = self.recursive_function(target, &helper.result.text, recursive)?;
+                let function =
+                    self.recursive_function(target, &helper.result.text, entry_as, recursive)?;
                 types.recursive.insert(ids[target].clone(), function);
                 types.helpers.insert(ids[target].clone(), helper);
             }
@@ -1573,13 +1662,21 @@ impl Project {
                                 || def.effects.as_ref().is_some_and(|e| !e.is_empty())
                         });
                         let call = if pure {
-                            self.lower_mode(target.clone(), reachable, false, false, true, None)
-                                .and_then(|linked| {
-                                    crate::composite::arrays::ArrayCall::compile(
-                                        &signatures[target].name.text,
-                                        linked,
-                                    )
-                                })
+                            self.lower_mode(
+                                target.clone(),
+                                reachable,
+                                false,
+                                false,
+                                EntryAs::Ranked,
+                                None,
+                            )
+                            .map_err(String::from)
+                            .and_then(|linked| {
+                                crate::composite::arrays::ArrayCall::compile(
+                                    &signatures[target].name.text,
+                                    linked,
+                                )
+                            })
                         } else {
                             Err(format!(
                                 "{}:{}: crossing into array helper '{}' requires a pure graph without contracts",
@@ -1601,7 +1698,7 @@ impl Project {
                                     .chain([result.as_str()])
                                     .all(|ty| scalars::validate_type(ty, &types.names).is_ok());
                                 if !scalar_signature {
-                                    return Err(error);
+                                    return Err(error.into());
                                 }
                             }
                         }
@@ -1649,6 +1746,7 @@ impl Project {
                 .filter_map(|(target, id)| Some((id.clone(), host_op(target)?)))
                 .collect(),
             linked_types,
+            evaluator: Evaluator::default(),
             package_grants: self.provider_restrictions(order.iter()),
         };
         if array_signature {
@@ -1679,7 +1777,8 @@ impl Project {
                         "{}:{}: typed array helpers require a pure signature without a spec",
                         target.module.display(),
                         def.name.line + 1
-                    ));
+                    )
+                    .into());
                 }
                 let (input, result) = def.signature_parts().unwrap();
                 out.push(
@@ -1801,6 +1900,11 @@ impl Project {
                 .map(|(line, origin)| (line + 1, origin.fragment.clone()))
                 .collect();
         }
+        out.evaluator = if scalar_signature {
+            Evaluator::Scalar
+        } else {
+            Evaluator::first(&out.source)
+        };
         if completions || scalar_signature {
             return Ok(out);
         }
@@ -1819,17 +1923,20 @@ impl Project {
                     "{}:{}: vector signature cannot cross into an array-only operation",
                     entry.display(),
                     main.name.line + 1
-                ));
+                )
+                .into());
             }
             let mut calls = vec![];
             let capture = (!typed_helpers.is_empty()).then_some(&mut calls);
             let (graph, input) = if !crate::report_header(&out.source)
                 && crate::composite::Program::uses_extensions(&out.source)
             {
-                crate::types::parse_calls(&out.source, capture).map_err(|e| out.diagnostic(e))?
+                crate::types::parse_calls(&out.source, capture)
+                    .map_err(|e| e.map_message(|e| out.diagnostic(e)))?
             } else {
                 (
-                    crate::parse_calls(&out.source, capture).map_err(|e| out.diagnostic(e))?,
+                    crate::parse_calls(&out.source, capture)
+                        .map_err(|e| e.map_message(|e| out.diagnostic(e)))?,
                     crate::types::Input::default(),
                 )
             };
@@ -1842,7 +1949,8 @@ impl Project {
                 // specialization at this call site.
                 let product = def.product_input()?;
                 if check_helpers && !product {
-                    self.lower(t.clone(), self.reachable(t), false, false)?;
+                    let reachable = self.reachable(t);
+                    self.lower_mode(t.clone(), reachable, false, false, EntryAs::Declared, None)?;
                 }
                 let (input, result) = if product {
                     let (input, result) =

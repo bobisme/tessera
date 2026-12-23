@@ -1,5 +1,5 @@
 ## Sum in logical order with the prelude's checked arithmetic; an empty input sums to zero in the input element type.
 pub total(xs) ← xs → sum
 
-## Count the elements in a vector: Int in the integer-vector frontend, or the element type in rank-aware code.
+## Count the elements in a vector, or the rows of a matrix, as the built-in `length` does. The count is an Int in the integer-vector frontend and the element type in rank-aware code; the count of rows is always an Int.
 pub size(xs) ← xs → length
