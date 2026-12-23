@@ -328,6 +328,28 @@ run(path, unit) ← Ok(wrap(task.openFile(path)?))
 main(path) : String → Unit ← discard(task.scope(run(path)))"#,
             "cannot return an affine value outside its task scope",
         ),
+        // `Tree` is reached through `Leaf` first, where the cycle hides its file.
+        (
+            r#"use std.task as task
+type Leaf ← Branch(Seq Tree) | Held(OwnedFile)
+type Tree ← Wrap(Leaf) | Gone
+run(path, unit) ←
+  tree ← Wrap(Held(task.openFile(path)?))
+  Ok(length([tree, tree]))
+main(path) : String → Result Int IOError ← task.scope(run(path))"#,
+            "already moved",
+        ),
+        // One type holds a file or not, depending on its argument.
+        (
+            r#"use std.task as task
+pub opaque type Box[a] ← Box(Type a)
+run(path, unit) ←
+  number ← Box(1)
+  file ← Box(task.openFile(path)?)
+  Ok(length([number, number]) + length([file, file]))
+main(path) : String → Result Int IOError ← task.scope(run(path))"#,
+            "already moved",
+        ),
         (
             include_str!("fixtures/resources/affine-duplicate.tes"),
             "already moved",

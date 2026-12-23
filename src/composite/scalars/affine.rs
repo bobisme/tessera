@@ -4,6 +4,7 @@
 
 use super::{
     Block, Kind, Plan, ScalarOp, Sum, TextOp,
+    network::Resources,
     patterns::Projection,
     streams::{self, StreamOp},
 };
@@ -32,11 +33,10 @@ impl Place {
 type Moves = BTreeSet<Place>;
 
 pub(super) fn check(plan: &Plan, linked: &LinkedTypes) -> Result<(), String> {
-    let tracked = |kind: &Kind| {
-        kind.contains_resource(linked, |kind| {
-            matches!(kind, Kind::OwnedFile | Kind::NetHandle | Kind::Stream(..))
-        })
-    };
+    let resources = Resources::new(linked, |kind| {
+        matches!(kind, Kind::OwnedFile | Kind::NetHandle | Kind::Stream(..))
+    });
+    let tracked = |kind: &Kind| resources.contains(kind);
     if plan.inputs.iter().any(tracked) {
         return Err("affine resources cannot cross an entry boundary".into());
     }

@@ -4,7 +4,7 @@ use super::variants::LinkedTypes;
 use super::{
     Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
 };
-use crate::composite::scalars::{self, recursion::Function};
+use crate::composite::scalars::{self, TypeNames, recursion::Function};
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -965,7 +965,7 @@ impl Project {
             &def,
             &input,
             result,
-            &self.classified_nominals(&names)?,
+            &self.classified_nominals(&names)?.into(),
         )?;
         Ok(())
     }
@@ -1496,9 +1496,9 @@ impl Project {
         let linked_types = if scalar_signature {
             let mut types = LinkedTypes {
                 names: if nominal {
-                    self.classified_nominals(&names)?
+                    self.classified_nominals(&names)?.into()
                 } else {
-                    BTreeMap::new()
+                    TypeNames::default()
                 },
                 ..Default::default()
             };
@@ -1896,7 +1896,7 @@ fn scalar_helper(
     def: &Definition,
     input: &str,
     result: String,
-    names: &BTreeMap<String, scalars::Nominal>,
+    names: &TypeNames,
 ) -> Result<scalars::symbolic::Helper, String> {
     let args = if input == "()" {
         vec![]

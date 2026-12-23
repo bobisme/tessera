@@ -86,8 +86,25 @@ impl PartialEq for IoFailure {
 /// locked checkout for Git packages; the snapshot distinguishes overlays.
 ///
 /// Every variant value carries its identity, so copying one must stay cheap.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Nominal(Arc<NominalInfo>);
+
+impl PartialOrd for Nominal {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Nominal {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Finding a type in a map mostly meets the same allocation, and
+        // comparing its path would be slow.
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        self.0.cmp(&other.0)
+    }
+}
 
 impl std::ops::Deref for Nominal {
     type Target = NominalInfo;

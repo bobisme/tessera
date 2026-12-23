@@ -13,13 +13,10 @@
 //!
 //! The next iteration writes every body slot before reading it.
 use super::super::{
-    Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, TextOp, collections, keys::Key,
+    Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, Step, TextOp, collections, keys::Key,
     tables::TableOp, tasks::step_reads,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 /// Whether a value of this kind can hold a table.
 fn holds_table(kind: &Kind) -> bool {
@@ -53,10 +50,14 @@ pub(super) fn updates(op: &ScalarOp) -> Option<TableOp> {
 /// Table updates in loops, with the slots to clear before each one.
 pub(super) fn plan(plan: &Plan) -> BTreeMap<usize, Vec<usize>> {
     let mut found = BTreeMap::new();
+    let updates = |step: &Step| updates(&step.op).is_some();
+    if !plan.steps.iter().any(updates) {
+        return found;
+    }
+    let tables = Tables::new(plan);
     for (i, step) in plan.steps.iter().enumerate() {
-        if updates(&step.op).is_some()
-            && let Some(dead) = plan.dead_slots(i)
-            && dead.contains(&step.src)
+        if updates(step)
+            && let Some(dead) = tables.dead_slots(i)
         {
             found.insert(i, dead);
         }
@@ -64,54 +65,95 @@ pub(super) fn plan(plan: &Plan) -> BTreeMap<usize, Vec<usize>> {
     found
 }
 
-impl Plan {
+/// Where a plan reads its tables. Building this once keeps planning linear in
+/// the steps, where a search from each update would be quadratic.
+struct Tables<'a> {
+    plan: &'a Plan,
+    /// The control around each step, and which of its blocks holds the step.
+    around: Vec<Option<(usize, usize)>>,
+    /// The steps that read each slot, in order. `None` cannot hold a table.
+    reads: Vec<Option<Vec<usize>>>,
+}
+
+impl<'a> Tables<'a> {
+    fn new(plan: &'a Plan) -> Self {
+        let mut around = vec![None; plan.steps.len()];
+        let mut reads: Vec<_> = (plan.slots.iter())
+            .map(|kind| holds_table(kind).then(Vec::new))
+            .collect();
+        for (i, step) in plan.steps.iter().enumerate() {
+            for (index, block) in step.op.nested().iter().enumerate() {
+                for inner in plan.block_steps(block.steps.clone()) {
+                    around[inner] = Some((i, index));
+                }
+            }
+            for slot in step_reads(step) {
+                if let Some(reads) = &mut reads[slot] {
+                    reads.push(i);
+                }
+            }
+        }
+        Self {
+            plan,
+            around,
+            reads,
+        }
+    }
+
+    /// The slots to clear before the update in step `i`, if its own table is
+    /// one of them.
     fn dead_slots(&self, i: usize) -> Option<Vec<usize>> {
-        let mut live = BTreeSet::new();
+        let steps = &self.plan.steps;
+        // What is still to run in this iteration, and the slots that it
+        // leaves for the control around it.
+        let (mut ahead, mut kept) = (vec![], vec![]);
         // The step at the current level: the update, then each control
         // around it, outwards to the nearest loop.
         let mut inner = i;
-        for (control, step) in self.steps.iter().enumerate().skip(i + 1) {
-            let blocks = step.op.nested();
-            let Some(index) = blocks.iter().position(|b| b.steps.contains(&i)) else {
-                continue;
-            };
-            self.reads_from(inner + 1, &blocks[index], &mut live);
-            match &step.op {
-                ScalarOp::Repeat(_) | ScalarOp::TryFold { .. } => {
-                    let body = &blocks[index].steps;
-                    return Some(
-                        (body.start + 1..=body.end)
-                            .filter(|slot| *slot > i || !live.contains(slot))
-                            .filter(|slot| holds_table(&self.slots[*slot]))
-                            .collect(),
-                    );
-                }
+        let body = loop {
+            let (control, index) = self.around[inner]?;
+            let blocks = steps[control].op.nested();
+            ahead.push(inner + 1..blocks[index].steps.end);
+            kept.push(blocks[index].result);
+            match &steps[control].op {
+                ScalarOp::Repeat(_) | ScalarOp::TryFold { .. } => break &blocks[index].steps,
                 ScalarOp::Select { .. } | ScalarOp::Boundary(_) => {}
                 // Blocks alternate guard and arm. A failed guard tries the
-                // later patterns. An arm is final.
+                // later patterns. An arm is final. Unguarded arms have no
+                // steps.
                 ScalarOp::Match(_) => {
                     if index % 2 == 0 {
-                        live.insert(step.src);
+                        kept.push(steps[control].src);
                         for block in &blocks[index + 1..] {
-                            self.reads_from(block.steps.start, block, &mut live);
+                            ahead.push(block.steps.clone());
+                            kept.push(block.result);
                         }
                     }
                 }
                 _ => return None,
             }
             inner = control;
-        }
-        None
+        };
+        let dead = |slot: usize| {
+            body.contains(&(slot - 1))
+                && self.reads[slot].as_ref().is_some_and(|reads| {
+                    let read = |steps: &Range<usize>| {
+                        let next = reads.partition_point(|step| *step < steps.start);
+                        reads.get(next).is_some_and(|step| *step < steps.end)
+                    };
+                    slot > i || !kept.contains(&slot) && !ahead.iter().any(read)
+                })
+        };
+        let source = steps[i].src;
+        (source > 0 && dead(source)).then(|| {
+            (body.start + 1..=body.end)
+                .filter(|slot| dead(*slot))
+                .collect()
+        })
     }
+}
 
-    /// Reads in a block from `start` onwards. Unguarded arms have no steps.
-    fn reads_from(&self, start: usize, block: &Block, live: &mut BTreeSet<usize>) {
-        live.insert(block.result);
-        for step in &self.steps[start..block.steps.end] {
-            live.extend(step_reads(step));
-        }
-    }
-
+impl Plan {
     pub(in super::super) fn update_table(
         &self,
         i: usize,
@@ -167,11 +209,76 @@ fn owned<T: Clone>(table: &mut Arc<T>) -> &mut T {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::{Block, Plan, ScalarOp, tasks::step_reads};
+    use super::{holds_table, updates};
     use crate::modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     /// Updates that did not copy the table, in any thread.
     pub(super) static REUSED: AtomicUsize = AtomicUsize::new(0);
+
+    /// The rule at the top, applied by a search from each update. The planner
+    /// must find the same slots.
+    impl Plan {
+        fn searched_slots(&self, i: usize) -> Option<Vec<usize>> {
+            let mut live = BTreeSet::new();
+            // The step at the current level: the update, then each control
+            // around it, outwards to the nearest loop.
+            let mut inner = i;
+            for (control, step) in self.steps.iter().enumerate().skip(i + 1) {
+                let blocks = step.op.nested();
+                let Some(index) = blocks.iter().position(|b| b.steps.contains(&i)) else {
+                    continue;
+                };
+                self.reads_from(inner + 1, &blocks[index], &mut live);
+                match &step.op {
+                    ScalarOp::Repeat(_) | ScalarOp::TryFold { .. } => {
+                        let body = &blocks[index].steps;
+                        return Some(
+                            (body.start + 1..=body.end)
+                                .filter(|slot| *slot > i || !live.contains(slot))
+                                .filter(|slot| holds_table(&self.slots[*slot]))
+                                .collect(),
+                        );
+                    }
+                    ScalarOp::Select { .. } | ScalarOp::Boundary(_) => {}
+                    // Blocks alternate guard and arm. A failed guard tries the
+                    // later patterns. An arm is final.
+                    ScalarOp::Match(_) => {
+                        if index % 2 == 0 {
+                            live.insert(step.src);
+                            for block in &blocks[index + 1..] {
+                                self.reads_from(block.steps.start, block, &mut live);
+                            }
+                        }
+                    }
+                    _ => return None,
+                }
+                inner = control;
+            }
+            None
+        }
+
+        /// Reads in a block from `start` onwards. Unguarded arms have no steps.
+        fn reads_from(&self, start: usize, block: &Block, live: &mut BTreeSet<usize>) {
+            live.insert(block.result);
+            for step in &self.steps[start..block.steps.end] {
+                live.extend(step_reads(step));
+            }
+        }
+    }
+
+    fn check_against_search(plan: &Plan) {
+        let updates =
+            (plan.steps.iter().enumerate()).filter(|(_, step)| updates(&step.op).is_some());
+        let searched: BTreeMap<_, _> = updates
+            .filter_map(|(i, step)| Some((i, plan.searched_slots(i)?, step.src)))
+            .filter(|(_, dead, source)| dead.contains(source))
+            .map(|(i, dead, _)| (i, dead))
+            .collect();
+        assert_eq!(super::plan(plan), searched);
+    }
 
     struct Pure;
     impl EffectProvider for Pure {
@@ -343,6 +450,7 @@ mod tests {
                 rejected += 1;
                 continue;
             };
+            check_against_search(plan.scalar_plan());
             planned += usize::from(plan.explain().contains("in place"));
             let mut strict = linked.scalar_plan().unwrap();
             strict.require_verified_optimizations();

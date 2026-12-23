@@ -1,7 +1,10 @@
 use super::{Kind, Nominal, Scalar};
 use crate::modules::variants::LinkedTypes;
 use crate::modules::{EffectBindings, NetworkOp, ProviderError, SocketDeadline, SocketOwner};
-use std::collections::BTreeSet;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 impl Kind {
     pub(super) fn has_net_handle(&self, types: &LinkedTypes) -> bool {
@@ -13,52 +16,81 @@ impl Kind {
         types: &LinkedTypes,
         test: impl Fn(&Kind) -> bool,
     ) -> bool {
-        fn visit(
-            kind: &Kind,
-            types: &LinkedTypes,
-            test: &impl Fn(&Kind) -> bool,
-            seen: &mut BTreeSet<Nominal>,
-        ) -> bool {
-            if test(kind) {
-                return true;
-            }
-            match kind {
-                Kind::Seq(item)
-                | Kind::Dense(item, _)
-                | Kind::Set(item)
-                | Kind::Secret(item)
-                | Kind::Branded(_, _, item)
-                | Kind::Option(item)
-                | Kind::Transition(item) => visit(item, types, test, seen),
-                Kind::Map(first, second)
-                | Kind::Result(first, second)
-                | Kind::Stream(first, second) => {
-                    visit(first, types, test, seen) || visit(second, types, test, seen)
-                }
-                Kind::Tuple(items) => items.iter().any(|item| visit(item, types, test, seen)),
-                Kind::Record(fields) => fields
-                    .iter()
-                    .any(|(_, field)| visit(field, types, test, seen)),
-                Kind::ErrorSet(members) => members
-                    .iter()
-                    .any(|member| visit(&Kind::Nominal(member.clone()), types, test, seen)),
-                Kind::Nominal(nominal) | Kind::Applied(nominal, _) => {
-                    if let Kind::Applied(_, args) = kind
-                        && args.iter().any(|arg| visit(arg, types, test, seen))
-                    {
-                        return true;
-                    }
-                    seen.insert(nominal.clone())
-                        && types.cases.get(nominal).into_iter().flatten().any(|case| {
-                            case.payload_kinds(kind, &types.names).is_ok_and(|payload| {
-                                payload.iter().any(|kind| visit(kind, types, test, seen))
-                            })
-                        })
-                }
-                _ => false,
-            }
+        Resources::new(types, test).contains(self)
+    }
+}
+
+/// Which types can hold a resource. Each variant type is expanded once.
+pub(super) struct Resources<'a, F> {
+    types: &'a LinkedTypes,
+    test: F,
+    known: RefCell<BTreeMap<Nominal, bool>>,
+}
+
+impl<'a, F: Fn(&Kind) -> bool> Resources<'a, F> {
+    pub(super) fn new(types: &'a LinkedTypes, test: F) -> Self {
+        Self {
+            types,
+            test,
+            known: RefCell::default(),
         }
-        visit(self, types, &test, &mut BTreeSet::new())
+    }
+
+    pub(super) fn contains(&self, kind: &Kind) -> bool {
+        self.visit(kind, &mut BTreeSet::new())
+    }
+
+    fn visit(&self, kind: &Kind, seen: &mut BTreeSet<Nominal>) -> bool {
+        if (self.test)(kind) {
+            return true;
+        }
+        match kind {
+            Kind::Seq(item)
+            | Kind::Dense(item, _)
+            | Kind::Set(item)
+            | Kind::Secret(item)
+            | Kind::Branded(_, _, item)
+            | Kind::Option(item)
+            | Kind::Transition(item) => self.visit(item, seen),
+            Kind::Map(first, second)
+            | Kind::Result(first, second)
+            | Kind::Stream(first, second) => self.visit(first, seen) || self.visit(second, seen),
+            Kind::Tuple(items) => items.iter().any(|item| self.visit(item, seen)),
+            Kind::Record(fields) => fields.iter().any(|(_, field)| self.visit(field, seen)),
+            Kind::ErrorSet(members) => members
+                .iter()
+                .any(|member| self.visit(&Kind::Nominal(member.clone()), seen)),
+            Kind::Nominal(nominal) | Kind::Applied(nominal, _) => {
+                if let Kind::Applied(_, args) = kind
+                    && args.iter().any(|arg| self.visit(arg, seen))
+                {
+                    return true;
+                }
+                // The arguments hold no resource, so the answer depends only
+                // on the declaration. Inside another type it can be cut short
+                // by a cycle, and must not be kept.
+                if !seen.is_empty() {
+                    return self.payloads(nominal, kind, seen);
+                }
+                if let Some(known) = self.known.borrow().get(nominal) {
+                    return *known;
+                }
+                let found = self.payloads(nominal, kind, seen);
+                seen.clear();
+                self.known.borrow_mut().insert(nominal.clone(), found);
+                found
+            }
+            _ => false,
+        }
+    }
+
+    fn payloads(&self, nominal: &Nominal, kind: &Kind, seen: &mut BTreeSet<Nominal>) -> bool {
+        let types = self.types;
+        seen.insert(nominal.clone())
+            && types.cases.get(nominal).into_iter().flatten().any(|case| {
+                case.payload_kinds(kind, &types.names)
+                    .is_ok_and(|payload| payload.iter().any(|kind| self.visit(kind, seen)))
+            })
     }
 }
 

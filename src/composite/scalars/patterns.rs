@@ -1,10 +1,7 @@
 //! Typed pattern usefulness. Specialize one column at a time, partitioning
 //! integer domains at pattern boundaries rather than enumerating values.
-use super::{Block, Constructor, Kind, LinkedTypes, Nominal, Scalar};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use super::{Block, Constructor, Kind, LinkedTypes, Nominal, Scalar, TypeNames};
+use std::{collections::BTreeSet, path::PathBuf};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Pattern {
@@ -94,11 +91,7 @@ impl Projection {
         }
     }
 
-    pub(super) fn kind(
-        &self,
-        subject: &Kind,
-        names: &BTreeMap<String, Nominal>,
-    ) -> Result<Kind, String> {
+    pub(super) fn kind(&self, subject: &Kind, names: &TypeNames) -> Result<Kind, String> {
         match self {
             Self::Field(key) => subject
                 .field(key)

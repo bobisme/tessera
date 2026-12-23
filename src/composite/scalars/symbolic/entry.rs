@@ -1,11 +1,10 @@
 //! Named extents on the JSON boundary of a scalar/array product.
-use super::{Axis, Helper, Kind, Leaf, Nominal, Pattern, products::Layout};
+use super::{Axis, Helper, Kind, Leaf, Pattern, TypeNames, products::Layout};
 use crate::{
     products,
     symbols::{Extents, Term},
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 fn dense_type(ty: &str) -> bool {
     matches!(
@@ -162,14 +161,14 @@ impl Entry {
         args: &str,
         result: &str,
         line: usize,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Option<Self>, String> {
         let arguments: Vec<_> = products::split(args, '×').collect();
         if arguments
             .iter()
             .copied()
             .chain([result])
-            .all(|ty| Kind::parse_at(ty, 0, names).is_some())
+            .all(|ty| Kind::parse_at(ty, names).is_some())
         {
             return Ok(None);
         }
@@ -192,7 +191,7 @@ impl Entry {
                 return Ok(pattern.as_ref().clone());
             }
             products::parse_type_with_unit(&annotation.text, true)?.try_map(&mut |ty| {
-                Kind::parse_at(ty, 0, names)
+                Kind::parse_at(ty, names)
                     .map(Leaf::Concrete)
                     .ok_or_else(|| format!("line {line}: unknown type '{ty}'"))
             })

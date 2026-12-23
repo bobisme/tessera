@@ -1,4 +1,4 @@
-use super::{Kind, Nominal};
+use super::{Kind, Nominal, TypeNames};
 use crate::{
     modules::variants::Constructor,
     products::{self, Layout},
@@ -95,7 +95,7 @@ impl Helper {
         parameters: &[&str],
         result: String,
         origin: String,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Self, String> {
         let mut scope = Scope::default();
         let arguments = args
@@ -127,9 +127,9 @@ impl Annotation {
         role: &str,
         input: bool,
         scope: &mut Scope,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Self, String> {
-        if let Some(kind) = Kind::parse_at(&text, 0, names) {
+        if let Some(kind) = Kind::parse_at(&text, names) {
             kind.check_table_keys()?;
             return Ok(Self {
                 text,
@@ -152,7 +152,7 @@ impl Annotation {
         name: &str,
         origin: &str,
         scope: &mut Scope,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
         depth: usize,
     ) -> Result<Self, String> {
         if depth >= 96 {
@@ -171,7 +171,7 @@ impl Annotation {
             })?;
             if part.pattern.is_none() {
                 // Always checked at the call, so that an error names the parameter.
-                let kind = Kind::parse_at(ty, 0, names).expect("a concrete type");
+                let kind = Kind::parse_at(ty, names).expect("a concrete type");
                 part.pattern = Some(Arc::new(Layout::Leaf(Leaf::Concrete(kind))));
             }
             Ok::<_, String>(part)
@@ -233,14 +233,14 @@ impl Leaf {
         scope: &mut Scope,
         role: &str,
         input: bool,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
         depth: usize,
     ) -> Result<Self, String> {
         if depth >= 96 {
             return Err("symbolic type nesting is too deep".into());
         }
         let ty = ty.trim();
-        if let Some(kind) = Kind::parse_at(ty, 0, names) {
+        if let Some(kind) = Kind::parse_at(ty, names) {
             kind.check_table_keys()?;
             return Ok(Self::Concrete(kind));
         }
@@ -566,13 +566,13 @@ impl Calls {
         &self,
         boundary: &Boundary,
         text: &str,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Option<Kind> {
         if boundary.argument.is_some() {
             return None;
         }
         let bindings = self.0.get(&boundary.call)?;
-        Kind::parse_in(text, 0, names, &|name| {
+        names.parse(text, &|name| {
             let (Term::Type(kind), _) = bindings.get(name)? else {
                 return None;
             };
@@ -607,7 +607,7 @@ impl Constructor {
     pub(super) fn payload_kinds(
         &self,
         instance: &Kind,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Vec<Kind>, String> {
         let args: &[Kind] = match instance {
             Kind::Applied(_, args) => args,
@@ -616,14 +616,17 @@ impl Constructor {
         self.payload
             .iter()
             .map(|ty| {
-                let kind = Kind::parse_in(ty, 0, names, &|name| {
-                    let index = self
-                        .parameters
-                        .iter()
-                        .position(|parameter| parameter == name)?;
-                    args.get(index).cloned()
-                })
-                .ok_or_else(|| format!("cannot specialize {} payload type '{ty}'", self.case))?;
+                let kind = names
+                    .parse(ty, &|name| {
+                        let index = self
+                            .parameters
+                            .iter()
+                            .position(|parameter| parameter == name)?;
+                        args.get(index).cloned()
+                    })
+                    .ok_or_else(|| {
+                        format!("cannot specialize {} payload type '{ty}'", self.case)
+                    })?;
                 kind.check_table_keys()?;
                 Ok(kind)
             })
@@ -634,7 +637,7 @@ impl Constructor {
         &mut self,
         actual: impl Iterator<Item = Kind> + Clone,
         hint: Option<&Kind>,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Kind, String> {
         let instance = if let Some(kind @ Kind::Applied(head, _)) = hint
             && head == &self.nominal

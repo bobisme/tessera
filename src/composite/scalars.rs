@@ -16,10 +16,11 @@ use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 pub(crate) use runtime::{Nominal, NominalInfo};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::ops::Range;
+use std::sync::Mutex;
 
 pub(crate) mod adequacy;
 #[cfg(test)]
@@ -95,6 +96,50 @@ pub(crate) use runtime::{Kind, Scalar};
 pub(crate) use text::TextOp;
 
 type IoDiagnostic = ExecutionFailure;
+
+/// Variant types by linked name. An expanded plan repeats a few type texts many
+/// thousands of times, so each one is parsed once.
+#[derive(Default)]
+pub(crate) struct TypeNames {
+    names: BTreeMap<String, Nominal>,
+    parsed: Mutex<HashMap<String, Option<Kind>>>,
+}
+
+impl From<BTreeMap<String, Nominal>> for TypeNames {
+    fn from(names: BTreeMap<String, Nominal>) -> Self {
+        Self {
+            names,
+            parsed: Mutex::default(),
+        }
+    }
+}
+
+/// Read only, since parsed types keep the names they were parsed with.
+impl std::ops::Deref for TypeNames {
+    type Target = BTreeMap<String, Nominal>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.names
+    }
+}
+
+impl TypeNames {
+    /// Parse a type, asking `parameter` for each `Type` symbol in it.
+    fn parse(&self, text: &str, parameter: &impl Fn(&str) -> Option<Kind>) -> Option<Kind> {
+        let parse = || Kind::parse_in(text, 0, &self.names, parameter);
+        // The same text can stand for another type at the next call.
+        if text.contains("Type") {
+            return parse();
+        }
+        if let Some(kind) = self.parsed.lock().unwrap().get(text) {
+            return kind.clone();
+        }
+        let kind = parse();
+        let mut parsed = self.parsed.lock().unwrap();
+        parsed.insert(text.to_owned(), kind.clone());
+        kind
+    }
+}
 
 impl Kind {
     /// The generated accessor for a kind whose values own no storage.
@@ -177,11 +222,11 @@ impl Kind {
     }
 
     fn parse(text: &str) -> Option<Self> {
-        Self::parse_at(text, 0, &BTreeMap::new())
+        Self::parse_in(text, 0, &BTreeMap::new(), &|_| None)
     }
 
-    fn parse_at(text: &str, depth: usize, names: &BTreeMap<String, Nominal>) -> Option<Self> {
-        Self::parse_in(text, depth, names, &|_| None)
+    fn parse_at(text: &str, names: &TypeNames) -> Option<Self> {
+        names.parse(text, &|_| None)
     }
 
     fn parse_in(
@@ -649,7 +694,7 @@ fn rust_copy(place: String, borrow: bool, kind: &Kind) -> String {
 }
 
 pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
-    Kind::parse_at(text, 0, names)
+    Kind::parse_in(text, 0, names, &|_| None)
         .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
         .check_table_keys()
 }
@@ -1260,7 +1305,7 @@ impl ScalarOp {
         slots: &[Kind],
         inputs: &[Kind],
         hint: Option<&Kind>,
-        names: &BTreeMap<String, Nominal>,
+        names: &TypeNames,
     ) -> Result<Kind, String> {
         Ok(match *self {
             Self::Argument(i) => inputs[i].clone(),
@@ -1317,10 +1362,10 @@ impl ScalarOp {
                     .expect("collection operand")
             }
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
-            Self::Recurse(ref callee, _) => Kind::parse_at(&callee.result, 0, names)
+            Self::Recurse(ref callee, _) => Kind::parse_at(&callee.result, names)
                 .ok_or_else(|| format!("unsupported scalar type '{}'", callee.result))?,
             Self::Ascribe(ref ty, _) => {
-                let expected = Kind::parse_at(ty, 0, names)
+                let expected = Kind::parse_at(ty, names)
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
                 expected.check_table_keys()?;
                 if !expected.takes(&slots[src]) {
@@ -2006,7 +2051,7 @@ fn collection_contexts(
     steps: &[Step],
     range: Range<usize>,
     hints: &mut [Option<Kind>],
-    names: &BTreeMap<String, Nominal>,
+    names: &TypeNames,
 ) {
     for i in range.rev() {
         let step = &steps[i];
@@ -2017,7 +2062,7 @@ fn collection_contexts(
             }
         };
         match &step.op {
-            ScalarOp::Ascribe(ty, _) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Ascribe(ty, _) => set(step.src, Kind::parse_at(ty, names)),
             ScalarOp::Construct(ctor, args) if !ctor.parameters.is_empty() => {
                 if let Some(kind @ Kind::Applied(id, _)) = &hint
                     && *id == ctor.nominal
@@ -2264,7 +2309,7 @@ impl Plan {
         linked: &LinkedTypes,
         entry_body: parser::EntryBody,
     ) -> Result<(Graph, Self), String> {
-        let parse = |ty: &str| Kind::parse_at(ty, 0, &linked.names);
+        let parse = |ty: &str| Kind::parse_at(ty, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
             .split_once('→')
@@ -2342,9 +2387,10 @@ impl Plan {
             uses[*id] += 1;
         }
         let mut steps = Vec::with_capacity(graph.nodes.len());
+        let mut ops: Vec<_> = ops.into_iter().map(Some).collect();
         for node in &graph.nodes {
             let op = match node.op {
-                Op::Stage(Stage::Array(i)) => ops[i].clone(),
+                Op::Stage(Stage::Array(i)) => ops[i].take().expect("one node for each operation"),
                 Op::Binary(op, b) => ScalarOp::Binary(
                     match op {
                         crate::Binary::Add => Binary::Add,
