@@ -33,6 +33,8 @@ mod nested;
 mod programs;
 #[path = "native_cli/provider.rs"]
 mod provider;
+#[path = "native_cli/returned_errors.rs"]
+mod returned_errors;
 #[path = "native_cli/snapshots.rs"]
 mod snapshots;
 #[path = "native_cli/task_effects.rs"]
@@ -451,6 +453,12 @@ impl Dumps {
             assert_eq!(previous, text, "{name}");
         }
     }
+}
+
+/// One table for `tessera run` and every backend, so it is not split by backend.
+#[test]
+fn returned_errors_fail_every_run() {
+    returned_errors::verify(&Packaged::new());
 }
 
 macro_rules! on_each_backend {

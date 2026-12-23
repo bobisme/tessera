@@ -226,7 +226,7 @@ impl Plan {
     }
 
     /// Describe the published words in rendering order.
-    fn flat_output(&self, types: &LinkedTypes, main: bool) -> Result<Output<'_>, ExecutionFailure> {
+    fn flat_output(&self, types: &LinkedTypes) -> Result<Output<'_>, ExecutionFailure> {
         let layouts = Layouts {
             types,
             argument: false,
@@ -277,7 +277,7 @@ impl Plan {
                 Value::Option(item) if *item == Value::Leaf(WireKind::Scalar(wire::Kind::I64)) => {
                     Output::Single(WireKind::OptionalInt)
                 }
-                value @ Value::Result(_) if main => Output::Main(value),
+                value @ Value::Result(_) => Output::Main(value),
                 value => Output::Unnamed(value),
             },
             (layout, _) => Output::Unnamed(layouts.field(layout)?),
@@ -342,7 +342,7 @@ impl Plan {
         let empty = LinkedTypes::default();
         let types = linked.linked_types.as_ref().unwrap_or(&empty);
         let (admission, _) = self.launcher_admission(linked)?;
-        let result = self.flat_output(types, linked.is_main())?;
+        let result = self.flat_output(types)?;
         let layouts = Layouts {
             types,
             argument: true,

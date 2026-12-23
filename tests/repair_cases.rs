@@ -396,6 +396,39 @@ fn reports_an_unrepairable_failure_without_presenting_a_passing_candidate() {
 }
 
 #[test]
+fn an_error_returned_by_any_entry_is_a_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    for name in ["main", "size"] {
+        let source = |long: &str| {
+            format!(
+                "{name}(events) : Seq Int → Result Int String ← if length(events) > 1 then {long} else Ok(length(events))\n"
+            )
+        };
+        fs::write(dir.join("broken.tes"), source("Err(\"long\")")).unwrap();
+        fs::write(dir.join("fixed.tes"), source("Ok(length(events))")).unwrap();
+        fs::write(
+            dir.join("events.json"),
+            r#"[{"name":"three","input":{"kind":"event_history","events":[1,2,3]}}]"#,
+        )
+        .unwrap();
+        let paths = [
+            "broken.tes",
+            "fixed.tes",
+            "fixed.tes",
+            "events.json",
+            "--public",
+        ];
+        let checked = report(dir, &paths, true);
+        assert_eq!(checked["checked_failure_fixtures"], 1, "{name}");
+        let baseline = &checked["fixtures"][0]["original"]["baseline"];
+        assert_eq!(baseline["failure"]["class"], "returned_error", "{name}");
+        let minimized = &checked["fixtures"][0]["minimized"]["input"]["events"];
+        assert_eq!(minimized.as_array().unwrap().len(), 2, "{name}");
+    }
+}
+
+#[test]
 fn generates_nearby_numeric_arguments_of_the_failing_operation() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();

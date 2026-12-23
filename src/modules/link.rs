@@ -337,7 +337,7 @@ impl OrderedPlan<'_> {
                 inspect,
                 Some(bindings),
                 false,
-                self.linked.has_host_calls() || !inspect && self.linked.is_main(),
+                !inspect || self.linked.has_host_calls(),
                 limits,
             )
         })
@@ -500,10 +500,6 @@ impl Linked {
 
     pub fn requires_linked_scalars(&self) -> bool {
         self.linked_types.is_some()
-    }
-
-    pub fn is_main(&self) -> bool {
-        self.entry_name.as_deref() == Some("main")
     }
 
     pub(crate) fn has_host_calls(&self) -> bool {

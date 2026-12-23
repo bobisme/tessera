@@ -121,6 +121,12 @@ fn checks_measure_and_fuel_boundaries_without_masking_callback_failures() {
         ),
         ("fuelBeforeFailure", "-1", "budget must be nonnegative"),
         ("fuelBeforeFailure", "1", "overflow"),
+        // No fuel: the returned state fails the run before the callback can.
+        (
+            "fuelBeforeFailure",
+            "0",
+            "entry returned Err(9223372036854775807)",
+        ),
         ("unproved", "1", "overflow"),
     ] {
         let output = cli(&["run", STALLED, "--only", entry], input);
@@ -132,10 +138,6 @@ fn checks_measure_and_fuel_boundaries_without_masking_callback_failures() {
     assert_eq!(
         success(cli(&["run", STALLED, "--only", "stopImmediately"], max)).trim(),
         format!("⟨result: {max}⟩")
-    );
-    assert_eq!(
-        success(cli(&["run", STALLED, "--only", "fuelBeforeFailure"], "0")).trim(),
-        format!("⟨result: Err({max})⟩")
     );
     let rows: Vec<Value> = serde_json::from_str(&success(cli(
         &["obligations", STALLED, "--only", "unproved"],

@@ -1246,7 +1246,7 @@ A contract on a list of integers is checked by
 Use `quotientResult(n, d)` when integer division is a recoverable operation.
 It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`
 for `-9223372036854775808` divided by `-1`. Plain `quotient` and checked failures
-in either argument still stop execution. A final `Err` from `main` exits with
+in either argument still stop execution. An `Err` that the entry returns exits with
 status 1; `run --json` reports the error, and effects already performed remain
 visible.
 

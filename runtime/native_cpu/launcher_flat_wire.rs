@@ -620,8 +620,7 @@ pub enum Output<'a> {
     /// One leaf or Option Int, encoded by its tag alone.
     Single(Kind),
     Unnamed(Value<'a>),
-    /// The Result of `main`, whose Err makes the run fail. Another entry
-    /// publishes its Err as data.
+    /// The Result of the entry, whose Err makes the run fail.
     Main(Value<'a>),
     /// Source-ordered fields of a named record.
     Record(Vec<(&'a str, Value<'a>)>),

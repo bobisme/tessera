@@ -144,12 +144,9 @@ impl Entry {
             {
                 // Supply a single sequence argument using the usual launcher JSON.
                 let raw = serde_json::to_string(&[events]).expect("JSON values serialize");
-                let run = if self.linked.is_main() {
-                    program.run_scalar_entry(&raw)
-                } else {
-                    program.run_scalars(&raw, false)
-                };
-                run.map(|(output, _warnings)| output)
+                program
+                    .run_scalar_entry(&raw)
+                    .map(|(output, _warnings)| output)
             }
             _ => Err(ExecutionFailure::new(
                 FailureClass::Precondition,

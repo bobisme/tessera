@@ -110,7 +110,7 @@ load(path) ←
 
 Recover defaults only on the intended error. A missing optional config
 may select defaults; a denied read or malformed file must stay visible.
-An unhandled `Err` from `main` gives a nonzero exit and structured error.
+An `Err` that the entry returns gives a nonzero exit and structured error.
 Stable exported variants and fields form the API; localized OS strings
 are display data. Adding a variant requires compatibility review.
 

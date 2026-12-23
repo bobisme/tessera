@@ -768,9 +768,11 @@ next state; the first `Err` or checked failure skips the remaining items.
 When passed as CLI arguments, these types use the JSON argument-array
 convention: `null` or `{"some": value}` for options, and `{"ok": value}`
 or `{"err": error}` for results. Errors such as `Utf8Error` and `IOError`
-are constructed inside Tessera. `tessera run` exits unsuccessfully if
-`main` returns `Err`; `--json` gives the structured diagnostic. User
-functions selected as non-`main` entries can return `Err` as data.
+are constructed inside Tessera. A run exits with status 1 if its entry
+returns `Err`, whatever the entry's name and with or without effects, in
+`tessera run` and in every built executable; `--json` gives the structured
+diagnostic. An `Err` inside another value, such as `Ok(Err(e))`, `Some(Err(e))`
+or a tuple, is data and exits with status 0.
 This feature runs in the scalar CPU interpreter.
 
 Integer-vector programs also retain their static `some(value)` and `none()`

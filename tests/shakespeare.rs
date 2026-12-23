@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use tessera::modules::{EffectBindings, EffectGrants, Project, VirtualProvider};
 
 #[cfg(all(
@@ -11,7 +11,7 @@ use tessera::modules::{EffectBindings, EffectGrants, Project, VirtualProvider};
 #[path = "support/native_shakespeare.rs"]
 mod native;
 
-fn run(entry: &str, input: Value) -> String {
+fn launch(entry: &str, input: Value) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["run", "examples/shakespeare.tes", "-", "--only", entry])
         .stdin(Stdio::piped())
@@ -20,7 +20,11 @@ fn run(entry: &str, input: Value) -> String {
         .spawn()
         .unwrap();
     serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn run(entry: &str, input: Value) -> String {
+    let output = launch(entry, input);
     assert!(
         output.status.success(),
         "{}",
@@ -29,34 +33,39 @@ fn run(entry: &str, input: Value) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+/// The entry returns this `Err`, which fails the run.
+fn assert_returns(entry: &str, input: Value, error: &str) {
+    let output = launch(entry, input);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let message = format!("entry returned Err({error})");
+    assert!(stderr.trim_end().ends_with(&message), "{stderr}");
+}
+
 #[test]
 fn rune_order_split_and_first_missing_rune_follow_the_training_alphabet() {
     assert_eq!(
         run("prepare", json!(["é🙂λé🙂λé🙂λ🙂"])),
         "⟨result: Ok(⟨alphabet: \"éλ🙂\" ∥ train: [0, 2, 1, 0, 2, 1, 0, 2, 1] ∥ validation: [2]⟩)⟩"
     );
-    assert_eq!(
-        run("prepare", json!(["é🙂λé🙂λé🙂λ🙂中"])),
-        "⟨result: Err(UnseenValidation(1))⟩"
+    assert_returns(
+        "prepare",
+        json!(["é🙂λé🙂λé🙂λ🙂中"]),
+        "UnseenValidation(1)",
     );
     assert_eq!(
         run("prepare", json!(["a\r\nba\r\nba\n"])),
         "⟨result: Ok(⟨alphabet: \"\\n\\rab\" ∥ train: [2, 1, 0, 3, 2, 1, 0, 3, 2] ∥ validation: [0]⟩)⟩"
     );
-    for (prompt, expected) in [
-        ("λéλ", "Ok([1, 0, 1])"),
-        ("λe\u{301}", "Err(UnseenPrompt(1))"),
-        ("", "Err(EmptyPrompt())"),
-    ] {
-        assert_eq!(
-            run("encodePrompt", json!(["éλ🙂", prompt])),
-            format!("⟨result: {expected}⟩")
-        );
-    }
     assert_eq!(
-        run("verifiedCorpus", json!([[206, 187, 255]])),
-        "⟨result: Err(WrongEdition())⟩"
+        run("encodePrompt", json!(["éλ🙂", "λéλ"])),
+        "⟨result: Ok([1, 0, 1])⟩"
     );
+    for (prompt, error) in [("λe\u{301}", "UnseenPrompt(1)"), ("", "EmptyPrompt()")] {
+        assert_returns("encodePrompt", json!(["éλ🙂", prompt]), error);
+    }
+    assert_returns("verifiedCorpus", json!([[206, 187, 255]]), "WrongEdition()");
 }
 
 #[test]
@@ -88,7 +97,7 @@ fn batch_rejects_invalid_starts_before_slicing_and_handles_one_possible_start() 
         ("batchAt", json!([short, root, 0]), "ShortTraining()"),
         ("batchAt", json!([train, root, -1]), "NegativeStep()"),
     ] {
-        assert_eq!(run(entry, data), format!("⟨result: Err({expected})⟩"));
+        assert_returns(entry, data, expected);
     }
     let row = format!(
         "⟨tokens: {:?} ∥ labels: {:?} ∥ positions: {:?}⟩",

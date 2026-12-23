@@ -2376,7 +2376,7 @@ fn execute_source(
                     fs::read_to_string(file)
                 }
                 .map_err(|e| format!("input {file}: {e}"))?;
-                let run = if cmd == "run" && linked.is_main() {
+                let run = if cmd == "run" {
                     mixed.run_scalar_entry(&raw)
                 } else {
                     mixed.run_scalars(&raw, cmd == "inspect")

@@ -269,10 +269,10 @@ result's. A value that an earlier feature can describe has only its earlier
 encoding. The decoder bounds depth and node count. The launcher first
 takes ownership of every lane, then checks each case index and that inactive
 lanes are zero or empty, and formats the whole result before it writes
-anything. The result of `main`
-has its own layout form (2, for a `Result` only): a returned `Err` exits with
-status 1 and a `returned_error` diagnostic, as in the interpreter. Any other
-entry prints its `Err` as data. Variant arguments are refused with the
+anything. A `Result` that the entry returns has its own layout form (2): an
+`Err` exits with status 1 and a `returned_error` diagnostic, as in the
+interpreter, whatever the entry's name. An `Err` inside another value is
+printed as data. Variant arguments are refused with the
 interpreter's message, since only a program can construct them. The feature
 also adds the extent-mismatch diagnostic and the text helpers for trimming,
 splitting and interpolation.
@@ -325,7 +325,7 @@ The `named-extents` feature adds layout tag 32: an Int vector in an argument
 and the name of its extent, which other vectors in the arguments share. The
 launcher compares their lengths before it decodes any argument.
 
-The `io-error-sets` feature lets `main` return an error set with an `IOError`
+The `io-error-sets` feature lets the entry return an error set with an `IOError`
 inside. The provider payload then has 2 where 1 marks a bare `IOError`.
 
 The distribution builder uses the locked manifest in `runtime/native_cpu`
@@ -557,7 +557,7 @@ input. If the package does not grant `wall_clock`, the call itself is `Denied`.
 
 An entry with effects uses the same general value profile as an entry without
 them. Variants, `Result`, `Option`, `String`, records, tuples and flat
-collections cross effects, joins and the entry boundary, and `main` may return
+collections cross effects, joins and the entry boundary, and the entry may return
 a `Result` of any of these. `requires` and `ensures` clauses run in source
 order around the effects. The provider adds two kinds of value:
 
@@ -583,7 +583,7 @@ and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, `wallNow`,
 read. File writes, `openFile`, text reads,
 stream transforms, `Path` keys, other host capabilities, fusion,
 snapshots and execution limits are refused. An entry that uses tasks
-admits fewer of these; see above. When `main` returns an error set
+admits fewer of these; see above. When the entry returns an error set
 whose member holds one `IOError`, the report names where that error came from,
 as `run` does.
 
