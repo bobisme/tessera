@@ -1,0 +1,111 @@
+use std.cli as cli
+use std.fs as fs
+use std.io (printOrFail)
+use std.path as path
+use std.seq (append)
+use std.task as task
+
+type Held ← ⟨at: Path ∥ n: Int⟩
+
+shown(r) : Result String IOError → String ←
+  match r
+    Ok(text) → f"ok {length(text)} {slice(0, if length(text) < 4 then length(text) else 4, text)}"
+    Err(e) → f"err {e}"
+
+## Both kinds of name, with and without a limit.
+pub kinds(name, limit) : String × Int → (String, String, String, String) ←
+  at ← path.fromText(name)
+  _ ← printOrFail("before")
+  (shown(fs.tryReadText(name, limit)), shown(fs.tryReadText(at, limit)), shown(fs.tryReadText(name)), shown(fs.tryReadText(at)))
+
+pub one(name, limit) : String × Int → Result String IOError ←
+  text ← fs.tryReadText(path.fromText(name), limit)?
+  _ ← printOrFail("read")
+  Ok(text)
+
+pub stopped(name, limit) : String × Int → Int ←
+  _ ← printOrFail("before")
+  text ← fs.readText(name, limit)
+  _ ← printOrFail("after")
+  length(text) + length(fs.readText(path.fromText(name)))
+
+## The other operations that take a name.
+pub others(name, limit) : String × Int → Result (Int, Int, Int) IOError ←
+  at ← path.fromText(name)
+  bytes ← fs.tryReadBytes(at, limit)?
+  part ← fs.withFile(at, ReadOnly, file ↦ fs.readUpTo(limit, file))?
+  chunks ← takeUpTo(2, fs.streamFile(limit, at))?
+  Ok((length(bytes), length(part), length(chunks)))
+
+readWord(word) : NativeString → String ← shown(fs.tryReadText(path.fromNative(word), 100))
+
+## Names from the command line, and texts that look like their stored form.
+pub words() : () → Result (Seq String, Seq (Bool, Bool, Bool)) IOError ←
+  given ← cli.args()?
+  paths ← map(path.fromNative, given)
+  Ok((map(readWord, given), map(p ↦ (p = path.fromText("\u{0}fffe"), p = path.fromText("é"), p = paths[0]), paths)))
+
+## Paths in collections, records, options and tasks.
+pub stored(name, limit) : String × Int → (Seq Bool, Int, Bool, Option (Bool, String)) ←
+  paths ← map(n ↦ path.fromText(n), [name, "good", "\u{0}fffe", name])
+  held ← map(p ↦ ⟨at: p ∥ n: limit⟩, paths)
+  (map(p ↦ p = path.fromText(name), paths), length(filter(h ↦ h.at = paths[1], held)), held[0] = held[3], task.scope(passed(Some(paths[0]), limit)))
+
+passed(at, limit, unit) ←
+  c ← task.channel(1, at)
+  child ← task.spawn(work(c.receiver, limit), ["fs.read"])
+  _ ← discard(task.send(c.sender, at))
+  match task.join(child)
+    Some((back, text)) → Some((back = at, text))
+    None → None
+
+work(receiver, limit, unit) ←
+  match task.receive(receiver)
+    Some(Some(at)) → (Some(at), shown(fs.tryReadText(at, limit)))
+    _ → (None, "nothing")
+
+sized(name, limit) : String × Int → Result Int IOError ←
+  text ← fs.tryReadText(name, limit)?
+  Ok(length(text))
+
+## Failures with offsets as values: stored, compared and sent between tasks.
+pub errors(name, limit) : String × Int → (Seq (Result Int IOError), Seq Bool, Option (Result Int IOError)) ←
+  all ← fold((kept, n) ↦ append(kept, [sized(n, limit)]), [], [name, "bad5", name, "bad1", "split"])
+  (all, map(r ↦ r = all[0], all), task.scope(unit ↦ task.join(task.spawn(unit ↦ sized(name, limit), ["fs.read"]))))
+
+## The shortest limit that reads the file, at most 12 above the first.
+pub growing(name, limit) : String × Int → Result Int Int ← loopFuel(n ↦ next(name, n), 12, limit)
+
+next(name, n) ←
+  match sized(name, n)
+    Ok(size) → Stop(size)
+    Err(_) → Continue(n + 1)
+
+## With the right and without it.
+pub tasks(name, limit) : String × Int → (String, String) ←
+  task.both(unit ↦ tried(name, limit), unit ↦ tried("good", limit), ["fs.read"])
+
+pub denied(name, limit) : String × Int → (String, String) ←
+  task.both(unit ↦ tried(name, limit), unit ↦ "peer", ["io.stdout"])
+
+pub deniedStop(name, limit) : String × Int → (Int, Int) ←
+  task.both(unit ↦ length(fs.readText(name, limit)), unit ↦ limit, ["io.stdout"])
+
+tried(name, limit) ← shown(fs.tryReadText(path.fromText(name), limit))
+
+## Cancelled before it starts for 0, and after it has read for 1.
+pub cancelled(name, turns) : String × Int → (Option String, String) ← task.scope(stopping(name, turns))
+
+stopping(name, turns, unit) ←
+  c ← task.channel(1, 0)
+  child ← task.spawn(reading(name, c.sender), ["fs.read"])
+  _ ← if turns = 0 then None else task.receive(c.receiver)
+  _ ← task.cancel(child)
+  (task.join(child), "ended")
+
+reading(name, sender, unit) ←
+  text ← fs.readText(name)
+  _ ← discard(task.send(sender, length(text)))
+  _ ← discard(task.send(sender, 0))
+  _ ← discard(task.send(sender, 0))
+  text

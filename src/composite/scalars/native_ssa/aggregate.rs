@@ -189,8 +189,8 @@ impl Shape {
             },
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
-            // Any argument that is not UTF-8 has an injective text form.
-            Kind::NativeString if host => Self::Leaf(Type::TEXT),
+            // Names that are not UTF-8 have an injective text form.
+            Kind::NativeString | Kind::Path if host => Self::Leaf(Type::TEXT),
             Kind::Bytes if values => Self::Leaf(Type::BYTES),
             // The offset of the first invalid byte.
             Kind::Utf8Error if values => Self::Leaf(Type::I64),

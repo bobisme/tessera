@@ -90,7 +90,7 @@ For each emitter the gate also traces application compilation with
 `--native-effects` and checks the verified launcher and `host_effects`
 inventory. The resulting executable runs in the separate namespace. The
 interpreter comparison checks explicit grants, committed output, and the
-first checked diagnostic. Missing `ordered-values-v3` and corrupted or absent
+first checked diagnostic. Missing `ordered-values-v4` and corrupted or absent
 provider components fail before publishing an executable.
 
 In the recorded local run both ordinary and snapshot artifacts on both
@@ -121,7 +121,7 @@ The gate targets Linux x86-64 glibc only. Builds select `cpu-core-v1` and
 `native-launcher-v1`, or `native-provider-v1` when ordered stdio is requested.
 The distribution advertises `text`, `snapshot`, `array-maps`, `flat-collections`,
 `flat-structured`, `flat-text`, `flat-values`, `flat-bytes`, `flat-nested`,
-`bytes-extend`, `text-extend`, `text-tokens`, `utf8-lossy`, `bytes-find`, `rows-grow`, `from-runes`, `timestamp-values`, `named-extents`, `flat-dense`, `flat-shapes`, `io-error-sets`, `bytes-rows` and `ordered-values-v3` for those profiles. Snapshots
+`bytes-extend`, `text-extend`, `text-tokens`, `utf8-lossy`, `bytes-find`, `rows-grow`, `from-runes`, `timestamp-values`, `named-extents`, `flat-dense`, `flat-shapes`, `io-error-sets`, `bytes-rows` and `ordered-values-v4` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
 other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference

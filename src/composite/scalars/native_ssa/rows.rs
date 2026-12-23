@@ -51,20 +51,20 @@ fn fills(field: Field, kind: &Kind) -> bool {
 pub(super) fn field(kind: &Kind) -> Option<Field> {
     match kind {
         Kind::Rune => Some(Field::Rune),
-        // A native string is stored in its text form; see `effects.rs`.
-        Kind::String | Kind::NativeString => Some(Field::String),
+        // The other two are stored in a text form; see `launcher_provider.rs`.
+        Kind::String | Kind::NativeString | Kind::Path => Some(Field::String),
         kind if *kind == Kind::INT => Some(Field::Int),
         _ => None,
     }
 }
 
-/// Whether a collection's cells hold native strings in their text form.
-pub(super) fn holds_native_string(kind: &Kind) -> bool {
+/// Whether a value holds native strings or paths in their text form.
+pub(super) fn holds_native_name(kind: &Kind) -> bool {
     match kind {
-        Kind::NativeString => true,
-        Kind::Seq(item) | Kind::Set(item) => holds_native_string(item),
-        Kind::Map(key, item) => holds_native_string(key) || holds_native_string(item),
-        Kind::Tuple(items) => items.iter().any(holds_native_string),
+        Kind::NativeString | Kind::Path => true,
+        Kind::Seq(item) | Kind::Set(item) => holds_native_name(item),
+        Kind::Map(key, item) => holds_native_name(key) || holds_native_name(item),
+        Kind::Tuple(items) => items.iter().any(holds_native_name),
         _ => false,
     }
 }
@@ -95,7 +95,7 @@ pub(super) fn row(kind: &Kind) -> Option<Row> {
         .filter(|row| row.fields().any(|field| field != Field::Int)),
         // Its text form does not keep the order of native strings.
         Kind::Map(key, _) | Kind::Set(key) if **key == Kind::NativeString => None,
-        Kind::Map(_, value) if **value == Kind::NativeString => None,
+        Kind::Map(_, value) if matches!(**value, Kind::NativeString | Kind::Path) => None,
         Kind::Map(key, value) => pair(key, value),
         Kind::Set(key) => one(key),
         _ => None,

@@ -13,8 +13,9 @@ pub(crate) const CLOCK: u8 = 16;
 pub(crate) const BINDINGS: usize = 32;
 
 /// A provider launcher that takes general values at the entry and owns byte
-/// and argument storage. No earlier provider payload is decoded.
-pub(crate) const FEATURE: &str = "ordered-values-v3";
+/// and argument storage. Each operation on a named file says whether the name
+/// is a Path. No earlier provider payload is decoded.
+pub(crate) const FEATURE: &str = "ordered-values-v4";
 /// Structured tasks and channels, each task on its own stack.
 pub(crate) const TASK_FEATURE: &str = "task-stacks-v1";
 /// Print, byte reads and arguments in a program that spawns tasks. Each such
@@ -112,6 +113,9 @@ pub(crate) enum Op {
     WallNow,
     MapConcurrent,
     Both,
+    ReadText,
+    TryReadText,
+    PathFromText,
 }
 
 /// The class of a static check of a task operation.
@@ -259,6 +263,9 @@ impl Op {
             WallNow,
             MapConcurrent,
             Both,
+            ReadText,
+            TryReadText,
+            PathFromText,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -282,8 +289,24 @@ impl Op {
                 | Self::PrintError
                 | Self::ReadBytes
                 | Self::TryReadBytes
+                | Self::ReadText
+                | Self::TryReadText
                 | Self::Args
                 | Self::Decode
+                | Self::PathFromText
+        )
+    }
+
+    /// Whether the first argument names a file.
+    pub(crate) fn takes_name(self) -> bool {
+        matches!(
+            self,
+            Self::WithFile
+                | Self::ReadBytes
+                | Self::TryReadBytes
+                | Self::ReadText
+                | Self::TryReadText
+                | Self::StreamFile
         )
     }
 
@@ -296,6 +319,8 @@ impl Op {
             | Self::ReadUpTo
             | Self::ReadBytes
             | Self::TryReadBytes
+            | Self::ReadText
+            | Self::TryReadText
             | Self::StreamFile => FILES,
             Self::Args => ARGS,
             Self::WallNow => CLOCK,
@@ -309,7 +334,7 @@ impl Op {
             Self::PrintOrFail | Self::Print => "io.stdout",
             Self::PrintError => "io.stderr",
             Self::WithFile | Self::ReadUpTo | Self::StreamFile => "fs.readFile",
-            Self::ReadBytes | Self::TryReadBytes => "fs.read",
+            Self::ReadBytes | Self::TryReadBytes | Self::ReadText | Self::TryReadText => "fs.read",
             Self::Args => "cli.args",
             Self::WallNow => "time.wall",
             _ => return None,
@@ -325,6 +350,8 @@ impl Op {
             | Self::ReadUpTo
             | Self::ReadBytes
             | Self::TryReadBytes
+            | Self::ReadText
+            | Self::TryReadText
             | Self::Args
             | Self::Decode
             | Self::WallNow => &[""],
@@ -349,6 +376,9 @@ pub(crate) struct Site<'a> {
     pub(crate) failure: usize,
     /// Lexical file scope of `withFile` and `readUpTo`.
     pub(crate) scope: usize,
+    /// Whether the name of the file is a Path, which has a text form of its
+    /// own, and not a String.
+    pub(crate) path: bool,
     /// Last step that can use this site's handle. A step that makes a handle
     /// runs once, so the launcher frees the value when a later step makes
     /// another.
@@ -452,6 +482,11 @@ impl<'a> Provider<'a> {
                 return None;
             }
             let scope = cursor.number()?;
+            let path = match op.takes_name().then(|| cursor.byte()) {
+                None | Some(Some(0)) => false,
+                Some(Some(1)) => true,
+                _ => return None,
+            };
             let last_use = if op.makes_handle() {
                 cursor.number()?
             } else {
@@ -469,6 +504,7 @@ impl<'a> Provider<'a> {
                 op,
                 failure,
                 scope,
+                path,
                 last_use,
                 io,
                 checks,

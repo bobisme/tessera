@@ -69,6 +69,14 @@ decimal spelling, source mapping through helpers, filtered indices, malformed
 JSON and complete failure metadata are outside the equivalence claim.
 Matrix lowering has no packing, tiling or range-based fast path.
 
+## Memory of large inputs
+
+[memory.py](memory.py) measures the time and the peak resident memory of
+programs that hold a 100 MB file, on every engine: JSON decoding, byte and text
+reads, and many different failures. Its docstring lists the settings. `TRACE=1`
+preloads [allocations.c](allocations.c), which writes a line for every large
+allocation, and shows how many copies are alive (`bn-1cgcd`).
+
 ## Reproduce
 
 ```sh

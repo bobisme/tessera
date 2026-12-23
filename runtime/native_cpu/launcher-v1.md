@@ -78,8 +78,8 @@ Deadlines are refused, and so is a callback that calls itself.
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
-`printError`, `readBytes`, `tryReadBytes`, `cli.args` and `cli.decode`, if the
-package has the feature `task-effects-v1`. `withFile` and file streams are
+`printError`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`, `cli.args`
+and `cli.decode`, if the package has the feature `task-effects-v1`. `withFile` and file streams are
 refused in an entry that opens a scope or a group.
 
 - Each task has its own stack and one task runs at a time, in the order that
@@ -526,7 +526,7 @@ Limits of the pure launcher:
 ### Ordered streams, file reads and arguments
 
 An explicit native backend can package a supported ordered entry with
-`--native-effects`. The distribution advertises `ordered-values-v3` and carries
+`--native-effects`. The distribution advertises `ordered-values-v4` and carries
 the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
@@ -567,6 +567,12 @@ File authority follows `tessera run`, including its flag diagnostics:
   A cleanup failure never replaces an earlier failure.
 - `streamFile` opens on the first pull and closes before `takeUpTo` returns.
   Canceling or taking zero chunks opens nothing.
+- `readText` and `tryReadText` check the grant, then the limit (8 MiB if none is
+  given), then open. They decode while they read, so the first malformed byte
+  or the limit fails, whichever comes first in the file. `InvalidUtf8` counts
+  from the start of the file. The buffer of the read becomes the `String`
+  without a copy; a read that fails keeps nothing of it.
+- A key is a `String` or a `Path`.
 
 Arguments also follow `tessera run`. `--args` grants the words after the first
 `--`; words without the grant are an error. `cli.args` returns them in order,
@@ -574,7 +580,11 @@ also when they are empty or not valid UTF-8, and `cli.decode` returns
 `InvalidText` for one that is not. Inside the program a native string is stored
 as text: UTF-8 is itself, and other bytes are a NUL, which no process argument
 contains, and hexadecimal digits. The form is injective, so equality is exact.
-It is never shown: an entry result that holds a native string is refused.
+A `Path` has the same form, so `path.fromNative` does nothing. A program can
+make a `Path` from text that starts with a NUL, so `path.fromText` writes such a
+text in hexadecimal too. The launcher decodes the name before it looks for the
+grant. Neither form is ever shown: an entry result that holds a native string
+or a `Path` is refused, and so is a `Path` argument.
 
 `--clock-wall` binds and grants the system's wall clock for `wallNow`. The
 reading comes from `src/modules/wall_clock.rs`, which the interpreter and stock
@@ -599,7 +609,9 @@ order around the effects. The provider adds two kinds of value:
   The low half of the word stands for the error alone (`io_errors.rs`), and
   equality reads only that, so a collection can hold and compare errors. The
   failures live until the invocation ends. A run that makes more of them than a
-  half can count stops with `resource_limit`.
+  half can count stops with `resource_limit`. An `InvalidUtf8` at another offset
+  is another error, so a program that reads many malformed files keeps about 200
+  bytes for each offset and place.
 - A file stream is a handle into the invocation. The `Seq Bytes` that `takeUpTo`
   returns is an owner of rows like any other.
 
@@ -614,11 +626,12 @@ such a step runs at most once, so `streamFile` is refused in a loop, by name and
 source line.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
-`withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
-and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, `wallNow`,
-`fromUnixNanoseconds` and `unixNanoseconds`. File writes, `openFile`, text reads,
-stream transforms, `Path` keys, other host capabilities, fusion,
-snapshots and execution limits are refused. An entry that uses tasks
+`withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `readText`, `tryReadText`,
+`streamFile`, `takeUpTo` and `cancelStream`, `cli.args` and `cli.decode`,
+`path.fromText` and `path.fromNative`, `wallNow`, `fromUnixNanoseconds` and
+`unixNanoseconds`. File writes, `openFile`, stream transforms, other functions of
+`std.path`, other host capabilities, fusion, snapshots and execution limits are
+refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set
 whose member holds one `IOError`, the report names where that error came from,
 as `run` does.

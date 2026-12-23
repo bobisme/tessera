@@ -5,8 +5,8 @@
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, STEP, TAKE, TEXT,
-    TEXT_WORD,
+    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS, STEP,
+    TAKE, TEXT, TEXT_WORD, returns_value,
 };
 use super::io_errors::{LIMIT, Words, full, place};
 use super::modules::{
@@ -23,11 +23,11 @@ use super::{
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
-    ffi::{CStr, OsStr, c_int, c_void},
+    ffi::{CStr, OsStr, OsString, c_int, c_void},
     fmt::Write as _,
     io,
     mem::ManuallyDrop,
-    os::unix::ffi::OsStrExt,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::Path,
     rc::Rc,
     slice,
@@ -349,9 +349,9 @@ impl Bindings {
     fn directory(
         &mut self,
         packages: &[Vec<&[u8]>],
-        path: &str,
+        path: &OsStr,
     ) -> Result<&mut DirectoryProvider, IoError> {
-        let granted = self.reads.contains(OsStr::new(path))
+        let granted = self.reads.contains(path)
             && packages.iter().all(|keys| keys.contains(&path.as_bytes()));
         if !granted {
             return Err(IoError::Denied);
@@ -362,28 +362,29 @@ impl Bindings {
     fn open(
         &mut self,
         packages: &[Vec<&[u8]>],
-        path: &str,
+        path: &OsStr,
     ) -> Result<Box<dyn ScopedFile>, IoError> {
         self.directory(packages, path)?
-            .open_read(OsStr::new(path))
+            .open_read(path)
             .map_err(modeled)
     }
 
-    fn read_bytes(
+    /// The whole file. Text is checked while it is read, in the storage that
+    /// is returned.
+    fn read(
         &mut self,
         packages: &[Vec<&[u8]>],
-        path: &str,
+        path: &OsStr,
         limit: i64,
+        request: fn(usize) -> ReadRequest,
     ) -> Result<Vec<u8>, IoError> {
         let directory = self.directory(packages, path)?;
         let limit = usize::try_from(limit).map_err(|_| IoError::InvalidLimit)?;
-        match directory
-            .read_bounded(OsStr::new(path), ReadRequest::Bytes(limit))
-            .map_err(modeled)?
-        {
-            ReadOutput::Bytes(bytes) => Ok(bytes),
-            ReadOutput::Text(_) => unreachable!("byte read"),
-        }
+        let output = directory.read_bounded(path, request(limit));
+        Ok(match output.map_err(modeled)? {
+            ReadOutput::Bytes(bytes) => bytes,
+            ReadOutput::Text(text) => text.into_bytes(),
+        })
     }
 
     /// The program's words in their text form, as one owner of rows.
@@ -426,10 +427,14 @@ impl Bindings {
     }
 }
 
-/// An injective text form of a native string. UTF-8 is its own form; other
-/// bytes follow a NUL, which no process argument contains, in hexadecimal.
+/// An injective text form of a native string or a Path. UTF-8 is its own form,
+/// unless it starts with a NUL. That and all other bytes follow a NUL, in
+/// hexadecimal. No process argument contains a NUL, but the text that a program
+/// makes a Path from can.
 fn text_form(word: &OsStr) -> Cow<'_, str> {
-    if let Some(text) = word.to_str() {
+    if let Some(text) = word.to_str()
+        && !text.starts_with('\0')
+    {
         return text.into();
     }
     let mut text = String::from("\0");
@@ -437,6 +442,27 @@ fn text_form(word: &OsStr) -> Cow<'_, str> {
         write!(text, "{byte:02x}").unwrap();
     }
     text.into()
+}
+
+/// The native string that has this text form.
+fn native_form(text: &str) -> Option<Cow<'_, OsStr>> {
+    let Some(digits) = text.strip_prefix('\0') else {
+        return Some(OsStr::new(text).into());
+    };
+    let (pairs, rest) = digits.as_bytes().as_chunks::<2>();
+    let byte = |pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+    let bytes = pairs.iter().map(|pair| byte(pair)).collect::<Option<_>>()?;
+    rest.is_empty().then(|| OsString::from_vec(bytes).into())
+}
+
+/// The file that the first argument names. A String is the name itself.
+unsafe fn file_name<'a>(site: &Site<'_>, args: *const u64) -> Result<Cow<'a, OsStr>, Exit> {
+    let text = unsafe { read_text(args) }.ok_or_else(invalid)?;
+    if site.path {
+        native_form(text).ok_or_else(invalid)
+    } else {
+        Ok(OsStr::new(text).into())
+    }
 }
 
 fn modeled(ProviderError::Modeled(error): ProviderError) -> IoError {
@@ -449,7 +475,7 @@ struct Scope {
 }
 
 struct Stream {
-    path: Box<str>,
+    path: Box<OsStr>,
     count: u64,
     site: usize,
 }
@@ -755,7 +781,9 @@ impl Invocation {
             && !tasks.allows(effect, &metadata.capabilities)
         {
             return Err(match current.op {
-                Op::PrintOrFail | Op::ReadBytes | Op::WallNow => host_abort(IoError::Denied),
+                Op::PrintOrFail | Op::ReadBytes | Op::ReadText | Op::WallNow => {
+                    host_abort(IoError::Denied)
+                }
                 _ => host_error(IoError::Denied),
             });
         }
@@ -769,15 +797,20 @@ impl Invocation {
                     })?;
                 Ok(Success::Word(0))
             }
-            (op @ (Op::ReadBytes | Op::TryReadBytes), BYTES) => {
-                let path = unsafe { read_text(args) }.ok_or_else(invalid)?;
+            (op @ (Op::ReadBytes | Op::TryReadBytes), BYTES)
+            | (op @ (Op::ReadText | Op::TryReadText), OWN_TEXT) => {
+                let path = unsafe { file_name(current, args) }?;
                 let limit = unsafe { args.add(2).read() } as i64;
-                let bytes = host
-                    .read_bytes(packages, path, limit)
-                    .map_err(|error| match op {
-                        Op::ReadBytes => host_abort(error),
-                        _ => host_error(error),
-                    })?;
+                let request = match transport {
+                    BYTES => ReadRequest::Bytes,
+                    _ => ReadRequest::Text,
+                };
+                let bytes =
+                    host.read(packages, &path, limit, request)
+                        .map_err(|error| match op {
+                            Op::ReadBytes | Op::ReadText => host_abort(error),
+                            _ => host_error(error),
+                        })?;
                 bytes_v1::take(bytes)
                     .map(Success::Value)
                     .ok_or_else(invalid)
@@ -798,13 +831,19 @@ impl Invocation {
                 }
                 Ok(Success::Value(unsafe { args.cast::<[u64; 2]>().read() }))
             }
+            (Op::PathFromText, OWN_TEXT) => {
+                let text = unsafe { read_text(args) }.ok_or_else(invalid)?;
+                bytes_v1::own_text(text_form(OsStr::new(text)))
+                    .map(Success::Value)
+                    .ok_or_else(invalid)
+            }
             (Op::WithFile, TEXT) => {
-                let path = unsafe { read_text(args) }.ok_or_else(invalid)?;
+                let path = unsafe { file_name(current, args) }?;
                 if scopes.iter().any(|live| live.site == index) {
                     return Err(invalid());
                 }
                 let file = host
-                    .open(packages, path)
+                    .open(packages, &path)
                     .map_err(|error| IoFailure::at(index, 0, error))?;
                 scopes.push(Scope { site: index, file });
                 Ok(Success::Word(0))
@@ -843,14 +882,14 @@ impl Invocation {
                     .ok_or_else(invalid)
             }
             (Op::StreamFile, TEXT_WORD) => {
-                let path = unsafe { read_text(args) }.ok_or_else(invalid)?;
+                let path = unsafe { file_name(current, args) }?;
                 let count = unsafe { args.add(2).read() } as i64;
                 let count = u64::try_from(count)
                     .ok()
                     .filter(|&count| count > 0)
                     .ok_or_else(|| check(current, 0))?;
                 let stream = Stream {
-                    path: path.into(),
+                    path: path.into_owned().into(),
                     count,
                     site: index,
                 };
@@ -1033,11 +1072,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
     let [status, payload, address, len] = result;
     unsafe {
         out.cast::<[u64; 2]>().write([status, payload]);
-        // The other transports declare two result words.
-        if matches!(
-            transport,
-            BYTES | ARGUMENTS | CHUNKS | DECODE | ERROR_TEXT | GIVE | TAKE
-        ) {
+        if returns_value(transport) {
             out.add(2).cast::<[u64; 2]>().write([address, len]);
         }
     }

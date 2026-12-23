@@ -2,8 +2,8 @@
 #[path = "effects_wire.rs"]
 pub(crate) mod wire;
 use wire::{
-    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, TAKE, TEXT,
-    TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
+    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, OWN_TEXT, RIGHTS, TAKE,
+    TEXT, TEXT_BYTES, TEXT_WORD, TWO_TEXTS,
 };
 
 // The generated call's first word is a live invocation context. All word
@@ -55,6 +55,11 @@ pub unsafe extern "C" fn nc_effect_args_v1(a: *const u64, r: *mut u64, _: *mut u
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_effect_chunks_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe { forward(CHUNKS, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_own_text_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(OWN_TEXT, a, r) }
 }
 
 #[unsafe(no_mangle)]

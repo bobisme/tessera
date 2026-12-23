@@ -15,7 +15,7 @@ use crate::native_ssa::launcher::{
     Launcher, append_count, append_text, json, provider_wire as wire,
 };
 
-const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads by String key";
+const REFUSAL: &str = "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads";
 const REPEATED: &str = "a packaged file stream must be made at most once, outside loops";
 
 /// Every modeled error the packaged provider can return, in both spellings.
@@ -67,24 +67,29 @@ impl EffectProvider for Bound {
 /// The packaged operation of a typed step. `Ok(None)` marks a step without a
 /// provider site; `Err` marks an effect the packaged provider refuses.
 fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
-    let text_key = source.slots[step.src] == Kind::String;
+    let named = matches!(source.slots[step.src], Kind::String | Kind::Path);
     Ok(Some(match step.op {
         ScalarOp::Host(op, _) => match op {
             HostOp::PrintOrFail => wire::Op::PrintOrFail,
             HostOp::Print | HostOp::TryPrint => wire::Op::Print,
             HostOp::PrintError => wire::Op::PrintError,
-            HostOp::ReadBytes if text_key => wire::Op::ReadBytes,
-            HostOp::TryReadBytes if text_key => wire::Op::TryReadBytes,
+            HostOp::ReadBytes if named => wire::Op::ReadBytes,
+            HostOp::TryReadBytes if named => wire::Op::TryReadBytes,
+            HostOp::ReadText if named => wire::Op::ReadText,
+            HostOp::TryReadText if named => wire::Op::TryReadText,
             HostOp::Process(ProcessOp::Args) => wire::Op::Args,
             HostOp::Process(ProcessOp::Decode) => wire::Op::Decode,
+            HostOp::Process(ProcessOp::PathFromText) => wire::Op::PathFromText,
+            // A path has the text form of the native string.
+            HostOp::Process(ProcessOp::PathFromNative) => return Ok(None),
             HostOp::Time(TimeOp::WallNow) => wire::Op::WallNow,
             // Conversions of a word, without a provider.
             HostOp::Time(TimeOp::FromUnixNanoseconds | TimeOp::UnixNanoseconds) => return Ok(None),
             _ => return Err(()),
         },
-        ScalarOp::WithFile { .. } if text_key => wire::Op::WithFile,
+        ScalarOp::WithFile { .. } if named => wire::Op::WithFile,
         ScalarOp::ReadUpTo { .. } => wire::Op::ReadUpTo,
-        ScalarOp::Stream(StreamOp::File { .. }) if text_key => wire::Op::StreamFile,
+        ScalarOp::Stream(StreamOp::File { .. }) if named => wire::Op::StreamFile,
         ScalarOp::Stream(StreamOp::Take(_)) if file_stream(&source.slots[step.src]) => {
             wire::Op::TakeUpTo
         }
@@ -291,6 +296,9 @@ impl OrderedPlan<'_> {
                     _ => 0,
                 };
                 append_count(&mut payload, scope)?;
+                if op.takes_name() {
+                    payload.push((source.slots[step.src] == Kind::Path).into());
+                }
                 if op.makes_handle() {
                     append_count(&mut payload, last_uses[index])?;
                 }

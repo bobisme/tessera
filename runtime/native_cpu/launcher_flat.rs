@@ -5,7 +5,7 @@ use super::{
     Failure, Options, Rejection, bytes_v1,
     flat_wire::{
         Container, Detail, FAILURE_WORDS, Kind, Metadata, Output, RowField, Value as Layout,
-        descriptor::{self, Child, Lane},
+        descriptor::{self, schema},
     },
     format_result, parse, read_input,
     rows_v1::{self, Block, Cell, Rows},
@@ -281,7 +281,7 @@ impl Inputs {
             return Ok(schema);
         }
         let mut entries = Vec::new();
-        describe(item, &mut entries);
+        descriptor::describe(item, &mut entries);
         let (text, offsets) = descriptor::encode(&entries).ok_or("a row layout is too large")?;
         let bytes: &'static mut [u64] = vec![0; text.len().div_ceil(8) + 2].leak();
         let start = bytes.as_mut_ptr().cast::<u8>();
@@ -289,67 +289,6 @@ impl Inputs {
         let schema = start as u64 + offsets[0] as u64;
         self.schemas.insert(address, schema);
         Ok(schema)
-    }
-}
-
-/// Add the row layout of an element and of every collection inside it.
-fn describe(item: &Layout<'_>, entries: &mut Vec<Vec<Lane>>) -> usize {
-    let at = entries.len();
-    entries.push(Vec::new());
-    let mut lanes = Vec::new();
-    describe_lanes(item, &mut lanes, entries);
-    entries[at] = lanes;
-    at
-}
-
-fn describe_lanes(layout: &Layout<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<Vec<Lane>>) {
-    match layout {
-        Layout::Collection(container, item) => {
-            let child = Child::Entry(describe(item, entries));
-            lanes.push(Lane::Rows(*container != Container::Sequence, child));
-        }
-        Layout::Tuple(items) => {
-            for item in items {
-                describe_lanes(item, lanes, entries);
-            }
-        }
-        Layout::Record(fields) => {
-            for (_, item) in fields {
-                describe_lanes(item, lanes, entries);
-            }
-        }
-        Layout::Option(item) => {
-            lanes.push(Lane::Word);
-            describe_lanes(item, lanes, entries);
-        }
-        Layout::Result(cases) => {
-            lanes.push(Lane::Word);
-            for case in cases.iter() {
-                describe_lanes(case, lanes, entries);
-            }
-        }
-        Layout::Typed(_, layout) => describe_lanes(layout, lanes, entries),
-        Layout::Array(extents, storage) => {
-            describe_lanes(storage, lanes, entries);
-            if extents.len() > 1 {
-                lanes.extend(extents.iter().map(|_| Lane::Word));
-            }
-        }
-        // An argument with a variant is refused before it is read.
-        layout => layout.lanes(&mut |kind| {
-            lanes.push(match kind {
-                Some(Kind::Scalar(wire::Kind::String)) => Lane::Text,
-                Some(Kind::Bytes) => Lane::Bytes,
-                Some(Kind::Scalar(wire::Kind::F32)) => Lane::F32,
-                Some(Kind::Scalar(wire::Kind::F64)) => Lane::F64,
-                Some(Kind::Rows(container, key, value)) => {
-                    let child = Child::Small(schema(key, value) as usize);
-                    Lane::Rows(container != Container::Sequence, child)
-                }
-                Some(kind) if kind.is_span() => Lane::Span,
-                _ => Lane::Word,
-            });
-        }),
     }
 }
 
@@ -416,10 +355,6 @@ fn cell(field: RowField, value: &Value) -> Result<Cell<'_>, String> {
         }),
     };
     cell.ok_or_else(|| format!("expected {}", field.stock_name()))
-}
-
-fn schema(key: RowField, value: Option<RowField>) -> u64 {
-    key as u64 | value.map_or(0, |value| (value as u64) << 2)
 }
 
 /// `None` when the value is not a JSON array.

@@ -1012,7 +1012,52 @@ main(n) : Int → Result Int IOError ←
     .unwrap();
 }
 
-/// The provider section of `ordered-values-v3`, written out by hand so that a
+#[path = "../../../../../runtime/native_cpu/effects_v1.rs"]
+#[allow(dead_code)]
+mod shims;
+
+/// No verifier sees that a host writes the words that a helper declares.
+#[test]
+fn helpers_and_transports_agree_on_results() {
+    use super::Helper;
+    unsafe extern "C" fn record(state: *mut c_void, transport: u64, _: *const u64, _: *mut u64) {
+        unsafe { state.cast::<u64>().write(transport) };
+    }
+    let mut transports = Vec::new();
+    for helper in Helper::ALL {
+        let shim: Entry = match helper {
+            Helper::Text => shims::nc_effect_text_v1,
+            Helper::TwoTexts => shims::nc_effect_two_texts_v1,
+            Helper::TextWord => shims::nc_effect_text_word_v1,
+            Helper::Control => shims::nc_effect_control_v1,
+            Helper::TextBytes => shims::nc_effect_text_bytes_v1,
+            Helper::Bytes => shims::nc_effect_bytes_v1,
+            Helper::Arguments => shims::nc_effect_args_v1,
+            Helper::OwnText => shims::nc_effect_own_text_v1,
+            Helper::Chunks => shims::nc_effect_chunks_v1,
+            Helper::Decode => shims::nc_effect_decode_v1,
+            Helper::ErrorText => shims::nc_effect_error_text_v1,
+            Helper::Give => shims::nc_task_give_v1,
+            Helper::Take => shims::nc_task_take_v1,
+            Helper::Rights => shims::nc_task_rights_v1,
+        };
+        let mut transport = u64::MAX;
+        let context = shims::wire::Context {
+            state: (&raw mut transport).cast(),
+            dispatch: record,
+        };
+        let args = [(&raw const context) as u64, 0];
+        unsafe { shim(args.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        let (name, signature, _) = helper.spec();
+        let value = shims::wire::returns_value(transport);
+        assert_eq!(signature.results.len(), 2 + usize::from(value), "{name}");
+        transports.push(transport);
+    }
+    transports.sort_unstable();
+    assert!(transports.into_iter().eq(0..Helper::ALL.len() as u64));
+}
+
+/// The provider section of `ordered-values-v4`, written out by hand so that a
 /// change to both halves fails here.
 #[test]
 fn provider_payload_layout_is_frozen() {
@@ -1039,6 +1084,8 @@ fn provider_payload_layout_is_frozen() {
     payload.push(8); // A file stream at failure site zero.
     payload.extend(0u32.to_le_bytes());
     payload.extend(0u32.to_le_bytes()); // No file scope.
+    let path = payload.len();
+    payload.push(1); // Its name is a Path.
     payload.extend(2u32.to_le_bytes()); // Its handle's last use.
     for phase in ["acquire", "read", "join", "release"] {
         template(&mut payload, phase);
@@ -1054,12 +1101,23 @@ fn provider_payload_layout_is_frozen() {
     template(&mut payload, "clock");
     text(&mut payload, "out of range");
     text(&mut payload, "{}");
-    let decoded = wire::Provider::decode(&payload, 4, 2).unwrap();
+    payload.push(28); // A text read at failure site zero, by a String.
+    payload.extend([0; 8]);
+    payload.push(0);
+    template(&mut payload, "text");
+    payload.push(29); // A path made from text at failure site zero.
+    payload.extend([0; 8]);
+    let decoded = wire::Provider::decode(&payload, 6, 2).unwrap();
     assert_eq!(decoded.packages, [[b"data"]]);
-    assert_eq!(decoded.effects(), ["fs.readFile", "cli.args", "time.wall"]);
+    let effects = ["fs.read", "fs.readFile", "cli.args", "time.wall"];
+    assert_eq!(decoded.effects(), effects);
     let sites: Vec<_> = decoded.sites.iter().flatten().collect();
     assert_eq!((sites[0].op, sites[0].last_use), (wire::Op::StreamFile, 2));
     assert_eq!((sites[1].op, sites[1].failure), (wire::Op::Args, 1));
+    assert_eq!(sites[3].op, wire::Op::TryReadText);
+    assert_eq!(sites[4].op, wire::Op::PathFromText);
+    let paths: Vec<_> = sites.iter().map(|site| site.path).collect();
+    assert_eq!(paths, [true, false, false, false, false]);
     let wire::EntryError::Io(entry_error) = decoded.entry_error else {
         panic!("missing entry template");
     };
@@ -1071,14 +1129,18 @@ fn provider_payload_layout_is_frozen() {
         )
     );
     // Truncation, trailing bytes and unknown failure sites are refused.
-    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 4, 2).is_none());
-    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 4, 2).is_none());
-    assert!(wire::Provider::decode(&payload, 4, 1).is_none());
+    assert!(wire::Provider::decode(&payload[..payload.len() - 1], 6, 2).is_none());
+    assert!(wire::Provider::decode(&[&payload[..], &[0]].concat(), 6, 2).is_none());
+    assert!(wire::Provider::decode(&payload, 6, 1).is_none());
+    // A name is a String or a Path.
+    let mut other = payload.clone();
+    other[path] = 2;
+    assert!(wire::Provider::decode(&other, 6, 2).is_none());
     // Files have exact keys, not a ceiling here.
     for ceiling in [wire::FILES, 32] {
         let mut other = payload.clone();
         other[0] |= ceiling;
-        assert!(wire::Provider::decode(&other, 4, 2).is_none());
+        assert!(wire::Provider::decode(&other, 6, 2).is_none());
     }
 
     let mut bytes = outer::PROVIDER_MAGIC.to_vec();

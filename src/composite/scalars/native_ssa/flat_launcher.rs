@@ -209,8 +209,8 @@ fn row_field(field: rows::Field) -> RowField {
 }
 
 fn kind(kind: &Kind) -> Result<WireKind, ExecutionFailure> {
-    // The launcher would show the text form of a native string.
-    if rows::holds_native_string(kind) {
+    // The launcher would show the text form of a native string or a path.
+    if rows::holds_native_name(kind) {
         return Err(unsupported_type(kind));
     }
     if let Some(row) = rows::row(kind) {

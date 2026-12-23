@@ -26,6 +26,19 @@ pub(crate) const TAKE: u64 = 10;
 pub(crate) const RIGHTS: u64 = 11;
 /// A stream and a bound in; two status words and an owner of rows out.
 pub(crate) const CHUNKS: u64 = 12;
+/// A text and a word in; two status words and an owner of a text out.
+pub(crate) const OWN_TEXT: u64 = 13;
+
+/// Whether a transport returns a value, an owner or a view, after its two
+/// status words. A host writes the two words of the value whatever the status
+/// is: generated code relies on them, and no verifier can see the host.
+pub(crate) fn returns_value(transport: u64) -> bool {
+    match transport {
+        TEXT | TWO_TEXTS | CONTROL | TEXT_WORD | TEXT_BYTES | RIGHTS => false,
+        BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE | CHUNKS | OWN_TEXT => true,
+        _ => unreachable!("undeclared effect transport {transport}"),
+    }
+}
 
 /// The phase of [`CONTROL`] that no operation owns: a source step.
 pub(crate) const STEP: u64 = 2;

@@ -1059,6 +1059,8 @@ fn read_site<'a>(cursor: &mut Cursor<'a>) -> Option<Site<'a>> {
 
 /// Row layouts for `buffer<rows>`, in the encoding that `rows_v1.rs` reads.
 pub mod descriptor {
+    use super::{Container, Kind, RowField, Value, wire};
+
     /// The layout of a nested collection's rows: a small schema number, or an
     /// entry of the same descriptor, possibly the one that contains it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1101,6 +1103,72 @@ pub mod descriptor {
                 Self::Word | Self::F32 | Self::F64 | Self::Error => 1,
                 _ => 2,
             }
+        }
+    }
+
+    /// The small schema number of these fields.
+    pub fn schema(key: RowField, value: Option<RowField>) -> u64 {
+        key as u64 | value.map_or(0, |value| (value as u64) << 2)
+    }
+
+    /// Add the row layout of an element and of every collection inside it.
+    pub fn describe(item: &Value<'_>, entries: &mut Vec<Vec<Lane>>) -> usize {
+        let at = entries.len();
+        entries.push(Vec::new());
+        let mut lanes = Vec::new();
+        describe_lanes(item, &mut lanes, entries);
+        entries[at] = lanes;
+        at
+    }
+
+    fn describe_lanes(layout: &Value<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<Vec<Lane>>) {
+        match layout {
+            Value::Collection(container, item) => {
+                let child = Child::Entry(describe(item, entries));
+                lanes.push(Lane::Rows(*container != Container::Sequence, child));
+            }
+            Value::Tuple(items) => {
+                for item in items {
+                    describe_lanes(item, lanes, entries);
+                }
+            }
+            Value::Record(fields) => {
+                for (_, item) in fields {
+                    describe_lanes(item, lanes, entries);
+                }
+            }
+            Value::Option(item) => {
+                lanes.push(Lane::Word);
+                describe_lanes(item, lanes, entries);
+            }
+            Value::Result(cases) => {
+                lanes.push(Lane::Word);
+                for case in cases.iter() {
+                    describe_lanes(case, lanes, entries);
+                }
+            }
+            Value::Typed(_, layout) => describe_lanes(layout, lanes, entries),
+            Value::Array(extents, storage) => {
+                describe_lanes(storage, lanes, entries);
+                if extents.len() > 1 {
+                    lanes.extend(extents.iter().map(|_| Lane::Word));
+                }
+            }
+            // An argument with a variant is refused before it is read.
+            layout => layout.lanes(&mut |kind| {
+                lanes.push(match kind {
+                    Some(Kind::Scalar(wire::Kind::String)) => Lane::Text,
+                    Some(Kind::Bytes) => Lane::Bytes,
+                    Some(Kind::Scalar(wire::Kind::F32)) => Lane::F32,
+                    Some(Kind::Scalar(wire::Kind::F64)) => Lane::F64,
+                    Some(Kind::Rows(container, key, value)) => {
+                        let child = Child::Small(schema(key, value) as usize);
+                        Lane::Rows(container != Container::Sequence, child)
+                    }
+                    Some(kind) if kind.is_span() => Lane::Span,
+                    _ => Lane::Word,
+                });
+            }),
         }
     }
 

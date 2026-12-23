@@ -675,3 +675,36 @@ int tessera_fn_{id}(const uint64_t *args, uint64_t *out, uint64_t *failure) {{
         );
     }
 }
+
+/// The launcher describes Bytes in an argument's rows as lane kind 10, which
+/// no helper reads as text, at every depth.
+#[test]
+fn bytes_in_a_collection_argument_have_their_own_lane_kind() {
+    use crate::native_ssa::launcher::flat::metadata::descriptor;
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        "main(xs) : Seq (Int, Bytes, Option (Seq (Map String Bytes))) → Int ← length(xs)\n";
+    let bytes = metadata(dir.path(), source);
+    let params = Metadata::decode(&bytes).unwrap().params;
+    let mut layout = &params[0];
+    while let Value::Typed(_, inner) = layout {
+        layout = inner;
+    }
+    let Value::Collection(Container::Sequence, item) = layout else {
+        panic!("{layout:?}");
+    };
+    let mut entries = Vec::new();
+    descriptor::describe(item, &mut entries);
+    let (text, offsets) = descriptor::encode(&entries).unwrap();
+    // The count of lanes and of words, two bytes each. Then for each lane its
+    // kind, and five bytes for its place and rows.
+    let kinds: Vec<Vec<u8>> = offsets
+        .iter()
+        .map(|&at| {
+            let entry = &text.as_bytes()[at..];
+            let lanes = entry[4..].chunks(6).take(entry[0].into());
+            lanes.map(|lane| lane[0]).collect()
+        })
+        .collect();
+    assert_eq!(kinds, [vec![1, 10, 1, 7], vec![8], vec![3, 10]]);
+}

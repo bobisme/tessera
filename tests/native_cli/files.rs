@@ -338,11 +338,6 @@ pub(super) fn verify(
             "use std.fs (tryWriteText)\nmain(path) : String → Result Unit IOError ← tryWriteText(path, \"x\")\n",
         ),
         (
-            "text",
-            "tryReadText",
-            "use std.fs (tryReadText)\nmain(path) : String → Result Unit IOError ←\n  _ ← tryReadText(path)?\n  Ok(())\n",
-        ),
-        (
             "map",
             "mapStream",
             "use std.fs (streamFile)\nmain(path) : String → Result (Seq Int) IOError ←\n  takeUpTo(1, mapStream(chunk ↦ Ok(length(chunk)), streamFile(4, path)))\n",
@@ -501,7 +496,7 @@ pub(super) fn verify(
     let original = fs::read(&requirement).unwrap();
     let mut older: Value = serde_json::from_slice(&original).unwrap();
     let features = older["identity"]["features"].as_array_mut().unwrap();
-    features.retain(|feature| feature != "ordered-values-v3");
+    features.retain(|feature| feature != "ordered-values-v4");
     features.extend([json!("ordered-stdio"), json!("ordered-files-v1")]);
     features.sort_by_key(Value::to_string);
     let old = root.join("old-runtime");

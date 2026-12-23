@@ -8,8 +8,8 @@ use crate::composite::scalars::{
     patterns::SumCase,
 };
 use crate::native_ssa::{
-    BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, ValueId,
-    builder::Builder,
+    BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type,
+    ValueId, builder::Builder,
 };
 
 impl Lowering<'_> {
@@ -85,6 +85,7 @@ impl Lowering<'_> {
                 args,
                 owner,
                 scoped,
+                implied,
                 modeled,
                 failure,
             } => {
@@ -94,6 +95,9 @@ impl Lowering<'_> {
                     words.push(one(builder, *block, Op::EmptyText, metadata)?);
                 }
                 words.extend(args.into_iter().flatten().map(|slot| self.value(slot)));
+                if let Some(word) = implied {
+                    words.push(integer(builder, *block, word, metadata)?);
+                }
                 let call = Op::Call(function, words);
                 let [status, payload, value] = builder
                     .emit(*block, call, metadata.clone())?
@@ -115,6 +119,18 @@ impl Lowering<'_> {
                 let ask = Op::Call(control, vec![context, site, zero, zero, zero]);
                 let [_, payload] = call(builder, block, ask, failure, metadata)?;
                 Ok(word(payload))
+            }
+            Action::Name { function, failure } => {
+                let site = integer(builder, *block, index, metadata)?;
+                let zero = integer(builder, *block, 0, metadata)?;
+                let call = Op::Call(function, vec![context, site, self.value(source), zero]);
+                let [status, _, name] = builder
+                    .emit(*block, call, metadata.clone())?
+                    .try_into()
+                    .expect("owned effect transport signature");
+                aborted(builder, block, status, failure, metadata)?;
+                self.collection_owners.push((Type::TEXT, name));
+                Ok(vec![name])
             }
             Action::Decode { function, failure } => {
                 let site = integer(builder, *block, index, metadata)?;

@@ -51,7 +51,14 @@ def provider_grants(row):
     if effects == ["io.stdout", "time.wall"]:
         return args == ["--stdout", "--clock-wall"] or (
             args == ["--stdout"] and row["expected"] == "missing_provider")
-    if effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"]):
+    if effects == ["io.stdout", "fs.read", "cli.args"]:
+        # The program's own words come last, after `--`.
+        if args.count("--args") != 1 or args[args.index("--args") + 1:][:1] != ["--"]:
+            return False
+        args = args[:args.index("--args")]
+        if len(args) == 1:
+            return False
+    elif effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"]):
         return False
     if len(args) == 1:
         return row["expected"] == "missing_provider"
@@ -353,7 +360,7 @@ def case_evidence(row, tessera, stage, package, suite_env):
         for module, copy in zip(row.get("modules", []), modules):
             copy.write_bytes((ROOT / module).read_bytes())
     options = [*(["--dims", row["dims"]] if "dims" in row else []),
-               *row.get("run_args", []), "--json"]
+               "--json", *row.get("run_args", [])]
     oracle = None
     if "control" not in row:
         entry = ["--only", row["only"]] if "only" in row else []

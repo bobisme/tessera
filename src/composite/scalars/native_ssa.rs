@@ -5,7 +5,7 @@ use super::{
 };
 use crate::composite::arrays::ArrayCall;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
-use crate::modules::{HostOp, Linked, TimeOp};
+use crate::modules::{HostOp, Linked, ProcessOp, TimeOp};
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
     Type, merges,
@@ -1481,6 +1481,10 @@ impl Plan {
                 HostOp::Time(TimeOp::FromUnixNanoseconds | TimeOp::UnixNanoseconds),
                 _,
             ) if aggregates => Operation::Alias,
+            // Both kinds of name have the same text form.
+            ScalarOp::Host(HostOp::Process(ProcessOp::PathFromNative), _) if aggregates => {
+                Operation::Alias
+            }
             ScalarOp::Unary(Unary::ToInt) if matches!(source, Kind::Real | Kind::F32) => {
                 Operation::FloatToI64
             }

@@ -45,6 +45,8 @@ mod task_errors;
 mod task_groups;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
+#[path = "native_cli/texts.rs"]
+mod texts;
 #[path = "native_cli/time.rs"]
 mod time;
 #[path = "native_cli/values.rs"]
@@ -502,6 +504,11 @@ on_each_backend! {
     task_error_rows,
     task_byte_rows,
     byte_chunks,
+    text_reads,
+    text_devices,
+    text_names,
+    text_tasks,
+    text_refused,
     task_pipes,
     task_reserve,
     task_exhausted_output,
@@ -898,6 +905,31 @@ fn task_byte_rows(packaged: &Packaged, backend: &str, path: &Path) {
 fn byte_chunks(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_errors::chunks(packaged.root(), build);
+}
+
+fn text_reads(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    texts::reads(packaged.root(), build);
+}
+
+fn text_devices(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    texts::devices(packaged.root(), build);
+}
+
+fn text_names(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    texts::names(packaged.root(), build);
+}
+
+fn text_tasks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    texts::tasks(packaged.root(), build);
+}
+
+fn text_refused(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    texts::refused(packaged.root(), build);
 }
 
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {

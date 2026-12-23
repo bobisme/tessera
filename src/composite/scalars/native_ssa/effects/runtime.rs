@@ -274,7 +274,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         run.dispatch(transport, index, args.add(1))
     }))
     .unwrap_or_else(|_| Err(protocol("effect provider panicked").into()));
-    if matches!(transport, bridge::BYTES | bridge::CHUNKS) {
+    if bridge::returns_value(transport) {
         // The empty owner of a failed call.
         unsafe { out.add(2).cast::<[u64; 2]>().write([0, 0]) };
     }

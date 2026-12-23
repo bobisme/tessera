@@ -4,7 +4,7 @@ use super::{
     super::{HostOp, streams::StreamOp},
     *,
 };
-use crate::modules::{EffectBindings, OrderedPlan, ProcessOp};
+use crate::modules::{DEFAULT_READ_LIMIT, EffectBindings, OrderedPlan, ProcessOp};
 use crate::native_ssa::{Effect, Verified, storage::StorageVerified};
 
 #[path = "../../../../runtime/native_cpu/bytes_layout.rs"]
@@ -44,12 +44,19 @@ pub(super) enum Action {
         owner: Type,
         /// A scoped read passes an empty path; its site names the scope.
         scoped: bool,
+        /// A last argument that the program left out.
+        implied: Option<usize>,
         modeled: bool,
         failure: SiteId,
     },
     /// A call without arguments whose payload is a word.
     Ask {
         control: FunctionId,
+        failure: SiteId,
+    },
+    /// The text form of a path that is made from a String.
+    Name {
+        function: FunctionId,
         failure: SiteId,
     },
     /// Borrow the argument as text, or return the modeled error.
@@ -71,7 +78,7 @@ pub(super) enum Action {
 impl Action {
     /// Whether the call does not reach a provider.
     pub(super) fn is_pure(self) -> bool {
-        matches!(self, Self::Decode { .. })
+        matches!(self, Self::Decode { .. } | Self::Name { .. })
     }
 }
 
@@ -84,6 +91,7 @@ pub(super) enum Helper {
     TextBytes,
     Bytes,
     Arguments,
+    OwnText,
     Chunks,
     Decode,
     ErrorText,
@@ -95,7 +103,7 @@ pub(super) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -103,6 +111,7 @@ impl Helper {
         Self::TextBytes,
         Self::Bytes,
         Self::Arguments,
+        Self::OwnText,
         Self::Chunks,
         Self::Decode,
         Self::ErrorText,
@@ -129,6 +138,11 @@ impl Helper {
                 "nc_effect_chunks_v1",
                 &[WORD; 2],
                 Some((Type::ROWS, rows::OWNED)),
+            ),
+            Self::OwnText => (
+                "nc_effect_own_text_v1",
+                &[Type::TEXT, WORD],
+                Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
             // The text borrows from the argument, or is empty on failure.
             Self::Decode => (
@@ -243,7 +257,8 @@ impl<'a> EffectPlan<'a> {
     ) -> Result<Option<Action>, ExecutionFailure> {
         let step = &self.source.steps[index];
         let input = &self.source.slots[step.src];
-        let text = *input == Kind::String;
+        // Only the packaged provider knows the text form of a path.
+        let text = *input == Kind::String || *input == Kind::Path && !self.metered;
         let site = |module: &mut Module| {
             let origin = module.add_origin(origin.clone());
             module
@@ -293,9 +308,30 @@ impl<'a> EffectPlan<'a> {
                 args: [Some(step.src), Some(limit)],
                 owner: Type::BYTES,
                 scoped: false,
+                implied: None,
                 modeled: op.returns_result(),
                 failure: site(module)?,
             },
+            // Only the packaged provider returns text that it read.
+            ScalarOp::Host(op @ (HostOp::ReadText | HostOp::TryReadText), [limit, None])
+                if text && !self.metered =>
+            {
+                Action::Acquire {
+                    function: Helper::OwnText.declare(module, contracts)?,
+                    args: [Some(step.src), limit],
+                    owner: Type::TEXT,
+                    scoped: false,
+                    implied: limit.is_none().then_some(DEFAULT_READ_LIMIT),
+                    modeled: op.returns_result(),
+                    failure: site(module)?,
+                }
+            }
+            ScalarOp::Host(HostOp::Process(ProcessOp::PathFromText), _) if !self.metered => {
+                Action::Name {
+                    function: Helper::OwnText.declare(module, contracts)?,
+                    failure: site(module)?,
+                }
+            }
             // Only the packaged provider returns arguments as native storage.
             ScalarOp::Host(HostOp::Process(ProcessOp::Args), _) if !self.metered => {
                 Action::Acquire {
@@ -303,6 +339,7 @@ impl<'a> EffectPlan<'a> {
                     args: [None; 2],
                     owner: Type::ROWS,
                     scoped: false,
+                    implied: None,
                     modeled: true,
                     failure: site(module)?,
                 }
@@ -328,6 +365,7 @@ impl<'a> EffectPlan<'a> {
                 args: [Some(step.src), None],
                 owner: Type::BYTES,
                 scoped: true,
+                implied: None,
                 modeled: true,
                 failure: site(module)?,
             },
@@ -339,6 +377,7 @@ impl<'a> EffectPlan<'a> {
                 args: [Some(step.src), Some(bound)],
                 owner: Type::ROWS,
                 scoped: false,
+                implied: None,
                 modeled: true,
                 failure: site(module)?,
             },
