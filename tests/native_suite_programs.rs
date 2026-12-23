@@ -186,6 +186,31 @@ type Refusal = (
 /// Programs from `array_observation.rs`.
 const ARRAYS: &[Case] = &[
     (
+        "stack-inferred",
+        "f(xs) : Seq (Seq Int) → Matrix Int _ _ ← xs → stack\n",
+        &[("", "[[[1,2],[3,4]]]"), ("", "[[[1,2],[3]]]"), ("", "[[]]")],
+    ),
+    (
+        "stack-declared",
+        "f(xs) : Seq (Seq Int) → Matrix Int _ 3 ← stack(xs)\n",
+        &[("", "[[]]"), ("", "[[[1,2,3]]]"), ("", "[[[1,2]]]")],
+    ),
+    (
+        "stack-rows",
+        "f(xs) : Seq (Vec Int 3) → Matrix Int _ _ ← stack(xs)\n",
+        &[("", "[[]]"), ("", "[[[1,2,3]]]")],
+    ),
+    (
+        "stack-empty",
+        "f() : () → Matrix Int 0 3 ← stack([])\n",
+        &[("", "")],
+    ),
+    (
+        "stack-equal",
+        "f(a, b) : Seq (Vec Int 3) × Seq (Vec Int 4) → Bool ← stack(a) = stack(b)\n",
+        &[("", "[[],[]]"), ("", "[[[1,2,3]],[[1,2,3,4]]]")],
+    ),
+    (
         "captured-views",
         "pack(view) ← () ↦ ⟨flat: view → flatten ∥ copied: view → compact → flatten⟩
 f(x) : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩ ←
@@ -479,38 +504,8 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// Dense values inside a program are bn-lsy2.
+/// `filter` on the words of an array is bn-3hwf7.
 const REFUSED: &[Refusal] = &[
-    (
-        "stack-inferred",
-        "f(xs) : Seq (Seq Int) → Matrix Int _ _ ← xs → stack\n",
-        ("", "[[[1,2],[3,4]]]"),
-        ("stack", OUTSIDE),
-    ),
-    (
-        "stack-declared",
-        "f(xs) : Seq (Seq Int) → Matrix Int _ 3 ← stack(xs)\n",
-        ("", "[[]]"),
-        ("stack", OUTSIDE),
-    ),
-    (
-        "stack-rows",
-        "f(xs) : Seq (Vec Int 3) → Matrix Int _ _ ← stack(xs)\n",
-        ("", "[[]]"),
-        ("stack", OUTSIDE),
-    ),
-    (
-        "stack-empty",
-        "f() : () → Matrix Int 0 3 ← stack([])\n",
-        ("", ""),
-        ("stack", OUTSIDE),
-    ),
-    (
-        "stack-equal",
-        "f(a, b) : Seq (Vec Int 3) × Seq (Vec Int 4) → Bool ← stack(a) = stack(b)\n",
-        ("", "[[],[]]"),
-        ("stack", OUTSIDE),
-    ),
     (
         "vector-filters",
         "f(xs, nums) : Seq String × Vec Int 3 → ⟨a: Seq String ∥ b: Vec Int _ ∥ c: Vec Int _⟩ ←

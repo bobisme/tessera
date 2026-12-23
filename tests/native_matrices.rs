@@ -197,6 +197,12 @@ fn arguments_of_a_higher_rank_match() {
             "main(m, s) : Array Int [0,9223372036854775807,9223372036854775807] × String → Int ← length(m)\n",
             &[("[[],\"s\"]", Some("array exceeds element limit"))],
         ),
+        // The third extent cannot be multiplied, so nothing is compared.
+        (
+            "limit-of-the-count",
+            "main(m, s) : Array Int [0,3,9223372036854775807] × String → Int ← length(m)\n",
+            &[("[[],\"s\"]", Some("array element count overflow"))],
+        ),
     ]);
 }
 
@@ -265,6 +271,11 @@ fn literals_match() {
             "limit",
             "main(k, s) : Int × String → (Matrix Int 0 9223372036854775807, String) ← ([], s)\n",
             &[("[1,\"s\"]", Some("array exceeds element limit"))],
+        ),
+        (
+            "limit-of-the-count",
+            "main(k, s) : Int × String → (Array Int [0,3,9223372036854775807], String) ← ([], s)\n",
+            &[("[1,\"s\"]", Some("array element count overflow"))],
         ),
         (
             "limit-of-items",
@@ -355,6 +366,352 @@ main(a, b, s) : Matrix Bool _ 3 × Matrix Bool _ 4 × String → (Bool, Bool) �
                 ("[[[1,2],[3,4]],[1,0],\"s\"]", None),
                 ("[[[1,2],[3,4]],[1,2],\"s\"]", Some("2")),
             ],
+        ),
+    ]);
+}
+
+/// The inputs hold good and bad items in every order, so that a failure is the
+/// first one that the interpreter finds.
+fn stacks(elements: &[Element]) {
+    let packaged = Packaged::new();
+    let mut cases = Vec::new();
+    for (name, [a, b], [bad, _]) in elements {
+        let rows = [
+            "[]".to_owned(),
+            "[[]]".into(),
+            "[[],[]]".into(),
+            format!("[[{a},{b}]]"),
+            format!("[[{a},{b}],[{b},{b}],[{b},{a}]]"),
+            format!("[[{a}],[{a},{b}],[]]"),
+            format!("[[{a},{b}],[{b},{a}],[{b}]]"),
+            format!("[[],[{a}]]"),
+            format!("[[{a}],[{a},{b}],[{bad}]]"),
+        ];
+        let inputs: Vec<_> = rows.iter().map(|rows| format!("[{rows},\"s\"]")).collect();
+        // An array of Ints with bounds is no argument yet.
+        let items: &[_] = if name.contains("Int[") || *name == "Byte" {
+            &["Seq"]
+        } else {
+            &["Seq", "Vec"]
+        };
+        for item in items {
+            let ty = match *item {
+                "Vec" => format!("Seq (Vec {name} _)"),
+                _ => format!("Seq (Seq {name})"),
+            };
+            for extents in ["_ _", "_ 2"] {
+                let source = format!(
+                    "main(xs, s) : {ty} × String → (Matrix {name} {extents}, {ty}, String) ← (stack(xs), xs, s)\n"
+                );
+                cases.push((format!("{name}-{item}-{extents}"), source, inputs.clone()));
+            }
+        }
+        let planes = [
+            "[]".to_owned(),
+            "[[]]".into(),
+            "[[[]]]".into(),
+            format!("[[[{a}],[{b}]],[[{b}],[{b}]]]"),
+            format!("[[[{a}],[{b}]],[[{b}],[{b},{a}]]]"),
+            format!("[[[{a}],[{b}]],[[{b}]],[[{b}],[{b},{a}]]]"),
+            format!("[[[{a}],[{b}]],[]]"),
+        ];
+        let source = format!(
+            "main(xs, s) : Seq (Seq (Seq {name})) × String → (Array {name} [_,_,1], Vec {name} _) ← (stack(xs), stack(xs[0][0]))\n"
+        );
+        let inputs = planes.iter().map(|planes| format!("[{planes},\"s\"]"));
+        cases.push((format!("{name}-planes"), source, inputs.collect()));
+    }
+    each(&cases, |(label, source, inputs)| {
+        let program = packaged.program(label, source);
+        let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+        let runs = packaged.compare(&program, &inputs);
+        let failed = runs.iter().filter(|run| !run.status.success()).count();
+        assert!(failed > 0 && failed < runs.len(), "{label}");
+    });
+}
+
+#[test]
+fn stacks_of_numbers_match() {
+    stacks(&ELEMENTS[1..3]);
+    stacks(&ELEMENTS[4..]);
+}
+
+/// A `Seq` keeps an Int with bounds in a row, an array in a word.
+#[test]
+fn stacks_of_small_elements_match() {
+    stacks(&[ELEMENTS[0], ELEMENTS[3]]);
+    stacks(&[
+        ("Int[0..9]", ["7", "0"], ["10", "\"x\""]),
+        ("Byte", ["255", "0"], ["256", "null"]),
+    ]);
+}
+
+/// A level is measured item by item, then compared with its declared extents,
+/// then with the limit, before the next item of the level around it.
+#[test]
+fn stacks_are_checked_in_order() {
+    const UNKNOWN: Option<&str> = Some("empty collection needs a known element shape");
+    verify(&[
+        (
+            "stack",
+            "main(xs, s) : Seq (Seq Int) × String → (Matrix Int _ _, String) ← (stack(xs), s)\n",
+            &[
+                ("[[[1,2],[3,4]],\"s\"]", None),
+                ("[[[],[]],\"s\"]", None),
+                ("[[],\"s\"]", UNKNOWN),
+                (
+                    "[[[1],[2,3],[4,5,6]],\"s\"]",
+                    Some("element 2 has shape [2]; expected [1]"),
+                ),
+                (
+                    "[[[1,2],[3,4],[5]],\"s\"]",
+                    Some("element 3 has shape [1]; expected [2]"),
+                ),
+            ],
+        ),
+        // Each `Seq` is compared with the annotation before the next one.
+        (
+            "stack-declared",
+            "main(xs, s) : Seq (Seq Int) × String → (Matrix Int 2 2, String) ← (stack(xs), s)\n",
+            &[
+                ("[[[1,2],[3,4]],\"s\"]", None),
+                (
+                    "[[[1,2]],\"s\"]",
+                    Some("result.0: shape [1, 2] does not match expected [2, 2]"),
+                ),
+                (
+                    "[[[1,2],[3]],\"s\"]",
+                    Some("shape [1] does not match expected [2]"),
+                ),
+                (
+                    "[[],\"s\"]",
+                    Some("result.0: shape [0, 2] does not match expected [2, 2]"),
+                ),
+            ],
+        ),
+        // A vector has its shape already, so the first item decides.
+        (
+            "stack-vectors",
+            "main(xs, s) : Seq (Vec Int _) × String → (Matrix Int _ 2, String) ← (stack(xs), s)\n",
+            &[
+                ("[[[1,2]],\"s\"]", None),
+                ("[[],\"s\"]", None),
+                (
+                    "[[[1]],\"s\"]",
+                    Some("shape [1, 1] does not match expected [_, 2]"),
+                ),
+                (
+                    "[[[1],[1,2]],\"s\"]",
+                    Some("element 2 has shape [2]; expected [1]"),
+                ),
+            ],
+        ),
+        (
+            "stack-planes",
+            "main(xs, s) : Seq (Seq (Seq Int)) × String → (Array Int [_,_,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[[1],[2]],[[3],[4]]],\"s\"]", None),
+                ("[[[]],\"s\"]", UNKNOWN),
+                ("[[[[1]],[]],\"s\"]", UNKNOWN),
+                (
+                    "[[[[1]],[[1],[2,3]]],\"s\"]",
+                    Some("element 2 has shape [2]; expected [1]"),
+                ),
+                (
+                    "[[[[1]],[[1],[2]],[[1],[2,3]]],\"s\"]",
+                    Some("element 2 has shape [2, 1]; expected [1, 1]"),
+                ),
+            ],
+        ),
+        (
+            "stack-planes-declared",
+            "main(xs, s) : Seq (Seq (Seq Int)) × String → (Array Int [_,2,1], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[[1],[2]]],\"s\"]", None),
+                ("[[],\"s\"]", None),
+                (
+                    "[[[]],\"s\"]",
+                    Some("shape [0, 1] does not match expected [2, 1]"),
+                ),
+                (
+                    "[[[[1],[2]],[[1]]],\"s\"]",
+                    Some("shape [1, 1] does not match expected [2, 1]"),
+                ),
+            ],
+        ),
+        // The missing extent comes before the declared one.
+        (
+            "stack-planes-half-declared",
+            "main(xs, s) : Seq (Seq (Seq Int)) × String → (Array Int [_,2,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[[1],[2]]],\"s\"]", None),
+                ("[[[]],\"s\"]", UNKNOWN),
+                (
+                    "[[[[1]]],\"s\"]",
+                    Some("shape [1, 1] does not match expected [2, _]"),
+                ),
+            ],
+        ),
+        (
+            "stack-matrices",
+            "main(xs, s) : Seq (Matrix F64 _ _) × String → (Array F64 [_,_,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[[1,2]],[[3,4]]],\"s\"]", None),
+                ("[[],\"s\"]", UNKNOWN),
+                (
+                    "[[[[1]],[[1],[2]]],\"s\"]",
+                    Some("element 2 has shape [2, 1]; expected [1, 1]"),
+                ),
+            ],
+        ),
+        (
+            "stack-eight",
+            "main(xs, s) : Seq (Seq (Seq (Seq (Seq (Seq (Array Bool [_,_])))))) × String → (Array Bool [_,_,_,_,_,_,_,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[[[[[[[true,false]]]]]]]],\"s\"]", None),
+                (
+                    "[[[[[[[[[true]],[[true,false]]]]]]]],\"s\"]",
+                    Some("element 2 has shape [1, 2]; expected [1, 1]"),
+                ),
+                (
+                    "[[[[[[[[[true]]]]]]],[[[[[[[true,false]]]]]]]],\"s\"]",
+                    Some(
+                        "element 2 has shape [1, 1, 1, 1, 1, 1, 2]; expected [1, 1, 1, 1, 1, 1, 1]",
+                    ),
+                ),
+            ],
+        ),
+        // The items of an empty array count as one at least.
+        (
+            "stack-limit",
+            "main(xs, s) : Seq (Seq (Vec Int 9000000)) × String → (Array Int [_,_,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[[]],\"s\"]", None),
+                ("[[[],[]],\"s\"]", Some("array exceeds element limit")),
+                ("[[],\"s\"]", UNKNOWN),
+            ],
+        ),
+        (
+            "stack-limit-declared",
+            "main(xs, s) : Seq (Seq (Vec Int 90000000)) × String → (Array Int [_,1,_], String) ← (stack(xs), s)\n",
+            &[
+                ("[[],\"s\"]", Some("array exceeds element limit")),
+                (
+                    "[[[]],\"s\"]",
+                    Some("shape [0, 90000000] does not match expected [1, 90000000]"),
+                ),
+            ],
+        ),
+        (
+            "stack-limit-of-the-count",
+            "main(k, s) : Int × String → (Array Int [_,3,9223372036854775807], String) ← (stack([]), s)\n",
+            &[("[1,\"s\"]", Some("array element count overflow"))],
+        ),
+    ]);
+}
+
+#[test]
+fn stacks_in_programs_match() {
+    verify(&[
+        (
+            "stack-equal",
+            "main(a, b, s) : Seq (Seq Int) × Seq (Seq Int) × String → (Bool, Bool) ← (stack(a) = stack(b), stack(a) ≠ stack(b))\n",
+            &[
+                ("[[[1,2]],[[1,2]],\"s\"]", None),
+                ("[[[1,2]],[[1],[2]],\"s\"]", None),
+                ("[[[1],[1,2]],[],\"s\"]", Some("element 2 has shape [2]")),
+                ("[[[1]],[],\"s\"]", Some("empty collection")),
+            ],
+        ),
+        // Any body builds the items. Its failure comes before the shapes.
+        (
+            "stack-map",
+            "main(xs, k, s) : Seq Int × Int × String → (Matrix Int _ _, String) ← (xs → map(x ↦ if x > k then [xs[x]] else [x, k]) → stack, s)\n",
+            &[
+                ("[[1,2],5,\"s\"]", None),
+                ("[[1,0],0,\"s\"]", Some("element 2 has shape [2]; expected [1]")),
+                ("[[0,1,9],0,\"s\"]", Some("index 9 is out of bounds")),
+                ("[[],5,\"s\"]", Some("empty collection")),
+            ],
+        ),
+        (
+            "stack-map-inside",
+            "main(xs, s) : Seq (Seq (Seq Int)) × String → (Seq (Matrix Int _ _), Array Int [_,_,_], String) ← (map(x ↦ stack(x), xs), stack(map(x ↦ stack(x), xs)), s)\n",
+            &[
+                ("[[[[1],[2]],[[3],[4]]],\"s\"]", None),
+                (
+                    "[[[[1],[2]],[[3,4],[5]]],\"s\"]",
+                    Some("element 2 has shape [1]; expected [2]"),
+                ),
+                (
+                    "[[[[1],[2]],[[3,4]]],\"s\"]",
+                    Some("element 2 has shape [1, 2]; expected [2, 1]"),
+                ),
+            ],
+        ),
+        (
+            "stack-state",
+            "use std.seq (range)
+main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Matrix Int _ _, String) ← (fold((m, i) ↦ stack(map(j ↦ map(q ↦ q + i, m[j]), range(0, length(m)))), stack(xs), k), s)\n",
+            &[
+                ("[[[1],[2]],[0,1],\"s\"]", None),
+                ("[[[1],[9223372036854775807]],[0,1],\"s\"]", Some("overflow")),
+                ("[[[1,2],[2]],[],\"s\"]", Some("element 2 has shape [1]")),
+            ],
+        ),
+        (
+            "stack-in-a-loop",
+            "main(xs, k, s) : Seq (Seq Int) × Seq Int × String → (Int, String) ← (fold((t, i) ↦ t + stack(xs)[i][0], 0, k), s)\n",
+            &[
+                ("[[[1],[2]],[0,1,0],\"s\"]", None),
+                ("[[[1],[2,3]],[],\"s\"]", None),
+                ("[[[1],[2,3]],[0],\"s\"]", Some("element 2 has shape [2]")),
+                ("[[[1],[2]],[0,2],\"s\"]", Some("index 2 is out of bounds")),
+            ],
+        ),
+        (
+            "stack-in-an-arm",
+            "main(xs, s) : Option (Seq (Seq Int)) × String → (Matrix Int _ _, String) ←
+  m ← match xs
+    Some(x) → stack(x)
+    None → [[0]]
+  (m, s)\n",
+            &[
+                ("[{\"some\":[[1],[2]]},\"s\"]", None),
+                ("[null,\"s\"]", None),
+                ("[{\"some\":[[1],[2,3]]},\"s\"]", Some("element 2 has shape [2]")),
+            ],
+        ),
+        // Nothing reads the array, but its items are compared.
+        (
+            "stack-unused",
+            "main(xs, s) : Seq (Seq Int) × String → String ←
+  m ← stack(xs)
+  s\n",
+            &[
+                ("[[[1,2]],\"s\"]", None),
+                ("[[[1,2],[3]],\"s\"]", Some("element 2 has shape [1]")),
+            ],
+        ),
+        // The table replaces the sequence that the vector is.
+        (
+            "stack-outlives",
+            "next(t, i) : (Vec Int _, Map Int (Seq Int)) × Int → (Vec Int _, Map Int (Seq Int)) ←
+  v ← stack(mapGet(i, t.1))
+  (v, mapInsert(i, map(x ↦ x + 1, v), t.1))
+main(m, k, s) : Map Int (Seq Int) × Seq Int × String → (Vec Int _, Map Int (Seq Int)) ← fold(next, (stack(k), m), k)\n",
+            &[
+                ("[[[1,[5,6]],[2,[7]]],[1,2,1],\"s\"]", None),
+                ("[[],[],\"s\"]", None),
+            ],
+        ),
+        // A vector shares the sequence with the other names of it.
+        (
+            "stack-shared",
+            "use std.seq (concat)
+main(xs, b, s) : Seq Int × Seq Byte × String → (Vec Int _, Vec Byte _, Vec Int _, Seq Int, Seq Byte) ←
+  (stack(xs), stack(b), stack(map(x ↦ x + 1, xs)), concat([xs, [3]]), b)\n",
+            &[("[[1,2],[7],\"s\"]", None), ("[[],[],\"s\"]", None)],
         ),
     ]);
 }
@@ -661,6 +1018,35 @@ main(v, n, s) : Vec Int _ × Int × String → (Int, Int) ←
         let input = format!("[[{row}],1000000,\"s\"]");
         let run = packaged::call(&mut packaged::limited(&binary), &input);
         assert_eq!(text(&run.stdout), "⟨result: (1000000, 1)⟩\n", "{run:?}");
+    }
+}
+
+/// The same for the two ways that `stack` stores its cells.
+#[test]
+fn replaced_stacks_are_released() {
+    let packaged = Packaged::new();
+    for (name, cell) in [("words", "Int"), ("numbers", "F64")] {
+        let source = format!(
+            "main(xs, k, n, s) : Seq (Seq {cell}) × Seq Int × Int × String → (Int, Int) ←
+  end ← iterate(t ↦ (stack(map(i ↦ t.0[i], k)), t.1 + length(stack(xs))), n, (stack(xs), 0))
+  (end.1, length(s))\n"
+        );
+        let mut program = packaged.program(name, &source);
+        program.stock = false;
+        let row = vec!["1"; 512].join(",");
+        packaged.compare(
+            &program,
+            &[("", &format!("[[[{row}],[{row}]],[1,0],50,\"s\"]"))],
+        );
+        for backend in packaged::backends() {
+            let binary = packaged.build(&program, backend).1;
+            let _ = std::fs::remove_file(&binary);
+            let (built, binary) = packaged.build(&program, backend);
+            assert!(built.status.success(), "{built:?}");
+            let input = format!("[[[{row}],[{row}]],[1,0],100000,\"s\"]");
+            let run = packaged::call(&mut packaged::limited(&binary), &input);
+            assert_eq!(text(&run.stdout), "⟨result: (200000, 1)⟩\n", "{run:?}");
+        }
     }
 }
 

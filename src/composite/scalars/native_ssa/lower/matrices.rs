@@ -1,7 +1,12 @@
 //! Emit arrays of rank two to eight. `native_ssa/matrices.rs` states what the
 //! lanes hold and why the offsets here cannot overflow.
-use super::{Builder, Lowering, guard, guard_with_lane, one, sequences::guard_lanes};
-use crate::composite::scalars::native_ssa::matrices::{LIMIT, Limit, Literal, Operation, Store};
+use super::{
+    Builder, Lowering, guard, guard_with_lane, one,
+    sequences::{Extent, guard_lanes},
+};
+use crate::composite::scalars::native_ssa::matrices::{
+    LIMIT, Level, Limit, Literal, Operation, Stack, Store,
+};
 use crate::native_ssa::{BlockId, Compare, Constant, Error, Metadata, Op, SiteId, Type, ValueId};
 
 impl Lowering<'_> {
@@ -56,7 +61,217 @@ impl Lowering<'_> {
                 Ok(values)
             }
             Operation::Literal(spec) => self.matrix_literal(builder, block, spec, metadata),
+            Operation::Stack(spec) => self.stack(builder, block, source, spec, metadata),
         }
+    }
+
+    fn stack(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        spec: &Stack,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let items = self.value(source);
+        let extents =
+            self.stack_extents(builder, block, items, &spec.levels, spec.invalid, metadata)?;
+        let Some(store) = spec.store else {
+            return Ok(vec![items]);
+        };
+        let zero = int(builder, *block, 0, metadata)?;
+        let owner = match store {
+            Store::Words(allocate) => {
+                let mut words = extents[0];
+                for &extent in &extents[1..] {
+                    words = one(builder, *block, Op::WrapMul(words, extent), metadata)?;
+                }
+                self.allocate(builder, block, allocate, spec.refused, words, metadata)?
+            }
+            Store::Rows { item, .. } => {
+                self.allocate_rows(builder, block, item, zero, spec.refused, metadata)?
+            }
+        };
+        self.stack_cells(
+            builder,
+            block,
+            items,
+            &spec.levels,
+            spec,
+            owner,
+            zero,
+            metadata,
+        )?;
+        let mut values = vec![self.collection_owners[owner].1];
+        // A vector carries its length in the lane of its cells.
+        if extents.len() > 1 {
+            values.extend(extents);
+        }
+        Ok(values)
+    }
+
+    /// Measure and compare the items of a level, each before the next, then
+    /// the level itself. Return its extents.
+    fn stack_extents(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        items: ValueId,
+        levels: &[Level],
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let (level, inside) = levels.split_first().expect("a level");
+        let zero = int(builder, *block, 0, metadata)?;
+        let count = one(builder, *block, Op::Len(items), metadata)?;
+        let empty = level.empty.iter();
+        let mut inner = empty
+            .map(|&extent| int(builder, *block, extent, metadata))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let (Some(row), Some(ragged)) = (level.row, level.ragged) {
+            inner = self.counted_loop(
+                builder,
+                block,
+                Extent::Value(items),
+                inner,
+                invalid,
+                metadata,
+                |this, builder, work, at, first| {
+                    let lanes = this.read_row(builder, work, items, row, at, invalid, metadata)?;
+                    let actual = match (inside, &*lanes) {
+                        ([], &[cells]) => vec![one(builder, *work, Op::Len(cells), metadata)?],
+                        ([], lanes) => lanes[1..].to_vec(),
+                        (inside, lanes) => {
+                            this.stack_extents(builder, work, lanes[0], inside, invalid, metadata)?
+                        }
+                    };
+                    let is_first =
+                        one(builder, *work, Op::Compare(Compare::Eq, at, zero), metadata)?;
+                    let mut expected = Vec::with_capacity(actual.len());
+                    for (&actual, &first) in actual.iter().zip(first) {
+                        let value = Op::Select(is_first, actual, first);
+                        expected.push(one(builder, *work, value, metadata)?);
+                    }
+                    let pairs: Vec<_> = actual
+                        .iter()
+                        .copied()
+                        .zip(expected.iter().copied())
+                        .collect();
+                    let differ = any_differs(builder, *work, &pairs, metadata)?;
+                    let unit = int(builder, *work, 1, metadata)?;
+                    // The header proved at < count, so at + 1 cannot wrap.
+                    let mut lanes = vec![one(builder, *work, Op::WrapAdd(at, unit), metadata)?];
+                    lanes.extend(actual);
+                    lanes.extend(&expected);
+                    guard_lanes(builder, work, differ, ragged, lanes, metadata)?;
+                    Ok(expected)
+                },
+            )?;
+        }
+        if let Some(unknown) = level.unknown {
+            let empty = Op::Compare(Compare::Eq, count, zero);
+            let empty = one(builder, *block, empty, metadata)?;
+            guard(builder, block, empty, unknown, metadata)?;
+        }
+        let mut extents = vec![count];
+        extents.extend(&inner);
+        self.check_declared(builder, block, &level.declared, &extents, metadata)?;
+        self.check_limit(builder, block, level.limit, count, &inner, metadata)?;
+        Ok(extents)
+    }
+
+    /// Append the cells of a level to `owner`, in words from `at` on. Return
+    /// the offset behind them.
+    #[allow(clippy::too_many_arguments)]
+    fn stack_cells(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        items: ValueId,
+        levels: &[Level],
+        spec: &Stack,
+        owner: usize,
+        at: ValueId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
+        let row = levels.first().and_then(|level| level.row);
+        let words = matches!(spec.store, Some(Store::Words(_)));
+        let Some(row) = row else {
+            if let ([_], Some(row)) = (levels, spec.bounded) {
+                let end = self.counted_loop(
+                    builder,
+                    block,
+                    Extent::Value(items),
+                    vec![at],
+                    spec.invalid,
+                    metadata,
+                    |this, builder, work, lane, state| {
+                        let word =
+                            this.read_row(builder, work, items, row, lane, spec.invalid, metadata)?;
+                        let at = state[0];
+                        this.store(builder, work, owner, at, word[0], spec.invalid, metadata)?;
+                        let unit = int(builder, *work, 1, metadata)?;
+                        // The store proved at < len(owner) <= i64::MAX.
+                        Ok(vec![one(builder, *work, Op::WrapAdd(at, unit), metadata)?])
+                    },
+                )?;
+                return Ok(end[0]);
+            }
+            if words {
+                return self.copy_value(builder, block, items, owner, at, spec.invalid, metadata);
+            }
+            self.extend_rows(builder, block, owner, items, spec.refused, metadata)?;
+            return Ok(at);
+        };
+        // Words are stored in place; rows can move when they grow.
+        let state = if words {
+            at
+        } else {
+            self.collection_owners[owner].1
+        };
+        let state = self.counted_loop(
+            builder,
+            block,
+            Extent::Value(items),
+            vec![state],
+            spec.invalid,
+            metadata,
+            |this, builder, work, lane, state| {
+                let lanes =
+                    this.read_row(builder, work, items, row, lane, spec.invalid, metadata)?;
+                let at = if words { state[0] } else { at };
+                let inside = &levels[1..];
+                let end =
+                    this.stack_cells(builder, work, lanes[0], inside, spec, owner, at, metadata)?;
+                Ok(vec![if words {
+                    end
+                } else {
+                    this.collection_owners[owner].1
+                }])
+            },
+        )?;
+        Ok(if words { state[0] } else { at })
+    }
+
+    fn check_declared(
+        &self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        declared: &Option<(Vec<Option<i64>>, SiteId)>,
+        extents: &[ValueId],
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        let Some((declared, site)) = declared else {
+            return Ok(());
+        };
+        let mut pairs = Vec::new();
+        for (&extent, declared) in extents.iter().zip(declared) {
+            if let &Some(declared) = declared {
+                pairs.push((extent, int(builder, *block, declared, metadata)?));
+            }
+        }
+        let differ = any_differs(builder, *block, &pairs, metadata)?;
+        guard_lanes(builder, block, differ, *site, extents.to_vec(), metadata)
     }
 
     /// The extents of an array of any rank.
@@ -102,18 +317,9 @@ impl Lowering<'_> {
         let count = int(builder, *block, spec.items.len() as i64, metadata)?;
         let mut extents = vec![count];
         extents.extend(&inner);
-        if let Some((declared, site)) = &spec.declared {
-            let mut pairs = Vec::new();
-            for (&extent, declared) in extents.iter().zip(declared) {
-                if let &Some(declared) = declared {
-                    pairs.push((extent, int(builder, *block, declared, metadata)?));
-                }
-            }
-            let differ = any_differs(builder, *block, &pairs, metadata)?;
-            guard_lanes(builder, block, differ, *site, extents.clone(), metadata)?;
-        }
+        self.check_declared(builder, block, &spec.declared, &extents, metadata)?;
         if let Some(limit) = spec.limit {
-            self.check_limit(builder, block, limit, spec.items.len(), &inner, metadata)?;
+            self.check_limit(builder, block, limit, count, &inner, metadata)?;
         }
         let owner = match spec.store {
             Store::Words(allocate) => {
@@ -150,14 +356,14 @@ impl Lowering<'_> {
         Ok(values)
     }
 
-    /// Refuse a literal whose product of `max(extent, 1)` exceeds the limit.
-    /// The items are arrays, so their own product does not overflow.
+    /// Refuse an array of `count` items whose product of `max(extent, 1)`
+    /// exceeds the limit. That of the items alone does not.
     fn check_limit(
         &self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
         limit: Limit,
-        items: usize,
+        count: ValueId,
         inner: &[ValueId],
         metadata: &Metadata,
     ) -> Result<(), Error> {
@@ -169,16 +375,24 @@ impl Lowering<'_> {
             Limit::Compared(site) => {
                 let unit = int(builder, *block, 1, metadata)?;
                 let mut product = unit;
-                for &extent in inner {
+                for &extent in [count].iter().chain(inner) {
                     let empty = Op::Compare(Compare::Lt, extent, unit);
                     let empty = one(builder, *block, empty, metadata)?;
                     let factor = Op::Select(empty, unit, extent);
                     let factor = one(builder, *block, factor, metadata)?;
                     product = one(builder, *block, Op::WrapMul(product, factor), metadata)?;
                 }
-                let most = int(builder, *block, LIMIT / items as i64, metadata)?;
+                // The product cannot wrap unless the count alone is too much.
+                let most = int(builder, *block, LIMIT, metadata)?;
                 let above = Op::Compare(Compare::Gt, product, most);
-                (one(builder, *block, above, metadata)?, site)
+                let above = one(builder, *block, above, metadata)?;
+                let yes = one(builder, *block, Op::Const(Constant::Bool(true)), metadata)?;
+                let long = Op::Compare(Compare::Gt, count, most);
+                let long = one(builder, *block, long, metadata)?;
+                (
+                    one(builder, *block, Op::Select(long, yes, above), metadata)?,
+                    site,
+                )
             }
         };
         guard(builder, block, bad, site, metadata)

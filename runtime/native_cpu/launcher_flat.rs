@@ -727,8 +727,12 @@ fn walk_axes<'v>(
 /// Refuse an array with more cells than the interpreter admits. It counts them
 /// after it has read them, so a bad item is reported first.
 fn check_volume(shape: &[usize]) -> Result<(), String> {
-    let counted = super::arrays::array_view::element_count(shape);
-    counted.map(drop).map_err(|error| error.to_string())
+    use super::arrays::array_view::{ViewError, element_count};
+    element_count(shape).map(drop).map_err(|error| match error {
+        // The interpreter's words, which differ from those of an array program.
+        ViewError::Overflow => "array element count overflow".into(),
+        error => error.to_string(),
+    })
 }
 
 /// Append the lanes of one argument. An absent alternative has zero words,

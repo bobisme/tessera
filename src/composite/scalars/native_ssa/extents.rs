@@ -358,6 +358,7 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         // `concurrency::uncompared` refuses a channel that fixes an extent.
         | ScalarOp::Channel(..)
         // These return their operand, a part of it, or a type of their own.
+        // `stack` compares what its own type declares.
         | ScalarOp::Argument(_)
         | ScalarOp::Constant(..)
         | ScalarOp::Field(_)

@@ -4,7 +4,7 @@
 //!
 //! The cells of a value that exists number as many as its extents say, and the
 //! product of `max(extent, 1)` is at most [`LIMIT`], so the offset of a row
-//! cannot overflow. The launcher and the literal establish both; indexing,
+//! cannot overflow. The launcher, the literal and `stack` establish both; indexing,
 //! joins and moves keep them. They need not hold in the lanes of a case that
 //! is not selected, so nothing may rely on them there.
 use super::{
@@ -15,8 +15,8 @@ use super::{
     *,
 };
 use crate::{
-    FailureClass, array_view, composite::scalars::TextOp, native_ssa::HOLE,
-    native_ssa::rows::Helper as RowsHelper,
+    FailureClass, array_view, composite::arrays::checked_volume, composite::scalars::TextOp,
+    native_ssa::HOLE, native_ssa::rows::Helper as RowsHelper,
 };
 
 pub(super) const LIMIT: i64 = array_view::LIMIT as i64;
@@ -65,6 +65,7 @@ pub(super) enum Operation<'a> {
         invalid: SiteId,
     },
     Literal(Literal<'a>),
+    Stack(Stack),
 }
 
 #[derive(Clone)]
@@ -84,6 +85,39 @@ pub(super) struct Literal<'a> {
     pub(super) invalid: SiteId,
 }
 
+/// A `Seq` whose items are sequences or arrays, as one array. The first pass
+/// measures and compares, the second copies. Nothing is allocated before the
+/// last comparison.
+#[derive(Clone)]
+pub(super) struct Stack {
+    /// The `Seq`s around the cells or arrays, from the outermost.
+    pub(super) levels: Vec<Level>,
+    /// How the cells are copied. A vector is the `Seq` itself if both store
+    /// their items alike.
+    pub(super) store: Option<Store>,
+    /// The layout of the innermost items if they are Ints with bounds, which a
+    /// `Seq` keeps in rows and an array in words.
+    pub(super) bounded: Option<usize>,
+    pub(super) refused: SiteId,
+    pub(super) invalid: SiteId,
+}
+
+/// One `Seq` of a stack. Its array has one more extent than its items.
+#[derive(Clone)]
+pub(super) struct Level {
+    /// The layout of the items, or `None` if they are cells.
+    pub(super) row: Option<usize>,
+    /// Reports the number and the shape of an item, then the first's. `None`
+    /// if the type proves that all items have the shape in `empty`.
+    pub(super) ragged: Option<SiteId>,
+    /// The extents of the items of an empty level, which come from the type.
+    pub(super) empty: Vec<i64>,
+    /// Reports an empty level if the type does not give those extents.
+    pub(super) unknown: Option<SiteId>,
+    pub(super) declared: Option<(Vec<Option<i64>>, SiteId)>,
+    pub(super) limit: Limit,
+}
+
 /// What is left of the element limit.
 #[derive(Clone, Copy)]
 pub(super) enum Limit {
@@ -95,6 +129,27 @@ pub(super) enum Limit {
 /// The message about a shape of this rank, with a hole for each lane.
 pub(super) fn holes(rank: usize) -> String {
     format!("[{}]", vec![HOLE.to_string(); rank].join(", "))
+}
+
+/// The message about a shape of this rank that differs from the first.
+fn ragged_message(rank: usize) -> String {
+    let shape = holes(rank);
+    format!("element {HOLE} has shape {shape}; expected {shape}")
+}
+
+/// The declared extents as words, if each of them is one.
+fn declared_words(extents: &[Option<usize>]) -> Option<Vec<Option<i64>>> {
+    let word = |extent: &Option<usize>| extent.map(i64::try_from).transpose().ok();
+    extents.iter().map(word).collect()
+}
+
+fn declared_message(extents: &[Option<i64>]) -> String {
+    let fixed = |extent: &Option<i64>| extent.map(extents::Extent::Fixed);
+    extents::shape_message(&extents.iter().map(fixed).collect::<Vec<_>>())
+}
+
+fn limit_message() -> String {
+    array_view::ViewError::ElementLimit(0).to_string()
 }
 
 /// Why a step that reads a matrix has no lowering yet.
@@ -194,9 +249,7 @@ pub(super) fn operation<'a>(
             let ragged = if compared.is_empty() {
                 None
             } else {
-                let shape = holes(inner);
-                let message = format!("element {HOLE} has shape {shape}; expected {shape}");
-                Some(site(module, class, Some(&message))?)
+                Some(site(module, class, Some(&ragged_message(inner)))?)
             };
             let empty = match rows.first() {
                 Some(_) => Some(vec![]),
@@ -213,20 +266,10 @@ pub(super) fn operation<'a>(
             let declared = if proved {
                 None
             } else {
-                let Some(extents) = declared
-                    .iter()
-                    .map(|extent| extent.map(i64::try_from).transpose().ok())
-                    .collect::<Option<Vec<_>>>()
-                else {
+                let Some(extents) = declared_words(declared) else {
                     return Ok(None);
                 };
-                let message = extents::shape_message(
-                    &extents
-                        .iter()
-                        .map(|extent| extent.map(extents::Extent::Fixed))
-                        .collect::<Vec<_>>(),
-                );
-                let site = site(module, class, Some(&message))?;
+                let site = site(module, class, Some(&declared_message(&extents)))?;
                 Some((extents, site))
             };
             let known = match first {
@@ -235,17 +278,14 @@ pub(super) fn operation<'a>(
             };
             let known = known.map(|inner| {
                 let shape: Vec<_> = [rows.len()].into_iter().chain(inner).collect();
-                array_view::element_count(&shape).is_ok()
+                checked_volume(&shape)
             });
             let limit = match known {
-                Some(true) => None,
-                known => {
-                    let message = array_view::ViewError::ElementLimit(0).to_string();
-                    let site = site(module, class, Some(&message))?;
-                    Some(match known {
-                        None => Limit::Compared(site),
-                        Some(_) => Limit::Exceeded(site),
-                    })
+                Some(Ok(_)) => None,
+                Some(Err(message)) => Some(Limit::Exceeded(site(module, class, Some(&message))?)),
+                None => {
+                    let site = site(module, class, Some(&limit_message()))?;
+                    Some(Limit::Compared(site))
                 }
             };
             Ok(Some(Operation::Literal(Literal {
@@ -257,6 +297,97 @@ pub(super) fn operation<'a>(
                 empty: empty.iter().map(|&extent| extent as i64).collect(),
                 limit,
                 store,
+                refused: refused(module)?,
+                invalid: invalid(module)?,
+            })))
+        }
+        ScalarOp::Text(TextOp::Stack, _) if let Kind::Dense(cell, shape) = result => {
+            let mut leaf = input;
+            while let Kind::Seq(item) = leaf
+                && matches!(**item, Kind::Seq(_))
+            {
+                leaf = item;
+            }
+            let bounded = match (leaf, layouts.cell(leaf)) {
+                (Kind::Seq(item), Some(Cell::Row(row))) if item.integer() => Some(row),
+                _ => None,
+            };
+            let store = match shape.len() {
+                1 if bounded.is_none() => None,
+                _ => match store(cell, module, contracts)? {
+                    Some(store) => Some(store),
+                    None => return Ok(None),
+                },
+            };
+            let mut levels = Vec::new();
+            let mut seq = input;
+            while let Kind::Seq(item) = seq {
+                let declared = &shape[levels.len()..];
+                let row = match (declared.len(), layouts.cell(seq)) {
+                    (1, Some(_)) => None,
+                    (_, Some(Cell::Row(row))) => Some(row),
+                    _ => return Ok(None),
+                };
+                // The type of the result repeats what the type of an array
+                // proves, and can add to it.
+                let proved: &[_] = match &**item {
+                    Kind::Dense(_, dims) => dims,
+                    _ => &[],
+                };
+                let Some(words) = declared_words(declared) else {
+                    return Ok(None);
+                };
+                let fixed = !proved.is_empty() && !proved.contains(&None);
+                let ragged = (row.is_some() && !fixed)
+                    .then(|| site(module, class, Some(&ragged_message(declared.len() - 1))))
+                    .transpose()?;
+                let known: Option<Vec<_>> = declared[1..].iter().copied().collect();
+                let unknown = match known {
+                    Some(_) => None,
+                    None => {
+                        let message = "empty collection needs a known element shape";
+                        Some(site(module, class, Some(message))?)
+                    }
+                };
+                // An empty array has the extents that its type declares.
+                let message = match known.map(|inner| checked_volume(&[&[0], &*inner].concat())) {
+                    Some(Err(message)) => Err(message),
+                    _ => Ok(limit_message()),
+                };
+                let limit = match message {
+                    Ok(message) => Limit::Compared(site(module, class, Some(&message))?),
+                    Err(message) => Limit::Exceeded(site(module, class, Some(&message))?),
+                };
+                // A `Seq` inside has compared all but the first extent.
+                let compares = match proved {
+                    [] => declared[0].is_some(),
+                    proved => declared[0].is_some() || declared[1..] != *proved,
+                };
+                let declared = if compares {
+                    Some((
+                        words.clone(),
+                        site(module, class, Some(&declared_message(&words)))?,
+                    ))
+                } else {
+                    None
+                };
+                levels.push(Level {
+                    row,
+                    ragged,
+                    empty: words[1..]
+                        .iter()
+                        .map(|extent| extent.unwrap_or(0))
+                        .collect(),
+                    unknown,
+                    declared,
+                    limit,
+                });
+                seq = item;
+            }
+            Ok(Some(Operation::Stack(Stack {
+                levels,
+                store,
+                bounded,
                 refused: refused(module)?,
                 invalid: invalid(module)?,
             })))

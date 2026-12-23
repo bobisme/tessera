@@ -365,7 +365,7 @@ impl Lowering<'_> {
     /// Store into the current binding of an owner after proving the offset
     /// lies inside its extent; the storage checker sees both bounds.
     #[allow(clippy::too_many_arguments)]
-    fn store(
+    pub(super) fn store(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
@@ -430,6 +430,7 @@ impl Lowering<'_> {
         self.rebind_collection_owners(owners.iter().map(|&(_, owner)| owner));
         let len = match extent {
             Extent::Items(slot, cell) => self.item_count(builder, header, slot, cell, metadata)?,
+            Extent::Value(items) => one(builder, header, Op::Len(items), metadata)?,
             Extent::Owner(owner) => one(
                 builder,
                 header,
@@ -540,15 +541,30 @@ impl Lowering<'_> {
         invalid: SiteId,
         metadata: &Metadata,
     ) -> Result<ValueId, Error> {
+        let source = self.value(source);
+        self.copy_value(builder, block, source, output, at, invalid, metadata)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_value(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: ValueId,
+        output: usize,
+        at: ValueId,
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<ValueId, Error> {
         let end = self.counted_loop(
             builder,
             block,
-            Extent::Items(source, Cell::Int),
+            Extent::Value(source),
             vec![at],
             invalid,
             metadata,
             |this, builder, work, lane, state| {
-                let value = one(builder, *work, Op::Load(this.value(source), lane), metadata)?;
+                let value = one(builder, *work, Op::Load(source, lane), metadata)?;
                 this.store(builder, work, output, state[0], value, invalid, metadata)?;
                 let unit = constant(builder, *work, 1, metadata)?;
                 // The store proved state[0] < len(output) <= i64::MAX.
@@ -893,6 +909,8 @@ impl Lowering<'_> {
 pub(super) enum Extent {
     Items(usize, Cell),
     Owner(usize),
+    /// The items of a value that the loop leaves in place.
+    Value(ValueId),
 }
 
 /// The word offsets of pair `lane`. Its span has at most i64::MAX words, so

@@ -202,7 +202,7 @@ impl Uses {
                 let Some(step) = read.step else {
                     return false;
                 };
-                if views(&plan.steps[step], slot) {
+                if views(plan, step, slot) {
                     continue;
                 }
                 // An ascription that checks no extent is the same value.
@@ -326,8 +326,11 @@ impl Walk<'_> {
 }
 
 /// Whether a step reads this operand without a wish to take it over.
-fn views(step: &Step, slot: usize) -> bool {
+fn views(plan: &Plan, index: usize, slot: usize) -> bool {
+    let step = &plan.steps[index];
     match &step.op {
+        // A vector is the sequence itself; other cells are copied.
+        ScalarOp::Text(TextOp::Stack, _) => super::matrices::is_matrix(&plan.slots[index + 1]),
         ScalarOp::Text(op, _) => matches!(
             op,
             TextOp::Encode
