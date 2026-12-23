@@ -1,5 +1,7 @@
 //! Build the v1 core and native launcher once when assembling a distribution,
 //! and include the LLVM helper that `runtime/native_llvm/build.py` built.
+#[path = "../runtime/native_cpu/build_images.rs"]
+mod image_build;
 #[path = "../runtime/native_cpu/build_launcher.rs"]
 mod launcher_build;
 #[path = "../runtime/native_llvm/locate.rs"]
@@ -23,6 +25,9 @@ use tessera::native_build::{
 const LAUNCHER_FILE: &str = "launcher-v1.o";
 const PROVIDER_FILE: &str = "provider-launcher-v1.o";
 const TASK_LAUNCHER_FILE: &str = "task-launcher-v1.o";
+const IMAGE_FILE: &str = "launcher-v1.image";
+const PROVIDER_IMAGE_FILE: &str = "provider-launcher-v1.image";
+const TASK_IMAGE_FILE: &str = "task-launcher-v1.image";
 /// Licenses of the code inside the helper.
 const LLVM_NOTICES_FILE: &str = "tessera-llvm-NOTICES.txt";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
@@ -133,6 +138,7 @@ fn build_in(
         source.to_path_buf(),
         launcher.clone(),
         source.with_file_name("build_launcher.rs"),
+        source.with_file_name("build_images.rs"),
         source.with_file_name("Cargo.toml"),
         source.with_file_name("Cargo.lock"),
         source.with_file_name("utf8_v1.rs"),
@@ -207,6 +213,7 @@ fn build_in(
         .chain(launcher_build::PROVIDER_ROOTS)
         .chain(launcher_build::TASK_ROOTS)
         .chain(STRIP_FLAGS)
+        .chain(image_build::FLAGS)
     {
         digest.update(flag.as_bytes());
         digest.update([0]);
@@ -246,6 +253,7 @@ fn build_in(
             tessera::native_build::ROWS_GROW_FEATURE.into(),
             tessera::native_build::EFFECTS_FEATURE.into(),
             tessera::native_build::ERROR_SET_FEATURE.into(),
+            tessera::native_build::LAUNCHER_IMAGE_FEATURE.into(),
             TASK_CONTINUATION_FEATURE.into(),
             tessera::native_build::TASK_STACK_FEATURE.into(),
         ]),
@@ -261,6 +269,9 @@ fn build_in(
         LAUNCHER_FILE,
         PROVIDER_FILE,
         TASK_LAUNCHER_FILE,
+        IMAGE_FILE,
+        PROVIDER_IMAGE_FILE,
+        TASK_IMAGE_FILE,
         "runtime-manifest.json",
     ];
     if helper.is_some() {
@@ -336,6 +347,49 @@ fn build_in(
     )?;
     checked(Command::new(strip).args(STRIP_FLAGS).arg(&provider_object))?;
     let mut tools = BTreeMap::new();
+    let entry = "tessera_launcher_entry_v1";
+    for (component, file, output, openings, constants, core) in [
+        (
+            LAUNCHER,
+            LAUNCHER_FILE,
+            IMAGE_FILE,
+            &[entry][..],
+            &[][..],
+            true,
+        ),
+        (
+            PROVIDER,
+            PROVIDER_FILE,
+            PROVIDER_IMAGE_FILE,
+            &[entry, "tessera_task_entry_v1"],
+            &[],
+            true,
+        ),
+        (
+            TASK_LAUNCHER,
+            TASK_LAUNCHER_FILE,
+            TASK_IMAGE_FILE,
+            &["main"],
+            &["tessera_task_entries_v1", "tessera_task_entry_count_v1"],
+            false,
+        ),
+    ] {
+        let mut objects = vec![stage.join(file)];
+        objects.extend(core.then(|| object.clone()));
+        let image = image_build::Image {
+            objects: &objects,
+            openings,
+            constants,
+            output: &stage.join(output),
+        };
+        image_build::link(&image, &cc, stage, &checked)?;
+        let data = fs::read(image.output).map_err(|e| format!("read {output}: {e}"))?;
+        tessera::native_link::check_image(&data).map_err(|e| format!("{output}: {e}"))?;
+        tools.insert(
+            tessera::native_build::launcher_image(component),
+            output.into(),
+        );
+    }
     if let Some(helper) = &helper {
         let staged = stage.join(LLVM_HELPER);
         // Tests share one read-only file instead of copying 38 MB each.
@@ -370,12 +424,14 @@ fn build_in(
     )?;
     let manifest = fs::read(stage.join("runtime-manifest.json")).map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
-    let mut tools = BTreeMap::new();
-    if helper.is_some() {
-        let sha256 = value["tools"][LLVM_HELPER]["sha256"].as_str();
-        let sha256 = sha256.ok_or("the manifest does not record the LLVM helper")?;
-        tools.insert(LLVM_HELPER.into(), sha256.into());
-    }
+    let recorded = value["tools"]
+        .as_object()
+        .ok_or("the manifest has no tools")?;
+    let tools = recorded.iter().map(|(name, tool)| {
+        let sha256 = tool["sha256"].as_str().ok_or("a tool has no digest")?;
+        Ok((name.clone(), sha256.to_owned()))
+    });
+    let tools = tools.collect::<Result<_, String>>()?;
     let requirement = Requirement {
         identity: serde_json::from_value(value["identity"].clone()).map_err(|e| e.to_string())?,
         components: BTreeSet::from(["cpu-core-v1".into(), LAUNCHER.into()]),

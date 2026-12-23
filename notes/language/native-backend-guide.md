@@ -37,8 +37,9 @@ toolchain, `cc`, `nm`, and the system linker and binutils. The Cranelift
 emitter requires the Cargo feature `native-cranelift`; the LLVM emitter requires
 a runtime package that includes the [LLVM helper](#build-the-llvm-helper).
 Application builds with either backend need only `cc` and
-a linker: Tessera writes the metadata object and checks the linked file itself,
-so they run neither an assembler nor `readelf`. No CUDA toolkit is needed for
+a linker, or neither with [`--linker builtin`](#choose-the-linker): Tessera
+writes the metadata object and checks the linked file itself, so they run
+neither an assembler nor `readelf`. No CUDA toolkit is needed for
 this CPU workflow. Cargo may need network access to fetch dependencies when
 preparing the compiler; `--locked` uses the checked-in lockfile.
 
@@ -112,13 +113,31 @@ and trust limitations.
 
 ## Choose the linker
 
-`--linker` selects what `cc` links with:
+`--linker` selects what connects a program to its launcher:
 
 - `auto`, the default, uses [mold](https://github.com/rui314/mold) if `ld.mold`
   is on `PATH` and `cc` can run it, and otherwise the system linker.
 - `mold` requires mold. If `cc` cannot run it, the build fails and writes
   nothing.
 - `system` uses the linker that `cc` uses by default.
+- `builtin` runs no other program. The compiler finishes one of the package's
+  [launcher images](native-runtime-package.md#launcher-images) itself, so a host
+  needs no C compiler, linker, startup files or link libraries.
+
+With `builtin`:
+
+- The program runs with glibc 2.34 or later, whatever the build host has. It
+  still needs `libc.so.6` and `libgcc_s.so.1`, and `libm.so.6` if it uses `exp`
+  or `hypot`. The `hypot` of glibc 2.34 rounds some results differently from
+  that of 2.36 and later, so the last digit of such a Real may differ there.
+- A program that calls C code other than Tessera's runtime is refused with a
+  message that it needs `cc`. So is a package made before images existed. No
+  other linker is tried.
+- The file has the whole runtime and not only the functions that the program
+  uses, so it is larger than with mold.
+- Tools such as `nm`, `objdump` and debuggers show the program's functions. A
+  debugger cannot walk the stack past an LLVM kernel, whose unwind table is left
+  out (`bn-3lop7`).
 
 mold links a small program in about half the time. On a heavily overloaded
 machine its slowest links can take longer than the system linker's.

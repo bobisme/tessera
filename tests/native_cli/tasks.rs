@@ -242,6 +242,7 @@ fn reject_unverified_package(
             .arg("--runtime-requirement")
             .arg(requirement)
             .arg("--json")
+            .args(super::linker_flags())
             .env("PATH", tools)
             .output()
             .unwrap();
@@ -254,11 +255,22 @@ fn reject_unverified_package(
     };
     let requirement = root.join("requirement.json");
     fs::write(suspect.join(manifest_path), missing.to_string()).unwrap();
-    reject(&suspect, &requirement, "required runtime component");
+    // The builtin linker reads an image instead of the object.
+    let (object, absent, corrupt) = match super::test_linker() {
+        "builtin" => (
+            &manifest["tools"]["native-task-launcher-v1-image"],
+            "native-task-launcher-v1-image",
+            "size or SHA-256 differs",
+        ),
+        _ => (
+            &manifest["components"]["native-task-launcher-v1"],
+            "required runtime component",
+            "is corrupted",
+        ),
+    };
+    reject(&suspect, &requirement, absent);
 
-    let file = manifest["components"]["native-task-launcher-v1"]["file"]
-        .as_str()
-        .unwrap();
+    let file = object["file"].as_str().unwrap();
     let mut bytes = fs::read(package.join(file)).unwrap();
     fs::write(suspect.join(file), &bytes).unwrap();
     let mut wrong_identity = manifest.clone();
@@ -270,11 +282,11 @@ fn reject_unverified_package(
         "runtime toolchain identity mismatch",
     );
 
-    // Same identity and recorded digest, but the selected .o is corrupt.
+    // Same identity and recorded digest, but the selected file is corrupt.
     *bytes.last_mut().unwrap() ^= 1;
     fs::write(suspect.join(file), bytes).unwrap();
     fs::write(suspect.join(manifest_path), manifest.to_string()).unwrap();
-    reject(&suspect, &requirement, "is corrupted");
+    reject(&suspect, &requirement, corrupt);
 
     let mut unadvertised: Value = serde_json::from_slice(&fs::read(&requirement).unwrap()).unwrap();
     let features = unadvertised["identity"]["features"].as_array_mut().unwrap();

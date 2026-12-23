@@ -96,6 +96,11 @@ impl Packaged {
             if program.effects {
                 command.arg("--native-effects");
             }
+            // The same variable as in native_cli.rs.
+            if let Ok(linker) = std::env::var("TESSERA_TEST_LINKER") {
+                let linker = if linker == "absent" { "auto" } else { &linker };
+                command.args(["--linker", linker]);
+            }
             command.arg("--runtime-dir").arg(root.join("runtime"));
             command
                 .arg("--runtime-requirement")

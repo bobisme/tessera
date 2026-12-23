@@ -13,7 +13,8 @@ pub(crate) enum Shim {
     Entry(usize),
     /// The first argument word selects one of this many functions.
     Select(usize),
-    /// Define `main` for the task driver, with a table of this many functions.
+    /// Define `main` for the task driver, with a table of the distances from
+    /// itself to this many functions.
     Tasks(usize),
 }
 
@@ -60,9 +61,24 @@ impl Writer {
         })
     }
 
-    fn relocate(&mut self, section: SectionId, offset: usize, symbol: SymbolId, r_type: u32) {
+    fn relocate(&mut self, section: SectionId, offset: usize, symbol: SymbolId) {
         // A jump is relative to the end of its four-byte operand.
-        let addend = if r_type == elf::R_X86_64_PLT32 { -4 } else { 0 };
+        self.relocation(section, offset, symbol, -4, elf::R_X86_64_PLT32);
+    }
+
+    /// Store the distance to a symbol from `before` bytes before the place.
+    fn relocate_from(&mut self, section: SectionId, offset: usize, symbol: SymbolId, before: i64) {
+        self.relocation(section, offset, symbol, before, elf::R_X86_64_PC32);
+    }
+
+    fn relocation(
+        &mut self,
+        section: SectionId,
+        offset: usize,
+        symbol: SymbolId,
+        addend: i64,
+        r_type: u32,
+    ) {
         let relocation = Relocation {
             offset: offset as u64,
             symbol,
@@ -115,7 +131,7 @@ pub(crate) fn write(
     out.0.append_section_data(text, &code, align);
     for (offset, target) in jumps {
         let target = out.undefined(&target);
-        out.relocate(text, offset, target, elf::R_X86_64_PLT32);
+        out.relocate(text, offset, target);
     }
 
     if let Some(bodies) = bodies {
@@ -133,7 +149,7 @@ pub(crate) fn write(
         );
         for (offset, &id) in jumps.into_iter().zip(bodies) {
             let target = out.undefined(&function(id));
-            out.relocate(text, at as usize + offset, target, elf::R_X86_64_PLT32);
+            out.relocate(text, at as usize + offset, target);
         }
     }
 
@@ -148,19 +164,21 @@ pub(crate) fn write(
             at,
             8,
         );
-        // The loader relocates these addresses before making them read-only.
-        let entries = section(&mut out, ".data.rel.ro", SectionKind::ReadOnlyDataWithRel);
-        out.0.append_section_data(entries, &vec![0; count * 8], 8);
+        // Distances need no work at load time, so the program has no writable
+        // data (bn-2gbg).
+        let size = count * 4;
+        let at = out.0.append_section_data(rodata, &vec![0; size], 4);
         out.define(
             "tessera_task_entries_v1",
             SymbolKind::Data,
-            entries,
-            0,
-            count * 8,
+            rodata,
+            at,
+            size,
         );
         for id in 0..count {
             let target = out.undefined(&function(id));
-            out.relocate(entries, id * 8, target, elf::R_X86_64_64);
+            let offset = id * 4;
+            out.relocate_from(rodata, at as usize + offset, target, offset as i64);
         }
     }
 

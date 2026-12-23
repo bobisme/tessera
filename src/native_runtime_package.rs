@@ -31,7 +31,7 @@ pub struct Spec {
     pub component_requirements: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub component_dependencies: BTreeMap<String, BTreeSet<String>>,
-    /// Programs that a build runs from the package: name to staged filename.
+    /// Programs that a build runs or finishes: name to staged filename.
     #[serde(default)]
     pub tools: BTreeMap<String, String>,
 }
@@ -43,7 +43,7 @@ pub struct Requirement {
     pub components: BTreeSet<String>,
     #[serde(default)]
     pub available_system_requirements: BTreeSet<String>,
-    /// The exact SHA-256 of each tool a build may run.
+    /// The exact SHA-256 of each tool a build may use.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, String>,
 }
@@ -274,6 +274,30 @@ pub fn verified_tool(root: &Path, expected: &Requirement, name: &str) -> Result<
         ));
     }
     Ok(root.join(&object.file))
+}
+
+/// Read one tool that a build uses as data, and check exactly those bytes.
+#[allow(dead_code)] // Package writers include this module but link nothing.
+pub fn verified_bytes(root: &Path, expected: &Requirement, name: &str) -> Result<Vec<u8>, String> {
+    let manifest = matching_manifest(root, expected)?;
+    let (Some(object), Some(pinned)) = (manifest.tools.get(name), expected.tools.get(name)) else {
+        return Err(format!(
+            "{name:?} is not in both the runtime package and its requirement"
+        ));
+    };
+    if !single_filename(&object.file) {
+        return Err(format!("file {:?} must be a single filename", object.file));
+    }
+    let path = root.join(&object.file);
+    let data = fs::read(&path).map_err(|e| format!("read {name:?} ({:?}): {e}", object.file))?;
+    let sha256 = format!("{:x}", Sha256::digest(&data));
+    if &sha256 != pinned || data.len() as u64 != object.bytes || sha256 != object.sha256 {
+        return Err(format!(
+            "{name:?} ({:?}) is not the one this package requires: size or SHA-256 differs",
+            object.file
+        ));
+    }
+    Ok(data)
 }
 
 /// Read the manifest and require the exact identity.

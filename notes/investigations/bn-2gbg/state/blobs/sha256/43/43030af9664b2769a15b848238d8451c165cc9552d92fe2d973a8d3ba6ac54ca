@@ -1,0 +1,64 @@
+toolchain programs reachable in the root: 0
+
+== cranelift
+fail.tes < 5: exit 0
+    out: ⟨result: 21⟩
+    interpreter prints the same: True
+fail.tes < 0: exit 1
+    err: division by zero
+    interpreter prints the same: True
+fail.tes < x: exit 1
+    err: argument 1: expected Int, got 'x'
+    interpreter prints the same: True
+words.tes < ["the cat the dog a cat the"]: exit 0
+    out: ⟨result: Map [("the", 3), ("cat", 2), ("dog", 1), ("a", 1)]⟩
+    interpreter prints the same: True
+math.tes < [[0.0,1.0,-745.2,709.7]]: exit 0
+    out: ⟨result: [1, 2.718281828459045, 0, 165498402768026440000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]⟩
+    interpreter prints the same: True
+tstat summary a.csv --by name --value ns: exit 0
+    out: group,count,mean,median,stddev,min,max
+a,3,11,11,0.816496580927726,10,12
+b,3,21,21,0.816496580927726,20,22
+⟨result: Ok(())⟩
+tstat summary missing.csv --by name --value ns: exit 1
+    err: entry returned Err("missing.csv: cannot read the file: NotFound")
+
+== llvm
+fail.tes < 5: exit 0
+    out: ⟨result: 21⟩
+    interpreter prints the same: True
+fail.tes < 0: exit 1
+    err: division by zero
+    interpreter prints the same: True
+fail.tes < x: exit 1
+    err: argument 1: expected Int, got 'x'
+    interpreter prints the same: True
+words.tes < ["the cat the dog a cat the"]: exit 0
+    out: ⟨result: Map [("the", 3), ("cat", 2), ("dog", 1), ("a", 1)]⟩
+    interpreter prints the same: True
+math.tes < [[0.0,1.0,-745.2,709.7]]: exit 0
+    out: ⟨result: [1, 2.718281828459045, 0, 165498402768026440000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]⟩
+    interpreter prints the same: True
+tstat summary a.csv --by name --value ns: exit 0
+    out: group,count,mean,median,stddev,min,max
+a,3,11,11,0.816496580927726,10,12
+b,3,21,21,0.816496580927726,20,22
+⟨result: Ok(())⟩
+tstat summary missing.csv --by name --value ns: exit 1
+    err: entry returned Err("missing.csv: cannot read the file: NotFound")
+
+== a build with the images missing
+build: exit 1
+    err: cranelift backend link: link failed (system linker): self-link: /nowhere/launcher.image: No such file or directory (os error 2)
+    executable written: False
+
+load (27.3232421875, 54.53076171875, 75.2255859375)
+entering the root and starting one process: median 4.9 ms (included below)
+whole build fail.tes   cranelift  median   19.7 ms  p95   23.4  min   16.8
+whole build fail.tes   llvm       median   39.9 ms  p95   45.9  min   37.5
+whole build words.tes  cranelift  median   41.8 ms  p95   50.6  min   38.5
+whole build words.tes  llvm       median   63.0 ms  p95   81.1  min   60.1
+Built timed.bin with the system linker
+ {"backend":"cranelift","stages_ns":{"link_publish":11130319,"lower_verify":228644,"metadata_write":19910,"object_emit":606744,"runtime_validate":3080319,"source":491530,"toolchain_probe":350}}
+

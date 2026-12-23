@@ -9,6 +9,9 @@
 
 #[path = "native_link_elf.rs"]
 mod executable;
+#[path = "native_link_finish.rs"]
+mod finish;
+pub use finish::{OLDEST_GLIBC, check_image, finish as finish_image};
 #[path = "native_runtime_package.rs"]
 pub mod runtime_package;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -35,7 +38,8 @@ pub enum CpuPolicy {
     X86_64Baseline,
 }
 
-/// The linker to run through the C driver.
+/// What connects a program to its launcher. No choice falls back to another,
+/// except that `Auto` accepts a driver without mold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinkerChoice {
     /// mold if the driver can run it, otherwise the driver's own linker.
@@ -45,6 +49,8 @@ pub enum LinkerChoice {
     Mold,
     /// The driver's own linker.
     System,
+    /// This compiler, from the package's launcher images, with no driver.
+    Builtin,
 }
 
 /// The linker that wrote an executable.
@@ -52,6 +58,7 @@ pub enum LinkerChoice {
 pub enum Linker {
     Mold,
     System,
+    Builtin,
 }
 
 impl Linker {
@@ -59,6 +66,7 @@ impl Linker {
         match self {
             Self::Mold => "mold",
             Self::System => "system",
+            Self::Builtin => "builtin",
         }
     }
 }
@@ -290,6 +298,13 @@ fn run_linker(
         LinkerChoice::Auto => on_path("ld.mold"),
         LinkerChoice::Mold => true,
         LinkerChoice::System => false,
+        LinkerChoice::Builtin => {
+            return Err(
+                "the builtin linker joins one program to a packaged launcher image; \
+                 other objects need cc, with the system linker or mold"
+                    .into(),
+            );
+        }
     };
     if mold {
         let output = run(Linker::Mold)?;
@@ -319,6 +334,71 @@ fn run_linker(
         return Err(failed(Linker::System, &output));
     }
     Ok((Linker::System, read()?))
+}
+
+/// A program to finish without a C driver.
+pub struct FinishRequest<'a> {
+    pub image: &'a [u8],
+    pub emitter_object: &'a Path,
+    pub metadata_object: &'a Path,
+    pub runtime_requirement: &'a runtime_package::Requirement,
+    pub destination: &'a Path,
+}
+
+/// Connect one program to a verified launcher image. On success the new
+/// executable is atomically installed without clobbering.
+pub fn finish(request: &FinishRequest<'_>) -> Result<LinkReport, String> {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    let emitter = symbols(request.emitter_object)?;
+    if !emitter.kernel_entry || emitter.main.is_some() {
+        return Err(KERNEL_RULE.into());
+    }
+    let read = |path: &Path| fs::read(path).map_err(|e| format!("read {}: {e}", path.display()));
+    let (kernel, metadata) = (
+        read(request.emitter_object)?,
+        read(request.metadata_object)?,
+    );
+    let data = finish::finish(request.image, &[&kernel, &metadata])?;
+    let found = executable::inspect(&data)?;
+    let parent = staging_parent(request.destination);
+    let staged = tempfile::Builder::new()
+        .prefix(".tessera-link-")
+        .permissions(fs::Permissions::from_mode(0o777))
+        .tempfile_in(parent);
+    let mut staged =
+        staged.map_err(|e| format!("cannot stage executable in {}: {e}", parent.display()))?;
+    staged
+        .write_all(&data)
+        .map_err(|e| format!("cannot write executable: {e}"))?;
+    // As in `link`, the complete file appears at once and is not flushed.
+    let installed = staged.persist_noclobber(request.destination);
+    installed.map_err(|e| install_error(request.destination, &e.error))?;
+    Ok(LinkReport {
+        target: TARGET.into(),
+        cpu_policy: CpuPolicy::X86_64Baseline,
+        linker: Linker::Builtin,
+        runtime_components: request.runtime_requirement.components.clone(),
+        launcher: "",
+        host_effects: Vec::new(),
+        elf_interpreter: found.interpreter,
+        system_libraries: found.libraries,
+    })
+}
+
+const KERNEL_RULE: &str = "emitter object must define tessera_fn_0 as a strong global function in executable code and must not define main";
+
+fn staging_parent(destination: &Path) -> &Path {
+    destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn install_error(destination: &Path, error: &std::io::Error) -> String {
+    format!(
+        "cannot install {} without replacing an existing file: {error}",
+        destination.display()
+    )
 }
 
 /// Link one emitter object, caller-selected launchers and validated runtime.
@@ -352,9 +432,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     )?;
     let emitter_symbols = symbols(request.emitter_object)?;
     if !emitter_symbols.kernel_entry || emitter_symbols.main.is_some() {
-        return Err(
-            "emitter object must define tessera_fn_0 as a strong global function in executable code and must not define main".into(),
-        );
+        return Err(KERNEL_RULE.into());
     }
     let mut mains = 0;
     for path in request.launcher_objects {
@@ -389,11 +467,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
             "launcher objects must define exactly one main, found {mains}"
         ));
     }
-    let parent = request
-        .destination
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = staging_parent(request.destination);
     let tmp = tempfile::Builder::new()
         .prefix(".tessera-link-")
         .tempdir_in(parent)
@@ -438,12 +512,8 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
     // The link makes a complete file appear at once, even if this process is
     // killed. It is not flushed to disk: a build can be repeated, and a flush
     // takes as long as the disk is busy.
-    fs::hard_link(&binary, request.destination).map_err(|e| {
-        format!(
-            "cannot install {} without replacing an existing file: {e}",
-            request.destination.display()
-        )
-    })?;
+    fs::hard_link(&binary, request.destination)
+        .map_err(|e| install_error(request.destination, &e))?;
     Ok(LinkReport {
         target: request.target.into(),
         cpu_policy: request.cpu_policy,

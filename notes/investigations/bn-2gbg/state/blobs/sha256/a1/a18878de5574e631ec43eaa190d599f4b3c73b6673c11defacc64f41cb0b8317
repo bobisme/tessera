@@ -1,0 +1,14 @@
+/tmp/ccQd7UIC.s: Assembler messages:
+/tmp/ccQd7UIC.s:11: Warning: ignoring changed section attributes for .rodata
+undefined symbol           exit 1  wrote a file: False  self-link: undefined symbol nowhere
+thread-local data          exit 1  wrote a file: False  self-link: unsupported thread-local section .tdata
+duplicate symbol           exit 1  wrote a file: False  self-link: duplicate symbol tessera_fn_0
+read-only pointer          exit 1  wrote a file: False  self-link: a read-only section needs an address that is known at run time
+32-bit absolute            exit 1  wrote a file: False  self-link: unsupported relocation type 11
+no metadata object         exit 1  wrote a file: False  self-link: the program does not define tessera_launcher_metadata_size_v1
+an executable as object    exit 1  wrote a file: False  self-link: undefined symbol tessera_fn_0
+an object as image         exit 1  wrote a file: False  self-link: the launcher image is not an x86-64 position-independent executable
+a finished program as image exit 1  wrote a file: False  self-link: the launcher image does not import the program
+image cut in half          exit 1  wrote a file: False  self-link: the launcher image is cut short
+image without its last KB  exit 1  wrote a file: False  self-link: invalid launcher image: Invalid ELF section header offset/size/alignment
+object cut in half         exit 1  wrote a file: False  self-link: invalid object: Invalid ELF section header offset/size/alignment

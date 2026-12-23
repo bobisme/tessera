@@ -1,0 +1,50 @@
+load (78.53955078125, 103.0302734375, 94.1640625)
+
+one-cranelift warm, 60 rounds, ms
+  cc + system ld     median   17.74  p95   21.40  min   16.32  output 988408
+  cc + mold (today)  median    8.12  p95    9.30  min    6.71  output 990184
+  mold direct        median    6.23  p95    7.20  min    5.05  output 990032
+  mold x86 direct    median    5.80  p95    7.09  min    4.36  output 990032
+  libwild            median    4.23  p95    5.13  min    2.77  output 985000
+  self-link          median    1.16  p95    1.51  min    0.97  output 965941
+
+one-cranelift cold, 12 rounds, ms
+  cc + system ld     median   25.96  p95   29.98  min   23.99  output 988408
+  cc + mold (today)  median   27.30  p95   30.14  min   24.00  output 990184
+  mold direct        median   22.59  p95   25.27  min   19.14  output 990032
+  mold x86 direct    median   15.13  p95   19.45  min   13.38  output 990032
+  libwild            median   16.99  p95   20.11  min   13.13  output 985000
+  self-link          median    2.54  p95    3.79  min    2.07  output 965941
+
+text-cranelift warm, 60 rounds, ms
+  cc + system ld     median   17.83  p95   26.35  min   16.90  output 1026208
+  cc + mold (today)  median    8.30  p95   11.54  min    7.32  output 1025504
+  mold direct        median    6.65  p95    7.50  min    5.93  output 1025416
+  mold x86 direct    median    6.12  p95    8.80  min    5.28  output 1025416
+  libwild            median    4.57  p95    7.03  min    4.02  output 1020024
+  self-link          median    1.21  p95    1.68  min    1.00  output 968500
+
+text-cranelift cold, 12 rounds, ms
+  cc + system ld     median   26.35  p95   36.29  min   22.70  output 1026208
+  cc + mold (today)  median   27.31  p95   31.16  min   20.86  output 1025504
+  mold direct        median   23.26  p95   29.13  min   20.16  output 1025416
+  mold x86 direct    median   15.26  p95   19.64  min   13.95  output 1025416
+  libwild            median   15.99  p95   21.65  min   15.03  output 1020024
+  self-link          median    2.30  p95    6.70  min    2.10  output 968500
+
+tstat-cranelift warm, 60 rounds, ms
+  cc + system ld     median   22.49  p95   33.36  min   19.96  output 3032064
+  cc + mold (today)  median    8.37  p95   11.71  min    6.93  output 3046512
+  mold direct        median    6.71  p95    9.10  min    5.23  output 3046416
+  mold x86 direct    median    5.84  p95    8.10  min    4.91  output 3046416
+  libwild            median    4.41  p95    6.77  min    3.74  output 3007552
+  self-link          median    2.48  p95    3.57  min    2.07  output 2916037
+
+tstat-cranelift cold, 12 rounds, ms
+  cc + system ld     median   32.86  p95   47.43  min   28.78  output 3032064
+  cc + mold (today)  median   31.26  p95   37.98  min   28.75  output 3046512
+  mold direct        median   26.43  p95   33.40  min   21.78  output 3046416
+  mold x86 direct    median   16.32  p95   19.25  min   14.25  output 3046416
+  libwild            median   17.92  p95   20.70  min   15.47  output 3007552
+  self-link          median    4.83  p95    7.49  min    3.76  output 2916037
+load (65.2890625, 98.884765625, 92.94873046875)

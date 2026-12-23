@@ -1,0 +1,20 @@
+load (75.97900390625, 90.4873046875, 90.33984375)
+one    cranelift  self-link       build median   18.9  p95   25.0  min   15.6  | link and install  12.3  package check  3.0 ms
+one    cranelift  cc + mold       build median   26.5  p95   29.9  min   20.3  | link and install  20.0  package check  3.0 ms
+one    cranelift  cc + system ld  build median   48.9  p95   61.8  min   38.6  | link and install  41.8  package check  3.0 ms
+one    llvm       self-link       build median  149.9  p95  365.5  min   57.6  | link and install  42.1  package check  7.2 ms
+one    llvm       cc + mold       build median  165.0  p95  337.6  min   72.5  | link and install  57.2  package check  9.4 ms
+one    llvm       cc + system ld  build median  236.3  p95  437.2  min  123.5  | link and install 138.0  package check  7.2 ms
+words  cranelift  self-link       build median  129.3  p95  234.0  min   51.9  | link and install  20.8  package check  4.4 ms
+words  cranelift  cc + mold       build median  145.9  p95  306.7  min   61.8  | link and install  50.2  package check  3.7 ms
+words  cranelift  cc + system ld  build median  198.0  p95  403.4  min   86.0  | link and install  83.4  package check  3.8 ms
+words  llvm       self-link       build median   82.4  p95  133.0  min   65.7  | link and install  11.5  package check  3.1 ms
+words  llvm       cc + mold       build median  105.0  p95  185.3  min   78.1  | link and install  32.1  package check  3.1 ms
+words  llvm       cc + system ld  build median  116.3  p95  225.6  min   95.4  | link and install  46.4  package check  3.0 ms
+tstat  cranelift  self-link       build median 5164.9  p95 5785.5  min 4743.4  | link and install  15.2  package check  3.6 ms
+tstat  cranelift  cc + mold       build median 4870.8  p95 5793.7  min 4633.9  | link and install  22.3  package check  3.5 ms
+tstat  cranelift  cc + system ld  build median 4930.8  p95 5121.6  min 4577.1  | link and install  42.5  package check  3.6 ms
+tstat  llvm       self-link       build median 14211.9  p95 33033.3  min 10257.6  | link and install  12.5  package check  3.6 ms
+tstat  llvm       cc + mold       build median 14091.8  p95 20065.8  min 9953.8  | link and install  19.9  package check  3.5 ms
+tstat  llvm       cc + system ld  build median 13947.2  p95 34841.2  min 10965.8  | link and install  38.2  package check  3.5 ms
+load (26.57666015625, 56.26953125, 76.22265625)

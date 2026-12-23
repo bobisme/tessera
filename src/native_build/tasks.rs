@@ -22,6 +22,7 @@ pub(super) fn select(
     backend: Backend,
     directory: &Path,
     requirement: &mut runtime_package::Requirement,
+    linker: LinkerChoice,
 ) -> Result<(), ExecutionFailure> {
     if !requirement
         .identity
@@ -33,6 +34,9 @@ pub(super) fn select(
         );
     }
     requirement.components = BTreeSet::from([CORE.into(), TASK_LAUNCHER_COMPONENT.into()]);
+    if linker == LinkerChoice::Builtin {
+        return Ok(());
+    }
     runtime_package::verify(directory, requirement)
         .map_err(|error| format!("{} backend runtime: {error}", backend.name()).into())
 }

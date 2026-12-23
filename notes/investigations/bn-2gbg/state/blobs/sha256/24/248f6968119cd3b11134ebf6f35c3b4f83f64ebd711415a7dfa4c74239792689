@@ -1,0 +1,16 @@
+        FAIL [  10.655s] ( 3/12) tessera::native_unicode packaged_contextual_lowercase_matches_interpreter_and_stock
+        FAIL [  11.817s] ( 4/12) tessera::native_cli array_programs
+        FAIL [  26.594s] ( 5/12) tessera::native_cli cranelift::linkers
+        FAIL [  29.175s] ( 6/12) tessera::native_cli llvm::linkers
+        FAIL [   5.738s] ( 1/12) tessera::native_conformance checked_exp_matches_interpreter_bits_and_first_failure
+        PASS [  36.837s] ( 7/12) tessera::native_cli llvm::value_equality
+        PASS [  37.826s] ( 8/12) tessera::native_cli cranelift::value_equality
+        PASS [  38.842s] ( 9/12) tessera::native_cli cranelift::bytes_programs
+        PASS [  39.951s] (10/12) tessera::native_cli llvm::bytes_programs
+        PASS [  41.528s] (11/12) tessera::native_cli cranelift::flat_collections
+        PASS [  41.529s] (12/12) tessera::native_cli llvm::flat_collections
+        PASS [   9.442s] ( 2/12) tessera::native_link linkers_are_chosen_reported_and_refused_by_what_they_can_do
+     Summary [  41.529s] 12 tests run: 7 passed, 5 failed, 204 skipped
+    203 launcher 0 
+     10 provider 0 
+      8 tasks 0 

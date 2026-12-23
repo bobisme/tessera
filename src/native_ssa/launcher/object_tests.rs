@@ -76,11 +76,11 @@ fn assembly(shim: Shim, bodies: Option<&[usize]>, metadata: &[u8]) -> String {
             "tessera_task_entry_count_v1",
             format!(".quad {count}"),
         );
-        let entries = (0..count).map(|id| format!(".quad tessera_fn_{id}\n"));
+        let entries = (0..count).map(|id| format!(".long tessera_fn_{id}-.Lentries\n"));
         object(
-            ".section .data.rel.ro,\"aw\",@progbits\n.balign 8",
+            ".section .rodata\n.balign 4",
             "tessera_task_entries_v1",
-            entries.collect(),
+            format!(".Lentries:\n{}", entries.collect::<String>()),
         );
     }
     let size = format!(".quad {}", metadata.len());
@@ -234,12 +234,14 @@ extern const uint64_t tessera_launcher_metadata_size_v1;
 extern const uint8_t tessera_launcher_metadata_v1[];
 #ifdef TASKS
 extern const uint64_t tessera_task_entry_count_v1;
-extern int (*const tessera_task_entries_v1[])(const uint64_t *);
+extern const int32_t tessera_task_entries_v1[];
+typedef int (*Entry)(const uint64_t *);
+#define ENTRY(i) ((Entry)((const char *)tessera_task_entries_v1 + tessera_task_entries_v1[i]))
 int tessera_fn_0(const uint64_t *a) { return *a + 1; }
 int tessera_fn_1(const uint64_t *a) { return *a + 10; }
 int tessera_task_launcher_main_v1(void) {
     uint64_t a = 3; int n = tessera_task_entry_count_v1 != 2;
-    n |= tessera_task_entries_v1[0](&a) != 4 || tessera_task_entries_v1[1](&a) != 13;
+    n |= ENTRY(0)(&a) != 4 || ENTRY(1)(&a) != 13;
 #else
 extern int tessera_launcher_entry_v1(const uint64_t *);
 int tessera_fn_0(const uint64_t *a) { return *a + 1; }

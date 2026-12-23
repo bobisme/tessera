@@ -1,0 +1,16 @@
+        FAIL [  14.076s] ( 31/201) tessera::native_cli llvm::bytes_programs
+        FAIL [  14.926s] ( 41/201) tessera::native_cli llvm::linkers
+        FAIL [  15.746s] (  5/201) tessera::native_cli cranelift::bytes_programs
+        FAIL [   1.752s] ( 81/201) tessera::native_conformance checked_exp_matches_interpreter_bits_and_first_failure
+        FAIL [   2.152s] ( 19/201) tessera::native_cli cranelift::value_equality
+        FAIL [   2.645s] ( 48/201) tessera::native_cli llvm::value_equality
+        FAIL [  31.550s] (  6/201) tessera::native_cli cranelift::linkers
+        FAIL [  38.675s] ( 49/201) tessera::native_cli llvm::flat_collections
+        FAIL [   4.088s] (197/201) tessera::native_unicode packaged_contextual_lowercase_matches_interpreter_and_stock
+        FAIL [   4.599s] (  3/201) tessera::native_cli array_programs
+        FAIL [  68.526s] ( 12/201) tessera::native_cli cranelift::flat_collections
+     Summary [ 235.547s] 201 tests run: 190 passed (9 slow), 11 failed, 15 skipped
+    972 launcher 0 
+     12 launcher 1 self-link: a symbol is in a section that is not loaded
+    129 provider 0 
+     12 tasks 0 

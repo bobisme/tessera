@@ -7,6 +7,8 @@ int main(void) {
         "/compiler/tessera", "/inputs/main.tes", "/runtime-package/cpu-core-v1.o",
         "/runtime-package/launcher-v1.o", "/runtime-package/provider-launcher-v1.o",
         "/runtime-package/task-launcher-v1.o",
+        "/runtime-package/launcher-v1.image", "/runtime-package/provider-launcher-v1.image",
+        "/runtime-package/task-launcher-v1.image",
         "/usr/local/cuda", "/dev/nvidia0",
         "/home/bob/src", NULL
     };

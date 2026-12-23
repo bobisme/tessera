@@ -1,0 +1,38 @@
+"""What mold and libwild need beside them: startup files and interface-only C libraries."""
+import pathlib, re, subprocess, sys
+W = pathlib.Path("/home/bob/src/tessera/.maw/workspaces/native-self-link")
+X, RT, D = W / "target/x", W / "target/sha2/rt-before", W / "target/x/minimal"
+D.mkdir(exist_ok=True)
+sh = lambda *a: subprocess.run([str(x) for x in a], capture_output=True, text=True)
+crt = [pathlib.Path(sh("gcc", f"-print-file-name={n}").stdout.strip()) for n in ("Scrt1.o", "crti.o", "crtbeginS.o", "crtendS.o", "crtn.o")]
+stubs = []
+for lib in ("libc.so.6", "libm.so.6", "libgcc_s.so.1", "ld-linux-x86-64.so.2"):
+    by, names = {}, set()
+    for line in sh("readelf", "--dyn-syms", "-W", f"/usr/lib/{lib}").stdout.splitlines():
+        f = line.split()
+        if len(f) < 8 or f[6] == "UND" or f[4] not in ("GLOBAL", "WEAK") or "@@" not in f[7] or "PRIVATE" in f[7]:
+            continue
+        name, version = f[7].split("@@")
+        if name != version and name not in names and re.fullmatch(r"\w+", name) and f[3] in ("FUNC", "OBJECT", "NOTYPE", "TLS", "IFUNC"):
+            names.add(name)
+            by.setdefault(version, []).append((name, f[3], f[2]))
+    asm = []
+    for symbols in by.values():
+        for name, kind, _ in symbols:
+            where, tag = {"OBJECT": (".data", "object"), "TLS": ('.section .tdata,"awT",@progbits', "tls_object")}.get(kind, (".text", "function"))
+            asm += [where, f".globl {name}", f".type {name},@{tag}", f"{name}: .quad 0", f".size {name},8"]
+    (D / "s.s").write_text("\n".join(asm) + "\n")
+    (D / "s.map").write_text("".join(f"{v} {{ global: {' '.join(n + ';' for n, _, _ in s)} }};\n" for v, s in by.items()))
+    p = sh("gcc", "-shared", "-nostdlib", "-fuse-ld=mold", "-Wl,--build-id=none,-s", f"-Wl,-soname,{lib}", f"-Wl,--version-script={D}/s.map", D / "s.s", "-o", D / lib)
+    if p.returncode:
+        sys.exit(f"{lib}: {p.stderr[:800]}")
+    stubs.append(D / lib)
+print("startup files", sum(p.stat().st_size for p in crt), "bytes; interface libraries", {p.name: p.stat().st_size for p in stubs})
+for name, launcher in (("one-cranelift", "launcher-v1.o"), ("text-llvm", "launcher-v1.o"), ("tstat-cranelift", "provider-launcher-v1.o")):
+    for tool, linker in (("mold", X / "moldsrc-x86/target/release/mold"), ("libwild", X / "wildlib/target/release/wildlib")):
+        out = D / f"{name}-{tool}"
+        p = sh(linker, "-pie", "--eh-frame-hdr", "--hash-style=gnu", "-m", "elf_x86_64", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-z", "relro",
+               "-z", "now", "--no-undefined", "--gc-sections", "-z", "noexecstack", "-o", out, *crt[:3], X / f"obj/{name}.kernel.o", X / f"obj/{name}.metadata.o",
+               RT / launcher, RT / "cpu-core-v1.o", *stubs, *crt[3:])
+        r = subprocess.run([out], input="5", capture_output=True, text=True) if p.returncode == 0 else p
+        print(name, tool, "link", p.returncode, "| run", r.returncode, (r.stdout + r.stderr).strip()[:160])

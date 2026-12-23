@@ -40,8 +40,9 @@ fn ok(result: &Output) {
     );
 }
 
-/// `TESSERA_TEST_LINKER` selects `auto` (the default), `mold`, `system`, or
-/// with `absent` a build namespace whose tools do not include mold.
+/// `TESSERA_TEST_LINKER` selects `auto` (the default), `mold`, `system`,
+/// `builtin` with no tools at all, or with `absent` a build namespace whose
+/// tools do not include mold.
 fn linker() -> String {
     std::env::var("TESSERA_TEST_LINKER").unwrap_or_else(|_| "auto".into())
 }
@@ -53,6 +54,7 @@ fn linker_choice() -> (&'static str, &'static str) {
         "auto" | "absent" => ("auto", "system"),
         "mold" => ("mold", "mold"),
         "system" => ("system", "system"),
+        "builtin" => ("builtin", "builtin"),
         name => panic!("unknown TESSERA_TEST_LINKER {name:?}"),
     }
 }
@@ -61,7 +63,9 @@ fn toolbin(root: &Path) -> PathBuf {
     let tools = root.join("tools");
     fs::create_dir(&tools).unwrap();
     let mut names = vec!["cc", "ld"];
-    if linker() != "absent" && Path::new("/usr/bin/ld.mold").exists() {
+    if linker() == "builtin" {
+        names.clear();
+    } else if linker() != "absent" && Path::new("/usr/bin/ld.mold").exists() {
         names.push("ld.mold");
     }
     for name in names {
@@ -214,19 +218,20 @@ fn traced_profile(
     let result = run(&mut trace, b"");
     ok(&result);
     let log = fs::read_to_string(&trace_path).expect("strace must record subprocesses");
-    assert!(
+    let used = linker_choice().1;
+    assert_eq!(
         log.contains("execve(\"/tools/cc\""),
-        "{backend}: missing cc: {log}"
+        used != "builtin",
+        "{backend}: {log}"
     );
     let ran = |name: &str| {
         let end = format!("/{name}\", ");
         log.lines()
             .any(|line| line.contains(&end) && line.ends_with(" = 0"))
     };
-    let mold = linker_choice().1 == "mold";
     assert_eq!(
         (ran("ld.mold"), ran("ld")),
-        (mold, !mold),
+        (used == "mold", used == "system"),
         "{backend}: {log}"
     );
     for tool in ["as", "readelf"] {
@@ -255,6 +260,11 @@ fn traced_profile(
         }
     }
     println!("{backend}/{fixture}{suffix} build execve paths: {programs:?}");
+    if used == "builtin" {
+        let own = ["/bwrap", "/tessera", "/tessera-llvm"];
+        programs.retain(|p| !own.iter().any(|name| p.ends_with(name)));
+        assert!(programs.is_empty(), "{backend}: {programs:?}");
+    }
     result
 }
 
@@ -992,6 +1002,8 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .is_some()
         );
     }
+    let tools = missing_component["tools"].as_object_mut().unwrap();
+    assert!(tools.remove("native-provider-v1-image").is_some());
     fs::write(
         &manifest_path,
         serde_json::to_vec(&missing_component).unwrap(),
@@ -1002,8 +1014,12 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         let result = provider_build(root, backend, &binary);
         assert!(!result.status.success() && !root.join("output").join(binary).exists());
         let stderr = String::from_utf8_lossy(&result.stderr);
+        let missing = match linker_choice().1 {
+            "builtin" => "is not in both the runtime package and its requirement",
+            _ => "is missing",
+        };
         assert!(
-            stderr.contains("native-provider-v1") && stderr.contains("is missing"),
+            stderr.contains("native-provider-v1") && stderr.contains(missing),
             "{stderr}"
         );
     }
@@ -1174,7 +1190,12 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     } else {
         println!("historical package skew not supplied; synthetic capability control only");
     }
-    let provider = root.join("runtime/provider-launcher-v1.o");
+    // The builtin linker reads images instead of the objects.
+    let (kind, damaged) = match linker_choice().1 {
+        "builtin" => ("image", "size or SHA-256 differs"),
+        _ => ("o", "corrupted"),
+    };
+    let provider = root.join(format!("runtime/provider-launcher-v1.{kind}"));
     let original_provider = fs::read(&provider).unwrap();
     let mut tampered = original_provider.clone();
     *tampered.last_mut().unwrap() ^= 1;
@@ -1185,12 +1206,12 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         assert!(!result.status.success() && !root.join("output").join(binary).exists());
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
-            stderr.contains("native-provider-v1") && stderr.contains("corrupted"),
+            stderr.contains("native-provider-v1") && stderr.contains(damaged),
             "{stderr}"
         );
     }
     fs::write(&provider, original_provider).unwrap();
-    let launcher = root.join("runtime/launcher-v1.o");
+    let launcher = root.join(format!("runtime/launcher-v1.{kind}"));
     let mut corrupt = fs::read(&launcher).unwrap();
     *corrupt.last_mut().unwrap() ^= 1;
     fs::write(&launcher, corrupt).unwrap();
@@ -1198,7 +1219,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         let output = format!("/output/{backend}-corrupt");
         let rejected = build(root, backend, "/inputs/main.tes", &output);
         assert!(!rejected.status.success());
-        assert!(String::from_utf8_lossy(&rejected.stderr).contains("corrupted"));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(damaged));
         assert!(
             !root
                 .join("output")

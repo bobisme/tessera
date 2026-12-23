@@ -5,7 +5,8 @@ use crate::{
     composite::TaskLauncher,
     modules::Linked,
     native_link::{
-        self, CpuPolicy, LinkReport, LinkRequest, LinkerChoice, TARGET, runtime_package,
+        self, CpuPolicy, FinishRequest, LinkReport, LinkRequest, LinkerChoice, TARGET,
+        runtime_package,
     },
     native_ssa::{
         Verified,
@@ -25,6 +26,13 @@ const CORE: &str = "cpu-core-v1";
 /// that has it. Only `--backend llvm` reads or runs it.
 pub const LLVM_HELPER: &str = "tessera-llvm";
 pub const LLVM_HELPER_FEATURE: &str = "llvm-helper-v1";
+/// The package has an image of each launcher for the builtin linker.
+pub const LAUNCHER_IMAGE_FEATURE: &str = "launcher-images-v1";
+
+/// The name in a package of the image of a launcher component.
+pub fn launcher_image(component: &str) -> String {
+    format!("{component}-image")
+}
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
@@ -287,18 +295,53 @@ fn build_entry(
                     LAUNCHER_COMPONENT
                 };
                 requirement.components = BTreeSet::from([launcher_component.into()]);
-                let objects =
-                    runtime_package::verified_components(options.runtime_directory, &requirement)
-                        .map_err(|e| stage("runtime", &e))?;
+                let objects = match options.linker {
+                    LinkerChoice::Builtin => Vec::new(),
+                    _ => runtime_package::verified_components(
+                        options.runtime_directory,
+                        &requirement,
+                    )
+                    .map_err(|e| stage("runtime", &e))?,
+                };
                 requirement.components = BTreeSet::from([CORE.into()]);
                 objects
             }
             BuildLauncher::Tasks(_) => {
-                tasks::select(backend, options.runtime_directory, &mut requirement)?;
+                tasks::select(
+                    backend,
+                    options.runtime_directory,
+                    &mut requirement,
+                    options.linker,
+                )?;
                 // The task main shim lives in metadata; the separately verified
                 // task runtime component contains only the fixed driver.
                 Vec::new()
             }
+        };
+        // The builtin linker reads one image instead of the objects.
+        let image = if options.linker == LinkerChoice::Builtin {
+            if !requirement
+                .identity
+                .features
+                .contains(LAUNCHER_IMAGE_FEATURE)
+            {
+                return Err(backend.unavailable(
+                    "the runtime package has no launcher images, which --linker builtin needs; use a package that includes them, or another linker",
+                ));
+            }
+            let component = match &launcher {
+                BuildLauncher::Stock(launcher) if launcher.uses_provider() => PROVIDER_COMPONENT,
+                BuildLauncher::Stock(_) => LAUNCHER_COMPONENT,
+                BuildLauncher::Tasks(_) => TASK_LAUNCHER_COMPONENT,
+            };
+            let image = runtime_package::verified_bytes(
+                options.runtime_directory,
+                &requirement,
+                &launcher_image(component),
+            );
+            Some(image.map_err(|e| stage("runtime", &e))?)
+        } else {
+            None
         };
         timings.runtime_validate = start.elapsed();
 
@@ -404,22 +447,33 @@ fn build_entry(
         };
         let object = object.map_err(|e| stage("write metadata", &e))?;
         fs::write(&metadata_object, object).map_err(|e| stage("stage metadata", &e))?;
-        launcher_objects.push(metadata_object);
         timings.metadata_write = start.elapsed();
 
         let start = Instant::now();
-        let mut report = native_link::link(&LinkRequest {
-            target: TARGET,
-            cpu_policy: CpuPolicy::X86_64Baseline,
-            emitter_object: &kernel,
-            launcher_objects: &launcher_objects,
-            runtime_directory: options.runtime_directory,
-            runtime_requirement: &requirement,
-            destination: options.destination,
-            cc: Path::new("cc"),
-            linker: options.linker,
-        })
-        .map_err(|e| scratch_error("link", &e))?;
+        let report = match &image {
+            Some(image) => native_link::finish(&FinishRequest {
+                image,
+                emitter_object: &kernel,
+                metadata_object: &metadata_object,
+                runtime_requirement: &requirement,
+                destination: options.destination,
+            }),
+            None => {
+                launcher_objects.push(metadata_object);
+                native_link::link(&LinkRequest {
+                    target: TARGET,
+                    cpu_policy: CpuPolicy::X86_64Baseline,
+                    emitter_object: &kernel,
+                    launcher_objects: &launcher_objects,
+                    runtime_directory: options.runtime_directory,
+                    runtime_requirement: &requirement,
+                    destination: options.destination,
+                    cc: Path::new("cc"),
+                    linker: options.linker,
+                })
+            }
+        };
+        let mut report = report.map_err(|e| scratch_error("link", &e))?;
         report.launcher = name;
         report.host_effects = host_effects;
         timings.link_publish = start.elapsed();

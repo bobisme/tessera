@@ -1,0 +1,9 @@
+load (35.52099609375, 66.888671875, 80.89990234375)
+quiet  before  build median  145.6  p95  220.0  max  233.6  | link and install median  140.4  p95  214.9 ms
+quiet  after   build median   16.6  p95   29.4  max   55.6  | link and install median   11.6  p95   24.4 ms
+busy   before  build median  155.0  p95  254.3  max  277.7  | link and install median  149.9  p95  249.2 ms
+busy   after   build median   16.7  p95   35.9  max   57.2  | link and install median   11.7  p95   30.5 ms
+writer still running at the end: True
+quiet  before  build median   32.9  p95  314.7  max  481.7  | link and install median   26.3  p95  308.7 ms
+quiet  after   build median   22.4  p95  118.8  max  163.2  | link and install median   16.0  p95  106.4 ms
+killed at random, destination afterwards: {'absent': 1020, 'complete': 480, 'damaged': 0} | staging directories left: 907

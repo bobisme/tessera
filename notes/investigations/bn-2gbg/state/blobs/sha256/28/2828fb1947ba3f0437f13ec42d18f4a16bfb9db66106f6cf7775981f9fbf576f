@@ -1,0 +1,6 @@
+load (66.6845703125, 110.900390625, 94.16259765625)
+self-link  output on disk   link and install: median    8.3  p95    9.4  min   7.1 ms
+mold       output on disk   link and install: median   14.3  p95   16.6  min  13.4 ms
+self-link  output on tmpfs  link and install: median    5.0  p95    5.9  min   4.6 ms
+mold       output on tmpfs  link and install: median   10.9  p95   13.0  min  10.0 ms
+traced on disk: flush median 3.3 ms of 11.2 ms

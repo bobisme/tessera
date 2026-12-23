@@ -1,0 +1,18 @@
+as is  before  build median   92.6  p95  155.5  max  222.7  | link and install median   67.4  p95  138.0 ms
+as is  after   build median   83.6  p95  117.5  max  139.8  | link and install median   60.0  p95   94.0 ms
+       disk meanwhile: 117 MB/s written, 18 flushes/s, busy 25%  load 111
+as is  before  build median   99.4  p95  159.2  max  262.7  | link and install median   75.8  p95  138.0 ms
+as is  after   build median   91.3  p95  126.3  max  148.7  | link and install median   69.2  p95   99.2 ms
+       disk meanwhile: 137 MB/s written, 30 flushes/s, busy 30%  load 184
+as is  before  build median  105.6  p95  207.0  max  241.7  | link and install median   87.3  p95  185.5 ms
+as is  after   build median   97.4  p95  304.0  max  304.5  | link and install median   72.0  p95  283.6 ms
+       disk meanwhile: 40 MB/s written, 25 flushes/s, busy 23%  load 235
+as is  before  build median   98.0  p95  336.5  max  373.5  | link and install median   76.5  p95  306.3 ms
+as is  after   build median   93.4  p95  257.4  max  395.3  | link and install median   73.4  p95  232.0 ms
+       disk meanwhile: 68 MB/s written, 18 flushes/s, busy 22%  load 255
+as is  before  build median   82.9  p95  183.0  max  191.7  | link and install median   65.6  p95  158.3 ms
+as is  after   build median   88.9  p95  193.5  max  197.3  | link and install median   62.4  p95  167.0 ms
+       disk meanwhile: 74 MB/s written, 35 flushes/s, busy 25%  load 251
+as is  before  build median   64.0  p95  214.4  max  244.2  | link and install median   48.4  p95  206.0 ms
+as is  after   build median   57.0  p95  101.4  max  102.2  | link and install median   41.6  p95   80.9 ms
+       disk meanwhile: 28 MB/s written, 20 flushes/s, busy 12%  load 236

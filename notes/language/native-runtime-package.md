@@ -24,8 +24,8 @@ The distribution builder accepts an optional third argument naming the C
 compiler (default `cc`). It validates the compiler target, builds
 `cpu-core-v1.o` with fixed freestanding, position-independent flags, compiles
 the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
-`launcher-v1.o`, `provider-launcher-v1.o` and `task-launcher-v1.o`, and creates
-`runtime-manifest.json`. It refuses an existing object or manifest.
+`launcher-v1.o`, `provider-launcher-v1.o` and `task-launcher-v1.o`, links an
+[image](#launcher-images) of each, and creates `runtime-manifest.json`. It refuses an existing object or manifest.
 The builder prints a JSON consumer requirement. The manifest includes:
 
 - target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
@@ -50,6 +50,31 @@ digest, and the requirement pins the same digest. A tool is not a component:
 nothing links it, and `verify` does not read it. Only `--backend llvm` does,
 once per build, just before it runs the program.
 
+### Launcher images
+
+The feature `launcher-images-v1` means that the package has `launcher-v1.image`,
+`provider-launcher-v1.image` and `task-launcher-v1.image`, for
+[`--linker builtin`](native-backend-guide.md#choose-the-linker). An image is a
+position-independent executable that lacks only the program. The distribution
+links it once with `cc` and its default linker
+(`runtime/native_cpu/build_images.rs`), so it already has the C startup files,
+the runtime and the interface to the C library. The compiler adds the program's
+code and constants and connects the two (`src/native_link_finish.rs`).
+
+- The manifest lists images under `tools`, as `native-launcher-v1-image` and so
+  on. The requirement pins their digests. A build reads the one that it uses,
+  checks its size and digest, and uses exactly those bytes.
+- The distribution refuses an image that needs a glibc newer than 2.34, that
+  is not bound and protected at start (`-z now`, RELRO, PIE), or that a small
+  program cannot be connected to.
+- The compiler accepts only what its own emitters write: code and read-only
+  constants, known relocation types and strong symbols. Writable or thread-local
+  data, constructors, weak or indirect functions, and a symbol that the image
+  also defines are errors. So a finished program has no writable memory of its
+  own, and nothing has to be protected after start.
+- An image contains glibc's and GCC's startup files. Their licenses allow this
+  in any program (`bn-5jqo4`).
+
 The consumer must supply an independently trusted expected identity and its
 available system requirements. A requirement copied blindly from an
 untrusted manifest is not a compatibility or authenticity check. All
@@ -58,7 +83,8 @@ validator checks the ELF magic, 64-bit class, little-endian encoding,
 relocatable type and x86-64 machine field, as well as file size and digest.
 This checks the ELF header, not every section, relocation or CPU instruction.
 The builder requires `nm` and rejects a core object with undefined symbols; a final executable still
-needs the application's own compiler/linker and platform libraries.
+needs the platform libraries, and a compiler and linker unless it is made from
+an image.
 
 Package features are an exact build identity, not the ABI request bitmask.
 Optional storage, Unicode and platform components must be distributed as

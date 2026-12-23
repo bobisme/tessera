@@ -22,7 +22,8 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_NET_OFFLINE=true CUDA_VISIBLE_DEVICES= \
 ```
 
 The builds use `--linker auto`. Set `TESSERA_TEST_LINKER` to `mold` or `system`
-to run the gate with that linker, or to `absent` to leave mold out of the build
+to run the gate with that linker, to `builtin` to build with no tools at all, or
+to `absent` to leave mold out of the build
 namespace's tools. The gate checks which linker ran. The same variable
 applies to `tests/native_cli.rs`.
 
@@ -103,7 +104,8 @@ for every supported host.
 Distribution assembly uses the Rust toolchain and Cargo, the locked launcher
 dependencies, `cc`, assembler, linker, `nm`, and `strip` before isolation.
 Application builds need the matching Tessera executable, the trusted
-requirement and runtime package, the user's source, `cc` and a linker. The
+requirement and runtime package, the user's source, and, except with `--linker
+builtin`, `cc` and a linker. The
 package includes the LLVM helper, so no build needs clang. The tested build also
 invoked GCC's `collect2`. Running an instrumented artifact needs its inspected
 ELF loader and libraries; capture-on additionally needs a writable directory for

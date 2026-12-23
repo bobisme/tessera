@@ -124,7 +124,9 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
                 .args(["--backend", backend, "--runtime-dir"])
                 .arg(&runtime)
                 .arg("--runtime-requirement")
-                .arg(&requirement),
+                .arg(&requirement)
+                // An image for the builtin linker has the whole runtime.
+                .args(["--linker", "auto"]),
             "",
         ));
         let size = fs::metadata(&exe).unwrap().len();

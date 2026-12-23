@@ -18,7 +18,8 @@ use std::{
 use task_wire::Metadata;
 
 unsafe extern "C" {
-    static tessera_task_entries_v1: [runtime::Kernel; 0];
+    /// The distance from this table to each kernel.
+    static tessera_task_entries_v1: [i32; 0];
     static tessera_task_entry_count_v1: u64;
 }
 
@@ -50,11 +51,17 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     let count = unsafe { tessera_task_entry_count_v1 } as usize;
     let metadata = Metadata::decode(metadata()?, count)
         .ok_or_else(|| Failure::internal("invalid native task launcher metadata"))?;
-    let entries =
-        unsafe { slice::from_raw_parts((&raw const tessera_task_entries_v1).cast(), count) };
+    let table = (&raw const tessera_task_entries_v1).cast::<i32>();
+    let entries: Vec<_> = unsafe { slice::from_raw_parts(table, count) }
+        .iter()
+        .map(|&distance| unsafe {
+            let kernel = table.cast::<u8>().offset(distance as isize);
+            std::mem::transmute::<*const u8, runtime::Kernel>(kernel)
+        })
+        .collect();
     let raw = read_input(options.input.unwrap_or("-"))?;
     let input = admit(&metadata, &raw)?;
-    let result = unsafe { runtime::run(&metadata.program, entries, &metadata.literals, &input) }
+    let result = unsafe { runtime::run(&metadata.program, &entries, &metadata.literals, &input) }
         .map_err(|error| task_failure(&metadata, error))?;
     let mut output = String::from("⟨result: ");
     format_value(&mut output, result);

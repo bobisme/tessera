@@ -46,10 +46,12 @@ impl Options {
             Some("auto") => LinkerChoice::Auto,
             Some("mold") => LinkerChoice::Mold,
             Some("system") => LinkerChoice::System,
+            Some("builtin") => LinkerChoice::Builtin,
             Some(name) => {
-                return Err(
-                    format!("unknown linker {name:?}; expected auto, mold or system").into(),
-                );
+                return Err(format!(
+                    "unknown linker {name:?}; expected auto, mold, system or builtin"
+                )
+                .into());
             }
         };
         let timings = args.extract_if(.., |arg| arg == "--build-timings").count();

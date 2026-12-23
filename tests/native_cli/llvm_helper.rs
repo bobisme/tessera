@@ -98,7 +98,8 @@ fn a_package_without_the_helper_says_so() {
         let path = root.join(name);
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        value.as_object_mut().unwrap().remove("tools");
+        let tools = value["tools"].as_object_mut().unwrap();
+        tools.remove("tessera-llvm");
         let features = value["identity"]["features"].as_array_mut().unwrap();
         features.retain(|feature| feature != "llvm-helper-v1");
         fs::write(&path, value.to_string()).unwrap();

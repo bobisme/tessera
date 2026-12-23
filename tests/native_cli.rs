@@ -60,7 +60,7 @@ fn tool(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// `TESSERA_TEST_LINKER` passes `auto`, `mold` or `system` to every packaged
+/// `TESSERA_TEST_LINKER` passes `auto`, `mold`, `system` or `builtin` to every packaged
 /// build here, or with `absent` runs `auto` as on a host without mold. Without
 /// it they use the default linker.
 fn test_linker() -> &'static str {
@@ -69,6 +69,7 @@ fn test_linker() -> &'static str {
         Ok("auto") => "auto",
         Ok("mold") => "mold",
         Ok("system") => "system",
+        Ok("builtin") => "builtin",
         Ok("absent") => "absent",
         Ok(name) => panic!("unknown TESSERA_TEST_LINKER {name:?}"),
     }
@@ -404,12 +405,16 @@ impl Packaged {
             .arg(self.root().join("requirement.json"))
             .env("PATH", path)
             .env("CUDA_VISIBLE_DEVICES", "");
-        match test_linker() {
-            "default" => {}
-            "absent" => drop(command.args(["--linker", "auto"])),
-            linker => drop(command.args(["--linker", linker])),
-        }
+        command.args(linker_flags());
         command
+    }
+}
+
+fn linker_flags() -> Vec<&'static str> {
+    match test_linker() {
+        "default" => Vec::new(),
+        "absent" => vec!["--linker", "auto"],
+        linker => vec!["--linker", linker],
     }
 }
 
@@ -506,6 +511,8 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
     };
     let without = root.join(format!("{backend}-without-mold"));
     fs::create_dir(&without).unwrap();
+    let nothing = root.join(format!("{backend}-no-tools"));
+    fs::create_dir(&nothing).unwrap();
     for name in ["cc", "ld"] {
         if path.join(name).exists() {
             symlink(path.join(name), without.join(name)).unwrap();
@@ -547,6 +554,8 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
         let expected = run("system", "system", path);
         assert!(!expected.0.stdout.is_empty() || !expected.0.stderr.is_empty());
         assert_eq!(run("auto", "system", &without), expected, "{source:?}");
+        // No driver, linker or other program is within reach.
+        assert_eq!(run("builtin", "builtin", &nothing), expected, "{source:?}");
         if tool("ld.mold").is_some() && test_linker() != "absent" {
             assert_eq!(run("mold", "mold", path), expected, "{source:?}");
             assert_eq!(run("auto", "mold", path), expected, "{source:?}");
@@ -576,7 +585,7 @@ fn linkers(packaged: &Packaged, backend: &str, path: &Path) {
         (
             "lld",
             &[],
-            "unknown linker \"lld\"; expected auto, mold or system",
+            "unknown linker \"lld\"; expected auto, mold, system or builtin",
         ),
         ("auto", &["--linker", "mold"], "--linker"),
     ] {
@@ -983,6 +992,7 @@ fn scalar_programs_and_snapshots() {
         assert_eq!(inventory["backend"], backend);
         let expected = match test_linker() {
             "mold" => "mold",
+            "builtin" => "builtin",
             "default" | "auto" if path.join("ld.mold").exists() => "mold",
             _ => "system",
         };
@@ -1233,12 +1243,12 @@ fn array_programs() {
                     assert_eq!(text.matches("\nfn").count(), 1, "{text}");
                     assert!(!text.contains("frequencies") && !text.contains("unselected"));
                     let artifact = fs::read(&executable).unwrap();
-                    for absent in [
-                        &b"frequencies"[..],
-                        b"unselected",
-                        b"nc_rows_f",
-                        b"tessera_fn_1",
-                    ] {
+                    let mut absent = vec![&b"\0frequencies"[..], b"unselected", b"tessera_fn_1"];
+                    // A launcher image has the whole runtime.
+                    if test_linker() != "builtin" {
+                        absent.extend([&b"frequencies"[..], b"nc_rows_f"]);
+                    }
+                    for absent in absent {
                         assert!(
                             !artifact.windows(absent.len()).any(|w| w == absent),
                             "{}",
@@ -1508,7 +1518,11 @@ fn unavailable_backends_and_altered_packages() {
             .contains("must select cpu-core-v1 and native-launcher-v1")
     );
 
-    let launcher = runtime.join("launcher-v1.o");
+    let file = match test_linker() {
+        "builtin" => "launcher-v1.image",
+        _ => "launcher-v1.o",
+    };
+    let launcher = runtime.join(file);
     let mut bytes = fs::read(&launcher).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
     fs::write(&launcher, bytes).unwrap();
@@ -1518,5 +1532,5 @@ fn unavailable_backends_and_altered_packages() {
         .output()
         .unwrap();
     assert!(!error.status.success() && !rejected.exists());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("launcher-v1.o"));
+    assert!(String::from_utf8_lossy(&error.stderr).contains(file));
 }

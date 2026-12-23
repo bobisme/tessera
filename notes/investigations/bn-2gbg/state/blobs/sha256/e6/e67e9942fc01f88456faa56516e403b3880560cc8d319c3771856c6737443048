@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-s9s","case_id":"case-3b2","command_id":"tx-28tfp89n","extract_text":true,"paths":["target/scripts/flush.txt","target/scripts/minimal.py"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"Attached files","verification_limits":[]}}
