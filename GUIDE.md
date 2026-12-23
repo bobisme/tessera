@@ -2585,8 +2585,8 @@ Filter, join and aggregate result callbacks each receive a fresh origin. Input
 masks cannot be applied to those results, even at equal lengths. Joins
 take scoped `(key, value)` rows; use `project` to construct them from
 records. Key domains must agree (integer ranges may widen). Hashable keys
-are `Int`, `Bool`, `Rune`, `String`, `Bytes`, and tuples and records of
-hashable fields. Floating-point and `Option` keys are rejected; decide
+are `Int`, `Bool`, `Rune`, `String`, `Bytes`, and tuples, records, sequences
+and variants of hashable parts. Floating-point and `Option` keys are rejected; decide
 explicitly how to handle absent keys before the join. Payloads may be
 optional: `Some(None)` from a left join means a matching right row whose
 payload was absent.

@@ -515,8 +515,8 @@ impl Nominal {
         // Preserve both module identity and the path shown in type errors.
         let module = rust_path(&self.module);
         format!(
-            "Nominal::from(NominalInfo {{ module: {module}, name: {:?}.into(), snapshot: {:?}, opaque: {}, secret: {}, arity: {} }})",
-            self.name, self.snapshot, self.opaque, self.secret, self.arity,
+            "Nominal::from(NominalInfo {{ module: {module}, name: {:?}.into(), snapshot: {:?}, opaque: {}, secret: {}, key: {}, arity: {} }})",
+            self.name, self.snapshot, self.opaque, self.secret, self.key, self.arity,
         )
     }
 }
@@ -628,6 +628,14 @@ pub(crate) fn mentions_secret(signature: &str) -> bool {
 
 pub(crate) fn is_secret_type_name(name: &str) -> bool {
     matches!(name, "Secret" | "Ed25519SigningKey")
+}
+
+/// Types of table keys. A variant with payloads of these types is a key too.
+pub(crate) fn is_key_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Int" | "Byte" | "Bool" | "Rune" | "String" | "Bytes" | "Seq"
+    )
 }
 
 pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {

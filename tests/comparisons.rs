@@ -167,7 +167,7 @@ fn stable_sort_uses_explicit_keys_and_distinct_uses_typed_key_identity() {
 
 #[test]
 fn unsupported_key_kinds_are_rejected_without_evaluating() {
-    for kind in ["Real", "F32", "(Int, F32)", "⟨part: Real⟩", "Seq Int"] {
+    for kind in ["Real", "F32", "(Int, F32)", "⟨part: Real⟩", "Seq Real"] {
         let src = format!("f : Seq ({kind}) → Seq ({kind})\nf(xs) ← distinct(xs)");
         assert!(
             describe(&src).unwrap_err().contains("not a hashable key"),

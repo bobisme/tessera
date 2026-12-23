@@ -315,6 +315,7 @@ impl Project {
             snapshot: *self.files[&target.module].snapshot.as_bytes(),
             opaque: variant.opaque,
             secret: false,
+            key: true,
             arity: variant.parameters.len(),
         }
         .into()
@@ -331,6 +332,7 @@ impl Project {
         let ids: BTreeSet<_> = names.values().map(String::as_str).collect();
         let mut parents = BTreeMap::<&str, Vec<&str>>::new();
         let mut work = Vec::new();
+        let mut not_keys = Vec::new();
         for (target, name) in names {
             let def = self
                 .definition(target)
@@ -338,6 +340,13 @@ impl Project {
             for part in def.type_parts() {
                 let payload = self.expand_part(&target.module, part, 0, names)?;
                 for dependency in scalars::type_names(&payload) {
+                    let parameters = &def.variant.as_ref().unwrap().parameters;
+                    if !scalars::is_key_type_name(dependency)
+                        && !ids.contains(dependency)
+                        && !parameters.iter().any(|name| name == dependency)
+                    {
+                        not_keys.push(name.as_str());
+                    }
                     if scalars::is_secret_type_name(dependency) {
                         work.push(name.as_str());
                     } else if let Some(&id) = ids.get(dependency) {
@@ -348,14 +357,20 @@ impl Project {
         }
         // Propagate backwards so recursively defined variants are marked
         // through every path, including cycles through collection values.
-        let mut classified = BTreeSet::new();
-        while let Some(name) = work.pop() {
-            if classified.insert(name) {
-                work.extend(parents.get(name).into_iter().flatten().copied());
+        let containing = |mut work: Vec<_>| {
+            let mut found = BTreeSet::new();
+            while let Some(name) = work.pop() {
+                if found.insert(name) {
+                    work.extend(parents.get(name).into_iter().flatten().copied());
+                }
             }
-        }
-        for name in classified {
+            found
+        };
+        for name in containing(work) {
             types.get_mut(name).unwrap().mark_secret();
+        }
+        for name in containing(not_keys) {
+            types.get_mut(name).unwrap().mark_not_key();
         }
         Ok(types)
     }
@@ -366,9 +381,16 @@ impl Project {
             return Ok(());
         }
         let bindings = self.nominal_names();
+        let classified = self.classified_nominals(&bindings)?;
         let names = bindings
             .iter()
-            .map(|(target, name)| (name.clone(), self.nominal(target)))
+            .map(|(target, name)| {
+                let mut id = self.nominal(target);
+                if !classified[name].key {
+                    id.mark_not_key();
+                }
+                (name.clone(), id)
+            })
             .collect();
         for def in defs.iter().filter(|d| d.variant.is_some()) {
             let parameters = &def.variant.as_ref().unwrap().parameters;

@@ -403,7 +403,9 @@ for ordinary provider reads without changing their Tessera signatures.
 
 ### Maps, sets and text frequencies
 
-`Map K V` and `Set K` use the same hashable keys as `distinct`. Parenthesize
+`Map K V` and `Set K` use the same hashable keys as `distinct`: `Int`, `Bool`,
+`Rune`, `String`, `Bytes`, and tuples, records, sequences and variants made of
+them. `Real` and `Option` cannot be keys. Parenthesize
 compound type arguments where needed, for example `Map (Int, String) (Seq Int)`.
 Maps and sets compare by contents, regardless of insertion order. Iteration
 follows insertion order: replacement keeps its position, and removal followed

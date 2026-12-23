@@ -1,3 +1,4 @@
+use super::runtime::Nominal;
 use crate::shared::Arc;
 use std::collections::HashMap;
 
@@ -18,6 +19,8 @@ pub(super) enum Key {
     Bytes(Arc<[u8]>),
     Tuple(Vec<Key>),
     Record(Vec<(Arc<str>, Key)>),
+    Seq(Vec<Key>),
+    Variant(Nominal, Arc<str>, Vec<Key>),
 }
 
 /// The hash index is only for lookup; iteration always follows `entries`.

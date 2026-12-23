@@ -18,6 +18,14 @@ impl TryFrom<&Scalar> for Key {
             Scalar::Tuple(items) => {
                 Self::Tuple(items.iter().map(Self::try_from).collect::<Result<_, _>>()?)
             }
+            Scalar::Seq(items) => {
+                Self::Seq(items.iter().map(Self::try_from).collect::<Result<_, _>>()?)
+            }
+            Scalar::Variant(id, case, items) => Self::Variant(
+                id.clone(),
+                case.clone(),
+                items.iter().map(Self::try_from).collect::<Result<_, _>>()?,
+            ),
             Scalar::Record(fields) => Self::Record(
                 fields
                     .iter()

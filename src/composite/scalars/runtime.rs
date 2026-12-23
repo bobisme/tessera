@@ -100,6 +100,17 @@ impl Nominal {
     pub(crate) fn mark_secret(&mut self) {
         Arc::make_mut(&mut self.0).secret = true;
     }
+
+    pub(crate) fn mark_not_key(&mut self) {
+        Arc::make_mut(&mut self.0).key = false;
+    }
+}
+
+// The name is enough: a table holds keys of one type.
+impl std::hash::Hash for Nominal {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+    }
 }
 
 impl From<NominalInfo> for Nominal {
@@ -115,6 +126,8 @@ pub(crate) struct NominalInfo {
     pub snapshot: [u8; 32],
     pub opaque: bool,
     pub secret: bool,
+    /// Every payload can be a table key if the type arguments can.
+    pub key: bool,
     pub arity: usize,
 }
 
@@ -628,6 +641,12 @@ impl From<&Key> for Scalar {
             Key::String(x) => Self::String(x.clone()),
             Key::Bytes(x) => Self::Bytes(x.clone()),
             Key::Tuple(items) => Self::Tuple(items.iter().map(Self::from).collect()),
+            Key::Seq(items) => Self::Seq(items.iter().map(Self::from).collect()),
+            Key::Variant(id, case, items) => Self::Variant(
+                id.clone(),
+                case.clone(),
+                items.iter().map(Self::from).collect(),
+            ),
             Key::Record(fields) => Self::Record(
                 fields
                     .iter()

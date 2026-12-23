@@ -7,6 +7,9 @@ impl Kind {
             Self::Int(_) | Self::Bool | Self::Rune | Self::String | Self::Bytes => true,
             Self::Tuple(items) => items.iter().all(Self::hashable),
             Self::Record(fields) => fields.iter().all(|(_, kind)| kind.hashable()),
+            Self::Seq(item) => item.hashable(),
+            Self::Nominal(id) => id.key && !id.secret,
+            Self::Applied(id, args) => id.key && !id.secret && args.iter().all(Self::hashable),
             _ => false,
         }
     }
@@ -15,7 +18,9 @@ impl Kind {
         if self.hashable() {
             Ok(())
         } else {
-            Err(format!("{self} is not a hashable key"))
+            Err(format!(
+                "{self} is not a hashable key; keys are Int, Bool, Rune, String and Bytes, and tuples, records, sequences and variants made of them"
+            ))
         }
     }
 
