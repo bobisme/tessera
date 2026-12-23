@@ -82,6 +82,8 @@ impl TaskOp {
 struct Job {
     body: Block,
     frame: Frame,
+    /// Where it waits, for reports. `None` before it starts.
+    site: Option<crate::SourceSpan>,
     ceiling: BTreeSet<Capability>,
     next_child: u64,
     group: Option<u64>,
@@ -115,6 +117,8 @@ pub(super) struct Tasks {
     network_deadline: Option<SocketDeadline>,
     groups: BTreeMap<u64, groups::Group>,
     last_dispatched: Option<u64>,
+    /// The innermost step that a cancelled running task was at.
+    pub(super) cancelled_at: Option<usize>,
 }
 
 impl Tasks {
@@ -280,6 +284,7 @@ impl Tasks {
             })?;
         self.actor.next_child += 1;
         let job = Job {
+            site: None,
             frame: Frame::new(&body, captured),
             body,
             ceiling,
@@ -338,6 +343,7 @@ impl Plan {
                 cleanup.extend(Self::abort_group(group, step, run));
             }
             if let Some(provider) = run.provider.as_deref_mut() {
+                provider.observe_cancelled(&path, job.site.as_ref());
                 provider.close_task_sockets(&path);
             }
             cleanup.extend(run.tasks.channels.receiver_exit(
@@ -706,10 +712,23 @@ impl Plan {
         );
         job.next_child = exited.next_child;
         job.group = exited.group;
+        if exit.as_ref().is_err_and(frames::parked) {
+            job.site = self.frame_site(&job.frame, true).cloned();
+        }
+        let cancelled_at = run.tasks.cancelled_at.take();
         let mut outcome = match exit {
             Ok(value) => Ok(Some(value)),
             Err(Exit::Return(value)) => Ok(Some(value)),
-            Err(Exit::Cancelled) => Ok(None),
+            Err(Exit::Cancelled) => {
+                if let Some(provider) = run.provider.as_deref_mut() {
+                    let site = match cancelled_at {
+                        Some(step) => self.steps[step].origin.as_ref(),
+                        None => self.frame_site(&job.frame, false),
+                    };
+                    provider.observe_cancelled(&exited.path, site);
+                }
+                Ok(None)
+            }
             Err(Exit::Failure(failure)) => Err(failure),
             Err(Exit::Blocked(wait)) => {
                 run.tasks.scopes.get_mut(&id).unwrap().park(slot, job, wait);

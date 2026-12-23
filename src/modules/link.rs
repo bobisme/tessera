@@ -343,6 +343,15 @@ impl OrderedPlan<'_> {
         })
     }
 
+    /// Where the author wrote the operation at `site` of this plan.
+    pub(crate) fn written_site(&self, site: SourceSpan) -> SourceSpan {
+        let linked = self.linked;
+        linked
+            .observation_span(&site)
+            .or_else(|| linked.observation_fragment(site.line).cloned())
+            .unwrap_or(site)
+    }
+
     pub(crate) fn run_simulation(
         &self,
         args: &[serde_json::Value],

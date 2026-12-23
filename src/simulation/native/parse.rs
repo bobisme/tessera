@@ -151,6 +151,7 @@ fn case(file: &Path, offset: usize, text: &str) -> Result<Case, String> {
         replacements: Vec::new(),
         schedules: Vec::new(),
         assertions: Vec::new(),
+        properties: Vec::new(),
         invariants: Vec::new(),
     };
     let mut phase = 0;
@@ -576,6 +577,10 @@ fn expectations(case: &mut Case, body: &[Line<'_>]) -> Result<(), String> {
                     check: state_check(line.tail(start), line)?,
                 });
             }
+            "check" if line.word(2) == "(" => {
+                let property = property(case, line)?;
+                case.properties.push(property);
+            }
             _ => case.assertions.push(Assertion {
                 line: line.number(),
                 check: assertion(case, line)?,
@@ -585,19 +590,66 @@ fn expectations(case: &mut Case, body: &[Line<'_>]) -> Result<(), String> {
     Ok(())
 }
 
-fn assertion(case: &Case, line: Line<'_>) -> Result<Check, String> {
-    let known = |binding: &str| {
-        if case.schedules.iter().all(|schedule| {
-            schedule
-                .actions
-                .iter()
-                .any(|action| action.binding() == Some(binding))
-        }) {
-            Ok(binding.to_owned())
-        } else {
-            Err(line.err("expected a result binding present in every schedule"))
+/// A run binding that every schedule has.
+fn known(case: &Case, line: Line<'_>, binding: &str) -> Result<String, String> {
+    if case.schedules.iter().all(|schedule| {
+        schedule
+            .actions
+            .iter()
+            .any(|action| action.binding() == Some(binding))
+    }) {
+        Ok(binding.to_owned())
+    } else {
+        Err(line.err("expected a result binding present in every schedule"))
+    }
+}
+
+/// `check function(sim.stdout(), sim.output(binding), ...)`
+fn property(case: &Case, line: Line<'_>) -> Result<Property, String> {
+    let mut arguments = Vec::new();
+    let mut at = 3;
+    while line.word(at) != ")" {
+        if !arguments.is_empty() {
+            if line.word(at) != "," {
+                return Err(line.err("expected ',' or ')' in check"));
+            }
+            at += 1;
         }
-    };
+        let inspector = line.tail(at);
+        if inspector.word(0) == "sim" && inspector.word(2) == "output" {
+            if inspector.word(3) != "(" || inspector.word(5) != ")" {
+                return Err(line.err("expected sim.output(binding)"));
+            }
+            let binding = known(case, line, inspector.name(4)?)?;
+            arguments.push(Argument::Output(binding));
+            at += 6;
+            continue;
+        }
+        if inspector.word(0) != "sim" {
+            return Err(line.err("check arguments are sim inspectors, such as sim.stdout()"));
+        }
+        let (name, args, end) = inspector.call()?;
+        arguments.push(match (name, args.as_slice()) {
+            ("file", [Value::String(path)]) => Argument::File(path.clone()),
+            ("stdout", []) => Argument::Stdout,
+            ("stderr", []) => Argument::Stderr,
+            ("now", []) => Argument::Now,
+            _ => return Err(line.err("check accepts sim.output, file, stdout, stderr and now")),
+        });
+        at += end;
+    }
+    if line.tokens.len() != at + 1 {
+        return Err(line.err("unexpected text after check"));
+    }
+    Ok(Property {
+        line: line.number(),
+        function: line.name(1)?.to_owned(),
+        arguments,
+    })
+}
+
+fn assertion(case: &Case, line: Line<'_>) -> Result<Check, String> {
+    let known = |binding: &str| known(case, line, binding);
     if line.word(1) == "is" && line.tokens.len() == 3 {
         if line.word(2) == "Crashed" {
             return Ok(Check::Crashed(known(line.name(0)?)?));

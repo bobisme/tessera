@@ -3356,6 +3356,9 @@ impl Plan {
                 Progress::Finished(result.as_ref().err().and_then(Exit::failure_class)),
             ));
         }
+        if matches!(result, Err(Exit::Cancelled)) {
+            run.tasks.cancelled_at.get_or_insert(i);
+        }
         let mut scalar = result?;
         if self.array_reads.contains(&i) {
             scalar = collections::to_seq(&scalar, &self.slots[i + 1]);

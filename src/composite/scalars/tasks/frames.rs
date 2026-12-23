@@ -215,6 +215,23 @@ impl Plan {
         exit
     }
 
+    /// The operation that a parked or cancelled frame is at, or `None` before
+    /// its first one.
+    pub(super) fn frame_site(&self, frame: &Frame, parked: bool) -> Option<&crate::SourceSpan> {
+        let mut region = &frame.root;
+        while let Some(control) = &region.control {
+            region = &control.body;
+        }
+        // A finished sleep or yield has already advanced the position.
+        let position = if parked && !region.retry {
+            region.position.checked_sub(1)?
+        } else {
+            region.position
+        };
+        let &index = self.instructions(region).get(position)?;
+        self.steps[index].origin.as_ref()
+    }
+
     fn instructions(&self, region: &Region) -> &[usize] {
         &self.continuations.regions[&key(&region.block)]
     }

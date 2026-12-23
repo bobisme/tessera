@@ -1,7 +1,13 @@
 use std::{num::NonZeroUsize, path::Path, process::ExitCode};
-use tessera::simulation::native::{self, Axis, Exploration, Verdict};
+use tessera::simulation::{
+    CancelledTask, Interruption,
+    native::{self, Axis, Exploration, Interrupt, InterruptionReport, Trial, Verdict},
+};
 
-pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT] [--suggest-faults]\n       tessera sim PATH --list [--json]";
+/// Runs per case that `--interrupt` makes unless told otherwise.
+const INTERRUPTIONS: NonZeroUsize = NonZeroUsize::new(1_000).unwrap();
+
+pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT] [--suggest-faults] [--interrupt [--limit COUNT] | --delay EVENT:TICK | --fail EVENT]\n       tessera sim PATH --list [--json]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if args == ["--help"] {
@@ -11,6 +17,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut path, mut only, mut seeds, mut faults, mut schedules) = (None, None, None, None, None);
     let (mut json, mut list) = (false, false);
     let mut suggest_faults = false;
+    let (mut each, mut limit, mut exact) = (false, None, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let value = || format!("expected a value after {arg}");
@@ -21,6 +28,25 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--json" if !json => json = true,
             "--list" if !list => list = true,
             "--suggest-faults" if !suggest_faults => suggest_faults = true,
+            "--interrupt" if !each => each = true,
+            "--limit" if limit.is_none() => limit = Some(count(args.next())?),
+            "--delay" if exact.is_none() => {
+                exact = args
+                    .next()
+                    .and_then(|n| n.split_once(':'))
+                    .and_then(|(event, until)| {
+                        Some(Interruption::Delay {
+                            event: event.parse().ok()?,
+                            until: until.parse().ok()?,
+                        })
+                    });
+                exact.ok_or("expected EVENT:TICK after --delay")?;
+            }
+            "--fail" if exact.is_none() => {
+                exact = Some(Interruption::Fail {
+                    event: count(args.next())?.get(),
+                })
+            }
             "--only" if only.is_none() => only = Some(args.next().ok_or_else(value)?.as_str()),
             "--seeds" if seeds.is_none() => seeds = Some(Axis::First(count(args.next())?)),
             "--faults" if faults.is_none() => faults = Some(Axis::First(count(args.next())?)),
@@ -48,6 +74,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             _ => return Err(format!("usage: {USAGE}")),
         }
     }
+    let interrupt = match (each, limit, exact) {
+        (false, None, None) => Interrupt::Never,
+        (true, limit, None) => Interrupt::Each(limit.unwrap_or(INTERRUPTIONS)),
+        (false, None, Some(interruption)) => Interrupt::Exact(interruption),
+        _ => return Err(format!("usage: {USAGE}")),
+    };
     let path = path.ok_or_else(|| format!("usage: {USAGE}"))?;
     if list {
         if only.is_some()
@@ -55,6 +87,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             || faults.is_some()
             || schedules.is_some()
             || suggest_faults
+            || !matches!(interrupt, Interrupt::Never)
         {
             return Err(format!("usage: {USAGE}"));
         }
@@ -75,6 +108,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         seeds: seeds.unwrap_or_default(),
         faults: faults.unwrap_or_default(),
         schedules: schedules.unwrap_or_default(),
+        interrupt,
     };
     let report = if suggest_faults {
         native::run_with_fault_suggestions(path, only, exploration)
@@ -159,13 +193,24 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             inconclusive |= matches!(trial.outcome, Verdict::Inconclusive { .. });
             if !json {
                 println!(
-                    "  seed {}, fault mask {}, schedule {} ({:?}): {}",
+                    "  seed {}, fault mask {}, schedule {} ({:?}){}: {}",
                     trial.seed,
                     trial.fault_mask,
                     trial.schedule,
                     trial.schedule_name,
+                    disturbance(&trial),
                     verdict(&trial.outcome),
                 );
+            }
+        }
+        if let Some(report) = &case.interruptions {
+            failed |= report
+                .trials
+                .iter()
+                .any(|trial| !matches!(trial.outcome, Verdict::Inconclusive { .. }));
+            inconclusive |= !report.trials.is_empty() || !report.complete();
+            if !json {
+                print_interruptions(&case.name, report);
             }
         }
     }
@@ -176,6 +221,93 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     } else {
         0
     }))
+}
+
+/// Group the runs that failed in the same way.
+fn print_interruptions(name: &str, report: &InterruptionReport) {
+    if !report.checked {
+        println!("  not interrupted: this scenario has no check");
+        return;
+    }
+    if report.found == 0 {
+        println!("  not interrupted: no undisturbed run passed with anything to interrupt");
+        return;
+    }
+    println!(
+        "  interrupted {} of {} ways ({} delays, {} failures); a task was cancelled in {}; {} did not pass",
+        report.tried(),
+        report.found,
+        report.delays,
+        report.failures,
+        report.cancelling,
+        report.trials.len(),
+    );
+    if !report.complete() {
+        println!(
+            "  stopped at the limit of {} runs; use --limit to try more",
+            report.limit
+        );
+    }
+    let mut groups: Vec<(&Trial, usize)> = Vec::new();
+    for trial in &report.trials {
+        let same = groups.iter_mut().find(|(first, _)| {
+            first.cancelled == trial.cancelled && verdict(&first.outcome) == verdict(&trial.outcome)
+        });
+        match same {
+            Some((_, more)) => *more += 1,
+            None => groups.push((trial, 0)),
+        }
+    }
+    for (trial, more) in groups {
+        println!("    {}", verdict(&trial.outcome));
+        let mut first = disturbance(trial);
+        if more > 0 {
+            first += &format!("; {more} more like it");
+        }
+        println!("      {}", first.trim_start_matches(", "));
+        let replay = match trial.interruption {
+            Some(Interruption::Delay { event, until }) => format!("--delay {event}:{until}"),
+            Some(Interruption::Fail { event }) => format!("--fail {event}"),
+            None => continue,
+        };
+        println!(
+            "      replay: --only '{}' --seed {} --fault-mask {} --schedule {} {replay}",
+            name.replace('\'', r"'\''"),
+            trial.seed,
+            trial.fault_mask,
+            trial.schedule
+        );
+    }
+}
+
+/// What was done to a trial, and the tasks that were cancelled in it.
+fn disturbance(trial: &Trial) -> String {
+    let mut text = match trial.interruption {
+        None => return String::new(),
+        Some(Interruption::Delay { event, until }) => {
+            format!(", clock moved to {until} ns before event {event}")
+        }
+        Some(Interruption::Fail { event }) => {
+            let failed = trial.transitions.iter().find(|t| t.event == event);
+            match failed {
+                Some(transition) => {
+                    format!(", event {event} ({:?}) failed", transition.operation)
+                }
+                None => format!(", event {event} failed"),
+            }
+        }
+    };
+    for CancelledTask { task, site } in &trial.cancelled {
+        text += &match site {
+            Some(site) => {
+                let file = site.file.as_deref().and_then(|file| file.file_name());
+                let file = file.unwrap_or_default().to_string_lossy();
+                format!(", task {task} cancelled at {file}:{}", site.line)
+            }
+            None => format!(", task {task} cancelled before it started"),
+        };
+    }
+    text
 }
 
 fn verdict(outcome: &Verdict) -> String {

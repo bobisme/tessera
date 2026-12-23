@@ -4873,6 +4873,54 @@ extra executions per case and writes no fixtures. Review the proposed rule
 and verdict before changing scenario source. These trials do not affect the
 command's exit status.
 
+Add `--interrupt` to test what happens when a task is cancelled. Name a
+function that must hold for every outcome with a `check` line in `expect`:
+
+```tessera
+wholeEffect(output) : String → Bool ←
+  (text.find(output, "reserve") ≠ None()) = (text.find(output, "confirm") ≠ None())
+
+sim "a reservation is confirmed"
+  ...
+  run
+    outcome ← main()
+  expect
+    check wholeEffect(sim.stdout())
+```
+
+```sh
+tessera sim app.tes --interrupt
+tessera sim app.tes --interrupt --seeds 20 --limit 10000
+```
+
+Each passing run is repeated with one thing going wrong. Either the clock
+moves past a deadline or timer that a task could still wait for, as on a slow
+host, or one file or stream effect of `main` fails with `Unavailable`. Tessera then
+cancels tasks by its usual rules, so every reported outcome is one that a real
+run can have. Time is virtual, so nothing waits. The report gives the event,
+the tasks that were cancelled and the lines where they waited, and the options
+that repeat that run: `--delay EVENT:TICK` or `--fail EVENT` with its scenario
+name, seed, fault mask and schedule.
+
+A `check` function takes `sim.stdout()`, `sim.stderr()`, `sim.now()`,
+`sim.file(path)` and `sim.output(binding)`, and returns `Bool`. The last two
+are `Option String`: `None` means that the file does not exist or that the
+injected effect failure ended `main`. Any other failure of `main`, such as an
+overflow in an error handler or a failure after a delay, fails the run whatever
+the check says. The check runs in ordinary trials too. The other assertions in `expect` describe the undisturbed run, so
+interrupted runs skip them, except for `always` and `after`.
+
+`--interrupt` makes at most 1,000 extra runs per case, or `--limit COUNT`. If
+it stops at the limit, the report says how many it tried, and the result is
+inconclusive. A delay beyond the horizon is inconclusive too, so set a horizon
+later than the longest deadline with `sim.limits`.
+
+It tries one interruption per run, and does not cover:
+
+- failures of network effects or inside a calculation
+- a deadline that the program only compares by hand, for example with
+  `clock.reached`. Try those with `--delay EVENT:TICK`.
+
 Exit status is 0 for passing trials, 1 for a failure, and 2 if there were
 only passing and budget-limited trials with at least one inconclusive result.
 

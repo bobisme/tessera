@@ -93,6 +93,8 @@ pub const VOCABULARY: &[Entry] = entries! {
         "Check virtual state after every application effect.";
     Keyword "after" "after OP(key) INSPECTOR = VALUE"
         "Check virtual state right after the selected operation completes.";
+    Keyword "check" "check FUNCTION(INSPECTOR, ...)"
+        "Call a Tessera function from this file that returns `Bool`. It must hold in the undisturbed run and in every run of `--interrupt`. `sim.output(binding)` and `sim.file(path)` are `Option String` here: None if the call failed or the file does not exist.";
     Keyword "is" "binding is Ok | Err | Crashed"
         "Compare the outcome of a run binding by its constructor.";
 
@@ -247,7 +249,7 @@ pub fn word_at(source: &str, line: usize, col: usize) -> Option<(Role, &str)> {
     {
         Role::Outcome
     } else if section == "fault" && entry(Role::Keyword, word).is_some()
-        || section == "expect" && matches!(word, "always" | "after" | "is")
+        || section == "expect" && matches!(word, "always" | "after" | "check" | "is")
         || section.is_empty() && word == "seed"
     {
         Role::Keyword

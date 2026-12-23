@@ -190,6 +190,17 @@ pub trait EffectProvider {
 
     fn set_task_path(&mut self, _path: &crate::simulation::scheduler::SpawnPath) {}
 
+    /// A deadline operation compared `deadline` with the clock, or closed.
+    fn observe_deadline(&mut self, _deadline: &Instant) {}
+
+    /// A task was cancelled while it waited at `site`, or before it started.
+    fn observe_cancelled(
+        &mut self,
+        _path: &crate::simulation::scheduler::SpawnPath,
+        _site: Option<&crate::SourceSpan>,
+    ) {
+    }
+
     fn schedule_task_timer(
         &mut self,
         _request: crate::simulation::SleepRequest,
@@ -831,6 +842,18 @@ impl<'a> EffectBindings<'a> {
         self.provider.set_task_path(path);
     }
 
+    pub(crate) fn observe_deadline(&mut self, deadline: &Instant) {
+        self.provider.observe_deadline(deadline);
+    }
+
+    pub(crate) fn observe_cancelled(
+        &mut self,
+        path: &crate::simulation::scheduler::SpawnPath,
+        site: Option<&crate::SourceSpan>,
+    ) {
+        self.provider.observe_cancelled(path, site);
+    }
+
     pub(crate) fn schedule_task_timer(
         &mut self,
         request: crate::simulation::SleepRequest,
@@ -957,17 +980,23 @@ impl<'a> EffectBindings<'a> {
         Ok(self.provider.task_clock()?.reached(deadline)?)
     }
 
-    /// Move the task clock to `deadline`. No other timer may be due by then.
-    pub(crate) fn wait_task_clock(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+    /// Move the task clock to `deadline`. Return the timers that came due,
+    /// whose tasks the caller must wake.
+    pub(crate) fn wait_task_clock(
+        &mut self,
+        deadline: &Instant,
+    ) -> Result<Vec<crate::simulation::Timer>, ProviderError> {
+        let mut due = Vec::new();
         if !self.schedules_tasks() {
-            return self.wait_until(deadline).map(drop);
+            self.wait_until(deadline)?;
+            return Ok(due);
         }
         let request = crate::simulation::SleepRequest::Until(deadline.clone());
         let timer = self.provider.schedule_task_timer(request)?;
         while self.provider.task_timer_pending(timer) {
-            self.admit_task_timers(true, None)?;
+            due.extend(self.admit_task_timers(true, None)?);
         }
-        Ok(())
+        Ok(due)
     }
 
     pub(crate) fn cancel_task_timer(&mut self, timer: crate::simulation::Timer) {

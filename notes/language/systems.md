@@ -630,6 +630,26 @@ its deadline; readiness observed at the same tick wins and records `tied`.
 Cancellation removes the loser's pending timer. The monotonic domain is
 independent of wall corrections.
 
+### Interrupted runs
+
+`World::interrupt` disturbs a run once, at a numbered event. `Delay` moves the
+clock just before the event, and `Fail` makes the effect that is the event
+fail with `Unavailable`. The run is the same as without it up to that event.
+Neither cancels a task. The program's own deadlines and failures do that, so
+no outcome is reported that a real run cannot have.
+
+A finished run lists its possible interruptions in `World::interruptions`. A
+delay is worth trying only while a task can still wait for the tick it passes.
+The world therefore records each timer from when it is set until it is due or
+cancelled, and each deadline until it is last compared or its group closes. A
+program without timers or deadlines gets no delays, even if it compares clock
+readings itself. Effects of the harness are not made to fail.
+
+`tessera sim --interrupt` repeats each passing trial with each of them. See the
+[guide](../../GUIDE.md#run-native-simulation-scenarios). Tests with thousands of
+random schedules did not find a lost effect that ten delays found, because a
+schedule changes the order of tasks but not how long they take.
+
 Exact scalar replay artifacts refuse task scopes. Dispatch replay in
 `World` and the causal Rust scheduler transcript below use their own
 separate contracts.

@@ -144,7 +144,8 @@ impl Plan {
             && timers.is_empty()
             && let Some((index, deadline)) = join
         {
-            provider.wait_task_clock(deadline).map_err(clock_error)?;
+            let due = provider.wait_task_clock(deadline).map_err(clock_error)?;
+            run.tasks.wake_timers(&due);
             return Err(run.tasks.expire_join(*index));
         }
         run.tasks.wake_timers(&timers);

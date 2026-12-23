@@ -58,6 +58,7 @@ pub(super) fn sample(
     let now = provider
         .monotonic_now()
         .map_err(|error| timer_error(step, error))?;
+    provider.observe_deadline(deadline);
     let reached = now
         .reached(deadline)
         .map_err(|error| resources::at(step, step.op.name(), error))?;

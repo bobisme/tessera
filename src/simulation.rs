@@ -382,10 +382,58 @@ pub struct World {
     violation: Option<Violation>,
     trace: Option<EffectTrace>,
     task_choices: ChoiceLog,
+    interruption: Option<Interruption>,
+    interrupted_at: Option<u64>,
+    /// The number of the first event in each charge, and the tick before it.
+    charges: Vec<(usize, u64)>,
+    /// Ticks that tasks waited for, in a deadline or a timer, and the first
+    /// and last event at which passing that tick could matter.
+    awaited: BTreeMap<u64, (usize, usize)>,
+    cancelled: Vec<CancelledTask>,
+    /// Whether the application is running, not the harness.
+    in_entry: bool,
+    /// Events that are effects of the application that can fail.
+    fallible: Vec<usize>,
     task_ids: BTreeMap<SpawnPath, TaskId>,
     released_files: Arc<AtomicUsize>,
     monotonic_domain: ClockDomain,
     next_child_id: u64,
+}
+
+/// One disturbance of a run. Events count from one, as in `Transition`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Interruption {
+    /// The host is slow: the clock moves to `until` just before `event`.
+    Delay { event: usize, until: u64 },
+    /// The effect that is `event` fails.
+    Fail { event: usize },
+}
+
+impl Interruption {
+    fn event(self) -> usize {
+        match self {
+            Self::Delay { event, .. } | Self::Fail { event } => event,
+        }
+    }
+}
+
+/// A task that ended without a result because it was cancelled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CancelledTask {
+    pub task: SpawnPath,
+    /// The operation where it waited. `None` if it had not started.
+    pub site: Option<crate::SourceSpan>,
+}
+
+/// The error that an interruption gives an effect, if it can fail.
+fn interrupted_error(operation: &Operation) -> Option<IoError> {
+    let fails = supports_fault(operation, IoError::Unavailable)
+        || matches!(
+            operation,
+            Operation::ReadFile | Operation::ReplaceFileAtomic(_)
+        );
+    fails.then_some(IoError::Unavailable)
 }
 
 #[derive(Default)]
@@ -416,6 +464,49 @@ impl World {
             task_choices: ChoiceLog::prefix(choices),
             ..Self::new(config)
         }
+    }
+
+    /// Disturb this run once. Until then it is the same as without.
+    pub fn interrupt(&mut self, interruption: Interruption) {
+        self.interruption = Some(interruption);
+    }
+
+    /// The tick at which the interruption took place, if the run reached it.
+    pub fn interrupted_at(&self) -> Option<u64> {
+        self.interrupted_at
+    }
+
+    /// Tasks that were cancelled, in order.
+    pub fn cancelled_tasks(&self) -> &[CancelledTask] {
+        &self.cancelled
+    }
+
+    /// Every interruption that can change what this finished run did: a
+    /// delay past each deadline and timer at each event while a task could
+    /// still wait for it, and a failure of each effect that can fail.
+    pub fn interruptions(&self) -> Vec<Interruption> {
+        let mut found: Vec<_> = self
+            .charges
+            .iter()
+            .flat_map(|&(event, tick)| {
+                self.awaited
+                    .iter()
+                    .filter(move |&(&awaited, &(first, last))| {
+                        tick <= awaited && (first..=last).contains(&event)
+                    })
+                    .map(move |(&awaited, _)| Interruption::Delay {
+                        event,
+                        until: awaited.saturating_add(1),
+                    })
+            })
+            .chain(
+                self.fallible
+                    .iter()
+                    .map(|&event| Interruption::Fail { event }),
+            )
+            .collect();
+        found.sort_by_key(|interruption| interruption.event());
+        found
     }
 
     /// Attach an independently authorized recorder for this world's lifetime.
@@ -491,6 +582,13 @@ impl World {
             violation: None,
             trace,
             task_choices: ChoiceLog::default(),
+            interruption: None,
+            interrupted_at: None,
+            charges: Vec::new(),
+            awaited: BTreeMap::new(),
+            cancelled: Vec::new(),
+            in_entry: false,
+            fallible: Vec::new(),
             task_ids: BTreeMap::from([(SpawnPath::default(), TaskId::ROOT)]),
             released_files: Arc::default(),
             monotonic_domain: ClockDomain::default(),
@@ -910,6 +1008,7 @@ impl World {
         let mut trace = self.trace.take();
         let tick = self.tick;
         let task = self.task;
+        self.in_entry = true;
         let mut provider = WorldProvider(self, task, channel);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated)
             .with_requirements(requirements);
@@ -918,6 +1017,7 @@ impl World {
         }
         let result = run(&mut bindings);
         let channel = provider.2.take();
+        self.in_entry = false;
         self.trace = trace;
         let interrupted = self.interrupted.take();
         // A world limit is distinct from an application ResourceLimit failure.
@@ -1110,7 +1210,13 @@ impl World {
             trace.record(Clock::VirtualNanoseconds(self.tick), Kind::TimerEnqueued)
         });
         self.timers.insert(timer, enqueue);
+        self.await_tick(timer.tick, self.events + 1, 0);
         Ok(())
+    }
+
+    fn await_tick(&mut self, tick: u64, first: usize, last: usize) {
+        let events = self.awaited.entry(tick).or_insert((first, last));
+        *events = (events.0.min(first), events.1.max(last));
     }
 
     /// When no work is runnable, jump to the next pending tick and admit
@@ -1142,8 +1248,12 @@ impl World {
             }));
         }
         let batch: Vec<_> = self.timers_at(tick).collect();
+        if !batch.is_empty() {
+            self.await_tick(tick, usize::MAX, self.events);
+        }
         self.charge_events(batch.len().saturating_add(extra))?;
-        self.tick = tick;
+        // Time that an interruption added does not pass again.
+        self.tick = self.tick.max(tick);
         for timer in &batch {
             if let Some(Some(enqueue)) = self.timers.remove(timer)
                 && let Some(trace) = &mut self.trace
@@ -1199,7 +1309,24 @@ impl World {
                 permitted: self.budgets.events,
             }));
         }
+        if count == 0 {
+            return Ok(());
+        }
+        let first = self.events + 1;
+        self.charges.push((first, self.tick));
         self.events += count;
+        if let Some(Interruption::Delay { event, until }) = self.interruption
+            && (first..=self.events).contains(&event)
+        {
+            if until > self.budgets.horizon {
+                return Err(self.exhaust(Limit::Horizon {
+                    next: until,
+                    permitted: self.budgets.horizon,
+                }));
+            }
+            self.tick = self.tick.max(until);
+            self.interrupted_at = Some(self.tick);
+        }
         Ok(())
     }
 
@@ -1356,11 +1483,20 @@ impl WorldProvider<'_, '_> {
                 }),
             _ => None,
         };
+        let interrupted = match world.interruption {
+            Some(Interruption::Fail { event }) if event == world.events && world.in_entry => {
+                interrupted_error(&key.1)
+            }
+            _ => None,
+        };
+        if interrupted.is_some() {
+            world.interrupted_at = Some(world.tick);
+        }
         let fault_ordinal = fault
             .map(|(occurrence, _)| occurrence)
             .or_else(|| replacement.as_ref().map(|rule| rule.occurrence));
-        let attempt = || match fault {
-            Some((_, error)) => Err(error.into()),
+        let attempt = || match fault.map(|(_, error)| error).or(interrupted) {
+            Some(error) => Err(error.into()),
             None => apply(world, replacement),
         };
         let result = match attempts {
@@ -1379,6 +1515,9 @@ impl WorldProvider<'_, '_> {
             ),
             None => attempt(),
         };
+        if result.is_ok() && world.in_entry && interrupted_error(&key.1).is_some() {
+            world.fallible.push(world.events);
+        }
         let outcome = match (&result, world.interrupted) {
             (Err(ProviderError::Abort(_)), Some(injection)) => OperationOutcome::Crashed(injection),
             (Ok(_), _) => OperationOutcome::Ok,
@@ -1585,23 +1724,44 @@ impl EffectProvider for WorldProvider<'_, '_> {
         advance: bool,
         deadline: Option<&Instant>,
     ) -> Result<Vec<Timer>, ExecutionFailure> {
-        let Some(tick) = self.0.next_timer_tick() else {
-            return Ok(Vec::new());
-        };
         let ceiling = deadline
             .map(|deadline| self.0.monotonic_domain.ticks(deadline))
             .transpose()?;
-        if (!advance && tick > self.0.now())
-            || ceiling
-                .is_some_and(|ceiling| u64::try_from(ceiling).map_or(true, |limit| tick > limit))
-        {
-            return Ok(Vec::new());
+        // After a delay, timers of several ticks can be due.
+        let mut admitted = Vec::new();
+        while let Some(tick) = self.0.next_timer_tick() {
+            let advance = advance && admitted.is_empty();
+            if (!advance && tick > self.0.now())
+                || ceiling.is_some_and(|ceiling| {
+                    u64::try_from(ceiling).map_or(true, |limit| tick > limit)
+                })
+            {
+                break;
+            }
+            admitted.extend(self.0.admit_at(tick, 0).map_err(interpreter_stop)?);
         }
-        self.0.admit_at(tick, 0).map_err(interpreter_stop)
+        Ok(admitted)
+    }
+
+    fn observe_deadline(&mut self, deadline: &Instant) {
+        let tick = self.0.monotonic_domain.ticks(deadline);
+        if let Some(tick) = tick.ok().and_then(|tick| u64::try_from(tick).ok()) {
+            // The program may have chosen the deadline long before using it.
+            self.0.await_tick(tick, 0, self.0.events);
+        }
+    }
+
+    fn observe_cancelled(&mut self, path: &SpawnPath, site: Option<&crate::SourceSpan>) {
+        self.0.cancelled.push(CancelledTask {
+            task: path.clone(),
+            site: site.cloned(),
+        });
     }
 
     fn cancel_task_timer(&mut self, timer: Timer) {
-        self.0.timers.remove(&timer);
+        if self.0.timers.remove(&timer).is_some() {
+            self.0.await_tick(timer.tick, usize::MAX, self.0.events);
+        }
     }
 
     fn task_timer_deadline(&self, timer: Timer) -> Option<Instant> {

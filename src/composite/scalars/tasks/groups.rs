@@ -385,7 +385,12 @@ impl Plan {
             return Ok(false);
         };
         let provider = run.provider.as_deref_mut().unwrap();
-        if !provider.schedules_tasks() {
+        if provider.schedules_tasks() {
+            // Its timer can be due but not admitted yet if the clock jumped.
+            group.expired = provider
+                .task_deadline_passed(&deadline.logical)
+                .map_err(|error| resources::cleanup_failure(step, step.op.name(), error))?;
+        } else {
             let (time, socket) = deadlines::sample(provider, step, &deadline.logical)?;
             group.deadline.as_mut().unwrap().socket = socket;
             group.expired = !time.is_lt();
@@ -445,8 +450,11 @@ impl Plan {
         run.tasks.scope_parents.remove(&id);
         run.tasks.file_scopes.remove(&id);
         if let Some(provider) = run.provider.as_deref_mut() {
-            if let Some(timer) = group.deadline.and_then(|deadline| deadline.timer) {
-                provider.cancel_task_timer(timer);
+            if let Some(deadline) = group.deadline {
+                provider.observe_deadline(&deadline.logical);
+                if let Some(timer) = deadline.timer {
+                    provider.cancel_task_timer(timer);
+                }
             }
             provider.close_scope_sockets(id);
         }

@@ -1,7 +1,7 @@
-use super::{Case, ScriptedFault, Trial, Verdict};
+use super::{At, Case, Programs, ScriptedFault, Trial, Verdict};
 use crate::simulation::{
-    FaultRule, IoError, Operation, OperationOutcome, OrderedPlan, ReplacementFault, TaskId,
-    Transition, supports_fault,
+    FaultRule, IoError, Operation, OperationOutcome, ReplacementFault, TaskId, Transition,
+    supports_fault,
 };
 use serde::Serialize;
 use std::{
@@ -266,7 +266,11 @@ pub(super) fn summarize(faults: &[ScriptedFault], trials: &[Trial]) -> Vec<Fault
     totals
 }
 
-pub(super) fn suggest(case: &Case, plan: &OrderedPlan<'_>, baseline: &[Trial]) -> FaultSuggestions {
+pub(super) fn suggest(
+    case: &Case,
+    programs: &Programs<'_>,
+    baseline: &[Trial],
+) -> FaultSuggestions {
     let mut seen = BTreeMap::<RuleKey, BTreeSet<FaultHit>>::new();
     for observation in baseline.iter().flat_map(|trial| &trial.armed_faults) {
         if let Some(witness) = &observation.witness {
@@ -288,7 +292,7 @@ pub(super) fn suggest(case: &Case, plan: &OrderedPlan<'_>, baseline: &[Trial]) -
         .collect::<BTreeSet<_>>();
     let mut search = Search {
         case,
-        plan,
+        programs,
         executions: 0,
     };
     let mut proposals = Vec::new();
@@ -357,7 +361,7 @@ pub(super) fn suggest(case: &Case, plan: &OrderedPlan<'_>, baseline: &[Trial]) -
 
 struct Search<'a, 'p> {
     case: &'a Case,
-    plan: &'a OrderedPlan<'p>,
+    programs: &'a Programs<'p>,
     executions: usize,
 }
 
@@ -373,13 +377,15 @@ impl Search<'_, '_> {
             return None;
         }
         self.executions += 1;
-        let trial = self.case.run_trial(
-            self.plan,
-            baseline.seed,
-            mask,
-            baseline.schedule,
-            added.then_some(rule),
-        );
+        let at = At {
+            seed: baseline.seed,
+            fault_mask: mask,
+            schedule: baseline.schedule,
+            interruption: baseline.interruption,
+        };
+        let (trial, _) = self
+            .case
+            .run_trial(self.programs, at, added.then_some(rule));
         if matches!(trial.outcome, Verdict::Inconclusive { .. }) {
             return None;
         }

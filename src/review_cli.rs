@@ -137,6 +137,7 @@ impl Simulation {
                 seeds: Axis::First(two),
                 faults: Axis::First(two),
                 schedules: Axis::First(two),
+                ..Default::default()
             },
         );
         let (evidence, error) = match result {

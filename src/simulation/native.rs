@@ -8,12 +8,15 @@ use serde_json::Value;
 use std::path::Path;
 
 mod fault_coverage;
+mod interrupt;
 mod parse;
 pub mod vocabulary;
 pub use fault_coverage::{
     FaultCoverage, FaultHit, FaultObservation, FaultProposal, FaultSuggestions, FaultWitness,
     RecoveryEvidence, ReplacementCoverage, ReplacementObservation,
 };
+
+pub use interrupt::InterruptionReport;
 
 const DEFAULT_BUDGETS: Budgets = Budgets {
     fuel: 100_000,
@@ -34,11 +37,22 @@ impl<T> Default for Axis<T> {
     }
 }
 
+/// Whether to disturb the runs of a scenario, one event at a time.
+#[derive(Debug, Default, Clone, Copy)]
+pub enum Interrupt {
+    #[default]
+    Never,
+    /// Try every interruption, up to this many runs per case.
+    Each(NonZeroUsize),
+    Exact(Interruption),
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Exploration {
     pub seeds: Axis<u64>,
     pub faults: Axis<u64>,
     pub schedules: Axis<usize>,
+    pub interrupt: Interrupt,
 }
 
 #[derive(Serialize)]
@@ -62,6 +76,8 @@ pub struct CaseReport {
     pub replacement_coverage: Vec<ReplacementCoverage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fault_suggestions: Option<FaultSuggestions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interruptions: Option<InterruptionReport>,
 }
 
 #[derive(Serialize)]
@@ -70,6 +86,11 @@ pub struct Trial {
     pub fault_mask: u64,
     pub schedule: usize,
     pub schedule_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<Interruption>,
+    /// Tasks cancelled in an interrupted run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cancelled: Vec<CancelledTask>,
     pub fuel: usize,
     pub events: usize,
     pub tick: u64,
@@ -99,6 +120,7 @@ struct Case {
     replacements: Vec<ScriptedReplacement>,
     schedules: Vec<Schedule>,
     assertions: Vec<Assertion>,
+    properties: Vec<Property>,
     invariants: Vec<StateAssertion>,
 }
 
@@ -193,6 +215,37 @@ enum Check {
         expected: Result<(), Option<String>>,
     },
     Crashed(String),
+}
+
+/// `check function(arguments)`: a Tessera function that must return true.
+struct Property {
+    line: usize,
+    function: String,
+    arguments: Vec<Argument>,
+}
+
+enum Argument {
+    /// The rendered result of a run binding, or None if the call failed.
+    Output(String),
+    File(String),
+    Stdout,
+    Stderr,
+    Now,
+}
+
+/// The compiled application and the functions that its checks call.
+struct Programs<'a> {
+    main: OrderedPlan<'a>,
+    checks: BTreeMap<&'a str, OrderedPlan<'a>>,
+}
+
+/// The coordinates of one trial.
+#[derive(Clone, Copy)]
+struct At {
+    seed: u64,
+    fault_mask: u64,
+    schedule: usize,
+    interruption: Option<Interruption>,
 }
 
 #[derive(Clone)]
@@ -351,12 +404,47 @@ fn run_cases(
         .iter()
         .map(|case| exploration.coordinates(case))
         .collect::<Result<Vec<_>, _>>()?;
+    if let (Interrupt::Exact(_), true) = (exploration.interrupt, cases.len() > 1) {
+        return Err("--delay and --fail repeat one scenario; select it with --only".into());
+    }
+    if !matches!(exploration.interrupt, Interrupt::Never)
+        && cases.iter().all(|case| case.properties.is_empty())
+    {
+        return Err(
+            "interrupted runs need a 'check function(...)' line in expect, because \
+             other assertions describe only the undisturbed run"
+                .into(),
+        );
+    }
     let linked = project.link_entry(None, package_entry)?;
-    let plan = compile(&linked).map_err(|failure| failure.to_string())?;
+    let names: BTreeSet<_> = cases
+        .iter()
+        .flat_map(|case| &case.properties)
+        .map(|property| property.function.clone())
+        .collect();
+    let checks = names
+        .iter()
+        .map(|name| Ok((name.as_str(), project.link_entry(Some(name), false)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let compile = |linked| compile(linked).map_err(|failure| failure.to_string());
+    let programs = Programs {
+        main: compile(&linked)?,
+        checks: checks
+            .iter()
+            .map(|(name, linked)| Ok((*name, compile(linked)?)))
+            .collect::<Result<_, String>>()?,
+    };
     let cases = cases
         .into_iter()
         .zip(coordinates)
-        .map(|(case, coordinates)| case.explore(&plan, coordinates, suggest_faults))
+        .map(|(case, coordinates)| {
+            case.explore(
+                &programs,
+                coordinates,
+                suggest_faults,
+                exploration.interrupt,
+            )
+        })
         .collect();
     Ok(Report {
         schema: 1,
@@ -379,14 +467,24 @@ pub(crate) fn run_restricted(source: &str, only: &str) -> Result<Trial, Restrict
     let case = parse::cases(&project.workspace.entry, source)
         .map_err(|_| Invalid)?
         .into_iter()
-        .find(|case| case.name == only)
+        .find(|case| case.name == only && case.properties.is_empty())
         .ok_or(Invalid)?;
     let linked = project.link_entry(None, true).map_err(|_| Invalid)?;
     let plan = compile(&linked).map_err(|_| Invalid)?;
     if plan.scalar_plan().has_secret_data() {
         return Err(SecretDependent);
     }
-    Ok(case.run_trial(&plan, case.config.seed, 0, 0, None))
+    let programs = Programs {
+        main: plan,
+        checks: BTreeMap::new(),
+    };
+    let at = At {
+        seed: case.config.seed,
+        fault_mask: 0,
+        schedule: 0,
+        interruption: None,
+    };
+    Ok(case.run_trial(&programs, at, None).0)
 }
 
 fn load(path: &Path) -> Result<(Project, Vec<Case>), String> {
@@ -404,15 +502,39 @@ fn load(path: &Path) -> Result<(Project, Vec<Case>), String> {
 impl Case {
     fn explore(
         self,
-        plan: &OrderedPlan<'_>,
+        programs: &Programs<'_>,
         coordinates: Coordinates,
         suggest_faults: bool,
+        interrupt: Interrupt,
     ) -> CaseReport {
+        let exact = match interrupt {
+            Interrupt::Exact(interruption) => Some(interruption),
+            _ => None,
+        };
+        let mut sweep = match interrupt {
+            Interrupt::Each(limit) => Some(InterruptionReport::new(
+                limit.get(),
+                !self.properties.is_empty(),
+            )),
+            _ => None,
+        };
         let mut trials = Vec::new();
         for seed in coordinates.seeds {
             for &fault_mask in &coordinates.faults {
                 for &schedule in &coordinates.schedules {
-                    trials.push(self.run_trial(plan, seed, fault_mask, schedule, None));
+                    let at = At {
+                        seed,
+                        fault_mask,
+                        schedule,
+                        interruption: exact,
+                    };
+                    let (trial, found) = self.run_trial(programs, at, None);
+                    if let Some(sweep) = &mut sweep
+                        && trial.outcome == Verdict::Passed
+                    {
+                        sweep.explore(&self, programs, at, &found);
+                    }
+                    trials.push(trial);
                 }
             }
         }
@@ -420,7 +542,7 @@ impl Case {
         let replacement_coverage =
             fault_coverage::summarize_replacements(&self.replacements, &trials);
         let fault_suggestions =
-            suggest_faults.then(|| fault_coverage::suggest(&self, plan, &trials));
+            suggest_faults.then(|| fault_coverage::suggest(&self, programs, &trials));
         let atomic_rename = self
             .config
             .providers
@@ -436,20 +558,28 @@ impl Case {
             fault_coverage,
             replacement_coverage,
             fault_suggestions,
+            interruptions: sweep,
         }
     }
 
     fn run_trial(
         &self,
-        plan: &OrderedPlan<'_>,
-        seed: u64,
-        fault_mask: u64,
-        schedule: usize,
+        programs: &Programs<'_>,
+        at: At,
         added: Option<&FaultRule>,
-    ) -> Trial {
+    ) -> (Trial, Vec<Interruption>) {
+        let At {
+            seed,
+            fault_mask,
+            schedule,
+            interruption,
+        } = at;
         let mut config = self.config.clone();
         config.seed = seed;
         let mut world = World::new(config);
+        if let Some(interruption) = interruption {
+            world.interrupt(interruption);
+        }
         let rules = self
             .faults
             .iter()
@@ -476,7 +606,7 @@ impl Case {
         });
         let (outcome, armed_faults, armed_replacements) = match armed {
             Ok(()) => {
-                let result = self.exercise(plan, &mut world, &self.schedules[schedule]);
+                let result = self.exercise(programs, &mut world, &self.schedules[schedule]);
                 (
                     result,
                     fault_coverage::observe(rules, &world.transitions),
@@ -485,11 +615,23 @@ impl Case {
             }
             Err(stop) => (Err(stop), Vec::new(), Vec::new()),
         };
-        Trial {
+        let found = world.interruptions();
+        for task in &mut world.cancelled {
+            task.site = task
+                .site
+                .take()
+                .map(|site| programs.main.written_site(site));
+        }
+        let trial = Trial {
             seed,
             fault_mask,
             schedule,
             schedule_name: self.schedules[schedule].name.clone(),
+            interruption,
+            cancelled: match interruption {
+                Some(_) => std::mem::take(&mut world.cancelled),
+                None => Vec::new(),
+            },
             fuel: world.fuel,
             events: world.events,
             tick: world.now(),
@@ -502,12 +644,13 @@ impl Case {
                 Err(Stop::Inconclusive(limit)) => Verdict::Inconclusive { limit },
                 Err(Stop::Crashed(injection)) => Verdict::Crashed { injection },
             },
-        }
+        };
+        (trial, found)
     }
 
     fn exercise(
         &self,
-        plan: &OrderedPlan<'_>,
+        programs: &Programs<'_>,
         world: &mut World,
         schedule: &Schedule,
     ) -> Outcome<()> {
@@ -528,6 +671,8 @@ impl Case {
                 },
             );
         }
+        // An injected failure can end a call, which its checks then see.
+        let failing = matches!(world.interruption, Some(Interruption::Fail { .. }));
         let mut results = BTreeMap::new();
         let mut handles = BTreeMap::new();
         for action in &schedule.actions {
@@ -537,12 +682,20 @@ impl Case {
                         [&self.grants; 3],
                         None,
                         Default::default(),
-                        |bindings| plan.run_simulation(args, bindings),
+                        |bindings| programs.main.run_simulation(args, bindings),
                     ) {
                         Ok(result) => Ok(result),
                         Err(Stop::Crashed(injection)) if self.assertions.iter().any(|assertion| {
                             matches!(&assertion.check, Check::Crashed(expected) if expected == binding)
-                        }) => Err(injection),
+                        }) => Err(Some(injection)),
+                        Err(Stop::Failed(failure))
+                            if failing
+                                && world.interrupted_at.is_some()
+                                && world.violation.is_none()
+                                && is_injected(&failure, world) =>
+                        {
+                            Err(None)
+                        }
                         Err(stop) => return Err(stop),
                     };
                     results.insert(binding.as_str(), result);
@@ -615,6 +768,8 @@ impl Case {
                     let result = world.close_handle(handle)?;
                     results.insert(binding.as_str(), Ok(io_result(result)));
                 }
+                Action::Acknowledge(binding)
+                    if failing && matches!(results.get(binding.as_str()), Some(Err(None))) => {}
                 Action::Acknowledge(binding) => {
                     let result = match results[binding.as_str()]
                         .as_ref()
@@ -638,7 +793,25 @@ impl Case {
                 }
             }
         }
-        for assertion in &self.assertions {
+        let mut verdicts = Vec::new();
+        for property in &self.properties {
+            let passed = property.holds(programs, world, &results)?;
+            verdicts.push((property.line, passed, Some(&property.function)));
+        }
+        if world.interruption.is_some() && world.interrupted_at.is_none() {
+            return Err(ExecutionFailure::new(
+                FailureClass::Precondition,
+                "simulation.interrupt",
+                "the run did not reach the interruption",
+            )
+            .into());
+        }
+        // The other assertions describe the undisturbed run.
+        let exact = match world.interruption {
+            Some(_) => &[][..],
+            None => &self.assertions,
+        };
+        for assertion in exact {
             let passed = match &assertion.check {
                 Check::State(check) => check.passes(world),
                 Check::Output { binding, expected } => results[binding.as_str()]
@@ -659,23 +832,93 @@ impl Case {
                 }
                 Check::Crashed(binding) => results[binding.as_str()].is_err(),
             };
+            verdicts.push((assertion.line, passed, None));
+        }
+        for (line, passed, function) in verdicts {
+            let detail = match function {
+                Some(function) => format!("check {function} was false"),
+                None => "scenario assertion was false".into(),
+            };
             if world.providers().contains(&ProviderVersion::ProcessV1) {
-                world.expect(format!("line {}", assertion.line), |_| {
-                    passed
-                        .then_some(())
-                        .ok_or_else(|| "scenario assertion was false".into())
+                world.expect(format!("line {line}"), |_| {
+                    passed.then_some(()).ok_or(detail)
                 })?;
             } else if !passed {
                 return Err(ExecutionFailure::new(
                     FailureClass::Postcondition,
                     "simulation.expect",
-                    format!("line {}: scenario assertion was false", assertion.line),
+                    format!("line {line}: {detail}"),
                 )
                 .into());
             }
         }
         Ok(())
     }
+}
+
+impl Property {
+    fn holds(
+        &self,
+        programs: &Programs<'_>,
+        world: &World,
+        results: &BTreeMap<&str, Result<ApplicationResult, Option<CrashInjection>>>,
+    ) -> Outcome<bool> {
+        let arguments: Vec<_> = self
+            .arguments
+            .iter()
+            .map(|argument| match argument {
+                Argument::Output(binding) => match &results[binding.as_str()] {
+                    Ok(entry) => serde_json::json!({ "some": entry.output }),
+                    Err(_) => Value::Null,
+                },
+                Argument::File(path) => match world.file(path) {
+                    Some(text) => serde_json::json!({ "some": text }),
+                    None => Value::Null,
+                },
+                Argument::Stdout => serde_json::json!(world.stdout()),
+                Argument::Stderr => serde_json::json!(world.stderr()),
+                Argument::Now => serde_json::json!(world.now()),
+            })
+            .collect();
+        let none = EffectGrants::default();
+        let result = World::new(Config::new(0, DEFAULT_BUDGETS)).with_entry(
+            [&none; 3],
+            None,
+            Default::default(),
+            |bindings| programs.checks[self.function.as_str()].run_simulation(&arguments, bindings),
+        );
+        let detail = match result {
+            Ok(entry) if entry.output == "⟨result: true⟩" => return Ok(true),
+            Ok(entry) if entry.output == "⟨result: false⟩" => return Ok(false),
+            Ok(_) => "must return Bool".to_owned(),
+            Err(Stop::Failed(failure)) => format!("failed: {failure}"),
+            Err(stop) => return Err(stop),
+        };
+        Err(ExecutionFailure::new(
+            FailureClass::Precondition,
+            "simulation.check",
+            format!("line {}: check {} {detail}", self.line, self.function),
+        )
+        .into())
+    }
+}
+
+/// Whether an injected effect failure ended a call. Any other failure after
+/// it, such as one in an error handler, is a failure of the program.
+fn is_injected(failure: &ExecutionFailure, world: &World) -> bool {
+    // A fault of the scenario can give the same error later.
+    let last =
+        world.transitions().iter().rev().find(|transition| {
+            transition.outcome == OperationOutcome::IoError(IoError::Unavailable)
+        });
+    let injected = world.interruption.map(Interruption::event);
+    if last.map(|transition| transition.event) != injected {
+        return false;
+    }
+    failure.class == FailureClass::HostOperation
+        && failure.message.contains(&IoError::Unavailable.to_string())
+        && failure.cleanup().is_empty()
+        && !failure.message.contains("secondary task failure")
 }
 
 fn io_result(result: Result<(), IoError>) -> ApplicationResult {
