@@ -17,7 +17,7 @@ mod differential;
 mod packaged;
 
 use packaged::{Packaged, Program, call, diagnostic, each};
-use std::{fs, path::Path, process::Command};
+use std::{fmt::Write, fs, path::Path, process::Command};
 
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
@@ -593,6 +593,97 @@ main(k) : Int → (Bool, Seq (Option Bool)) ←
     for (outcome, expected) in outcomes.iter().zip(expected) {
         assert_eq!(std::str::from_utf8(&outcome.stdout).unwrap(), expected);
     }
+}
+
+/// Payload types and a value of each, for the `k` of the entry.
+const PAYLOADS: &[(&str, &str)] = &[
+    ("Bool", "k > 1"),
+    ("Int", "k + 1"),
+    ("F64", "if k > 1 then 1.5 else 2.5"),
+    ("Rune", "if k > 1 then 'a' else 'b'"),
+    ("String", "f\"v{k}\""),
+    ("(Bool, Int)", "(k > 1, k)"),
+    ("(Bool, Bool)", "(k > 1, k > 0)"),
+    ("(String, Bool)", "(f\"v{k}\", k > 1)"),
+    ("Option Bool", "Some(k > 1)"),
+    ("Result Bool Bool", "Err(k > 1)"),
+    ("Seq Bool", "[k > 1, k > 0]"),
+    ("Seq Int", "[k, k]"),
+];
+
+/// A type around the payload `T`, a value that selects the payload `v` only for
+/// a large `k`, and the value that never does.
+const WRAPPERS: &[(&str, &str, &str)] = &[
+    ("Option T", "if k > 5 then Some(v) else None", "None"),
+    ("Result Int T", "if k > 5 then Err(v) else Ok(k)", "Ok(k)"),
+    ("Result T Int", "if k > 5 then Ok(v) else Err(k)", "Err(k)"),
+    (
+        "(Int, Option T)",
+        "(k, if k > 5 then Some(v) else None)",
+        "(k, None)",
+    ),
+];
+
+/// A row keeps every lane of its value, also those of the case that is not
+/// selected, and equality of rows reads all of them (bn-2zj8r). One program
+/// has every payload in every wrapper; each result is named after its helper.
+#[test]
+fn lanes_of_unselected_cases_do_not_reach_rows() {
+    let mut helpers = String::new();
+    let (mut equal, mut kept) = (Vec::new(), Vec::new());
+    for (i, (payload, value)) in PAYLOADS.iter().enumerate() {
+        let inner = if payload.contains(' ') && !payload.starts_with('(') {
+            format!("({payload})")
+        } else {
+            payload.to_string()
+        };
+        writeln!(helpers, "value{i}(k) : Int → {payload} ← {value}\n").unwrap();
+        for (j, (wrapper, picked, other)) in WRAPPERS.iter().enumerate() {
+            let (id, ty) = (format!("{i}x{j}"), wrapper.replace('T', &inner));
+            let item = if ty.starts_with('(') {
+                ty.clone()
+            } else {
+                format!("({ty})")
+            };
+            writeln!(
+                helpers,
+                "pick{id}(k, v) : Int × {payload} → {ty} ← {picked}\n\n\
+                 one{id}(r) : {ty} → Seq {item} ← [r]\n\n\
+                 same{id}(a, b) : Seq {item} × Seq {item} → Bool ← a = b\n\n\
+                 equal{id}(k) : Int → Bool ← same{id}(one{id}(pick{id}(k, value{i}(k))), one{id}({other}))\n\n\
+                 kept{id}(k) : Int → Seq {item} ← map(i ↦ pick{id}(i, value{i}(i)), [k, k + 4, k + 5])\n"
+            )
+            .unwrap();
+            equal.push(id.clone());
+            kept.push((id, item));
+        }
+    }
+    let differing = equal
+        .iter()
+        .map(|id| format!("if equal{id}(k) then \"\" else \"{id} \""))
+        .map(|text| format!("({text})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (types, values): (Vec<_>, Vec<_>) = kept
+        .iter()
+        .map(|(id, item)| (format!("Seq {item}"), format!("kept{id}(k)")))
+        .unzip();
+    let source = format!(
+        "{helpers}pub equality(k) : Int → Seq String ← [{differing}]\n\n\
+         pub storage(k) : Int → ({}) ← ({})\n",
+        types.join(", "),
+        values.join(", "),
+    );
+    let packaged = Packaged::new();
+    each(&["equality", "storage"], |entry| {
+        let program = Program {
+            only: Some(entry),
+            stock: false,
+            ..packaged.program(entry, &source)
+        };
+        let outcomes = packaged.compare(&program, &[("", "1"), ("", "2"), ("", "7")]);
+        assert!(outcomes.iter().all(|run| run.status.success()), "{entry}");
+    });
 }
 
 #[test]
