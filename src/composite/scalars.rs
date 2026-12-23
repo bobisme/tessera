@@ -1745,7 +1745,6 @@ enum Exit {
     Return(Scalar),
     Cancelled,
     Blocked(crate::task::Wait),
-    Paused,
     Yielded,
     Sleeping(crate::simulation::Timer),
     JoiningGroup(u64),
@@ -1764,7 +1763,6 @@ impl Exit {
             Self::Return(_)
             | Self::Cancelled
             | Self::Blocked(_)
-            | Self::Paused
             | Self::Yielded
             | Self::Sleeping(_)
             | Self::JoiningGroup(_) => None,
@@ -3537,10 +3535,11 @@ impl Plan {
                             time,
                             crate::modules::TimeOp::Sleep | crate::modules::TimeOp::SleepUntil
                         ) && run.tasks.in_task_scope()
-                            && run
-                                .provider
-                                .as_ref()
-                                .is_some_and(|provider| provider.schedules_tasks())
+                            && (run.tasks.can_wait(run.task_checkpoint)
+                                || run
+                                    .provider
+                                    .as_ref()
+                                    .is_some_and(|provider| provider.schedules_tasks()))
                         {
                             let request = match &values[step.src] {
                                 Scalar::Duration(duration) => {
@@ -3551,7 +3550,7 @@ impl Plan {
                                 }
                                 _ => unreachable!("checked sleep operand"),
                             };
-                            return self.virtual_sleep::<RECORD>(request, step, run, record);
+                            return self.task_sleep::<RECORD>(request, step, run, record);
                         }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
@@ -4416,13 +4415,7 @@ impl Plan {
             Ok(()) => {}
             Err(Exit::Failure(failure)) => return Err(failure),
             Err(Exit::Cancelled) => unreachable!("root execution cannot be cancelled"),
-            Err(
-                Exit::Blocked(_)
-                | Exit::Paused
-                | Exit::Yielded
-                | Exit::Sleeping(_)
-                | Exit::JoiningGroup(_),
-            ) => {
+            Err(Exit::Blocked(_) | Exit::Yielded | Exit::Sleeping(_) | Exit::JoiningGroup(_)) => {
                 unreachable!("root execution is not resumable")
             }
             Err(Exit::Return(value)) => {

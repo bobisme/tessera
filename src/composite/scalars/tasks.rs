@@ -1,7 +1,7 @@
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
 use crate::modules::{Capability, Instant, ScopedFile, SocketDeadline, SocketOwner, TaskOp};
 use crate::observe::coverage::ScalarEvent;
-use crate::simulation::{SleepRequest, Timer};
+use crate::simulation::Timer;
 use crate::task::{Path, Scope, Ticket};
 use crate::{ExecutionFailure, FailureClass};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +10,7 @@ mod channels;
 mod deadlines;
 mod frames;
 mod groups;
+mod timers;
 use channels::Channels;
 use frames::Frame;
 pub(super) use frames::{Lowering, step_reads};
@@ -107,7 +108,8 @@ pub(super) struct Tasks {
     actor: Actor,
     active: usize,
     channels: Channels,
-    timed_scopes: BTreeSet<u64>,
+    /// Deadline operations on the call stack, outermost first.
+    timed: Vec<timers::TimedWait>,
     /// Scopes and groups opened inside a `withFile` callback.
     file_scopes: BTreeSet<u64>,
     network_deadline: Option<SocketDeadline>,
@@ -132,6 +134,12 @@ impl Tasks {
 
     pub(super) fn in_task_scope(&self) -> bool {
         self.actor.owned_scope.is_some() || self.actor.running.is_some()
+    }
+
+    /// Whether the current operation can wait and let other tasks run. A
+    /// file callback or a stream pull inside a child cannot.
+    pub(super) fn can_wait(&self, checkpoint: Option<usize>) -> bool {
+        self.actor.owned_scope.is_some() || checkpoint.is_some()
     }
 
     pub(super) fn open_file(&mut self, scope: usize, file: Box<dyn ScopedFile>) {
@@ -454,7 +462,7 @@ impl Plan {
                     return Err(Exit::Yielded);
                 }
                 if let Some((id, _)) = run.tasks.actor.running
-                    && run.tasks.timed_scopes.contains(&id)
+                    && run.tasks.timed.iter().any(|wait| wait.scope == id)
                     && run
                         .task_checkpoint
                         .is_some_and(|i| std::ptr::eq(step, &self.steps[i]))
@@ -521,17 +529,12 @@ impl Plan {
                 run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
                 Err(Exit::Cancelled)
             }
-            Err(
-                Exit::Blocked(_)
-                | Exit::Paused
-                | Exit::Yielded
-                | Exit::Sleeping(_)
-                | Exit::JoiningGroup(_),
-            ) => {
+            Err(Exit::Blocked(_) | Exit::Yielded | Exit::Sleeping(_) | Exit::JoiningGroup(_)) => {
                 unreachable!("a scope owner drives its own children")
             }
         };
-        loop {
+        // Leaving is a wait, and can be cancelled, only while children remain.
+        while run.tasks.scopes[&id].unfinished() {
             match self.task_turn::<RECORD>(id, run, record) {
                 Ok(true) => {}
                 Ok(false) => break,
@@ -603,36 +606,13 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<bool, Exit> {
-        let virtual_turn = run
+        Self::admit_timers(id, advance, deadline, run)?;
+        let mut scopes = run.tasks.dispatch_scopes(id);
+        let provider_chooses = run
             .provider
             .as_ref()
             .is_some_and(|provider| provider.schedules_tasks());
-        let (id, job) = if virtual_turn {
-            let provider = run.provider.as_deref_mut().unwrap();
-            let timers = provider.admit_task_timers(false, deadline)?;
-            run.tasks.wake_timers(&timers);
-            run.tasks.check_running_cancelled()?;
-            let mut scopes = run.tasks.dispatch_scopes(id);
-            while advance
-                && scopes.iter().any(|scope| {
-                    run.tasks.scopes[scope].sleeping() || run.tasks.group_timer_pending(*scope)
-                })
-                && !scopes
-                    .iter()
-                    .any(|scope| run.tasks.scopes[scope].has_runnable())
-            {
-                let timers = run
-                    .provider
-                    .as_deref_mut()
-                    .unwrap()
-                    .admit_task_timers(true, deadline)?;
-                if timers.is_empty() {
-                    break;
-                }
-                run.tasks.wake_timers(&timers);
-                run.tasks.check_running_cancelled()?;
-                scopes = run.tasks.dispatch_scopes(id);
-            }
+        let (id, job) = if provider_chooses {
             let mut runnable = Vec::new();
             for &scope in &scopes {
                 runnable.extend(
@@ -664,7 +644,6 @@ impl Plan {
                     .take_runnable(slot),
             )
         } else {
-            let mut scopes = run.tasks.dispatch_scopes(id);
             if let Some(last) = run.tasks.last_dispatched {
                 scopes.sort_by_key(|&scope| (scope <= last, scope));
             }
@@ -712,8 +691,7 @@ impl Plan {
             provider.replace_task_ceiling(Some(job.ceiling.clone()))
         });
         run.tasks.active += 1;
-        let scheduled = virtual_turn || run.tasks.groups.contains_key(&id);
-        let exit = self.resume_task::<RECORD>(&mut job.frame, scheduled, run, record);
+        let exit = self.resume_task::<RECORD>(&mut job.frame, run, record);
         run.tasks.active -= 1;
         run.tasks.network_deadline = network_deadline;
         if let Some(provider) = run.provider.as_deref_mut() {
@@ -722,11 +700,12 @@ impl Plan {
         }
         run.values = values;
         let exited = std::mem::replace(&mut run.tasks.actor, actor);
+        debug_assert!(
+            exited.files.is_empty() || !exit.as_ref().is_err_and(frames::parked),
+            "a file callback cannot park"
+        );
         job.next_child = exited.next_child;
         job.group = exited.group;
-        if !virtual_turn {
-            run.tasks.host_group_turn(id);
-        }
         let mut outcome = match exit {
             Ok(value) => Ok(Some(value)),
             Err(Exit::Return(value)) => Ok(Some(value)),
@@ -736,7 +715,7 @@ impl Plan {
                 run.tasks.scopes.get_mut(&id).unwrap().park(slot, job, wait);
                 return Ok(true);
             }
-            Err(Exit::Paused | Exit::Yielded) => {
+            Err(Exit::Yielded) => {
                 run.tasks
                     .scopes
                     .get_mut(&id)
@@ -810,62 +789,6 @@ impl Plan {
             .wake(|wait| channels.ready(wait));
         run.tasks.signal_group(id);
         Ok(true)
-    }
-
-    pub(super) fn virtual_sleep<const RECORD: bool>(
-        &self,
-        request: SleepRequest,
-        step: &Step,
-        run: &mut Evaluation<'_, '_, '_>,
-        record: &mut impl FnMut(ScalarEvent),
-    ) -> Result<Scalar, Exit> {
-        let direct_child = run.task_checkpoint.is_some() && run.tasks.actor.owned_scope.is_none();
-        if !direct_child && run.tasks.actor.owned_scope.is_none() {
-            return Err(ExecutionFailure::unsupported_target(
-                step.op.name(),
-                "simulation",
-                "blocking child sleep requires a resumable region",
-            )
-            .into());
-        }
-        let timer = run
-            .provider
-            .as_deref_mut()
-            .unwrap()
-            .schedule_task_timer(request)
-            .map_err(|error| resources::cleanup_failure(step, step.op.name(), error))?;
-        if direct_child {
-            return Err(Exit::Sleeping(timer));
-        }
-        let scope = run.tasks.actor.owned_scope.unwrap();
-        let result = (|| {
-            while run.provider.as_ref().unwrap().task_timer_pending(timer) {
-                let provider = run.provider.as_deref_mut().unwrap();
-                let arrivals = provider.admit_task_timers(false, None)?;
-                run.tasks.wake_timers(&arrivals);
-                if arrivals.contains(&timer) {
-                    break;
-                }
-                if self.dispatch_task::<RECORD>(scope, false, None, run, record)? {
-                    run.tasks.check_cancelled()?;
-                } else {
-                    let arrivals = run
-                        .provider
-                        .as_deref_mut()
-                        .unwrap()
-                        .admit_task_timers(true, None)?;
-                    run.tasks.wake_timers(&arrivals);
-                }
-            }
-            Ok(Scalar::Unit)
-        })();
-        if result.is_err() {
-            run.provider
-                .as_deref_mut()
-                .unwrap()
-                .cancel_task_timer(timer);
-        }
-        result
     }
 }
 

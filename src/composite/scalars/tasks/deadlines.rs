@@ -1,4 +1,5 @@
 use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
+use super::timers::TimedWait;
 use crate::modules::{ChannelOp, EffectBindings, Instant, ProviderError, SocketDeadline};
 use crate::observe::coverage::ScalarEvent;
 use crate::task::Ticket;
@@ -124,6 +125,7 @@ impl Plan {
                 timed_out && time.is_eq(),
             ));
         }
+        let mut expired = false;
         loop {
             let ready = if let Some(ticket) = ticket {
                 run.tasks
@@ -137,7 +139,7 @@ impl Plan {
                     .receive_ready()
             };
             if ready || !time.is_lt() {
-                let winner = ready && !time.is_gt();
+                let winner = ready && !expired && !time.is_gt();
                 let value = if let Some(ticket) = ticket {
                     let stopped = if ready {
                         Ok(())
@@ -158,36 +160,32 @@ impl Plan {
                 } else {
                     Scalar::Option(None)
                 };
-                return Ok(outcome(value, !winner, ready && time.is_eq()));
+                return Ok(outcome(value, !winner, winner && time.is_eq()));
             }
             if let (Some(inner), Some(outer)) = (&mut io_deadline, &run.tasks.network_deadline) {
                 inner
                     .intersect(outer)
                     .map_err(|error| resources::at(step, op.name(), error))?;
             }
-            let inserted = run.tasks.timed_scopes.insert(scope);
+            run.tasks.timed.push(TimedWait {
+                scope,
+                target: ticket.map(|ticket| ticket.1),
+                deadline: deadline.clone(),
+                expired: false,
+            });
             let previous = std::mem::replace(&mut run.tasks.network_deadline, io_deadline);
             let ran = self.dispatch_task::<RECORD>(scope, true, Some(&deadline), run, record);
             run.tasks.network_deadline = previous;
-            if inserted {
-                run.tasks.timed_scopes.remove(&scope);
-            }
+            expired |= run.tasks.timed.pop().expect("this wait").expired;
             let ran = ran?;
             run.tasks.check_cancelled()?;
             if !ran {
-                let provider = run.provider.as_deref_mut().unwrap();
-                if provider.schedules_tasks() {
-                    self.virtual_sleep::<RECORD>(
-                        crate::simulation::SleepRequest::Until(deadline.clone()),
-                        step,
-                        run,
-                        record,
-                    )?;
-                } else {
-                    provider
-                        .sleep_until(&deadline)
-                        .map_err(|error| timer_error(step, error))?;
-                }
+                self.task_sleep::<RECORD>(
+                    crate::simulation::SleepRequest::Until(deadline.clone()),
+                    step,
+                    run,
+                    record,
+                )?;
             }
             (time, io_deadline) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
             if !ran && time.is_lt() {

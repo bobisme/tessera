@@ -74,11 +74,11 @@ Avoid spawning an unbounded task per request.
   sender. A closed sender set lets readers drain, then returns end. Losing
   every receiver wakes senders with their undelivered value. Concurrent
   sends are ordered by the scheduler, never by a memory address.
-* Cancellation is cooperative at declared suspension points. A handoff
-  commits once or returns ownership; cancellation cannot discard a moved
-  handle. A timed race cancels and joins losers, including cleanup. Match
-  concurrent readiness by a recorded choice. Long pure work requires a
-  bounded yield policy or an explicit noninterruptible designation.
+* [Cancellation](#cancellation-points) is cooperative and happens only
+  while a task waits.
+* A handoff commits once or returns ownership; cancellation cannot discard
+  a moved handle. A timed race cancels and joins losers, including
+  cleanup. Match concurrent readiness by a recorded choice.
 * On listener shutdown stop intake, close the producer, drain or cancel
   under a stated deadline, join workers and release the listener. Retain
   outstanding buffers until native completion. Hard process termination
@@ -141,6 +141,43 @@ Timed runs require both monotonic
 clock and timer grants. Serialize requests or responses that share a
 connection through one FIFO; use separate bounded queues for independent
 connections.
+
+### Cancellation points
+
+**A task can be cancelled before it starts and while it waits, and at no
+other time.** `tessera run`, simulations and native builds all follow this
+rule for the programs they accept. A task waits:
+
+* in `sleep` and `yield`;
+* in a `send` or `receive` that is blocked;
+* while it joins a child or a group;
+* when it leaves a scope that has unfinished children.
+
+Between two waits a task runs to the end of what it is doing, so a
+cancellation cannot separate two effects with no wait between them. Put
+effects that belong together after the last wait.
+
+Deadlines take effect at the same points:
+
+* `joinUntil` cancels its child at the deadline if the child is waiting
+  then, and otherwise at its next wait. A child whose wait ends exactly at
+  the deadline still gets a turn, unless another task is busy at that
+  moment. If it finishes in that turn, it wins and the result is marked
+  `tied`.
+* Tasks take turns. If one is busy when a deadline passes, the others are
+  cancelled when it waits or finishes.
+* A timed group ends at its deadline, even when a child is due at the same
+  time.
+* No deadline interrupts long pure work, or a file or socket call in
+  progress. Call `task.yield()` inside long work that must stop.
+
+A `withFile` callback or a stream pull inside a child cannot be suspended.
+In `tessera run`, a `sleep` there holds up the other tasks and is not a
+cancellation point. A simulation refuses to run it, and native builds do
+not accept `withFile` in a program with tasks.
+
+`tests/task_cancellation.rs` compares `tessera run` with stock Rust builds
+on random task programs. Simulations are checked on fixed programs only.
 
 ## Foreign interfaces
 

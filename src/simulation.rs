@@ -1593,6 +1593,15 @@ impl EffectProvider for WorldProvider<'_, '_> {
         self.0.timers.remove(&timer);
     }
 
+    fn task_timer_deadline(&self, timer: Timer) -> Option<Instant> {
+        let tick = i64::try_from(timer.tick).ok()?;
+        Some(self.0.monotonic_domain.instant(tick))
+    }
+
+    fn task_clock(&mut self) -> Result<Instant, ProviderError> {
+        Ok(self.0.monotonic_domain.instant(self.tick_i64()?))
+    }
+
     fn task_timer_pending(&self, timer: Timer) -> bool {
         self.0.timers.contains_key(&timer)
     }

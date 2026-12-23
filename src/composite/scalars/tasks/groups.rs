@@ -115,24 +115,18 @@ pub(super) struct Group {
     output: Vec<Scalar>,
     deadline: Option<Deadline>,
     expired: bool,
-    needs_owner: bool,
 }
 
 impl Tasks {
     pub(super) fn dispatch_scopes(&self, root: u64) -> Vec<u64> {
         let mut scopes = Vec::new();
-        if self
-            .groups
-            .get(&root)
-            .is_some_and(|group| group.expired || group.needs_owner)
-        {
+        if self.groups.get(&root).is_some_and(|group| group.expired) {
             return scopes;
         }
         scopes.push(root);
         // Scope IDs increase down the tree; parents are seen before their children.
         for (&id, group) in self.groups.range(root..) {
             if !group.expired
-                && !group.needs_owner
                 && group
                     .owner
                     .is_some_and(|(parent, _)| scopes.contains(&parent))
@@ -148,18 +142,6 @@ impl Tasks {
             && let Some((scope, slot)) = group.owner
         {
             self.scopes.get_mut(&scope).unwrap().wake_group(slot, id);
-        }
-    }
-
-    pub(super) fn host_group_turn(&mut self, mut id: u64) {
-        while let Some(group) = self.groups.get_mut(&id) {
-            let parent = group.owner;
-            if group.deadline.is_some() {
-                group.needs_owner = true;
-                self.signal_group(id);
-            }
-            let Some((scope, _)) = parent else { break };
-            id = scope;
         }
     }
 
@@ -366,7 +348,7 @@ impl Plan {
             if !time.is_lt() {
                 return Ok(None);
             }
-            let timer = if provider.schedules_tasks() && count != 0 {
+            let timer = if count != 0 {
                 Some(
                     provider
                         .schedule_task_timer(SleepRequest::Until(logical.clone()))
@@ -393,13 +375,11 @@ impl Plan {
             output: vec![Scalar::Unit; count],
             deadline,
             expired: false,
-            needs_owner: false,
         }))
     }
 
     fn group_expired(id: u64, step: &Step, run: &mut Evaluation<'_, '_, '_>) -> Result<bool, Exit> {
         let group = run.tasks.groups.get_mut(&id).unwrap();
-        group.needs_owner = false;
         if group.expired {
             return Ok(true);
         }

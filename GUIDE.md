@@ -4625,7 +4625,7 @@ for the execution model.
 
 In a spawned scalar task, ordinary calls through nested helpers, selected
 branches, `Result` boundaries, origin scopes, and ordered `map`, `tryFold`,
-`loopFuel`, `loopDecreasing`, and segmented callbacks can suspend. A simulated
+`loopFuel`, `loopDecreasing`, and segmented callbacks can suspend. A
 `sleep` or `yield` resumes after the operation; a
 blocked channel send or receive retries that operation after readiness.
 Completed arguments, earlier effects and completed iterations are not
@@ -4647,8 +4647,8 @@ map compared with a direct sequential run, cancellation with an owned
 file, and arithmetic failure after resume.
 
 Scope owners still drive their children directly. Scoped file callbacks and
-latent stream pulls do not park their callback stacks. Live providers keep
-their synchronous sleep behavior. Frames are in-memory interpreter state;
+latent stream pulls do not park their callback stacks, so a `sleep` inside
+one holds up the other tasks. Frames are in-memory interpreter state;
 these slot numbers and resume positions are not a checkpoint format.
 
 ### Run a task pair or bounded concurrent map
@@ -4687,11 +4687,28 @@ ordinary result data. The same simulation schedule/replay selects the
 same failure. Cancellation drops suspended descendants, cancels their
 timers and releases their resources before returning.
 
+A task can be cancelled before it starts and
+[while it waits](notes/language/expansion.md#cancellation-points), such as
+in `sleep`, `yield` or a blocked `receive`, and at no other time. In this
+callback, a failure or a deadline can stop the order during the sleep, but
+never between the last two lines:
+
+```tessera
+ship(order) ←
+  _ ← clock.sleep(clock.milliseconds(30))
+  _ ← reserve(order)
+  confirm(order)
+```
+
+`tessera run`, simulations and native builds cancel a program at the same
+points. The one exception is a `sleep` inside a `withFile` callback, which
+only `tessera run` accepts and which cannot be cancelled.
+
 These groups run cooperatively in the CPU interpreter and in
-[standalone CPU builds](#deploy-the-http-worker). Live providers may block
-their caller; a deadline does not interrupt an arbitrary synchronous
-provider call. Task groups are rejected before launch under `--max-work`,
-`--max-memory`, or `--require-termination`. In simulation, use a `World` to
+[standalone CPU builds](#deploy-the-http-worker). A deadline does not
+interrupt long pure work or a file or socket call in progress. Task groups
+are rejected before launch under `--max-work`, `--max-memory`, or
+`--require-termination`. In simulation, use a `World` to
 control timers and replay scheduler choices. See the [task fixtures](tests/fixtures/tasks) and run
 `cargo test --locked --offline --test tasks --test resumable_frames`.
 

@@ -6,6 +6,22 @@ pub(super) struct Group {
     pub(super) expired: bool,
 }
 
+impl Group {
+    /// Whether a deadline is still ahead.
+    pub(super) fn timed(&self) -> bool {
+        self.deadline.is_some() && !self.expired
+    }
+}
+
+pub(super) fn combine_failures(failures: Vec<NativeFailure>) -> Option<NativeFailure> {
+    let mut failures = failures.into_iter();
+    let mut primary = failures.next()?;
+    for failure in failures {
+        primary.push_cleanup(failure);
+    }
+    Some(primary)
+}
+
 pub(super) fn earliest(
     current: Option<Instant>,
     other: Option<&Instant>,
@@ -65,6 +81,104 @@ impl<'a> Scheduler<'a> {
         scopes
     }
 
+    pub(super) fn record_parent(&mut self, id: u64) {
+        if let Some(parent) = self.actor.running {
+            self.parents.insert(id, parent);
+        }
+    }
+
+    /// Wake the tasks whose timers are due, and then the owners of groups
+    /// whose deadlines are due. Return the next time to look, up to `limit`.
+    pub(super) fn wake_due(
+        &mut self,
+        now: &Instant,
+        limit: Option<&Instant>,
+        site: Site,
+    ) -> Result<Option<Instant>> {
+        let mut next = limit.cloned();
+        let mut due = |deadline: &Instant| -> Result<bool> {
+            if let Some(limit) = limit
+                && !limit.reached(deadline).map_err(at(site))?
+            {
+                return Ok(false);
+            }
+            let due = now.reached(deadline).map_err(at(site))?;
+            if !due {
+                next = earliest(next.take(), Some(deadline), site)?;
+            }
+            Ok(due)
+        };
+        let mut arrived = Vec::new();
+        for (&timer, (_, deadline)) in &self.timers {
+            if due(deadline)? {
+                arrived.push(timer);
+            }
+        }
+        let mut expired = Vec::new();
+        for (&id, group) in self.groups.iter().filter(|(_, group)| group.timed()) {
+            if due(group.deadline.as_ref().expect("a timed group"))? {
+                expired.push(id);
+            }
+        }
+        for timer in &arrived {
+            self.timers.remove(timer);
+        }
+        for scope in self.scopes.values_mut() {
+            scope.wake_timers(&arrived);
+        }
+        for id in expired {
+            self.groups.get_mut(&id).unwrap().expired = true;
+            self.signal_group(id);
+        }
+        Ok(next)
+    }
+
+    /// The earliest timed join that will cancel the current task or a task
+    /// that waits for it, if the current wait ends after its deadline. The
+    /// wait ends at `until`, or at an unknown time. Outer joins come first
+    /// when deadlines are equal.
+    pub(super) fn enclosing_join(
+        &self,
+        until: Option<&Instant>,
+        site: Site,
+    ) -> Result<Option<(usize, Instant)>> {
+        if self.timed.is_empty() {
+            return Ok(None);
+        }
+        let mut ancestors = Vec::new();
+        let mut actor = self.actor.running;
+        while let Some(task) = actor {
+            ancestors.push(task);
+            actor = self.parents.get(&task.0).copied();
+        }
+        let mut earliest: Option<(usize, &Instant)> = None;
+        for (index, wait) in self.timed.iter().enumerate() {
+            if wait
+                .target
+                .is_some_and(|target| ancestors.contains(&target))
+                && match until {
+                    Some(until) => !wait.deadline.reached(until).map_err(at(site))?,
+                    None => true,
+                }
+                && match earliest {
+                    Some((_, deadline)) => !wait.deadline.reached(deadline).map_err(at(site))?,
+                    None => true,
+                }
+            {
+                earliest = Some((index, &wait.deadline));
+            }
+        }
+        Ok(earliest.map(|(index, deadline)| (index, deadline.clone())))
+    }
+
+    pub(super) fn expire_join(&mut self, index: usize) -> NativeFailure {
+        let wait = &mut self.timed[index];
+        wait.expired = true;
+        let Ticket(scope, slot) = wait.target.expect("a timed join");
+        self.scopes.get_mut(&scope).unwrap().request_cancel(slot);
+        task_cancelled()
+    }
+
     pub(super) fn select_scope(&self, mut scopes: Vec<u64>) -> Option<u64> {
         if let Some(last) = self.last_dispatched {
             scopes.sort_by_key(|&id| (id <= last, id));
@@ -116,55 +230,54 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         })
     }
 
-    pub(super) fn cleanup_cancelled(&self, id: u64) {
+    /// Drop the cancelled children of a scope with everything they own.
+    pub(super) fn drain_cancelled(&self, id: u64) -> Vec<NativeFailure> {
         let runtime = self.runtime();
         let cancelled = {
             let mut state = runtime.scheduler.borrow_mut();
             state.cancel_timers(id);
             state.scopes.get_mut(&id).unwrap().take_cancelled_jobs()
         };
+        let mut cleanup = Vec::new();
         for (slot, path, job) in cancelled {
             let nested = {
                 let mut state = runtime.scheduler.borrow_mut();
                 state.receiver_exit(Ticket(id, slot));
-                state.groups.iter().find_map(|(&group, spec)| {
+                let nested = state.groups.iter().find_map(|(&group, spec)| {
                     (spec.owner == Some(Ticket(id, slot))).then_some(group)
-                })
-            };
-            if let Some(nested) = nested {
-                runtime
-                    .scheduler
-                    .borrow_mut()
-                    .scopes
-                    .get_mut(&nested)
-                    .unwrap()
-                    .cancel_all();
-                if let Err(failure) = self.finish_scope(nested) {
-                    runtime
-                        .scheduler
-                        .borrow_mut()
-                        .scopes
-                        .get_mut(&id)
-                        .unwrap()
-                        .cleanup_failed(failure);
+                });
+                if let Some(nested) = nested {
+                    state.scopes.get_mut(&nested).unwrap().cancel_all();
                 }
-            }
+                nested
+            };
+            cleanup.extend(nested.and_then(|nested| self.finish_scope(nested).err()));
             #[cfg(feature = "network")]
             runtime.binding.borrow_mut().close_task_sockets(&path);
             drop(job);
         }
+        cleanup
     }
 
     pub(super) fn finish_scope(&self, id: u64) -> Result<()> {
-        self.cleanup_cancelled(id);
+        let cleanup = self.drain_cancelled(id);
         let runtime = self.runtime();
         let mut state = runtime.scheduler.borrow_mut();
         let scope = state.scopes.remove(&id).unwrap();
+        state.parents.remove(&id);
         state.groups.remove(&id);
         state.channels.retain(|_, channel| channel.scope != id);
         #[cfg(feature = "network")]
         runtime.binding.borrow_mut().close_scope_sockets(id);
-        scope.finish()
+        match scope.finish() {
+            Ok(()) => combine_failures(cleanup).map_or(Ok(()), Err),
+            Err(mut failure) => {
+                for secondary in cleanup {
+                    failure.push_cleanup(secondary);
+                }
+                Err(failure)
+            }
+        }
     }
 
     pub(in crate::scalar) async fn group(
@@ -210,6 +323,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let owner = state.actor.running.filter(|_| state.actor.owned.is_none());
             let path = state.actor.path.clone();
             state.scopes.insert(id, Scope::new_group(id, path.clone()));
+            state.record_parent(id);
             state.groups.insert(
                 id,
                 Group {
@@ -227,8 +341,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             loop {
                 self.check()?;
                 if runtime.scheduler.borrow().scopes[&id].failed() {
-                    return Err(Site::new("task.cancelled")
-                        .fail(FailureClass::Diagnostic, "task cancelled"));
+                    return Err(task_cancelled());
                 }
                 if let Some(deadline) = deadline
                     && !self.sample(deadline, site)?.is_lt()
@@ -253,8 +366,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                         {
                             Some(Some(value)) => output[index] = value,
                             Some(None) => {
-                                return Err(Site::new("task.cancelled")
-                                    .fail(FailureClass::Diagnostic, "task cancelled"));
+                                return Err(task_cancelled());
                             }
                             None => waiting.push((index, ticket)),
                         }
@@ -280,7 +392,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 }
                 if owner.is_some() {
                     self.park(Park::Group(id)).await;
-                } else if !self.turn(id, true, deadline, site)?
+                } else if !self.turn(id, Idle::NextTimer, None, site)?
                     && !runtime.scheduler.borrow().groups[&id].expired
                 {
                     return Err(deadlock(site));

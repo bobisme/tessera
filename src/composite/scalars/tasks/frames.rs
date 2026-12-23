@@ -160,10 +160,10 @@ enum Phase {
     Repeat(Cursor),
 }
 
-fn parked(exit: &Exit) -> bool {
+pub(super) fn parked(exit: &Exit) -> bool {
     matches!(
         exit,
-        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Paused | Exit::Yielded | Exit::JoiningGroup(_)
+        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Yielded | Exit::JoiningGroup(_)
     )
 }
 
@@ -178,11 +178,10 @@ impl Plan {
     pub(super) fn resume_task<const RECORD: bool>(
         &self,
         frame: &mut Frame,
-        scheduled: bool,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        let exit = self.resume_region::<RECORD>(&mut frame.root, scheduled, run, record);
+        let exit = self.resume_region::<RECORD>(&mut frame.root, run, record);
         if let Err(reason) = &exit
             && parked(reason)
         {
@@ -197,7 +196,6 @@ impl Plan {
                     Exit::Blocked(_) => "channel wait",
                     Exit::Sleeping(_) => "timer wait",
                     Exit::Yielded => "yield",
-                    Exit::Paused => "scheduler turn",
                     Exit::JoiningGroup(_) => "child scope wait",
                     _ => unreachable!("parked continuation"),
                 };
@@ -224,25 +222,14 @@ impl Plan {
     fn resume_region<const RECORD: bool>(
         &self,
         region: &mut Region,
-        scheduled: bool,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        const QUANTUM: usize = 64;
         let instructions = self.instructions(region);
-        let mut count = 0;
         while let Some(&i) = instructions.get(region.position) {
             run.tasks.check_cancelled()?;
-            let step = &self.steps[i];
-            // A task's final Result boundary encloses its direct statements.
-            // Keep their normal dispatch points while preserving the boundary.
-            let direct_boundary = scheduled
-                && region.position + 1 == instructions.len()
-                && region.block.result == i + 1
-                && matches!(step.op, ScalarOp::Boundary(_));
             let prior = region.retry || region.control.is_some();
             if !prior
-                && !scheduled
                 && run.optimize
                 && let Some(value) = self.folds.value(i + 1)
             {
@@ -259,14 +246,8 @@ impl Plan {
                 if !prior {
                     self.begin_step(i, run)?;
                 }
-                if self.continuations.controls[i] || direct_boundary {
-                    self.resume_control::<RECORD>(
-                        i,
-                        &mut region.control,
-                        direct_boundary,
-                        run,
-                        record,
-                    )
+                if self.continuations.controls[i] {
+                    self.resume_control::<RECORD>(i, &mut region.control, run, record)
                 } else {
                     let previous = run.task_checkpoint.replace(i);
                     let result = self.evaluate_step_body::<RECORD>(i, run, record);
@@ -286,13 +267,6 @@ impl Plan {
                 result => self.finish_step::<RECORD>(i, result, run, record)?,
             }
             region.position += 1;
-            count += 1;
-            if scheduled
-                && region.position < instructions.len()
-                && (count == QUANTUM || step.op.effect().is_some())
-            {
-                return Err(Exit::Paused);
-            }
         }
         Ok(run.values[region.block.result].clone())
     }
@@ -301,7 +275,6 @@ impl Plan {
         &self,
         i: usize,
         pending: &mut Option<Box<Control>>,
-        direct_boundary: bool,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
@@ -393,8 +366,7 @@ impl Plan {
             })
         };
         let result = loop {
-            let result =
-                self.resume_region::<RECORD>(&mut control.body, direct_boundary, run, record);
+            let result = self.resume_region::<RECORD>(&mut control.body, run, record);
             if result.as_ref().is_err_and(parked) {
                 if let Some(control) = fresh {
                     *pending = Some(Box::new(control));

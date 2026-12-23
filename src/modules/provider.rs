@@ -207,6 +207,19 @@ pub trait EffectProvider {
 
     fn cancel_task_timer(&mut self, _timer: crate::simulation::Timer) {}
 
+    /// The instant at which a pending timer is due, if the provider keeps
+    /// task timers on its own clock.
+    fn task_timer_deadline(&self, _timer: crate::simulation::Timer) -> Option<Instant> {
+        None
+    }
+
+    /// The clock that task timers use. Scheduling providers can read it
+    /// without charging or recording an effect. A provider that supports
+    /// `Timer` needs a clock here for tasks to sleep.
+    fn task_clock(&mut self) -> Result<Instant, ProviderError> {
+        self.monotonic_now()
+    }
+
     fn task_timer_pending(&self, _timer: crate::simulation::Timer) -> bool {
         false
     }
@@ -637,6 +650,13 @@ impl EffectGrants {
     }
 }
 
+/// Timers of parked tasks, for providers that do not schedule tasks.
+#[derive(Default)]
+struct TaskTimers {
+    next: u64,
+    pending: BTreeMap<crate::simulation::Timer, Instant>,
+}
+
 /// Run-scoped provider and independently supplied authority ceilings.
 pub struct EffectBindings<'a> {
     provider: &'a mut dyn EffectProvider,
@@ -648,6 +668,7 @@ pub struct EffectBindings<'a> {
     network: Option<&'a mut dyn NetworkTransport>,
     sockets: SocketScope,
     task_ceiling: Option<BTreeSet<Capability>>,
+    task_timers: TaskTimers,
     requirements: ProviderRequirements,
     flow: Option<&'a FlowPolicy>,
     audit: Option<&'a mut dyn ReleaseAudit>,
@@ -671,6 +692,7 @@ impl<'a> EffectBindings<'a> {
             network: None,
             sockets: Default::default(),
             task_ceiling: None,
+            task_timers: TaskTimers::default(),
             requirements: ProviderRequirements::default(),
             flow: None,
             audit: None,
@@ -722,6 +744,7 @@ impl<'a> EffectBindings<'a> {
             // into a later run using the same launcher bindings.
             sockets: Default::default(),
             task_ceiling: self.task_ceiling.clone(),
+            task_timers: TaskTimers::default(),
             requirements: self.requirements,
             flow: self.flow,
             audit: self
@@ -812,29 +835,153 @@ impl<'a> EffectBindings<'a> {
         &mut self,
         request: crate::simulation::SleepRequest,
     ) -> Result<crate::simulation::Timer, ProviderError> {
-        self.clock_call(
+        use crate::simulation::{SleepRequest, TaskId, Timer};
+        if self.schedules_tasks() {
+            return self.clock_call(
+                Capability::Timer,
+                |g| g.timer,
+                |p| p.schedule_task_timer(request),
+            );
+        }
+        let deadline = self.clock_call(
             Capability::Timer,
             |g| g.timer,
-            |p| p.schedule_task_timer(request),
-        )
+            |p| {
+                if let SleepRequest::For(duration) = &request {
+                    duration.for_sleep()?;
+                }
+                let now = p.task_clock()?;
+                Ok(match request {
+                    SleepRequest::For(duration) => now.checked_add(duration)?,
+                    SleepRequest::Until(deadline) => {
+                        // Refuse an instant from another clock now, not at the wait.
+                        now.reached(&deadline)?;
+                        deadline
+                    }
+                })
+            },
+        )?;
+        let timer = Timer {
+            tick: 0,
+            source: 0,
+            ordinal: self.task_timers.next,
+            task: TaskId::ROOT,
+        };
+        self.task_timers.next += 1;
+        self.task_timers.pending.insert(timer, deadline);
+        Ok(timer)
     }
 
+    /// Return the timers that are due, but none later than `ceiling`. With
+    /// `advance` and no due timer, wait for the next one within the ceiling.
     pub(crate) fn admit_task_timers(
         &mut self,
         advance: bool,
-        deadline: Option<&Instant>,
-    ) -> Result<Vec<crate::simulation::Timer>, ExecutionFailure> {
-        let timers = self.provider.admit_task_timers(advance, deadline)?;
-        self.virtual_tick = self.provider.virtual_tick().or(self.virtual_tick);
-        Ok(timers)
+        ceiling: Option<&Instant>,
+    ) -> Result<Vec<crate::simulation::Timer>, ProviderError> {
+        if self.schedules_tasks() {
+            let timers = self.provider.admit_task_timers(advance, ceiling)?;
+            self.virtual_tick = self.provider.virtual_tick().or(self.virtual_tick);
+            return Ok(timers);
+        }
+        if self.task_timers.pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = self.provider.task_clock()?;
+        let due = self.take_due_timers(&now, ceiling)?;
+        if !due.is_empty() || !advance {
+            return Ok(due);
+        }
+        let mut next: Option<&Instant> = None;
+        for deadline in self.task_timers.pending.values() {
+            let within = match ceiling {
+                Some(ceiling) => ceiling.reached(deadline)?,
+                None => true,
+            };
+            if within
+                && match next {
+                    Some(next) => !deadline.reached(next)?,
+                    None => true,
+                }
+            {
+                next = Some(deadline);
+            }
+        }
+        let Some(next) = next.cloned() else {
+            return Ok(due);
+        };
+        let now = self.wait_until(&next)?;
+        self.take_due_timers(&now, ceiling)
+    }
+
+    fn take_due_timers(
+        &mut self,
+        now: &Instant,
+        ceiling: Option<&Instant>,
+    ) -> Result<Vec<crate::simulation::Timer>, ProviderError> {
+        let mut due = Vec::new();
+        for (&timer, deadline) in &self.task_timers.pending {
+            let within = match ceiling {
+                Some(ceiling) => ceiling.reached(deadline)?,
+                None => true,
+            };
+            if within && now.reached(deadline)? {
+                due.push(timer);
+            }
+        }
+        for timer in &due {
+            self.task_timers.pending.remove(timer);
+        }
+        Ok(due)
+    }
+
+    fn wait_until(&mut self, deadline: &Instant) -> Result<Instant, ProviderError> {
+        self.provider.sleep_until(deadline)?;
+        let now = self.provider.task_clock()?;
+        if !now.reached(deadline)? {
+            return Err(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "task.schedule",
+                "timer returned before the deadline",
+            )
+            .into());
+        }
+        Ok(now)
+    }
+
+    /// Whether the task clock has reached `deadline`.
+    pub(crate) fn task_deadline_passed(
+        &mut self,
+        deadline: &Instant,
+    ) -> Result<bool, ProviderError> {
+        Ok(self.provider.task_clock()?.reached(deadline)?)
+    }
+
+    /// Move the task clock to `deadline`. No other timer may be due by then.
+    pub(crate) fn wait_task_clock(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        if !self.schedules_tasks() {
+            return self.wait_until(deadline).map(drop);
+        }
+        let request = crate::simulation::SleepRequest::Until(deadline.clone());
+        let timer = self.provider.schedule_task_timer(request)?;
+        while self.provider.task_timer_pending(timer) {
+            self.admit_task_timers(true, None)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn cancel_task_timer(&mut self, timer: crate::simulation::Timer) {
+        self.task_timers.pending.remove(&timer);
         self.provider.cancel_task_timer(timer);
     }
 
+    pub(crate) fn task_timer_deadline(&self, timer: crate::simulation::Timer) -> Option<Instant> {
+        let own = self.task_timers.pending.get(&timer).cloned();
+        own.or_else(|| self.provider.task_timer_deadline(timer))
+    }
+
     pub(crate) fn task_timer_pending(&self, timer: crate::simulation::Timer) -> bool {
-        self.provider.task_timer_pending(timer)
+        self.task_timers.pending.contains_key(&timer) || self.provider.task_timer_pending(timer)
     }
 
     pub(crate) fn replay_site(&mut self, index: usize) {

@@ -20,7 +20,7 @@ use std::{
     task::{Context as PollContext, Poll, Waker},
 };
 
-use groups::{Group, earliest};
+use groups::{Group, combine_failures, earliest};
 
 type Result<T> = std::result::Result<T, NativeFailure>;
 pub(super) type Body<'a> = Pin<Box<dyn Future<Output = Result<Scalar>> + 'a>>;
@@ -48,6 +48,25 @@ struct Actor {
     park: Option<Park>,
 }
 
+/// A deadline operation whose scope owner is running children meanwhile.
+struct TimedWait {
+    scope: u64,
+    /// The child that a timed join cancels at the deadline.
+    target: Option<Ticket>,
+    deadline: Instant,
+    /// The target was cancelled while it waited for children of its own.
+    expired: bool,
+}
+
+/// How long a scope owner without a runnable child waits for one.
+#[derive(Clone, Copy, PartialEq)]
+enum Idle {
+    Return,
+    NextTimer,
+    /// Wait until the limit, even when no child has a timer.
+    Limit,
+}
+
 struct Channel {
     scope: u64,
     receiver: Option<Ticket>,
@@ -60,9 +79,14 @@ struct Scheduler<'a> {
     active: usize,
     next_scope: u64,
     scopes: BTreeMap<u64, Scope<Job<'a>, Scalar>>,
+    /// The task that opened each scope or group.
+    parents: BTreeMap<u64, Ticket>,
     next_channel: u64,
     channels: BTreeMap<u64, Channel>,
+    /// The time budget of network operations.
     deadline: Option<Instant>,
+    /// Deadline operations on the call stack, outermost first.
+    timed: Vec<TimedWait>,
     next_timer: Timer,
     timers: BTreeMap<Timer, (u64, Instant)>,
     groups: BTreeMap<u64, Group>,
@@ -110,11 +134,19 @@ fn ready<T>(body: Pin<&mut impl Future<Output = Result<T>>>) -> Result<T> {
     }
 }
 
+fn task_cancelled() -> NativeFailure {
+    Site::new("task.cancelled").fail(FailureClass::Diagnostic, "task cancelled")
+}
+
 fn deadlock(site: Site) -> NativeFailure {
     site.fail(
         FailureClass::Diagnostic,
         "task scope cannot make progress: no runnable tasks",
     )
+}
+
+fn at(site: Site) -> impl Fn(NativeFailure) -> NativeFailure {
+    move |failure| failure.at_site(site)
 }
 
 fn option(value: Option<Scalar>) -> Scalar {
@@ -151,10 +183,22 @@ impl Scheduler<'_> {
             .or(self.actor.running.map(|ticket| ticket.0))
     }
 
+    /// Whether the current task or a task that waits for it was cancelled.
+    fn running_cancelled(&self) -> bool {
+        let mut actor = self.actor.running;
+        while let Some(Ticket(scope, slot)) = actor {
+            if self.scopes[&scope].cancelled(slot)
+                || self.groups.get(&scope).is_some_and(|group| group.expired)
+            {
+                return true;
+            }
+            actor = self.parents.get(&scope).copied();
+        }
+        false
+    }
+
     fn cancelled(&self) -> bool {
-        self.actor
-            .running
-            .is_some_and(|Ticket(scope, slot)| self.scopes[&scope].cancelled(slot))
+        self.running_cancelled()
             || self
                 .actor
                 .owned
@@ -206,9 +250,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
 
     pub(super) fn check(&self) -> Result<()> {
         if self.runtime().scheduler.borrow().cancelled() {
-            return Err(
-                Site::new("task.cancelled").fail(FailureClass::Diagnostic, "task cancelled")
-            );
+            return Err(task_cancelled());
         }
         Ok(())
     }
@@ -233,9 +275,10 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             let previous = state.actor.owned.replace(id);
             let path = state.actor.path.clone();
             state.scopes.insert(id, Scope::new(id, path));
+            state.record_parent(id);
             (id, previous)
         };
-        let result = ready(pin!(body));
+        let mut result = ready(pin!(body));
         if let Err(failure) = &result {
             let mut state = runtime.scheduler.borrow_mut();
             let scope = state.scopes.get_mut(&id).unwrap();
@@ -245,18 +288,20 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 scope.owner_failed(failure.clone());
             }
         }
-        loop {
-            match self.turn(id, true, None, site) {
+        // Leaving is a wait, and can be cancelled, only while children remain.
+        while runtime.scheduler.borrow().scopes[&id].unfinished() {
+            match self.turn(id, Idle::NextTimer, None, site) {
                 Ok(true) => continue,
                 Ok(false) => break,
                 Err(failure) => {
-                    runtime
-                        .scheduler
-                        .borrow_mut()
-                        .scopes
-                        .get_mut(&id)
-                        .unwrap()
-                        .owner_failed(failure);
+                    let mut state = runtime.scheduler.borrow_mut();
+                    let scope = state.scopes.get_mut(&id).unwrap();
+                    if failure.site.operation == "task.cancelled" {
+                        scope.cancel_all();
+                        result = Err(failure);
+                    } else {
+                        scope.owner_failed(failure);
+                    }
                     break;
                 }
             }
@@ -368,7 +413,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             if let Some(value) = joined {
                 return Ok(option(value));
             }
-            if !self.turn(id, true, None, site)? {
+            if !self.turn(id, Idle::NextTimer, None, site)? {
                 return Err(deadlock(site));
             }
             self.check()?;
@@ -388,8 +433,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
             .cancel(&path, ticket)
             .map_err(|failure| failure.at_site(site))?;
         drop(state);
-        self.cleanup_cancelled(id);
-        Ok(Scalar::Unit)
+        combine_failures(self.drain_cancelled(id)).map_or(Ok(Scalar::Unit), Err)
     }
 
     pub(super) async fn yield_now(&self, site: Site) -> Result<Scalar> {
@@ -406,16 +450,16 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.scope(),
                 state.actor.owned.is_none()
                     && state.actor.running.is_some()
-                    && (state.deadline.is_some()
-                        || state
-                            .scope()
-                            .is_some_and(|id| state.groups.contains_key(&id))),
+                    && state.scope().is_some_and(|id| {
+                        state.timed.iter().any(|wait| wait.scope == id)
+                            || state.groups.contains_key(&id)
+                    }),
             )
         };
         if park {
             self.park(Park::Yield).await;
         } else if let Some(id) = scope {
-            self.turn(id, false, None, site)?;
+            self.turn(id, Idle::Return, None, site)?;
         }
         self.check()?;
         Ok(Scalar::Unit)
@@ -433,8 +477,8 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
         .await
     }
 
-    fn turn(&self, root: u64, advance: bool, until: Option<&Instant>, site: Site) -> Result<bool> {
-        self.admit_timers(root, advance, until, site)?;
+    fn turn(&self, root: u64, idle: Idle, until: Option<&Instant>, site: Site) -> Result<bool> {
+        self.admit_timers(root, idle, until, site)?;
         let runtime = self.runtime();
         let (id, slot, path, mut job, actor, previous_deadline) = {
             let mut state = runtime.scheduler.borrow_mut();
@@ -533,147 +577,139 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.scopes.get_mut(&id).unwrap().complete(slot, outcome);
                 state.signal_group(id);
                 drop(state);
-                self.cleanup_cancelled(id);
+                for failure in self.drain_cancelled(id) {
+                    let mut state = runtime.scheduler.borrow_mut();
+                    state.scopes.get_mut(&id).unwrap().cleanup_failed(failure);
+                }
             }
         }
         Ok(true)
     }
 
+    /// Make the children of `scope` runnable whose timers are due. Without a
+    /// runnable child, wait as `idle` says, but not past `until`. A task on
+    /// the call stack is cancelled here when its own deadline passes: a timed
+    /// join at the next wait, a group at once.
     fn admit_timers(
         &self,
         scope: u64,
-        advance: bool,
+        idle: Idle,
         until: Option<&Instant>,
         site: Site,
     ) -> Result<()> {
         let runtime = self.runtime();
-        let until = earliest(runtime.scheduler.borrow().deadline.clone(), until, site)?;
+        if runtime.scheduler.borrow().running_cancelled() {
+            return Err(task_cancelled());
+        }
+        let join = runtime.scheduler.borrow().enclosing_join(until, site)?;
+        if let Some((index, deadline)) = &join
+            && self.task_clock(site)?.reached(deadline).map_err(at(site))?
+        {
+            return Err(runtime.scheduler.borrow_mut().expire_join(*index));
+        }
+        let limit = join.as_ref().map(|(_, deadline)| deadline).or(until);
         loop {
-            let scopes = runtime.scheduler.borrow().dispatch_scopes(scope);
-            let clocks_needed = {
+            let (waits, pending) = {
                 let state = runtime.scheduler.borrow();
-                scopes.iter().any(|id| {
-                    state.scopes[id].sleeping()
-                        || state
-                            .groups
-                            .get(id)
-                            .is_some_and(|group| group.deadline.is_some())
-                })
+                let timed = |id| state.groups.get(id).is_some_and(Group::timed);
+                let waits = state
+                    .dispatch_scopes(scope)
+                    .iter()
+                    .any(|id| state.scopes[id].sleeping() || timed(id));
+                let pending = !state.timers.is_empty() || state.groups.values().any(Group::timed);
+                (waits, pending)
             };
-            if !clocks_needed {
+            if !pending && idle != Idle::Limit {
                 return Ok(());
             }
-            let now = self
-                .with_binding(|binding| binding.provider.monotonic_now())
-                .map_err(|failure| failure.at_site(site))?;
+            let now = self.task_clock(site)?;
             let mut state = runtime.scheduler.borrow_mut();
-            let mut arrived = Vec::new();
-            let mut next = until.clone();
-            for &id in &scopes {
-                if let Some(deadline) = state
-                    .groups
-                    .get(&id)
-                    .and_then(|group| group.deadline.clone())
-                {
-                    if now
-                        .reached(&deadline)
-                        .map_err(|failure| failure.at_site(site))?
-                    {
-                        state.groups.get_mut(&id).unwrap().expired = true;
-                        state.signal_group(id);
-                    } else {
-                        next = earliest(next, Some(&deadline), site)?;
-                    }
-                }
+            let next = state.wake_due(&now, limit, site)?;
+            if state.running_cancelled() {
+                return Err(task_cancelled());
             }
             let scopes = state.dispatch_scopes(scope);
-            for (&timer, (scope, deadline)) in &state.timers {
-                if !scopes.contains(scope) {
-                    continue;
-                }
-                let limit = state.effective_deadline(*scope, site)?;
-                let limit = earliest(limit, until.as_ref(), site)?;
-                if let Some(limit) = limit.as_ref()
-                    && deadline != limit
-                    && deadline
-                        .reached(limit)
-                        .map_err(|failure| failure.at_site(site))?
-                {
-                    continue;
-                }
-                if now
-                    .reached(deadline)
-                    .map_err(|failure| failure.at_site(site))?
-                {
-                    arrived.push(timer);
-                } else {
-                    next = earliest(next, Some(deadline), site)?;
-                }
-            }
-            for timer in &arrived {
-                state.timers.remove(timer);
-            }
-            for task_scope in state.scopes.values_mut() {
-                task_scope.wake_timers(&arrived);
-            }
-            if !advance || scopes.is_empty() || state.select_scope(scopes).is_some() {
+            if idle == Idle::Return
+                || (idle == Idle::NextTimer && !waits)
+                || scopes.is_empty()
+                || state.select_scope(scopes).is_some()
+            {
                 return Ok(());
             }
             let Some(next) = next else { return Ok(()) };
-            if now
-                .reached(&next)
-                .map_err(|failure| failure.at_site(site))?
-            {
-                return Ok(());
+            if now.reached(&next).map_err(at(site))? {
+                return match &join {
+                    Some((index, _)) => Err(state.expire_join(*index)),
+                    None => Ok(()),
+                };
             }
             drop(state);
             self.wait_until(&next, site)?;
         }
     }
 
+    fn task_clock(&self, site: Site) -> Result<Instant> {
+        self.with_binding(|binding| binding.provider.monotonic_now())
+            .map_err(at(site))
+    }
+
     pub(super) async fn sleep(&self, value: &Scalar, site: Site) -> Result<Scalar> {
         use crate::time_values::sleep_duration;
         let runtime = self.runtime();
-        let is_child = {
+        let (running, owned) = {
             let state = runtime.scheduler.borrow();
-            state.actor.running.is_some() && state.actor.owned.is_none()
+            (state.actor.running, state.actor.owned)
         };
         let deadline = {
             let mut binding = runtime.binding.borrow_mut();
             binding.allow_clock(Capability::Timer, site)?;
-            if !is_child && let Scalar::Duration(delay) = value {
-                binding
-                    .provider
-                    .sleep(*delay)
-                    .map_err(|failure| failure.at_site(site))?;
+            if running.is_none()
+                && owned.is_none()
+                && let Scalar::Duration(delay) = value
+            {
+                binding.provider.sleep(*delay).map_err(at(site))?;
                 return Ok(Scalar::Unit);
             }
             match value {
                 Scalar::Instant(deadline) => deadline.clone(),
                 Scalar::Duration(delay) => {
-                    sleep_duration(*delay).map_err(|failure| failure.at_site(site))?;
+                    sleep_duration(*delay).map_err(at(site))?;
                     binding
                         .provider
                         .monotonic_now()
                         .and_then(|now| now.checked_add(*delay))
-                        .map_err(|failure| failure.at_site(site))?
+                        .map_err(at(site))?
                 }
                 _ => unreachable!(),
             }
         };
-        if is_child {
+        if let Some(scope) = owned {
+            // The owner stays on the stack and runs its children meanwhile.
+            let until = Some(&deadline);
+            loop {
+                // A child can work past the end of this wait.
+                self.admit_timers(scope, Idle::Return, until, site)?;
+                if self.task_clock(site)?.reached(&deadline).map_err(at(site))? {
+                    break;
+                }
+                if self.turn(scope, Idle::Return, until, site)? {
+                    self.check()?;
+                } else {
+                    self.admit_timers(scope, Idle::Limit, until, site)?;
+                }
+            }
+        } else if let Some(Ticket(scope, _)) = running {
             let timer = {
                 let mut state = runtime.scheduler.borrow_mut();
                 let timer = state.next_timer;
                 state.next_timer += 1;
-                let scope = state.actor.running.expect("sleeping child").0;
                 state.timers.insert(timer, (scope, deadline));
                 timer
             };
             self.park(Park::Sleep(timer)).await;
         } else {
             self.with_binding(|binding| binding.provider.sleep_until(&deadline))
-                .map_err(|failure| failure.at_site(site))?;
+                .map_err(at(site))?;
         }
         self.check()?;
         Ok(Scalar::Unit)
@@ -799,7 +835,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 state.actor.owned.is_some()
             };
             if owner {
-                if !self.turn(scope, true, None, site)? {
+                if !self.turn(scope, Idle::NextTimer, None, site)? {
                     return Err(deadlock(site));
                 }
             } else {
@@ -903,6 +939,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 timed_out && time.is_eq(),
             ));
         }
+        let mut expired = false;
         loop {
             let available = if let Some(id) = channel {
                 runtime.scheduler.borrow().channels[&id]
@@ -919,7 +956,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                     .map_err(|failure| failure.at_site(site))?
             };
             if available || !time.is_lt() {
-                let winner = available && !time.is_gt();
+                let winner = available && !expired && !time.is_gt();
                 let value = if channel.is_none() {
                     if !available {
                         self.cancel(target, site)?;
@@ -931,29 +968,28 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                 } else {
                     option(None)
                 };
-                return Ok(deadline_outcome(value, !winner, available && time.is_eq()));
+                return Ok(deadline_outcome(value, !winner, winner && time.is_eq()));
             }
-            let prior = runtime.scheduler.borrow().deadline.clone();
-            let effective = match &prior {
-                Some(outer)
-                    if deadline
-                        .reached(outer)
-                        .map_err(|failure| failure.at_site(site))? =>
-                {
-                    outer
-                }
-                _ => deadline,
+            let prior = {
+                let mut state = runtime.scheduler.borrow_mut();
+                state.timed.push(TimedWait {
+                    scope,
+                    target: channel.is_none().then(|| Self::ticket(target)),
+                    deadline: deadline.clone(),
+                    expired: false,
+                });
+                let budget = earliest(state.deadline.clone(), Some(deadline), site)?;
+                std::mem::replace(&mut state.deadline, budget)
             };
-            runtime.scheduler.borrow_mut().deadline = Some(effective.clone());
-            let ran = self.turn(scope, true, Some(effective), site);
-            runtime.scheduler.borrow_mut().deadline = prior.clone();
+            let ran = self.turn(scope, Idle::Limit, Some(deadline), site);
+            {
+                let mut state = runtime.scheduler.borrow_mut();
+                state.deadline = prior;
+                expired |= state.timed.pop().expect("this wait").expired;
+            }
             let ran = ran?;
             self.check()?;
-            if !ran {
-                self.with_binding(|binding| binding.provider.sleep_until(effective))
-                    .map_err(|failure| failure.at_site(site))?;
-            }
-            time = self.sample(effective, site)?;
+            time = self.sample(deadline, site)?;
             if !ran && time.is_lt() {
                 return Err(site.fail(
                     FailureClass::HostAbort,

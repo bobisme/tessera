@@ -11,20 +11,15 @@
   },
   "choices": [
     {"index": 0, "tick": 0, "runnable": [[0]], "chosen": [0]},
-    {"index": 1, "tick": 0, "runnable": [[0]], "chosen": [0]},
-    {"index": 2, "tick": 1, "runnable": [[0]], "chosen": [0]},
-    {"index": 3, "tick": 1, "runnable": [[0, 0]], "chosen": [0, 0]},
-    {"index": 4, "tick": 1, "runnable": [[0, 0]], "chosen": [0, 0]},
-    {"index": 5, "tick": 1, "runnable": [[0, 1], [0, 2], [0, 3]], "chosen": [0, 2]},
-    {"index": 6, "tick": 1, "runnable": [[0, 1], [0, 3]], "chosen": [0, 1]},
-    {"index": 7, "tick": 1, "runnable": [[0, 3]], "chosen": [0, 3]},
-    {"index": 8, "tick": 2, "runnable": [[0, 1]], "chosen": [0, 1]},
-    {"index": 9, "tick": 2, "runnable": [[0, 1]], "chosen": [0, 1]},
-    {"index": 10, "tick": 3, "runnable": [[0, 2], [0, 3]], "chosen": [0, 2]},
-    {"index": 11, "tick": 3, "runnable": [[0, 4], [0, 5]], "chosen": [0, 5]},
-    {"index": 12, "tick": 3, "runnable": [[0, 4]], "chosen": [0, 4]},
-    {"index": 13, "tick": 3, "runnable": [[0, 2], [0, 3]], "chosen": [0, 3]},
-    {"index": 14, "tick": 3, "runnable": [[0, 2], [0, 3]], "chosen": [0, 3]},
-    {"index": 15, "tick": 3, "runnable": [[0, 2]], "chosen": [0, 2]}
+    {"index": 1, "tick": 1, "runnable": [[0]], "chosen": [0]},
+    {"index": 2, "tick": 1, "runnable": [[0, 0]], "chosen": [0, 0]},
+    {"index": 3, "tick": 1, "runnable": [[0, 1], [0, 2], [0, 3]], "chosen": [0, 3]},
+    {"index": 4, "tick": 1, "runnable": [[0, 1], [0, 2]], "chosen": [0, 2]},
+    {"index": 5, "tick": 1, "runnable": [[0, 1]], "chosen": [0, 1]},
+    {"index": 6, "tick": 2, "runnable": [[0, 1]], "chosen": [0, 1]},
+    {"index": 7, "tick": 3, "runnable": [[0, 2], [0, 3]], "chosen": [0, 3]},
+    {"index": 8, "tick": 3, "runnable": [[0, 4], [0, 5]], "chosen": [0, 4]},
+    {"index": 9, "tick": 3, "runnable": [[0, 5]], "chosen": [0, 5]},
+    {"index": 10, "tick": 3, "runnable": [[0, 2]], "chosen": [0, 2]}
   ]
 }

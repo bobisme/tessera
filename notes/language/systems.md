@@ -591,10 +591,12 @@ chosen boundary and halts the world on violation.
 same tickets, bounded FIFO channels, grant ceilings, and owned-file cleanup.
 At `join`, a blocked owner channel operation, `yield`, or scope exit, the
 owner dispatches one runnable child of that scope. The virtual scheduler
-chooses among the sorted child spawn paths. A child returns control after a
-direct modeled operation or yield, on completion or blockage, or after 64
-direct instructions. A nested helper or ordered callback can park at a
-timer, yield or blocked channel operation. The task saves its continuation
+chooses among the sorted child spawn paths. A child returns control only
+when it waits or finishes, as in `tessera run` and native builds. These are
+also the only points where it can be
+[cancelled](expansion.md#cancellation-points). A nested helper or ordered
+callback can park at a timer, yield or blocked channel operation. The task
+saves its continuation
 and the live slots needed to finish it. Scope owners drive their own
 children; scoped file callbacks and stream pulls do not park their
 callback stacks. All scalar regions remain subject to world fuel.

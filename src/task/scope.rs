@@ -211,6 +211,12 @@ impl<J, V> Scope<J, V> {
         }
     }
 
+    pub(crate) fn unfinished(&self) -> bool {
+        self.children
+            .iter()
+            .any(|child| !matches!(child.state, State::Finished(_) | State::Joined))
+    }
+
     pub(crate) fn waiting(&self) -> bool {
         self.children.iter().any(|child| {
             matches!(
@@ -267,7 +273,7 @@ impl<J, V> Scope<J, V> {
         }
     }
 
-    fn request_cancel(&mut self, slot: usize) {
+    pub(crate) fn request_cancel(&mut self, slot: usize) {
         let child = &mut self.children[slot];
         match &mut child.state {
             State::Running { cancel } => *cancel = true,
