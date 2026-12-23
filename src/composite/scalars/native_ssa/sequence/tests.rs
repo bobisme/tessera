@@ -533,11 +533,12 @@ fn conditional_owners_join_and_release_their_temporaries() {
         compare_with_denial(source, &cases[..1], true, Some(json!([[1, 2], []])));
         compare_with_denial(source, &cases[..1], true, Some(json!([[1, 2], [3, 4]])));
     }
-    // Temporaries end with their arm, short-circuit part or match guard.
+    // Temporaries end with their arm, short-circuit part or match guard. The
+    // slices keep each `map` from joining its `fold`, which would store nothing.
     for source in [
-        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  a ← if length(xs) > 1 then fold((t, x) ↦ t + x, 0, map(x ↦ quotient(6, x), xs)) else 3\n  a + fold((t, y) ↦ t + y, 0, map(y ↦ y + 1, ys))\n",
-        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  if length(ys) > 0 and fold((t, x) ↦ t + x, 0, map(y ↦ quotient(6, y), ys)) > fold((t, z) ↦ t + z, 0, zs) then length(zs) else 0\n",
-        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  k ← match length(ys)\n    1 if fold((t, x) ↦ t + x, 0, map(z ↦ quotient(6, z), zs)) > 3 → 10\n    1 if fold((t, z) ↦ t + z, 0, zs) > 3 → 20\n    _ → 30\n  k + fold((t, z) ↦ t + z, 0, zs)\n",
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  a ← if length(xs) > 1 then fold((t, x) ↦ t + x, 0, slice(0, length(xs), map(x ↦ quotient(6, x), xs))) else 3\n  a + fold((t, y) ↦ t + y, 0, map(y ↦ y + 1, ys))\n",
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  if length(ys) > 0 and fold((t, x) ↦ t + x, 0, slice(0, length(ys), map(y ↦ quotient(6, y), ys))) > fold((t, z) ↦ t + z, 0, zs) then length(zs) else 0\n",
+        "main(xs, ys) : Seq Int × Seq Int → Int ←\n  zs ← map(x ↦ x + 1, xs)\n  k ← match length(ys)\n    1 if fold((t, x) ↦ t + x, 0, slice(0, length(zs), map(z ↦ quotient(6, z), zs))) > 3 → 10\n    1 if fold((t, z) ↦ t + z, 0, zs) > 3 → 20\n    _ → 30\n  k + fold((t, z) ↦ t + z, 0, zs)\n",
     ] {
         compare_with_denial(source, &cases, false, Some(json!([[1, 2], [3]])));
     }

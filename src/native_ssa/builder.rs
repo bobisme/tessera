@@ -58,6 +58,7 @@ impl Module {
             function,
             body: Body::default(),
             definitions: Default::default(),
+            redirect: None,
         };
         builder.block(&declaration.signature.params, metadata)?;
         build(&mut builder)?;
@@ -80,9 +81,20 @@ pub(crate) struct Builder<'a> {
     body: Body,
     /// The instruction that defines each value; block parameters have none.
     definitions: std::collections::BTreeMap<ValueId, (usize, usize)>,
+    redirect: Option<BlockId>,
 }
 
 impl Builder<'_> {
+    /// Let the checks that follow leave for this block instead of failing.
+    pub(crate) fn redirect(&mut self, block: Option<BlockId>) {
+        self.redirect = block;
+    }
+
+    /// The block to leave for when a check fails, if not a failure.
+    pub(crate) fn redirected(&self) -> Option<BlockId> {
+        self.redirect
+    }
+
     /// The instruction that defines a value, and its results.
     pub(crate) fn definition(&self, value: ValueId) -> Option<(&Op, &[ValueId])> {
         let &(block, at) = self.definitions.get(&value)?;

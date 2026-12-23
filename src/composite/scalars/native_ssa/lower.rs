@@ -21,6 +21,7 @@ mod concurrency;
 mod effects;
 mod elementwise;
 mod extents;
+mod joined;
 mod joins;
 #[cfg(test)]
 pub(super) use joins::MISS_HOLDS;
@@ -130,6 +131,7 @@ pub(super) struct Lowering<'a> {
     returns: std::cell::Cell<usize>,
     /// The steps whose comparisons were written.
     checked: BTreeSet<usize>,
+    joined: joined::State,
 }
 
 impl<'a> Lowering<'a> {
@@ -169,6 +171,7 @@ impl<'a> Lowering<'a> {
             result_checks: &[],
             returns: Default::default(),
             checked: BTreeSet::new(),
+            joined: Default::default(),
         }
     }
 
@@ -207,6 +210,7 @@ impl<'a> Lowering<'a> {
             result_checks: &[],
             returns: Default::default(),
             checked: BTreeSet::new(),
+            joined: Default::default(),
         }
     }
 
@@ -390,7 +394,7 @@ impl<'a> Lowering<'a> {
     pub(super) fn region_steps(
         &mut self,
         builder: &mut Builder<'_>,
-        mut block: BlockId,
+        block: BlockId,
         range: Range<usize>,
     ) -> Result<BlockId, Error> {
         let mut statements = Vec::new();
@@ -408,7 +412,31 @@ impl<'a> Lowering<'a> {
                 |call| call.body.steps.start,
             );
         }
-        for index in statements.into_iter().rev() {
+        statements.reverse();
+        self.statements(builder, block, range, &statements)
+    }
+
+    /// Lower statements of a region, in order.
+    fn statements(
+        &mut self,
+        builder: &mut Builder<'_>,
+        mut block: BlockId,
+        range: Range<usize>,
+        statements: &[usize],
+    ) -> Result<BlockId, Error> {
+        let mut next = 0;
+        while let Some(&index) = statements.get(next) {
+            if let Some(group) = self.joined_loops(&statements[next..]) {
+                let members = &statements[next..next + group.length];
+                next += group.length;
+                block = self.join_loops(builder, block, group, members)?;
+                continue;
+            }
+            next += 1;
+            if let Some(values) = self.joined.read(index) {
+                self.define(builder, index + 1, values);
+                continue;
+            }
             if let Some(call) = self.closure_at(index, &range) {
                 let values = self.outlined_call(builder, &mut block, index, call)?;
                 self.define(builder, index + 1, values);
@@ -922,6 +950,9 @@ fn guard_with_lane(
     lane: Option<ValueId>,
     metadata: &Metadata,
 ) -> Result<(), Error> {
+    if let Some(target) = builder.redirected() {
+        return leave(builder, block, bad, target, metadata);
+    }
     let failure = builder.block(&[], Metadata::default())?;
     let next = builder.block(&[], Metadata::default())?;
     builder.terminate(
@@ -930,6 +961,21 @@ fn guard_with_lane(
         metadata.clone(),
     )?;
     builder.terminate(failure, Terminator::Fail { site, lane }, metadata.clone())?;
+    *block = next;
+    Ok(())
+}
+
+/// Go to `target` if a check fails.
+fn leave(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    bad: ValueId,
+    target: BlockId,
+    metadata: &Metadata,
+) -> Result<(), Error> {
+    let next = builder.block(&[], Metadata::default())?;
+    let term = Terminator::Branch(bad, Edge::new(target, []), Edge::new(next, []));
+    builder.terminate(*block, term, metadata.clone())?;
     *block = next;
     Ok(())
 }

@@ -124,6 +124,7 @@ impl<'a> Lowering<'a> {
                 callee,
                 item,
                 refused,
+                ..
             } => {
                 let [descriptor, entry] = self.schema(builder, *block, item, metadata)?;
                 let call = Op::Call(callee, vec![source, descriptor, entry]);

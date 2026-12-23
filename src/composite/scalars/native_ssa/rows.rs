@@ -9,7 +9,7 @@ use super::{
 use crate::{
     FailureClass,
     composite::scalars::{ByteOp, TextOp, tables::TableOp},
-    native_ssa::text::Helper as TextHelper,
+    native_ssa::{bytes::Helper as BytesHelper, text::Helper as TextHelper},
 };
 
 pub(super) use crate::native_ssa::rows::{Field, Helper, OWNED};
@@ -193,7 +193,6 @@ impl Access {
         values: bool,
         with_bytes: bool,
     ) -> Result<Self, ExecutionFailure> {
-        use crate::native_ssa::bytes::Helper as BytesHelper;
         let bytes = |helper: BytesHelper, module: &mut Module, contracts: &mut Contracts| {
             helper.declare(module, contracts).map_err(invalid_ssa)
         };
@@ -275,6 +274,8 @@ pub(super) enum Operation<'a> {
     /// One row for each byte.
     FromBytes {
         callee: FunctionId,
+        /// Reads one byte, for a loop that needs no rows.
+        get: FunctionId,
         item: usize,
         refused: SiteId,
     },
@@ -506,6 +507,9 @@ pub(super) fn operation<'a>(
             {
                 Some(Operation::FromBytes {
                     callee: declare(Helper::FromBytes, module, contracts)?,
+                    get: BytesHelper::Get
+                        .declare(module, contracts)
+                        .map_err(super::invalid_ssa)?,
                     item,
                     refused: refused(module)?,
                 })

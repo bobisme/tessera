@@ -141,6 +141,41 @@ const SEQUENCE_OPERATIONS: &[Case] = &[
         "main(xs, ys) : Seq Int × Seq Int → Seq Int ← filter(map(y ↦ quotient(6, y) > 1, ys), xs)\n",
         &["[[7,8,9],[1,6,2]]", "[[7,8],[1]]", "[[7,8],[0]]"],
     ),
+    // Loops that run as one. The first loop to fail is the one to report,
+    // even if a later loop fails at an earlier item.
+    (
+        "flat-joined-positions",
+        "main(xs) : Seq Int → Seq Int ←\n  sums ← scan((t, x) ↦ t + x, 0, xs)\n  places ← scan((at, _) ↦ at + 1, -1, xs)\n  filter(at ↦ quotient(12, xs[at]) > 2 and sums[at] ≥ 0, places)\n",
+        &[
+            "[[]]",
+            "[[1,2,3]]",
+            "[[9,9]]",
+            "[[1,-5,2,9]]",
+            "[[0,9223372036854775807,1]]",
+            "[[1,0]]",
+        ],
+    ),
+    (
+        "flat-joined-order",
+        "main(xs, k) : Seq Int × Int → Seq Int ←\n  halves ← map(x ↦ quotient(6, x - k), xs)\n  more ← map(x ↦ quotient(6, x), halves)\n  scan((t, x) ↦ t + quotient(6, x), 0, more)\n",
+        &[
+            "[[],0]",
+            "[[1,2,3],0]",
+            "[[9,1,0],0]",
+            "[[1,2,9,3],0]",
+            "[[1,2,3],3]",
+        ],
+    ),
+    (
+        "flat-joined-stored",
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ←\n  twice ← map(x ↦ x × 2, xs)\n  large ← filter(x ↦ x > 4, twice)\n  total ← fold((t, x) ↦ t + x, 0, twice)\n  seq.concat([twice, large, [total]])\n",
+        &["[[]]", "[[1,2,3,4]]", "[[1,4611686018427387904]]"],
+    ),
+    (
+        "flat-joined-bytes",
+        "use std.bytes as bytes\nmain(text) : String → Seq Int ←\n  data ← encodeUtf8(text)\n  codes ← map(byte ↦ toInt(byte), bytes.toSeq(data))\n  inside ← scan((open, code) ↦ if code = 34 then 1 - open else open, 0, codes)\n  places ← scan((at, _) ↦ at + 1, -1, codes)\n  filter(at ↦ codes[at] = 44 and inside[at] = 0, places)\n",
+        &[r#"["" ]"#, r#"["a,\"b,c\",d"]"#, r#"[",,"]"#],
+    ),
     // Bindings evaluate `b` first; the inline quotient fails last.
     (
         "flat-record-order",

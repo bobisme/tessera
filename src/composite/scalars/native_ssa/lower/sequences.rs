@@ -1,5 +1,5 @@
 //! Ordered Seq Int loops with static callback bodies and explicit owner moves.
-use super::{Builder, Lowering, guard, guard_with_lane, one};
+use super::{Builder, Lowering, guard, guard_with_lane, leave, one};
 use crate::composite::scalars::native_ssa::sequence::{
     BUFFER, Cell, Flatten, Loop, Map, Operation, Producer, part_literal,
 };
@@ -1004,6 +1004,9 @@ pub(super) fn guard_lanes(
     lanes: Vec<ValueId>,
     metadata: &Metadata,
 ) -> Result<(), Error> {
+    if let Some(target) = builder.redirected() {
+        return leave(builder, block, bad, target, metadata);
+    }
     let failure = builder.block(&[], Metadata::default())?;
     let next = builder.block(&[], Metadata::default())?;
     builder.terminate(
