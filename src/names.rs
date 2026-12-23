@@ -419,7 +419,13 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
                         || generator
                         || (d.line == line && before(&d)))
             }
-            Kind::Binding => inside && d.line < line,
+            Kind::Binding => {
+                inside
+                    && lambdas.bindings.get(&d).map_or(d.line < line, |scope| {
+                        let cursor = (line, col);
+                        scope.start < cursor && scope.end.is_none_or(|end| cursor <= end)
+                    })
+            }
         };
         if !open {
             continue;
@@ -685,6 +691,16 @@ pub fn scenario_lines(source: &str) -> Vec<std::ops::Range<usize>> {
 #[derive(Default)]
 pub(crate) struct LambdaScopes {
     parameters: HashMap<Span, LambdaScope>,
+    bindings: HashMap<Span, BindingScope>,
+}
+
+/// A name is visible after the statement that binds it, so its own value can
+/// use a function of the same name.
+#[derive(Clone, Copy)]
+struct BindingScope {
+    start: (usize, usize),
+    /// The end of the lambda whose body has this statement.
+    end: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -697,9 +713,6 @@ struct LambdaScope {
 impl LambdaScopes {
     pub(crate) fn new(tree: &Tree<'_>) -> Self {
         let mut scopes = Self::default();
-        if !tree.source.contains('↦') {
-            return scopes;
-        }
         let lines: Vec<_> = std::iter::once(0)
             .chain(tree.source.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
@@ -707,18 +720,50 @@ impl LambdaScopes {
             let line = lines.partition_point(|&at| at <= offset) - 1;
             (line, offset - lines[line])
         };
+        let span = |id: usize| {
+            let token = &tree.nodes[id].span;
+            let (line, start) = position(token.start);
+            Span {
+                line,
+                start,
+                end: start + token.len(),
+            }
+        };
+        // The execution parser explains a layout that the tree cannot read, so
+        // the scopes in such a declaration are not known here.
+        let unread: Vec<_> = tree.nodes[tree.root]
+            .children
+            .iter()
+            .map(|&id| &tree.nodes[id].span)
+            .filter(|at| {
+                let lines = position(at.start).0..=position(at.end).0;
+                tree.problems
+                    .iter()
+                    .any(|problem| lines.contains(&problem.line))
+            })
+            .collect();
+        for (statement, names, lambda) in tree.bindings() {
+            if unread
+                .iter()
+                .any(|at| at.contains(&tree.nodes[statement].span.start))
+            {
+                continue;
+            }
+            let end = |id: usize| position(tree.nodes[id].span.end);
+            let scope = BindingScope {
+                start: end(statement),
+                end: lambda.map(end),
+            };
+            scopes
+                .bindings
+                .extend(names.into_iter().map(|name| (span(name), scope)));
+        }
         for (_, parameters, body) in tree.lambdas() {
             let body = &tree.nodes[body].span;
             let (body_start, end) = (position(body.start), position(body.end));
             let mut scope = None;
             for param in parameters.flat_map(|id| tree.parameter_names(id)) {
-                let token = &tree.nodes[param].span;
-                let (line, start) = position(token.start);
-                let param = Span {
-                    line,
-                    start,
-                    end: start + token.len(),
-                };
+                let param = span(param);
                 let scope = *scope.get_or_insert(param);
                 scopes.parameters.insert(
                     param,
@@ -742,6 +787,15 @@ enum Mode {
     Block,
     /// Line zero is empty; every later line is body.
     Body(Option<usize>),
+}
+
+/// Where a binding puts its names: the place of a loop or an arm among those
+/// that are open, or the body.
+#[derive(Clone, Copy)]
+enum Scope {
+    Loop(usize),
+    Arm(usize),
+    Body,
 }
 
 /// Look up a header name, or declare it as a shape variable when `shapes`.
@@ -864,6 +918,8 @@ fn resolve_in<'a>(
     let mut open = 0usize;
     let mut lambda_parameters = Vec::new();
     let mut loops: Vec<(usize, Span, HashMap<&str, usize>)> = vec![];
+    // Names whose statement goes on: its end, and the scope of the name.
+    let mut unfinished: Vec<((usize, usize), Scope, &str, usize)> = vec![];
     for (l, line) in lines.iter().enumerate().skip(body.0) {
         let from = if l == body.0 { body.1 } else { 0 };
         let Some(first) = line.get(from) else {
@@ -907,6 +963,20 @@ fn resolve_in<'a>(
                 arms.pop();
             }
         }
+        unfinished.retain(|&(end, scope, text, s)| {
+            if (first.span.line, first.span.start) < end {
+                return true;
+            }
+            let names = match scope {
+                Scope::Loop(at) => loops.get_mut(at).map(|(_, _, names)| names),
+                Scope::Arm(at) => arms.get_mut(at).map(|(_, names)| names),
+                Scope::Body => Some(&mut locals),
+            };
+            if let Some(names) = names {
+                names.insert(text, s);
+            }
+            false
+        });
         // An arm's pattern runs to its first `→` or guard outside brackets.
         let mut pattern = 0;
         if whole
@@ -1082,7 +1152,16 @@ fn resolve_in<'a>(
                 {
                     nested_scopes.insert(t.span, *start);
                 }
-                pending.push((t.text, s));
+                let scope = lambdas.bindings.get(&t.span);
+                if let Some(&BindingScope {
+                    start,
+                    end: Some(end),
+                }) = scope
+                {
+                    lambda_parameters.push((s, start, end));
+                } else {
+                    pending.push((t.text, s, scope.map(|scope| scope.start)));
+                }
                 continue;
             }
             let found = index
@@ -1119,12 +1198,21 @@ fn resolve_in<'a>(
         let loop_inside_arm = loops
             .last()
             .is_some_and(|(_, start, _)| arms.last().is_none_or(|(arm, _)| start >= arm));
-        if loop_inside_arm {
-            loops.last_mut().unwrap().2.extend(pending);
-        } else if let Some((_, scope)) = arms.last_mut() {
-            scope.extend(pending);
+        let (scope, names) = if loop_inside_arm {
+            let at = loops.len() - 1;
+            (Scope::Loop(at), &mut loops[at].2)
+        } else if let Some(at) = arms.len().checked_sub(1) {
+            (Scope::Arm(at), &mut arms[at].1)
         } else {
-            locals.extend(pending);
+            (Scope::Body, &mut locals)
+        };
+        for (text, s, end) in pending {
+            match end.filter(|end| end.0 > first.span.line) {
+                Some(end) => unfinished.push((end, scope, text, s)),
+                None => {
+                    names.insert(text, s);
+                }
+            }
         }
         if let Some(binding) = loop_binding {
             let item = &line[binding];
@@ -1822,6 +1910,41 @@ f(x) ←
             assert_eq!(lines, [line], "{symbol:?}");
         }
         assert_eq!(global.kind, Kind::Definition);
+    }
+
+    #[test]
+    fn a_name_is_visible_after_its_statement_and_until_its_lambda_ends() {
+        let source = "a(n) ← n
+f(x) ←
+  h ← y ↦
+    a ← sum([y,
+      a(1)])
+    a + 1
+  a ← sum([h(x),
+    a(2)])
+  a
+";
+        let lines = |text| -> Vec<_> {
+            let symbol: Symbol = symbol(source, text, 0);
+            symbol.references.iter().map(|span| span.line).collect()
+        };
+        assert_eq!(lines("a(n)"), [4, 7]);
+        assert_eq!(lines("a ← sum([y"), [5]);
+        assert_eq!(lines("a ← sum([h"), [8]);
+        let kinds = [(4, 6), (5, 4), (6, 10), (7, 4), (8, 2)].map(|(line, col)| {
+            let names = visible(source, line, col);
+            let a = names.into_iter().find(|s| s.name == "a").unwrap();
+            (a.kind, a.declaration.line)
+        });
+        let function = (Kind::Definition, 0);
+        let expected = [
+            function,
+            (Kind::Binding, 3),
+            function,
+            function,
+            (Kind::Binding, 6),
+        ];
+        assert_eq!(kinds, expected);
     }
 
     #[test]

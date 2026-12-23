@@ -4378,7 +4378,11 @@ impl<'a> Parser<'a> {
             .is_some_and(|linked| !linked.owners.is_empty());
         loop {
             let (next, line) = self.current();
-            if next.is_empty() {
+            // A line that is not right of `outer` is after the block.
+            let left = aligned
+                && column.is_some_and(|column| outer < column)
+                && self.token_columns[self.pos].start <= outer;
+            if next.is_empty() || left {
                 return Err(format!(
                     "line {}: expected the final expression of this block",
                     self.tokens[self.pos - 1].1

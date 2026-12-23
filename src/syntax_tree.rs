@@ -115,6 +115,41 @@ impl<'a> Tree<'a> {
         })
     }
 
+    /// Each statement that binds names, with those names and, if it is in the
+    /// body of a lambda, that body.
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = (NodeId, Vec<NodeId>, Option<NodeId>)> {
+        let bodies: std::collections::HashMap<NodeId, NodeId> = self
+            .lambdas()
+            .map(|(_, _, body)| body)
+            .filter(|&body| self.nodes[body].kind == NodeKind::Suite)
+            .flat_map(|body| self.nodes[body].children.iter().map(move |&id| (id, body)))
+            .collect();
+        let statements = 0..self.nodes.len();
+        statements
+            .filter(|&id| self.nodes[id].kind == NodeKind::Binding)
+            .map(move |id| {
+                let names = self.pattern_names(self.nodes[id].children[0]);
+                (id, names, bodies.get(&id).copied())
+            })
+    }
+
+    fn pattern_names(&self, id: NodeId) -> Vec<NodeId> {
+        let node = &self.nodes[id];
+        match node.kind {
+            NodeKind::Name => vec![id],
+            NodeKind::Group | NodeKind::Tuple | NodeKind::Record => {
+                let parts = node.children.iter();
+                parts.flat_map(|&id| self.pattern_names(id)).collect()
+            }
+            // The label of a field declares nothing.
+            NodeKind::Field => node
+                .children
+                .last()
+                .map_or(vec![], |&id| self.pattern_names(id)),
+            _ => vec![],
+        }
+    }
+
     /// The names that a lambda's parameters declare, including those in tuples.
     pub(crate) fn parameter_names(&self, id: NodeId) -> Vec<NodeId> {
         let node = &self.nodes[id];

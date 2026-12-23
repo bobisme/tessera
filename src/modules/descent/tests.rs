@@ -360,6 +360,18 @@ fn a_block_in_an_if_arm_is_followed() {
     );
 }
 
+/// In the value of a binding, the name is still the function.
+#[test]
+fn a_value_that_calls_the_function_of_its_name_is_followed() {
+    let program = |part| {
+        format!(
+            "f(ts: Seq Int) → Int ← match ts\n  [] → 0\n  [_, ..rest] →\n    f ← sum([1,\n      f({part})])\n    f\n"
+        )
+    };
+    accepted(&program("rest"));
+    refused(&program("ts"), "without a smaller argument");
+}
+
 /// The names of a block that gives a value end with it.
 #[test]
 fn a_block_that_gives_a_value_is_followed() {

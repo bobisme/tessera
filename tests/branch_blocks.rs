@@ -84,6 +84,33 @@ const CASES: &[Case] = &[
         &[("1", "13"), ("4", "46")],
     ),
     (
+        // And after a lambda whose body binds `g`.
+        "lambda-block-hides-function",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  h ← x ↦\n    g ← x * 10\n    i ← y ↦ y + g\n    i(1)\n  if k = 1 then h(k) + g(k)\n  else\n    j ← x ↦\n      g ← x\n      g * 2\n    j(k) + g(k)\n",
+        &[("1", "13"), ("4", "13")],
+    ),
+    (
+        // A name hides the function after its statement, not in its value.
+        "value-calls-function-of-its-name",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  g ← sum([k,\n      g(k)])\n  (h, i) ←\n    a ← g + 1\n    (a, g)\n  if k = 1 then g + h\n  else\n    j ← x ↦\n      g + x + i\n    j(1)\n",
+        &[("1", "7"), ("4", "19")],
+    ),
+    (
+        "value-block-calls-function-of-its-name",
+        "g(n) ← n + 100\nmain(k) : Int → Int ←\n  g ←\n    b ← g(k)\n    b + 1\n  g\n",
+        &[("3", "104")],
+    ),
+    (
+        "value-in-loop",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  for x in [k]\n    g ← sum([x,\n        g(x)])\n    _ ← quotient(1, g - 5)\n    ()\n  g(k)\n",
+        &[("1", "2"), ("4", "5")],
+    ),
+    (
+        "lambda-calls-function-of-its-name",
+        "g(n) ← n + 1\nmain(k) : Int → Int ←\n  g ← x ↦\n    a ← g(x)\n    a * 10\n  g(k)\n",
+        &[("1", "20"), ("4", "50")],
+    ),
+    (
         // So it is after a loop that starts a block.
         "loop-in-value-block",
         "g(n) ← n + 1\nmain(k) : Int → Int ←\n  n ←\n    for x in [k]\n      g ← x\n      ()\n    g(k)\n  n\n",
@@ -543,11 +570,24 @@ const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "  n ←\n    b ← k\n    b + n\n  n\n",
-        "line 4: unknown binding n",
+        "4:9: unknown name 'n'",
     ),
     (
         "  b ← 1\n  n ←\n    b ← k\n    b\n  n\n",
         "line 4: duplicate binding b",
+    ),
+    // The block ends with a binding; the line after it is in its place.
+    (
+        "  for x in [k]\n    a ← x\n    _ ← a + 1\n  k\n",
+        "line 4: expected the final expression of this block",
+    ),
+    (
+        "  if k = 2 then\n    for x in [k]\n      a ← x\n    k\n  else 0\n",
+        "line 4: expected the final expression of this block",
+    ),
+    (
+        "  for x in [k]\n      a ← x\n    a\n  k\n",
+        "line 4: expected this line in the same column",
     ),
     // The syntax problem, not the parameter that it hides.
     (
