@@ -39,6 +39,8 @@ mod snapshots;
 mod task_effects;
 #[path = "native_cli/task_errors.rs"]
 mod task_errors;
+#[path = "native_cli/task_groups.rs"]
+mod task_groups;
 #[path = "native_cli/tasks.rs"]
 mod tasks;
 #[path = "native_cli/time.rs"]
@@ -493,6 +495,17 @@ on_each_backend! {
     task_pipes,
     task_reserve,
     task_exhausted_output,
+    task_group_turns,
+    task_group_results,
+    task_group_cancels,
+    task_group_values,
+    task_group_rights,
+    task_group_nesting,
+    task_group_stops,
+    task_group_failures,
+    task_group_programs,
+    task_group_stacks,
+    task_group_refusals,
     ordered_provider,
     file_effects,
     effect_kinds,
@@ -884,6 +897,61 @@ fn task_reserve(packaged: &Packaged, backend: &str, path: &Path) {
 fn task_exhausted_output(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
     task_effects::exhausted(packaged.root(), build);
+}
+
+fn task_group_turns(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::turns(packaged.root(), build);
+}
+
+fn task_group_results(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::owned(packaged.root(), build);
+}
+
+fn task_group_cancels(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::cancelled(packaged.root(), build);
+}
+
+fn task_group_values(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::values(packaged.root(), build);
+}
+
+fn task_group_rights(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::rights(packaged.root(), build);
+}
+
+fn task_group_nesting(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::nested(packaged.root(), build);
+}
+
+fn task_group_stops(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::stopped(packaged.root(), build);
+}
+
+fn task_group_failures(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::failures(packaged.root(), build);
+}
+
+fn task_group_programs(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::programs(packaged.root(), build);
+}
+
+fn task_group_stacks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::crowded(packaged.root(), build);
+}
+
+fn task_group_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_groups::refused(packaged.root(), build);
 }
 
 fn ordered_provider(packaged: &Packaged, backend: &str, path: &Path) {

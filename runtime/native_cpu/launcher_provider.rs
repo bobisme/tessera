@@ -207,33 +207,37 @@ impl Report {
         Self::new((failure.message.clone(), failure.json()))
     }
 
-    /// Secondary failures follow the production text and JSON layout.
     fn render(self) -> Rejected {
-        let Self {
-            mut message,
-            json,
-            cleanup,
-        } = self;
-        if cleanup.is_empty() {
+        if self.cleanup.is_empty() {
+            let Self { message, json, .. } = self;
             return Rejection::Formatted { message, json };
         }
-        let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&json) else {
-            return protocol().into();
-        };
-        let mut secondary = Vec::with_capacity(cleanup.len());
-        for failure in cleanup {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&failure.json) else {
-                return protocol().into();
-            };
-            let operation = value["operation"].as_str().unwrap_or_default();
-            message.push_str(&format!("\n  cleanup ({operation}): {}", failure.message));
+        self.layout().map_or_else(
+            || protocol().into(),
+            |(message, json)| Rejection::Formatted {
+                message,
+                json: json.to_string(),
+            },
+        )
+    }
+
+    /// Text and JSON with the secondary failures of every level, laid out as
+    /// `ExecutionFailure` does.
+    fn layout(self) -> Option<(String, serde_json::Value)> {
+        let mut message = self.message;
+        let mut json: serde_json::Value = serde_json::from_str(&self.json).ok()?;
+        let mut secondary = Vec::with_capacity(self.cleanup.len());
+        for failure in self.cleanup {
+            let (text, value) = failure.layout()?;
+            let name = value["operation"].as_str().or(value["class"].as_str())?;
+            message.push_str(&format!("\n  cleanup ({name}): {text}"));
             secondary.push(value);
         }
-        fields.insert("cleanup".into(), secondary.into());
-        Rejection::Formatted {
-            message,
-            json: serde_json::Value::Object(fields).to_string(),
+        if !secondary.is_empty() {
+            let fields = json.as_object_mut()?;
+            fields.insert("cleanup".into(), secondary.into());
         }
+        Some((message, json))
     }
 }
 
@@ -957,7 +961,7 @@ unsafe fn task_call(state: *mut Invocation, op: Op, transport: u64, args: *const
     let args = unsafe { args.add(1) };
     let result = match transport {
         CONTROL => runtime.control(op, site, unsafe { args.cast::<[u64; 3]>().read() }),
-        RIGHTS => runtime.rights(site, unsafe { args.cast::<[u64; 2]>().read() }),
+        RIGHTS => runtime.rights(op, site, unsafe { args.cast::<[u64; 2]>().read() }),
         GIVE => {
             let [word, address, count] = unsafe { args.cast::<[u64; 3]>().read() };
             match unsafe { Block::admit(0, false, [address, count]) } {

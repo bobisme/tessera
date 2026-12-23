@@ -1,20 +1,20 @@
-//! Structured tasks and channels. The body of a spawned task is a function of
-//! its own, which the runtime calls on its own stack. Captured values, results
-//! and messages each cross between tasks as one owner of a single row; the
-//! runtime takes that owner and returns an empty one, or the message that a
+//! Structured tasks, task groups and channels. The body of a task is a function
+//! of its own, which the runtime calls on its own stack. Captured values,
+//! results and messages each cross between tasks as one owner of a single row;
+//! the runtime takes that owner and returns an empty one, or the message that a
 //! closed channel refused. See `runtime/native_cpu/task_stacks_v1.rs`.
 use super::{
     effects::Helper,
     layouts::{self, Layouts},
-    sequence::{self, REFUSED},
+    sequence::{self, Cell, REFUSED},
     *,
 };
 use crate::FailureClass;
 use crate::modules::{ChannelOp, TaskOp};
 
 /// The phases of the control helper for `scope`.
-pub(super) const OPEN: usize = 0;
-pub(super) const CLOSE: usize = 1;
+pub(super) const OPEN: u64 = 0;
+pub(super) const CLOSE: u64 = 1;
 
 const BODY: &str = "task body %";
 
@@ -51,17 +51,48 @@ pub(super) struct Message {
     pub(super) invalid: SiteId,
 }
 
-/// The function of a spawned task.
+/// The function of a task.
 #[derive(Clone)]
 pub(super) struct Body<'a> {
     pub(super) function: FunctionId,
     pub(super) block: &'a Block,
+    /// Captured slots, and the item of a task that has one.
     pub(super) captures: Vec<usize>,
     pub(super) captured: Message,
     /// The value it returns, and how.
     pub(super) shape: aggregate::Shape,
     pub(super) result: Message,
     pub(super) copy: sequence::Publication,
+}
+
+/// `mapConcurrent` or `both`: a loop that asks the runtime what to do next.
+#[derive(Clone)]
+pub(super) struct Group<'a> {
+    pub(super) control: FunctionId,
+    pub(super) rights: FunctionId,
+    pub(super) give: FunctionId,
+    pub(super) take: FunctionId,
+    /// The slot of the concurrency limit. `both` has none.
+    pub(super) limit: Option<usize>,
+    /// The slot of the rights.
+    pub(super) named: usize,
+    /// The slot that each task finds its item in, and how the source holds it.
+    pub(super) item: Option<(usize, Cell)>,
+    /// The number of the first body. The next body has the next number.
+    pub(super) number: usize,
+    pub(super) bodies: Vec<Body<'a>>,
+    pub(super) output: Output,
+    pub(super) failure: SiteId,
+    pub(super) invalid: SiteId,
+}
+
+/// Where the results go, in whatever order the tasks end.
+#[derive(Clone, Copy)]
+pub(super) enum Output {
+    /// The items of a sequence.
+    Items(Cell, FunctionId, SiteId),
+    /// One row that holds the result of each body, side by side.
+    Row(Message),
 }
 
 #[derive(Clone)]
@@ -82,6 +113,7 @@ pub(super) enum Operation<'a> {
         body: Box<Body<'a>>,
         failure: SiteId,
     },
+    Group(Box<Group<'a>>),
     Send {
         give: FunctionId,
         value: usize,
@@ -102,10 +134,26 @@ pub(super) enum Operation<'a> {
     },
 }
 
+impl<'a> Operation<'a> {
+    /// The functions of the tasks that this operation starts.
+    pub(super) fn bodies(&self) -> &[Body<'a>] {
+        match self {
+            Self::Spawn { body, .. } => std::slice::from_ref(body),
+            Self::Group(group) => &group.bodies,
+            _ => &[],
+        }
+    }
+}
+
 impl Plan {
+    /// Whether some step opens a scope for tasks: its own, or that of a group.
     pub(crate) fn opens_task_scope(&self) -> bool {
-        let mut steps = self.steps.iter();
-        steps.any(|step| matches!(step.op, ScalarOp::Task(TaskOp::Scope, _)))
+        self.steps.iter().any(|step| {
+            matches!(
+                step.op,
+                ScalarOp::Task(TaskOp::Scope, _) | ScalarOp::TaskGroup(_)
+            )
+        })
     }
 
     /// The first step that calls a provider, as a refusal without a message.
@@ -121,8 +169,8 @@ impl Plan {
     }
 }
 
-/// Lower a task operation. Task groups, deadlines and file handles are refused
-/// before this, where the packaged provider is described.
+/// Lower a task operation. Deadlines and file handles are refused before this,
+/// where the packaged provider is described.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn operation<'a>(
     plan: &'a Plan,
@@ -134,7 +182,7 @@ pub(super) fn operation<'a>(
     module: &mut Module,
     contracts: &mut Contracts,
 ) -> Result<Option<Result<Operation<'a>, &'static str>>, ExecutionFailure> {
-    let (ScalarOp::Task(..) | ScalarOp::Channel(..)) = step.op else {
+    let (ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)) = step.op else {
         return Ok(None);
     };
     let failure = module.add_origin(origin.clone());
@@ -162,13 +210,45 @@ pub(super) fn operation<'a>(
         }))
     };
     macro_rules! admitted {
-        ($value:expr) => {
+        ($value:expr, $wrap:expr) => {
             match $value {
                 Ok(value) => value,
-                Err(why) => return Ok(Some(Err(why))),
+                Err(why) => return $wrap(Err(why)),
             }
         };
+        ($value:expr) => {
+            admitted!($value, |why| Ok(Some(why)))
+        };
     }
+    // The runtime calls a body by its number, in the order of declaration.
+    let number = plan.steps[..index].iter().map(|step| match &step.op {
+        ScalarOp::Task(TaskOp::Spawn, _) => 1,
+        ScalarOp::TaskGroup(group) => group.bodies.len(),
+        _ => 0,
+    });
+    let number = number.sum::<usize>();
+    let body = |block: &'a Block, item, name, module: &mut Module, contracts: &mut _| {
+        let captures = plan.task_captures(block).into_iter().chain(item);
+        let captures: Vec<_> = captures.collect();
+        let kind = &plan.slots[block.result];
+        let kinds: Vec<_> = captures.iter().map(|&id| plan.slots[id].clone()).collect();
+        let captured = admitted!(message(&kinds, module)?, Ok);
+        let result = admitted!(message(std::slice::from_ref(kind), module)?, Ok);
+        let shape = admitted!(layouts.shape(kind), Ok);
+        let function = module
+            .declare(name, Signature::default())
+            .map_err(invalid_ssa)?;
+        let name = step.op.name();
+        Ok::<_, ExecutionFailure>(Ok(Body {
+            function,
+            block,
+            captures,
+            captured,
+            shape,
+            result,
+            copy: sequence::Publication::new(module, contracts, name, origin.clone(), access)?,
+        }))
+    };
     Ok(Some(Ok(match &step.op {
         ScalarOp::Task(TaskOp::Scope, Some(body)) => Operation::Scope {
             control: Helper::Control.declare(module, contracts)?,
@@ -176,44 +256,70 @@ pub(super) fn operation<'a>(
             failure,
         },
         ScalarOp::Task(TaskOp::Spawn, Some(block)) => {
-            let captures: Vec<_> = plan.task_captures(block).into_iter().collect();
-            let kinds: Vec<_> = captures.iter().map(|&id| plan.slots[id].clone()).collect();
-            let captured = admitted!(message(&kinds, module)?);
-            let Kind::Task(kind) = &plan.slots[index + 1] else {
-                unreachable!("spawn makes a task")
-            };
-            let result = admitted!(message(std::slice::from_ref(kind), module)?);
-            let shape = admitted!(layouts.shape(kind));
-            let steps = plan.steps[..index].iter();
-            let spawns = steps.filter(|step| matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _)));
-            let function = module
-                .declare(format!("{BODY}{}", index + 1), Signature::default())
-                .map_err(invalid_ssa)?;
+            let name = format!("{BODY}{}", index + 1);
+            let body = admitted!(body(block, None, name, module, contracts)?);
             Operation::Spawn {
                 control: Helper::Control.declare(module, contracts)?,
                 rights: Helper::Rights.declare(module, contracts)?,
                 give: Helper::Give.declare(module, contracts)?,
-                number: spawns.count(),
-                receivers: (captures.iter().copied())
+                number,
+                receivers: (body.captures.iter().copied())
                     .filter(|&slot| matches!(plan.slots[slot], Kind::Receiver(_)))
                     .collect(),
-                body: Box::new(Body {
-                    function,
-                    block,
-                    captures,
-                    captured,
-                    shape,
-                    result,
-                    copy: sequence::Publication::new(
-                        module,
-                        contracts,
-                        step.op.name(),
-                        origin.clone(),
-                        access,
-                    )?,
-                }),
+                body: Box::new(body),
                 failure,
             }
+        }
+        ScalarOp::TaskGroup(group) => {
+            let mut bodies = Vec::new();
+            for (at, block) in group.bodies.iter().enumerate() {
+                let name = format!("{BODY}{}.{at}", index + 1);
+                bodies.push(admitted!(body(block, group.item, name, module, contracts)?));
+            }
+            let output = if group.op.maps() {
+                let kind = &plan.slots[index + 1];
+                let cell = match layouts.cell(kind) {
+                    Some(cell) => cell,
+                    None => Cell::Row(admitted!(layouts.rows(kind))),
+                };
+                if let Cell::Row(row) = cell
+                    && layouts.row_shape(row).map(|row| row.types())
+                        != Some(bodies[0].shape.types())
+                {
+                    return Ok(Some(Err(layouts::CONVERT)));
+                }
+                let (allocate, refused) =
+                    sequence::storage(cell, step, origin, layouts, module, contracts)?;
+                Output::Items(cell, allocate, refused)
+            } else {
+                let results = group
+                    .bodies
+                    .iter()
+                    .map(|body| plan.slots[body.result].clone());
+                Output::Row(admitted!(message(&results.collect::<Vec<_>>(), module)?))
+            };
+            let item = match group.item {
+                Some(slot) => {
+                    let source = &plan.slots[step.src];
+                    let cell = layouts.cell(source).ok_or(super::COLLECTIONS);
+                    Some((slot, admitted!(cell)))
+                }
+                None => None,
+            };
+            Operation::Group(Box::new(Group {
+                control: Helper::Control.declare(module, contracts)?,
+                rights: Helper::Rights.declare(module, contracts)?,
+                give: Helper::Give.declare(module, contracts)?,
+                take: Helper::Take.declare(module, contracts)?,
+                limit: group.limit,
+                named: group.rights,
+                item,
+                number,
+                bodies,
+                output,
+                failure,
+                invalid: sequence::invalid_cursor(step, origin, module)?,
+            }))
         }
         ScalarOp::Channel(ChannelOp::Send, Some(value)) => {
             let Kind::Sender(kind) = &plan.slots[step.src] else {

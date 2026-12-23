@@ -111,6 +111,8 @@ pub(crate) enum Op {
     CloseSend,
     CloseReceive,
     WallNow,
+    MapConcurrent,
+    Both,
 }
 
 /// The class of a static check of a task operation.
@@ -150,6 +152,13 @@ impl Op {
     pub(crate) const OTHER_SCOPE: &'static str =
         "channel endpoint belongs to a different task scope";
     pub(crate) const OTHER_RECEIVER: &'static str = "channel receiver belongs to another task";
+    pub(crate) const CONCURRENCY: &'static str = "task concurrency limit must be between 1 and 256";
+
+    /// The phases of a task group: check the limit, open it with the rights
+    /// that were named, and say what to do next.
+    pub(crate) const CHECK: u64 = 0;
+    pub(crate) const OPEN: u64 = 1;
+    pub(crate) const NEXT: u64 = 2;
 
     /// The checks of a task operation, in `Site::checks` order. The name of
     /// the operation comes before [`Self::NOT_OWNED`].
@@ -194,8 +203,33 @@ impl Op {
                 (Diagnostic, Self::DEADLOCK),
             ],
             Self::CloseSend | Self::CloseReceive => &[(Precondition, Self::OTHER_SCOPE)],
+            Self::MapConcurrent => &[
+                (Precondition, Self::CONCURRENCY),
+                (Precondition, Self::UNKNOWN_CAPABILITY),
+                (Resource, Self::TOO_DEEP),
+                (Diagnostic, Self::DEADLOCK),
+                (Resource, Self::NO_STACK),
+                (Resource, Self::EXHAUSTED),
+            ],
+            Self::Both => &[
+                (Precondition, Self::UNKNOWN_CAPABILITY),
+                (Resource, Self::TOO_DEEP),
+                (Diagnostic, Self::DEADLOCK),
+                (Resource, Self::NO_STACK),
+                (Resource, Self::EXHAUSTED),
+            ],
             _ => &[],
         }
+    }
+
+    /// Whether this operation starts tasks, which need names for their rights.
+    pub(crate) fn starts_tasks(self) -> bool {
+        self.is_group() || self == Self::Spawn
+    }
+
+    /// Whether this operation starts tasks and waits for all of them.
+    pub(crate) fn is_group(self) -> bool {
+        matches!(self, Self::MapConcurrent | Self::Both)
     }
 
     fn decode(tag: u8) -> Option<Self> {
@@ -225,6 +259,8 @@ impl Op {
             CloseSend,
             CloseReceive,
             WallNow,
+            MapConcurrent,
+            Both,
         ]
         .into_iter()
         .find(|&op| op as u8 == tag)
@@ -443,7 +479,7 @@ impl<'a> Provider<'a> {
         }
         let mut capabilities = Vec::new();
         let mut present = sites.iter().flatten();
-        if present.any(|site: &Site<'_>| site.op == Op::Spawn) {
+        if present.any(|site: &Site<'_>| site.op.starts_tasks()) {
             for _ in 0..cursor.number()? {
                 capabilities.push(cursor.text()?);
             }

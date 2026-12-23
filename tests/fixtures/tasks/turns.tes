@@ -1,0 +1,118 @@
+# Which task runs next: one entry for each line of the table in
+# runtime/native_cpu/launcher-v1.md. `tests/tasks.rs` states the order.
+use std.task as task
+use std.io (printOrFail as print)
+
+steps(name, n) ←
+  _ ← print(f"{name}1")
+  _ ← task.yield()
+  _ ← print(f"{name}2")
+  _ ← task.yield()
+  _ ← print(f"{name}3")
+  n
+
+child(name, unit) ← steps(name, 1)
+
+item(name, n) ← steps(f"{name}{n}.", n)
+
+group(name, unit) ← task.mapConcurrent(2, item(name), [1, 2, 3], ["io.stdout"])
+
+quick(name, n) ←
+  _ ← print(f"{name}{n}")
+  n
+
+quicks(name, unit) ← task.mapConcurrent(1, quick(name), [1, 2, 3], ["io.stdout"])
+
+plain(name, unit) ←
+  _ ← print(name)
+  1
+
+# 1. A waiting owner runs the child that has been ready longest.
+waiting(unit) ←
+  a ← task.spawn(plain("a"), ["io.stdout"])
+  b ← task.spawn(plain("b"), ["io.stdout"])
+  c ← task.spawn(plain("c"), ["io.stdout"])
+  got ← task.join(b)
+  _ ← print("joined b")
+  (got, task.join(a), task.join(c))
+
+pub owner() : () → (Option Int, Option Int, Option Int) ← task.scope(waiting)
+
+# 2. A yield in a spawned task, or in a scope's owner, runs one other task and
+# goes on.
+yielding(unit) ←
+  a ← task.spawn(child("a"), ["io.stdout"])
+  b ← task.spawn(child("b"), ["io.stdout"])
+  c ← task.spawn(plain("c"), ["io.stdout"])
+  _ ← task.yield()
+  _ ← print("owner")
+  (task.join(a), task.join(b), task.join(c))
+
+pub spawned() : () → (Option Int, Option Int, Option Int) ← task.scope(yielding)
+
+# 3. A yield in an item of a group goes behind the other ready items.
+pub items() : () → Seq Int ← group("i", ())
+
+# 4. An item that owns a scope runs a child of that scope when it yields.
+nested(n, unit) ←
+  a ← task.spawn(plain(f"child {n}"), ["io.stdout"])
+  _ ← task.yield()
+  _ ← print(f"owner {n}")
+  getOr(task.join(a), 0)
+
+pub scopes() : () → Seq Int ←
+  task.mapConcurrent(2, n ↦ task.scope(nested(n)), [1, 2], ["io.stdout"])
+
+# 5. A group in a spawned task steps aside. Its scope and its group take turns,
+# from the scope after the one that ran last.
+beside(unit) ←
+  a ← task.spawn(group("g"), ["io.stdout"])
+  b ← task.spawn(plain("b"), ["io.stdout"])
+  c ← task.spawn(plain("c"), ["io.stdout"])
+  d ← task.spawn(plain("d"), ["io.stdout"])
+  (task.join(a), task.join(b), task.join(c), task.join(d))
+
+pub aside() : () → (Option (Seq Int), Option Int, Option Int, Option Int) ← task.scope(beside)
+
+# 6. The owner of a group becomes ready again when an item ends, behind the
+# tasks of its scope that were ready before.
+refilling(unit) ←
+  a ← task.spawn(quicks("q"), ["io.stdout"])
+  b ← task.spawn(plain("b"), ["io.stdout"])
+  c ← task.spawn(plain("c"), ["io.stdout"])
+  d ← task.spawn(plain("d"), ["io.stdout"])
+  e ← task.spawn(plain("e"), ["io.stdout"])
+  (task.join(a), task.join(b), task.join(c), task.join(d), task.join(e))
+
+pub refill() : () → (Option (Seq Int), Option Int, Option Int, Option Int, Option Int) ←
+  task.scope(refilling)
+
+# 7. A task that owns a scope runs its group itself. Its children wait.
+driving(unit) ←
+  a ← task.spawn(plain("a"), ["io.stdout"])
+  xs ← group("g", ())
+  _ ← print("grouped")
+  (xs, task.join(a))
+
+pub driven() : () → (Seq Int, Option Int) ← task.scope(driving)
+
+# 8. A yield in a spawned task also reaches the items of groups beside it.
+reaching(unit) ←
+  a ← task.spawn(group("g"), ["io.stdout"])
+  b ← task.spawn(child("b"), ["io.stdout"])
+  (task.join(a), task.join(b))
+
+pub reach() : () → (Option (Seq Int), Option Int) ← task.scope(reaching)
+
+# 9. A group in a group steps aside too: all the groups take turns.
+inner(n) ← task.mapConcurrent(2, item(f"{n}-"), [1, 2], ["io.stdout"])
+
+pub groups() : () → Seq (Seq Int) ← task.mapConcurrent(2, inner, [1, 2, 3], ["io.stdout"])
+
+# 10. Two groups in two spawned tasks, and both.
+twice(unit) ←
+  a ← task.spawn(group("a"), ["io.stdout"])
+  b ← task.spawn(unit ↦ task.both(child("l"), child("r"), ["io.stdout"]), ["io.stdout"])
+  (task.join(a), task.join(b))
+
+pub mixed() : () → (Option (Seq Int), Option (Int, Int)) ← task.scope(twice)

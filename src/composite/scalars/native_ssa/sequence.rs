@@ -252,7 +252,30 @@ pub(super) fn allocation(
     ))
 }
 
-fn invalid_cursor(
+/// What allocates the items of a new sequence.
+pub(super) fn storage(
+    cell: Cell,
+    step: &Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<(FunctionId, SiteId), ExecutionFailure> {
+    let Cell::Row(item) = cell else {
+        return allocation(step, origin, module, contracts);
+    };
+    let helper = if layouts.small(item) {
+        rows::Helper::Allocate
+    } else {
+        rows::Helper::Make
+    };
+    let allocate = rows::declare(helper, module, contracts)?;
+    let class = FailureClass::HostAbort;
+    let site = site(module, origin, class, step.op.name(), Some(REFUSED))?;
+    Ok((allocate, site))
+}
+
+pub(super) fn invalid_cursor(
     step: &Step,
     origin: &Origin,
     module: &mut Module,
@@ -487,19 +510,7 @@ pub(super) fn operation<'a>(
     }
     let output = output
         .map(|cell| {
-            let (allocate, refused) = if let Cell::Row(item) = cell {
-                let helper = if layouts.small(item) {
-                    rows::Helper::Allocate
-                } else {
-                    rows::Helper::Make
-                };
-                let allocate = rows::declare(helper, module, contracts)?;
-                let class = FailureClass::HostAbort;
-                let site = site(module, origin, class, step.op.name(), Some(REFUSED))?;
-                (allocate, site)
-            } else {
-                allocation(step, origin, module, contracts)?
-            };
+            let (allocate, refused) = storage(cell, step, origin, layouts, module, contracts)?;
             Ok::<_, ExecutionFailure>((cell, allocate, refused))
         })
         .transpose()?;

@@ -18,7 +18,7 @@ fn limited(program: &Path) -> Command {
     command
 }
 
-fn checked_heap(command: &mut Command) {
+pub(super) fn checked_heap(command: &mut Command) {
     if Path::new(HEAP_CHECK).exists() {
         command.env("LD_PRELOAD", HEAP_CHECK).env(
             "GLIBC_TUNABLES",
@@ -421,7 +421,7 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// What tasks cannot do in packaged programs is refused before anything is
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const FILES: &str = "a packaged program that opens a task scope cannot use withFile or file streams; read a file with readBytes";
+    const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
     const VALUES: &str = "Bytes and streams cannot pass between native tasks";
     let app = root.join("refused-effect");
     let program = |head: &str, body: &str, result: &str| {

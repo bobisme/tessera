@@ -66,30 +66,26 @@ printf '[[3, -2, 4]]\n' | "$stage/tasks"
 ```
 
 Use `--backend llvm` for the same profile. The runtime
-requirement must advertise `task-continuations` for a group and
-`task-stacks-v1` for an entry that opens a scope. Application compilation
-emits machine kernels and a data/entry-table object; the launchers and
-schedulers are prebuilt.
+requirement must advertise `task-stacks-v1`. Application compilation emits
+machine code and a data object; the launcher and the task runtime are prebuilt.
 
-**Groups.** `native-task-launcher-v1` runs an effect-free integer map,
-one item at a time, alone or as the right arm of a pair whose left arm is a String
-literal. Its input is a JSON argument array containing one `Seq Int`.
-
-**Scopes and channels.** `native-provider-v1` runs an entry that opens a
-`task.scope`, with `spawn`, `join`, `cancel`, `yield` and channels, and any
-arguments an entry may have. Captured values, messages and results may be of
-any type that a native collection can hold, and may also contain an `IOError`
-outside a collection. `Bytes` and streams cannot pass between tasks. Groups
-and deadlines in such an entry are refused.
+`native-provider-v1` runs an entry that uses `task.scope`, `spawn`, `join`,
+`cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
+entry may have. Captured values, items, messages and results may be of any type
+that a native collection can hold. They may also contain an `IOError` outside a
+collection, except in the results of `mapConcurrent`, which are a collection.
+`Bytes` and streams cannot pass between tasks. Deadlines are refused, and so is
+a callback that calls itself.
 
 `--native-tasks` promises a program without effects. With `--native-effects`,
 the entry and its tasks may also use `print`, `tryPrint`, `printOrFail`,
 `printError`, `readBytes`, `tryReadBytes`, `cli.args` and `cli.decode`, if the
 package has the feature `task-effects-v1`. `withFile` and file streams are
-refused in an entry that opens a scope.
+refused in an entry that opens a scope or a group.
 
 - Each task has its own stack and one task runs at a time, in the order that
   `tessera run` uses. Output, failures and task paths are therefore the same.
+  See the table below.
 - A cancelled task resumes in the call where it waits, which fails. The task
   leaves by its ordinary failure path, so it releases everything it owns.
 - A stack takes 1 MiB of address space, of which the lowest 64 KiB are a
@@ -99,6 +95,9 @@ refused in an entry that opens a scope.
 - Two failures have no counterpart in `tessera run`, both `resource_limit`: a
   task that uses up its stack, and a process that may map no more stacks.
   15,000 waiting tasks need about 30,000 mappings; Linux usually allows 65,530.
+  A `mapConcurrent` of 256 tasks that each run another of 256 needs about
+  131,000, so under that limit it fails natively. That failure is an ordinary
+  one and releases everything.
 - Thousands of tasks that all wait at once are slower than in a stock Rust
   build: 15,000 took 108 ms and 126 MB, against 24 ms and 19 MB (`bn-2qopj`).
 - A task has the rights that `spawn` names and its spawner has. An effect
@@ -118,9 +117,27 @@ refused in an entry that opens a scope.
   about 1 MiB of the 8 MiB that Linux usually gives. Under a lower `ulimit -s`
   it can end with SIGSEGV, also during an effect.
 
+**Which task runs next.** Tasks that are ready wait in line in their scope. A
+group is a scope of its own, which its caller waits for. Each turn runs one task
+until it waits or ends. The entries of `tests/fixtures/tasks/turns.tes` show the
+lines of this table, and `tests/tasks.rs` states their order.
+
+| Entry | What happens | Who runs next |
+| --- | --- | --- |
+| `owner` | The owner of a scope waits | The task of that scope that has been ready longest, again and again until the owner can go on |
+| `spawned` | A spawned task or the owner of a scope yields | One other task, chosen as for a wait in the scope that the task belongs to, or that the owner opened; then the one that yielded goes on |
+| `items` | An item of a group yields | It goes behind the other ready items |
+| `scopes` | An item that owns a scope yields | One task of that scope; then the item goes on |
+| `aside` | A spawned task or an item, without a scope of its own, calls a group | The caller steps aside. The owner above it then takes turns between its scope and every group below it whose caller stepped aside: each turn uses the next of them that has a ready task, in the order they were opened, after the one that ran last |
+| `refill` | An item ends | Its caller becomes ready, behind the tasks of its scope that already are. It takes every result that is there, in the order the items were started, and then starts more |
+| `driven` | The entry or the owner of a scope calls a group | The caller runs the group itself. Its other tasks wait until the group ends |
+| `reach` | A spawned task yields beside a group | As for `spawned`, so the one task can be an item of that group |
+| `groups` | An item calls a group | As for `aside`: all the groups take turns |
+| `mixed` | Two spawned tasks call groups | As for `aside` |
+
 Checked child failures preserve the source location and logical task path.
-The explicit machine backends refuse task source without `--native-tasks`, or
-`--native-effects` for an entry that opens a scope. Neither flag can be combined
+The explicit machine backends refuse task source without `--native-tasks` or
+`--native-effects`. Neither flag can be combined
 with the other, fusion or snapshots, and the task executable refuses
 execution-limit options.
 
@@ -531,7 +548,7 @@ input. If the package does not grant `wall_clock`, the call itself is `Denied`.
 
 - `--clock-monotonic` and `--timer` are unknown flags here, because the launcher
   has neither operation. `tessera run` accepts both.
-- A program that opens a task scope cannot read the clock.
+- A program that opens a task scope or group cannot read the clock.
 - `formatTimestamp`, durations, the monotonic clock and timers are refused.
 
 An entry with effects uses the same general value profile as an entry without
@@ -561,7 +578,7 @@ and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, `wallNow`,
 `fromUnixNanoseconds` and `unixNanoseconds`, and `length` of the bytes or chunks
 read. File writes, `openFile`, text reads,
 stream transforms, `Path` keys, other host capabilities, fusion,
-snapshots and execution limits are refused. An entry that opens a task scope
+snapshots and execution limits are refused. An entry that uses tasks
 admits fewer of these; see above. When `main` returns an error set
 whose member holds one `IOError`, the report names where that error came from,
 as `run` does.

@@ -215,7 +215,15 @@ fn against_reference(source: &str, entry: &str, inputs: &[Value]) -> Vec<(bool, 
         let stdout = String::from_utf8(output.stdout).unwrap();
         let failure = (!output.status.success()).then(|| {
             let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-            ["class", "operation", "message", "declaration", "call"].map(|key| failure[key].clone())
+            const KEYS: [&str; 6] = [
+                "class",
+                "operation",
+                "message",
+                "declaration",
+                "call",
+                "cleanup",
+            ];
+            KEYS.map(|key| failure[key].clone())
         });
         (stdout, failure)
     };
@@ -260,6 +268,26 @@ fn a_cancelled_task_stops_at_the_same_step_as_the_reference() {
         (false, "first 1\nsecond 0\n".to_owned()),
     ];
     assert_eq!(outputs("stopped"), stopped);
+}
+
+/// `tests/tasks.rs` spells out what the interpreter does.
+#[test]
+fn an_err_that_a_callback_returns_cancels_nothing() {
+    let source = "tests/fixtures/tasks/native-groups.tes";
+    let outputs = against_reference(source, "errs", &[json!(2)]);
+    assert!(outputs[0].0, "{outputs:?}");
+}
+
+/// `tests/tasks.rs` spells out what the interpreter does.
+#[test]
+fn stopped_groups_agree_with_the_reference() {
+    let source = "tests/fixtures/tasks/native-groups.tes";
+    let leaves = against_reference(source, "leaves", &[0, 1, 2].map(|mode| json!(mode)));
+    assert_eq!(leaves[..2], [(); 2].map(|()| (false, "owner\n".to_owned())));
+    let failures = against_reference(source, "failures", &[json!(1), json!(3)]);
+    assert_eq!([failures[0].0, failures[1].0], [false, true]);
+    let turns: Vec<_> = (0..7).map(|turns| json!([vec![0; turns]])).collect();
+    against_reference(source, "halts", &turns);
 }
 
 /// Tasks that go on from one version of a list share its storage. The lengths

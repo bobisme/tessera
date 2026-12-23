@@ -1,18 +1,22 @@
-//! Emit structured tasks and channels. A call that waits may run other tasks
-//! before it returns, on their own stacks. It reports a cancelled task as a
-//! failure of the step, so the task leaves through its ordinary failure path.
+//! Emit structured tasks, task groups and channels. A call that waits may run
+//! other tasks before it returns, on their own stacks. It reports a cancelled
+//! task as a failure of the step, so the task leaves through its ordinary
+//! failure path.
 use super::effects::{aborted, call, integer};
-use super::{Builder, Lowering};
+use super::sequences::{in_bounds, scaled};
+use super::{Builder, Lowering, one};
 use crate::composite::scalars::{
     ScalarOp, Sum,
     native_ssa::{
         aggregate::{Case, Emit},
-        concurrency::{Body, CLOSE, Message, OPEN, Operation},
+        concurrency::{Body, CLOSE, Group, Message, OPEN, Operation, Output},
+        sequence::{Cell, Map},
     },
     patterns::SumCase,
 };
 use crate::native_ssa::{
-    BlockId, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type, ValueId,
+    BlockId, Compare, Constant, Edge, Error, FunctionId, Metadata, Op, SiteId, Terminator, Type,
+    ValueId, launcher::provider_wire::Op as Wire,
 };
 
 impl<'a> Lowering<'a> {
@@ -67,17 +71,10 @@ impl<'a> Lowering<'a> {
                     let receiver = self.value(slot);
                     self.control(builder, block, index, *control, 0, receiver, *failure)?;
                 }
-                let captured = body
-                    .captures
-                    .iter()
-                    .flat_map(|&slot| self.values(slot))
-                    .copied()
-                    .collect::<Vec<_>>();
-                let row = self.message(builder, block, body.captured, &captured, metadata)?;
-                let number = integer(builder, *block, *number, metadata)?;
-                let ticket = self.give(builder, block, index, *give, number, row, *failure)?;
+                let ticket = self.start(builder, block, index, *give, *number, body, *failure)?;
                 Ok(vec![ticket])
             }
+            Operation::Group(group) => self.group(builder, block, index, group),
             Operation::Send {
                 give,
                 value,
@@ -129,17 +126,12 @@ impl<'a> Lowering<'a> {
                 message,
                 failure,
             } => {
-                let site = integer(builder, *block, index, metadata)?;
-                let mut args = vec![self.context(), site, self.value(source)];
-                args.extend(self.schema(builder, *block, message.item, metadata)?);
-                let taken = builder.emit(*block, Op::Call(*take, args), metadata.clone())?;
-                aborted(builder, block, taken[0], *failure, metadata)?;
-                self.collection_owners.push((Type::ROWS, taken[2]));
+                let (word, width) = (self.value(source), shape.width() - 1);
                 // Without a value the row is zero, and its lanes are inert.
-                let mut lanes = vec![taken[1]];
-                let width = shape.width() - 1;
-                lanes.extend(self.row(builder, block, taken[2], *message, width, metadata)?);
-                Ok(lanes)
+                let (present, value) = self.take(
+                    builder, block, index, *take, word, *message, width, *failure,
+                )?;
+                Ok([vec![present], value].concat())
             }
             Operation::Word {
                 control,
@@ -158,6 +150,262 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// Start tasks and store their results until the runtime says that none is
+    /// left. Results come in any order, so each has its place from the start.
+    /// Nothing reads the places before all of them are written: a failure
+    /// leaves the loop, which releases what is there.
+    fn group(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        group: &Group<'a>,
+    ) -> Result<Vec<ValueId>, Error> {
+        let metadata = &self.steps[index].metadata;
+        let source = self.plan.steps[index].src;
+        let (control, failure) = (group.control, group.failure);
+        let limit = match group.limit {
+            Some(limit) => {
+                let limit = self.value(limit);
+                let check = Wire::CHECK;
+                self.control(builder, block, index, control, check, limit, failure)?;
+                limit
+            }
+            None => integer(builder, *block, group.bodies.len(), metadata)?,
+        };
+        let count = match group.item {
+            Some((_, cell)) => self.item_count(builder, *block, source, cell, metadata)?,
+            None => limit,
+        };
+        let site = integer(builder, *block, index, metadata)?;
+        let args = vec![self.context(), site, self.value(group.named)];
+        call(
+            builder,
+            block,
+            Op::Call(group.rights, args),
+            failure,
+            metadata,
+        )?;
+        let results = self.places(builder, block, group.output, count, metadata)?;
+        let open = [limit, count];
+        self.phase(builder, block, index, control, Wire::OPEN, open, failure)?;
+
+        // Every owner so far dominates the loop, which leaves it in place.
+        let owners = self.collection_owners.clone();
+        let results = (results, owners[results].1);
+        let floor = self.hold(owners.len());
+        let header = builder.block(&[], metadata.clone())?;
+        let done = builder.block(&[], metadata.clone())?;
+        let again = || Terminator::Jump(Edge::new(header, []));
+        builder.terminate(*block, again(), metadata.clone())?;
+        *block = header;
+        let zero = integer(builder, *block, 0, metadata)?;
+        let next = Wire::NEXT;
+        let next = self.control(builder, block, index, control, next, zero, failure)?;
+        // `n` starts item `n - 1`, and `-n` collects its result.
+        let mut start = fork(builder, block, Compare::Gt, next, zero, metadata)?;
+        let mut collect = fork(builder, block, Compare::Lt, next, zero, metadata)?;
+        builder.terminate(
+            *block,
+            Terminator::Jump(Edge::new(done, [])),
+            metadata.clone(),
+        )?;
+        let minus = Op::Const(Constant::I64(-1));
+        let back = one(builder, start, minus.clone(), metadata)?;
+        let item = one(builder, start, Op::WrapAdd(next, back), metadata)?;
+        let back = one(builder, collect, minus, metadata)?;
+        let place = one(builder, collect, Op::WrapMul(next, back), metadata)?;
+        let place = one(builder, collect, Op::WrapAdd(place, back), metadata)?;
+
+        let mut lane = 0;
+        for (at, body) in group.bodies.iter().enumerate() {
+            // The last body needs no test.
+            let mut paths = [start, collect];
+            if at + 1 < group.bodies.len() {
+                for (path, (from, item)) in paths
+                    .iter_mut()
+                    .zip([(&mut start, item), (&mut collect, place)])
+                {
+                    let number = integer(builder, *from, at, metadata)?;
+                    *path = fork(builder, from, Compare::Eq, item, number, metadata)?;
+                }
+            }
+            let [mut start, mut collect] = paths;
+            self.start_item(builder, &mut start, index, group, at, item)?;
+            self.store_result(
+                builder,
+                &mut collect,
+                index,
+                group,
+                results,
+                (body, lane),
+                place,
+            )?;
+            for path in [start, collect] {
+                builder.terminate(path, again(), metadata.clone())?;
+            }
+            lane += body.shape.width();
+        }
+        self.unhold(floor);
+        *block = done;
+        match group.output {
+            Output::Items(..) => Ok(vec![results.1]),
+            Output::Row(row) => self.row(builder, block, results.1, row, lane, metadata),
+        }
+    }
+
+    /// Allocate a place for each result and return the position of the owner.
+    fn places(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        output: Output,
+        count: ValueId,
+        metadata: &Metadata,
+    ) -> Result<usize, Error> {
+        match output {
+            Output::Items(Cell::Row(row), _, refused) => {
+                self.allocate_rows(builder, block, row, count, refused, metadata)
+            }
+            Output::Items(cell, allocate, refused) => {
+                let words = if cell == Cell::Pair {
+                    scaled(builder, block, count, 2, refused, metadata)?
+                } else {
+                    count
+                };
+                self.allocate(builder, block, allocate, refused, words, metadata)
+            }
+            Output::Row(row) => {
+                let one = integer(builder, *block, 1, metadata)?;
+                self.allocate_rows(builder, block, row.item, one, row.refused, metadata)
+            }
+        }
+    }
+
+    /// Start the task of one item. What this path acquires ends with it.
+    fn start_item(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        group: &Group<'a>,
+        at: usize,
+        item: ValueId,
+    ) -> Result<(), Error> {
+        let metadata = &self.steps[index].metadata;
+        let (body, owners) = (&group.bodies[at], self.collection_owners.clone());
+        if let Some((slot, cell)) = group.item {
+            let source = self.plan.steps[index].src;
+            if matches!(cell, Cell::Int | Cell::Bool) {
+                let items = self.value(source);
+                in_bounds(builder, block, items, item, group.invalid, metadata)?;
+            }
+            let map = Map {
+                source,
+                cell,
+                item: slot,
+                body: body.block,
+            };
+            self.bind_item(builder, block, &map, item, group.invalid, metadata)?;
+        }
+        let (give, number) = (group.give, group.number + at);
+        self.start(builder, block, index, give, number, body, group.failure)?;
+        self.end_scope(*block, owners.len(), &[]);
+        self.restore_collection_owners(&owners);
+        Ok(())
+    }
+
+    /// Copy the result of one task to its place: an item of the result, or the
+    /// lanes of its row from `first` on.
+    #[allow(clippy::too_many_arguments)]
+    fn store_result(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        group: &Group<'a>,
+        (owner, results): (usize, ValueId),
+        (body, first): (&Body<'a>, usize),
+        place: ValueId,
+    ) -> Result<(), Error> {
+        let metadata = &self.steps[index].metadata;
+        let owners = self.collection_owners.clone();
+        let (row, width, invalid) = (body.result, body.shape.width(), group.invalid);
+        let (take, failure) = (group.take, group.failure);
+        let (_, value) = self.take(builder, block, index, take, place, row, width, failure)?;
+        match group.output {
+            Output::Items(Cell::Row(row), _, refused) => {
+                let (shape, sites) = (self.layouts().shape(row), [refused, invalid]);
+                self.write_lanes(
+                    builder, block, results, shape, first, place, &value, sites, metadata,
+                )?;
+            }
+            Output::Items(cell, ..) => {
+                if cell != Cell::Pair {
+                    in_bounds(builder, block, results, place, invalid, metadata)?;
+                }
+                let to = (owner, cell);
+                self.store_values(builder, block, to, place, &value, invalid, metadata)?;
+            }
+            Output::Row(row) => {
+                let shape = self.layouts().shape(row.item);
+                let sites = [row.refused, row.invalid];
+                let only = integer(builder, *block, 0, metadata)?;
+                self.write_lanes(
+                    builder, block, results, shape, first, only, &value, sites, metadata,
+                )?;
+            }
+        }
+        self.end_scope(*block, owners.len(), &[]);
+        self.restore_collection_owners(&owners);
+        Ok(())
+    }
+
+    /// Hand a task its captured values and return what the runtime calls it.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        give: FunctionId,
+        number: usize,
+        body: &Body<'_>,
+        failure: SiteId,
+    ) -> Result<ValueId, Error> {
+        let metadata = &self.steps[index].metadata;
+        let slots = body.captures.iter();
+        let captured: Vec<_> = slots.flat_map(|&slot| self.values(slot)).copied().collect();
+        let row = self.message(builder, block, body.captured, &captured, metadata)?;
+        let number = integer(builder, *block, number, metadata)?;
+        self.give(builder, block, index, give, number, row, failure)
+    }
+
+    /// Take a message: whether there is one, and the lanes of its value.
+    #[allow(clippy::too_many_arguments)]
+    fn take(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        take: FunctionId,
+        word: ValueId,
+        message: Message,
+        width: usize,
+        failure: SiteId,
+    ) -> Result<(ValueId, Vec<ValueId>), Error> {
+        let metadata = &self.steps[index].metadata;
+        let site = integer(builder, *block, index, metadata)?;
+        let mut args = vec![self.context(), site, word];
+        args.extend(self.schema(builder, *block, message.item, metadata)?);
+        let taken = builder.emit(*block, Op::Call(take, args), metadata.clone())?;
+        aborted(builder, block, taken[0], failure, metadata)?;
+        self.collection_owners.push((Type::ROWS, taken[2]));
+        let value = self.row(builder, block, taken[2], message, width, metadata)?;
+        Ok((taken[1], value))
+    }
+
+    /// An operation on one word.
     #[allow(clippy::too_many_arguments)]
     fn control(
         &self,
@@ -165,15 +413,31 @@ impl<'a> Lowering<'a> {
         block: &mut BlockId,
         index: usize,
         control: FunctionId,
-        phase: usize,
+        phase: u64,
         word: ValueId,
+        failure: SiteId,
+    ) -> Result<ValueId, Error> {
+        let zero = integer(builder, *block, 0, &self.steps[index].metadata)?;
+        let words = [word, zero];
+        self.phase(builder, block, index, control, phase, words, failure)
+    }
+
+    /// An operation on two words.
+    #[allow(clippy::too_many_arguments)]
+    fn phase(
+        &self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        control: FunctionId,
+        phase: u64,
+        [left, right]: [ValueId; 2],
         failure: SiteId,
     ) -> Result<ValueId, Error> {
         let metadata = &self.steps[index].metadata;
         let site = integer(builder, *block, index, metadata)?;
-        let phase = integer(builder, *block, phase, metadata)?;
-        let zero = integer(builder, *block, 0, metadata)?;
-        let args = vec![self.context(), site, phase, word, zero];
+        let phase = integer(builder, *block, phase as usize, metadata)?;
+        let args = vec![self.context(), site, phase, left, right];
         let [_, payload] = call(builder, block, Op::Call(control, args), failure, metadata)?;
         Ok(payload)
     }
@@ -246,8 +510,8 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    /// Define the function of a spawned task. The runtime keeps the captured
-    /// values until the function returns.
+    /// Define the function of a task. The runtime keeps the captured values
+    /// until the function returns.
     pub(in crate::composite::scalars::native_ssa) fn task_body(
         &mut self,
         builder: &mut Builder<'_>,
@@ -280,4 +544,25 @@ impl<'a> Lowering<'a> {
         let row = self.collection_owners[owner].1;
         builder.terminate(block, Terminator::Return(vec![row]), metadata.clone())
     }
+}
+
+/// Leave `block` for the returned block where the comparison holds, and go on
+/// in `block` where it does not.
+fn fork(
+    builder: &mut Builder<'_>,
+    block: &mut BlockId,
+    compare: Compare,
+    left: ValueId,
+    right: ValueId,
+    metadata: &Metadata,
+) -> Result<BlockId, Error> {
+    let holds = one(builder, *block, Op::Compare(compare, left, right), metadata)?;
+    let [yes, no] = [
+        builder.block(&[], metadata.clone())?,
+        builder.block(&[], metadata.clone())?,
+    ];
+    let branch = Terminator::Branch(holds, Edge::new(yes, []), Edge::new(no, []));
+    builder.terminate(*block, branch, metadata.clone())?;
+    *block = no;
+    Ok(yes)
 }

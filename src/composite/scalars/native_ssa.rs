@@ -1088,10 +1088,14 @@ impl Plan {
                 Ok(())
             })
             .map_err(invalid_ssa)?;
-        for step in &steps {
-            let Operation::Task(concurrency::Operation::Spawn { body, .. }) = &step.op else {
-                continue;
+        let tasks = steps.iter().flat_map(|step| {
+            let bodies = match &step.op {
+                Operation::Task(op) => op.bodies(),
+                _ => &[],
             };
+            bodies.iter().map(move |body| (step, body))
+        });
+        for (_, body) in tasks.clone() {
             let lanes = |slot| lower::Lowering::slot_shape(&input_shapes, &steps, slot).types();
             if let Some(why) = concurrency::mismatch(body, &layouts, lanes) {
                 return Err(signature_error(why.into()));
@@ -1101,10 +1105,7 @@ impl Plan {
             module.functions[body.function.0].signature = signature;
             contracts.insert(body.function, contract);
         }
-        for step in &steps {
-            let Operation::Task(concurrency::Operation::Spawn { body, .. }) = &step.op else {
-                continue;
-            };
+        for (step, body) in tasks {
             module
                 .define(body.function, step.metadata.clone(), |builder| {
                     let context = builder.params(builder.entry())?[0];

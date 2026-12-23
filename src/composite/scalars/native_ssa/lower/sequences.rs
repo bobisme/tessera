@@ -264,23 +264,34 @@ impl Lowering<'_> {
         invalid: SiteId,
         metadata: &Metadata,
     ) -> Result<(), Error> {
+        let values = self.values(slot).to_vec();
+        let owner = (owner, cell);
+        self.store_values(builder, work, owner, lane, &values, invalid, metadata)
+    }
+
+    /// Store the lanes of one value as item `lane` of an owner.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn store_values(
+        &mut self,
+        builder: &mut Builder<'_>,
+        work: &mut BlockId,
+        (owner, cell): (usize, Cell),
+        lane: ValueId,
+        values: &[ValueId],
+        invalid: SiteId,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
         let output = self.collection_owners[owner].1;
         let word = match cell {
-            Cell::Int => self.value(slot),
+            Cell::Int => values[0],
             Cell::Bool => {
                 let zero = constant(builder, *work, 0, metadata)?;
                 let unit = constant(builder, *work, 1, metadata)?;
-                one(
-                    builder,
-                    *work,
-                    Op::Select(self.value(slot), unit, zero),
-                    metadata,
-                )?
+                one(builder, *work, Op::Select(values[0], unit, zero), metadata)?
             }
             Cell::Pair => {
-                let item = self.values(slot).to_vec();
                 let offsets = pair_offsets(builder, *work, lane, metadata)?;
-                for (at, word) in offsets.into_iter().zip(item) {
+                for (at, &word) in offsets.into_iter().zip(values) {
                     self.store(builder, work, owner, at, word, invalid, metadata)?;
                 }
                 return Ok(());
@@ -880,7 +891,7 @@ fn pair_offsets(
     Ok([first, second])
 }
 
-fn scaled(
+pub(super) fn scaled(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     count: ValueId,
@@ -899,7 +910,7 @@ fn scaled(
 }
 
 /// Establish both bounds of `at` for the storage checker.
-fn in_bounds(
+pub(super) fn in_bounds(
     builder: &mut Builder<'_>,
     block: &mut BlockId,
     span: ValueId,

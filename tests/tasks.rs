@@ -29,6 +29,109 @@ fn execute(source: &str, grants: &EffectGrants) -> (Result<String, ExecutionFail
     (result, provider.stdout().to_owned())
 }
 
+/// The order that `runtime/native_cpu/launcher-v1.md` states. The interpreter
+/// and the packaged runtime schedule separately, so the order is spelled out
+/// here and `native_cli` compares the two.
+#[test]
+fn the_next_task_follows_the_stated_order() {
+    let project = Project::load("tests/fixtures/tasks/turns.tes").unwrap();
+    for (entry, order) in [
+        ("owner", "a b joined b c"),
+        ("spawned", "a1 b1 c b2 b3 a2 a3 owner"),
+        ("items", "i1.1 i2.1 i1.2 i2.2 i1.3 i2.3 i3.1 i3.2 i3.3"),
+        ("scopes", "child 1 owner 1 child 2 owner 2"),
+        (
+            "aside",
+            "g1.1 b g2.1 c g1.2 d g2.2 g1.3 g2.3 g3.1 g3.2 g3.3",
+        ),
+        ("refill", "q1 b c d e q2 q3"),
+        (
+            "driven",
+            "g1.1 g2.1 g1.2 g2.2 g1.3 g2.3 g3.1 g3.2 g3.3 grouped a",
+        ),
+        (
+            "reach",
+            "g1.1 b1 g2.1 b2 g1.2 b3 g2.2 g1.3 g2.3 g3.1 g3.2 g3.3",
+        ),
+        (
+            "groups",
+            "1-1.1 1-2.1 2-1.1 1-1.2 2-2.1 1-2.2 2-1.2 1-1.3 2-2.2 1-2.3 2-1.3 2-2.3 \
+             3-1.1 3-2.1 3-1.2 3-2.2 3-1.3 3-2.3",
+        ),
+        (
+            "mixed",
+            "a1.1 a2.1 l1 a1.2 r1 a2.2 l2 a1.3 r2 a2.3 l3 a3.1 r3 a3.2 a3.3",
+        ),
+    ] {
+        let output = printed(&project, entry, "").1;
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.join(" "), order, "{entry}");
+    }
+}
+
+#[test]
+fn an_err_that_a_callback_returns_cancels_nothing() {
+    let project = Project::load("tests/fixtures/tasks/native-groups.tes").unwrap();
+    let (result, output) = printed(&project, "errs", "2");
+    assert_eq!(
+        result,
+        r#"⟨result: ([Err("bad 1"), Ok(2), Ok(3)], (Err("bad 1"), Ok(4)))⟩"#
+    );
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(
+        lines.join(" "),
+        "start 1 start 2 end 1 end 2 start 3 end 3 start 1 start 4 end 1 end 4"
+    );
+}
+
+#[test]
+fn nothing_of_a_stopped_scope_runs_again() {
+    let project = Project::load("tests/fixtures/tasks/native-groups.tes").unwrap();
+    for mode in ["0", "1"] {
+        let (result, output) = ran(&project, "leaves", mode);
+        assert_eq!(result.unwrap_err().class, FailureClass::Arithmetic);
+        assert_eq!(output, "owner\n", "{mode}");
+    }
+    let (result, output) = printed(&project, "leaves", "2");
+    assert_eq!(result, "⟨result: Some([1, 2])⟩");
+    assert_eq!(output, "owner\nitem 1\nitem 2\n");
+}
+
+#[test]
+fn failures_of_cancelled_tasks_keep_their_place() {
+    let project = Project::load("tests/fixtures/tasks/native-groups.tes").unwrap();
+    let paths = |entry, input| {
+        fn tree(failure: &ExecutionFailure) -> String {
+            let path = failure.message.split("[task ").nth(1).unwrap();
+            let below: Vec<_> = failure.cleanup().iter().map(tree).collect();
+            format!("{}({})", path.split(']').next().unwrap(), below.join(" "))
+        }
+        tree(&ran(&project, entry, input).0.unwrap_err())
+    };
+    assert_eq!(
+        paths("failures", "1"),
+        "root/0/0/0(root/0/1/0() root/1/0/0(root/1/1/0()))"
+    );
+    assert_eq!(paths("halts", "[[0,0,0,0]]"), "root(root/0/0() root/1/0())");
+}
+
+/// The result of an entry and what it printed.
+fn printed(project: &Project, entry: &str, input: &str) -> (String, String) {
+    let (result, output) = ran(project, entry, input);
+    (result.unwrap(), output)
+}
+
+fn ran(project: &Project, entry: &str, input: &str) -> (Result<String, ExecutionFailure>, String) {
+    let linked = project.link_entry(Some(entry), false).unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let result = plan.run_entry(input, false, &mut bindings);
+    let result = result.map(|(value, _)| value);
+    (result, provider.stdout().to_owned())
+}
+
 #[test]
 fn group_callbacks_are_deferred_and_rights_are_intersected_at_each_level() {
     let (result, stdout) = execute(

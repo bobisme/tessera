@@ -300,6 +300,15 @@ run(a, b, unit) ←
 main(a, b) : Int × Int → ⟨x: Option Int ∥ y: Option (Result Int String)⟩ ← task.scope(run(a, b))
 "#;
 
+const GROUP: &str = r#"use std.task as task
+f(n) : Int → Int
+  spec
+    requires n > 0
+    ensures result > 2
+  ← n + 1
+main(xs) : Seq Int → Seq Int ← task.mapConcurrent(2, f, xs, [])
+"#;
+
 #[test]
 fn clauses_and_quotients_run_inside_tasks() {
     let inputs: &[Input] = &[
@@ -308,7 +317,13 @@ fn clauses_and_quotients_run_inside_tasks() {
         ("-1 7", Some(("precondition", "requires", 4))),
         ("3 7", Some(("arithmetic", "quotient", 7))),
     ];
-    check(&[("tasks", TASKS, inputs)], true, false);
+    let grouped: &[Input] = &[
+        ("[[4,5]]", None),
+        ("[[4,0,5]]", Some(("precondition", "requires", 4))),
+        ("[[4,5,1]]", Some(("postcondition", "ensures", 5))),
+    ];
+    let programs = [("tasks", TASKS, inputs), ("group", GROUP, grouped)];
+    check(&programs, true, false);
 }
 
 const PLAIN: &str = "f(n) : Int → Int\n  spec\n    requires n > 0\n    ensures result > 2\n  ← n + 1\nmain(n) : Int → Int ← f(n)\n";
@@ -322,15 +337,6 @@ fn other_profiles_and_limits_refuse_contracts() {
     plain.flags = &["--native-snapshots"];
     let refusal = ("entry", "native snapshots require primitive scalar slots");
     packaged.refuses(&plain, ("", "4"), refusal);
-
-    let source = format!(
-        "use std.task as task\n{}main(xs) : Seq Int → Seq Int ← task.mapConcurrent(2, f, xs, [])\n",
-        PLAIN.split_once("main").unwrap().0
-    );
-    let mut tasks = packaged.program("tasks", &source);
-    tasks.flags = &["--native-tasks"];
-    let refusal = ("requires", "unsupported integer worker operation");
-    packaged.refuses(&tasks, ("", "[[4,5]]"), refusal);
 
     plain.flags = &["--native-fusion"];
     for backend in packaged::distribution::llvm_helper::backends() {

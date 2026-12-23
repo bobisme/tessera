@@ -142,28 +142,15 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     let scope = |head: &str, body: &str, result: &str| {
         format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
     };
-    const LATER: &str =
-        "packaged tasks support scope, spawn, join, cancel, yield and channels of values";
-    let cases = [
-        (
-            scope(
-                "",
-                "run(unit) ← task.mapConcurrent(2, x ↦ x + 1, map(x ↦ x, [1, 2]), [])",
-                "Seq Int",
-            ),
-            "mapConcurrent",
-            LATER,
+    let cases = [(
+        scope(
+            "",
+            "run(unit) ←\n  c ← task.channel(1, encodeUtf8(\"\"))\n  task.receive(c.receiver)",
+            "Option Bytes",
         ),
-        (
-            scope(
-                "",
-                "run(unit) ←\n  c ← task.channel(1, encodeUtf8(\"\"))\n  task.receive(c.receiver)",
-                "Option Bytes",
-            ),
-            "receive",
-            "Bytes and streams cannot pass between native tasks",
-        ),
-    ];
+        "receive",
+        "Bytes and streams cannot pass between native tasks",
+    )];
     for (text, operation, why) in cases {
         let source = root.join("refused.tes");
         fs::write(&source, text).unwrap();

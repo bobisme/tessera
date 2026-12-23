@@ -37,12 +37,11 @@ const ERRORS: [(IoError, wire::IoError); 12] = [
     (IoError::DiskFull, wire::IoError::DiskFull),
 ];
 
-const UNSUPPORTED_TASKS: &str =
-    "packaged tasks support scope, spawn, join, cancel, yield and channels of values";
-const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope cannot use withFile or file streams; read a file with readBytes";
+const UNSUPPORTED_TASKS: &str = "packaged tasks support scope, spawn, join, cancel, yield, mapConcurrent, both and channels of values";
+const FILES_WITH_TASKS: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
 
 const CLOCK_WITH_TASKS: &str =
-    "a packaged program that opens a task scope cannot read the wall clock";
+    "a packaged program that opens a task scope or group cannot read the wall clock";
 
 /// Describes a launch's bindings to preflight. It never dispatches.
 struct Bound(u8);
@@ -113,9 +112,12 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
             ChannelOp::CloseReceive => wire::Op::CloseReceive,
             _ => return Err(()),
         },
-        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) | ScalarOp::TaskGroup(_) => {
-            return Err(());
-        }
+        ScalarOp::TaskGroup(ref group) => match group.op {
+            TaskOp::MapConcurrent => wire::Op::MapConcurrent,
+            TaskOp::Both => wire::Op::Both,
+            _ => return Err(()),
+        },
+        ScalarOp::WithFile { .. } | ScalarOp::Stream(_) => return Err(()),
         _ => return Ok(None),
     }))
 }
@@ -353,7 +355,7 @@ impl OrderedPlan<'_> {
                     append_diagnostic(&mut payload, Some(&failure))?;
                 }
             }
-            if operations.contains(&Some(wire::Op::Spawn)) {
+            if (operations.iter().flatten()).any(|op| op.starts_tasks()) {
                 append_count(&mut payload, Capability::ALL.len())?;
                 for capability in Capability::ALL {
                     append_text(&mut payload, capability.name())?;

@@ -388,7 +388,8 @@ body(file) ←
 
 /// Clock programs that packaged builds refuse, and what they report.
 pub fn verify_clock_refusals(root: &Path, backend: &str, build: &dyn Fn(&Path, &Path) -> Command) {
-    const TASKS: &str = "a packaged program that opens a task scope cannot read the wall clock";
+    const TASKS: &str =
+        "a packaged program that opens a task scope or group cannot read the wall clock";
     const OTHER: &str = "standalone native effects support stdout, stderr, arguments, the wall clock and explicit file reads by String key";
     let refused = root.join(format!("{backend}-clock-refused"));
     let source = root.join("clock-refused.tes");
