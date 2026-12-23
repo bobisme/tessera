@@ -12,7 +12,7 @@ fn source() -> PathBuf {
 }
 
 /// A program that stops making progress must fail the test, not hang it.
-fn limited(program: &Path) -> Command {
+pub(super) fn limited(program: &Path) -> Command {
     let mut command = Command::new(tool("timeout").expect("coreutils timeout"));
     command.arg("60").arg(program);
     command
@@ -422,7 +422,6 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
 /// written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile or file streams; read a file with readBytes";
-    const VALUES: &str = "Bytes and streams cannot pass between native tasks";
     let app = root.join("refused-effect");
     let program = |head: &str, body: &str, result: &str| {
         format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
@@ -445,15 +444,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             ),
             "streamFile",
             FILES,
-        ),
-        (
-            program(
-                "use std.fs as fs",
-                "run(unit) ← task.join(task.spawn(unit ↦ fs.readBytes(\"data\", 1), []))",
-                "Option Bytes",
-            ),
-            "spawn",
-            VALUES,
         ),
         (
             program(

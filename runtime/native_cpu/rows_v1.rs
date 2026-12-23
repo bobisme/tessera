@@ -8,8 +8,8 @@
 //! header reaches. A block made with few bytes of text or nested rows keeps
 //! its arena behind its index instead, in the same allocation, until the arena
 //! has to grow; [`ROOM`] has its size. A row holds the lanes of its element in order. A String
-//! lane is a byte offset and a byte length in the arena; a nested collection
-//! is a byte offset and a count; anything else is one word. Offsets start at
+//! or Bytes lane is a byte offset and a byte length in the arena; a nested
+//! collection is a byte offset and a count; anything else is one word. Offsets start at
 //! the arena, so rows hold no pointers and a growing arena moves no cell.
 //! Zeroed cells are 0, "" or the empty collection.
 //!
@@ -87,6 +87,8 @@ pub(super) const SEQUENCE: u64 = 7;
 pub(super) const INDEXED: u64 = 8;
 /// The word of an I/O failure, whose low half stands for the error alone.
 pub(super) const ERROR: u64 = 9;
+/// Stored as a String, but its bytes need not be UTF-8.
+pub(super) const BYTES: u64 = 10;
 /// Bias of the child offsets in a descriptor, which are signed.
 const BIAS: u64 = 1 << 20;
 
@@ -123,7 +125,7 @@ fn number(entry: u64, at: usize, bytes: usize) -> u64 {
 fn cell_width(kind: u64) -> usize {
     match kind {
         0 => 0,
-        STRING | SPAN | SEQUENCE | INDEXED => 2,
+        STRING | BYTES | SPAN | SEQUENCE | INDEXED => 2,
         _ => 1,
     }
 }
@@ -178,7 +180,8 @@ fn lanes(schema: u64) -> impl Iterator<Item = Lane> {
     (0..lane_count(schema)).filter_map(move |index| lane(schema, index))
 }
 
-/// Where the texts of a row are, if it has few and no nested collections.
+/// Where the texts and bytes of a row are, if it has few and no nested
+/// collections.
 struct Texts {
     at: [usize; 8],
     count: usize,
@@ -192,7 +195,7 @@ impl Texts {
         };
         for lane in lanes(schema) {
             match lane.kind {
-                STRING => {
+                STRING | BYTES => {
                     *texts.at.get_mut(texts.count)? = lane.at;
                     texts.count += 1;
                 }
@@ -313,6 +316,7 @@ pub(super) fn probe(
 pub(super) enum Cell<'a> {
     Word(i64),
     Text(&'a str),
+    Bytes(&'a [u8]),
 }
 
 const NONE: Cell<'static> = Cell::Word(0);
@@ -322,6 +326,7 @@ impl Cell<'_> {
         match self {
             Self::Word(_) => 0,
             Self::Text(text) => text.len(),
+            Self::Bytes(bytes) => bytes.len(),
         }
     }
 }
@@ -442,18 +447,24 @@ impl<'a> Rows<'a> {
         (self.nested || end <= self.used as u64).then(|| unsafe { self.arena.add(start as usize) })
     }
 
-    fn checked_text(self, row: usize, at: usize) -> Option<&'a str> {
+    fn checked_bytes(self, row: usize, at: usize) -> Option<&'a [u8]> {
         let bytes = self.word(row, at + 1);
         if bytes == 0 {
-            return Some("");
+            return Some(&[]);
         }
         let start = self.within(self.word(row, at), bytes)?;
-        // Only complete strings enter an arena, each at its own range.
-        Some(unsafe { str::from_utf8_unchecked(slice::from_raw_parts(start, bytes as usize)) })
+        Some(unsafe { slice::from_raw_parts(start, bytes as usize) })
     }
 
+    /// The contents of a String or Bytes lane.
+    fn bytes(self, row: usize, at: usize) -> &'a [u8] {
+        self.checked_bytes(row, at).unwrap_or_default()
+    }
+
+    /// The text of a String lane, and of no other.
     fn text(self, row: usize, at: usize) -> &'a str {
-        self.checked_text(row, at).unwrap_or_default()
+        // Only complete strings enter such a lane, each at its own range.
+        unsafe { str::from_utf8_unchecked(self.bytes(row, at)) }
     }
 
     /// The String field of every row, with a separator between two. `None`
@@ -492,11 +503,15 @@ impl<'a> Rows<'a> {
         Some(text)
     }
 
-    /// The String or word lane, or `None` outside the rows or the schema.
+    /// The String, Bytes or word lane, or `None` outside the rows or the schema.
     pub(super) fn cell(self, row: usize, index: usize) -> Option<Cell<'a>> {
         let lane = self.lane(row, index)?;
         match lane.kind {
-            STRING => self.checked_text(row, lane.at).map(Cell::Text),
+            STRING => {
+                self.checked_bytes(row, lane.at)?;
+                Some(Cell::Text(self.text(row, lane.at)))
+            }
+            BYTES => self.checked_bytes(row, lane.at).map(Cell::Bytes),
             SPAN | SEQUENCE | INDEXED => None,
             _ => Some(Cell::Word(self.word(row, lane.at) as i64)),
         }
@@ -553,10 +568,7 @@ impl<'a> Rows<'a> {
     pub(super) fn lanes(self, row: usize) -> impl Iterator<Item = (u64, [u64; 2])> {
         lanes(self.schema).map(move |lane| {
             let words = match lane.kind {
-                STRING => match self.text(row, lane.at) {
-                    "" => [0, 0],
-                    text => [text.as_ptr() as u64, text.len() as u64],
-                },
+                STRING | BYTES => loan(self.bytes(row, lane.at)),
                 SPAN | SEQUENCE | INDEXED => self.handle(row, lane.at),
                 _ => [self.word(row, lane.at), 0],
             };
@@ -585,7 +597,7 @@ impl<'a> Rows<'a> {
     /// Arena bytes that a copy of this lane may need, with its padding.
     fn lane_bytes(self, row: usize, lane: Lane) -> usize {
         match lane.kind {
-            STRING => self.word(row, lane.at + 1) as usize,
+            STRING | BYTES => self.word(row, lane.at + 1) as usize,
             SPAN => match self.word(row, lane.at + 1) as usize {
                 0 => 0,
                 count => 7 + count * 8,
@@ -663,7 +675,7 @@ impl<'a> Rows<'a> {
     fn same_lane(self, row: usize, other: Self, at: usize, lane: Lane) -> bool {
         let cells = [self.word(row, lane.at), other.word(at, lane.at)];
         match lane.kind {
-            STRING => self.text(row, lane.at) == other.text(at, lane.at),
+            STRING | BYTES => self.bytes(row, lane.at) == other.bytes(at, lane.at),
             F32 => {
                 let [a, b] = cells.map(|word| f32::from_bits(word as u32));
                 a == b
@@ -780,10 +792,10 @@ impl Arena {
     /// Copy the lane at word `at` of `row` into `cell`, laid out as `lane`.
     unsafe fn lane(&mut self, cell: *mut u64, lane: Lane, source: Rows<'_>, row: usize, at: usize) {
         let pair = match lane.kind {
-            STRING => {
-                let text = source.text(row, at);
-                let start = unsafe { self.bytes(text.as_ptr(), text.len()) };
-                [start, text.len() as u64]
+            STRING | BYTES => {
+                let bytes = source.bytes(row, at);
+                let start = unsafe { self.bytes(bytes.as_ptr(), bytes.len()) };
+                [start, bytes.len() as u64]
             }
             SPAN => unsafe { self.span(source.handle(row, at)) },
             SEQUENCE | INDEXED => unsafe { self.collection(lane, source.child(row, at)) },
@@ -1311,8 +1323,10 @@ impl Block {
             return false;
         };
         match (lane.kind, value) {
-            (STRING, Cell::Text(text)) => self.set_text(cell.cast(), text),
-            (STRING | SPAN | SEQUENCE | INDEXED, _) | (_, Cell::Text(_)) => false,
+            (STRING, Cell::Text(text)) => self.set_bytes(cell.cast(), text.as_bytes()),
+            (BYTES, Cell::Bytes(bytes)) => self.set_bytes(cell.cast(), bytes),
+            (STRING | BYTES | SPAN | SEQUENCE | INDEXED, _)
+            | (_, Cell::Text(_) | Cell::Bytes(_)) => false,
             (_, Cell::Word(word)) => {
                 unsafe { cell.write(word as u64) };
                 true
@@ -1320,13 +1334,14 @@ impl Block {
         }
     }
 
-    /// Copy a text into a lane whose old bytes were already counted as waste.
-    fn set_text(&mut self, cell: *mut [u64; 2], text: &str) -> bool {
-        if !self.reserve(text.len()) {
+    /// Fill a String or Bytes lane whose old bytes were already counted as
+    /// waste.
+    fn set_bytes(&mut self, cell: *mut [u64; 2], bytes: &[u8]) -> bool {
+        if !self.reserve(bytes.len()) {
             return false;
         }
-        let start = self.write(|arena| unsafe { arena.bytes(text.as_ptr(), text.len()) });
-        unsafe { cell.write([start, text.len() as u64]) };
+        let start = self.write(|arena| unsafe { arena.bytes(bytes.as_ptr(), bytes.len()) });
+        unsafe { cell.write([start, bytes.len() as u64]) };
         true
     }
 
@@ -1365,6 +1380,9 @@ impl Block {
                 (STRING, &[address, bytes]) => {
                     self.set(row, index, Cell::Text(unsafe { text(address, bytes) }))
                 }
+                (BYTES, &[address, bytes]) => {
+                    self.set(row, index, Cell::Bytes(unsafe { raw(address, bytes) }))
+                }
                 (_, &[address, count]) => self.set_nested(row, index, [address, count]),
                 (_, value) => self.set(row, index, Cell::Word(value[0] as i64)),
             }
@@ -1392,13 +1410,18 @@ impl Block {
                 lanes.iter().zip(row).all(|(lane, value)| {
                     let Some(lane) = lane else { return true };
                     let cell = unsafe { cells.add(at * width + lane.at) };
-                    match (cell_width(lane.kind), value) {
-                        (2, Cell::Text(text)) if lane.kind == STRING => unsafe {
-                            let start = arena.bytes(text.as_ptr(), text.len());
-                            cell.cast::<[u64; 2]>().write([start, text.len() as u64]);
-                        },
-                        (1, Cell::Word(word)) => unsafe { cell.write(word as u64) },
+                    let bytes = match (lane.kind, value) {
+                        (STRING, Cell::Text(text)) => text.as_bytes(),
+                        (BYTES, Cell::Bytes(bytes)) => bytes,
+                        (kind, Cell::Word(word)) if cell_width(kind) == 1 => {
+                            unsafe { cell.write(word as u64) };
+                            return true;
+                        }
                         _ => return false,
+                    };
+                    unsafe {
+                        let start = arena.bytes(bytes.as_ptr(), bytes.len());
+                        cell.cast::<[u64; 2]>().write([start, bytes.len() as u64]);
                     }
                     true
                 })
@@ -1609,6 +1632,14 @@ impl Block {
         self.fill_index(0);
     }
 
+    /// Append one item to a `Seq Bytes` that the host makes.
+    pub(super) fn push_bytes(&mut self, bytes: &[u8]) -> bool {
+        /// A descriptor entry of one `BYTES` lane.
+        static LAYOUT: [u8; 10] = [1, 0, 2, 0, BYTES as u8, 0, 0, 0, 0, 0];
+        let row = self.0[1] as usize;
+        self.grow(LAYOUT.as_ptr() as u64, 1) && self.set(row, 0, Cell::Bytes(bytes))
+    }
+
     /// Append the rows of a sequence that does not lie in this block.
     fn extend(&mut self, part: Rows<'_>) -> bool {
         if part.len == 0 {
@@ -1637,7 +1668,7 @@ impl Block {
         };
         if len == 0 && added != 0 {
             // A sequence that grows once usually grows again.
-            let texts = lanes(schema).any(|lane| lane.kind == STRING);
+            let texts = lanes(schema).any(|lane| matches!(lane.kind, STRING | BYTES));
             let room = if texts { 64 } else { 0 };
             let grown = Self::with_room(schema, added, added.max(4), room);
             return grown.map(|grown| *self = grown).is_some();
@@ -1667,7 +1698,7 @@ impl Block {
         let picks = distinct(entries.len, numbered, |old, new| *old = new)?;
         let picks = picks.iter().map(|row| match row[1] {
             Cell::Word(row) => row as usize,
-            Cell::Text(_) => unreachable!("rows are numbered"),
+            _ => unreachable!("rows are numbered"),
         });
         Self::gather(entries.schema | TABLE, entries, picks)
     }
@@ -1689,9 +1720,8 @@ impl Block {
         let skip = cell_width(key.kind);
         let width = row_width(entries.schema) - skip;
         // Values without storage of their own are copied as they are.
-        let words = values.kind == SPAN
-            || lanes(values.child)
-                .all(|lane| !matches!(lane.kind, STRING | SPAN | SEQUENCE | INDEXED));
+        let words =
+            values.kind == SPAN || lanes(values.child).all(|lane| cell_width(lane.kind) == 1);
         let framing = groups.len().checked_mul(NESTED_HEADER * 8 + 7)?;
         let rows = entries.len.checked_mul(width * 8)?;
         let bytes = framing.checked_add(rows)?.checked_add(entries.payload())?;
@@ -1922,13 +1952,27 @@ unsafe fn publish(block: Option<Block>, out: *mut u64) -> u32 {
     0
 }
 
-unsafe fn text<'a>(address: u64, bytes: u64) -> &'a str {
+unsafe fn raw<'a>(address: u64, bytes: u64) -> &'a [u8] {
     if bytes == 0 {
-        return "";
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }
     }
+}
+
+/// The words of a loan. An empty one has a zero address, as owners do.
+fn loan(bytes: &[u8]) -> [u64; 2] {
+    if bytes.is_empty() {
+        [0, 0]
+    } else {
+        [bytes.as_ptr() as u64, bytes.len() as u64]
+    }
+}
+
+unsafe fn text<'a>(address: u64, bytes: u64) -> &'a str {
     // A verified loan always views a complete string, which was checked where
     // its bytes entered the program.
-    let bytes = unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) };
+    let bytes = unsafe { raw(address, bytes) };
     debug_assert!(str::from_utf8(bytes).is_ok());
     unsafe { str::from_utf8_unchecked(bytes) }
 }
@@ -1990,11 +2034,18 @@ pub unsafe extern "C" fn nc_rows_release_v1(args: *const u64, _: *mut u64, _: *m
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_text_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, row, field] = unsafe { args.cast::<[u64; 4]>().read() };
-    let result = match unsafe { Rows::read(address, count) }.cell(row as usize, field as usize) {
-        Some(Cell::Text("")) => [0, 0, 1],
-        Some(Cell::Text(text)) => [text.as_ptr() as u64, text.len() as u64, 1],
-        _ => [0, 0, 0],
+    let cell = unsafe { Rows::read(address, count) }.cell(row as usize, field as usize);
+    unsafe { lend(cell, out) }
+}
+
+unsafe fn lend(cell: Option<Cell<'_>>, out: *mut u64) -> u32 {
+    let bytes = match cell {
+        Some(Cell::Text(text)) => Some(text.as_bytes()),
+        Some(Cell::Bytes(bytes)) => Some(bytes),
+        _ => None,
     };
+    let [address, count] = bytes.map_or([0, 0], loan);
+    let result = [address, count, bytes.is_some().into()];
     unsafe { out.cast::<[u64; 3]>().write(result) };
     0
 }
@@ -2016,12 +2067,12 @@ pub unsafe extern "C" fn nc_rows_set_text_v1(args: *const u64, out: *mut u64, _:
     let [address, count, row, _, value, bytes, width, at] =
         unsafe { args.cast::<[u64; 8]>().read() };
     let mut block = ManuallyDrop::new(Block([address, count]));
-    let value = unsafe { text(value, bytes) };
+    let value = unsafe { raw(value, bytes) };
     // The caller knows the lane, so its place need not be looked up.
     let stored = row < count && {
         let cell = unsafe { block.cells().add((row * width + at) as usize) }.cast::<[u64; 2]>();
         block.header()[5] += unsafe { cell.read() }[1];
-        block.set_text(cell, value)
+        block.set_bytes(cell, value)
     };
     unsafe { out.write(stored.into()) };
     0
@@ -2299,7 +2350,8 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
                 (row, word)
             });
             match lane.kind {
-                STRING => keys.text(a.0, lane.at).cmp(keys.text(b.0, lane.at)),
+                STRING => keys.bytes(a.0, lane.at).cmp(keys.bytes(b.0, lane.at)),
+                BYTES => unreachable!("the language does not order Bytes"),
                 // Real values are finite, and the two zeros are equal.
                 F64 => f64::from_bits(a.1)
                     .partial_cmp(&f64::from_bits(b.1))
@@ -2327,7 +2379,7 @@ fn order(keys: Rows<'_>) -> Option<Vec<u64>> {
 /// comparisons use eight bytes that are kept beside the row number: those
 /// after the part that all texts share.
 fn order_texts(keys: Rows<'_>, at: usize) -> Option<Vec<u64>> {
-    let text = |row: usize| keys.text(row, at).as_bytes();
+    let text = |row: usize| keys.bytes(row, at);
     let mut shared = if keys.len == 0 { 0 } else { text(0).len() };
     for row in 1..keys.len {
         if shared == 0 {
@@ -2486,6 +2538,8 @@ impl Json {
         use fmt::Write;
         match cell {
             Cell::Text(text) => self.string(text),
+            // Only small schemas come here, and they have no Bytes.
+            Cell::Bytes(_) => Err(fmt::Error),
             Cell::Word(word) if kind == RUNE => {
                 let rune = char::from_u32(word as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
                 self.string(rune.encode_utf8(&mut [0; 4]))
@@ -2720,6 +2774,8 @@ macro_rules! typed_lanes {
 typed_lanes! {
     nc_rows_span_v1 = nc_rows_child_v1;
     nc_rows_swap_span_v1 = nc_rows_swap_v1;
+    nc_rows_bytes_v1 = nc_rows_text_v1;
+    nc_rows_set_bytes_v1 = nc_rows_set_text_v1;
     nc_rows_f32_v1 = nc_rows_word_v1;
     nc_rows_f64_v1 = nc_rows_word_v1;
     nc_rows_set_span_v1 = nc_rows_set_child_v1;

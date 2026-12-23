@@ -263,7 +263,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     const FILES: &str = "a packaged program that opens a task scope or group cannot use withFile";
     const CLOCK: &str =
         "a packaged program that opens a task scope or group cannot read the wall clock";
-    const VALUES: &str = "Bytes and streams cannot pass between native tasks";
     let app = root.join("refused-group");
     for (body, operation, why) in [
         (
@@ -276,16 +275,6 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             "wallNow",
             CLOCK,
         ),
-        (
-            "main() : () → (Bytes, Int) ← task.both(unit ↦ encodeUtf8(\"a\"), unit ↦ 2, [])",
-            "both",
-            VALUES,
-        ),
-        (
-            "read(name) : String → Result Bytes IOError ← fs.tryReadBytes(name, 1)\nmain(names) : Seq String → Seq (Result Bytes IOError) ← task.mapConcurrent(2, read, names, [\"fs.read\"])",
-            "",
-            "native collections cannot hold Bytes or streams",
-        ),
     ] {
         let path = root.join("refused-group.tes");
         let head = "use std.task as task\nuse std.fs as fs\nuse std.time as time\n";
@@ -296,10 +285,7 @@ pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
             .unwrap();
         let failure: Value = failure(&output);
         assert_eq!(failure["class"], "unsupported_target", "{failure}");
-        assert!(
-            operation.is_empty() || failure["operation"] == operation,
-            "{failure}"
-        );
+        assert!(failure["operation"] == operation, "{failure}");
         assert!(
             failure["message"].as_str().unwrap().contains(why),
             "{failure}"

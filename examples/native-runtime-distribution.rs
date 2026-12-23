@@ -245,6 +245,7 @@ fn build_in(
             tessera::native_build::LOSSY_FEATURE.into(),
             tessera::native_build::TEXT_EXTEND_FEATURE.into(),
             tessera::native_build::ROWS_GROW_FEATURE.into(),
+            tessera::native_build::BYTE_ROWS_FEATURE.into(),
             tessera::native_build::TIMESTAMP_FEATURE.into(),
             tessera::native_build::EXTENT_FEATURE.into(),
             tessera::native_build::ARRAY_FEATURE.into(),

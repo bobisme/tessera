@@ -54,6 +54,7 @@ fn draw(state: &mut u64, below: usize) -> usize {
 fn json_cell(cell: Cell<'_>, kind: u64) -> Value {
     match cell {
         Cell::Text(text) => json!(text),
+        Cell::Bytes(bytes) => json!(bytes),
         Cell::Word(word) if kind == RUNE => {
             json!(char::from_u32(word as u32).unwrap().to_string())
         }
@@ -331,7 +332,7 @@ fn take(out: &[u64], layout: &[(&str, &str, u64)]) -> String {
                     text
                 } else {
                     let block = unsafe { Block::admit(schema, !ty.starts_with("Seq"), owner) }.expect("published rows");
-                    let cell = |row, at, kind| match block.cell(row, at).unwrap() { Cell::Text(text) => format!("{text:?}"), Cell::Word(w) => word(kind, w as u64) };
+                    let cell = |row, at, kind| match block.cell(row, at).unwrap() { Cell::Text(text) => format!("{text:?}"), Cell::Word(w) => word(kind, w as u64), Cell::Bytes(_) => unreachable!() };
                     let rows: Vec<_> = (0..owner[1] as usize).map(|row| {
                         let key = cell(row, 0, schema & 3);
                         if schema >> 2 == 0 { key } else { format!("({key}, {})", cell(row, 1, schema >> 2)) }
@@ -812,6 +813,7 @@ fn lanes_of(cell: Cell<'_>) -> [u64; 3] {
     match cell {
         Cell::Text("") => [0, 0, 0],
         Cell::Text(text) => [text.as_ptr() as u64, text.len() as u64, 0],
+        Cell::Bytes(_) => unreachable!("no table has Bytes keys"),
         Cell::Word(word) => [0, 0, word as u64],
     }
 }
@@ -963,6 +965,150 @@ fn only_table_equality_ignores_order() {
                 assert_eq!(equal, [u64::from(permuted)], "{left:?} {right:?}");
             }
         }
+    }
+}
+
+/// Rows of `(Int, Bytes, String)` whose bytes are no text, through every helper
+/// that copies, compares or replaces them, against a vector.
+#[test]
+fn bytes_lanes_follow_a_vector() {
+    type Item = (u64, Vec<u8>, &'static str);
+    /// Three lanes in five words: each has a kind, its first word and no child.
+    static LAYOUT: [[u8; 2]; 11] = [
+        [3, 0],
+        [5, 0],
+        [1, 0],
+        [0, 0],
+        [0, 0],
+        [rows_v1::BYTES as u8, 1],
+        [0, 0],
+        [0, 0],
+        [STRING as u8, 3],
+        [0, 0],
+        [0, 0],
+    ];
+    let layout = [LAYOUT.as_ptr() as u64, 22];
+    let words = |bytes: &[u8]| match bytes {
+        [] => [0, 0],
+        bytes => [bytes.as_ptr() as u64, bytes.len() as u64],
+    };
+    let admit = |[address, count, refused]: [u64; 3]| {
+        assert_eq!(refused, 0);
+        unsafe { Block::admit(layout[0], false, [address, count]) }.unwrap()
+    };
+    let check = |block: &Block, model: &[Item]| {
+        assert_eq!(block.handle()[1] as usize, model.len());
+        for (row, (key, bytes, text)) in model.iter().enumerate() {
+            let cells = [0, 1, 2].map(|lane| block.cell(row, lane).unwrap());
+            let expected = [
+                Cell::Word(*key as i64),
+                Cell::Bytes(bytes),
+                Cell::Text(text),
+            ];
+            assert_eq!(cells, expected);
+            let mut args = block.handle().to_vec();
+            args.extend([row as u64, 1]);
+            let lent = call(rows_v1::nc_rows_bytes_v1, &args);
+            let [address, count] = words(match cells[1] {
+                Cell::Bytes(bytes) => bytes,
+                _ => unreachable!(),
+            });
+            assert_eq!(lent, [address, count, 1]);
+        }
+    };
+    let mut state = 11;
+    let mut item = |step: usize| -> Item {
+        let size = [0, 1, 7, 8, 9, 300][draw(&mut state, 6)];
+        // 0x80 and up in every position, which is never UTF-8.
+        let bytes = (0..size).map(|n| 0x80 | (step + n) as u8).collect();
+        (step as u64, bytes, WORDS[draw(&mut state, WORDS.len())])
+    };
+    let mut block = admit(call(
+        rows_v1::nc_rows_make_v1,
+        &[0, layout[0], layout[1], 0],
+    ));
+    let mut model: Vec<Item> = Vec::new();
+    let mut state = 5;
+    for step in 0..400 {
+        let new = item(step);
+        if model.len() < 3 || draw(&mut state, 3) == 0 {
+            let mut args = std::mem::ManuallyDrop::new(block).handle().to_vec();
+            args.extend([layout[0], layout[1], 0, 1]);
+            block = admit(call(rows_v1::nc_rows_grow_v1, &args));
+            let [address, count] = words(&new.1);
+            let [text, size] = words(new.2.as_bytes());
+            assert!(block.fill(model.len(), &[new.0, address, count, text, size]));
+            model.push(new);
+        } else {
+            // Replace one lane in place.
+            let row = draw(&mut state, model.len());
+            let mut args = block.handle().to_vec();
+            args.extend([row as u64, 1]);
+            args.extend(words(&new.1));
+            args.extend([5, 1]);
+            assert_eq!(call(rows_v1::nc_rows_set_bytes_v1, &args), [1]);
+            model[row].1 = new.1;
+        }
+        check(&block, &model);
+        if step % 20 != 0 {
+            continue;
+        }
+        let copy = admit(call(rows_v1::nc_rows_copy_v1, &block.handle()));
+        check(&copy, &model);
+        let same = |a: &Block, b: &Block| -> [u64; 1] {
+            call(rows_v1::nc_rows_same_v1, &[a.handle(), b.handle()].concat())
+        };
+        assert_eq!(same(&block, &copy), [1]);
+        let row = draw(&mut state, model.len());
+        let mut other = model[row].1.clone();
+        other.push(0xff);
+        let mut args = copy.handle().to_vec();
+        args.extend([row as u64, 1]);
+        args.extend(words(&other));
+        args.extend([5, 1]);
+        assert_eq!(call(rows_v1::nc_rows_set_bytes_v1, &args), [1]);
+        assert_eq!(same(&block, &copy), [0]);
+
+        let mut args = block.handle().to_vec();
+        args.extend([1, model.len() as u64]);
+        let part = admit(call(rows_v1::nc_rows_slice_v1, &args));
+        check(&part, &model[1..]);
+        let mask: Vec<u64> = (0..model.len()).map(|row| row as u64 % 2).collect();
+        let mut args = block.handle().to_vec();
+        args.extend([mask.as_ptr() as u64, mask.len() as u64]);
+        let kept = admit(call(rows_v1::nc_rows_filter_v1, &args));
+        let odd: Vec<_> = model.iter().skip(1).step_by(2).cloned().collect();
+        check(&kept, &odd);
+    }
+
+    // A table that replaces its values reclaims the bytes of the old ones.
+    let mut table = [0, 0];
+    let mut values = vec![Vec::new(); 8];
+    for step in 0..2000 {
+        let key = step % 8;
+        let args = [&table[..], &layout, &[0, 0, 0, key as u64]].concat();
+        let [address, count, row, refused] = call(rows_v1::nc_rows_place_v1, &args);
+        assert_eq!([row, refused], [key as u64, 0]);
+        table = [address, count];
+        values[key] = vec![0x80 | step as u8; 100 + key];
+        let args = [&table[..], &[row, 1], &words(&values[key]), &[5, 1]].concat();
+        assert_eq!(call(rows_v1::nc_rows_set_bytes_v1, &args), [1]);
+    }
+    let arena = unsafe { (table[0] as *const u64).add(3).read() };
+    assert!(arena < 8192, "{arena} bytes hold 828");
+    let table = unsafe { Block::admit(layout[0], true, table) }.unwrap();
+    for (row, value) in values.iter().enumerate() {
+        assert_eq!(table.cell(row, 1), Some(Cell::Bytes(value)));
+    }
+
+    // What the provider appends, starting from nothing.
+    let mut chunks = Block::collect(0, 0, std::iter::empty()).unwrap();
+    let pieces = [&b"\xff"[..], b"", b"\xc3", b"0123456789"];
+    for piece in pieces {
+        assert!(chunks.push_bytes(piece));
+    }
+    for (row, piece) in pieces.iter().enumerate() {
+        assert_eq!(chunks.cell(row, 0), Some(Cell::Bytes(piece)));
     }
 }
 

@@ -238,18 +238,6 @@ pub fn verify(root: &Path, backend: &str, tools: &Path, build: &flat::Build<'_>)
     };
     assert_eq!(codes(false).len(), 11, "{:?}", codes(false));
     assert_eq!(codes(true).len(), 5, "{:?}", codes(true));
-
-    // Reading a sequence of chunks needs Bytes inside a native collection.
-    let chunks = "use std.json (Error, Json, decodeChunks, defaults)
-main(chunks) : Seq Bytes → Result Json Error ← decodeChunks(chunks, defaults())
-";
-    let source = root.join(format!("{backend}-json-chunks.tes"));
-    fs::write(&source, chunks).unwrap();
-    let binary = root.join(format!("{backend}-json-chunks"));
-    let refused = build(backend, &source, &binary, tools).output().unwrap();
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(error.contains("cannot hold Bytes"), "{error}");
-    assert!(!refused.status.success() && !binary.exists());
 }
 
 /// Packages without the new helpers refuse only the programs that need them.
@@ -276,6 +264,47 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "utf8-lossy", &programs);
+    let missing = "does not advertise Bytes in collections";
+    let programs = [
+        (
+            "given",
+            "main(rows) : Seq Bytes → Int ← length(rows)\n",
+            "",
+            missing,
+        ),
+        (
+            "made",
+            "main(raw) : Bytes → Option (Seq (Int, Bytes)) ← Some([(1, raw)])\n",
+            "",
+            missing,
+        ),
+        // No row of the entry holds Bytes.
+        (
+            "inside",
+            "main(raw) : Bytes → Int ← fold((n, b) ↦ n + length(b), 0, [raw, raw])\n",
+            "",
+            missing,
+        ),
+        (
+            "taken",
+            "use std.fs (streamFile)\nmain(n) : Int → Result Int IOError ←\n  chunks ← takeUpTo(n, streamFile(1, \"a\"))?\n  Ok(length(chunks))\n",
+            "native-effects",
+            missing,
+        ),
+        (
+            "sent",
+            "use std.task as task\nmain(raw) : Bytes → Option Bytes ← task.scope(unit ↦ task.join(task.spawn(unit ↦ raw, [])))\n",
+            "native-tasks",
+            missing,
+        ),
+        (
+            "alone",
+            "main(raw) : Bytes → (Int, Bytes) ← (length(raw), raw)\n",
+            "",
+            "",
+        ),
+    ];
+    bytes::older_package(root, backend, tools, "bytes-rows", &programs);
 }
 
 /// Joined text with every shape of input.

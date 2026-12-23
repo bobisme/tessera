@@ -152,7 +152,7 @@ impl Lowering<'_> {
         let Op::Call(callee, args) = op else {
             return None;
         };
-        let reads = [nested.child, nested.span, access.text].contains(callee);
+        let reads = [nested.child, nested.span, access.text, nested.bytes].contains(callee);
         (reads && results[0] == value).then(|| Access {
             callee: *callee,
             rows: args[0],
@@ -226,10 +226,10 @@ impl Lowering<'_> {
         views.sort_unstable();
         views.dedup();
         // Two lookups of one key would find the same row under two names.
-        let text = self.access().text;
         let movable = |&value: &ValueId| {
             let direct = self.direct(builder, value, table);
-            direct.is_some_and(|(_, access)| access.callee == text || access.row == view.row)
+            let copied = |value| matches!(builder.ty(value), Type::TEXT | Type::BYTES);
+            direct.is_some_and(|(value, access)| copied(value) || access.row == view.row)
         };
         views.iter().all(movable).then_some(Move {
             owner,
@@ -279,17 +279,27 @@ impl Lowering<'_> {
         };
         let table = self.identity(access.rows);
         let mut names = BTreeMap::new();
-        // Texts are copied while the table is still whole. A swap ends it.
+        // Texts and bytes are copied while the table is still whole. A swap
+        // ends it.
         let mut collections = Vec::new();
         for &view in &plan.views {
             let (direct, access) = self.direct(builder, view, table).expect("a movable view");
-            if builder.ty(direct) != Type::TEXT {
+            let ty = builder.ty(direct);
+            if !matches!(ty, Type::TEXT | Type::BYTES) {
                 collections.push((direct, access));
             } else if let Entry::Vacant(name) = names.entry(direct) {
-                let copy = self.access().copy_text;
-                let text = copy.emit(builder, block, direct, metadata)?;
-                self.collection_owners.push((Type::TEXT, text));
-                name.insert(text);
+                let copied = if ty == Type::TEXT {
+                    let copy = self.access().copy_text;
+                    copy.emit(builder, block, direct, metadata)?
+                } else {
+                    let [copy, _] = self.access().bytes.expect("a program with Bytes");
+                    let copied = Op::Call(copy, vec![direct]);
+                    let copied = builder.emit(*block, copied, metadata.clone())?;
+                    guard(builder, block, copied[1], refused, metadata)?;
+                    copied[0]
+                };
+                self.collection_owners.push((ty, copied));
+                name.insert(copied);
             }
         }
         let mut lanes = Vec::new();

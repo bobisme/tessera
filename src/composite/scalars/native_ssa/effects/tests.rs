@@ -1103,12 +1103,8 @@ fn packaged_streams_cannot_repeat() {
     );
     let ordered = linked.ordered_plan().unwrap().unwrap();
     let steps = &ordered.scalar_plan().steps;
-    let is_stream = |index: usize| {
-        matches!(
-            steps[index].op,
-            ScalarOp::Stream(StreamOp::File { .. } | StreamOp::Take(_))
-        )
-    };
+    let is_stream =
+        |index: usize| matches!(steps[index].op, ScalarOp::Stream(StreamOp::File { .. }));
     let (module, entry) = ordered
         .lower_effects(false, |verified, entry| ((*verified.ssa()).clone(), entry))
         .unwrap();

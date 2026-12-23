@@ -47,6 +47,7 @@ pub const FROM_RUNES_FEATURE: &str = crate::native_ssa::launcher::flat::FROM_RUN
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
+pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
 pub const TIMESTAMP_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_FEATURE;
 pub const EXTENT_FEATURE: &str = crate::native_ssa::launcher::flat::EXTENT_FEATURE;
 pub const ARRAY_FEATURE: &str = crate::native_ssa::launcher::flat::ARRAY_FEATURE;
@@ -266,6 +267,11 @@ fn build_entry(
                 crate::native_ssa::rows::uses_places(module),
                 ROWS_GROW_FEATURE,
                 "writing rows in place",
+            ),
+            (
+                launcher.uses_byte_rows() || crate::native_ssa::rows::uses_byte_rows(module),
+                BYTE_ROWS_FEATURE,
+                "Bytes in collections",
             ),
             (
                 launcher.uses_timestamps(),

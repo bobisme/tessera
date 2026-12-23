@@ -168,6 +168,76 @@ fn take_bytes([address, len]: [u64; 2]) -> Vec<u8> {
     copy
 }
 
+/// The words before the rows of a block (`rows_v1.rs`), and the layout of one
+/// lane of bytes.
+const HEADER: usize = 6;
+static CHUNKS: [u8; 10] = [1, 0, 2, 0, 10, 0, 0, 0, 0, 0];
+
+fn words(count: usize) -> std::alloc::Layout {
+    std::alloc::Layout::array::<u64>(count).expect("rows of a test host")
+}
+
+/// Allocate a `Seq Bytes` for the program to release.
+fn own_chunks(chunks: &[Vec<u8>]) -> [u64; 2] {
+    if chunks.is_empty() {
+        return [0, 0];
+    }
+    let bytes = chunks.concat();
+    let arena_words = bytes.len().div_ceil(8);
+    unsafe {
+        let arena = if arena_words == 0 {
+            std::ptr::null_mut()
+        } else {
+            std::alloc::alloc(words(arena_words))
+        };
+        let block = std::alloc::alloc(words(HEADER + chunks.len() * 2)).cast::<u64>();
+        assert!(!block.is_null() && (arena_words == 0 || !arena.is_null()));
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), arena, bytes.len());
+        block.cast::<[u64; HEADER]>().write([
+            CHUNKS.as_ptr() as u64,
+            arena as u64,
+            bytes.len() as u64,
+            arena_words as u64 * 8,
+            chunks.len() as u64,
+            0,
+        ]);
+        let mut start = 0;
+        for (row, chunk) in chunks.iter().enumerate() {
+            let cell = block.add(HEADER + row * 2).cast::<[u64; 2]>();
+            cell.write([start, chunk.len() as u64]);
+            start += chunk.len() as u64;
+        }
+        [block as u64, chunks.len() as u64]
+    }
+}
+
+/// Take a `Seq Bytes` that the runtime allocated.
+fn take_chunks([address, count]: [u64; 2]) -> Vec<Vec<u8>> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let block = address as *mut u64;
+    unsafe {
+        let [schema, arena, _, bytes, capacity, _] = block.cast::<[u64; HEADER]>().read();
+        let rows = std::slice::from_raw_parts(block.add(HEADER).cast::<[u64; 2]>(), count as usize);
+        let chunk = |&[start, len]: &[u64; 2]| match len {
+            0 => Vec::new(),
+            len => std::slice::from_raw_parts((arena + start) as *const u8, len as usize).to_vec(),
+        };
+        let chunks = rows.iter().map(chunk).collect();
+        // A small arena lies in the block, behind the rows.
+        let room = (schema >> 48 & 0xfff) as usize;
+        let layout = words(HEADER + capacity as usize * 2 + room);
+        let inside = arena.wrapping_sub(address) < layout.size() as u64;
+        if bytes != 0 && !inside {
+            let arena_layout = std::alloc::Layout::from_size_align(bytes as usize, 8);
+            std::alloc::dealloc(arena as *mut u8, arena_layout.expect("a live arena"));
+        }
+        std::alloc::dealloc(block.cast(), layout);
+        chunks
+    }
+}
+
 struct Scope {
     slot: usize,
     step: usize,
@@ -204,13 +274,22 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         run.dispatch(transport, index, args.add(1))
     }))
     .unwrap_or_else(|_| Err(protocol("effect provider panicked").into()));
-    if transport == bridge::BYTES {
+    if matches!(transport, bridge::BYTES | bridge::CHUNKS) {
         // The empty owner of a failed call.
         unsafe { out.add(2).cast::<[u64; 2]>().write([0, 0]) };
     }
     let payload = |run: &mut Run<'_, '_, '_>, value: &Scalar| match value {
         Scalar::Bytes(bytes) if transport == bridge::BYTES => {
             unsafe { out.add(2).cast::<[u64; 2]>().write(own_bytes(bytes)) };
+            [0, 0]
+        }
+        Scalar::Seq(chunks) if transport == bridge::CHUNKS => {
+            let bytes = |chunk: &Scalar| match chunk {
+                Scalar::Bytes(bytes) => bytes.to_vec(),
+                _ => unreachable!("a stream of bytes"),
+            };
+            let chunks: Vec<_> = chunks.iter().map(bytes).collect();
+            unsafe { out.add(2).cast::<[u64; 2]>().write(own_chunks(&chunks)) };
             [0, 0]
         }
         value => run.payload(index, value),
@@ -279,9 +358,16 @@ impl Run<'_, '_, '_> {
             .ok_or_else(|| protocol("invalid native value reference"))
     }
 
+    fn stream(&self, id: u64) -> Result<Stream, ExecutionFailure> {
+        match self.value(id)? {
+            Scalar::Stream(stream) => Ok(stream.clone()),
+            _ => Err(protocol("expected a native file stream")),
+        }
+    }
+
     fn payload(&mut self, index: usize, value: &Scalar) -> [u64; 2] {
         match value {
-            Scalar::Seq(_) | Scalar::Stream(_) => [0, self.remember(value.clone())],
+            Scalar::Stream(_) => [0, self.remember(value.clone())],
             Scalar::Int(value) => [0, *value as u64],
             Scalar::Unit => [0, 0],
             _ => {
@@ -403,13 +489,6 @@ impl Run<'_, '_, '_> {
                     Err(error) => resources::provider_error(step, "readUpTo", error),
                 }
             }
-            (ScalarOp::Text(TextOp::Length, _), bridge::CONTROL) => {
-                let id = unsafe { args.add(1).read() };
-                match self.value(id)? {
-                    value @ Scalar::Seq(_) => Ok(value.length()),
-                    _ => Err(protocol("expected a native byte sequence").into()),
-                }
-            }
             (ScalarOp::Stream(StreamOp::File { .. }), bridge::TEXT_WORD) => {
                 let path = unsafe { read_text(args) }?;
                 let count = unsafe { args.add(2).read() } as i64;
@@ -420,16 +499,13 @@ impl Run<'_, '_, '_> {
                     count,
                 )?))
             }
-            (ScalarOp::Stream(StreamOp::Take(_) | StreamOp::Cancel), bridge::CONTROL) => {
-                let [_, id, bound] = unsafe { args.cast::<[u64; 3]>().read() };
-                let Scalar::Stream(stream) = self.value(id)?.clone() else {
-                    return Err(protocol("expected a native file stream").into());
-                };
-                if matches!(step.op, ScalarOp::Stream(StreamOp::Take(_))) {
-                    stream.take_file(self.source, step, bound as i64, self.provider)
-                } else {
-                    stream.cancel(step)
-                }
+            (ScalarOp::Stream(StreamOp::Take(_)), bridge::CHUNKS) => {
+                let [id, bound] = unsafe { args.cast::<[u64; 2]>().read() };
+                self.stream(id)?
+                    .take_file(self.source, step, bound as i64, self.provider)
+            }
+            (ScalarOp::Stream(StreamOp::Cancel), bridge::CONTROL) => {
+                self.stream(unsafe { args.add(1).read() })?.cancel(step)
             }
             _ => Err(protocol("native effect selector does not match its typed site").into()),
         }
@@ -513,7 +589,7 @@ pub(super) fn can_publish(kind: &Kind) -> bool {
 fn width(kind: &Kind) -> usize {
     match kind {
         Kind::Unit | Kind::Bottom => 0,
-        Kind::Bytes | Kind::String => 2,
+        Kind::Bytes | Kind::String | Kind::Seq(_) => 2,
         Kind::Result(ok, err) => 1 + width(ok) + width(err),
         Kind::Option(item) => 1 + width(item),
         Kind::Tuple(items) => items.iter().map(width).sum(),
@@ -560,7 +636,17 @@ fn decode(
                 Scalar::String(text.map_err(|_| protocol("invalid native text"))?.into())
             }
         }
-        Kind::Seq(_) => run.value(word()?)?.clone(),
+        Kind::Seq(_) => {
+            let count = words.get(start + 1).copied();
+            let count = count.ok_or_else(|| protocol("truncated native result"))?;
+            let chunks = take_chunks([word()?, count]);
+            Scalar::Seq(
+                chunks
+                    .into_iter()
+                    .map(|c| Scalar::Bytes(c.into()))
+                    .collect(),
+            )
+        }
         Kind::Option(item) => match word()? {
             0 => Scalar::Option(None),
             1 => Scalar::Option(Some(decode(item, words, &mut (start + 1), run)?.into())),

@@ -318,9 +318,12 @@ fn check_contract(
     Ok(())
 }
 
-/// Rows hold text, word spans and nested rows.
+/// Rows hold text, bytes, word spans and nested rows.
 fn within_rows(ty: &Type) -> bool {
-    matches!(*ty, Type::TEXT | Type::ROWS | Type::Buffer(Scalar::I64))
+    matches!(
+        *ty,
+        Type::TEXT | Type::BYTES | Type::ROWS | Type::Buffer(Scalar::I64)
+    )
 }
 
 fn is_buffer(ty: &Type) -> bool {

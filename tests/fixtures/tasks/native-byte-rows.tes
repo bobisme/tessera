@@ -1,0 +1,156 @@
+use std.task as task
+use std.io (printOrFail)
+use std.fs as fs
+use std.bytes as bytes
+use std.collections as c
+use std.seq as seq
+
+pub type Part ← ⟨name: String ∥ body: Bytes ∥ size: Int⟩
+pub type Tree ← Leaf(Bytes) | Node(Seq Tree)
+
+## A text without its first byte. That is malformed UTF-8 for 0, and empty
+## for 1.
+cut(k) : Int → Bytes ←
+  raw ← encodeUtf8(if k = 0 then "é" else if k = 1 then "" else f"né{k} and enough more that no copy is a short one")
+  if length(raw) = 0 then raw else slice(1, length(raw), raw)
+
+part(k) : Int → Part ← ⟨name: f"é{k}" ∥ body: cut(k) ∥ size: length(cut(k))⟩
+
+pub listed(k) : Int → Seq Bytes ← map(i ↦ cut(i), [k, 0, 1, 2])
+
+pub shapes(k) : Int → (Seq (Option Bytes), Seq (Int, Seq Bytes), Map Int Bytes, Map String (Seq Bytes), Seq Part, Tree) ←
+  rows ← listed(k)
+  full ← map(b ↦ (if length(b) = 0 then None else Some(b)), rows)
+  table ← c.mapInsert(1, cut(0), c.mapInsert(2, cut(3), c.mapInsert(1, cut(4), c.mapFromEntries([(9, cut(k))]))))
+  (full, [(k, rows), (1, slice(1, 3, rows))], table, c.groupBy(b ↦ f"{length(b)}", rows), map(part, [0, k, 3]), Node([Leaf(cut(k)), Node([Leaf(cut(0)), Node([])])]))
+
+## Equal bytes from two places, and bytes that differ.
+pub equal(k) : Int → Seq Bool ←
+  a ← listed(0)
+  b ← listed(k)
+  d ← map(part, [0, 1, 2])
+  e ← map(part, [k, 1, 2])
+  [a = b, a ≠ b, a = listed(0), [a] = [b, a], d = e, a[1] = b[1], a[0] = b[0], c.mapFromEntries([(1, cut(0)), (2, cut(k))]) = c.mapFromEntries([(2, cut(2)), (1, a[0])]), [Some(cut(k))] = [None], [None, Some(cut(3))] = [None, Some(cut(3))], seq.contains(cut(k), a)]
+
+## Growth, order by another key, slices and filters carry the bytes along.
+pub moved(k) : Int → (Seq (Int, Bytes), Seq Bytes, Seq Bytes) ←
+  all ← fold((rows, i) ↦ seq.append(rows, [(i - 7 * quotient(i, 7), cut(i - 4 * quotient(i, 4)))]), [(k, cut(k))], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+  sorted ← sortBy(row ↦ row.0, slice(k, length(all), all))
+  bodies ← map(row ↦ row.1, sorted)
+  (sorted, filter(b ↦ length(b) = 1, bodies), slice(2, 9, bodies))
+
+pub type Turn ← ⟨table: Map Int Bytes ∥ parts: Map Int Part ∥ last: Bytes ∥ total: Int⟩
+
+## Each turn replaces a value and goes on reading the one that was there.
+turn(s, i) : Turn × Int → Turn ←
+  key ← i - 3 * quotient(i, 3)
+  old ← if c.containsKey(key, s.table) then c.mapGet(key, s.table) else s.last
+  before ← if c.containsKey(key, s.parts) then c.mapGet(key, s.parts) else part(1)
+  table ← c.mapInsert(key, cut(i), s.table)
+  parts ← c.mapInsert(key, ⟨before ∥ body: old ∥ size: before.size + 1⟩, s.parts)
+  ⟨table: table ∥ parts: parts ∥ last: (if i = 5 then old else before.body) ∥ total: s.total + length(old) + length(before.body)⟩
+
+pub updated(k) : Int → (Turn, Map Int Bytes) ←
+  start ← c.mapFromEntries([(0, cut(k)), (1, cut(2))])
+  end ← fold(turn, ⟨table: start ∥ parts: c.mapFromEntries([(7, part(k))]) ∥ last: cut(0) ∥ total: k⟩, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 4])
+  (end, start)
+
+pub type Seen ← ⟨groups: Map Int (Seq Bytes) ∥ kept: Bytes⟩
+
+grown(s, i) : Seen × Int → Seen ←
+  key ← i - 2 * quotient(i, 2)
+  old ← if c.containsKey(key, s.groups) then c.mapGet(key, s.groups) else [s.kept]
+  first ← old[0]
+  ⟨groups: c.mapInsert(key, seq.append(old, [cut(i), first]), s.groups) ∥ kept: (if i = 3 then first else s.kept)⟩
+
+## A sequence of bytes that grows in place inside a table.
+pub nested(k) : Int → Seen ← fold(grown, ⟨groups: c.mapFromEntries([(5, listed(k))]) ∥ kept: cut(k)⟩, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+pub type Log ← ⟨body: Bytes ∥ notes: Seq Bytes ∥ sizes: Seq Int⟩
+pub type Logs ← ⟨logs: Map Int Log ∥ last: Bytes⟩
+
+noted(s, i) : Logs × Int → Logs ←
+  key ← i - 2 * quotient(i, 2)
+  old ← c.mapGet(key, s.logs)
+  log ← ⟨body: (if i = 4 then old.body else cut(i)) ∥ notes: seq.append(old.notes, [cut(i + 1)]) ∥ sizes: seq.append(old.sizes, [length(old.body)])⟩
+  ⟨logs: c.mapInsert(key, log, s.logs) ∥ last: old.body⟩
+
+## Collections grow in a row whose old bytes are read afterwards.
+pub logged(k) : Int → Logs ←
+  log ← ⟨body: cut(k) ∥ notes: [cut(0)] ∥ sizes: [k]⟩
+  fold(noted, ⟨logs: c.mapFromEntries([(0, log), (1, log)]) ∥ last: cut(k)⟩, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+textOf(b) : Bytes → String ←
+  match decodeUtf8(b)
+    Ok(text) → f"ok {text}"
+    Err(_) → "malformed"
+
+## Views of a row: elements, slices, texts and joined bytes.
+pub read(k) : Int → (Seq String, Seq String, Int, Seq Bytes, Bytes) ←
+  rows ← listed(k)
+  joined ← fold((all, b) ↦ appended(all, b), encodeUtf8(""), rows)
+  texts ← ["é", "", f"n{k}"]
+  (map(textOf, rows), map(b ↦ decodeUtf8Lossy(b), rows), fold((n, b) ↦ (if length(b) = 0 then n else n + b[length(b) - 1]), k, rows), map(t ↦ encodeUtf8(t), texts), joined)
+
+appended(left, right) : Bytes × Bytes → Bytes ←
+  match joined(left, right)
+    Ok(all) → all
+    Err(_) → right
+
+joined(left, right) : Bytes × Bytes → Result Bytes bytes.Error ←
+  all ← bytes.append(bytes.append(bytes.builder(1000)?, left)?, right)?
+  Ok(bytes.finish(all))
+
+pub sized(xs) : Seq Bytes → (Seq Bytes, Int) ← (xs, fold((n, b) ↦ n + length(b), 0, xs))
+
+## A stream is taken into an ordinary sequence of bytes.
+pub taken(k) : Int → Result (Seq Bytes, Seq (Int, Bytes), Int, Bool) IOError ←
+  _ ← printOrFail("taking")
+  chunks ← takeUpTo(k, fs.streamFile(2, "data"))?
+  again ← takeUpTo(9, fs.streamFile(2, "data"))?
+  Ok((chunks, map(b ↦ (length(b), b), again), fold((n, b) ↦ 10 * n + length(b), 0, seq.append(chunks, again)), chunks = again))
+
+item(k, x) : Int × Int → Result Bytes IOError ←
+  _ ← task.yield()
+  read ← fs.tryReadBytes((if x = k then "absent" else "data"), 9)?
+  _ ← task.yield()
+  Ok(if x = 1 then read else if x = 4 then slice(quotient(9, 5 - k), length(read), read) else cut(x))
+
+## Results of a group, of which one can fail the program.
+pub grouped(k) : Int → Seq (Result Bytes IOError) ←
+  _ ← printOrFail("grouped")
+  task.mapConcurrent(2, x ↦ item(k, x), [0, 1, 2, 3, 0, 4], ["fs.read"])
+
+rows(sender, unit) ←
+  own ← task.mapConcurrent(2, x ↦ item(9, x), [0, 1, 2, 3], ["fs.read"])
+  _ ← discard(task.send(sender, own))
+  _ ← discard(task.send(sender, slice(1, 3, own)))
+  _ ← printOrFail("sent both")
+  own
+
+waiting(k, unit) ←
+  c ← task.channel(1, [item(9, 3)])
+  t ← task.spawn(rows(c.sender), ["fs.read", "io.stdout"])
+  _ ← fold((n, i) ↦ yielded(n), 0, [1, 2, 3, 4, 5, 6, 7])
+  _ ← (if k = 0 then task.cancel(t) else ())
+  first ← (if k = 1 then None else task.receive(c.receiver))
+  _ ← (if k = 2 then task.cancel(t) else ())
+  _ ← (if k = 3 then task.closeReceive(c.receiver) else ())
+  second ← (if k = 4 then task.receive(c.receiver) else None)
+  _ ← (if k = 1 then task.cancel(t) else ())
+  (first, second, task.join(t))
+
+yielded(n) ←
+  _ ← task.yield()
+  n
+
+## A group whose task is cancelled before, at and after its first message.
+pub cancelled(k) : Int → (Option (Seq (Result Bytes IOError)), Option (Seq (Result Bytes IOError)), Option (Seq (Result Bytes IOError))) ← task.scope(waiting(k))
+
+plain(k, unit) : Int × () → (Bytes, Seq Bytes) ← (cut(k), task.mapConcurrent(2, x ↦ cut(x), [k, 0, 3], []))
+
+## Bytes and rows of them as results and captures of tasks.
+pub both(k) : Int → (Bool, Bytes, Seq Bytes) ←
+  a ← task.both(plain(k), plain(0), [])
+  b ← task.scope(unit ↦ getOr(task.join(task.spawn(unit ↦ (a.0, a.1), [])), a))
+  (b = a, b.0.0, b.1.1)

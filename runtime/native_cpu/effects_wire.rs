@@ -24,6 +24,8 @@ pub(crate) const GIVE: u64 = 9;
 pub(crate) const TAKE: u64 = 10;
 /// The rights of the next task in; two status words out.
 pub(crate) const RIGHTS: u64 = 11;
+/// A stream and a bound in; two status words and an owner of rows out.
+pub(crate) const CHUNKS: u64 = 12;
 
 /// The phase of [`CONTROL`] that no operation owns: a source step.
 pub(crate) const STEP: u64 = 2;

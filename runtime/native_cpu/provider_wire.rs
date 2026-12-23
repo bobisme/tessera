@@ -97,8 +97,7 @@ pub(crate) enum Op {
     StreamFile,
     TakeUpTo,
     CancelStream,
-    Length,
-    Args,
+    Args = 12,
     Decode,
     Scope,
     Spawn,
@@ -245,7 +244,6 @@ impl Op {
             StreamFile,
             TakeUpTo,
             CancelStream,
-            Length,
             Args,
             Decode,
             Scope,
@@ -269,7 +267,7 @@ impl Op {
     /// Whether a success returns a handle into the invocation's table. Such
     /// a site runs at most once.
     pub(crate) fn makes_handle(self) -> bool {
-        matches!(self, Self::StreamFile | Self::TakeUpTo)
+        matches!(self, Self::StreamFile)
     }
 
     /// Whether this is one provider call that leaves nothing open. Only these

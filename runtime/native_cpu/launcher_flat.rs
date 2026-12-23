@@ -325,6 +325,7 @@ fn describe_lanes(layout: &Layout<'_>, lanes: &mut Vec<Lane>, entries: &mut Vec<
         layout => layout.lanes(&mut |kind| {
             lanes.push(match kind {
                 Some(Kind::Scalar(wire::Kind::String)) => Lane::Text,
+                Some(Kind::Bytes) => Lane::Bytes,
                 Some(Kind::Scalar(wire::Kind::F32)) => Lane::F32,
                 Some(Kind::Scalar(wire::Kind::F64)) => Lane::F64,
                 Some(Kind::Rows(container, key, value)) => {
@@ -843,7 +844,7 @@ fn admit(kind: Kind, value: &Value, args: &mut Vec<u64>, spans: &mut Inputs) -> 
         }
         Kind::Rune => args.push(match cell(RowField::Rune, value)? {
             Cell::Word(rune) => rune as u64,
-            Cell::Text(_) => return Err(expected()),
+            _ => return Err(expected()),
         }),
         Kind::Bytes => {
             let byte = |item: &Value| u8::try_from(item.as_u64()?).ok();
@@ -1433,7 +1434,7 @@ fn render_row<'a>(
     let lanes: Vec<_> = rows
         .lanes(row)
         .map(|(kind, words)| match kind {
-            rows_v1::STRING => Leaf::Text(words),
+            rows_v1::STRING | rows_v1::BYTES => Leaf::Text(words),
             rows_v1::SPAN => Leaf::Span(words),
             rows_v1::SEQUENCE | rows_v1::INDEXED => Leaf::Rows(words),
             rows_v1::ERROR if words[0] != 0 => Leaf::Shown(show(Kind::IoError, words[0])),

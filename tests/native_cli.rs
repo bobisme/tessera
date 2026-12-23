@@ -500,7 +500,8 @@ on_each_backend! {
     task_error_lifetimes,
     task_error_reports,
     task_error_rows,
-    task_error_refusals,
+    task_byte_rows,
+    byte_chunks,
     task_pipes,
     task_reserve,
     task_exhausted_output,
@@ -889,9 +890,14 @@ fn task_error_rows(packaged: &Packaged, backend: &str, path: &Path) {
     task_errors::rows(packaged.root(), build);
 }
 
-fn task_error_refusals(packaged: &Packaged, backend: &str, path: &Path) {
+fn task_byte_rows(packaged: &Packaged, backend: &str, path: &Path) {
     let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
-    task_errors::refused(packaged.root(), build);
+    task_errors::bytes(packaged.root(), build);
+}
+
+fn byte_chunks(packaged: &Packaged, backend: &str, path: &Path) {
+    let build = |source: &Path, dest: &Path| packaged.build(backend, source, dest, path);
+    task_errors::chunks(packaged.root(), build);
 }
 
 fn task_pipes(packaged: &Packaged, backend: &str, path: &Path) {

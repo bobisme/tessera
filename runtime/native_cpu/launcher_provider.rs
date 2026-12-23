@@ -5,7 +5,7 @@
 //! which checks the task's stack and rights before the grants.
 use super::bytes_v1;
 use super::effects_wire::{
-    ARGUMENTS, BYTES, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, STEP, TAKE, TEXT,
+    ARGUMENTS, BYTES, CHUNKS, CONTROL, Context, DECODE, ERROR_TEXT, GIVE, RIGHTS, STEP, TAKE, TEXT,
     TEXT_WORD,
 };
 use super::io_errors::{LIMIT, Words, full, place};
@@ -457,7 +457,6 @@ struct Stream {
 /// Values behind an SSA handle. A stream's move cell empties once.
 enum Value {
     Freed,
-    Chunks(Vec<Vec<u8>>),
     Stream(Option<Stream>),
 }
 
@@ -577,10 +576,6 @@ impl Host for Invocation {
     fn show(&self, kind: Kind, word: u64) -> Option<String> {
         match kind {
             Kind::IoError => Some(self.failure(word)?.error.to_string()),
-            Kind::Chunks => match &self.values[handle(word, self.values.len())?] {
-                Value::Chunks(chunks) => Some(format!("{chunks:?}")),
-                _ => None,
-            },
             _ => None,
         }
     }
@@ -847,14 +842,6 @@ impl Invocation {
                     .map(Success::Value)
                     .ok_or_else(invalid)
             }
-            (Op::Length, CONTROL) => {
-                let id = unsafe { args.add(1).read() };
-                let id = handle(id, values.len()).ok_or_else(invalid)?;
-                match &values[id] {
-                    Value::Chunks(chunks) => Ok(Success::Word(chunks.len() as u64)),
-                    Value::Stream(_) | Value::Freed => Err(invalid()),
-                }
-            }
             (Op::StreamFile, TEXT_WORD) => {
                 let path = unsafe { read_text(args) }.ok_or_else(invalid)?;
                 let count = unsafe { args.add(2).read() } as i64;
@@ -869,20 +856,18 @@ impl Invocation {
                 };
                 remember(values, Value::Stream(Some(stream)))
             }
-            (op @ (Op::TakeUpTo | Op::CancelStream), CONTROL) => {
-                let [_, id, bound] = unsafe { args.cast::<[u64; 3]>().read() };
-                let id = handle(id, values.len()).ok_or_else(invalid)?;
-                let Value::Stream(cell) = &mut values[id] else {
-                    return Err(invalid());
-                };
-                if op == Op::CancelStream {
-                    cell.take().ok_or_else(|| check(current, 0))?;
-                    return Ok(Success::Word(0));
-                }
+            (Op::CancelStream, CONTROL) => {
+                let cell = stream(values, unsafe { args.add(1).read() })?;
+                cell.take().ok_or_else(|| check(current, 0))?;
+                Ok(Success::Word(0))
+            }
+            (Op::TakeUpTo, CHUNKS) => {
+                let [id, bound] = unsafe { args.cast::<[u64; 2]>().read() };
+                let cell = stream(values, id)?;
                 let bound = usize::try_from(bound as i64).map_err(|_| check(current, 0))?;
                 let stream = cell.take().ok_or_else(|| check(current, 1))?;
                 let chunks = take(host, packages, sites, &stream, bound)?;
-                remember(values, Value::Chunks(chunks))
+                Ok(Success::Value(ManuallyDrop::new(chunks).handle()))
             }
             _ => Err(invalid()),
         }
@@ -897,27 +882,41 @@ enum Success {
     Both((u64, [u64; 2])),
 }
 
-/// Pull at most `bound` chunks. The file opens on the first pull and is
-/// finalized before this returns, whether or not a pull failed.
+/// The move cell of a stream.
+fn stream(values: &mut [Value], id: u64) -> Result<&mut Option<Stream>, Exit> {
+    let id = handle(id, values.len()).ok_or_else(invalid)?;
+    match &mut values[id] {
+        Value::Stream(cell) => Ok(cell),
+        Value::Freed => Err(invalid()),
+    }
+}
+
+/// Pull at most `bound` chunks into a `Seq Bytes`. The file opens on the first
+/// pull and is finalized before this returns, whether or not a pull failed.
 fn take(
     host: &mut Bindings,
     packages: &[Vec<&[u8]>],
     sites: &Sites,
     stream: &Stream,
     bound: usize,
-) -> Result<Vec<Vec<u8>>, Exit> {
+) -> Result<Block, Exit> {
+    let mut chunks = Block::allocate(0, 0).expect("an empty block needs no memory");
     if bound == 0 {
-        return Ok(Vec::new());
+        return Ok(chunks);
     }
     let mut file = host
         .open(packages, &stream.path)
         .map_err(|error| IoFailure::at(stream.site, 0, error))?;
-    let mut chunks = Vec::new();
     let mut outcome = Ok(());
-    while chunks.len() < bound {
+    while chunks.rows().len() < bound {
         match file.read_up_to(stream.count) {
             Ok(chunk) if chunk.is_empty() => break,
-            Ok(chunk) => chunks.push(chunk),
+            Ok(chunk) => {
+                if !chunks.push_bytes(&chunk) {
+                    // The interpreter's copy also ends the process.
+                    std::alloc::handle_alloc_error(std::alloc::Layout::for_value(&*chunk));
+                }
+            }
             Err(error) => {
                 outcome = Err(IoFailure::at(stream.site, 1, modeled(error)).into());
                 break;
@@ -1037,7 +1036,7 @@ unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u
         // The other transports declare two result words.
         if matches!(
             transport,
-            BYTES | ARGUMENTS | DECODE | ERROR_TEXT | GIVE | TAKE
+            BYTES | ARGUMENTS | CHUNKS | DECODE | ERROR_TEXT | GIVE | TAKE
         ) {
             out.add(2).cast::<[u64; 2]>().write([address, len]);
         }

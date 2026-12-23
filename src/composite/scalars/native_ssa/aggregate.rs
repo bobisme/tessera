@@ -175,7 +175,7 @@ impl Shape {
             _ if matches!(leaves, Leaves::Spans { tables, .. } if super::sequence::is_span(kind, tables)) => {
                 Self::Leaf(super::sequence::BUFFER)
             }
-            _ if host && super::effects::held(kind) => Self::Handle,
+            _ if host && super::effects::file_stream(kind) => Self::Handle,
             // Row-major cells, then the extents.
             kind if values && let Some((cell, extents)) = super::matrices::parts(kind) => {
                 let mut lanes = vec![child(&super::matrices::cells(cell))?];

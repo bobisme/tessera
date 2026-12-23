@@ -127,23 +127,10 @@ impl Lowering<'_> {
                 aborted(builder, block, status, failure, metadata)?;
                 Ok(vec![status, text, error])
             }
-            Action::Control {
-                control, failure, ..
-            }
-            | Action::Measure { control, failure } => {
-                let extra = match op {
-                    Action::Control { extra, .. } => extra,
-                    _ => None,
-                };
+            Action::Control { control, failure } => {
                 let site = integer(builder, *block, index, metadata)?;
                 let zero = integer(builder, *block, 0, metadata)?;
-                let args = vec![
-                    context,
-                    site,
-                    zero,
-                    self.value(source),
-                    extra.map_or(zero, |slot| self.value(slot)),
-                ];
+                let args = vec![context, site, zero, self.value(source), zero];
                 let [status, payload] =
                     call(builder, block, Op::Call(control, args), failure, metadata)?;
                 if matches!(shape, Shape::Tagged(_)) {

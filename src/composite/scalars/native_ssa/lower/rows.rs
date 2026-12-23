@@ -398,6 +398,7 @@ impl<'a> Lowering<'a> {
                 Type::F32 => self.nested().f32,
                 Type::F64 => self.nested().f64,
                 BUFFER => self.nested().span,
+                Type::BYTES => self.nested().bytes,
                 _ => access.word,
             };
             let place = places[position];
@@ -464,6 +465,7 @@ impl<'a> Lowering<'a> {
                 Type::TEXT => (access.set_text, refused),
                 Type::ROWS => (self.nested().set_child, refused),
                 BUFFER => (self.nested().set_span, refused),
+                Type::BYTES => (self.nested().set_bytes, refused),
                 Type::F32 => (self.nested().set_f32, invalid),
                 Type::F64 => (self.nested().set_f64, invalid),
                 _ => (access.set_word, invalid),
@@ -478,7 +480,8 @@ impl<'a> Lowering<'a> {
             let place = places[position];
             let position = int(builder, *block, position as i64, metadata)?;
             let mut args = vec![output, at, position, value];
-            if ty == Type::TEXT || !matches!(ty, Type::Buffer(_)) {
+            // The helpers of collections look up the lane.
+            if !matches!(ty, Type::ROWS | BUFFER) {
                 for word in place {
                     args.push(int(builder, *block, word, metadata)?);
                 }

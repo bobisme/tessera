@@ -1,7 +1,7 @@
 //! Opt-in ordered host calls from typed scalar plans. All authority and
 //! provider behavior remain in the production `OrderedPlan`/`EffectBindings`.
 use super::{
-    super::{HostOp, TextOp, streams::StreamOp},
+    super::{HostOp, streams::StreamOp},
     *,
 };
 use crate::modules::{EffectBindings, OrderedPlan, ProcessOp};
@@ -65,19 +65,13 @@ pub(super) enum Action {
     Control {
         control: FunctionId,
         failure: SiteId,
-        extra: Option<usize>,
-    },
-    /// The length of a byte sequence held by the invocation.
-    Measure {
-        control: FunctionId,
-        failure: SiteId,
     },
 }
 
 impl Action {
-    /// Whether the call neither reaches a provider nor consumes a stream.
+    /// Whether the call does not reach a provider.
     pub(super) fn is_pure(self) -> bool {
-        matches!(self, Self::Measure { .. } | Self::Decode { .. })
+        matches!(self, Self::Decode { .. })
     }
 }
 
@@ -90,6 +84,7 @@ pub(super) enum Helper {
     TextBytes,
     Bytes,
     Arguments,
+    Chunks,
     Decode,
     ErrorText,
     /// Hand over the captured values of a task, or a message.
@@ -100,7 +95,7 @@ pub(super) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -108,6 +103,7 @@ impl Helper {
         Self::TextBytes,
         Self::Bytes,
         Self::Arguments,
+        Self::Chunks,
         Self::Decode,
         Self::ErrorText,
         Self::Give,
@@ -129,6 +125,11 @@ impl Helper {
                 Some((Type::BYTES, crate::native_ssa::bytes::OWNED)),
             ),
             Self::Arguments => ("nc_effect_args_v1", &[], Some((Type::ROWS, rows::OWNED))),
+            Self::Chunks => (
+                "nc_effect_chunks_v1",
+                &[WORD; 2],
+                Some((Type::ROWS, rows::OWNED)),
+            ),
             // The text borrows from the argument, or is empty on failure.
             Self::Decode => (
                 "nc_effect_decode_v1",
@@ -333,17 +334,15 @@ impl<'a> EffectPlan<'a> {
             ScalarOp::Stream(StreamOp::File { count }) if text => {
                 host(Helper::TextWord, Some(count), false, module, contracts)?
             }
-            ScalarOp::Stream(StreamOp::Take(bound)) if file_stream(input) => Action::Control {
-                control: Helper::Control.declare(module, contracts)?,
+            ScalarOp::Stream(StreamOp::Take(bound)) if file_stream(input) => Action::Acquire {
+                function: Helper::Chunks.declare(module, contracts)?,
+                args: [Some(step.src), Some(bound)],
+                owner: Type::ROWS,
+                scoped: false,
+                modeled: true,
                 failure: site(module)?,
-                extra: Some(bound),
             },
             ScalarOp::Stream(StreamOp::Cancel) if file_stream(input) => Action::Control {
-                control: Helper::Control.declare(module, contracts)?,
-                failure: site(module)?,
-                extra: None,
-            },
-            ScalarOp::Text(TextOp::Length, _) if byte_sequence(input) => Action::Measure {
                 control: Helper::Control.declare(module, contracts)?,
                 failure: site(module)?,
             },
@@ -367,11 +366,7 @@ pub(super) fn error_text(
     ))
 }
 
-/// Values that stay in the invocation, behind a handle.
-pub(super) fn held(kind: &Kind) -> bool {
-    file_stream(kind) || byte_sequence(kind)
-}
-
+/// Streams stay in the invocation, behind a handle.
 pub(super) fn file_stream(kind: &Kind) -> bool {
     matches!(kind, Kind::Stream(item, error) if **item == Kind::Bytes && **error == Kind::IoError)
 }

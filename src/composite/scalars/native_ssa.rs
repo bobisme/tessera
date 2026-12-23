@@ -322,7 +322,6 @@ impl Plan {
                 if with_sequence
                     && !with_rows
                     && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_))
-                    && !(host.is_some() && effects::held(kind))
                 {
                     return Err(COLLECTIONS);
                 }

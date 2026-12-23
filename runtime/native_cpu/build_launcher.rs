@@ -22,7 +22,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_rows_order_v1,-u,nc_rows_order_span_v1,-u,nc_rows_pick_v1,-u,nc_rows_pick_span_v1,-u,nc_rows_sort_v1,-u,nc_rows_sort_span_v1",
     "-Wl,-u,nc_rows_span_v1,-u,nc_rows_f32_v1,-u,nc_rows_f64_v1,-u,nc_rows_set_span_v1,-u,nc_rows_set_f32_v1",
     "-Wl,-u,nc_rows_remove_v1,-u,nc_rows_flatten_v1,-u,nc_rows_flatten_span_v1,-u,nc_rows_group_v1,-u,nc_rows_group_i64_v1",
-    "-Wl,-u,nc_rows_make_v1,-u,nc_rows_child_v1,-u,nc_rows_set_child_v1,-u,nc_rows_extend_v1,-u,nc_rows_place_v1,-u,nc_rows_swap_v1,-u,nc_rows_swap_span_v1",
+    "-Wl,-u,nc_rows_make_v1,-u,nc_rows_child_v1,-u,nc_rows_set_child_v1,-u,nc_rows_extend_v1,-u,nc_rows_place_v1,-u,nc_rows_swap_v1,-u,nc_rows_swap_span_v1,-u,nc_rows_bytes_v1,-u,nc_rows_set_bytes_v1",
     "-Wl,-u,nc_rows_filter_v1,-u,nc_rows_sorted_v1,-u,nc_rows_from_i64_v1,-u,nc_rows_to_i64_v1,-u,nc_rows_frequencies_i64_v1",
     "-Wl,-u,nc_utf8_trim_v1,-u,nc_utf8_to_f64_v1,-u,nc_warn_inexact_v1,-u,nc_utf8_offsets_v1,-u,nc_rows_split_v1,-u,nc_rows_concat_v1,-u,nc_rows_format_i64_v1",
     "-Wl,-u,nc_rows_format_bool_v1,-u,nc_rows_format_rune_v1,-u,nc_rows_format_f32_v1,-u,nc_rows_format_f64_v1,-u,nc_rows_same_v1,-u,nc_seq_i64_same_v1",
@@ -32,7 +32,7 @@ pub(crate) const ROOTS: &[&str] = &[
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1",
-    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1",
+    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1",
 ];
 

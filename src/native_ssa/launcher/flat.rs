@@ -13,11 +13,11 @@ pub(super) mod metadata;
 use crate::composite::scalars::DynamicFailure as Dynamic;
 use metadata::Detail;
 pub(crate) use metadata::{
-    ARRAY_FEATURE, BUILDER_FEATURE, BYTES_FEATURE, Case, Container, EXTENT_FEATURE, FAILURE_LANES,
-    FAILURE_WORDS, FEATURE, FROM_RUNES_FEATURE, HOLE, Kind, LOSSY_FEATURE, MAX_FIELDS,
-    MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField, SHAPE_FEATURE,
-    STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE, TOKENS_FEATURE,
-    VALUES_FEATURE, Value, descriptor, fill,
+    ARRAY_FEATURE, BUILDER_FEATURE, BYTE_ROWS_FEATURE, BYTES_FEATURE, Case, Container,
+    EXTENT_FEATURE, FAILURE_LANES, FAILURE_WORDS, FEATURE, FROM_RUNES_FEATURE, HOLE, Kind,
+    LOSSY_FEATURE, MAX_FIELDS, MOVES_FEATURE, NESTED_FEATURE, Output, ROWS_GROW_FEATURE, RowField,
+    SHAPE_FEATURE, STRUCTURED_FEATURE, TEXT_EXTEND_FEATURE, TEXT_FEATURE, TIMESTAMP_FEATURE,
+    TOKENS_FEATURE, VALUES_FEATURE, Value, descriptor, fill,
 };
 
 pub(crate) fn admitted(
@@ -37,7 +37,7 @@ fn abi(kind: Kind) -> Type {
         Kind::Scalar(wire::Kind::F64) => Type::F64,
         Kind::Scalar(wire::Kind::Bool) => Type::BOOL,
         Kind::Scalar(wire::Kind::String) => Type::TEXT,
-        Kind::Rune | Kind::IoError | Kind::Chunks | Kind::Utf8Error | Kind::Timestamp => Type::I64,
+        Kind::Rune | Kind::IoError | Kind::Utf8Error | Kind::Timestamp => Type::I64,
         Kind::Bytes => Type::BYTES,
         Kind::Rows(..) | Kind::Nested(_) => Type::ROWS,
         _ => sequence::BUFFER,
@@ -99,6 +99,11 @@ impl Launcher {
 
     pub(crate) fn uses_flat_values(&self) -> bool {
         self.flat_metadata().is_some_and(|flat| flat.needs_values())
+    }
+
+    pub(crate) fn uses_byte_rows(&self) -> bool {
+        self.flat_metadata()
+            .is_some_and(|flat| flat.needs_byte_rows())
     }
 
     pub(crate) fn uses_flat_nested(&self) -> bool {
@@ -281,9 +286,7 @@ impl Launcher {
         };
         let [argument, result_needs] = flat.needs_host();
         if argument || result_needs && provider.is_none() {
-            return Err(unsupported(
-                "only an effect makes Seq Bytes and IOError values",
-            ));
+            return Err(unsupported("only an effect makes IOError values"));
         }
         let host_effects = provider
             .map(|(payload, slots)| {

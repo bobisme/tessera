@@ -338,7 +338,7 @@ pub(super) fn operation<'a>(
                 .map(|(ty, lane)| {
                     Ok(match ty {
                         _ if lane == Lane::Handle => {
-                            return Err(refuse("streams and Seq Bytes values are not compared"));
+                            return Err(refuse("streams are not compared"));
                         }
                         _ if lane == Lane::Error => Same::Error,
                         Type::BYTES => Same::Buffer(

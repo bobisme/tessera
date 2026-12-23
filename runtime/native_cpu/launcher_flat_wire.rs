@@ -43,6 +43,8 @@ pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 pub const EXTENT_FEATURE: &str = "named-extents";
 /// Rank-one arrays in arguments whose elements are not Int.
 pub const ARRAY_FEATURE: &str = "flat-dense";
+/// Bytes in the rows of a collection, and `takeUpTo`, which makes them.
+pub const BYTE_ROWS_FEATURE: &str = "bytes-rows";
 /// Arrays of rank two to eight on either side of an entry, and
 /// [`Detail::Holes`], whose record is longer than that of an earlier launcher.
 pub const SHAPE_FEATURE: &str = "flat-shapes";
@@ -62,7 +64,6 @@ const RUNE: u8 = 14;
 /// Results of an entry with effects.
 const BYTES: u8 = 15;
 const IO_ERROR: u8 = 16;
-const CHUNKS: u8 = 17;
 const UTF8_ERROR: u8 = 18;
 const TIMESTAMP: u8 = 19;
 /// Introduces a general layout, or marks an argument that has one.
@@ -139,8 +140,6 @@ pub enum Kind {
     Bytes,
     /// An I/O failure interned by the invocation.
     IoError,
-    /// A byte sequence held by the invocation.
-    Chunks,
     /// The offset of the first invalid byte.
     Utf8Error,
     /// Nanoseconds since the Unix epoch.
@@ -161,7 +160,6 @@ impl Kind {
             Self::Nested(_) => COLLECTION,
             Self::Bytes => BYTES,
             Self::IoError => IO_ERROR,
-            Self::Chunks => CHUNKS,
             Self::Utf8Error => UTF8_ERROR,
             Self::Timestamp => TIMESTAMP,
             Self::Rows(container, key, value) => {
@@ -179,7 +177,6 @@ impl Kind {
             MASK => Self::Mask,
             BYTES => Self::Bytes,
             IO_ERROR => Self::IoError,
-            CHUNKS => Self::Chunks,
             UTF8_ERROR => Self::Utf8Error,
             TIMESTAMP => Self::Timestamp,
             _ if tag & 0xc0 == ROWS => {
@@ -225,7 +222,6 @@ impl Kind {
             Self::Nested(_) => "Seq",
             Self::Bytes => "Bytes",
             Self::IoError => "IOError",
-            Self::Chunks => "Seq Bytes",
             Self::Utf8Error => "Utf8Error",
             Self::Timestamp => "Timestamp",
         })
@@ -249,7 +245,7 @@ impl Kind {
 
     /// Whether only an invocation with effects makes this value.
     pub fn needs_host(self) -> bool {
-        matches!(self, Self::IoError | Self::Chunks)
+        matches!(self, Self::IoError)
     }
 
     /// Whether only a launcher with [`TEXT_FEATURE`] decodes this tag.
@@ -260,7 +256,7 @@ impl Kind {
     pub fn words(self) -> usize {
         match self {
             Self::Scalar(kind) if !matches!(kind, wire::Kind::String) => 1,
-            Self::Rune | Self::IoError | Self::Chunks | Self::Utf8Error | Self::Timestamp => 1,
+            Self::Rune | Self::IoError | Self::Utf8Error | Self::Timestamp => 1,
             _ => 2,
         }
     }
@@ -981,6 +977,19 @@ impl<'a> Metadata<'a> {
         self.params.iter().any(|value| value.any(named))
     }
 
+    /// Whether a launcher without [`BYTE_ROWS_FEATURE`] would misread it.
+    pub fn needs_byte_rows(&self) -> bool {
+        let rows = |value: &Value<'_>| {
+            let Value::Collection(_, item) = value else {
+                return false;
+            };
+            let mut found = false;
+            item.lanes(&mut |kind| found |= kind == Some(Kind::Bytes));
+            found
+        };
+        (self.params.iter().chain(self.result.values())).any(|value| value.any(rows))
+    }
+
     /// Whether a launcher without [`ARRAY_FEATURE`] would reject it.
     pub fn needs_arrays(&self) -> bool {
         let array = |value: &Value<'_>| matches!(value, Value::Array(..));
@@ -1065,6 +1074,7 @@ pub mod descriptor {
         Span,
         /// The word of an I/O failure (`io_errors.rs`).
         Error,
+        Bytes,
         /// Whether the rows are a table, and their layout.
         Rows(bool, Child),
     }
@@ -1080,6 +1090,7 @@ pub mod descriptor {
                 Self::Rows(false, _) => 7,
                 Self::Rows(true, _) => 8,
                 Self::Error => 9,
+                Self::Bytes => 10,
             }
         }
 

@@ -189,70 +189,185 @@ pub(super) fn rows(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     success(&outputs[3]);
 }
 
-/// Bytes stay outside collections and tasks. The same row is refused with the
-/// reason of its use, whichever use comes first.
-pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
-    const COLLECTION: &str = "native collections cannot hold Bytes or streams";
-    const CROSSING: &str = "Bytes and streams cannot pass between native tasks";
-    const HEAD: &str = r#"use std.task as task
-use std.fs as fs
+/// Bytes in collections and tasks: malformed and empty ones, printed, compared,
+/// grown, and replaced while an older view is read.
+pub(super) fn bytes(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const SOURCE: &str = "tests/fixtures/tasks/native-byte-rows.tes";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE);
+    let files = Files::new(root);
+    let inputs = [0, 1, 2, 3, 4, 5];
+    let run = |entry: &str| {
+        let app = built(root, &source, entry, &build);
+        files.outputs(&app, &source, entry, &inputs)
+    };
+    let pure = |entry: &str| {
+        let app = root.join(format!("bytes-{entry}"));
+        let only = ["--only", entry];
+        success(&build(&source, &app).args(only).output().unwrap());
+        inputs.map(|k| compare(&app, &source, &only, &[], &k.to_string()))
+    };
+    assert!(text(&pure("listed")[1]).starts_with("⟨result: [[], [169], [], [195, 169, "));
+    for entry in ["shapes", "moved", "updated", "nested", "logged", "read"] {
+        success(&pure(entry)[0]);
+    }
+    let app = root.join("both-rows");
+    let only = ["--only", "both"];
+    let mut command = build(&source, &app);
+    success(&command.args(only).arg("--native-tasks").output().unwrap());
+    for k in inputs {
+        success(&compare(&app, &source, &only, &[], &k.to_string()));
+    }
+    let equal = pure("equal");
+    assert_eq!(
+        text(&equal[0]),
+        "⟨result: [true, false, true, false, true, true, true, false, false, true, true]⟩\n"
+    );
+    assert_ne!(text(&equal[1]), text(&equal[0]));
 
-type Read ← (Int, Result Bytes IOError)
+    // `hello` and a line feed, in pieces of two bytes.
+    let taken = run("taken");
+    assert!(text(&taken[2]).starts_with("taking\n⟨result: Ok(([[104, 101], [108, 108]], "));
+    assert!(text(&taken[0]).starts_with("taking\n⟨result: Ok(([], [(2, [104, 101]), "));
 
-pair(k) : Int → Read ← (k, fs.tryReadBytes("a", k))
+    let grouped = run("grouped");
+    assert!(text(&grouped[0]).starts_with("grouped\n⟨result: [Err(NotFound), Ok([104, "));
+    assert_eq!(failure(&grouped[5])["class"], "arithmetic");
+    let cancelled = run("cancelled");
+    assert!(text(&cancelled[4]).contains("Some([Ok([104, "));
 
-cross(n, e, unit) ← task.join(task.spawn(unit ↦ (n, e), []))
+    // Bytes in arguments, of which one is no byte.
+    let app = root.join("sized-rows");
+    let entry = ["--only", "sized"];
+    success(&build(&source, &app).args(entry).output().unwrap());
+    let sized = |input| compare(&app, &source, &entry, &[], input);
+    assert_eq!(
+        text(&sized("[[[195,255],[],[1]]]")),
+        "⟨result: ([[195, 255], [], [1]], 3)⟩\n"
+    );
+    assert_eq!(text(&sized("[[]]")), "⟨result: ([], 0)⟩\n");
+    failure(&sized("[[[256]]]"));
+}
 
-listed(p) : Read → Seq Read ← [p]
+/// Chunks of a file and of an argument, folded and read as one document.
+pub(super) fn chunks(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
+    const DOCUMENT: &str = "{\"é\": [1, 2.5, \"\\n😀\"], \"\": null}\n";
+    const FOLDED: &str = "use std.fs (streamFile)
 
+main(size) : Int → Result (Int, Int) IOError ←
+  chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
+  Ok((length(chunks), fold((n, chunk) ↦ n + length(chunk), 0, chunks)))
+";
+    const DECODED: &str = "use std.fs (streamFile)
+use std.json (Error, Json, decodeChunks, defaults)
+
+main(size) : Int → Result (Result Json Error) IOError ←
+  chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
+  Ok(decodeChunks(chunks, defaults()))
+";
+    const COUNTED: &str = "use std.fs (streamFile)
+use std.io (printOrFail)
+
+main(size) : Int → Result Int IOError ←
+  kept ← takeUpTo(2, streamFile(size, \"json\"))?
+  _ ← printOrFail(f\"{length(kept)}\")
+  chunks ← takeUpTo(1000, streamFile(size, \"json\"))?
+  Ok(length(chunks))
+";
+    const GIVEN: &str = "use std.json (Error, Json, decodeChunks, defaults)
+
+main(chunks) : Seq Bytes → Result Json Error ← decodeChunks(chunks, defaults())
+";
+    let files = root.join("chunk-files");
+    fs::create_dir(&files).unwrap();
+    fs::write(files.join("json"), DOCUMENT).unwrap();
+    let grants = [
+        format!("--fs-root={}", files.display()),
+        "--read=json".into(),
+    ];
+    let grants = grants.each_ref().map(String::as_str);
+    let program = |name: &str, text: &str, profile: &[&str]| {
+        let source = root.join(format!("chunks-{name}.tes"));
+        fs::write(&source, text).unwrap();
+        let app = root.join(format!("chunks-{name}"));
+        success(&build(&source, &app).args(profile).output().unwrap());
+        (app, source)
+    };
+    let read = |(app, source): &(PathBuf, PathBuf)| {
+        // Pieces of one byte cut every character.
+        let run = |size| compare(app, source, &[], &grants, size);
+        assert_eq!(failure(&run("0"))["class"], "precondition");
+        ["1", "3", "4096"].map(run)
+    };
+    let folded = read(&program("folded", FOLDED, &["--native-effects"]));
+    let size = DOCUMENT.len();
+    assert_eq!(
+        text(&folded[0]),
+        format!("⟨result: Ok(({size}, {size}))⟩\n")
+    );
+    failed_read(
+        root,
+        &grants,
+        &program("counted", COUNTED, &["--native-effects"]),
+    );
+    let decoded = read(&program("decoded", DECODED, &["--native-effects"]));
+    assert!(text(&decoded[0]).starts_with("⟨result: Ok(Ok("));
+    assert_eq!(text(&decoded[0]), text(&decoded[1]));
+    assert_eq!(text(&decoded[0]), text(&decoded[2]));
+
+    let (app, source) = program("given", GIVEN, &[]);
+    let given = [
+        "[[[91,49],[],[93]]]",
+        "[[[34,195],[169,34]]]",
+        "[[[34,195],[34]]]",
+        "[[]]",
+    ]
+    .map(|input| compare(&app, &source, &[], &[], input));
+    assert!(text(&given[0]).starts_with("⟨result: Ok("));
+    assert!(text(&given[1]).contains("\"é\""));
+}
+
+/// The device fails while a stream is read. The chunks before that are dropped.
+fn failed_read(root: &Path, grants: &[&str], (app, source): &(PathBuf, PathBuf)) {
+    const LIBRARY: &str = r#"
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <stdio.h>
+ssize_t read(int fd, void *to, size_t count) {
+    static int reads;
+    char link[64], path[4096];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t size = readlink(link, path, sizeof path - 1);
+    if (size > 5 && !memcmp(path + size - 5, "/json", 5) && ++reads == atoi(getenv("FAIL_READ"))) {
+        errno = EIO;
+        return -1;
+    }
+    return syscall(SYS_read, fd, to, count);
+}
 "#;
-    let crossing = "  a ← None = task.scope(cross(k, p.1))\n";
-    let listing = "  same ← listed(p) = listed((k, p.1))\n";
-    let both = |first: &str, second: &str| {
-        format!("{HEAD}main(k) : Int → Bool ←\n  p ← pair(k)\n{first}{second}  a and same\n")
-    };
-    let entry = |body: &str, result: &str| {
-        format!("{HEAD}{body}\nmain(k) : Int → {result} ←\n  p ← pair(k)\n  task.scope(run(p))\n")
-    };
-    let app = root.join("refused-error");
-    let source = root.join("refused-error.tes");
-    for (program, why) in [
-        (both(crossing, listing), CROSSING),
-        (both(listing, crossing), COLLECTION),
-        // A collection inside a message is a collection.
-        (
-            entry(
-                "run(p, unit) ← task.join(task.spawn(unit ↦ listed(p), []))\n",
-                "Option (Seq Read)",
-            ),
-            COLLECTION,
-        ),
-        // `map` collects the results.
-        (
-            entry(
-                "one(p, x, unit) ← p\n\nrun(p, unit) ←\n  tickets ← map(x ↦ task.spawn(one(p, x), []), [1, 2])\n  map(h ↦ task.join(h), tickets)\n",
-                "Seq (Option Read)",
-            ),
-            COLLECTION,
-        ),
-        (
-            entry(
-                "run(p, unit) ← task.join(task.spawn(unit ↦ p, []))\n",
-                "Option Read",
-            ),
-            CROSSING,
-        ),
-    ] {
-        fs::write(&source, &program).unwrap();
-        let output = build(&source, &app)
-            .args(["--native-effects", "--json"])
-            .output()
-            .unwrap();
-        assert!(!app.exists(), "{program}");
-        let failure = failure(&output);
-        assert_eq!(failure["class"], "unsupported_target", "{failure}");
-        assert!(failure["declaration"]["line"].is_u64(), "{failure}");
-        let message = failure["message"].as_str().unwrap();
-        assert!(message.contains(why), "{message}\n{program}");
+    let code = root.join("read.c");
+    let library = root.join("read.so");
+    fs::write(&code, LIBRARY).unwrap();
+    let mut compiler = Command::new("cc");
+    compiler
+        .args(["-shared", "-fPIC", "-o"])
+        .args([&library, &code]);
+    success(&compiler.output().unwrap());
+    for read in ["1", "2", "4", "6", "99"] {
+        let run = |mut command: Command| {
+            command.env("LD_PRELOAD", &library).env("FAIL_READ", read);
+            call(command.args(grants).args(["--stdout", "--json"]), root, "8")
+        };
+        let mut reference = limited(Path::new(TESSERA));
+        reference.arg("run").arg(source);
+        let actual = run(limited(app));
+        assert_eq!(actual, run(reference), "{read}");
+        if read != "99" {
+            let failure = failure(&actual);
+            assert_eq!(failure["message"], "streamFile.read: Unavailable");
+        }
     }
 }

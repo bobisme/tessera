@@ -87,10 +87,12 @@ pub(crate) enum Helper {
     /// Exchange an owned collection with the one in a lane.
     Swap,
     SwapSpan,
+    Bytes,
+    SetBytes,
 }
 
 impl Helper {
-    const ALL: [Self; 58] = [
+    const ALL: [Self; 60] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -149,6 +151,8 @@ impl Helper {
         Self::SortSpan,
         Self::Swap,
         Self::SwapSpan,
+        Self::Bytes,
+        Self::SetBytes,
     ];
 
     /// Helpers with a `LaneAccess` end with the words of a row and the first
@@ -404,6 +408,18 @@ impl Helper {
                 &[OWNER, WORDS, FLAG],
                 WRITE,
             ),
+            Self::Bytes => (
+                "nc_rows_bytes_v1",
+                &[LOAN, INT, INT, INT, INT],
+                &[(Type::BYTES, ResultMode::View(0)), FLAG],
+                READ,
+            ),
+            Self::SetBytes => (
+                "nc_rows_set_bytes_v1",
+                &[STAGING, INT, INT, (Type::BYTES, Param::Read), INT, INT],
+                &[FLAG],
+                WRITE,
+            ),
             Self::Sorted => (
                 "nc_rows_sorted_v1",
                 &[LOAN],
@@ -447,7 +463,7 @@ impl Helper {
 pub(crate) enum LaneAccess {
     /// Read one word of any block.
     Word,
-    /// Read the address and length of a text in the arena.
+    /// Read the address and length of a text or bytes in the arena.
     Text,
     /// The same for a collection, which may have its own allocation.
     Collection,
@@ -463,7 +479,7 @@ impl LaneAccess {
     pub(crate) fn of(name: &str) -> Option<Self> {
         Some(match name {
             "nc_rows_word_v1" | "nc_rows_f32_v1" | "nc_rows_f64_v1" => Self::Word,
-            "nc_rows_text_v1" => Self::Text,
+            "nc_rows_text_v1" | "nc_rows_bytes_v1" => Self::Text,
             "nc_rows_child_v1" | "nc_rows_span_v1" => Self::Collection,
             "nc_rows_set_word_v1" | "nc_rows_set_f32_v1" | "nc_rows_set_f64_v1" => Self::Store,
             _ => return None,
@@ -556,6 +572,13 @@ pub(crate) fn uses_moves(module: Verified<'_>) -> bool {
         module,
         &[Helper::Swap, Helper::SwapSpan].map(|h| h.spec().0),
     )
+}
+
+/// Whether the module calls a helper that reads, writes or makes rows with
+/// Bytes.
+pub(crate) fn uses_byte_rows(module: Verified<'_>) -> bool {
+    let [read, write] = [Helper::Bytes, Helper::SetBytes].map(|h| h.spec().0);
+    calls(module, &[read, write, "nc_effect_chunks_v1"])
 }
 
 /// Whether the module calls a helper that packages without `rows-grow` lack,

@@ -91,9 +91,6 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
         ScalarOp::Stream(StreamOp::Cancel) if file_stream(&source.slots[step.src]) => {
             wire::Op::CancelStream
         }
-        ScalarOp::Text(TextOp::Length, _) if byte_sequence(&source.slots[step.src]) => {
-            wire::Op::Length
-        }
         // The transform that owns this callback input is refused below.
         ScalarOp::Stream(StreamOp::Item | StreamOp::State) => return Ok(None),
         ScalarOp::Task(op, _) => match op {
@@ -417,8 +414,8 @@ fn with_bindings<T>(mask: u8, use_bindings: impl FnOnce(&mut EffectBindings<'_>)
     ))
 }
 
-/// Find a step that could make a second stream or byte sequence. The provider
-/// holds these until a later step makes another, and `last_uses` orders steps
+/// Find a step that could make a second stream. The provider holds a stream
+/// until a later step makes another, and `last_uses` orders steps
 /// once: each site must be in the entry, once, and on no cycle.
 pub(super) fn repeated_handle(
     module: &Module,

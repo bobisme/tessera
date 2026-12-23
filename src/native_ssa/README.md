@@ -178,8 +178,8 @@ Native snapshots cannot be combined with ordered host effects.
 Effects lower inside the general value profile, so variants, `Result`,
 `Option`, `String` and flat collections cross them. The entry takes one hidden
 word, the invocation context. A native string is a text lane in an injective
-form; an I/O error is a word that names an interned failure; and a stream or a
-`Seq Bytes` is a handle into the invocation.
+form; an I/O error is a word that names an interned failure; and a stream is a
+handle into the invocation.
 
 The entry calls the production provider's `before_step` hook before each
 executed typed step and each stream pull, including the pull that sees EOF.
@@ -432,8 +432,9 @@ are, however the bytes were appended. A package must
 advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 `decodeUtf8Lossy` returns an owned copy and needs `utf8-lossy`. Joining strings
-and reading or writing `std.json` need `text-tokens`. `decodeChunks` is still
-refused, because a native collection cannot hold Bytes (bn-1yb7).
+and reading or writing `std.json` need `text-tokens`. A collection can hold
+Bytes, and tasks can pass them, with `bytes-rows`: its rows store them as they
+store a String, but never read them as text.
 
 Table keys other than Int, Rune and String are refused, as is
 `serializeSorted` of values that own more than one String. The packaged

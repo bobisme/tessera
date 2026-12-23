@@ -136,40 +136,9 @@ pub(super) fn exhausted(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     assert_eq!(failure["message"], MESSAGE);
 }
 
-/// What this runtime does not do yet is refused before anything is written.
+/// A runtime from before tasks is refused before anything is written.
 pub(super) fn refused(root: &Path, build: impl Fn(&Path, &Path) -> Command) {
     let app = root.join("refused");
-    let scope = |head: &str, body: &str, result: &str| {
-        format!("use std.task as task\n{head}\n{body}\nmain() : () → {result} ← task.scope(run)\n")
-    };
-    let cases = [(
-        scope(
-            "",
-            "run(unit) ←\n  c ← task.channel(1, encodeUtf8(\"\"))\n  task.receive(c.receiver)",
-            "Option Bytes",
-        ),
-        "receive",
-        "Bytes and streams cannot pass between native tasks",
-    )];
-    for (text, operation, why) in cases {
-        let source = root.join("refused.tes");
-        fs::write(&source, text).unwrap();
-        for profile in ["--native-tasks", "--native-effects"] {
-            let output = build(&source, &app)
-                .args([profile, "--json"])
-                .output()
-                .unwrap();
-            assert_eq!(output.status.code(), Some(1), "{operation}");
-            let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(failure["class"], "unsupported_target", "{failure}");
-            assert_eq!(failure["operation"], operation, "{failure}");
-            assert!(
-                failure["message"].as_str().unwrap().contains(why),
-                "{failure}"
-            );
-            assert!(!app.exists());
-        }
-    }
     let requirement = root.join("requirement.json");
     let mut older: Value = serde_json::from_slice(&fs::read(&requirement).unwrap()).unwrap();
     older["identity"]["features"]

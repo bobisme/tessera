@@ -72,9 +72,8 @@ machine code and a data object; the launcher and the task runtime are prebuilt.
 `native-provider-v1` runs an entry that uses `task.scope`, `spawn`, `join`,
 `cancel`, `yield`, channels, `mapConcurrent` and `both`, with any arguments an
 entry may have. Captured values, items, messages and results may be of any type
-that a native collection can hold, which includes `IOError`.
-`Bytes` and streams cannot pass between tasks. Deadlines are refused, and so is
-a callback that calls itself.
+that a native collection can hold, which includes `IOError` and `Bytes`.
+Deadlines are refused, and so is a callback that calls itself.
 
 `--native-tasks` promises a program without effects, whose entry opens a scope
 or a group. With `--native-effects`,
@@ -297,6 +296,12 @@ already return Bytes, and does so without this feature.
 The `bytes-extend` feature adds `nc_bytes_extend_v1`, which takes an owner of
 bytes and appends to it. `bytes_layout.rs` gives the allocation of an owner,
 so only `nc_bytes_release_v1` may free one.
+
+The `bytes-rows` feature adds lane kind 10 to the descriptors of rows: Bytes in
+a collection. The lane is stored as a String is, an offset and a length in the
+arena, but no helper may read it as text, because it need not be UTF-8. It has
+equality and no order, and it is not a table key. `nc_effect_chunks_v1`, which
+returns the `Seq Bytes` of `takeUpTo`, belongs to the same feature.
 
 The `text-tokens` feature adds `nc_rows_join_v1`, which joins strings, and
 `nc_json_look_v1`, `nc_json_token_v1` and `nc_json_quote_v1`, which compile the
@@ -591,8 +596,8 @@ order around the effects. The provider adds two kinds of value:
   equality reads only that, so a collection can hold and compare errors. The
   failures live until the invocation ends. A run that makes more of them than a
   half can count stops with `resource_limit`.
-- A file stream, and the `Seq Bytes` that `takeUpTo` returns, are handles into
-  the invocation.
+- A file stream is a handle into the invocation. The `Seq Bytes` that `takeUpTo`
+  returns is an owner of rows like any other.
 
 **Release rule.** An owner made in an iteration ends with it unless the next
 state or the result of the loop takes it. Copies at joins and the release on
@@ -601,14 +606,13 @@ checks it. Printing, reads, `withFile`, `cli.args` and `cli.decode` may
 therefore repeat, inside `loopFuel`, folds and `iterate`. Handles have no owner
 in the module: the compiler records the last step that can use each, and the
 launcher frees it before a later step makes another. That is sound only if
-such a step runs at most once, so `streamFile` and `takeUpTo` are refused in a
-loop, by name and source line.
+such a step runs at most once, so `streamFile` is refused in a loop, by name and
+source line.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
 `withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
 and `cancelStream`, with `String` keys, `cli.args` and `cli.decode`, `wallNow`,
-`fromUnixNanoseconds` and `unixNanoseconds`, and `length` of the bytes or chunks
-read. File writes, `openFile`, text reads,
+`fromUnixNanoseconds` and `unixNanoseconds`. File writes, `openFile`, text reads,
 stream transforms, `Path` keys, other host capabilities, fusion,
 snapshots and execution limits are refused. An entry that uses tasks
 admits fewer of these; see above. When the entry returns an error set
