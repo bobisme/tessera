@@ -1,0 +1,7 @@
+type Kind ← Init | Get | Set
+f(k: Kind) → Bool ← k ≠ Set
+g(s: Set Int) → Bool ← containsKey(1, s)
+test f
+  Set ⇒ false
+test "the type Set still works"
+  assert g(setFromItems([1]))

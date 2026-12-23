@@ -1,0 +1,49 @@
+use std.seq as seq
+use std.text (startsWith)
+
+## A value in a document. An array remembers the operations since the last save,
+## by the name of the MongoDB operator.
+pub type Value ←
+  | MongooseArray(⟨items: Seq Value ∥ atomics: Map String Value⟩)
+  | Text(String)
+  | Number(Int)
+
+## A modified path with its value and the name of its schema type.
+pub type Dirty ← ⟨path: String ∥ value: Option Value ∥ schema: Option String⟩
+
+## The modified paths to save, in order. A path inside another one is left out,
+## because saving the outer one covers it.
+pub _dirty(modified: Seq Dirty) → Seq Dirty ←
+  fold(addDirty, [], sortBy(map(item ↦ item.path, modified), modified))
+
+addDirty(minimal: Seq Dirty, item: Dirty) → Seq Dirty ← match seq.last(minimal)
+  Some(top) if startsWith(item.path, f"{top.path}.") →
+    getOr(seq.set(length(minimal) - 1, setWhole(top), minimal), minimal)
+  _ → seq.append(minimal, [item])
+
+# The array and a part of it were both modified. Only a $set of the whole array
+# keeps both changes.
+setWhole(top: Dirty) → Dirty ← match top.value
+  Some(MongooseArray(array)) if length(array.atomics) > 0 →
+    whole ← MongooseArray(⟨array ∥ atomics: mapFromEntries([])⟩)
+    ⟨top ∥ value: Some(MongooseArray(⟨array ∥ atomics: mapFromEntries([("$set",whole)])⟩))⟩
+  _ → top
+
+comments(atomics: Map String Value) → Value ←
+  MongooseArray(⟨items: [Text("a"),Text("changed")] ∥ atomics: atomics⟩)
+
+dirty(path: String, value: Value) → Dirty ← ⟨path: path ∥ value: Some(value) ∥ schema: None⟩
+
+test "uses $set when a subdocument changed before pulling (gh-1303)"
+  pulled ← comments(mapFromEntries([("$pullAll",Text("b"))]))
+  whole ← comments(mapFromEntries([]))
+  found ← _dirty([dirty("comments.2.body",Text("changed")),dirty("comments",pulled)])
+  assert found = [dirty("comments",comments(mapFromEntries([("$set",whole)])))]
+
+test "keeps separate paths, sorted"
+  found ← _dirty([dirty("title",Text("t")),dirty("meta.visitors",Number(3)),dirty("metadata",Number(1)),dirty("meta",Text("m"))])
+  assert map(item ↦ item.path, found) = ["meta","metadata","title"]
+
+test "leaves an array without pending operations alone"
+  array ← comments(mapFromEntries([]))
+  assert _dirty([dirty("comments",array),dirty("comments.0.body",Text("a"))]) = [dirty("comments",array)]

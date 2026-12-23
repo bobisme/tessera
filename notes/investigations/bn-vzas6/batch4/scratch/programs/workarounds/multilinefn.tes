@@ -1,0 +1,7 @@
+mk(n: Int) → Int ← n
+test "several lines, function"
+  r ← [
+    mk(1),
+    mk(2)
+  ]
+  assert length(r) = 2

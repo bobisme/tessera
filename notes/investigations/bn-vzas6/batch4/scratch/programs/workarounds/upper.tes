@@ -1,0 +1,4 @@
+use std.text as text
+f(s: String) → String ← text.upper(s)
+test f
+  "a" ⇒ "A"

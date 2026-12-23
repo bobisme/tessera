@@ -1,0 +1,53 @@
+{
+  "id": "Mongoose-11",
+  "project": "Mongoose",
+  "url": "https://github.com/BugsJS/mongoose/commit/1eba3202e8117fb5e59b62d13331704091a2e9ee",
+  "function": "Query.prototype._applyPaths (lib/query.js)",
+  "summary": "Adds the include and exclude choices made in a schema, and in the schemas of its subdocuments, to the fields that a query selects.",
+  "cases": 15,
+  "differences": [
+    "Returns the new fields instead of changing the query. No fields and an empty map are the same here.",
+    "A schema is identified by its name in a table; the original compares objects.",
+    "Field values are Include (1), Exclude (0) or Slice; the original allows any value.",
+    "A schema path that contains white space or starts with \"-\" keeps its name; the original writes the paths into a text and splits it again.",
+    "JavaScript puts keys that are whole numbers first. Here all keys keep the order of insertion.",
+    "The upstream tests run queries on a database. The cases use the same schemas and selections, and expect the fields worked out by reading the original."
+  ],
+  "workarounds": [
+    {
+      "wanted": "analyzeSchema(schemas, found, name, prefix) calling itself for the schema of a path",
+      "wrote": "eachPath with a list of waiting paths, a Walk type, nextPath, and iterate with the number of paths as the limit",
+      "why": "analyzeSchema can call itself again without a smaller argument. The original stops by remembering the schemas it has seen; Tessera cannot use that as the reason that a recursion ends. See attempt.tes.",
+      "cost": "large"
+    },
+    {
+      "wanted": "[type, ..rest] →",
+      "wrote": "[item, ..rest] →",
+      "why": "expected a pattern, got 'type'. The word is allowed as a parameter but not in a pattern.",
+      "cost": "small"
+    },
+    {
+      "wanted": "sum(map(length, mapItems(schemas)))",
+      "wrote": "sum(map(((_, types)) ↦ length(types), mapEntries(schemas)))",
+      "why": "No function returns only the values of a map.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "attempt.tes:10:6: unknown name 'seq'",
+      "cause": "Forgot `use std.seq as seq`.",
+      "helped": true
+    },
+    {
+      "error": "analyzeSchema can call itself again without a smaller argument; each recursive call needs a smaller part of an argument, such as a pattern gives; recursive call cycle: analyzePath → analyzeSchema → analyzePath",
+      "cause": "Recursion through a table of schemas. The message is clear about the reason; the guide names iterate and loopFuel as the way out, the message does not.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 59: expected a pattern, got 'type'",
+      "cause": "Used `type` as a name in a list pattern. The message does not say that the word is reserved, but the line and word were enough. It appears once per test case.",
+      "helped": true
+    }
+  ]
+}

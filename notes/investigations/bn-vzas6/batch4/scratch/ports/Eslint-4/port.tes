@@ -1,0 +1,91 @@
+use std.collections as collections
+use std.seq as seq
+
+## The parts of an ESTree expression that this rule tells apart.
+type Expression ←
+  | Identifier(String)
+  | Text(String)
+  | Number(Real)
+  | TemplateLiteral(Seq String, Seq Expression)
+  | ObjectExpression(Seq Member)
+  | FunctionExpression
+
+type Member ← Property(PropertyNode) | SpreadProperty(Expression)
+type PropertyNode ← ⟨kind: Kind ∥ computed: Bool ∥ key: Expression ∥ loc: Location ∥ value: Expression⟩
+type Kind ← Init | Getter | Setter
+
+## Where a key starts: a line from 1 and a column from 0.
+type Location ← ⟨line: Int ∥ column: Int⟩
+type Report ← ⟨loc: Location ∥ message: String⟩
+
+## Which halves of a property have been defined.
+type Defined ← ⟨get: Bool ∥ set: Bool⟩
+type State ← ⟨defined: Map String Defined ∥ reports: Seq Report⟩
+
+## The name of a property, if it does not depend on a computation.
+getStaticPropertyName(property: PropertyNode) → Option String ← match property.key
+  Text(value) → Some(value)
+  Number(value) → Some(f"{value}")
+  TemplateLiteral([text], []) → Some(text)
+  Identifier(name) if not property.computed → Some(name)
+  _ → None()
+
+## The rule `no-dupe-keys`: every key that an object defines a second time, here
+## and in the objects inside it. A getter and a setter may share a key.
+duplicateKeys(node: Expression) → Seq Report ← match node
+  ObjectExpression(members) → seq.append(ownDuplicates(members), seq.flatMap(nestedDuplicates, members))
+  _ → []
+
+nestedDuplicates(member: Member) → Seq Report ← match member
+  Property(found) → duplicateKeys(found.value)
+  SpreadProperty(argument) → duplicateKeys(argument)
+
+ownDuplicates(members: Seq Member) → Seq Report ← fold(addMember, ⟨defined: collections.mapFromEntries([]) ∥ reports: []⟩, members).reports
+
+addMember(state: State, member: Member) → State ← match member
+  SpreadProperty(_) → state
+  Property(found) → match getStaticPropertyName(found)
+    None | Some("") → state
+    Some(name) → define(state, name, found)
+
+define(state: State, name: String, property: PropertyNode) → State ←
+  before ← getOr(collections.mapLookup(name, state.defined), ⟨get: false ∥ set: false⟩)
+  gets ← property.kind ≠ Setter
+  sets ← property.kind ≠ Getter
+  report ← ⟨loc: property.loc ∥ message: f"Duplicate key '{name}'."⟩
+  ⟨
+    defined: collections.mapInsert(name, ⟨get: before.get or gets ∥ set: before.set or sets⟩, state.defined) ∥
+    reports: if gets and before.get or sets and before.set then seq.append(state.reports, [report]) else state.reports
+  ⟩
+
+messages(members: Seq Member) → Seq String ← map(report ↦ report.message, duplicateKeys(ObjectExpression(members)))
+
+member(kind: Kind, computed: Bool, key: Expression, value: Expression) → Member ←
+  Property(⟨kind: kind ∥ computed: computed ∥ key: key ∥ loc: ⟨line: 1 ∥ column: 0⟩ ∥ value: value⟩)
+
+init(name: String) → Member ← member(Init, false, Identifier(name), Number(1))
+getter(name: String) → Member ← member(Getter, false, Identifier(name), FunctionExpression)
+setter(name: String) → Member ← member(Setter, false, Identifier(name), FunctionExpression)
+object(name: String, members: Seq Member) → Member ← member(Init, false, Identifier(name), ObjectExpression(members))
+
+at(line: Int, name: String) → Member ←
+  Property(⟨kind: Init ∥ computed: false ∥ key: Identifier(name) ∥ loc: ⟨line: line ∥ column: 2⟩ ∥ value: Number(1)⟩)
+
+test messages
+  "{ __proto__: 1, two: 2}": [init("__proto__"),init("two")] ⇒ []
+  "{ foo: 1, bar: 2 }": [init("foo"),init("bar")] ⇒ []
+  "{ get a() { }, set a(b) { } }": [getter("a"),setter("a")] ⇒ []
+  "{ a: b, [a]: b }": [init("a"),member(Init,true,Identifier("a"),Identifier("b"))] ⇒ []
+  "{ a: b, ...c }": [init("a"),SpreadProperty(Identifier("c"))] ⇒ []
+  "{ get a() {}, set a (value) {} }": [getter("a"),setter("a")] ⇒ []
+  "{ a: 1, b: { a: 2 } }": [init("a"),object("b",[init("a")])] ⇒ []
+  "{ a: b, ['a']: b }": [init("a"),member(Init,true,Text("a"),Identifier("b"))] ⇒ ["Duplicate key 'a'."]
+  "{ y: 1, y: 2 }": [init("y"),init("y")] ⇒ ["Duplicate key 'y'."]
+  "{ 0x1: 1, 1: 2}": [member(Init,false,Number(0x1),Number(1)),member(Init,false,Number(1),Number(2))] ⇒ ["Duplicate key '1'."]
+  "{ \"z\": 1, z: 2 }": [member(Init,false,Text("z"),Number(1)),init("z")] ⇒ ["Duplicate key 'z'."]
+  "{ a: 1, get a() {} }": [init("a"),getter("a")] ⇒ ["Duplicate key 'a'."]
+  "{ a: 1, set a(value) {} }": [init("a"),setter("a")] ⇒ ["Duplicate key 'a'."]
+  "{ a: 1, b: { a: 2 }, get b() {} }": [init("a"),object("b",[init("a")]),getter("b")] ⇒ ["Duplicate key 'b'."]
+
+test "a report points at the second key"
+  assert duplicateKeys(ObjectExpression([at(2,"bar"),at(3,"bar")])) = [⟨loc:⟨line:3∥column:2⟩∥message:"Duplicate key 'bar'."⟩]

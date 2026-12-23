@@ -1,0 +1,30 @@
+{
+  "id": "Karma-7",
+  "project": "Karma",
+  "url": "https://github.com/BugsJS/karma/tree/Bug-7-fix",
+  "function": "parseExitCode (lib/runner.js)",
+  "summary": "Splits the exit code of a test run from the end of the server's output.",
+  "cases": 13,
+  "differences": [
+    "An exit code that is not a digit is None; the original returns NaN.",
+    "The warning 'Test suite was empty.' is not logged.",
+    "`defaultCode` is required; upstream tests leave it undefined. `failOnEmptyTestSuite` is a Bool; undefined in the original acts as true.",
+    "The two upstream tests with a fake buffer of length 1 are one test with a real one. The assertions that the input buffer is not changed have no counterpart.",
+    "Bytes that are not UTF-8 after the marker may give a different number of replacement characters than in old versions of Node."
+  ],
+  "workarounds": [
+    {
+      "wanted": "match text.stripPrefix(tail, exitMarker())\n  Some(rest) → …",
+      "wrote": "match (text.startsWith(tail, exitMarker()), toRunes(text.removePrefix(tail, exitMarker())))\n  (true, [ran, code]) → …",
+      "why": "std.text has no function that removes a prefix and says whether it was there. removePrefix returns the text unchanged, which hid a mistake in my first version: a tail without the marker that decodes to two runes was read as a code",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "35:47: unknown escape; use \\\\, \\\", \\', \\n, \\r, \\t or \\u{…}",
+      "cause": "my mistake: I escaped braces in an ordinary string",
+      "helped": true
+    }
+  ]
+}

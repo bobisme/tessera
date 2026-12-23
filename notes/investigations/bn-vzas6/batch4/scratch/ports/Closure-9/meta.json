@@ -1,0 +1,15 @@
+{
+  "id": "Closure-9",
+  "project": "Closure",
+  "url": "https://github.com/google/closure-compiler/blob/e9c15465c000c19ef4e0b8f68a680589ae4111d7/src/com/google/javascript/jscomp/ProcessCommonJSModules.java",
+  "function": "normalizeSourceName",
+  "summary": "Turns the file name of a CommonJS module, with either kind of slash, into the name of its JavaScript variable.",
+  "cases": 7,
+  "differences": [
+    "filenamePrefix is an argument instead of a field set by the constructor, which adds its final slash.",
+    "Java's `\\.js$` also matches before a line break at the end of a name. The port removes `.js` only at the very end.",
+    "Four of the seven cases check only the module name inside the output that upstream tests expect of the whole pass."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

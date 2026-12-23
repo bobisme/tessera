@@ -1,0 +1,7 @@
+type T ← Leaf(Int) | Pair(T, T)
+every(p: (Int → Bool), t: T) → Bool ← match t
+  Leaf(n) → p(n)
+  Pair(a, b) → every(p, a) and every(p, b)
+main(n: Int) → Bool ← every(x ↦ x > 0, Pair(Leaf(n), Leaf(2)))
+test main
+  1 ⇒ true

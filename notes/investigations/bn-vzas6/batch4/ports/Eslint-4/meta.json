@@ -1,0 +1,58 @@
+{
+  "id": "Eslint-4",
+  "project": "Eslint",
+  "url": "https://github.com/BugsJS/eslint/blob/Bug-4-fix/lib/rules/no-dupe-keys.js",
+  "function": "Property",
+  "summary": "Reports each key that an object literal defines a second time, letting a getter and a setter share one.",
+  "cases": 15,
+  "differences": [
+    "The input is a syntax tree built by hand. The upstream tests give JavaScript source, which ESLint parses and traverses.",
+    "Follows object literals nested directly as a property value or spread argument. ESLint also visits objects inside other expressions, such as arrays, calls and computed keys.",
+    "Reports of an outer object come before those of the objects inside it. The original makes them in the order of the source.",
+    "A numeric key is written as Tessera writes a Real, so 1e21 becomes 1000000000000000000000 and 1e-7 becomes 0.0000001, where JavaScript gives 1e+21 and 1e-7. This changes the message, and whether such a number equals a text key.",
+    "Destructuring patterns, which the fix skips, are not ObjectExpression in the port and so are never checked.",
+    "Regular expression, boolean and null literals as computed keys are left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "Property(property) → duplicateKeys(property.value)",
+      "wrote": "Property(found) → duplicateKeys(found.value)",
+      "why": "`property` cannot name a value in a pattern (\"expected a pattern, got 'property'\"), though it can name a parameter. The error shown for the full program was a different one, about recursion.",
+      "cost": "small"
+    },
+    {
+      "wanted": "type Member ← Property(Property) | …; type Property ← ⟨…⟩",
+      "wrote": "type Member ← Property(PropertyNode) | …; type PropertyNode ← ⟨…⟩",
+      "why": "duplicate binding 'Property': a type and a case share one set of names.",
+      "cost": "small"
+    },
+    {
+      "wanted": "type Kind ← Init | Get | Set",
+      "wrote": "type Kind ← Init | Getter | Setter",
+      "why": "warning: declaration 'Set' shadows an edition 1 prelude name",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "duplicate binding 'Property'; first at port.tes:14:17, second from port.tes; use 'as' to rename",
+      "cause": "A case and a type had the same name.",
+      "helped": true
+    },
+    {
+      "error": "nestedDuplicates can call itself again without a smaller argument; each recursive call needs a smaller part of an argument, such as a pattern gives; recursive call cycle: duplicateKeys → nestedDuplicates → duplicateKeys",
+      "cause": "The pattern `Property(property)` is not accepted because of the name `property`. The recursion itself is fine. See attempt-1.tes.",
+      "helped": false
+    },
+    {
+      "error": "nestedDuplicates can call itself again without a smaller argument; each recursive call needs a smaller part of an argument, such as a pattern gives; recursive call cycle: duplicateKeys → nestedDuplicates → duplicateKeys",
+      "cause": "The same. I had replaced seq.flatMap by seq.concat(map(…)), on the wrong guess that the check does not look into seq.flatMap.",
+      "helped": false
+    },
+    {
+      "error": "expected a pattern, got 'property'",
+      "cause": "The real cause, which showed only in a scratch copy without the test helpers. attempt-2.tes is a minimal example.",
+      "helped": true
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+mk(n: Int) → Int ← n
+f() → Seq Int ←
+  r ← [
+    mk(1),
+    mk(2)
+  ]
+  r
+test "in a function"
+  assert length(f()) = 2

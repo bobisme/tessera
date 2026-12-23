@@ -1,0 +1,6 @@
+use std.seq as seq
+f(a: Seq String, b: Seq String) → Seq String ←
+  written ← seq.concat([a, b])
+  seq.append(written, a)
+test f
+  ["a"], ["b"] ⇒ ["a","b","a"]

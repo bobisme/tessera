@@ -1,0 +1,5 @@
+use std.seq as seq
+type E ← ⟨written: Bytes ∥ n: Int⟩
+f(e: E, s: String) → E ← ⟨e ∥ written: seq.concat([e.written, encodeUtf8("C"), encodeUtf8(s)])⟩
+test "x"
+  assert f(⟨written: encodeUtf8("a") ∥ n: 1⟩, "b").written = encodeUtf8("aCb")

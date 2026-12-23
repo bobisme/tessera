@@ -1,0 +1,52 @@
+## A node of the syntax tree.
+type Node ←
+  | Name(String)
+  | Number
+  | Text
+  | Boolean
+  | Null
+  | Void(Node)
+  | Assign(Node, Node)
+  | Comma(Node, Node)
+  | And(Node, Node)
+  | Or(Node, Node)
+  | Hook(Node, Node, Node)
+  | Add(Node, Node)
+  | Numeric(Seq Node)
+  | Test(Seq Node)
+  | Other(Seq Node)
+
+## Whether the predicate holds for every possible result of the expression.
+allResultsMatch(n: Node, p: (Node → Bool)) → Bool ← match n
+  Assign(_, value) → allResultsMatch(value, p)
+  Comma(_, value) → allResultsMatch(value, p)
+  And(left, right) → allResultsMatch(left, p) and allResultsMatch(right, p)
+  Or(left, right) → allResultsMatch(left, p) and allResultsMatch(right, p)
+  Hook(_, yes, no) → allResultsMatch(yes, p) and allResultsMatch(no, p)
+  _ → p(n)
+
+anyResultsMatch(n: Node, p: (Node → Bool)) → Bool ← not allResultsMatch(n, x ↦ not p(x))
+
+mayBeString(n: Node) → Bool ← anyResultsMatch(n, x ↦ not (isNumericResult(x) or isBooleanResult(x) or isUndefined(x) or x = Null))
+
+isNumericResult(n: Node) → Bool ← allResultsMatch(n, isNumericResultHelper)
+
+isNumericResultHelper(n: Node) → Bool ← match n
+  Add(left, right) → not (mayBeString(left) or mayBeString(right))
+  Number | Numeric(_) | Name("NaN" | "Infinity") → true
+  _ → false
+
+isBooleanResult(n: Node) → Bool ← allResultsMatch(n, isBooleanResultHelper)
+
+isBooleanResultHelper(n: Node) → Bool ← match n
+  Boolean | Test(_) → true
+  _ → false
+
+isUndefined(n: Node) → Bool ← match n
+  Void(_) | Name("undefined") → true
+  _ → false
+
+test mayBeString
+  "1": Number ⇒ false
+  "1+1": Add(Number, Number) ⇒ false
+  "'a'": Text ⇒ true

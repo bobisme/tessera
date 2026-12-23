@@ -1,0 +1,3 @@
+f(xs: Seq (String, Int)) → Seq (String, Int) ← sortBy(((k, _)) ↦ k, xs)
+test f
+  [("b",1),("a",2)] ⇒ [("a",2),("b",1)]

@@ -1,0 +1,11 @@
+use std.bytes as bytes
+use std.math (modulo)
+use std.seq as seq
+bigEndian(width: Int, val: Int) → Bytes ←
+  step ← ((rest, low)) ↦ (rest ÷ 256, seq.append([toByte(modulo(rest, 256))], low))
+  bytes.fromSeq(iterate(step, width, (val, [])).1)
+ints(width: Int, val: Int) → Seq Int ← map(toInt, bytes.toSeq(bigEndian(width, val)))
+test ints
+  2, 0x1234 ⇒ [0x12, 0x34]
+  4, -2 ⇒ [255, 255, 255, 254]
+  8, -9223372036854775808 ⇒ [128, 0, 0, 0, 0, 0, 0, 0]

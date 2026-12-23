@@ -1,0 +1,48 @@
+## The value of one query option.
+pub type Setting ← Flag(Bool) | Number(Int) | Text(String)
+
+## How to populate one path. `options` go to the query that loads the documents.
+pub type PopulateOptions ← ⟨
+  path: String ∥
+  select: Option String ∥
+  model: Option String ∥
+  options: Option (Map String Setting)
+⟩
+
+pub type Query ← ⟨options: ⟨populate: Map String PopulateOptions⟩⟩
+
+## The values of a map, the last one first.
+vals(o: Map String PopulateOptions) → Seq PopulateOptions ←
+  reverse(map(((_, value)) ↦ value, mapEntries(o)))
+
+## The path options of a query. Lean options trickle through to every path.
+pub preparePopulationOptions(query: Query, options: ⟨lean: Bool⟩) → Seq PopulateOptions ←
+  pop ← vals(query.options.populate)
+  if options.lean then map(makeLean, pop) else pop
+
+makeLean(option: PopulateOptions) → PopulateOptions ←
+  options ← getOr(option.options, mapFromEntries([]))
+  ⟨option ∥ options: Some(mapInsert("lean", Flag(true), options))⟩
+
+creator() → PopulateOptions ←
+  ⟨path: "_creator" ∥ select: Some("email") ∥ model: None ∥ options: None⟩
+
+fans(options: Map String Setting) → PopulateOptions ←
+  ⟨path: "fans" ∥ select: None ∥ model: Some("User") ∥ options: Some(options)⟩
+
+query() → Query ←
+  populate ← mapFromEntries([("_creator",creator()),("fans",fans(mapFromEntries([("limit",Number(2))])))])
+  ⟨options: ⟨populate: populate⟩⟩
+
+test "a lean query makes every path lean and keeps its other options"
+  leanFans ← fans(mapFromEntries([("limit",Number(2)),("lean",Flag(true))]))
+  leanCreator ← ⟨creator() ∥ options: Some(mapFromEntries([("lean",Flag(true))]))⟩
+  assert preparePopulationOptions(query(), ⟨lean: true⟩) = [leanFans,leanCreator]
+
+test "other queries leave the options alone"
+  assert preparePopulationOptions(query(), ⟨lean: false⟩) = [fans(mapFromEntries([("limit",Number(2))])),creator()]
+
+test "a lean query overrides the option of a path"
+  populate ← mapFromEntries([("fans",fans(mapFromEntries([("lean",Flag(false))])))])
+  found ← preparePopulationOptions(⟨options: ⟨populate: populate⟩⟩, ⟨lean: true⟩)
+  assert found = [fans(mapFromEntries([("lean",Flag(true))]))]

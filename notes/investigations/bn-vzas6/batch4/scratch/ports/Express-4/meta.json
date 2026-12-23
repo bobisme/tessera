@@ -1,0 +1,23 @@
+{
+  "id": "Express-4",
+  "project": "Express",
+  "url": "https://github.com/BugsJS/express/tree/Bug-4-fix",
+  "function": "subdomains (lib/request.js)",
+  "summary": "List the parts of a host name before the main domain, or treat an IP address as one part.",
+  "cases": 10,
+  "differences": [
+    "Takes the host (as req.host returns it, without the port) and the offset as arguments.",
+    "The host is always text. The original fails with a TypeError if the request has no host, so the upstream test 'with no host', which expects [], is left out.",
+    "A negative offset counts as 0. In the original it takes that many parts from the end.",
+    "isIP recognizes only IPv4. req.host never returns an IPv6 address without brackets, and net.isIP rejects brackets, so the result is the same for every value of req.host."
+  ],
+  "workarounds": [
+    {
+      "wanted": "net.isIP(host)",
+      "wrote": "functions isIP and isOctet, with a regular expression for 0 to 255",
+      "why": "The library has no test for an IP address.",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

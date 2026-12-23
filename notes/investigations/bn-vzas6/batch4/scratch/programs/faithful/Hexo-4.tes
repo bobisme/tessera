@@ -1,0 +1,61 @@
+use std.collections as collections
+use std.option (mapSome)
+use std.seq as seq
+use std.text as text
+
+pub type Post ← ⟨path: String⟩
+pub type PostAsset ← ⟨slug: String ∥ post: String⟩
+
+## The path of an asset relative to `public_dir`, or None if its post is gone.
+pub assetPath(posts: Map String Post, asset: PostAsset) → Option String ←
+  mapSome(post ↦ join([post.path,asset.slug]), collections.mapLookup(asset.post, posts))
+
+## Join and normalize like `path.posix.join` in Node.
+join(parts: Seq String) → String ←
+  joined ← text.joinWith("/", filter(part ↦ part ≠ "", parts))
+  rooted ← text.startsWith(joined, "/")
+  names ← fold((kept, name) ↦ addName(rooted, kept, name), [], text.splitOn(joined, "/"))
+  start ← if rooted then "/" else ""
+  end ← if text.endsWith(joined, "/") then "/" else ""
+  match names
+    [] → if rooted then "/" else f".{end}"
+    _ → f"{start}{text.joinWith("/", names)}{end}"
+
+addName(rooted: Bool, kept: Seq String, name: String) → Seq String ←
+  match (name, seq.last(kept))
+    ("" | ".", _) → kept
+    ("..", None) → if rooted then kept else [".."]
+    ("..", Some(last)) if last ≠ ".." → slice(0, length(kept) - 1, kept)
+    _ → seq.append(kept, [name])
+
+test "path - virtual"
+  posts ← mapFromEntries([("p1",⟨path:"2016/01/02/bar/"⟩)])
+  assert assetPath(posts, ⟨slug: "foo.jpg" ∥ post: "p1"⟩) = Some("2016/01/02/bar/foo.jpg")
+
+# Not from upstream.
+test "a missing post, and a slug that is not escaped"
+  posts ← mapFromEntries([("p1",⟨path:"bar/"⟩)])
+  assert assetPath(posts, ⟨slug: "foo.jpg" ∥ post: "p2"⟩) = None()
+  assert assetPath(posts, ⟨slug: "my photo.jpg" ∥ post: "p1"⟩) = Some("bar/my photo.jpg")
+
+# Not from upstream: the rules of path.posix.join.
+test join
+  "nothing": [""] ⇒ "."
+  "only a parent": ["a",".."] ⇒ "."
+  "above a relative start": ["a","../../b"] ⇒ "../b"
+  "above the root": ["/a","../../b/"] ⇒ "/b/"
+  "doubled": ["a//","./b"] ⇒ "a/b"
+
+check1(parts: Seq String) → String ← join(parts)
+test check1
+  ["a/","../"] ⇒ "./"
+  ["","/a"] ⇒ "/a"
+  ["/",".."] ⇒ "/"
+  ["../..","a"] ⇒ "../../a"
+  ["a/b/","./../c/"] ⇒ "a/c/"
+  ["a","../../../x"] ⇒ "../../x"
+  ["a","."] ⇒ "a"
+  ["a","./"] ⇒ "a/"
+  ["..","../"] ⇒ "../../"
+  ["a/...",".b"] ⇒ "a/.../.b"
+  [] ⇒ "."

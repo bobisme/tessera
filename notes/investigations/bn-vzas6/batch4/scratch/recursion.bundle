@@ -1,0 +1,107 @@
+=== mongoosefuel
+use std.seq as seq
+type SchemaType ← ⟨path: String ∥ schema: Option String⟩
+type Seen ← ⟨schemas: Seq String ∥ paths: Seq String⟩
+# `depth` has one item for each schema: a smaller argument for the checker.
+analyzeSchema(schemas: Map String (Seq SchemaType), depth: Seq String, seen: Seen, name: String, prefix: String) → Seen ← match depth
+  [_, ..deeper] if not(seq.contains(name, seen.schemas)) →
+    start ← ⟨seen ∥ schemas: seq.append(seen.schemas, [name])⟩
+    fold((all, item) ↦ analyzePath(schemas, deeper, all, item, prefix), start, mapGet(name, schemas))
+  _ → seen
+analyzePath(schemas: Map String (Seq SchemaType), depth: Seq String, seen: Seen, item: SchemaType, prefix: String) → Seen ←
+  path ← f"{prefix}{item.path}"
+  found ← ⟨seen ∥ paths: seq.append(seen.paths, [path])⟩
+  match item.schema
+    Some(name) → analyzeSchema(schemas, depth, found, name, f"{path}.")
+    None → found
+main(n: Int) → Seq String ←
+  top ← [⟨path: "a" ∥ schema: None⟩, ⟨path: "kids" ∥ schema: Some("top")⟩, ⟨path: "x" ∥ schema: Some("other")⟩, ⟨path: "z" ∥ schema: None⟩]
+  other ← [⟨path: "q" ∥ schema: None⟩, ⟨path: "back" ∥ schema: Some("top")⟩]
+  schemas ← mapFromEntries([("top", top), ("other", other)])
+  names ← map(((name, _)) ↦ name, mapEntries(schemas))
+  analyzeSchema(schemas, names, ⟨schemas: [] ∥ paths: []⟩, "top", "").paths
+test main
+  1 ⇒ ["a", "kids", "x", "x.q", "x.back", "z"]
+=== encodertree
+use std.seq as seq
+type Value ← Null | Bool(Bool) | List(Seq Value) | Object(Seq (String, Value))
+write(v: Value) → String ← match v
+  Null → "N"
+  Bool(b) → if b then "T" else "F"
+  List(items) → fold((all, item) ↦ f"{all}{write(item)}", "V", items)
+  Object(fields) → fold((all, (key, item)) ↦ f"{all}{key}{write(item)}", "M", fields)
+test write
+  Object([("a", List([Null, Bool(true)]))]) ⇒ "MaVNT"
+=== decodercursor
+type Value ← Null | List(Seq Value)
+# A nested value ends where the inner call says, so the rest is not a part of the argument.
+read(input: Seq Int) → (Value, Seq Int) ← match input
+  [0x4e, ..rest] → (Null, rest)
+  [0x56, ..rest] →
+    (first, after) ← read(rest)
+    (second, last) ← read(after)
+    (List([first, second]), last)
+  _ → (Null, [])
+test "x"
+  assert read([0x4e]).0 = Null
+=== duplicatenode
+use std.seq as seq
+type Nav ← Nav(⟨id: String ∥ children: Seq Nav⟩)
+isDuplicate(id: String, navigation: Seq Nav) → Bool ← seq.any(node ↦ hasId(id, node), navigation)
+hasId(id: String, node: Nav) → Bool ← match node
+  Nav(n) → n.id = id or isDuplicate(id, n.children)
+test "x"
+  assert isDuplicate("b", [Nav(⟨id: "a" ∥ children: [Nav(⟨id: "b" ∥ children: []⟩)]⟩)])
+=== interfaces
+use std.seq as seq
+type Interface ← Interface(⟨name: String ∥ properties: Seq String ∥ extends: Seq Interface⟩)
+all(i: Interface) → Seq String ← match i
+  Interface(x) → seq.append(x.properties, seq.flatMap(all, x.extends))
+test "x"
+  assert all(Interface(⟨name: "a" ∥ properties: ["p"] ∥ extends: [Interface(⟨name: "b" ∥ properties: ["q"] ∥ extends: []⟩)]⟩)) = ["p", "q"]
+=== functionparam
+type T ← Leaf(Int) | Pair(T, T)
+every(p: (Int → Bool), t: T) → Bool ← match t
+  Leaf(n) → p(n)
+  Pair(a, b) → every(p, a) and every(p, b)
+main(n: Int) → Bool ← every(x ↦ x > 0, Pair(Leaf(n), Leaf(2)))
+test main
+  1 ⇒ true
+=== checktestonlyfile
+test "one line, only tests"
+  assert 1 = 1
+=== leandefect
+type Opt ← ⟨options: Option (Map String Int) ∥ n: Int⟩
+makeLean(option: Opt) → Opt ←
+  options ← getOr(option.options, mapFromEntries([]))
+  ⟨option ∥ options: Some(mapInsert("lean", 1, options))⟩
+test "x"
+  assert makeLean(⟨options: None ∥ n: 1⟩).n = 1
+=== pipelinelambda
+use std.regex as regex
+f(p: String) → String ←
+  p → (s ↦ regex.replace(s, "/[^/]*[*].*$", "")) → (s ↦ regex.replace(s, "/[^/]*[!+][(].*$", ""))
+test f
+  "/some/p*/x" ⇒ "/some"
+=== silentargorder
+use std.text as text
+f(p: String) → Bool ← p → text.startsWith("ab")
+g(p: String) → String ← p → text.removePrefix("ab")
+test f
+  "abc" ⇒ true
+test g
+  "abc" ⇒ "c"
+=== isipinline
+use std.regex as regex
+isIPv4(host: String) → Bool ← regex.matches(host, "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])([.]|$)){4}$")
+test isIPv4
+  "127.0.0.1" ⇒ true
+  "1.2.3" ⇒ false
+  "1.2.3.4.5" ⇒ false
+  "1.2.3.4." ⇒ false
+  "256.1.1.1" ⇒ false
+=== importprelude
+use std.collections (mapFromEntries)
+f(n: Int) → Map String Int ← mapFromEntries([("a", n)])
+test "x"
+  assert length(f(1)) = 1

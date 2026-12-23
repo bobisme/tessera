@@ -1,0 +1,4 @@
+type S ← ⟨done: Bytes ∥ n: Int⟩
+f(n: Int) → S ← ⟨done: [] ∥ n: n⟩
+test "x"
+  assert length(f(1).done) = 0

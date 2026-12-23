@@ -1,0 +1,103 @@
+use std.option (mapSome)
+use std.seq as seq
+use std.text as text
+
+## Whether a query returns a field. Slice returns some items of an array.
+pub type Field ← Include | Exclude | Slice(Int)
+
+## A path in a schema. `selected` is the choice made in the schema, if any, and
+## `schema` the name of the schema of its subdocuments.
+pub type SchemaType ← ⟨path: String ∥ selected: Option Bool ∥ schema: Option String⟩
+
+## Schemas by name. A schema can contain itself.
+pub type Schemas ← Map String (Seq SchemaType)
+
+type Walk ← ⟨seen: Seq String ∥ waiting: Seq SchemaType ∥ done: Seq SchemaType⟩
+
+type Choice ← ⟨fields: Map String Field ∥ selected: Seq String ∥ excluded: Seq String⟩
+
+## Add the choices made in the schema to the fields of a query. If the query
+## selects fields, add the paths with `selected` true, otherwise leave out those
+## where it is false. A field `+path` includes a path despite the schema.
+pub _applyPaths(schemas: Schemas, model: String, fields: Map String Field) → Map String Field ←
+  exclude ← excludes(fields)
+  found ← fold((choice, item) ↦ analyzePath(fields, exclude, choice, item), ⟨fields: fields ∥ selected: [] ∥ excluded: []⟩, eachPath(schemas, model))
+  if exclude = Some(false) then setAll(found.fields, found.selected, Include)
+  else setAll(found.fields, found.excluded, Exclude)
+
+## Whether the query names fields to leave out. The last field without + decides.
+excludes(fields: Map String Field) → Option Bool ←
+  plain ← filter(((name, _)) ↦ not(text.startsWith(name, "+")), mapEntries(fields))
+  mapSome(((_, field)) ↦ field = Exclude, seq.last(plain))
+
+setAll(fields: Map String Field, paths: Seq String, field: Field) → Map String Field ←
+  fold((all, path) ↦ mapInsert(path, field, all), fields, paths)
+
+analyzePath(given: Map String Field, exclude: Option Bool, choice: Choice, item: SchemaType) → Choice ←
+  path ← item.path
+  plusPath ← f"+{path}"
+  match item.selected
+    None → choice
+    Some(_) if containsKey(plusPath, choice.fields) →
+      fields ← mapRemove(plusPath, choice.fields)
+      # Without other included fields, all fields are included already.
+      add ← exclude = Some(false) and length(given) > 1 and not(containsKey(path, given))
+      ⟨choice ∥ fields: if add then mapInsert(path, Include, fields) else fields⟩
+    Some(_) if seq.contains(text.splitOn(path, ".")[0], choice.excluded) → choice
+    Some(true) → ⟨choice ∥ selected: seq.append(choice.selected, [path])⟩
+    Some(false) → ⟨choice ∥ excluded: seq.append(choice.excluded, [path])⟩
+
+## Every path of a schema, each followed by the paths of its subdocuments.
+## Each schema is entered once, so there are no more steps than paths.
+eachPath(schemas: Schemas, model: String) → Seq SchemaType ←
+  steps ← sum(map(((_, types)) ↦ length(types), mapEntries(schemas)))
+  start ← ⟨seen: [model] ∥ waiting: mapGet(model, schemas) ∥ done: []⟩
+  iterate(walk ↦ nextPath(schemas, walk), steps, start).done
+
+nextPath(schemas: Schemas, walk: Walk) → Walk ← match walk.waiting
+  [] → walk
+  [item,..rest] →
+    done ← seq.append(walk.done, [item])
+    match item.schema
+      Some(name) if not(seq.contains(name, walk.seen)) →
+        inner ← map(sub ↦ ⟨sub ∥ path: f"{item.path}.{sub.path}"⟩, mapGet(name, schemas))
+        ⟨seen: seq.append(walk.seen, [name]) ∥ waiting: seq.append(inner, rest) ∥ done: done⟩
+      _ → ⟨walk ∥ waiting: rest ∥ done: done⟩
+
+## The fields for a text such as "a b -c": c is left out.
+select(arg: String) → Map String Field ←
+  mapFromEntries(map(field ↦ if text.startsWith(field, "-") then (text.removePrefix(field, "-"), Exclude) else (field, Include), text.words(arg)))
+
+leaf(path: String, selected: Option Bool) → SchemaType ← ⟨path: path ∥ selected: selected ∥ schema: None⟩
+
+# As in the upstream tests: `name` has the given choice at both levels.
+bothNames(selected: Bool) → Schemas ←
+  mapFromEntries([("top",[leaf("thin",None),leaf("name",Some(selected)),⟨path:"docs"∥selected:None∥schema:Some("doc")⟩,leaf("_id",None)]),("doc",[leaf("name",Some(selected)),leaf("bool",None),leaf("_id",None)])])
+
+apply(schemas: Schemas, arg: String) → Map String Field ← _applyPaths(schemas, "top", select(arg))
+
+test apply
+  "excluding, with exclusions": (bothNames(false), "-thin -docs.bool") ⇒ select("-thin -docs.bool -name -docs.name")
+  "excluding, with inclusions": (bothNames(false), "thin docs.bool") ⇒ select("thin docs.bool")
+  "excluding, all fields": (bothNames(false), "") ⇒ select("-name -docs.name")
+  "including, with exclusions": (bothNames(true), "-thin -docs.bool") ⇒ select("-thin -docs.bool")
+  "including, with inclusions": (bothNames(true), "thin docs.bool") ⇒ select("thin docs.bool name docs.name")
+  "overriding inclusions": (bothNames(true), "thin name docs.bool docs.name") ⇒ select("thin name docs.bool docs.name")
+  "overriding inclusions by exclusions": (bothNames(true), "-name -docs.name") ⇒ select("-name -docs.name")
+  "overriding exclusions": (bothNames(false), "thin name docs.name docs.bool") ⇒ select("thin name docs.name docs.bool")
+  "forcing inclusion": (bothNames(false), "+name +docs.name") ⇒ select("")
+  "forcing inclusion, others excluded": (bothNames(false), "+name -thin +docs.name -docs.bool") ⇒ select("-thin -docs.bool")
+  "forcing inclusion, other order": (bothNames(false), "-thin +name -docs.bool +docs.name") ⇒ select("-thin -docs.bool")
+  "_id and an excluded path": (bothNames(false), "_id") ⇒ select("_id")
+
+test "exclusion in the root schema overrides the child schema (gh-1333)"
+  schemas ← mapFromEntries([("top",[⟨path:"docs"∥selected:Some(false)∥schema:Some("child")⟩]),("child",[leaf("name1",Some(false)),leaf("name2",Some(true))])])
+  assert apply(schemas, "") = select("-docs")
+
+test "forcing inclusion works with slice (gh-1370)"
+  fields ← mapFromEntries([("+many",Include),("many",Slice(2))])
+  assert _applyPaths(mapFromEntries([("top",[leaf("many",Some(false))])]), "top", fields) = mapFromEntries([("many",Slice(2))])
+
+test "conflicting choices in the schema"
+  schemas ← mapFromEntries([("top",[leaf("thin",None),leaf("name",Some(true)),leaf("conflict",Some(false))])])
+  assert apply(schemas, "") = select("-conflict")

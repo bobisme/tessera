@@ -1,0 +1,8 @@
+use std.text as text
+f(s: String) → Option Real ← match text.parseReal(text.trim(s))
+  Ok(n) → Some(n)
+  Err(_) → None
+test f
+  "" ⇒ Some(0.0)
+  "5." ⇒ Some(5.0)
+  ".5" ⇒ Some(0.5)

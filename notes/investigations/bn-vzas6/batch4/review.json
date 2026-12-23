@@ -1,0 +1,753 @@
+{
+ "skips": [
+  {
+   "id": "Hexo-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: generateConsole writes files, uses the clock and the database."
+  },
+  {
+   "id": "Hexo-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: File.prototype.read and readSync read files."
+  },
+  {
+   "id": "Karma-1",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: createErrorFormatter reads source maps with the source-map package, which decodes them; Tessera has nothing like it."
+  },
+  {
+   "id": "Karma-3",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: createErrorFormatter reads source maps with the source-map package, which decodes them; Tessera has nothing like it."
+  },
+  {
+   "id": "Karma-4",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: createErrorFormatter reads source maps with the source-map package, which decodes them; Tessera has nothing like it."
+  },
+  {
+   "id": "Karma-8",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: createErrorFormatter reads source maps with the source-map package, which decodes them; Tessera has nothing like it."
+  },
+  {
+   "id": "Karma-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: parseProxyConfig creates proxy servers and logs."
+  },
+  {
+   "id": "Karma-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: ProgressReporter changes state shared with its caller and writes to the terminal."
+  },
+  {
+   "id": "Karma-6",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: processArgs looks for files, prints and can end the process."
+  },
+  {
+   "id": "Karma-10",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: createIgnore matches globs with minimatch, a library that Tessera does not have."
+  },
+  {
+   "id": "Karma-11",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: createPreprocessor reads files and calls plugins."
+  },
+  {
+   "id": "Karma-12",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: the changed functions read files and serve HTTP."
+  },
+  {
+   "id": "Karma-13",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: BaseBrowser starts and ends processes."
+  },
+  {
+   "id": "Karma-14",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: Server.prototype._start runs a server."
+  },
+  {
+   "id": "Hessian.js-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls read, the decoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on the remaining input is refused (recursion/decodercursor) but accepted with a list that shrinks at each level (round2/decoderfuel), so this is not language."
+  },
+  {
+   "id": "Hessian.js-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls read, the decoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on the remaining input is refused (recursion/decodercursor) but accepted with a list that shrinks at each level (round2/decoderfuel), so this is not language."
+  },
+  {
+   "id": "Hessian.js-9",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls read, the decoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on the remaining input is refused (recursion/decodercursor) but accepted with a list that shrinks at each level (round2/decoderfuel), so this is not language."
+  },
+  {
+   "id": "Hessian.js-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls write, the encoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on nested values, which write needs, is accepted (round2/encodertree)."
+  },
+  {
+   "id": "Hessian.js-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls write, the encoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on nested values, which write needs, is accepted (round2/encodertree)."
+  },
+  {
+   "id": "Hessian.js-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: it calls write, the encoder for every type; the encoder and decoder files have 251 to 403 code lines each. Recursion on nested values, which write needs, is accepted (round2/encodertree)."
+  },
+  {
+   "id": "Express-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: res.format sets response headers and calls the handlers."
+  },
+  {
+   "id": "Shields-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: handleRequest uses HTTP headers, timers and a shared request cache."
+  },
+  {
+   "id": "Shields-4",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Read the fix: makeBadge needs doT templates compiled at run time, SVGO and text widths from a font library."
+  },
+  {
+   "id": "Mongoose-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: Model.compile creates a class bound to a database connection."
+  },
+  {
+   "id": "Mongoose-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: populate runs database queries."
+  },
+  {
+   "id": "Mongoose-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: _cast changes live documents to link them to their parent."
+  },
+  {
+   "id": "Mongoose-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured code lines: SchemaArray 37, SchemaType 17, clone 28, then cloneObject, cloneArray and the classes of all schema types: over 80."
+  },
+  {
+   "id": "Mongoose-7",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: _findAndModify runs a database command."
+  },
+  {
+   "id": "Mongoose-8",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: Document.prototype.update writes to the database."
+  },
+  {
+   "id": "Mongoose-9",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: define installs getters and setters on a shared prototype."
+  },
+  {
+   "id": "Mongoose-10",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured code lines: one changed line, but Document.toObject with its helpers has 57, and clone 28 before cloneObject and cloneArray: over 80."
+  },
+  {
+   "id": "Pencilblue-1",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 104 code lines with its helpers."
+  },
+  {
+   "id": "Pencilblue-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 261 code lines for add and its default navigation, and 34 more for remove. Its recursion over a navigation tree is accepted (recursion/duplicatenode)."
+  },
+  {
+   "id": "Pencilblue-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: it changes the current request and a shared route table."
+  },
+  {
+   "id": "Pencilblue-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: deleteForType runs database commands."
+  },
+  {
+   "id": "Eslint-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 91 code lines (125 with comments) with its helpers. It also needs the list of tokens."
+  },
+  {
+   "id": "Closure-1",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 207 code lines with CallSiteOptimizer. It also edits a shared tree."
+  },
+  {
+   "id": "Closure-2",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 29 code lines plus 66 for the equivalence helper, before the code for each type. Recursion over extended interfaces is accepted (recursion/interfaces)."
+  },
+  {
+   "id": "Closure-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 142 code lines."
+  },
+  {
+   "id": "Closure-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: it updates the type itself and the shared registry. It has 118 code lines, so size would also hold."
+  },
+  {
+   "id": "Closure-5",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Borderline, kept because no other reason fits. Measured: the function is 102 lines with comments but 58 of code, and 77 of code with its small helpers. The author accepted Hessian.js-1 with 81 code lines (90 raw), so by that count this function should have been tried. It is not language: I wrote it with node numbers in place of parent links and 6 cases pass (round3/closure5)."
+  },
+  {
+   "id": "Closure-6",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: 52 code lines plus about 52 for the subtype relation, over 80. They also add to a shared list of mismatches."
+  },
+  {
+   "id": "Closure-7",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Read the fix and measured: the visitor class has 64 code lines and the subtype code another 62, 22 and 60."
+  }
+ ],
+ "ports": [
+  {
+   "id": "Closure-10",
+   "faithful": true,
+   "notes": "Own inputs: 19 upstream cases beyond the first 25; all give the upstream answer. meta.json does not say that element access, functions, regular expressions and this have no node type.",
+   "workarounds": [
+    {
+     "wanted": "allResultsMatch(n: Node, p: (Node → Bool)) → Bool, shared by isNumericResult and isBooleanResult",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "attempt-1.tes and recursion/functionparam: a function that calls itself cannot take a function. Collecting the leaves first and then testing them works for a simple predicate (round2/leavesthenpredicate), but here the predicate calls mayBeString again and that is refused."
+    },
+    {
+     "wanted": "mayBeString(n: Node) → Bool ← seq.any(mayBeStringHelper, results(n))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "attempt-2.tes is refused: the checker does not see that the items of results(n) are parts of n. The port is shorter than the wanted form."
+    }
+   ]
+  },
+  {
+   "id": "Closure-8",
+   "faithful": true,
+   "notes": "Own inputs: 5, with functions, caught errors, unknown names and properties; as in the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Closure-9",
+   "faithful": true,
+   "notes": "Own inputs: 5, with backslashes, a repeated ./ and prefixes that are not folders; as in the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Eslint-1",
+   "faithful": true,
+   "notes": "Own inputs: 3, including Reflect, the name the fix added; as in the source. The upstream test for Reflect is only at the tag Bug-1-test, not at Bug-1-fix, and is not in the port; meta.json does not mention it.",
+   "workarounds": []
+  },
+  {
+   "id": "Eslint-3",
+   "faithful": true,
+   "notes": "Own inputs: 6, including two upstream cases that the port does not have; as in the source. The port has all 11 cases of the tag Bug-3-fix. The tag Bug-3-test adds 3, which meta.json does not mention.",
+   "workarounds": []
+  },
+  {
+   "id": "Eslint-4",
+   "faithful": true,
+   "notes": "Own inputs: 7, with repeated getters, spread objects, empty names, template keys and numbers; as in the source with the stated differences. meta.json does not say that a report has no object node.",
+   "workarounds": [
+    {
+     "wanted": "Property(property) → duplicateKeys(property.value)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/propertypat: expected a pattern, got 'property'."
+    },
+    {
+     "wanted": "type Member ← Property(Property) | …; type Property ← ⟨…⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/samename: duplicate binding, because types and cases share one set of names."
+    },
+    {
+     "wanted": "type Kind ← Init | Get | Set",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "Only a warning. With Get and Set check succeeds and all 15 tests pass (variants/Eslint4-set), and the type Set still works in the same file (round3/setshadow)."
+    }
+   ]
+  },
+  {
+   "id": "Express-1",
+   "faithful": true,
+   "notes": "Own inputs: 2, with repeated methods and empty lists; as in the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Express-2",
+   "faithful": true,
+   "notes": "Own inputs: 6, with an empty header, leading space, leading comma and a refused address; all as in the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Express-4",
+   "faithful": true,
+   "notes": "Own inputs: 5, with invalid addresses, more than four parts and an empty host; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "net.isIP(host)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "No function in the standard library recognizes an IP address (std.net only resolves and connects). Large by definition. It added two functions. One regular expression is possible, but my first try at it accepted \"1.2.3.4.\" (recursion/isipinline)."
+    }
+   ]
+  },
+  {
+   "id": "Hessian.js-1",
+   "faithful": true,
+   "notes": "Own inputs: strings of 1, 2, 3 and 4 byte characters, lengths 31, 32, 1023 and 1024, and the 16th and 17th class; all bytes as in the source.",
+   "workarounds": [
+    {
+     "wanted": "written ← seq.concat([encoder.written, encodeUtf8(\"C\"), writeString(name)])",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "The refusal is real: workarounds/concatbound fails for Bytes when the list has calls in it and the result is bound to a name (round2/concatboundtwo, with two variables, passes). But the name is not needed: seq.concat of the three parts directly in the record passes the tests of the port (variants/Hessian1-concat)."
+    },
+    {
+     "wanted": "bytes.writeU16BE(n)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "workarounds/writebytes: std.bytes only reads integers. Large by definition. It added one function of 5 lines, the same as in Hessian.js-5, from the same source file."
+    },
+    {
+     "wanted": "match seq.indexOf(name, known)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/indexof: no such export. seq.find over the indices also works (round3/indexfind) but is not clearer."
+    },
+    {
+     "wanted": "text.utf16(str) and a CESU-8 encoder",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "workarounds/utf16: no such export, and encodeUtf8 has no form for surrogates. Large by definition. It added two functions."
+    },
+    {
+     "wanted": "0xc0 | unit >> 6, 0x80 | unit & 0x3f",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/bitand and bitshift: & and >> are refused, and std.math has no function for them. Counted as library, since functions would do."
+    },
+    {
+     "wanted": "⟨done: [] ∥ units: 0 ∥ last: []⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/byteslit and byteslitif: [] is not accepted as Bytes. bytes.fromSeq([]) works too and is no shorter."
+    },
+    {
+     "wanted": "collections.keys(encoder.classes)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Written map(((class, _)) ↦ class, mapEntries(encoder.classes)). workarounds/mapkeysonly: no such export."
+    }
+   ]
+  },
+  {
+   "id": "Hessian.js-5",
+   "faithful": true,
+   "notes": "Own inputs: 13 integers at every length boundary and 5 longs, including -2^63 and 2^53 + 1; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "bytes.writeI64BE(val)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "workarounds/writebytes: std.bytes only reads integers. Large by definition. It added one function of 5 lines, the same as in Hessian.js-1."
+    },
+    {
+     "wanted": "(rest >> 8, rest & 0xff)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/bitand and bitshift: refused. quotient rounds toward zero (round3/quotientonly) and ÷ gives a Real (round2/floordiv), which is not exact for 64 bits."
+    },
+    {
+     "wanted": "tagged(code: Byte, …) called as tagged(0x49, 4, val)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/byteparam and round2/literalbyte: expected Byte, got Int. toByte(0x49) at each call also works."
+    },
+    {
+     "wanted": "seq.concat([bytes.fromSeq([code]), bigEndian(width, val)])",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "small",
+     "why": "With code: Byte and toByte at the three calls, exactly the wanted line passes all 25 tests of the port (variants/Hessian5-byte)."
+    },
+    {
+     "wanted": "test writeLong with rows such as Number(0) ⇒ Ok([0xe0])",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "workarounds/bytesrow: Ok([0x01]) cannot be compared with Bytes. Large by definition. It added one function, used only in tests. Ok(bytes.fromSeq(map(toByte, [...]))) works in a row (bytesrowconverted) but is long for 25 rows."
+    }
+   ]
+  },
+  {
+   "id": "Hessian.js-8",
+   "faithful": true,
+   "notes": "Own inputs: 4, at both sides of both limits; all as in the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Hexo-3",
+   "faithful": true,
+   "notes": "Own inputs: 10, all as in the source, including special characters in the folder name and other digits.",
+   "workarounds": [
+    {
+     "wanted": "regex.matches(path, f\"^{regex.escape(paginationDir)}/[0-9]+/(index.html)?$\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/regexescape: no export escape in std.regex. The port removes the prefix instead."
+    }
+   ]
+  },
+  {
+   "id": "Hexo-4",
+   "faithful": true,
+   "notes": "Own inputs: 11 for join (.., ./, rooted, trailing slash, no parts), all as Node path.posix.join.",
+   "workarounds": [
+    {
+     "wanted": "path.join([post.path, asset.slug])",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "round2/pathjoin: std.path.join gives \"a/../b\" without normalizing and an error for a rooted second part. Large by definition. It added two functions, 19 lines."
+    },
+    {
+     "wanted": "seq.dropLast(1, kept)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Written slice(0, length(kept) - 1, kept). workarounds/droplast: no such export; round2/patternsuffix: [..front, last] is refused, because .. must come last."
+    }
+   ]
+  },
+  {
+   "id": "Hexo-5",
+   "faithful": true,
+   "notes": "Own inputs: 9. Eight agreed at once; for the ninth my expected value was wrong: the source turns foo/index.html into the folder /foo/, so /foo/bar is below it, as the port says.",
+   "workarounds": [
+    {
+     "wanted": "isCurrentHelper(currentPath: String, path: String = \"\", strict: Bool = false)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/defaultparam and variants/Hexo5-default: a default value is refused."
+    }
+   ]
+  },
+  {
+   "id": "Karma-15",
+   "faithful": true,
+   "notes": "Own inputs: 4 sets of patterns with shared paths, order and excluded patterns; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "seq.distinctBy(file ↦ file.path, files)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "workarounds/distinctby: no such export. Large by definition. It added one function with a one-line body and no more."
+    },
+    {
+     "wanted": "sortBy(file ↦ file.path, files)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/sortby: a function instead of a list of keys gives \"lambda expects 1 arguments, got 0\"."
+    }
+   ]
+  },
+  {
+   "id": "Karma-7",
+   "faithful": true,
+   "notes": "Own inputs: 7, with bad digits, a truncated marker and non-ASCII text; all follow the source, with the NaN difference stated.",
+   "workarounds": [
+    {
+     "wanted": "match text.stripPrefix(tail, exitMarker())\n  Some(rest) → …",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "text.cut(tail, exitMarker()) with the pattern Some((\"\", rest)) says both that the prefix was there and what follows. variants/Karma7-cut passes all 13 tests of the port and workarounds/cut 8 of mine."
+    }
+   ]
+  },
+  {
+   "id": "Karma-9",
+   "faithful": true,
+   "notes": "Own inputs: 7, all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "pattern → regex.replace(\"/[^/]*[*].*$\", \"\") → regex.replace(…) → regex.replace(…)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/pipeline: check passes and the result is wrong without a word. A pipeline works only with a lambda at each stage (recursion/pipelinelambda), which is not shorter than the fold. The cause is the argument order of std.regex and std.text."
+    }
+   ]
+  },
+  {
+   "id": "Mongoose-11",
+   "faithful": true,
+   "notes": "Own inputs: 8 checks with a schema that contains itself, +path, mixed selections and nested choices; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "analyzeSchema(schemas, found, name, prefix) calling itself for the schema of a path",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "attempt.tes is refused: the recursion goes through a table of schemas and has no smaller argument. Large by definition. It added a type and two functions. The recursion is possible with a list of schema names that shrinks at each level (variants/Mongoose11-recursive passes all 15 tests of the port), but that also needs a type and two functions."
+    },
+    {
+     "wanted": "[type, ..rest] →",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/typepat: expected a pattern, got 'type'; as a parameter it is allowed (typeparam)."
+    },
+    {
+     "wanted": "sum(map(length, mapItems(schemas)))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/mapitems: no function gives the values of a map."
+    }
+   ]
+  },
+  {
+   "id": "Mongoose-3",
+   "faithful": true,
+   "notes": "Own inputs: 6 checks of path order, nested paths, arrays with and without pending operations and missing values; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "seq.set(length(minimal) - 1, setWhole(top), minimal)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/seqset: seq.set gives an Option. getOr(seq.set(...), minimal) passes the tests (variants/Mongoose3-set) and is about as long. No function replaces or drops the last item, and [..front, last] is refused."
+    }
+   ]
+  },
+  {
+   "id": "Mongoose-4",
+   "faithful": true,
+   "notes": "Own inputs: 2, an empty map and the order of a lean query; as in the source.",
+   "workarounds": [
+    {
+     "wanted": "options ← getOr(option.options, mapFromEntries([]))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "variants/Mongoose4-getor: the wanted line passes check, and then all tests that reach it fail with \"mapFromEntries does not accept Seq Never\"."
+    },
+    {
+     "wanted": "reverse(mapItems(o))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "workarounds/mapitems: no function gives the values of a map."
+    },
+    {
+     "wanted": "assert … = [ fans(…), ⟨creator() ∥ …⟩ ] on several lines",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "A defect of the test command, as in Shields-2 (workarounds/multilinefn)."
+    }
+   ]
+  },
+  {
+   "id": "Pencilblue-5",
+   "faithful": true,
+   "notes": "Own inputs: 7, with lone markers, repeated keys, empty values and a second slash; all as in the source.",
+   "workarounds": [
+    {
+     "wanted": "⇒ ⟨id: \"5f3a\" ∥ style: mapFromEntries([]) ∥ …⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "workarounds/emptymaprow and round3/emptymaprowhelper: an empty map in an expected value is refused. Large by definition. It added one function of one line, used only in tests."
+    }
+   ]
+  },
+  {
+   "id": "Shields-2",
+   "faithful": true,
+   "notes": "Own inputs: 11 checks of logos, widths, empty labels, empty link lists and data URIs; all as in the source, with the stated differences for numbers.",
+   "workarounds": [
+    {
+     "wanted": "+overrides.logoWidth",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "round3/optionlazy: parseReal after trim refuses \"\", \"5.\" and \".5\". Large by definition. It added one function of 3 lines, the same in Shields-3. A weak case: blank text as 0 is a rule of JavaScript that few libraries have."
+    },
+    {
+     "wanted": "overrides ← ⟨ label: Some(\"…\") ∥ … ⟩ on several lines in a test",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "A defect of the test command. workarounds/multilinefn: names of the module are unknown inside a literal on several lines in a test block; the same literal works on one line, in a function, and in a table row (round3/multilinetable)."
+    },
+    {
+     "wanted": "⟨label: Some(\"no, my badge\")⟩ for a record whose other fields are None",
+     "recorded": false,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "large",
+     "why": "Written as a test helper noOverrides() and an update. round2/missingfields: every field must be given. A base value with an update is the ordinary form in typed languages."
+    }
+   ]
+  },
+  {
+   "id": "Shields-3",
+   "faithful": true,
+   "notes": "Own inputs: 12 checks of which value wins, empty text, logos for the social style, colors and links; all as in the source, with the stated differences.",
+   "workarounds": [
+    {
+     "wanted": "+overrides.logoWidth",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "round3/optionlazy, as in Shields-2. Large by definition. One function of 3 lines, repeated from Shields-2. A weak case for the same reason."
+    },
+    {
+     "wanted": "overrides.label || serviceData.label || service.category",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "workarounds/optfilter: no filter in std.option. Large by definition. It added three functions. What is copied is the JavaScript rule that empty text counts as missing."
+    },
+    {
+     "wanted": "dataUri(s) ← regex.replace(…) inside a function",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "workarounds/lambdaparam and lambdaok: a lambda bound to a name is the Tessera form of a local function and is just as long."
+    },
+    {
+     "wanted": "⟨label: Some(\"purrs\")⟩ for a record whose other fields are None",
+     "recorded": false,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "large",
+     "why": "Written as test helpers noOverrides() and noData() and updates. round2/missingfields: every field must be given. A base value with an update is the ordinary form in typed languages."
+    }
+   ]
+  }
+ ]
+}

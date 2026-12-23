@@ -1,0 +1,41 @@
+{
+  "id": "Karma-15",
+  "project": "Karma",
+  "url": "https://github.com/BugsJS/karma/tree/Bug-15-fix",
+  "function": "List.prototype.files (lib/file-list.js)",
+  "summary": "The served and the included files of all patterns, sorted within each pattern and unique by path.",
+  "cases": 6,
+  "differences": [
+    "The patterns and buckets are parameters, and a bucket is a Seq of files, not a Set of objects.",
+    "A File has only the fields that the tests use.",
+    "Paths are ordered by Unicode scalar, not by UTF-16 unit.",
+    "Of files with the same path in one bucket the first is kept; in the original that depends on the sort of the JavaScript engine.",
+    "The upstream tests go through refresh() with a fake glob; the port passes the buckets that it would build, with excluded files left out. The last case is my own."
+  ],
+  "workarounds": [
+    {
+      "wanted": "seq.distinctBy(file ↦ file.path, files)",
+      "wrote": "firstByPath, with map(((_, same)) ↦ same[0], mapEntries(collections.groupBy(file ↦ file.path, files)))",
+      "why": "no export 'distinctBy' in std.seq: distinct has no form with a key",
+      "cost": "large"
+    },
+    {
+      "wanted": "sortBy(file ↦ file.path, files)",
+      "wrote": "sortBy(map(file ↦ file.path, found), found), and a name for the list",
+      "why": "sortBy takes a list of keys, not a function, unlike filter (which takes both) and groupBy",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "10:30: no export 'distinctBy' in tessera-std:/0.1.0/1/seq.tes",
+      "cause": "std.seq has no such function",
+      "helped": true
+    },
+    {
+      "error": "line 17: lambda expects 1 arguments, got 0; missing arguments",
+      "cause": "sortBy got a function where it needs a list of keys; the message names neither sortBy nor what it needs",
+      "helped": false
+    }
+  ]
+}

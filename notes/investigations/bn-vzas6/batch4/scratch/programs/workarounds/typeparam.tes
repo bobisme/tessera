@@ -1,0 +1,3 @@
+f(type: Int) → Int ← type
+test f
+  1 ⇒ 1

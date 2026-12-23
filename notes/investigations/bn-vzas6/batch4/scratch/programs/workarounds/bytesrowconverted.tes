@@ -1,0 +1,4 @@
+use std.bytes as bytes
+f(n: Int) → Result Bytes String ← Ok(bytes.fromSeq([toByte(n), toByte(2)]))
+test f
+  1 ⇒ Ok(bytes.fromSeq(map(toByte, [0x01, 0x02])))

@@ -1,0 +1,7 @@
+use std.math (modulo)
+f(n: Int) → (Int, Int) ← (n ÷ 256, modulo(n, 256))
+test f
+  -1 ⇒ (-1, 255)
+  -257 ⇒ (-2, 255)
+  -256 ⇒ (-1, 0)
+  257 ⇒ (1, 1)

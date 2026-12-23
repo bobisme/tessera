@@ -1,0 +1,13 @@
+type Value ← Null | List(Seq Value)
+type Read ← ⟨value: Value ∥ rest: Seq Int⟩
+# `depth` shrinks with each nested value.
+read(depth: Seq Int, input: Seq Int) → Read ← match (depth, input)
+  ([_, ..deeper], [0x56, ..rest]) →
+    first ← read(deeper, rest)
+    second ← read(deeper, first.rest)
+    ⟨value: List([first.value, second.value]) ∥ rest: second.rest⟩
+  (_, [_, ..rest]) → ⟨value: Null ∥ rest: rest⟩
+  _ → ⟨value: Null ∥ rest: []⟩
+main(input: Seq Int) → Bool ← read(input, input).value = List([List([Null, Null]), Null])
+test main
+  [0x56, 0x56, 1, 1, 1] ⇒ true

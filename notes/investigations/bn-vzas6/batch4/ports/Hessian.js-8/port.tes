@@ -1,0 +1,36 @@
+## A decoded long: a number where JavaScript can hold it exactly, otherwise its digits.
+type Long ← Number(Int) | Text(String)
+
+## Longs beyond ±(2^53 - 1) become text, because a double would round them.
+handleLong(val: Int) → Long ← match val
+  -9007199254740991 .. 9007199254740991 → Number(val)
+  _ → Text(f"{val}")
+
+# test/long.test.js: values that `decode` passes through handleLong.
+test handleLong
+  "read 300": 300 ⇒ Number(300)
+  "java 0": 0 ⇒ Number(0)
+  "java -8": -8 ⇒ Number(-8)
+  "java -7": -7 ⇒ Number(-7)
+  "java 15": 15 ⇒ Number(15)
+  "java 14": 14 ⇒ Number(14)
+  "java -9": -9 ⇒ Number(-9)
+  "java 16": 16 ⇒ Number(16)
+  "java 255": 255 ⇒ Number(255)
+  "java -2048": -2048 ⇒ Number(-2048)
+  "java 2047": 2047 ⇒ Number(2047)
+  "java 262143": 262143 ⇒ Number(262143)
+  "java -262144": -262144 ⇒ Number(-262144)
+  "java 2048": 2048 ⇒ Number(2048)
+  "java -2049": -2049 ⇒ Number(-2049)
+  "java -2147483648": -2147483648 ⇒ Number(-2147483648)
+  "java -2147483647": -2147483647 ⇒ Number(-2147483647)
+  "java 2147483647": 2147483647 ⇒ Number(2147483647)
+  "java 2147483646": 2147483646 ⇒ Number(2147483646)
+  "java 2147483648": 2147483648 ⇒ Number(2147483648)
+  "v2 0": 0 ⇒ Number(0)
+  "v2 300": 300 ⇒ Number(300)
+  "v2 2147483647": 2147483647 ⇒ Number(2147483647)
+  "v2 2147483648": 2147483648 ⇒ Number(2147483648)
+  # test/v1.test.js, "should write and read long ok"
+  "smallest long": -9223372036854775808 ⇒ Text("-9223372036854775808")

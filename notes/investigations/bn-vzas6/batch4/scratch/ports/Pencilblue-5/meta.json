@@ -1,0 +1,35 @@
+{
+  "id": "Pencilblue-5",
+  "project": "Pencilblue",
+  "url": "https://github.com/BugsJS/pencilblue/commit/04ab19a42963c467a36ec61082fa48139d4d22df",
+  "function": "MediaService.parseMediaFlag (include/service/entities/media_service.js)",
+  "summary": "Splits a media flag such as ^media_display_ID/position:center^ into its ID and style properties.",
+  "cases": 3,
+  "differences": [
+    "The original returns null for a value that is not text. The type of the parameter rules that out.",
+    "A property without \":\" has the value None instead of undefined.",
+    "The prefix is dropped by Unicode scalars, not UTF-16 units. This matters only if the first 14 characters go beyond U+FFFF.",
+    "JavaScript puts properties named by whole numbers first. Here all keep the order of the text.",
+    "There are no upstream tests for this function, so the three cases are new."
+  ],
+  "workarounds": [
+    {
+      "wanted": "⇒ ⟨id: \"5f3a\" ∥ style: mapFromEntries([]) ∥ …⟩",
+      "wrote": "noStyle() → Map String (Option String) ← mapFromEntries([]), and style: noStyle()",
+      "why": "mapFromEntries does not accept Seq Never: the expected value of a test does not get the type of an empty map from the other side.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "import 'mapFromEntries' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "Imported a std.collections name that is also built in. The guide lists it under std.collections.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 34: mapFromEntries does not accept Seq Never",
+      "cause": "An empty map in the expected value of a table row. The message does not say that a type is needed or how to give one.",
+      "helped": false
+    }
+  ]
+}

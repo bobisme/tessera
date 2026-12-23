@@ -1,0 +1,4 @@
+type R ← ⟨m: Map String Int ∥ n: Int⟩
+f(n: Int) → R ← ⟨m: mapFromEntries([("a",n)]) ∥ n: n⟩
+test "x"
+  assert f(0) ≠ ⟨m: mapFromEntries([]) ∥ n: 0⟩

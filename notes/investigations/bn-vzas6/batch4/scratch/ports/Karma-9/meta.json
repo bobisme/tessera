@@ -1,0 +1,26 @@
+{
+  "id": "Karma-9",
+  "project": "Karma",
+  "url": "https://github.com/BugsJS/karma/tree/Bug-9-fix",
+  "function": "baseDirFromPattern (lib/watcher.js)",
+  "summary": "The deepest folder of a glob pattern that has no special characters.",
+  "cases": 11,
+  "differences": [
+    "In the pattern, `.` excludes only \\n; in JavaScript it also excludes \\r, U+2028 and U+2029."
+  ],
+  "workarounds": [
+    {
+      "wanted": "pattern → regex.replace(\"/[^/]*[*].*$\", \"\") → regex.replace(…) → regex.replace(…)",
+      "wrote": "fold((path, part) ↦ regex.replace(path, part, \"\"), pattern, special)",
+      "why": "a pipeline passes the value as the last argument, but std.regex and std.text take the text first. It type-checks, because all three are String, and gives a wrong result",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "test: assertion was false: left \"/some/path/**/more.js//some/path/**/more.js[…\" (77793 characters), right \"/some/path\"",
+      "cause": "a pipeline into regex.replace put the text in the place of the replacement; check reported nothing",
+      "helped": false
+    }
+  ]
+}

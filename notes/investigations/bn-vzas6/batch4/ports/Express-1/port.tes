@@ -1,0 +1,13 @@
+use std.seq as seq
+
+## Add the methods that are not in the list yet, each once.
+appendMethods(list: Seq String, addition: Seq String) → Seq String ←
+  fold((methods, method) ↦ if seq.contains(method, methods) then methods else seq.append(methods, [method]), list, addition)
+
+# test/app.options.js: the methods of each matching route, and the Allow header.
+allow(routes: Seq (Seq String)) → Seq String ← fold(appendMethods, [], routes)
+
+test allow
+  "should default to the routes defined": [["GET"],["PUT"]] ⇒ ["GET","PUT"]
+  "should only include each method once": [["GET"],["PUT"],["GET"]] ⇒ ["GET","PUT"]
+  "should forward requests down the middleware chain": [["GET"]] ⇒ ["GET"]

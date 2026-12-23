@@ -1,0 +1,28 @@
+{
+  "id": "Hexo-3",
+  "project": "Hexo",
+  "url": "https://github.com/BugsJS/hexo/tree/Bug-3-fix",
+  "function": "isHomeHelper (lib/plugins/helper/is.js)",
+  "summary": "Whether a path is the home page or a later page of it.",
+  "cases": 4,
+  "differences": [
+    "`this.path` and `this.config.pagination_dir` are parameters. An undefined path, which counts as home, must be passed as \"\".",
+    "The cache of compiled patterns is gone.",
+    "In the pattern, `.` excludes only \\n; in JavaScript it also excludes \\r, U+2028 and U+2029."
+  ],
+  "workarounds": [
+    {
+      "wanted": "regex.matches(path, f\"^{regex.escape(paginationDir)}/[0-9]+/(index.html)?$\")",
+      "wrote": "text.startsWith(path, paginationDir) and regex.matches(text.removePrefix(path, paginationDir), \"^/[0-9]+/(index.html)?$\")",
+      "why": "no export 'escape' in std.regex: text cannot safely be put into a pattern",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "6:69: no export 'escape' in tessera-std:/0.1.0/1/regex.tes",
+      "cause": "std.regex has no function that escapes text for a pattern",
+      "helped": true
+    }
+  ]
+}

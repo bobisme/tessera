@@ -1,0 +1,115 @@
+=== closure5
+use std.option (andThen)
+use std.seq as seq
+# A node is identified by a number, since the function compares nodes by identity.
+type Property ← ⟨name: String ∥ accessor: Bool ∥ value: Int⟩
+type Assigned ← ObjectLit(Seq Property) | Other
+# How the variable is used, and the nodes from its parent up to the statement.
+type Use ←
+  | GetProp(String, Parent)
+  | Declared(Option Assigned)
+  | Elsewhere
+type Parent ← Called | Deleted | AssignedTo | Read
+type Reference ← ⟨use: Use ∥ ancestors: Seq Int⟩
+type State ← ⟨found: Bool ∥ valid: Seq String⟩
+
+isInlinableObject(refs: Seq Reference) → Bool ←
+  match foldUntil(refs)
+    Some(state) → state.found
+    None → false
+
+foldUntil(refs: Seq Reference) → Option State ←
+  fold((state, ref) ↦ andThen(before ↦ addReference(refs, before, ref), state), Some(⟨found: false ∥ valid: []⟩), refs)
+
+addReference(refs: Seq Reference, state: State, ref: Reference) → Option State ← match ref.use
+  GetProp(_, Called | Deleted) → None
+  GetProp(name, parent) →
+    if seq.contains(name, state.valid) then Some(state)
+    else if parent = AssignedTo then Some(⟨state ∥ valid: seq.append(state.valid, [name])⟩)
+    else None
+  Declared(None) → Some(state)
+  Declared(Some(ObjectLit(properties))) if not(seq.any(p ↦ p.accessor or isAncestor(p.value, refs), properties)) →
+    Some(⟨found: true ∥ valid: seq.append(state.valid, map(p ↦ p.name, properties))⟩)
+  _ → None
+
+isAncestor(node: Int, refs: Seq Reference) → Bool ← seq.any(ref ↦ seq.contains(node, ref.ancestors), refs)
+
+literal(value: Int) → Reference ← ⟨use: Declared(Some(ObjectLit([⟨name: "a" ∥ accessor: false ∥ value: value⟩]))) ∥ ancestors: [1]⟩
+get(name: String, parent: Parent, above: Seq Int) → Reference ← ⟨use: GetProp(name, parent) ∥ ancestors: above⟩
+test isInlinableObject
+  [] ⇒ false
+  [literal(9), get("a", Read, [5])] ⇒ true
+  [literal(9), get("b", Read, [5])] ⇒ false
+  [literal(9), get("b", AssignedTo, [5]), get("b", Read, [6])] ⇒ true
+  [literal(9), get("a", Called, [5])] ⇒ false
+  [literal(9), get("a", Read, [9, 5])] ⇒ false
+=== floordivfn
+use std.math (floor)
+f(n: Int) → Int ← floor(n ÷ 256)
+test f
+  -1 ⇒ -1
+  257 ⇒ 1
+=== quotientonly
+f(n: Int) → Int ← quotient(n, 256)
+test f
+  -1 ⇒ -1
+=== setshadow
+type Kind ← Init | Get | Set
+f(k: Kind) → Bool ← k ≠ Set
+g(s: Set Int) → Bool ← containsKey(1, s)
+test f
+  Set ⇒ false
+test "the type Set still works"
+  assert g(setFromItems([1]))
+=== emptymapmatch
+f(o: Option (Map String Int)) → Map String Int ←
+  m ← match o
+    Some(given) → given
+    None → mapFromEntries([])
+  mapInsert("a", 1, m)
+test "x"
+  assert length(f(None)) = 1
+=== emptymaprowhelper
+type R ← ⟨m: Map String Int ∥ n: Int⟩
+f(n: Int) → R ← ⟨m: if n = 0 then mapFromEntries([]) else mapFromEntries([("a", n)]) ∥ n: n⟩
+test "entries instead of a map"
+  assert mapEntries(f(0).m) = []
+test f
+  0 ⇒ ⟨m: mapFromEntries([]) ∥ n: 0⟩
+=== indexfind
+use std.seq as seq
+f(name: String, known: Seq String) → Option Int ← seq.find(i ↦ known[i] = name, seq.range(0, length(known)))
+test f
+  "b", ["a", "b"] ⇒ Some(1)
+  "c", ["a", "b"] ⇒ None
+=== multilinetable
+type L ← One(String) | Two
+type R ← ⟨a: L ∥ b: Int⟩
+id(r: R) → R ← r
+test id
+  ⟨
+    a: One("x") ∥
+    b: 1
+  ⟩ ⇒ ⟨a: One("x") ∥ b: 1⟩
+=== undefinedline
+mk(n: Int) → Int ← n
+test "first line of the literal"
+  a ← 1
+  b ← 2
+  r ← [
+    mk(a),
+    mk(b)
+  ]
+  assert length(r) = 2
+=== defaultsig
+g(a: String, b: String = "") → String ← f"{a}{b}"
+main(n: Int) → String ← g("a")
+=== optionlazy
+use std.text as text
+f(s: String) → Option Real ← match text.parseReal(text.trim(s))
+  Ok(n) → Some(n)
+  Err(_) → None
+test f
+  "" ⇒ Some(0.0)
+  "5." ⇒ Some(5.0)
+  ".5" ⇒ Some(0.5)

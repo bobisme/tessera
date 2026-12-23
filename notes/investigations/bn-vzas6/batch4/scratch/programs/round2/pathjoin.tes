@@ -1,0 +1,7 @@
+use std.path as path
+f(a: String, b: String) → String ← match path.join(path.fromText(a), path.fromText(b))
+  Ok(p) → path.display(p)
+  Err(e) → f"error"
+main(n: Int) → Seq String ← [f("a/", "../b"), f("a", "/b"), f("a", "./b")]
+test main
+  1 ⇒ ["b", "a/b", "a/b"]

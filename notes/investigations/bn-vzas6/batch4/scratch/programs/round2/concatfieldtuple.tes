@@ -1,0 +1,5 @@
+use std.seq as seq
+type E ← ⟨written: Bytes ∥ classes: Map String (Seq String)⟩
+f(e: E, s: String, fields: Seq String) → (E, Option Int) ← (⟨written: seq.concat([e.written, encodeUtf8("C"), encodeUtf8(s)]) ∥ classes: mapInsert(s, fields, e.classes)⟩, None())
+test "x"
+  assert f(⟨written: encodeUtf8("a") ∥ classes: mapFromEntries([])⟩, "b", []).0.written = encodeUtf8("aCb")

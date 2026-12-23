@@ -1,0 +1,37 @@
+{
+  "id": "Shields-2",
+  "project": "Shields",
+  "url": "https://github.com/BugsJS/shields/commit/0ba9d47e62329e7d36215e50fe5c8028dbe25df1",
+  "function": "makeBadgeData (lib/badge-data.js)",
+  "summary": "Builds the initial data of a badge from its default label and the query parameters that override it.",
+  "cases": 16,
+  "differences": [
+    "The logos are a parameter; the original loads them from files into a module constant.",
+    "A logo named like a property of every JavaScript object, such as \"constructor\", finds nothing here; the original returns a function.",
+    "logoWidth is None instead of NaN, and None also for the forms \"5.\", \".5\", \"0x10\" and \"Infinity\", which JavaScript reads as numbers.",
+    "Parameters are text or missing. The original also turns numbers into text.",
+    "prependPrefix and isSixHex take text, and callers use mapSome for a missing value, so their two upstream cases with undefined are left out.",
+    "The upstream case \"should not be empty\" compares with the sample logo of the test."
+  ],
+  "workarounds": [
+    {
+      "wanted": "+overrides.logoWidth",
+      "wrote": "toNumber(value): trim, map \"\" to 0, then toOption(text.parseReal(digits)); the field is Option Real",
+      "why": "No lenient number parser: parseReal refuses \"\", spaces, \"5.\" and \".5\". There is no NaN, so None stands for it (which is better).",
+      "cost": "large"
+    },
+    {
+      "wanted": "overrides ← ⟨ label: Some(\"…\") ∥ … ⟩ on several lines in a test",
+      "wrote": "the same record on one line of about 230 characters",
+      "why": "In a test block, a literal that spans lines cannot see any function or constructor of the module: \"unknown binding One\". The same literal works on one line, and on several lines in a function.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "line 116: unknown binding One",
+      "cause": "A record on several lines in a test block used a constructor of the module. The reported line was not the line of `One`. Found only by trying small variations.",
+      "helped": false
+    }
+  ]
+}

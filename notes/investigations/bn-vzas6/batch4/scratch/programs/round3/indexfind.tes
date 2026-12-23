@@ -1,0 +1,5 @@
+use std.seq as seq
+f(name: String, known: Seq String) → Option Int ← seq.find(i ↦ known[i] = name, seq.range(0, length(known)))
+test f
+  "b", ["a", "b"] ⇒ Some(1)
+  "c", ["a", "b"] ⇒ None

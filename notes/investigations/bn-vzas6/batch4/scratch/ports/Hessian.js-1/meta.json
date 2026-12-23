@@ -1,0 +1,62 @@
+{
+  "id": "Hessian.js-1",
+  "project": "Hessian.js",
+  "url": "https://github.com/BugsJS/hessian.js/tree/Bug-1-fix",
+  "function": "_writeObjectBegin (lib/v2/encoder.js), with writeInt and writeString",
+  "summary": "Write a reference to a class already defined, or start its definition and remember the order of its fields.",
+  "cases": 3,
+  "differences": [
+    "The fix also changed _writeObject, which needs the encoder for every type (`write`). It is not ported because of its size.",
+    "Returns a new encoder and an Option instead of changing the encoder and returning -1 for a new class.",
+    "A call for a known class does not need the fields in the original; here they are always given and ignored for a known class.",
+    "The cache of encoded class names (_classcache) and the debug output are left out. They do not change the bytes.",
+    "writeInt omits negative numbers, because it only receives indexes.",
+    "Text cannot hold a lone surrogate, which the original would encode in three bytes.",
+    "Text is written as CESU-8, as byte 1.1.6 does, the newest version that the dependency `~1.1.1` allows. byte 1.1.1 wrote plain UTF-8."
+  ],
+  "workarounds": [
+    {
+      "wanted": "written ← seq.concat([encoder.written, encodeUtf8(\"C\"), writeString(name)])",
+      "wrote": "definition ← seq.append(encodeUtf8(\"C\"), writeString(name)), then seq.append(encoder.written, definition)",
+      "why": "expected sequence element Seq Never, got Bytes. seq.concat of a list literal works as a result but not when it is bound to a name.",
+      "cost": "small"
+    },
+    {
+      "wanted": "bytes.writeU16BE(n)",
+      "wrote": "a function bigEndian(width, val) that takes digits off with modulo and quotient in iterate",
+      "why": "std.bytes reads big- and little-endian integers but cannot write them.",
+      "cost": "large"
+    },
+    {
+      "wanted": "match seq.indexOf(name, known)",
+      "wrote": "ref ← seq.countWhile(class ↦ class ≠ name, known), then if ref < length(known)",
+      "why": "std.seq has find and contains, but nothing returns the index of an item.",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.utf16(str) and a CESU-8 encoder",
+      "wrote": "functions utf16(rune) and utf8(unit)",
+      "why": "std.text has no UTF-16 view of text, and encodeUtf8 cannot encode a surrogate.",
+      "cost": "large"
+    },
+    {
+      "wanted": "0xc0 | unit >> 6, 0x80 | unit & 0x3f",
+      "wrote": "0xc080 + quotient(unit, 64) * 256 + modulo(unit, 64)",
+      "why": "There are no shifts or bitwise operations on Int.",
+      "cost": "small"
+    },
+    {
+      "wanted": "⟨done: [] ∥ units: 0 ∥ last: []⟩",
+      "wrote": "⟨done: encodeUtf8(\"\") ∥ units: 0 ∥ last: encodeUtf8(\"\")⟩",
+      "why": "There is no literal for Bytes. A scratch program with [] in place of Bytes gives: if needs a common arm type, got Seq Never and Bytes.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 15: expected sequence element Seq Never, got Bytes",
+      "cause": "seq.concat([encodeUtf8(\"O\"), writeInt(ref)]) in a value bound to a name. The same error came at line 42.",
+      "helped": false
+    }
+  ]
+}

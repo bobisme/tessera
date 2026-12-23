@@ -1,0 +1,45 @@
+{
+  "id": "Shields-3",
+  "project": "Shields",
+  "url": "https://github.com/BugsJS/shields/commit/abe43dd85467d40b81289e83cdc87ec1542205c3",
+  "function": "BaseService._makeBadgeData (services/base.js)",
+  "summary": "Combines query parameters, the result of a service and the defaults of the service into the data for a badge.",
+  "cases": 7,
+  "differences": [
+    "The logos are a parameter; the original loads them from files into a module constant.",
+    "A logo named like a property of every JavaScript object, such as \"constructor\", finds nothing here; the original returns a function.",
+    "logoWidth is None instead of NaN, and None also for the forms \"5.\", \".5\", \"0x10\" and \"Infinity\", which JavaScript reads as numbers.",
+    "Parameters are text or missing. The original also turns numbers into text.",
+    "The static properties `category` and `defaultBadgeData` of the class are a record parameter.",
+    "colorB or colorscheme is None where the original deletes the property.",
+    "`\\s` in std.regex also matches U+0085 and does not match U+FEFF, unlike JavaScript.",
+    "The upstream case \"handles the request\" tests the data that _makeBadgeData returns there, without the routing."
+  ],
+  "workarounds": [
+    {
+      "wanted": "+overrides.logoWidth",
+      "wrote": "toNumber(value): trim, map \"\" to 0, then toOption(text.parseReal(digits)); the field is Option Real",
+      "why": "No lenient number parser: parseReal refuses \"\", spaces, \"5.\" and \".5\". There is no NaN, so None stands for it (which is better).",
+      "cost": "large"
+    },
+    {
+      "wanted": "overrides.label || serviceData.label || service.category",
+      "wrote": "firstText([overrides.label, serviceData.label], service.category), with helpers firstText, nonEmpty and nonEmptyLink",
+      "why": "std.option has no filter (keep Some only if a test passes) and no \"first of several\"; orElse takes two options.",
+      "cost": "large"
+    },
+    {
+      "wanted": "dataUri(s) ← regex.replace(…) inside a function",
+      "wrote": "dataUri ← s ↦ regex.replace(…)",
+      "why": "A local definition cannot have parameters: \"unknown name 'dataUri'\".",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:67:3: unknown name 'dataUri'",
+      "cause": "Wrote a local function with parameters instead of a lambda bound to a name. The message reads as if the name were used before its definition.",
+      "helped": false
+    }
+  ]
+}

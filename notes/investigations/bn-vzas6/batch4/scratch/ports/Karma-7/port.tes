@@ -1,0 +1,50 @@
+use std.option (toOption)
+use std.text as text
+
+pub type Parsed ← ⟨exitCode: Option Int ∥ buffer: Bytes⟩
+
+# The server ends its output with this, a digit that is 0 if no test ran, and the exit code.
+exitMarker() → String ← "\u{1f}EXIT"
+
+## Split the exit code from the end of the output. Without one, the code is
+## `defaultCode`. A code that is not a digit is None.
+pub parseExitCode(buffer: Bytes, defaultCode: Int, failOnEmptyTestSuite: Bool) → Parsed ←
+  tailPos ← length(buffer) - length(encodeUtf8(exitMarker())) - 2
+  unmarked ← ⟨exitCode: Some(defaultCode) ∥ buffer: buffer⟩
+  if tailPos < 0 then unmarked
+  else
+    tail ← decodeUtf8Lossy(slice(tailPos, length(buffer), buffer))
+    match (text.startsWith(tail, exitMarker()), toRunes(text.removePrefix(tail, exitMarker())))
+      (true, [ran,code]) →
+        exitCode ← if not(failOnEmptyTestSuite) and ran = '0' then Some(0) else digit(code)
+        ⟨exitCode: exitCode ∥ buffer: slice(0, tailPos, buffer)⟩
+      _ → unmarked
+
+digit(rune: Rune) → Option Int ← toOption(text.parseInt(f"{rune}"))
+
+codeOf(output: String, failOnEmptyTestSuite: Bool) → Option Int ←
+  parseExitCode(encodeUtf8(output), 10, failOnEmptyTestSuite).exitCode
+
+test "should return 0 exit code if present in the buffer"
+  assert codeOf("something\nfake\u{1f}EXIT10", true) = Some(0)
+
+test "should remove the exit code part of the returned buffer"
+  assert parseExitCode(encodeUtf8("some\u{1f}EXIT01"), 10, true).buffer = encodeUtf8("some")
+
+test "should not touch buffer without exit code and return default"
+  buffer ← encodeUtf8("some nice \n messgae {}")
+  assert parseExitCode(buffer, 10, true) = ⟨exitCode: Some(10) ∥ buffer: buffer⟩
+
+test "should return same buffer if smaller than exit code msg"
+  assert parseExitCode(encodeUtf8("x"), 10, true) = ⟨exitCode: Some(10) ∥ buffer: encodeUtf8("x")⟩
+
+test codeOf
+  "any single digit, 1": "something\nfake\u{1f}EXIT01", true ⇒ Some(1)
+  "any single digit, 7": "something\nfake\u{1f}EXIT17", true ⇒ Some(7)
+  "empty suite allowed": "something\nfake\u{1f}EXIT01", false ⇒ Some(0)
+  "00": "something\nfake\u{1f}EXIT00", true ⇒ Some(0)
+  "01": "something\nfake\u{1f}EXIT01", true ⇒ Some(1)
+  "07": "something\nfake\u{1f}EXIT07", true ⇒ Some(7)
+  "10": "something\nfake\u{1f}EXIT10", true ⇒ Some(0)
+  "11": "something\nfake\u{1f}EXIT11", true ⇒ Some(1)
+  "17": "something\nfake\u{1f}EXIT17", true ⇒ Some(7)

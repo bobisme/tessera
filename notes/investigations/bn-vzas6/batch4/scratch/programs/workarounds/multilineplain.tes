@@ -1,0 +1,6 @@
+test "several lines, plain"
+  r ← [
+    1,
+    2
+  ]
+  assert length(r) = 2

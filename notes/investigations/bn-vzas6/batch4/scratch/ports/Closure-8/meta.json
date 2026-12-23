@@ -1,0 +1,16 @@
+{
+  "id": "Closure-8",
+  "project": "Closure",
+  "url": "https://github.com/google/closure-compiler/blob/6300a43566d4adcf8828128267808a8740edc835/src/com/google/javascript/jscomp/CollapseVariableDeclarations.java",
+  "function": "canBeRedeclared",
+  "summary": "Decides whether an assignment may become a var that declares its variable again.",
+  "cases": 7,
+  "differences": [
+    "The input is a syntax tree and a table of variables built by hand. The upstream tests give JavaScript source to the whole pass and compare its output. The cases are the statements of those tests, with the answer that the output implies.",
+    "The scope holds only the variables of its own function, so the original's check that a variable belongs to this scope is a lookup.",
+    "blacklistedVars is passed in as a set of names in this scope. The original adds to a shared set of Var objects during the traversal.",
+    "The code that collects and rewrites the statements is not ported."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

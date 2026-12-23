@@ -1,0 +1,278 @@
+=== regexescape
+use std.regex as regex
+f(p: String, d: String) → Bool ← regex.matches(p, f"^{regex.escape(d)}/")
+test f
+  "a/b", "a" ⇒ true
+=== defaultparam
+g(a: String, b: String = "") → String ← f"{a}{b}"
+test g
+  "a", "b" ⇒ "ab"
+=== cut
+use std.option (toOption)
+use std.text as text
+type Parsed ← ⟨exitCode: Option Int ∥ buffer: Bytes⟩
+exitMarker() → String ← "\u{1f}EXIT"
+parseExitCode(buffer: Bytes, defaultCode: Int, failOnEmptyTestSuite: Bool) → Parsed ←
+  tailPos ← length(buffer) - length(encodeUtf8(exitMarker())) - 2
+  unmarked ← ⟨exitCode: Some(defaultCode) ∥ buffer: buffer⟩
+  if tailPos < 0 then unmarked
+  else
+    match text.cut(decodeUtf8Lossy(slice(tailPos, length(buffer), buffer)), exitMarker())
+      Some(("", digits)) if length(digits) = 2 →
+        code ← toOption(text.parseInt(slice(1, 2, digits)))
+        exitCode ← if not(failOnEmptyTestSuite) and digits[0] = '0' then Some(0) else code
+        ⟨exitCode: exitCode ∥ buffer: slice(0, tailPos, buffer)⟩
+      _ → unmarked
+code(s: String, f: Bool) → Option Int ← parseExitCode(encodeUtf8(s), 10, f).exitCode
+test code
+  "x\u{1f}EXIT01", true ⇒ Some(1)
+  "x\u{1f}EXIT01", false ⇒ Some(0)
+  "x\u{1f}EXIT17", false ⇒ Some(7)
+  "abcdefghij", true ⇒ Some(10)
+  "x\u{1f}EXIT1x", true ⇒ None
+  "\u{1f}EXIT1é", true ⇒ Some(10)
+  "é", true ⇒ Some(10)
+test "buffer"
+  assert parseExitCode(encodeUtf8("some\u{1f}EXIT01"), 10, true).buffer = encodeUtf8("some")
+=== pipeline
+use std.regex as regex
+f(p: String) → String ← p → regex.replace("/[^/]*[*].*$", "")
+g(p: String) → String ← regex.replace(p, "/[^/]*[*].*$", "")
+test f
+  "/some/p*/x" ⇒ "/some"
+test g
+  "/some/p*/x" ⇒ "/some"
+=== distinctby
+use std.seq as seq
+f(xs: Seq (String, Int)) → Seq (String, Int) ← seq.distinctBy(((k, _)) ↦ k, xs)
+test f
+  [("a",1),("a",2)] ⇒ [("a",1)]
+=== sortby
+f(xs: Seq (String, Int)) → Seq (String, Int) ← sortBy(((k, _)) ↦ k, xs)
+test f
+  [("b",1),("a",2)] ⇒ [("a",2),("b",1)]
+=== concatbound
+use std.seq as seq
+f(a: Bytes, s: String) → Bytes ←
+  written ← seq.concat([a, encodeUtf8("C"), encodeUtf8(s)])
+  seq.append(written, a)
+test f
+  encodeUtf8("a"), "b" ⇒ encodeUtf8("aCba")
+=== concatresult
+use std.seq as seq
+f(a: Bytes, s: String) → Bytes ← seq.concat([a, encodeUtf8("C"), encodeUtf8(s)])
+test f
+  encodeUtf8("a"), "b" ⇒ encodeUtf8("aCb")
+=== concatseqbound
+use std.seq as seq
+f(a: Seq String, b: Seq String) → Seq String ←
+  written ← seq.concat([a, b])
+  seq.append(written, a)
+test f
+  ["a"], ["b"] ⇒ ["a","b","a"]
+=== writebytes
+use std.bytes as bytes
+f(n: Int) → Bytes ← bytes.writeU16BE(n)
+test "x"
+  assert length(f(1)) = 2
+=== indexof
+use std.seq as seq
+f(n: String, xs: Seq String) → Option Int ← seq.indexOf(n, xs)
+test f
+  "a", ["a"] ⇒ Some(0)
+=== utf16
+use std.text as text
+f(s: String) → Int ← length(text.utf16(s))
+test f
+  "a" ⇒ 1
+=== bitand
+f(n: Int) → Int ← n & 0xff
+test f
+  257 ⇒ 1
+=== bitshift
+f(n: Int) → Int ← n >> 8
+test f
+  257 ⇒ 1
+=== byteslit
+type S ← ⟨done: Bytes ∥ n: Int⟩
+f(n: Int) → S ← ⟨done: [] ∥ n: n⟩
+test "x"
+  assert length(f(1).done) = 0
+=== byteslitif
+f(n: Int, b: Bytes) → Bytes ← if n = 0 then [] else b
+test "x"
+  assert length(f(0, encodeUtf8("a"))) = 0
+=== byteslitfromseq
+use std.bytes as bytes
+f(n: Int, b: Bytes) → Bytes ← if n = 0 then bytes.fromSeq([]) else b
+test "x"
+  assert length(f(0, encodeUtf8("a"))) = 0
+=== byteparam
+use std.bytes as bytes
+use std.seq as seq
+tagged(code: Byte, rest: Bytes) → Bytes ← seq.append(bytes.fromSeq([code]), rest)
+f(b: Bytes) → Bytes ← tagged(0x49, b)
+test "x"
+  assert length(f(encodeUtf8("a"))) = 2
+=== byteparamconverted
+use std.bytes as bytes
+use std.seq as seq
+tagged(code: Byte, rest: Bytes) → Bytes ← seq.concat([bytes.fromSeq([code]), rest])
+f(b: Bytes) → Bytes ← tagged(toByte(0x49), b)
+test f
+  encodeUtf8("a") ⇒ encodeUtf8("Ia")
+=== bytesrow
+use std.bytes as bytes
+f(n: Int) → Result Bytes String ← Ok(bytes.fromSeq([toByte(n)]))
+test f
+  1 ⇒ Ok([0x01])
+=== bytesrowconverted
+use std.bytes as bytes
+f(n: Int) → Result Bytes String ← Ok(bytes.fromSeq([toByte(n), toByte(2)]))
+test f
+  1 ⇒ Ok(bytes.fromSeq(map(toByte, [0x01, 0x02])))
+=== lambdaparam
+f(s: String) → String ←
+  twice(x) ← f"{x}{x}"
+  twice(s)
+test f
+  "a" ⇒ "aa"
+=== lambdaok
+f(s: String) → String ←
+  twice ← x ↦ f"{x}{x}"
+  twice(s)
+test f
+  "a" ⇒ "aa"
+=== multilinector
+type L ← One(String) | Two
+type R ← ⟨a: Option L ∥ b: Int⟩
+id(r: R) → R ← r
+test "one line"
+  r ← ⟨a: Some(One("x")) ∥ b: 1⟩
+  assert id(r).b = 1
+test "several lines, constructor"
+  r ← ⟨
+    a: Some(One("x")) ∥
+    b: 1
+  ⟩
+  assert id(r).b = 1
+=== multilinefn
+mk(n: Int) → Int ← n
+test "several lines, function"
+  r ← [
+    mk(1),
+    mk(2)
+  ]
+  assert length(r) = 2
+=== multilineplain
+test "several lines, plain"
+  r ← [
+    1,
+    2
+  ]
+  assert length(r) = 2
+=== multilineinfunction
+mk(n: Int) → Int ← n
+f() → Seq Int ←
+  r ← [
+    mk(1),
+    mk(2)
+  ]
+  r
+test "in a function"
+  assert length(f()) = 2
+=== optfilter
+use std.option as option
+f(a: Option String) → Option String ← option.filter(x ↦ x ≠ "", a)
+test f
+  Some("") ⇒ None
+=== parsereal
+use std.text as text
+f(s: String) → Bool ← isOk(text.parseReal(s))
+test f
+  "" ⇒ false
+  " 1" ⇒ false
+  "5." ⇒ false
+  ".5" ⇒ false
+  "25" ⇒ true
+=== seqsetdefault
+use std.seq as seq
+f(xs: Seq Int) → Seq Int ← getOr(seq.set(length(xs) - 1, 9, xs), xs)
+test f
+  [1,2] ⇒ [1,9]
+=== seqset
+use std.seq as seq
+f(xs: Seq Int) → Seq Int ← seq.set(length(xs) - 1, 9, xs)
+test f
+  [1,2] ⇒ [1,9]
+=== emptymapgetor
+f(o: Option (Map String Int)) → Map String Int ←
+  m ← getOr(o, mapFromEntries([]))
+  mapInsert("a", 1, m)
+test "x"
+  assert length(f(None)) = 1
+=== emptymaprow
+f(n: Int) → Map String Int ← if n = 0 then mapFromEntries([]) else mapFromEntries([("a",n)])
+test f
+  0 ⇒ mapFromEntries([])
+=== emptymaprecord
+type R ← ⟨m: Map String Int ∥ n: Int⟩
+f(n: Int) → R ← ⟨m: mapFromEntries([("a",n)]) ∥ n: n⟩
+test "x"
+  assert f(0) ≠ ⟨m: mapFromEntries([]) ∥ n: 0⟩
+=== mapitems
+use std.collections as collections
+f(m: Map String Int) → Seq Int ← collections.mapItems(m)
+test "x"
+  assert f(mapFromEntries([("a",1)])) = [1]
+=== typeparam
+f(type: Int) → Int ← type
+test f
+  1 ⇒ 1
+=== typepat
+f(xs: Seq Int) → Int ← match xs
+  [type, ..rest] → type
+  [] → 0
+test f
+  [1] ⇒ 1
+=== propertypat
+f(xs: Option Int) → Int ← match xs
+  Some(property) → property
+  None → 0
+test f
+  Some(1) ⇒ 1
+=== testpat
+f(xs: Option Int) → Int ← match xs
+  Some(test) → test
+  None → 0
+test f
+  Some(1) ⇒ 1
+=== samename
+type M ← P(P) | Q
+type P ← ⟨a: Int⟩
+f(m: M) → Int ← match m
+  P(x) → x.a
+  Q → 0
+test f
+  Q ⇒ 0
+=== setname
+type Kind ← Init | Get | Set
+f(k: Kind) → Bool ← k ≠ Set
+test f
+  Set ⇒ false
+  Get ⇒ true
+=== droplast
+use std.seq as seq
+f(xs: Seq Int) → Seq Int ← seq.dropLast(1, xs)
+test f
+  [1,2] ⇒ [1]
+=== mapkeysonly
+use std.collections as collections
+f(m: Map String Int) → Seq String ← collections.keys(m)
+test "x"
+  assert f(mapFromEntries([("a",1)])) = ["a"]
+=== upper
+use std.text as text
+f(s: String) → String ← text.upper(s)
+test f
+  "a" ⇒ "A"

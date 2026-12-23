@@ -1,0 +1,31 @@
+{
+  "id": "Mongoose-3",
+  "project": "Mongoose",
+  "url": "https://github.com/BugsJS/mongoose/commit/c109f2994f61bfb3a83a3d37fc083bcd7c76b795",
+  "function": "Document.prototype._dirty (lib/document.js)",
+  "summary": "Returns the modified paths of a document without those inside another modified path, and saves an array as a whole if a part of it changed too.",
+  "cases": 3,
+  "differences": [
+    "Takes the modified paths with their values, instead of reading them from the document.",
+    "Returns the changed array instead of changing the one in the document.",
+    "The original stores the array inside its own $set operation, a cycle. Here $set holds a copy without pending operations.",
+    "The original fails if the first path starts with \"undefined\", because it searches for an unset variable. This port does not.",
+    "Paths sort by Unicode scalar, not by UTF-16 unit. This matters only beyond U+FFFF.",
+    "The upstream test needs a database. Its first part became a case with the same paths; the other two cases are new."
+  ],
+  "workarounds": [
+    {
+      "wanted": "seq.set(length(minimal) - 1, setWhole(top), minimal)",
+      "wrote": "seq.append(slice(0, length(minimal) - 1, minimal), [setWhole(top)])",
+      "why": "seq.set returns an Option even where the index is known to be valid, and there is no function that replaces the last item.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "import 'mapFromEntries' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "Imported a std.collections name that is also built in. The guide lists it under std.collections.",
+      "helped": true
+    }
+  ]
+}

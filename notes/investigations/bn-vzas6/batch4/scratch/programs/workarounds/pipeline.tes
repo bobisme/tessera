@@ -1,0 +1,7 @@
+use std.regex as regex
+f(p: String) → String ← p → regex.replace("/[^/]*[*].*$", "")
+g(p: String) → String ← regex.replace(p, "/[^/]*[*].*$", "")
+test f
+  "/some/p*/x" ⇒ "/some"
+test g
+  "/some/p*/x" ⇒ "/some"

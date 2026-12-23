@@ -1,0 +1,79 @@
+## An expression. Operators are spelled as in JavaScript.
+type Node ←
+  | Name(String)
+  | Number(Real)
+  | Text(String)
+  | Boolean(Bool)
+  | Null
+  | Unary(String, Node)
+  | Binary(String, Node, Node)
+  | Hook(Node, Node, Node)
+  | Call(Node, Seq Node)
+  | New(Node, Seq Node)
+  | GetProp(Node, String)
+  | ArrayLit(Seq Node)
+  | ObjectLit(Seq (String, Node))
+
+## Whether the result of an expression is possibly a string.
+mayBeString(n: Node) → Bool ← match n
+  Binary("=" | ",", _, value) → mayBeString(value)
+  # A sum is a number if neither side may be a string.
+  Binary("&&" | "||" | "+", left, right) → mayBeString(left) or mayBeString(right)
+  Hook(_, yes, no) → mayBeString(yes) or mayBeString(no)
+  Binary("|" | "^" | "&" | "<<" | ">>" | ">>>" | "-" | "*" | "%" | "/", _, _) → false
+  Binary("==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=" | "in" | "instanceof", _, _) → false
+  Unary("+" | "-" | "~" | "++" | "--" | "!" | "delete" | "void", _) → false
+  Name("NaN" | "Infinity" | "undefined") | Number(_) | Boolean(_) | Null → false
+  _ → true
+
+binary(operator: String) → Node ← Binary(operator, Name("a"), Name("b"))
+
+test mayBeString
+  "1": Number(1) ⇒ false
+  "true": Boolean(true) ⇒ false
+  "+true": Unary("+", Boolean(true)) ⇒ false
+  "+1": Unary("+", Number(1)) ⇒ false
+  "-1": Number(-1) ⇒ false
+  "-Infinity": Unary("-", Name("Infinity")) ⇒ false
+  "Infinity": Name("Infinity") ⇒ false
+  "NaN": Name("NaN") ⇒ false
+  "undefined": Name("undefined") ⇒ false
+  "void 0": Unary("void", Number(0)) ⇒ false
+  "null": Null ⇒ false
+  "a << b": binary("<<") ⇒ false
+  "a >> b": binary(">>") ⇒ false
+  "a >>> b": binary(">>>") ⇒ false
+  "a == b": binary("==") ⇒ false
+  "a != b": binary("!=") ⇒ false
+  "a === b": binary("===") ⇒ false
+  "a !== b": binary("!==") ⇒ false
+  "a < b": binary("<") ⇒ false
+  "a > b": binary(">") ⇒ false
+  "a <= b": binary("<=") ⇒ false
+  "a >= b": binary(">=") ⇒ false
+  "a in b": binary("in") ⇒ false
+  "a instanceof b": binary("instanceof") ⇒ false
+  "'a'": Text("a") ⇒ true
+
+s() → Node ← Text("a")
+one() → Node ← Number(1)
+test "upstream cases beyond the first 25"
+  assert mayBeString(Binary("+", s(), Name("b"))) = true
+  assert mayBeString(Binary("+", Name("a"), Name("b"))) = true
+  assert mayBeString(Call(Name("a"), [])) = true
+  assert mayBeString(GetProp(s(), "a")) = true
+  assert mayBeString(New(Name("a"), [])) = true
+  assert mayBeString(Binary("&&", one(), one())) = false
+  assert mayBeString(Binary("||", one(), one())) = false
+  assert mayBeString(Hook(one(), one(), one())) = false
+  assert mayBeString(Binary(",", one(), one())) = false
+  assert mayBeString(Binary("=", Name("a"), one())) = false
+  assert mayBeString(Binary("+", one(), one())) = false
+  assert mayBeString(Binary("+", Boolean(true), Boolean(true))) = false
+  assert mayBeString(Binary("+", Null, Null)) = false
+  assert mayBeString(ArrayLit([one()])) = true
+  assert mayBeString(Binary("+", ObjectLit([]), one())) = true
+  assert mayBeString(Binary("+", one(), ArrayLit([]))) = true
+  assert mayBeString(Hook(one(), one(), s())) = true
+  assert mayBeString(Unary("typeof", one())) = true
+  assert mayBeString(Binary("+=", one(), one())) = true

@@ -1,0 +1,160 @@
+=== floordiv
+use std.math (modulo)
+f(n: Int) → (Int, Int) ← (n ÷ 256, modulo(n, 256))
+test f
+  -1 ⇒ (-1, 255)
+  -257 ⇒ (-2, 255)
+  -256 ⇒ (-1, 0)
+  257 ⇒ (1, 1)
+=== bigendianshort
+use std.bytes as bytes
+use std.math (modulo)
+use std.seq as seq
+bigEndian(width: Int, val: Int) → Bytes ←
+  step ← ((rest, low)) ↦ (rest ÷ 256, seq.append([toByte(modulo(rest, 256))], low))
+  bytes.fromSeq(iterate(step, width, (val, [])).1)
+ints(width: Int, val: Int) → Seq Int ← map(toInt, bytes.toSeq(bigEndian(width, val)))
+test ints
+  2, 0x1234 ⇒ [0x12, 0x34]
+  4, -2 ⇒ [255, 255, 255, 254]
+  8, -9223372036854775808 ⇒ [128, 0, 0, 0, 0, 0, 0, 0]
+=== concatfield
+use std.seq as seq
+type E ← ⟨written: Bytes ∥ n: Int⟩
+f(e: E, s: String) → E ← ⟨e ∥ written: seq.concat([e.written, encodeUtf8("C"), encodeUtf8(s)])⟩
+test "x"
+  assert f(⟨written: encodeUtf8("a") ∥ n: 1⟩, "b").written = encodeUtf8("aCb")
+=== concatfieldtuple
+use std.seq as seq
+type E ← ⟨written: Bytes ∥ classes: Map String (Seq String)⟩
+f(e: E, s: String, fields: Seq String) → (E, Option Int) ← (⟨written: seq.concat([e.written, encodeUtf8("C"), encodeUtf8(s)]) ∥ classes: mapInsert(s, fields, e.classes)⟩, None())
+test "x"
+  assert f(⟨written: encodeUtf8("a") ∥ classes: mapFromEntries([])⟩, "b", []).0.written = encodeUtf8("aCb")
+=== concatannotated
+use std.seq as seq
+f(a: Bytes, s: String) → Bytes ←
+  written ← (seq.concat([a, encodeUtf8("C"), encodeUtf8(s)]) : Bytes)
+  seq.append(written, a)
+test "x"
+  assert f(encodeUtf8("a"), "b") = encodeUtf8("aCba")
+=== concatboundtwo
+use std.seq as seq
+f(a: Bytes, b: Bytes) → Bytes ←
+  written ← seq.concat([a, b])
+  written
+test "x"
+  assert f(encodeUtf8("a"), encodeUtf8("b")) = encodeUtf8("ab")
+=== pathjoin
+use std.path as path
+f(a: String, b: String) → String ← match path.join(path.fromText(a), path.fromText(b))
+  Ok(p) → path.display(p)
+  Err(e) → f"error"
+main(n: Int) → Seq String ← [f("a/", "../b"), f("a", "/b"), f("a", "./b")]
+test main
+  1 ⇒ ["b", "a/b", "a/b"]
+=== patternsuffix
+f(xs: Seq Int) → Seq Int ← match xs
+  [..front, last] → front
+  [] → []
+test f
+  [1,2] ⇒ [1]
+=== elseif
+f(n: Int) → Int ←
+  if n = 1 then 10
+  else if n = 2 then 20
+  else 30
+test f
+  2 ⇒ 20
+=== missingfields
+type R ← ⟨a: Option String ∥ b: Option String⟩
+f(r: R) → Int ← 1
+test "x"
+  assert f(⟨a: Some("x")⟩) = 1
+=== intdivtype
+f(n: Int) → Int ← n ÷ 2
+test f
+  5 ⇒ 2
+=== encodertree
+type Value ← Null | Flag(Bool) | List(Seq Value) | Object(Seq (String, Value))
+write(v: Value) → String ← match v
+  Null → "N"
+  Flag(b) → if b then "T" else "F"
+  List(items) → fold((all, item) ↦ f"{all}{write(item)}", "V", items)
+  Object(fields) → fold((all, (key, item)) ↦ f"{all}{key}{write(item)}", "M", fields)
+test write
+  Object([("a", List([Null, Flag(true)]))]) ⇒ "MaVNT"
+=== decoderfuel
+type Value ← Null | List(Seq Value)
+type Read ← ⟨value: Value ∥ rest: Seq Int⟩
+# `depth` shrinks with each nested value.
+read(depth: Seq Int, input: Seq Int) → Read ← match (depth, input)
+  ([_, ..deeper], [0x56, ..rest]) →
+    first ← read(deeper, rest)
+    second ← read(deeper, first.rest)
+    ⟨value: List([first.value, second.value]) ∥ rest: second.rest⟩
+  (_, [_, ..rest]) → ⟨value: Null ∥ rest: rest⟩
+  _ → ⟨value: Null ∥ rest: []⟩
+main(input: Seq Int) → Bool ← read(input, input).value = List([List([Null, Null]), Null])
+test main
+  [0x56, 0x56, 1, 1, 1] ⇒ true
+=== leavesthenpredicate
+use std.seq as seq
+type T ← Leaf(Int) | Pair(T, T)
+leaves(t: T) → Seq Int ← match t
+  Leaf(n) → [n]
+  Pair(a, b) → seq.append(leaves(a), leaves(b))
+every(p: (Int → Bool), t: T) → Bool ← seq.all(p, leaves(t))
+main(n: Int) → Bool ← every(x ↦ x > 0, Pair(Leaf(n), Leaf(2)))
+test main
+  1 ⇒ true
+  -1 ⇒ false
+=== literalbyte
+f(b: Byte) → Int ← toInt(b)
+test f
+  0x49 ⇒ 73
+=== closure5
+use std.seq as seq
+# A node is identified by a number, since the function compares nodes by identity.
+type Property ← ⟨name: String ∥ accessor: Bool ∥ value: Int⟩
+type Assigned ← ObjectLit(Seq Property) | Other
+# How the variable is used, and the nodes from its parent up to the statement.
+type Use ←
+  | GetProp(String, Parent)
+  | Declared(Option Assigned)
+  | Elsewhere
+type Parent ← Called | Deleted | AssignedTo | Read
+type Reference ← ⟨use: Use ∥ ancestors: Seq Int⟩
+type State ← ⟨found: Bool ∥ valid: Seq String⟩
+
+isInlinableObject(refs: Seq Reference) → Bool ←
+  match foldUntil(refs)
+    Some(state) → state.found
+    None → false
+
+foldUntil(refs: Seq Reference) → Option State ←
+  fold((state, ref) ↦ (match state
+    Some(before) → addReference(refs, before, ref)
+    None → None), Some(⟨found: false ∥ valid: []⟩), refs)
+
+addReference(refs: Seq Reference, state: State, ref: Reference) → Option State ← match ref.use
+  GetProp(_, Called | Deleted) → None
+  GetProp(name, parent) →
+    if seq.contains(name, state.valid) then Some(state)
+    else if parent = AssignedTo then Some(⟨state ∥ valid: seq.append(state.valid, [name])⟩)
+    else None
+  Declared(None) → Some(state)
+  Declared(Some(ObjectLit(properties))) if not(seq.any(p ↦ p.accessor or isAncestor(p.value, refs), properties)) →
+    Some(⟨found: true ∥ valid: seq.append(state.valid, map(p ↦ p.name, properties))⟩)
+  _ → None
+
+isAncestor(node: Int, refs: Seq Reference) → Bool ← seq.any(ref ↦ seq.contains(node, ref.ancestors), refs)
+
+literal(value: Int) → Reference ← ⟨use: Declared(Some(ObjectLit([⟨name: "a" ∥ accessor: false ∥ value: value⟩]))) ∥ ancestors: [1]⟩
+get(name: String, parent: Parent, above: Seq Int) → Reference ← ⟨use: GetProp(name, parent) ∥ ancestors: above⟩
+test isInlinableObject
+  [] ⇒ false
+  [literal(9), get("a", Read, [5])] ⇒ true
+  [literal(9), get("b", Read, [5])] ⇒ false
+  [literal(9), get("b", AssignedTo, [5]), get("b", Read, [6])] ⇒ true
+  [literal(9), get("a", Called, [5])] ⇒ false
+  [literal(9), get("a", Read, [9, 5])] ⇒ false

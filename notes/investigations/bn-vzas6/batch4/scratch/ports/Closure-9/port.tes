@@ -1,0 +1,31 @@
+use std.text as text
+
+## Turn the name of a file into the name of its module. `filenamePrefix` is the
+## directory that module names leave out, with or without a slash at the end.
+guessCJSModuleName(filenamePrefix: String, filename: String) → String ←
+  toModuleName(normalizeSourceName(filenamePrefix, filename))
+
+normalizeSourceName(filenamePrefix: String, filename: String) → String ←
+  # The DOS command shell turns "/" into "\", so turn it back.
+  path ← text.replaceAll(filename, "\\", "/")
+  prefix ← if text.endsWith(filenamePrefix, "/") then filenamePrefix else f"{filenamePrefix}/"
+  text.removePrefix(path, prefix)
+
+## Turn a path into a JavaScript identifier: drop a leading "./" and a final
+## ".js", then write "$" for "/" and "_" for "-".
+toModuleName(filename: String) → String ←
+  path ← text.removeSuffix(text.removePrefix(filename, "./"), ".js")
+  identifier ← text.replaceAll(text.replaceAll(path, "/", "$"), "-", "_")
+  f"module${identifier}"
+
+test guessCJSModuleName
+  "foo", "foo/baz.js" ⇒ "module$baz"
+  "foo", "foo\\baz.js" ⇒ "module$baz"
+  "foo", "foo\\bar\\baz.js" ⇒ "module$bar$baz"
+
+# From the tests of the whole pass, which name the module of the compiled file.
+test "modules of compiled files"
+  assert guessCJSModuleName("foo/bar/", "test.js") = "module$test"
+  assert guessCJSModuleName("foo/bar/", "test/sub.js") = "module$test$sub"
+  assert guessCJSModuleName("foo/bar/", "test-test.js") = "module$test_test"
+  assert guessCJSModuleName("foo/bar/", "foo/bar.js") = "module$foo$bar"

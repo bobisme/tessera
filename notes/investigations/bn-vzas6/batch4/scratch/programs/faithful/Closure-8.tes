@@ -1,0 +1,62 @@
+use std.collections as collections
+
+type Statement ← VarStatement(Seq Declarator) | ExprResult(Expression)
+type Declarator ← ⟨name: String ∥ value: Option Expression⟩
+
+type Expression ←
+  | Name(String)
+  | Number(Real)
+  | GetProp(Expression, String)
+  | Call(Expression, Seq Expression)
+  | Assign(Expression, Expression)
+
+## What introduced a variable.
+type Origin ← ParamList | Var | Function | Catch
+
+## The variables of one function, without those of the functions around it.
+type Scope ← Map String Origin
+
+## Whether a statement assigns to a variable of this scope and may become a
+## `var` that declares it again. `blacklistedVars` are those that a statement
+## like `var x;` declared: repeating them would run into a bug in Firefox.
+canBeRedeclared(statement: Statement, scope: Scope, blacklistedVars: Set String) → Bool ← match statement
+  ExprResult(Assign(Name(name), _)) → match collections.mapLookup(name, scope)
+    # Strict mode does not allow it for a parameter.
+    None | Some(ParamList) → false
+    Some(_) → not collections.containsKey(name, blacklistedVars)
+  _ → false
+
+## Add the variables that a statement declares without a value.
+blacklistStubVars(blacklistedVars: Set String, statement: Statement) → Set String ← match statement
+  VarStatement(declarators) → fold(blacklistStub, blacklistedVars, declarators)
+  ExprResult(_) → blacklistedVars
+
+blacklistStub(blacklistedVars: Set String, declarator: Declarator) → Set String ← match declarator.value
+  None → collections.setInsert(declarator.name, blacklistedVars)
+  Some(_) → blacklistedVars
+
+## Whether the last of these statements can be redeclared after the others.
+lastCanBeRedeclared(variables: Seq (String, Origin), statements: Seq Statement) → Bool ←
+  blacklistedVars ← fold(blacklistStubVars, collections.setFromItems([]), statements)
+  canBeRedeclared(statements[length(statements)-1], collections.mapFromEntries(variables), blacklistedVars)
+
+stub(name: String) → Statement ← VarStatement([⟨name:name∥value:None()⟩])
+declare(name: String, value: Real) → Statement ← VarStatement([⟨name:name∥value:Some(Number(value))⟩])
+assign(name: String, value: Real) → Statement ← ExprResult(Assign(Name(name), Number(value)))
+foo() → Statement ← ExprResult(Call(Name("foo"), [Name("x")]))
+
+test lastCanBeRedeclared
+  "testIssue820: function f(a){ var b=1; a=2; }": [("a",ParamList),("b",Var),("c",Var)], [declare("b",1),assign("a",2)] ⇒ false
+  "testAggressiveRedeclaration: var x = 2; foo(x);": [("x",Var),("y",Var)], [declare("x",2),foo()] ⇒ false
+  "testAggressiveRedeclaration: var x = 2; foo(x); x = 3;": [("x",Var),("y",Var)], [declare("x",2),foo(),assign("x",3)] ⇒ true
+  "testAggressiveRedeclaration: var x = 2; foo(x); x = 3; x = 1;": [("x",Var),("y",Var)], [declare("x",2),foo(),assign("x",3),assign("x",1)] ⇒ true
+  "testIssue397: var x; var y = 3; x = 5;": [("x",Var),("y",Var)], [stub("x"),declare("y",3),assign("x",5)] ⇒ false
+  "testIssue397: var x; x = 5;": [("x",Var),("z",Var)], [stub("x"),assign("x",5)] ⇒ false
+  "testIssue397: var a = 1; var x; var y = 3; x = 5;": [("a",Var),("x",Var),("y",Var)], [declare("a",1),stub("x"),declare("y",3),assign("x",5)] ⇒ false
+
+test "more"
+  assert lastCanBeRedeclared([("f", Function)], [assign("f", 1)]) = true
+  assert lastCanBeRedeclared([("e", Catch)], [assign("e", 1)]) = true
+  assert lastCanBeRedeclared([], [assign("g", 1)]) = false
+  assert lastCanBeRedeclared([("x", Var)], [ExprResult(Assign(GetProp(Name("x"), "p"), Number(1)))]) = false
+  assert lastCanBeRedeclared([("x", Var)], [declare("x", 1)]) = false

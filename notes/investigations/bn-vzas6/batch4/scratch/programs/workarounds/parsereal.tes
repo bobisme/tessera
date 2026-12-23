@@ -1,0 +1,8 @@
+use std.text as text
+f(s: String) → Bool ← isOk(text.parseReal(s))
+test f
+  "" ⇒ false
+  " 1" ⇒ false
+  "5." ⇒ false
+  ".5" ⇒ false
+  "25" ⇒ true

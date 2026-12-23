@@ -1,0 +1,26 @@
+use std.option (toOption)
+use std.text as text
+type Parsed ← ⟨exitCode: Option Int ∥ buffer: Bytes⟩
+exitMarker() → String ← "\u{1f}EXIT"
+parseExitCode(buffer: Bytes, defaultCode: Int, failOnEmptyTestSuite: Bool) → Parsed ←
+  tailPos ← length(buffer) - length(encodeUtf8(exitMarker())) - 2
+  unmarked ← ⟨exitCode: Some(defaultCode) ∥ buffer: buffer⟩
+  if tailPos < 0 then unmarked
+  else
+    match text.cut(decodeUtf8Lossy(slice(tailPos, length(buffer), buffer)), exitMarker())
+      Some(("", digits)) if length(digits) = 2 →
+        code ← toOption(text.parseInt(slice(1, 2, digits)))
+        exitCode ← if not(failOnEmptyTestSuite) and digits[0] = '0' then Some(0) else code
+        ⟨exitCode: exitCode ∥ buffer: slice(0, tailPos, buffer)⟩
+      _ → unmarked
+code(s: String, f: Bool) → Option Int ← parseExitCode(encodeUtf8(s), 10, f).exitCode
+test code
+  "x\u{1f}EXIT01", true ⇒ Some(1)
+  "x\u{1f}EXIT01", false ⇒ Some(0)
+  "x\u{1f}EXIT17", false ⇒ Some(7)
+  "abcdefghij", true ⇒ Some(10)
+  "x\u{1f}EXIT1x", true ⇒ None
+  "\u{1f}EXIT1é", true ⇒ Some(10)
+  "é", true ⇒ Some(10)
+test "buffer"
+  assert parseExitCode(encodeUtf8("some\u{1f}EXIT01"), 10, true).buffer = encodeUtf8("some")

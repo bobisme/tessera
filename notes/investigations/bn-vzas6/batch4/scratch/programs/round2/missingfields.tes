@@ -1,0 +1,4 @@
+type R ← ⟨a: Option String ∥ b: Option String⟩
+f(r: R) → Int ← 1
+test "x"
+  assert f(⟨a: Some("x")⟩) = 1

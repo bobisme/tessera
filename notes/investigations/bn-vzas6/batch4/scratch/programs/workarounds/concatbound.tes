@@ -1,0 +1,6 @@
+use std.seq as seq
+f(a: Bytes, s: String) → Bytes ←
+  written ← seq.concat([a, encodeUtf8("C"), encodeUtf8(s)])
+  seq.append(written, a)
+test f
+  encodeUtf8("a"), "b" ⇒ encodeUtf8("aCba")

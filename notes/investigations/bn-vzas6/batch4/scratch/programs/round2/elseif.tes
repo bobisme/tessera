@@ -1,0 +1,6 @@
+f(n: Int) → Int ←
+  if n = 1 then 10
+  else if n = 2 then 20
+  else 30
+test f
+  2 ⇒ 20

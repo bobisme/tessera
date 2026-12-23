@@ -1,0 +1,27 @@
+# The first form I wanted: follow each path to its subschema, as the original
+# does, and stop at a schema that was seen. Refused, because the schema found
+# in the table is not a part of an argument.
+use std.seq as seq
+
+
+type SchemaType ← ⟨path: String ∥ selected: Option Bool ∥ schema: Option String⟩
+
+type Seen ← ⟨schemas: Seq String ∥ paths: Seq SchemaType⟩
+
+analyzeSchema(schemas: Map String (Seq SchemaType), seen: Seen, name: String, prefix: String) → Seen ←
+  if seq.contains(name, seen.schemas) then seen
+  else
+    start ← ⟨seen ∥ schemas: seq.append(seen.schemas, [name])⟩
+    fold((all, type) ↦ analyzePath(schemas, all, type, prefix), start, mapGet(name, schemas))
+
+analyzePath(schemas: Map String (Seq SchemaType), seen: Seen, type: SchemaType, prefix: String) → Seen ←
+  path ← f"{prefix}{type.path}"
+  found ← ⟨seen ∥ paths: seq.append(seen.paths, [⟨type ∥ path: path⟩])⟩
+  match type.schema
+    Some(name) → analyzeSchema(schemas, found, name, f"{path}.")
+    None → found
+
+test "a schema that contains itself"
+  schemas ← mapFromEntries([("comment", [⟨path: "body" ∥ selected: None ∥ schema: None⟩, ⟨path: "replies" ∥ selected: None ∥ schema: Some("comment")⟩])])
+  seen ← analyzeSchema(schemas, ⟨schemas: [] ∥ paths: []⟩, "comment", "")
+  assert map(type ↦ type.path, seen.paths) = ["body", "replies"]

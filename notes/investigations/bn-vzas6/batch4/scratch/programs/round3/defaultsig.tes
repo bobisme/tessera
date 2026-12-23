@@ -1,0 +1,2 @@
+g(a: String, b: String = "") → String ← f"{a}{b}"
+main(n: Int) → String ← g("a")

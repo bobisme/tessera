@@ -1,0 +1,105 @@
+use std.collections (mapLookup)
+use std.option (andThen, mapSome, orElse, toOption)
+use std.regex (matches)
+use std.text as text
+
+## A `link` query parameter: given once, or repeated.
+pub type Link ← One(String) | Many(Seq String)
+
+## The query parameters that can change a badge. None if not given.
+pub type Overrides ← ⟨
+  label: Option String ∥
+  style: Option String ∥
+  logo: Option String ∥
+  logoWidth: Option String ∥
+  link: Option Link ∥
+  colorA: Option String ∥
+  colorB: Option String
+⟩
+
+## `logoWidth` is None where the original has NaN.
+pub type BadgeData ← ⟨
+  text: Seq String ∥
+  colorscheme: String ∥
+  template: Option String ∥
+  logo: Option String ∥
+  logoWidth: Option Real ∥
+  links: Seq String ∥
+  colorA: Option String ∥
+  colorB: Option String
+⟩
+
+toArray(val: Option Link) → Seq String ← match val
+  None → []
+  Some(One(link)) → [link]
+  Some(Many(links)) → links
+
+isDataUri(s: String) → Bool ←
+  matches(s, "^data:[^;]+;[^,]+,[^\\n\\r\\x{2028}\\x{2029}]+$")
+
+prependPrefix(s: String, prefix: String) → String ← f"{prefix}{text.removePrefix(s, prefix)}"
+
+isSixHex(s: String) → Bool ← matches(s, "^[0-9a-fA-F]{6}$")
+
+makeColor(color: String) → String ← if isSixHex(color) then f"#{color}" else color
+
+makeLabel(defaultLabel: String, overrides: Overrides) → String ← match overrides.label
+  None | Some("") → defaultLabel
+  Some(label) → label
+
+makeLogo(logos: Map String String, defaultNamedLogo: Option String, overrides: Overrides) → Option String ←
+  match mapSome(logo ↦ prependPrefix(logo, "data:"), overrides.logo)
+    Some(uri) if isDataUri(uri) → Some(uri)
+    _ → andThen(name ↦ mapLookup(name, logos), orElse(overrides.logo, defaultNamedLogo))
+
+## A decimal number, or None if the text is not one. Blank text is zero.
+toNumber(value: String) → Option Real ← match text.trim(value)
+  "" → Some(0.0)
+  digits → toOption(text.parseReal(digits))
+
+## The initial badge data. The query parameters override the default label.
+pub makeBadgeData(logos: Map String String, defaultLabel: String, overrides: Overrides) → BadgeData ←
+  ⟨
+    text: [makeLabel(defaultLabel,overrides),"n/a"] ∥
+    colorscheme: "lightgrey" ∥
+    template: overrides.style ∥
+    logo: makeLogo(logos, None, overrides) ∥
+    logoWidth: andThen(toNumber, overrides.logoWidth) ∥
+    links: toArray(overrides.link) ∥
+    colorA: mapSome(makeColor, overrides.colorA) ∥
+    colorB: mapSome(makeColor, overrides.colorB)
+  ⟩
+
+noOverrides() → Overrides ←
+  ⟨label: None ∥ style: None ∥ logo: None ∥ logoWidth: None ∥ link: None ∥ colorA: None ∥ colorB: None⟩
+
+someLogos() → Map String String ← mapFromEntries([("gratipay","data:image/svg+xml;base64,PHN2Zz4=")])
+
+test prependPrefix
+  ("data:image/svg+xml;base64,PHN2ZyB4bWxu", "data:") ⇒ "data:image/svg+xml;base64,PHN2ZyB4bWxu"
+  ("foobar", "data:") ⇒ "data:foobar"
+
+test isDataUri
+  "data:image/svg+xml;base64,PHN2ZyB4bWxu" ⇒ true
+  "data:foobar" ⇒ false
+  "foobar" ⇒ false
+
+test isSixHex
+  "f00bae" ⇒ true
+  "f00bar" ⇒ false
+  "" ⇒ false
+
+test makeLabel
+  ("my badge", noOverrides()) ⇒ "my badge"
+  ("my badge", ⟨noOverrides() ∥ label: Some("no, my badge")⟩) ⇒ "no, my badge"
+
+test makeLogo
+  (someLogos(), Some("gratipay"), ⟨noOverrides() ∥ logo: Some("image/svg+xml;base64,PHN2ZyB4bWxu")⟩) ⇒ Some("data:image/svg+xml;base64,PHN2ZyB4bWxu")
+  (someLogos(), Some("gratipay"), ⟨noOverrides() ∥ logo: Some("data:image/svg+xml;base64,PHN2ZyB4bWxu")⟩) ⇒ Some("data:image/svg+xml;base64,PHN2ZyB4bWxu")
+  (someLogos(), Some("gratipay"), ⟨noOverrides() ∥ logo: Some("")⟩) ⇒ None
+  (someLogos(), None, noOverrides()) ⇒ None
+  (someLogos(), Some("gratipay"), noOverrides()) ⇒ Some("data:image/svg+xml;base64,PHN2Zz4=")
+
+test "makeBadgeData"
+  overrides ← ⟨label: Some("no, my badge") ∥ style: Some("flat-square") ∥ logo: Some("image/svg+xml;base64,PHN2ZyB4bWxu") ∥ logoWidth: Some("25") ∥ link: Some(One("https://example.com/")) ∥ colorA: Some("blue") ∥ colorB: Some("f00bae")⟩
+  assert makeBadgeData(someLogos(), "my badge", overrides) = ⟨text: ["no, my badge","n/a"] ∥ colorscheme: "lightgrey" ∥ template: Some("flat-square") ∥ logo: Some("data:image/svg+xml;base64,PHN2ZyB4bWxu") ∥ logoWidth: Some(25.0) ∥ links: ["https://example.com/"] ∥ colorA: Some("blue") ∥ colorB: Some("#f00bae")⟩

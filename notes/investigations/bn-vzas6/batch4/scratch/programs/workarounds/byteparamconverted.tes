@@ -1,0 +1,6 @@
+use std.bytes as bytes
+use std.seq as seq
+tagged(code: Byte, rest: Bytes) → Bytes ← seq.concat([bytes.fromSeq([code]), rest])
+f(b: Bytes) → Bytes ← tagged(toByte(0x49), b)
+test f
+  encodeUtf8("a") ⇒ encodeUtf8("Ia")

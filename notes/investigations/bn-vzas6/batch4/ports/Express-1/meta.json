@@ -1,0 +1,14 @@
+{
+  "id": "Express-1",
+  "project": "Express",
+  "url": "https://github.com/BugsJS/express/tree/Bug-1-fix",
+  "function": "appendMethods (lib/router/index.js)",
+  "summary": "Add HTTP methods to a list, leaving out those it already has.",
+  "cases": 3,
+  "differences": [
+    "Returns a new list instead of changing the one it is given.",
+    "The upstream tests send OPTIONS requests. The rows here give the methods of each matching route and expect the Allow header as a list. The other three tests in the file are about routing and overriding, not this function."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

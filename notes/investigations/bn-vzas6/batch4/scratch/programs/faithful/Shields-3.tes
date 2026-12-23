@@ -1,0 +1,152 @@
+use std.collections (mapLookup)
+use std.option (andThen, mapSome, orElse, toOption)
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## A link in the query or from the service: given once, or repeated.
+pub type Link ← One(String) | Many(Seq String)
+
+## The query parameters that can change a badge. None if not given.
+pub type Overrides ← ⟨
+  style: Option String ∥
+  label: Option String ∥
+  logo: Option String ∥
+  logoWidth: Option String ∥
+  link: Option Link ∥
+  colorA: Option String ∥
+  colorB: Option String
+⟩
+
+## What a service found out.
+pub type ServiceData ← ⟨
+  label: Option String ∥
+  message: Option String ∥
+  color: Option String ∥
+  link: Option Link
+⟩
+
+## What all badges of a service share.
+pub type Service ← ⟨
+  category: String ∥
+  defaultBadgeData: ⟨color: Option String ∥ logo: Option String⟩
+⟩
+
+## Either `colorscheme` or `colorB` is given. `logoWidth` is None where the
+## original has NaN.
+pub type BadgeData ← ⟨
+  text: Seq String ∥
+  template: Option String ∥
+  logo: Option String ∥
+  logoWidth: Option Real ∥
+  links: Seq String ∥
+  colorA: Option String ∥
+  colorB: Option String ∥
+  colorscheme: Option String
+⟩
+
+toArray(val: Option Link) → Seq String ← match val
+  None → []
+  Some(One(link)) → [link]
+  Some(Many(links)) → links
+
+isDataUri(s: String) → Bool ←
+  regex.matches(s, "^data:[^;]+;[^,]+,[^\\n\\r\\x{2028}\\x{2029}]+$")
+
+prependPrefix(s: String, prefix: String) → String ← f"{prefix}{text.removePrefix(s, prefix)}"
+
+isSixHex(s: String) → Bool ← regex.matches(s, "^[0-9a-fA-F]{6}$")
+
+makeColor(color: String) → String ← if isSixHex(color) then f"#{color}" else color
+
+setBadgeColor(badgeData: BadgeData, color: String) → BadgeData ←
+  if isSixHex(color) then ⟨badgeData ∥ colorB: Some(f"#{color}") ∥ colorscheme: None⟩
+  else ⟨badgeData ∥ colorB: None ∥ colorscheme: Some(color)⟩
+
+makeLogo(logos: Map String String, defaultNamedLogo: Option String, logo: Option String) → Option String ←
+  # A query turns each + into a space. No other white space belongs in a URI.
+  dataUri ← s ↦ regex.replace(text.replaceAll(prependPrefix(s, "data:"), " ", "+"), "\\s", "")
+  match mapSome(dataUri, logo)
+    Some(uri) if isDataUri(uri) → Some(uri)
+    _ → andThen(name ↦ mapLookup(name, logos), orElse(logo, defaultNamedLogo))
+
+## A decimal number, or None if the text is not one. Blank text is zero.
+toNumber(value: String) → Option Real ← match text.trim(value)
+  "" → Some(0.0)
+  digits → toOption(text.parseReal(digits))
+
+## The first text that is given and not empty, or else the fallback.
+firstText(options: Seq (Option String), fallback: String) → String ←
+  getOr(seq.findMap(nonEmpty, options), fallback)
+
+nonEmpty(option: Option String) → Option String ← if option = Some("") then None else option
+
+nonEmptyLink(link: Option Link) → Option Link ← if link = Some(One("")) then None else link
+
+## The data for a badge. The query comes first, then the service, then defaults.
+pub _makeBadgeData(logos: Map String String, service: Service, overrides: Overrides, serviceData: ServiceData) → BadgeData ←
+  defaults ← service.defaultBadgeData
+  badgeData ← ⟨
+    text: [firstText([overrides.label,serviceData.label],service.category),firstText([serviceData.message],"n/a")] ∥
+    template: overrides.style ∥
+    logo: makeLogo(logos, if overrides.style = Some("social") then defaults.logo else None, overrides.logo) ∥
+    logoWidth: andThen(toNumber, overrides.logoWidth) ∥
+    links: toArray(orElse(nonEmptyLink(overrides.link), serviceData.link)) ∥
+    colorA: mapSome(makeColor, overrides.colorA) ∥
+    colorB: None ∥
+    colorscheme: None
+  ⟩
+  setBadgeColor(badgeData, firstText([overrides.colorB,serviceData.color,defaults.color], "lightgrey"))
+
+noOverrides() → Overrides ←
+  ⟨style: None ∥ label: None ∥ logo: None ∥ logoWidth: None ∥ link: None ∥ colorA: None ∥ colorB: None⟩
+
+noData() → ServiceData ← ⟨label: None ∥ message: None ∥ color: None ∥ link: None⟩
+
+dummyBadge(overrides: Overrides, serviceData: ServiceData) → BadgeData ←
+  _makeBadgeData(mapFromEntries([]), ⟨category: "cat" ∥ defaultBadgeData: ⟨color: None ∥ logo: None⟩⟩, overrides, serviceData)
+
+test "overrides the label"
+  badgeData ← dummyBadge(⟨noOverrides() ∥ label: Some("purr count")⟩, ⟨noData() ∥ label: Some("purrs")⟩)
+  assert badgeData.text = ["purr count","n/a"]
+
+test "overrides the color"
+  badgeData ← dummyBadge(⟨noOverrides() ∥ colorB: Some("10ADED")⟩, ⟨noData() ∥ color: Some("red")⟩)
+  assert badgeData.colorB = Some("#10ADED")
+
+test "applies the service message"
+  badgeData ← dummyBadge(noOverrides(), ⟨noData() ∥ message: Some("10k")⟩)
+  assert badgeData.text = ["cat","10k"]
+
+test "applies the service color"
+  badgeData ← dummyBadge(noOverrides(), ⟨noData() ∥ color: Some("red")⟩)
+  assert badgeData.colorscheme = Some("red")
+
+test "uses the default label"
+  assert dummyBadge(noOverrides(), noData()).text = ["cat","n/a"]
+
+test "uses the default color"
+  assert dummyBadge(noOverrides(), noData()).colorscheme = Some("lightgrey")
+
+test "handles the request"
+  badgeData ← dummyBadge(noOverrides(), ⟨noData() ∥ message: Some("Hello bar")⟩)
+  assert badgeData = ⟨text: ["cat","Hello bar"] ∥ template: None ∥ logo: None ∥ logoWidth: None ∥ links: [] ∥ colorA: None ∥ colorB: None ∥ colorscheme: Some("lightgrey")⟩
+
+logos1() → Map String String ← mapFromEntries([("gh","data:x;y,z")])
+svc() → Service ← ⟨category: "cat" ∥ defaultBadgeData: ⟨color: Some("blue") ∥ logo: Some("gh")⟩⟩
+mk(o: Overrides, d: ServiceData) → BadgeData ← _makeBadgeData(logos1(), svc(), o, d)
+test "more"
+  o ← noOverrides()
+  d ← noData()
+  assert mk(o, d).logo = None
+  assert mk(⟨o ∥ style: Some("social")⟩, d).logo = Some("data:x;y,z")
+  assert mk(⟨o ∥ logo: Some("gh")⟩, d).logo = Some("data:x;y,z")
+  assert mk(⟨o ∥ logo: Some("a b;c,d e\n")⟩, d).logo = Some("data:a+b;c,d+e")
+  assert mk(⟨o ∥ logo: Some("") ∥ style: Some("social")⟩, d).logo = None
+  assert mk(o, d).colorscheme = Some("blue")
+  assert mk(o, ⟨d ∥ color: Some("")⟩).colorscheme = Some("blue")
+  assert mk(⟨o ∥ colorB: Some("")⟩, ⟨d ∥ color: Some("ABCDEF")⟩).colorB = Some("#ABCDEF")
+  assert mk(⟨o ∥ label: Some("")⟩, ⟨d ∥ label: Some("s")⟩).text = ["s","n/a"]
+  assert mk(⟨o ∥ link: Some(One(""))⟩, ⟨d ∥ link: Some(One("u"))⟩).links = ["u"]
+  assert mk(o, ⟨d ∥ link: Some(One(""))⟩).links = [""]
+  assert mk(⟨o ∥ link: Some(Many([]))⟩, ⟨d ∥ link: Some(One("u"))⟩).links = []

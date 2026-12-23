@@ -1,0 +1,9 @@
+mk(n: Int) → Int ← n
+test "first line of the literal"
+  a ← 1
+  b ← 2
+  r ← [
+    mk(a),
+    mk(b)
+  ]
+  assert length(r) = 2

@@ -1,0 +1,11 @@
+type Value ← Null | List(Seq Value)
+# A nested value ends where the inner call says, so the rest is not a part of the argument.
+read(input: Seq Int) → (Value, Seq Int) ← match input
+  [0x4e, ..rest] → (Null, rest)
+  [0x56, ..rest] →
+    (first, after) ← read(rest)
+    (second, last) ← read(after)
+    (List([first, second]), last)
+  _ → (Null, [])
+test "x"
+  assert read([0x4e]).0 = Null

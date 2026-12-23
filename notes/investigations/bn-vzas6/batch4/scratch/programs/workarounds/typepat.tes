@@ -1,0 +1,5 @@
+f(xs: Seq Int) → Int ← match xs
+  [type, ..rest] → type
+  [] → 0
+test f
+  [1] ⇒ 1

@@ -1,0 +1,39 @@
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+## The dot-separated parts of the host before its last `offset` parts, nearest
+## first. An IP address is a single part.
+subdomains(host: String, offset: Int) → Seq String ←
+  parts ← if isIP(host) then [host] else reverse(text.splitOn(host, "."))
+  seq.drop(offset, parts)
+
+# Only IPv4: `req.host` cuts at the first colon outside brackets, and net.isIP
+# rejects brackets, so no IPv6 address gets here.
+isIP(host: String) → Bool ←
+  parts ← text.splitOn(host, ".")
+  length(parts) = 4 and seq.all(isOctet, parts)
+
+isOctet(part: String) → Bool ←
+  regex.matches(part, "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$")
+
+# test/req.subdomains.js
+test subdomains
+  "should return an array": ("tobi.ferrets.example.com", 2) ⇒ ["ferrets","tobi"]
+  "should work with IPv4 address": ("127.0.0.1", 2) ⇒ []
+  "should work with IPv6 address": ("[::1]", 2) ⇒ []
+  "otherwise": ("example.com", 2) ⇒ []
+  "with trusted X-Forwarded-Host": ("tobi.ferrets.example.com", 2) ⇒ ["ferrets","tobi"]
+  "offset zero, whole domain": ("tobi.ferrets.sub.example.com", 0) ⇒ ["com","example","sub","ferrets","tobi"]
+  "offset zero, whole IPv4": ("127.0.0.1", 0) ⇒ ["127.0.0.1"]
+  "offset zero, whole IPv6": ("[::1]", 0) ⇒ ["[::1]"]
+  "offset 3, present": ("tobi.ferrets.sub.example.com", 3) ⇒ ["ferrets","tobi"]
+  "offset 3, otherwise": ("sub.example.com", 3) ⇒ []
+
+check1(h: String, n: Int) → Seq String ← subdomains(h, n)
+test check1
+  "256.1.1.1", 2 ⇒ ["1","256"]
+  "1.2.3.4", 1 ⇒ []
+  "a.b.1.2.3.4", 0 ⇒ ["4","3","2","1","b","a"]
+  "", 0 ⇒ [""]
+  "1.2.3", 0 ⇒ ["3","2","1"]

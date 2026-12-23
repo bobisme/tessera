@@ -1,0 +1,32 @@
+{
+  "id": "Hexo-5",
+  "project": "Hexo",
+  "url": "https://github.com/BugsJS/hexo/tree/Bug-5-fix",
+  "function": "isCurrentHelper (lib/plugins/helper/is.js)",
+  "summary": "Whether the current page is the given path or lies below it.",
+  "cases": 12,
+  "differences": [
+    "`this.path` is a parameter.",
+    "`path` and `strict` cannot be left out: pass \"\" and false."
+  ],
+  "workarounds": [
+    {
+      "wanted": "isCurrentHelper(currentPath: String, path: String = \"\", strict: Bool = false)",
+      "wrote": "isCurrentHelper(currentPath: String, path: String, strict: Bool), and every caller passes all three",
+      "why": "no default values for parameters (test: unsupported or unknown scalar type 'String = \"\"')",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "check: 'isCurrentHelper' needs a signature here, because it uses 'rooted', which has one",
+      "cause": "a default value for a parameter, which Tessera does not have; the function did have a signature",
+      "helped": false
+    },
+    {
+      "error": "test: helper 'isCurrentHelper': unsupported or unknown scalar type 'String = \"\"'",
+      "cause": "the same",
+      "helped": true
+    }
+  ]
+}

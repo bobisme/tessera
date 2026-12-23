@@ -1,0 +1,71 @@
+use std.collections as collections
+use std.seq as seq
+
+pub type Pattern ← ⟨pattern: String ∥ served: Bool ∥ included: Bool⟩
+pub type File ← ⟨path: String ∥ doNotCache: Bool⟩
+
+## The files to serve and to include. Patterns keep their order, files are
+## sorted within a pattern, and a path counts only where it occurs first.
+pub files(patterns: Seq Pattern, buckets: Map String (Seq File)) → ⟨served: Seq File ∥ included: Seq File⟩ ←
+  matched ← chosen ↦ firstByPath(seq.flatMap(p ↦ bucket(p, buckets), chosen))
+  ⟨served: matched(filter(p ↦ p.served, patterns)) ∥ included: matched(filter(p ↦ p.included, patterns))⟩
+
+firstByPath(files: Seq File) → Seq File ←
+  map(((_, same)) ↦ same[0], mapEntries(collections.groupBy(file ↦ file.path, files)))
+
+bucket(pattern: Pattern, buckets: Map String (Seq File)) → Seq File ←
+  found ← getOr(collections.mapLookup(pattern.pattern, buckets), [])
+  sortBy(map(file ↦ file.path, found), found)
+
+cached(path: String) → File ← ⟨path: path ∥ doNotCache: false⟩
+glob(pattern: String) → Pattern ← ⟨pattern: pattern ∥ served: true ∥ included: true⟩
+paths(files: Seq File) → Seq String ← map(file ↦ file.path, files)
+
+found() → Map String (Seq File) ← mapFromEntries([
+    ("/some/*.js", map(cached, ["/some/a.js","/some/b.js"])),
+    ("*.txt", map(cached, ["/c.txt","/a.txt","/b.txt"])),
+    ("/a.*", map(cached, ["/a.txt"]))
+])
+
+test "returns a flat array of served files"
+  assert length(files([glob("/some/*.js")], found()).served) = 2
+
+test "returns a unique set"
+  served ← paths(files([glob("/a.*"),glob("*.txt")], found()).served)
+  assert length(served) = 3
+  assert seq.contains("/a.txt", served)
+
+test "returns only served files"
+  hidden ← ⟨glob("/some/*.js") ∥ served: false⟩
+  assert paths(files([glob("/a.*"),hidden], found()).served) = ["/a.txt"]
+
+test "marks no cache files"
+  uncached ← map(path ↦ ⟨path: path ∥ doNotCache: true⟩, ["/some/a.js","/some/b.js"])
+  served ← files([glob("/a.*"),glob("/some/*.js")], mapInsert("/some/*.js", uncached, found())).served
+  assert paths(served) = ["/a.txt","/some/a.js","/some/b.js"]
+  assert map(file ↦ file.doNotCache, served) = [false,true,true]
+
+test "returns a flat array of included files"
+  servedOnly ← ⟨glob("/a.*") ∥ included: false⟩
+  assert paths(files([servedOnly,glob("/some/*.js")], found()).included) = ["/some/a.js","/some/b.js"]
+
+test "should sort files within buckets and keep order of patterns (buckets)"
+  buckets ← mapInsert("/some/*.js", [cached("/some/a.js")], found())
+  served ← files([glob("/a.*"),glob("/some/*.js"),glob("*.txt")], buckets).served
+  assert paths(served) = ["/a.txt","/some/a.js","/b.txt","/c.txt"]
+
+# Not from upstream: what the fix changed.
+test "a pattern without a bucket has no files"
+  assert files([glob("*.css")], found()) = ⟨served: [] ∥ included: []⟩
+
+test "more"
+  a ← ⟨path: "/a" ∥ doNotCache: true⟩
+  b ← ⟨path: "/a" ∥ doNotCache: false⟩
+  z ← ⟨path: "/z" ∥ doNotCache: false⟩
+  buckets ← mapFromEntries([("p", [z, a]), ("q", [b, z])])
+  p ← glob("p")
+  q ← glob("q")
+  assert files([p, q], buckets).served = [a, z]
+  assert files([q, p], buckets).served = [b, z]
+  assert files([⟨p ∥ served: false⟩, q], buckets) = ⟨served: [b, z] ∥ included: [a, z]⟩
+  assert files([p, p], buckets).included = [a, z]

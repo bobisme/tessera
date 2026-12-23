@@ -1,0 +1,7 @@
+type M ← P(P) | Q
+type P ← ⟨a: Int⟩
+f(m: M) → Int ← match m
+  P(x) → x.a
+  Q → 0
+test f
+  Q ⇒ 0

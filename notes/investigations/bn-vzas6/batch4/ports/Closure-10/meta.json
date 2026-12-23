@@ -1,0 +1,40 @@
+{
+  "id": "Closure-10",
+  "project": "Closure",
+  "url": "https://github.com/google/closure-compiler/blob/0884a4cbef1c82153ef306477a12af0480385a35/src/com/google/javascript/jscomp/NodeUtil.java",
+  "function": "mayBeString",
+  "summary": "Decides whether the result of a JavaScript expression is possibly a string.",
+  "cases": 25,
+  "differences": [
+    "The input is a syntax tree built by hand. The upstream tests parse JavaScript source.",
+    "isNumericResult, isBooleanResult and the two functions that apply a predicate to every possible result are merged into mayBeString, so they cannot be called alone.",
+    "Operators are text, so a misspelled one counts as possibly a string. The original has a fixed set of tokens.",
+    "The variant without recursion, mayBeString(n, false), is left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "allResultsMatch(n: Node, p: (Node → Bool)) → Bool, shared by isNumericResult and isBooleanResult",
+      "wrote": "one match in mayBeString that names the operators of each kind",
+      "why": "'allResultsMatch' calls itself, so it needs parameters with concrete types that are not functions",
+      "cost": "small"
+    },
+    {
+      "wanted": "mayBeString(n: Node) → Bool ← seq.any(mayBeStringHelper, results(n))",
+      "wrote": "Binary(\"=\" | \",\", _, value) → mayBeString(value), and an arm for each other node with several results",
+      "why": "mayBeStringHelper can call itself again without a smaller argument: Tessera does not see that the items of results(n) are parts of n.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "'allResultsMatch' calls itself, so it needs parameters with concrete types that are not functions",
+      "cause": "A recursive function took a predicate, as in the original. See attempt-1.tes.",
+      "helped": true
+    },
+    {
+      "error": "mayBeStringHelper can call itself again without a smaller argument; each recursive call needs a smaller part of an argument, such as a pattern gives; recursive call cycle: mayBeString → mayBeStringHelper → mayBeString",
+      "cause": "The recursion went through a list of parts made by another function. See attempt-2.tes.",
+      "helped": true
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+## The parts of an ESTree expression that this rule tells apart.
+type Expression ←
+  | Literal(Value)
+  | TemplateLiteral(Seq Expression)
+  | Identifier(String)
+  | UnaryExpression(String, Expression)
+  | BinaryExpression(String, Expression, Expression)
+
+type Value ← Text(String) | Number(Real)
+
+## Whether an expression contains anything other than literals.
+hasNonLiteral(node: Expression) → Bool ← match node
+  BinaryExpression(_, left, right) → hasNonLiteral(left) or hasNonLiteral(right)
+  UnaryExpression(_, argument) → hasNonLiteral(argument)
+  Literal(_) | TemplateLiteral(_) → false
+  _ → true
+
+## Whether a string literal is an operand of a `+`, here or in an operand that
+## is a binary expression too.
+concatenatesText(node: Expression) → Bool ← match node
+  BinaryExpression("+", Literal(Text(_)), _) | BinaryExpression("+", _, Literal(Text(_))) → true
+  BinaryExpression(_, left, right) → concatenatesText(left) or concatenatesText(right)
+  _ → false
+
+## The rule `prefer-template`, for an expression that is not itself an operand
+## of a binary expression.
+preferTemplate(node: Expression) → Option String ←
+  if concatenatesText(node) and hasNonLiteral(node) then Some("Unexpected string concatenation.") else None()
+
+text(value: String) → Expression ← Literal(Text(value))
+plus(left: Expression, right: Expression) → Expression ← BinaryExpression("+", left, right)
+
+test preferTemplate
+  "'use strict'": text("use strict") ⇒ None()
+  "'bar'": text("bar") ⇒ None()
+  "'bar' + 'baz'": plus(text("bar"), text("baz")) ⇒ None()
+  "foo + +'100'": plus(Identifier("foo"), UnaryExpression("+", text("100"))) ⇒ None()
+  "`bar`": TemplateLiteral([]) ⇒ None()
+  "`hello, ${name}!`": TemplateLiteral([Identifier("name")]) ⇒ None()
+  "'hello, ' + name + '!'": plus(plus(text("hello, "), Identifier("name")), text("!")) ⇒ Some("Unexpected string concatenation.")
+  "bar + 'baz'": plus(Identifier("bar"), text("baz")) ⇒ Some("Unexpected string concatenation.")
+  "'bar' + baz": plus(text("bar"), Identifier("baz")) ⇒ Some("Unexpected string concatenation.")
+  "'￥' + (n * 1000) + '-'": plus(plus(text("￥"), BinaryExpression("*", Identifier("n"), Literal(Number(1000)))), text("-")) ⇒ Some("Unexpected string concatenation.")
+
+test "two declarations give two reports"
+  assert map(preferTemplate, [plus(text("aaa"),Identifier("aaa")),plus(text("bbb"),Identifier("bbb"))]) = [Some("Unexpected string concatenation."),Some("Unexpected string concatenation.")]
+
+test "upstream cases that the port leaves out, and more"
+  assert preferTemplate(plus(UnaryExpression("+", Literal(Number(100))), text("yen"))) = None()
+  assert preferTemplate(plus(plus(TemplateLiteral([]), TemplateLiteral([])), text("hoge"))) = None()
+  assert preferTemplate(BinaryExpression("*", plus(text("a"), text("b")), Identifier("c"))) = Some("Unexpected string concatenation.")
+  assert preferTemplate(BinaryExpression("*", text("a"), Identifier("c"))) = None()
+  assert preferTemplate(plus(Identifier("a"), UnaryExpression("-", plus(text("a"), Identifier("b"))))) = None()
+  assert hasNonLiteral(UnaryExpression("-", Identifier("b"))) = true

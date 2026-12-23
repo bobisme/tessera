@@ -1,0 +1,4 @@
+use std.regex as regex
+f(p: String, d: String) → Bool ← regex.matches(p, f"^{regex.escape(d)}/")
+test f
+  "a/b", "a" ⇒ true

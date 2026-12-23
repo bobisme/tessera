@@ -1,0 +1,4 @@
+use std.collections as collections
+f(m: Map String Int) → Seq String ← collections.keys(m)
+test "x"
+  assert f(mapFromEntries([("a",1)])) = ["a"]

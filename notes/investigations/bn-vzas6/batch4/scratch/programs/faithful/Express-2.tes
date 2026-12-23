@@ -1,0 +1,38 @@
+use std.regex as regex
+
+type Connection ← ⟨encrypted: Bool ∥ remoteAddress: String⟩
+
+## "http" or "https" for a request. `forwardedProto` is its X-Forwarded-Proto
+## header, which counts only if `trust` accepts the socket address at hop 0.
+protocol(connection: Connection, forwardedProto: Option String, trust: (String × Int → Bool)) → String ←
+  match forwardedProto
+    Some(header) if header ≠ "" and trust(connection.remoteAddress, 0) → regex.split(header, "\\s*,\\s*")[0]
+    _ → if connection.encrypted then "https" else "http"
+
+plain() → Connection ← ⟨encrypted: false ∥ remoteAddress: "127.0.0.1"⟩
+
+# test/req.protocol.js. `trust` is what each "trust proxy" setting compiles to.
+test "protocol"
+  assert protocol(plain(), None(), (_, _) ↦ false) = "http"
+
+test "when \"trust proxy\" is enabled"
+  always ← (_, _) ↦ true
+  assert protocol(plain(), Some("https"), always) = "https"
+  assert protocol(⟨plain() ∥ encrypted: true⟩, None(), always) = "https"
+  assert protocol(plain(), Some("https"), (address, _) ↦ address = "10.0.0.1") = "http"
+  assert protocol(plain(), None(), always) = "http"
+
+test "when trusting hop count"
+  assert protocol(plain(), Some("https"), (_, hop) ↦ hop < 1) = "https"
+
+test "when \"trust proxy\" is disabled"
+  assert protocol(plain(), Some("https"), (_, _) ↦ false) = "http"
+
+test "more"
+  always ← (_, _) ↦ true
+  assert protocol(plain(), Some("https , http"), always) = "https"
+  assert protocol(plain(), Some(""), always) = "http"
+  assert protocol(⟨plain() ∥ encrypted: true⟩, Some("http"), always) = "http"
+  assert protocol(plain(), Some(" https,http"), always) = " https"
+  assert protocol(⟨plain() ∥ encrypted: true⟩, Some("http"), (_, _) ↦ false) = "https"
+  assert protocol(plain(), Some(",x"), always) = ""

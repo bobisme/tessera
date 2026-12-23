@@ -1,0 +1,45 @@
+use std.seq as seq
+# A node is identified by a number, since the function compares nodes by identity.
+type Property ← ⟨name: String ∥ accessor: Bool ∥ value: Int⟩
+type Assigned ← ObjectLit(Seq Property) | Other
+# How the variable is used, and the nodes from its parent up to the statement.
+type Use ←
+  | GetProp(String, Parent)
+  | Declared(Option Assigned)
+  | Elsewhere
+type Parent ← Called | Deleted | AssignedTo | Read
+type Reference ← ⟨use: Use ∥ ancestors: Seq Int⟩
+type State ← ⟨found: Bool ∥ valid: Seq String⟩
+
+isInlinableObject(refs: Seq Reference) → Bool ←
+  match foldUntil(refs)
+    Some(state) → state.found
+    None → false
+
+foldUntil(refs: Seq Reference) → Option State ←
+  fold((state, ref) ↦ (match state
+    Some(before) → addReference(refs, before, ref)
+    None → None), Some(⟨found: false ∥ valid: []⟩), refs)
+
+addReference(refs: Seq Reference, state: State, ref: Reference) → Option State ← match ref.use
+  GetProp(_, Called | Deleted) → None
+  GetProp(name, parent) →
+    if seq.contains(name, state.valid) then Some(state)
+    else if parent = AssignedTo then Some(⟨state ∥ valid: seq.append(state.valid, [name])⟩)
+    else None
+  Declared(None) → Some(state)
+  Declared(Some(ObjectLit(properties))) if not(seq.any(p ↦ p.accessor or isAncestor(p.value, refs), properties)) →
+    Some(⟨found: true ∥ valid: seq.append(state.valid, map(p ↦ p.name, properties))⟩)
+  _ → None
+
+isAncestor(node: Int, refs: Seq Reference) → Bool ← seq.any(ref ↦ seq.contains(node, ref.ancestors), refs)
+
+literal(value: Int) → Reference ← ⟨use: Declared(Some(ObjectLit([⟨name: "a" ∥ accessor: false ∥ value: value⟩]))) ∥ ancestors: [1]⟩
+get(name: String, parent: Parent, above: Seq Int) → Reference ← ⟨use: GetProp(name, parent) ∥ ancestors: above⟩
+test isInlinableObject
+  [] ⇒ false
+  [literal(9), get("a", Read, [5])] ⇒ true
+  [literal(9), get("b", Read, [5])] ⇒ false
+  [literal(9), get("b", AssignedTo, [5]), get("b", Read, [6])] ⇒ true
+  [literal(9), get("a", Called, [5])] ⇒ false
+  [literal(9), get("a", Read, [9, 5])] ⇒ false

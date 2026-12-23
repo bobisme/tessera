@@ -1,0 +1,22 @@
+## The parts of an ESTree expression that this rule tells apart.
+type Expression ←
+  | Identifier(String)
+  | MemberExpression(Expression, String)
+  | CallExpression(Expression, Seq Expression)
+
+type Report ← ⟨node: Expression ∥ message: String⟩
+
+## The rule `no-obj-calls`: `Math`, `JSON` and `Reflect` are objects, so a call
+## of one of them is reported.
+callExpression(node: Expression) → Option Report ← match node
+  CallExpression(Identifier(name), _) if isGlobalObject(name) → Some(⟨node: node ∥ message: f"'{name}' is not a function."⟩)
+  _ → None()
+
+isGlobalObject(name: String) → Bool ← match name
+  "Math" | "JSON" | "Reflect" → true
+  _ → false
+
+test callExpression
+  "Math.random()": CallExpression(MemberExpression(Identifier("Math"), "random"), []) ⇒ None()
+  "Math()": CallExpression(Identifier("Math"), []) ⇒ Some(⟨node: CallExpression(Identifier("Math"), []) ∥ message: "'Math' is not a function."⟩)
+  "JSON()": CallExpression(Identifier("JSON"), []) ⇒ Some(⟨node: CallExpression(Identifier("JSON"), []) ∥ message: "'JSON' is not a function."⟩)

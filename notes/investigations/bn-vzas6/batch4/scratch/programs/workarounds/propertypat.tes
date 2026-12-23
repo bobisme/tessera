@@ -1,0 +1,5 @@
+f(xs: Option Int) → Int ← match xs
+  Some(property) → property
+  None → 0
+test f
+  Some(1) ⇒ 1

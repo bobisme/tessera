@@ -1,0 +1,6 @@
+type R ← ⟨m: Map String Int ∥ n: Int⟩
+f(n: Int) → R ← ⟨m: if n = 0 then mapFromEntries([]) else mapFromEntries([("a", n)]) ∥ n: n⟩
+test "entries instead of a map"
+  assert mapEntries(f(0).m) = []
+test f
+  0 ⇒ ⟨m: mapFromEntries([]) ∥ n: 0⟩

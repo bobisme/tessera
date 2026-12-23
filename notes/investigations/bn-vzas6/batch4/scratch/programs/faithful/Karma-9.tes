@@ -1,0 +1,30 @@
+use std.regex as regex
+
+## The deepest folder of a glob pattern that has no special characters.
+pub baseDirFromPattern(pattern: String) → String ←
+  special ← ["/[^/]*[*].*$","/[^/]*[!+][(].*$","/[^/]*[)][?].*$"]
+  base ← fold((path, part) ↦ regex.replace(path, part, ""), pattern, special)
+  if base = "" then "/" else base
+
+test baseDirFromPattern
+  "/some/path/**/more.js" ⇒ "/some/path"
+  "/some/p*/file.js" ⇒ "/some"
+  "/some/p/!(a|b).js" ⇒ "/some/p"
+  "/some/p!(c|b)*.js" ⇒ "/some"
+  "/some/p/+(a|b).js" ⇒ "/some/p"
+  "/some/p+(c|bb).js" ⇒ "/some"
+  "/some/p/(a|b)?.js" ⇒ "/some/p"
+  "/some/p(c|b)?.js" ⇒ "/some"
+  "/some/x (a|b)/a.js" ⇒ "/some/x (a|b)/a.js"
+  "/some/p(c|b)/*.js" ⇒ "/some/p(c|b)"
+  "/usr/local/bin.js" ⇒ "/usr/local/bin.js"
+
+check1(p: String) → String ← baseDirFromPattern(p)
+test check1
+  "*.js" ⇒ "*.js"
+  "/*.js" ⇒ "/"
+  "" ⇒ "/"
+  "/a/b*/c*/d" ⇒ "/a"
+  "/a/x!(b)/c+(d)" ⇒ "/a"
+  "/a/b)?/c" ⇒ "/a"
+  "/a/{b,c}/d.js" ⇒ "/a/{b,c}/d.js"

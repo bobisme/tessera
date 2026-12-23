@@ -1,0 +1,15 @@
+{
+  "id": "Hessian.js-8",
+  "project": "Hessian.js",
+  "url": "https://github.com/BugsJS/hessian.js/tree/Bug-8-fix",
+  "function": "handleLong (lib/utils.js)",
+  "summary": "Return a decoded long as a number if a double can hold it exactly, otherwise as text.",
+  "cases": 25,
+  "differences": [
+    "Returns a variant, Number or Text, where the original returns a JavaScript number or string.",
+    "The debug message for an unsafe long is left out.",
+    "The upstream tests decode bytes. The rows here give handleLong the decoded value directly."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

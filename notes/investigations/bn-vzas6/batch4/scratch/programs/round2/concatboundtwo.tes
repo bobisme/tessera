@@ -1,0 +1,6 @@
+use std.seq as seq
+f(a: Bytes, b: Bytes) → Bytes ←
+  written ← seq.concat([a, b])
+  written
+test "x"
+  assert f(encodeUtf8("a"), encodeUtf8("b")) = encodeUtf8("ab")

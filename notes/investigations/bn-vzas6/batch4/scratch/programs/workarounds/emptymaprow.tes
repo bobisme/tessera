@@ -1,0 +1,3 @@
+f(n: Int) → Map String Int ← if n = 0 then mapFromEntries([]) else mapFromEntries([("a",n)])
+test f
+  0 ⇒ mapFromEntries([])

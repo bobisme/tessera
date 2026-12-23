@@ -1,0 +1,23 @@
+use std.seq as seq
+type SchemaType ← ⟨path: String ∥ schema: Option String⟩
+type Seen ← ⟨schemas: Seq String ∥ paths: Seq String⟩
+# `depth` has one item for each schema: a smaller argument for the checker.
+analyzeSchema(schemas: Map String (Seq SchemaType), depth: Seq String, seen: Seen, name: String, prefix: String) → Seen ← match depth
+  [_, ..deeper] if not(seq.contains(name, seen.schemas)) →
+    start ← ⟨seen ∥ schemas: seq.append(seen.schemas, [name])⟩
+    fold((all, item) ↦ analyzePath(schemas, deeper, all, item, prefix), start, mapGet(name, schemas))
+  _ → seen
+analyzePath(schemas: Map String (Seq SchemaType), depth: Seq String, seen: Seen, item: SchemaType, prefix: String) → Seen ←
+  path ← f"{prefix}{item.path}"
+  found ← ⟨seen ∥ paths: seq.append(seen.paths, [path])⟩
+  match item.schema
+    Some(name) → analyzeSchema(schemas, depth, found, name, f"{path}.")
+    None → found
+main(n: Int) → Seq String ←
+  top ← [⟨path: "a" ∥ schema: None⟩, ⟨path: "kids" ∥ schema: Some("top")⟩, ⟨path: "x" ∥ schema: Some("other")⟩, ⟨path: "z" ∥ schema: None⟩]
+  other ← [⟨path: "q" ∥ schema: None⟩, ⟨path: "back" ∥ schema: Some("top")⟩]
+  schemas ← mapFromEntries([("top", top), ("other", other)])
+  names ← map(((name, _)) ↦ name, mapEntries(schemas))
+  analyzeSchema(schemas, names, ⟨schemas: [] ∥ paths: []⟩, "top", "").paths
+test main
+  1 ⇒ ["a", "kids", "x", "x.q", "x.back", "z"]

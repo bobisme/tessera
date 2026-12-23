@@ -1,0 +1,13 @@
+use std.regex as regex
+use std.text as text
+
+## Whether `path` is the home page, or a later page of it such as `page/2/`.
+pub isHomeHelper(path: String, paginationDir: String) → Bool ←
+  numbered ← text.startsWith(path, paginationDir) and regex.matches(text.removePrefix(path, paginationDir), "^/[0-9]+/(index.html)?$")
+  path = "" or path = "index.html" or numbered
+
+test isHomeHelper
+  "root": "", "page" ⇒ true
+  "second page": "page/2/", "page" ⇒ true
+  "index": "index.html", "page" ⇒ true
+  "index of second page": "page/2/index.html", "page" ⇒ true

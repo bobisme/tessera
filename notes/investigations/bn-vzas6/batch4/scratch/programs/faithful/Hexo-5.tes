@@ -1,0 +1,41 @@
+use std.text as text
+
+## Whether `currentPath` is `path` or, unless `strict`, lies below it.
+## An empty `path` means the home page.
+pub isCurrentHelper(currentPath: String, path: String, strict: Bool) → Bool ←
+  current ← rooted(currentPath)
+  asked ← if path = "" then "/" else path
+  folder ← if text.endsWith(asked, "/index.html") then text.removeSuffix(asked, "index.html") else asked
+  match ()
+    _ if strict → current = rooted(if text.endsWith(asked, "/") then f"{asked}index.html" else asked)
+    _ if folder = "/" → current = "/index.html"
+    _ → text.startsWith(current, rooted(folder))
+
+rooted(path: String) → String ←
+  if path = "" or text.startsWith(path, "/") then path else f"/{path}"
+
+test isCurrentHelper
+  "index.html", "", false ⇒ true
+  "tags/index.html", "", false ⇒ false
+  "index.html", "/", false ⇒ true
+  "index.html", "index.html", false ⇒ true
+  "tags/index.html", "/", false ⇒ false
+  "tags/index.html", "/index.html", false ⇒ false
+  "index.html", "/", true ⇒ true
+  "index.html", "/index.html", true ⇒ true
+  "foo/bar", "foo", true ⇒ false
+  "foo/bar", "foo", false ⇒ true
+  "foo/bar", "foo/bar", false ⇒ true
+  "foo/bar", "foo/baz", false ⇒ false
+
+check1(c: String, p: String, s: Bool) → Bool ← isCurrentHelper(c, p, s)
+test check1
+  "/foo/index.html", "foo/index.html", false ⇒ true
+  "foo/bar", "foo/index.html", false ⇒ false
+  "foo/index.html", "foo/", true ⇒ true
+  "foo/index.html", "foo", true ⇒ false
+  "foobar", "foo", false ⇒ true
+  "", "", false ⇒ false
+  "index.html", "", true ⇒ true
+  "index.html", "/index.html", false ⇒ true
+  "a/index.html", "index.html", false ⇒ false

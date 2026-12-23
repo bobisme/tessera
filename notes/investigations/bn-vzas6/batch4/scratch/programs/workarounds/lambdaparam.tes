@@ -1,0 +1,5 @@
+f(s: String) → String ←
+  twice(x) ← f"{x}{x}"
+  twice(s)
+test f
+  "a" ⇒ "aa"

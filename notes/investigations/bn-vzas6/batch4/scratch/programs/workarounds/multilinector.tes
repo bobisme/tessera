@@ -1,0 +1,12 @@
+type L ← One(String) | Two
+type R ← ⟨a: Option L ∥ b: Int⟩
+id(r: R) → R ← r
+test "one line"
+  r ← ⟨a: Some(One("x")) ∥ b: 1⟩
+  assert id(r).b = 1
+test "several lines, constructor"
+  r ← ⟨
+    a: Some(One("x")) ∥
+    b: 1
+  ⟩
+  assert id(r).b = 1

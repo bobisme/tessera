@@ -1,0 +1,15 @@
+{
+  "id": "Express-2",
+  "project": "Express",
+  "url": "https://github.com/BugsJS/express/tree/Bug-2-fix",
+  "function": "protocol (lib/request.js)",
+  "summary": "Tell whether a request came over http or https, using X-Forwarded-Proto if the proxy is trusted.",
+  "cases": 7,
+  "differences": [
+    "Takes the connection, the header and the trust function as arguments instead of reading them from the request and the app.",
+    "Calls trust only if the header is present and not empty. The original always calls it. The result is the same for a trust function without effects.",
+    "Space around commas: \\s in std.regex matches U+0085 but not U+FEFF, and in JavaScript it is the other way round."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

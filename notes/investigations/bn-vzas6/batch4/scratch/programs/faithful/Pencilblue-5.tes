@@ -1,0 +1,49 @@
+use std.seq as seq
+use std.text as text
+
+## The parts of a media flag. A style property without `:` has no value.
+pub type MediaFlag ← ⟨id: String ∥ style: Map String (Option String) ∥ cleanFlag: String⟩
+
+## Parse a flag such as `^media_display_ID/position:center,maxheight:200px^`.
+## The markers at both ends are optional.
+pub parseMediaFlag(flag: String) → MediaFlag ←
+  cleanFlag ← withoutMarkers(flag)
+  # What follows a second slash is ignored.
+  parts ← text.splitOn(cleanFlag, "/")
+  ⟨
+    id: seq.drop(length("media_display_"), parts[0]) ∥
+    style: parseStyle(getOr(seq.get(1, parts), "")) ∥
+    cleanFlag: cleanFlag
+  ⟩
+
+withoutMarkers(flag: String) → String ← match flag
+  # The original keeps a lone marker, because `substring` swaps its arguments.
+  "^" → flag
+  _ → text.removeSuffix(text.removePrefix(flag, "^"), "^")
+
+parseStyle(style: String) → Map String (Option String) ←
+  if style = "" then mapFromEntries([])
+  else mapFromEntries(map(property, text.splitOn(style, ",")))
+
+property(item: String) → (String, Option String) ←
+  division ← text.splitOn(item, ":")
+  (division[0], seq.get(1, division))
+
+noStyle() → Map String (Option String) ← mapFromEntries([])
+
+test parseMediaFlag
+  "id and style": "^media_display_5f3a/position:center,maxheight:200px^" ⇒ ⟨id: "5f3a" ∥ style: mapFromEntries([("position",Some("center")),("maxheight",Some("200px"))]) ∥ cleanFlag: "media_display_5f3a/position:center,maxheight:200px"⟩
+  "no style": "^media_display_5f3a^" ⇒ ⟨id: "5f3a" ∥ style: noStyle() ∥ cleanFlag: "media_display_5f3a"⟩
+  "no markers": "media_display_5f3a/position:left" ⇒ ⟨id: "5f3a" ∥ style: mapFromEntries([("position",Some("left"))]) ∥ cleanFlag: "media_display_5f3a/position:left"⟩
+
+check1(f: String) → (String, Seq (String, Option String), String) ←
+  r ← parseMediaFlag(f)
+  (r.id, mapEntries(r.style), r.cleanFlag)
+test "more"
+  assert check1("") = ("", [], "")
+  assert check1("^") = ("", [], "^")
+  assert check1("^^") = ("", [], "")
+  assert check1("^media_display_x/a:b:c,d,e:,a:z/q^") = ("x", [("a",Some("z")),("d",None),("e",Some(""))], "media_display_x/a:b:c,d,e:,a:z/q")
+  assert check1("media_display_x/^") = ("x", [], "media_display_x/")
+  assert check1("short") = ("", [], "short")
+  assert check1("media_display_x/,") = ("x", [("",None)], "media_display_x/,")

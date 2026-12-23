@@ -1,0 +1,60 @@
+{
+  "id": "Hessian.js-5",
+  "project": "Hessian.js",
+  "url": "https://github.com/BugsJS/hessian.js/tree/Bug-5-fix",
+  "function": "writeLong and writeInt (lib/v2/encoder.js)",
+  "summary": "Encode a 64-bit or 32-bit integer in the shortest Hessian 2.0 form.",
+  "cases": 25,
+  "differences": [
+    "Returns bytes instead of adding them to the encoder's buffer.",
+    "Text that is not a whole number within 64 bits returns an error. The original writes some bytes for it: \"\" as 0, \"1.5\" cut to a byte, and larger numbers wrapped by the Long library.",
+    "Text with a leading plus sign is read as a number here.",
+    "A Long object as input is an ordinary Number here, and numbers beyond 2^53 are exact.",
+    "writeInt takes an Int, so the type error for 1.1 cannot occur. The error for a number outside 32 bits has the same text.",
+    "The 25 cases are the first 25 in test/long.test.js that write Hessian 2.0, all for writeLong. writeInt was compared with the original by hand on 11 inputs."
+  ],
+  "workarounds": [
+    {
+      "wanted": "bytes.writeI64BE(val)",
+      "wrote": "a function bigEndian(width, val) that takes digits off with modulo and quotient in iterate",
+      "why": "std.bytes reads big- and little-endian integers but cannot write them.",
+      "cost": "large"
+    },
+    {
+      "wanted": "(rest >> 8, rest & 0xff)",
+      "wrote": "byte ← modulo(rest, 256), then quotient(rest - byte, 256)",
+      "why": "There are no shifts or bitwise operations, and no whole-number division that rounds down.",
+      "cost": "small"
+    },
+    {
+      "wanted": "tagged(code: Byte, …) called as tagged(0x49, 4, val)",
+      "wrote": "tagged(code: Int, …), which writes the code with bigEndian(1, code)",
+      "why": "expected Byte, got Int. A number literal in range is not accepted as a Byte.",
+      "cost": "small"
+    },
+    {
+      "wanted": "seq.concat([bytes.fromSeq([code]), bigEndian(width, val)])",
+      "wrote": "seq.append(bigEndian(1, code), bigEndian(width, val))",
+      "why": "Follows from the two above: [code] needs a Byte.",
+      "cost": "small"
+    },
+    {
+      "wanted": "test writeLong with rows such as Number(0) ⇒ Ok([0xe0])",
+      "wrote": "a function encoded that turns the bytes into a Seq Int, and rows such as Number(0) ⇒ [0xe0]",
+      "why": "expected sequence element Byte, got Int. Expected bytes cannot be written as a list of numbers.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:line 14: expected Byte, got Int",
+      "cause": "The literal 0x49 passed for a parameter of type Byte. The same error came at line 27.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 62: expected sequence element Byte, got Int",
+      "cause": "The expected value [0x59, 0x7f, …] in a test row, compared with a Seq Byte. All 25 rows failed.",
+      "helped": true
+    }
+  ]
+}

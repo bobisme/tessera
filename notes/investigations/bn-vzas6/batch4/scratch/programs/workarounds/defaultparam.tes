@@ -1,0 +1,3 @@
+g(a: String, b: String = "") → String ← f"{a}{b}"
+test g
+  "a", "b" ⇒ "ab"

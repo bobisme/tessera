@@ -1,0 +1,7 @@
+use std.seq as seq
+type Nav ← Nav(⟨id: String ∥ children: Seq Nav⟩)
+isDuplicate(id: String, navigation: Seq Nav) → Bool ← seq.any(node ↦ hasId(id, node), navigation)
+hasId(id: String, node: Nav) → Bool ← match node
+  Nav(n) → n.id = id or isDuplicate(id, n.children)
+test "x"
+  assert isDuplicate("b", [Nav(⟨id: "a" ∥ children: [Nav(⟨id: "b" ∥ children: []⟩)]⟩)])

@@ -1,0 +1,6 @@
+use std.bytes as bytes
+use std.seq as seq
+tagged(code: Byte, rest: Bytes) → Bytes ← seq.append(bytes.fromSeq([code]), rest)
+f(b: Bytes) → Bytes ← tagged(0x49, b)
+test "x"
+  assert length(f(encodeUtf8("a"))) = 2

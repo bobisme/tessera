@@ -1,0 +1,97 @@
+use std.bytes as bytes
+use std.math (modulo)
+use std.seq as seq
+use std.text as text
+
+## A long as the caller gives it: a number, or its decimal digits.
+type Long ← Number(Int) | Text(String)
+
+## Encode an int32 in Hessian 2.0, in as few bytes as it allows.
+writeInt(val: Int) → Result Bytes String ← match val
+  -0x10 .. 0x2f → Ok(bigEndian(1, val + 0x90))
+  -0x800 .. 0x7ff → Ok(bigEndian(2, val + 0xc800))
+  -0x40000 .. 0x3ffff → Ok(bigEndian(3, val + 0xd40000))
+  -0x80000000 .. 0x7fffffff → Ok(tagged(0x49, 4, val))
+  _ → Err(f"hessian writeInt expect input type is `int32`, but got `number` : {val} ")
+
+## Encode a long in Hessian 2.0, in as few bytes as it allows.
+writeLong(val: Long) → Result Bytes text.NumberError ←
+  match val
+    Number(n) → Ok(longBytes(n))
+    Text(digits) → Ok(longBytes(text.parseInt(digits)?))
+
+longBytes(val: Int) → Bytes ← match val
+  -8 .. 15 → bigEndian(1, val + 0xe0)
+  -2048 .. 2047 → bigEndian(2, val + 0xf800)
+  -262144 .. 262143 → bigEndian(3, val + 0x3c0000)
+  -0x80000000 .. 0x7fffffff → tagged(0x59, 4, val)
+  _ → tagged(0x4c, 8, val)
+
+tagged(code: Int, width: Int, val: Int) → Bytes ←
+  seq.append(bigEndian(1, code), bigEndian(width, val))
+
+# The low `width` bytes of the two's complement form, highest first.
+bigEndian(width: Int, val: Int) → Bytes ←
+  step ← ((rest, low)) ↦
+    byte ← modulo(rest, 256)
+    (quotient(rest - byte, 256), seq.append([toByte(byte)], low))
+  (_, all) ← iterate(step, width, (val, []))
+  bytes.fromSeq(all)
+
+# Ints, because a list of number literals is not a Seq Byte.
+encoded(val: Long) → Seq Int ← match writeLong(val)
+  Ok(written) → map(toInt, bytes.toSeq(written))
+  Err(_) → []
+
+# test/long.test.js, "should write compact long"
+test encoded
+  Number(0) ⇒ [0xe0]
+  Number(-8) ⇒ [0xd8]
+  Number(-7) ⇒ [0xd9]
+  Number(15) ⇒ [0xef]
+  Number(14) ⇒ [0xee]
+  Number(-9) ⇒ [0xf7,0xf7]
+  Number(16) ⇒ [0xf8,0x10]
+  Number(255) ⇒ [0xf8,0xff]
+  Number(-2048) ⇒ [0xf0,0x00]
+  Number(2047) ⇒ [0xff,0xff]
+  Number(262143) ⇒ [0x3f,0xff,0xff]
+  Number(-262144) ⇒ [0x38,0x00,0x00]
+  Number(2048) ⇒ [0x3c,0x08,0x00]
+  Number(-2049) ⇒ [0x3b,0xf7,0xff]
+  Number(-2147483648) ⇒ [0x59,0x80,0x00,0x00,0x00]
+  Number(2147483647) ⇒ [0x59,0x7f,0xff,0xff,0xff]
+  Number(2147483648) ⇒ [0x4c,0x00,0x00,0x00,0x00,0x80,0x00,0x00,0x00]
+  # "should write { $class: "long": $: "..." } ok"
+  Text("0") ⇒ [0xe0]
+  Text("-8") ⇒ [0xd8]
+  Text("-7") ⇒ [0xd9]
+  Text("15") ⇒ [0xef]
+  Text("14") ⇒ [0xee]
+  Text("-9") ⇒ [0xf7,0xf7]
+  Text("16") ⇒ [0xf8,0x10]
+  Text("255") ⇒ [0xf8,0xff]
+
+ints(v: Int) → Seq Int ← match writeInt(v)
+  Ok(written) → map(toInt, bytes.toSeq(written))
+  Err(_) → []
+test ints
+  0 ⇒ [0x90]
+  -16 ⇒ [0x80]
+  47 ⇒ [0xbf]
+  48 ⇒ [0xc8, 0x30]
+  -17 ⇒ [0xc7, 0xef]
+  -2048 ⇒ [0xc0, 0]
+  2047 ⇒ [0xcf, 0xff]
+  2048 ⇒ [0xd4, 8, 0]
+  -262144 ⇒ [0xd0, 0, 0]
+  262143 ⇒ [0xd7, 0xff, 0xff]
+  262144 ⇒ [0x49, 0, 4, 0, 0]
+  -262145 ⇒ [0x49, 0xff, 0xfb, 0xff, 0xff]
+  2147483648 ⇒ []
+test "long"
+  assert encoded(Number(-2147483649)) = [0x4c, 255, 255, 255, 255, 127, 255, 255, 255]
+  assert encoded(Text("-9223372036854775808")) = [0x4c, 128, 0, 0, 0, 0, 0, 0, 0]
+  assert encoded(Text("9007199254740993")) = [0x4c, 0, 32, 0, 0, 0, 0, 0, 1]
+  assert encoded(Number(262144)) = [0x59, 0, 4, 0, 0]
+  assert writeInt(2147483648) = Err("hessian writeInt expect input type is `int32`, but got `number` : 2147483648 ")

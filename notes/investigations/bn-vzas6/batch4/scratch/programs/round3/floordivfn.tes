@@ -1,0 +1,5 @@
+use std.math (floor)
+f(n: Int) → Int ← floor(n ÷ 256)
+test f
+  -1 ⇒ -1
+  257 ⇒ 1

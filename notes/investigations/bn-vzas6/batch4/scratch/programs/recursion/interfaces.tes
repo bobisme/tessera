@@ -1,0 +1,6 @@
+use std.seq as seq
+type Interface ← Interface(⟨name: String ∥ properties: Seq String ∥ extends: Seq Interface⟩)
+all(i: Interface) → Seq String ← match i
+  Interface(x) → seq.append(x.properties, seq.flatMap(all, x.extends))
+test "x"
+  assert all(Interface(⟨name: "a" ∥ properties: ["p"] ∥ extends: [Interface(⟨name: "b" ∥ properties: ["q"] ∥ extends: []⟩)]⟩)) = ["p", "q"]

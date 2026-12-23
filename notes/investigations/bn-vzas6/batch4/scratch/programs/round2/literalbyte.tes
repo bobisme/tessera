@@ -1,0 +1,3 @@
+f(b: Byte) → Int ← toInt(b)
+test f
+  0x49 ⇒ 73

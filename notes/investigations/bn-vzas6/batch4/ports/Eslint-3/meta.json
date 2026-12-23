@@ -1,0 +1,15 @@
+{
+  "id": "Eslint-3",
+  "project": "Eslint",
+  "url": "https://github.com/BugsJS/eslint/blob/Bug-3-fix/lib/rules/prefer-template.js",
+  "function": "hasNonLiteral",
+  "summary": "Decides whether a string concatenation contains anything other than literals, and so should be a template.",
+  "cases": 11,
+  "differences": [
+    "The input is a syntax tree built by hand. The upstream tests give JavaScript source, which ESLint parses and traverses.",
+    "The rule around hasNonLiteral visits each literal, climbs to the top binary expression and remembers which ones it reported. The port starts at the top expression and searches down, so it needs neither parent links nor memory.",
+    "Expression has only the node types that the rule and its tests need. A template literal keeps its expressions but not its text."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

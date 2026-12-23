@@ -1,0 +1,5 @@
+f(o: Option (Map String Int)) → Map String Int ←
+  m ← getOr(o, mapFromEntries([]))
+  mapInsert("a", 1, m)
+test "x"
+  assert length(f(None)) = 1

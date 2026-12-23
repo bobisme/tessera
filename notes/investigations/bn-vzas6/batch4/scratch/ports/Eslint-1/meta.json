@@ -1,0 +1,15 @@
+{
+  "id": "Eslint-1",
+  "project": "Eslint",
+  "url": "https://github.com/BugsJS/eslint/blob/Bug-1-fix/lib/rules/no-obj-calls.js",
+  "function": "CallExpression",
+  "summary": "Reports a call of the global objects Math, JSON or Reflect.",
+  "cases": 3,
+  "differences": [
+    "The input is a syntax tree built by hand. The upstream tests give JavaScript source, which ESLint parses and traverses.",
+    "Returns an optional report instead of calling context.report.",
+    "Expression has only the three node types that the rule and its tests need."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

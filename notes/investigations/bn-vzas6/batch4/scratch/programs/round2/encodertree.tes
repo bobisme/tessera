@@ -1,0 +1,8 @@
+type Value ← Null | Flag(Bool) | List(Seq Value) | Object(Seq (String, Value))
+write(v: Value) → String ← match v
+  Null → "N"
+  Flag(b) → if b then "T" else "F"
+  List(items) → fold((all, item) ↦ f"{all}{write(item)}", "V", items)
+  Object(fields) → fold((all, (key, item)) ↦ f"{all}{key}{write(item)}", "M", fields)
+test write
+  Object([("a", List([Null, Flag(true)]))]) ⇒ "MaVNT"

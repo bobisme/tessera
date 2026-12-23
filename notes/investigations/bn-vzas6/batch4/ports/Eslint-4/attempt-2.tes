@@ -1,0 +1,5 @@
+type M ← Item(Int) | Other
+f(s: Int, m: M) → Int ← match m
+  Other → s
+  Item(property) → s + property
+main(n: Int) → Int ← f(1, Item(n))

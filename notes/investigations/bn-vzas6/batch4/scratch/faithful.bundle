@@ -1,0 +1,280 @@
+=== Hexo-3
+check1(p: String, d: String) → Bool ← isHomeHelper(p, d)
+test check1
+  "page/2", "page" ⇒ false
+  "page/12/index.html", "page" ⇒ true
+  "page/2/indexxhtml", "page" ⇒ true
+  "xpage/2/", "page" ⇒ false
+  "page/2/foo", "page" ⇒ false
+  "a.b/3/", "a.b" ⇒ true
+  "axb/3/", "a.b" ⇒ false
+  "p+(/3/", "p+(" ⇒ true
+  "/3/", "" ⇒ true
+  "page/٣/", "page" ⇒ false
+=== Hexo-4
+check1(parts: Seq String) → String ← join(parts)
+test check1
+  ["a/","../"] ⇒ "./"
+  ["","/a"] ⇒ "/a"
+  ["/",".."] ⇒ "/"
+  ["../..","a"] ⇒ "../../a"
+  ["a/b/","./../c/"] ⇒ "a/c/"
+  ["a","../../../x"] ⇒ "../../x"
+  ["a","."] ⇒ "a"
+  ["a","./"] ⇒ "a/"
+  ["..","../"] ⇒ "../../"
+  ["a/...",".b"] ⇒ "a/.../.b"
+  [] ⇒ "."
+=== Hexo-5
+check1(c: String, p: String, s: Bool) → Bool ← isCurrentHelper(c, p, s)
+test check1
+  "/foo/index.html", "foo/index.html", false ⇒ true
+  "foo/bar", "foo/index.html", false ⇒ false
+  "foo/index.html", "foo/", true ⇒ true
+  "foo/index.html", "foo", true ⇒ false
+  "foobar", "foo", false ⇒ true
+  "", "", false ⇒ false
+  "index.html", "", true ⇒ true
+  "index.html", "/index.html", false ⇒ true
+  "a/index.html", "index.html", false ⇒ false
+=== Karma-7
+test "more"
+  assert codeOf("\u{1f}EXIT0x", true) = None()
+  assert codeOf("\u{1f}EXIT0x", false) = Some(0)
+  assert codeOf("\u{1f}EXITx3", false) = Some(3)
+  assert codeOf("\u{1f}EXIT1é", true) = Some(10)
+  assert codeOf("\u{1f}EXIT1+", true) = None()
+  assert codeOf("abc\u{1f}EXIT", true) = Some(10)
+  assert codeOf("\u{1f}EXIT001", true) = Some(10)
+=== Karma-9
+check1(p: String) → String ← baseDirFromPattern(p)
+test check1
+  "*.js" ⇒ "*.js"
+  "/*.js" ⇒ "/"
+  "" ⇒ "/"
+  "/a/b*/c*/d" ⇒ "/a"
+  "/a/x!(b)/c+(d)" ⇒ "/a"
+  "/a/b)?/c" ⇒ "/a"
+  "/a/{b,c}/d.js" ⇒ "/a/{b,c}/d.js"
+=== Karma-15
+test "more"
+  a ← ⟨path: "/a" ∥ doNotCache: true⟩
+  b ← ⟨path: "/a" ∥ doNotCache: false⟩
+  z ← ⟨path: "/z" ∥ doNotCache: false⟩
+  buckets ← mapFromEntries([("p", [z, a]), ("q", [b, z])])
+  p ← glob("p")
+  q ← glob("q")
+  assert files([p, q], buckets).served = [a, z]
+  assert files([q, p], buckets).served = [b, z]
+  assert files([⟨p ∥ served: false⟩, q], buckets) = ⟨served: [b, z] ∥ included: [a, z]⟩
+  assert files([p, p], buckets).included = [a, z]
+=== Hessian.js-1
+bytesOf(s: String) → Seq Int ← map(toInt, bytes.toSeq(writeString(s)))
+rep(n: Int, s: String) → String ← fromRunes(seq.flatMap(_ ↦ toRunes(s), seq.range(0, n)))
+head(n: Int, s: String) → Seq Int ← seq.take(n, bytesOf(s))
+test bytesOf
+  "" ⇒ [0]
+  "é" ⇒ [1, 0xc3, 0xa9]
+  "€" ⇒ [1, 0xe2, 0x82, 0xac]
+  "😀" ⇒ [2, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]
+test "lengths"
+  assert head(2, rep(31, "a")) = [31, 97]
+  assert head(3, rep(32, "a")) = [0x30, 32, 97]
+  assert head(3, rep(1023, "a")) = [0x33, 0xff, 97]
+  assert head(4, rep(1024, "a")) = [0x53, 0x04, 0x00, 97]
+test "the 17th class"
+  names ← map(n ↦ f"c{n}", seq.range(0, 17))
+  encoder ← fold((e, n) ↦ writeObjectBegin(e, n, [n]).0, empty(), names)
+  (e2, r2) ← writeObjectBegin(encoder, "c16", [])
+  assert r2 = Some(16)
+  assert map(toInt, bytes.toSeq(slice(length(encoder.written), length(e2.written), e2.written))) = [79, 0xa0]
+  (e3, _) ← writeObjectBegin(encoder, "c15", [])
+  assert map(toInt, bytes.toSeq(slice(length(encoder.written), length(e3.written), e3.written))) = [0x6f]
+=== Hessian.js-5
+ints(v: Int) → Seq Int ← match writeInt(v)
+  Ok(written) → map(toInt, bytes.toSeq(written))
+  Err(_) → []
+test ints
+  0 ⇒ [0x90]
+  -16 ⇒ [0x80]
+  47 ⇒ [0xbf]
+  48 ⇒ [0xc8, 0x30]
+  -17 ⇒ [0xc7, 0xef]
+  -2048 ⇒ [0xc0, 0]
+  2047 ⇒ [0xcf, 0xff]
+  2048 ⇒ [0xd4, 8, 0]
+  -262144 ⇒ [0xd0, 0, 0]
+  262143 ⇒ [0xd7, 0xff, 0xff]
+  262144 ⇒ [0x49, 0, 4, 0, 0]
+  -262145 ⇒ [0x49, 0xff, 0xfb, 0xff, 0xff]
+  2147483648 ⇒ []
+test "long"
+  assert encoded(Number(-2147483649)) = [0x4c, 255, 255, 255, 255, 127, 255, 255, 255]
+  assert encoded(Text("-9223372036854775808")) = [0x4c, 128, 0, 0, 0, 0, 0, 0, 0]
+  assert encoded(Text("9007199254740993")) = [0x4c, 0, 32, 0, 0, 0, 0, 0, 1]
+  assert encoded(Number(262144)) = [0x59, 0, 4, 0, 0]
+  assert writeInt(2147483648) = Err("hessian writeInt expect input type is `int32`, but got `number` : 2147483648 ")
+=== Hessian.js-8
+check1(v: Int) → Long ← handleLong(v)
+test check1
+  9007199254740991 ⇒ Number(9007199254740991)
+  9007199254740992 ⇒ Text("9007199254740992")
+  -9007199254740991 ⇒ Number(-9007199254740991)
+  -9007199254740992 ⇒ Text("-9007199254740992")
+=== Express-1
+check1(a: Seq String, b: Seq String) → Seq String ← appendMethods(a, b)
+test check1
+  ["A","A"], ["B","B","A"] ⇒ ["A","A","B"]
+  [], [] ⇒ []
+=== Express-2
+test "more"
+  always ← (_, _) ↦ true
+  assert protocol(plain(), Some("https , http"), always) = "https"
+  assert protocol(plain(), Some(""), always) = "http"
+  assert protocol(⟨plain() ∥ encrypted: true⟩, Some("http"), always) = "http"
+  assert protocol(plain(), Some(" https,http"), always) = " https"
+  assert protocol(⟨plain() ∥ encrypted: true⟩, Some("http"), (_, _) ↦ false) = "https"
+  assert protocol(plain(), Some(",x"), always) = ""
+=== Express-4
+check1(h: String, n: Int) → Seq String ← subdomains(h, n)
+test check1
+  "256.1.1.1", 2 ⇒ ["1","256"]
+  "1.2.3.4", 1 ⇒ []
+  "a.b.1.2.3.4", 0 ⇒ ["4","3","2","1","b","a"]
+  "", 0 ⇒ [""]
+  "1.2.3", 0 ⇒ ["3","2","1"]
+=== Shields-2
+test "more"
+  o ← noOverrides()
+  assert makeBadgeData(someLogos(), "d", o) = ⟨text: ["d","n/a"] ∥ colorscheme: "lightgrey" ∥ template: None ∥ logo: None ∥ logoWidth: None ∥ links: [] ∥ colorA: None ∥ colorB: None⟩
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ logo: Some("gratipay")⟩).logo = Some("data:image/svg+xml;base64,PHN2Zz4=")
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ logoWidth: Some("")⟩).logoWidth = Some(0.0)
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ logoWidth: Some(" 1e1 ")⟩).logoWidth = Some(10.0)
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ logoWidth: Some("x")⟩).logoWidth = None
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ logoWidth: Some(".5")⟩).logoWidth = None
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ label: Some("")⟩).text = ["d","n/a"]
+  assert makeBadgeData(someLogos(), "d", ⟨o ∥ link: Some(Many([]))⟩).links = []
+  assert isDataUri("data:;x,y") = false
+  assert isDataUri("data:a;b;c,y") = true
+  assert isDataUri("data:a;b,y\n") = false
+=== Shields-3
+logos1() → Map String String ← mapFromEntries([("gh","data:x;y,z")])
+svc() → Service ← ⟨category: "cat" ∥ defaultBadgeData: ⟨color: Some("blue") ∥ logo: Some("gh")⟩⟩
+mk(o: Overrides, d: ServiceData) → BadgeData ← _makeBadgeData(logos1(), svc(), o, d)
+test "more"
+  o ← noOverrides()
+  d ← noData()
+  assert mk(o, d).logo = None
+  assert mk(⟨o ∥ style: Some("social")⟩, d).logo = Some("data:x;y,z")
+  assert mk(⟨o ∥ logo: Some("gh")⟩, d).logo = Some("data:x;y,z")
+  assert mk(⟨o ∥ logo: Some("a b;c,d e\n")⟩, d).logo = Some("data:a+b;c,d+e")
+  assert mk(⟨o ∥ logo: Some("") ∥ style: Some("social")⟩, d).logo = None
+  assert mk(o, d).colorscheme = Some("blue")
+  assert mk(o, ⟨d ∥ color: Some("")⟩).colorscheme = Some("blue")
+  assert mk(⟨o ∥ colorB: Some("")⟩, ⟨d ∥ color: Some("ABCDEF")⟩).colorB = Some("#ABCDEF")
+  assert mk(⟨o ∥ label: Some("")⟩, ⟨d ∥ label: Some("s")⟩).text = ["s","n/a"]
+  assert mk(⟨o ∥ link: Some(One(""))⟩, ⟨d ∥ link: Some(One("u"))⟩).links = ["u"]
+  assert mk(o, ⟨d ∥ link: Some(One(""))⟩).links = [""]
+  assert mk(⟨o ∥ link: Some(Many([]))⟩, ⟨d ∥ link: Some(One("u"))⟩).links = []
+=== Mongoose-3
+test "more"
+  t ← Text("t")
+  ps ← ["a.b", "a", "a-b", "a.c", "b.c.d", "b.c"]
+  got ← map(x ↦ x.path, _dirty(map(p ↦ dirty(p, t), ps)))
+  assert got = ["a", "a-b", "a.b", "a.c", "b.c"]
+  assert _dirty([]) = []
+  arr ← comments(mapFromEntries([("$push", Text("q"))]))
+  whole ← comments(mapFromEntries([]))
+  want ← comments(mapFromEntries([("$set", whole)]))
+  assert _dirty([dirty("c", arr)]) = [dirty("c", arr)]
+  assert _dirty([dirty("c", arr), dirty("c.0", t), dirty("c.1", t)]) = [dirty("c", want)]
+  assert length(_dirty([⟨path: "x" ∥ value: None ∥ schema: None⟩, dirty("x.y", t)])) = 1
+=== Mongoose-4
+test "more"
+  assert preparePopulationOptions(⟨options: ⟨populate: mapFromEntries([])⟩⟩, ⟨lean: true⟩) = []
+  found ← preparePopulationOptions(query(), ⟨lean: true⟩)
+  assert map(x ↦ x.path, found) = ["fans", "_creator"]
+=== Mongoose-11
+one(paths: Seq SchemaType) → Schemas ← mapFromEntries([("top", paths)])
+sub(path: String, name: String) → SchemaType ← ⟨path: path ∥ selected: None ∥ schema: Some(name)⟩
+keys(m: Map String Field) → Seq String ← map(((k, _)) ↦ k, mapEntries(m))
+test "cycle, order and forced inclusion"
+  rec ← mapFromEntries([("top", [leaf("a", Some(false)), sub("kids", "top"), sub("x", "other"), leaf("z", Some(false))]), ("other", [leaf("q", Some(false)), sub("back", "top")])])
+  assert keys(apply(rec, "")) = ["a", "x.q", "z"]
+  assert apply(one([leaf("name", Some(false))]), "+name thin") = select("thin name")
+  assert apply(one([leaf("name", Some(false))]), "name +name thin") = select("name thin")
+  assert apply(one([leaf("name", Some(true)), leaf("o", Some(false))]), "a -b") = select("a -b -o")
+  assert apply(one([leaf("name", Some(true)), leaf("o", Some(false))]), "-b a") = select("-b a name")
+  assert apply(one([leaf("d", Some(false)), leaf("d.e", Some(true)), leaf("d.f", Some(false))]), "k") = select("k")
+  assert apply(one([leaf("+p", Some(true))]), "k") = mapInsert("+p", Include, select("k"))
+=== Pencilblue-5
+check1(f: String) → (String, Seq (String, Option String), String) ←
+  r ← parseMediaFlag(f)
+  (r.id, mapEntries(r.style), r.cleanFlag)
+test "more"
+  assert check1("") = ("", [], "")
+  assert check1("^") = ("", [], "^")
+  assert check1("^^") = ("", [], "")
+  assert check1("^media_display_x/a:b:c,d,e:,a:z/q^") = ("x", [("a",Some("z")),("d",None),("e",Some(""))], "media_display_x/a:b:c,d,e:,a:z/q")
+  assert check1("media_display_x/^") = ("x", [], "media_display_x/")
+  assert check1("short") = ("", [], "short")
+  assert check1("media_display_x/,") = ("x", [("",None)], "media_display_x/,")
+=== Eslint-1
+test "more"
+  assert callExpression(CallExpression(Identifier("Reflect"), [])) = Some(⟨node: CallExpression(Identifier("Reflect"), []) ∥ message: "'Reflect' is not a function."⟩)
+  assert callExpression(CallExpression(Identifier("math"), [])) = None()
+  assert callExpression(Identifier("Math")) = None()
+=== Eslint-3
+test "upstream cases that the port leaves out, and more"
+  assert preferTemplate(plus(UnaryExpression("+", Literal(Number(100))), text("yen"))) = None()
+  assert preferTemplate(plus(plus(TemplateLiteral([]), TemplateLiteral([])), text("hoge"))) = None()
+  assert preferTemplate(BinaryExpression("*", plus(text("a"), text("b")), Identifier("c"))) = Some("Unexpected string concatenation.")
+  assert preferTemplate(BinaryExpression("*", text("a"), Identifier("c"))) = None()
+  assert preferTemplate(plus(Identifier("a"), UnaryExpression("-", plus(text("a"), Identifier("b"))))) = None()
+  assert hasNonLiteral(UnaryExpression("-", Identifier("b"))) = true
+=== Eslint-4
+test "more"
+  assert messages([getter("a"), getter("a")]) = ["Duplicate key 'a'."]
+  assert messages([getter("a"), init("a"), setter("a")]) = ["Duplicate key 'a'.", "Duplicate key 'a'."]
+  assert messages([init(""), init("")]) = []
+  assert messages([SpreadProperty(ObjectExpression([init("q"), init("q")])), init("q")]) = ["Duplicate key 'q'."]
+  assert messages([member(Init, true, TemplateLiteral(["k"], []), Number(1)), init("k")]) = ["Duplicate key 'k'."]
+  assert messages([init("a"), init("a"), init("a")]) = ["Duplicate key 'a'.", "Duplicate key 'a'."]
+  assert messages([member(Init, false, Number(1.5), Number(1)), member(Init, false, Text("1.5"), Number(1))]) = ["Duplicate key '1.5'."]
+=== Closure-8
+test "more"
+  assert lastCanBeRedeclared([("f", Function)], [assign("f", 1)]) = true
+  assert lastCanBeRedeclared([("e", Catch)], [assign("e", 1)]) = true
+  assert lastCanBeRedeclared([], [assign("g", 1)]) = false
+  assert lastCanBeRedeclared([("x", Var)], [ExprResult(Assign(GetProp(Name("x"), "p"), Number(1)))]) = false
+  assert lastCanBeRedeclared([("x", Var)], [declare("x", 1)]) = false
+=== Closure-9
+test "more"
+  assert guessCJSModuleName(".", "./a-b/c.js") = "module$a_b$c"
+  assert guessCJSModuleName("foo", "foobar/x.js") = "module$foobar$x"
+  assert guessCJSModuleName("./", "././x.js") = "module$x"
+  assert guessCJSModuleName("foo", "a.js/b.js.js") = "module$a.js$b.js"
+  assert guessCJSModuleName("foo\\", "foo\\x.js") = "module$foo$x"
+=== Closure-10
+s() → Node ← Text("a")
+one() → Node ← Number(1)
+test "upstream cases beyond the first 25"
+  assert mayBeString(Binary("+", s(), Name("b"))) = true
+  assert mayBeString(Binary("+", Name("a"), Name("b"))) = true
+  assert mayBeString(Call(Name("a"), [])) = true
+  assert mayBeString(GetProp(s(), "a")) = true
+  assert mayBeString(New(Name("a"), [])) = true
+  assert mayBeString(Binary("&&", one(), one())) = false
+  assert mayBeString(Binary("||", one(), one())) = false
+  assert mayBeString(Hook(one(), one(), one())) = false
+  assert mayBeString(Binary(",", one(), one())) = false
+  assert mayBeString(Binary("=", Name("a"), one())) = false
+  assert mayBeString(Binary("+", one(), one())) = false
+  assert mayBeString(Binary("+", Boolean(true), Boolean(true))) = false
+  assert mayBeString(Binary("+", Null, Null)) = false
+  assert mayBeString(ArrayLit([one()])) = true
+  assert mayBeString(Binary("+", ObjectLit([]), one())) = true
+  assert mayBeString(Binary("+", one(), ArrayLit([]))) = true
+  assert mayBeString(Hook(one(), one(), s())) = true
+  assert mayBeString(Unary("typeof", one())) = true
+  assert mayBeString(Binary("+=", one(), one())) = true

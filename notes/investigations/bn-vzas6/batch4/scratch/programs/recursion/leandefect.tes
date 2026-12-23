@@ -1,0 +1,6 @@
+type Opt ← ⟨options: Option (Map String Int) ∥ n: Int⟩
+makeLean(option: Opt) → Opt ←
+  options ← getOr(option.options, mapFromEntries([]))
+  ⟨option ∥ options: Some(mapInsert("lean", 1, options))⟩
+test "x"
+  assert makeLean(⟨options: None ∥ n: 1⟩).n = 1

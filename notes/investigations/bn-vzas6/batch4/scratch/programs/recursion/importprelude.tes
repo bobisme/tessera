@@ -1,0 +1,4 @@
+use std.collections (mapFromEntries)
+f(n: Int) → Map String Int ← mapFromEntries([("a", n)])
+test "x"
+  assert length(f(1)) = 1

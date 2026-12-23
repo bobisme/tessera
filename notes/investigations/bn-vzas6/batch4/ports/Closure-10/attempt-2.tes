@@ -1,0 +1,41 @@
+use std.seq as seq
+
+## A node of the syntax tree.
+type Node ←
+  | Name(String)
+  | Number
+  | Text
+  | Boolean
+  | Null
+  | Void(Node)
+  | Assign(Node, Node)
+  | Comma(Node, Node)
+  | And(Node, Node)
+  | Or(Node, Node)
+  | Hook(Node, Node, Node)
+  | Add(Node, Node)
+  | Numeric(Seq Node)
+  | Test(Seq Node)
+  | Other(Seq Node)
+
+## The parts of an expression that can be its result.
+results(n: Node) → Seq Node ← match n
+  Assign(_, value) → results(value)
+  Comma(_, value) → results(value)
+  And(left, right) → seq.append(results(left), results(right))
+  Or(left, right) → seq.append(results(left), results(right))
+  Hook(_, yes, no) → seq.append(results(yes), results(no))
+  _ → [n]
+
+mayBeString(n: Node) → Bool ← seq.any(mayBeStringHelper, results(n))
+
+mayBeStringHelper(n: Node) → Bool ← match n
+  Add(left, right) → mayBeString(left) or mayBeString(right)
+  Number | Numeric(_) | Name("NaN" | "Infinity" | "undefined") → false
+  Boolean | Test(_) | Void(_) | Null → false
+  _ → true
+
+test mayBeString
+  "1": Number ⇒ false
+  "1+1": Add(Number, Number) ⇒ false
+  "'a'": Text ⇒ true

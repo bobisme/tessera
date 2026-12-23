@@ -1,0 +1,8 @@
+type L ← One(String) | Two
+type R ← ⟨a: L ∥ b: Int⟩
+id(r: R) → R ← r
+test id
+  ⟨
+    a: One("x") ∥
+    b: 1
+  ⟩ ⇒ ⟨a: One("x") ∥ b: 1⟩

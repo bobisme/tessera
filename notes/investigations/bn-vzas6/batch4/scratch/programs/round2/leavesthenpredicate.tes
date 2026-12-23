@@ -1,0 +1,10 @@
+use std.seq as seq
+type T ← Leaf(Int) | Pair(T, T)
+leaves(t: T) → Seq Int ← match t
+  Leaf(n) → [n]
+  Pair(a, b) → seq.append(leaves(a), leaves(b))
+every(p: (Int → Bool), t: T) → Bool ← seq.all(p, leaves(t))
+main(n: Int) → Bool ← every(x ↦ x > 0, Pair(Leaf(n), Leaf(2)))
+test main
+  1 ⇒ true
+  -1 ⇒ false

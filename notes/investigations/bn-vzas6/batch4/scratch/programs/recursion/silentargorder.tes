@@ -1,0 +1,7 @@
+use std.text as text
+f(p: String) → Bool ← p → text.startsWith("ab")
+g(p: String) → String ← p → text.removePrefix("ab")
+test f
+  "abc" ⇒ true
+test g
+  "abc" ⇒ "c"

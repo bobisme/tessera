@@ -1,0 +1,5 @@
+type Kind ← Init | Get | Set
+f(k: Kind) → Bool ← k ≠ Set
+test f
+  Set ⇒ false
+  Get ⇒ true

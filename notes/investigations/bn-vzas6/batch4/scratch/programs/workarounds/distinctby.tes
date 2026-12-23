@@ -1,0 +1,4 @@
+use std.seq as seq
+f(xs: Seq (String, Int)) → Seq (String, Int) ← seq.distinctBy(((k, _)) ↦ k, xs)
+test f
+  [("a",1),("a",2)] ⇒ [("a",1)]

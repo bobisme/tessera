@@ -1,0 +1,28 @@
+{
+  "id": "Hexo-4",
+  "project": "Hexo",
+  "url": "https://github.com/BugsJS/hexo/tree/Bug-4-fix",
+  "function": "PostAsset.path (lib/models/post_asset.js)",
+  "summary": "The path of a post's asset: the post's path joined with the asset's slug, if the post exists.",
+  "cases": 1,
+  "differences": [
+    "The database lookup is a lookup in a Map from post ID to post.",
+    "Paths always use the rules of path.posix; the original uses those of the host, so backslashes on Windows.",
+    "The upstream test compares with url.resolve(post.path, slug), where post.path holds today's date; the port uses a fixed date and the expected text. The other six cases are my own."
+  ],
+  "workarounds": [
+    {
+      "wanted": "path.join([post.path, asset.slug])",
+      "wrote": "join and addName, 19 lines",
+      "why": "std has no lexical path functions on String that normalize `.` and `..`; std.path.join works on Path and returns IOError for a rooted child",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "15:37: no export 'filter' in tessera-std:/0.1.0/1/seq.tes",
+      "cause": "filter is built in, not in std.seq, unlike most sequence functions",
+      "helped": true
+    }
+  ]
+}

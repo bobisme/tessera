@@ -1,0 +1,4 @@
+use std.seq as seq
+f(n: String, xs: Seq String) → Option Int ← seq.indexOf(n, xs)
+test f
+  "a", ["a"] ⇒ Some(0)

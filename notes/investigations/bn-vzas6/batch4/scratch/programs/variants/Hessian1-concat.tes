@@ -1,0 +1,86 @@
+use std.bytes as bytes
+use std.math (modulo)
+use std.seq as seq
+use std.text as text
+
+## What an encoder has written, and the field names of each class it has
+## defined, in the order of their definitions.
+type Encoder ← ⟨written: Bytes ∥ classes: Map String (Seq String)⟩
+
+## Refer to a class that has been defined, and return its number. For a new
+## class, write the start of its definition, remember its fields and return None.
+writeObjectBegin(encoder: Encoder, name: String, fields: Seq String) → (Encoder, Option Int) ←
+  known ← map(((class, _)) ↦ class, mapEntries(encoder.classes))
+  ref ← seq.countWhile(class ↦ class ≠ name, known)
+  if ref < length(known) then
+    code ← if ref ≤ 15 then bigEndian(1, 0x60 + ref) else seq.append(encodeUtf8("O"), writeInt(ref))
+    (⟨encoder ∥ written: seq.append(encoder.written, code)⟩, Some(ref))
+  else
+    (⟨written: seq.concat([encoder.written, encodeUtf8("C"), writeString(name)]) ∥ classes: mapInsert(name, fields, encoder.classes)⟩, None())
+
+# An index, so never negative and far below 2^31.
+writeInt(val: Int) → Bytes ← match val
+  0 .. 0x2f → bigEndian(1, val + 0x90)
+  0x30 .. 0x7ff → bigEndian(2, val + 0xc800)
+  0x800 .. 0x3ffff → bigEndian(3, val + 0xd40000)
+  _ → seq.append(encodeUtf8("I"), bigEndian(4, val))
+
+# Finished chunks, then the UTF-16 length and the bytes of the last one.
+type Chunks ← ⟨done: Bytes ∥ units: Int ∥ last: Bytes⟩
+
+## Text in chunks of at most 0x8000 UTF-16 units. No chunk splits a surrogate pair.
+writeString(str: String) → Bytes ←
+  chunks ← fold(addRune, ⟨done: encodeUtf8("") ∥ units: 0 ∥ last: encodeUtf8("")⟩, toRunes(str))
+  size ← match chunks.units
+    0 .. 31 → bigEndian(1, chunks.units)
+    32 .. 1023 → bigEndian(2, 0x3000 + chunks.units)
+    _ → bigEndian(3, 0x530000 + chunks.units)
+  seq.append(chunks.done, seq.append(size, chunks.last))
+
+addRune(chunks: Chunks, rune: Rune) → Chunks ←
+  units ← utf16(rune)
+  added ← seq.concat(map(utf8, units))
+  if chunks.units + length(units) > 0x8000 then
+    chunk ← seq.append(bigEndian(3, 0x520000 + chunks.units), chunks.last)
+    ⟨done: seq.append(chunks.done, chunk) ∥ units: length(units) ∥ last: added⟩
+  else ⟨chunks ∥ units: chunks.units + length(units) ∥ last: seq.append(chunks.last, added)⟩
+
+# One UTF-16 unit, or a surrogate pair.
+utf16(rune: Rune) → Seq Int ←
+  code ← text.codePoint(rune)
+  above ← code - 0x10000
+  if above < 0 then [code] else [0xd800+quotient(above,1024),0xdc00+modulo(above,1024)]
+
+# Hessian encodes each surrogate on its own (CESU-8), which encodeUtf8 cannot do.
+utf8(unit: Int) → Bytes ← match unit
+  0 .. 0x7f → bigEndian(1, unit)
+  0x80 .. 0x7ff → bigEndian(2, 0xc080 + quotient(unit, 64) * 256 + modulo(unit, 64))
+  _ → bigEndian(3, 0xe08080 + quotient(unit, 4096) * 65536 + modulo(quotient(unit, 64), 64) * 256 + modulo(unit, 64))
+
+# The low `width` bytes of a number, highest first.
+bigEndian(width: Int, val: Int) → Bytes ←
+  step ← ((rest, low)) ↦
+    byte ← modulo(rest, 256)
+    (quotient(rest - byte, 256), seq.append([toByte(byte)], low))
+  (_, all) ← iterate(step, width, (val, []))
+  bytes.fromSeq(all)
+
+empty() → Encoder ← ⟨written: encodeUtf8("") ∥ classes: mapFromEntries([])⟩
+
+# No upstream test calls this function. The names are from test/v2.list.encode.test.js.
+test "a new class writes a definition"
+  (encoder, ref) ← writeObjectBegin(empty(), "com.x.ExtendField", ["fieldKey","bizId"])
+  assert ref = None()
+  assert encoder.written = encodeUtf8("C\u{11}com.x.ExtendField")
+
+test "a known class writes its number"
+  (first, _) ← writeObjectBegin(empty(), "com.x.Site", ["id"])
+  (second, _) ← writeObjectBegin(first, "com.x.ExtendField", ["fieldKey","bizId"])
+  (encoder, ref) ← writeObjectBegin(second, "com.x.ExtendField", ["bizId","fieldKey"])
+  assert ref = Some(1)
+  assert encoder.written = encodeUtf8("C\u{a}com.x.SiteC\u{11}com.x.ExtendFielda")
+
+test "a known class keeps the order of its fields"
+  (first, _) ← writeObjectBegin(empty(), "com.x.ExtendField", ["fieldKey","bizId"])
+  (encoder, _) ← writeObjectBegin(first, "com.x.ExtendField", ["bizId","fieldKey"])
+  assert mapGet("com.x.ExtendField", encoder.classes) = ["fieldKey","bizId"]

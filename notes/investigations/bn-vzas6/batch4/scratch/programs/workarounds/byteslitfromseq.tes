@@ -1,0 +1,4 @@
+use std.bytes as bytes
+f(n: Int, b: Bytes) → Bytes ← if n = 0 then bytes.fromSeq([]) else b
+test "x"
+  assert length(f(0, encodeUtf8("a"))) = 0
