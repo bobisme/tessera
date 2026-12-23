@@ -1,0 +1,13 @@
+use std.collections as c
+
+# Gson-16, $Gson$Types: the core of the fixed resolve. The bindings stand for
+# resolveTypeVariable, which looks a variable up in the class hierarchy.
+type JavaType ← Class(String) | Parameterized(⟨raw: String ∥ arguments: Seq JavaType ∥ owner: Seq JavaType⟩) | GenericArray(Seq JavaType) | Variable(String) | Wildcard(⟨upper: Seq JavaType ∥ lower: Seq JavaType⟩)
+
+resolve(bindings: Map String JavaType, visited: Set String, type1: JavaType) → JavaType ← match type1
+  Class(_) → type1
+  Variable(name) →
+    if c.containsKey(name, visited) or not(c.containsKey(name, bindings)) then type1 else resolve(bindings, c.setInsert(name, visited), c.mapGet(name, bindings))
+  GenericArray(component) → GenericArray(map(t ↦ resolve(bindings, visited, t), component))
+  Parameterized(p) → Parameterized(⟨p ∥ arguments: map(t ↦ resolve(bindings, visited, t), p.arguments) ∥ owner: map(t ↦ resolve(bindings, visited, t), p.owner)⟩)
+  Wildcard(w) → Wildcard(⟨upper: map(t ↦ resolve(bindings, visited, t), w.upper) ∥ lower: map(t ↦ resolve(bindings, visited, t), w.lower)⟩)

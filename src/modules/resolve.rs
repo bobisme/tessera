@@ -988,6 +988,10 @@ impl Project {
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
+        #[cfg(test)]
+        if resolved.dependency_order().is_err() {
+            super::descent::LAST.set(super::descent::judge(self, &resolved, &production));
+        }
         resolved.effects =
             self.infer_effects(&resolved, &production, resolved.dependency_order()?)?;
         if let Some(sources) = &mut self.loaded_sources {

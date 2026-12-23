@@ -1,0 +1,43 @@
+use std.seq as seq
+use std.collections as c
+
+# Gson-1, TypeInfoFactory: the fixed getActualType, extractRealTypes and
+# extractTypeForHierarchy. A class holds its generic superclass as data.
+# Messages and the two array constructors are reduced.
+type JavaType ← Class(String, Seq String, Seq JavaType) | Parameterized(⟨raw: Seq JavaType ∥ arguments: Seq JavaType ∥ owner: Seq JavaType⟩) | GenericArray(Seq JavaType) | Variable(String) | Wildcard(Seq JavaType)
+
+getActualType(evaluated: JavaType, parent: JavaType, parameters: Seq String) → Result JavaType String ← match evaluated
+  Class(_, _, _) → Ok(evaluated)
+  Parameterized(p) →
+    arguments ← extractRealTypes(p.arguments, parent, parameters)?
+    Ok(Parameterized(⟨raw: p.raw ∥ arguments: arguments ∥ owner: p.owner⟩))
+  GenericArray([component]) →
+    actual ← getActualType(component, parent, parameters)?
+    Ok(if component = actual then evaluated else GenericArray([actual]))
+  Wildcard([bound, ..]) → getActualType(bound, parent, parameters)
+  Variable(name) → match parent
+    Parameterized(p) → argumentOf(name, parameters, p.arguments)
+    _ → match extractTypeForHierarchy(parent, name)
+      Some(found) → Ok(found)
+      None → Err("Expecting parameterized type")
+  _ → Err("Can't extract type")
+
+extractRealTypes(types: Seq JavaType, parent: JavaType, parameters: Seq String) → Result (Seq JavaType) String ←
+  tryFold((done, one) ↦ addActual(done, getActualType(one, parent, parameters)), [], types)
+
+addActual(done: Seq JavaType, next: Result JavaType String) → Result (Seq JavaType) String ←
+  Ok(seq.append(done, [next?]))
+
+extractTypeForHierarchy(parent: JavaType, name: String) → Option JavaType ← match parent
+  Class(_, _, [Parameterized(⟨raw: [Class(_, parameters, _)] ∥ arguments: arguments ∥ owner: _⟩)]) if seq.contains(name, parameters) →
+    match argumentOf(name, parameters, arguments)
+      Ok(found) → Some(found)
+      Err(_) → None
+  Class(_, _, [super]) → extractTypeForHierarchy(super, name)
+  Parameterized(⟨raw: [raw] ∥ arguments: _ ∥ owner: _⟩) → extractTypeForHierarchy(raw, name)
+  _ → None
+
+argumentOf(name: String, parameters: Seq String, arguments: Seq JavaType) → Result JavaType String ←
+  match seq.first(filter(((p, _)) ↦ p = name, seq.zipShortest(parameters, arguments)))
+    Some((_, found)) → Ok(found)
+    None → Err("no such parameter")
