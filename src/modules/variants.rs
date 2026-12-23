@@ -24,13 +24,8 @@ pub struct Case {
 }
 
 fn fragment(owner: &Fragment, text: &str) -> Fragment {
-    let start = owner.start + (text.as_ptr() as usize - owner.text.as_ptr() as usize);
-    Fragment {
-        text: text.into(),
-        line: owner.line,
-        start,
-        end: start + text.len(),
-    }
+    let start = text.as_ptr() as usize - owner.text.as_ptr() as usize;
+    owner.part(start..start + text.len())
 }
 
 pub(crate) fn type_application_head(name: &str) -> bool {
@@ -52,13 +47,14 @@ pub(crate) fn type_application_head(name: &str) -> bool {
 
 pub(super) fn parse(
     body: &Fragment,
+    declared: bool,
     opaque: bool,
     parameters: Vec<String>,
 ) -> Result<Option<Variant>, String> {
     let parts = products::split(&body.text, '|').collect::<Vec<_>>();
     // A bare name remains a transparent alias. Write Case() for a
     // single nullary constructor.
-    if parts.len() == 1 && !opaque {
+    if parts.len() == 1 && !declared {
         let name = &parts[0][..source::name_len(parts[0])];
         let rest = &parts[0][name.len()..];
         // Type applications such as `Seq (Secret String)` are aliases.

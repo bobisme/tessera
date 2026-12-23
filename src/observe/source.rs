@@ -358,7 +358,7 @@ impl Builder {
                     .partition_point(|t| (t.line, t.column) <= (def.name.line, def.name.start));
                 let last = file
                     .tokens
-                    .partition_point(|t| (t.line, t.column) < (end.line, end.end));
+                    .partition_point(|t| (t.line, t.column) < end.position(end.text.len()));
                 let syntax = if first <= last {
                     lexical_rows(&file.tokens[first..last], text)
                         .enumerate()

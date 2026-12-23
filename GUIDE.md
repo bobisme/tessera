@@ -3095,6 +3095,7 @@ failure.
 | `min(xs)` / `max(xs)` | `Some` of the smallest or largest item, or `None` for empty input. For two numbers, use `std.math`. |
 | `first(xs)` / `last(xs)` | `Some(item)`, or `None` for empty input. |
 | `take(count, xs)` / `drop(count, xs)` | The first `count` items, or the others. A count beyond either end is moved to that end. |
+| `chunkBy(key, xs)` | Neighboring items with the same key, as `(key, items)`. Splits text into runs: `seq.chunkBy(kindOf, toRunes(text))`. |
 | `takeWhile(test, xs)` / `dropWhile(test, xs)` | The items before, or from, the first that does not pass. `countWhile` returns how many there are. |
 | `range(start, end)` | The Ints from `start` up to but not including `end`. |
 | `concat(parts)` | Joins `Seq (Seq T)` or `Seq Bytes` in outer then inner order, dropping empty parts. |

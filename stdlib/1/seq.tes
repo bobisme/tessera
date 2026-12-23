@@ -72,6 +72,15 @@ allChunks(width, count, items) ←
 
 oneChunk(start, width, count, items) ← slice(start, start + minimum(width, count - start), items)
 
+## Group neighboring items that have the same key, as (key, items). An item with
+## a different key starts a new group, even if its key occurred before.
+pub chunkBy(key, items) ←
+  keys ← map(key, items)
+  starts ← filter(index ↦ index = 0 or keys[index] ≠ keys[index - 1], indices(items))
+  mapIndexed((group, start) ↦ (keys[start], slice(start, endOf(group, starts, items), items)), starts)
+
+endOf(group, starts, items) ← if group + 1 < length(starts) then starts[group + 1] else length(items)
+
 ## Emit the state after each input item. The seed is not emitted.
 pub scanAfter(step, seed, items) ← scan(step, seed, items)
 

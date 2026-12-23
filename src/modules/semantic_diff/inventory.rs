@@ -292,18 +292,20 @@ fn references(project: &Project, file: &Resolved, def: &Definition) -> Result<Re
 
 fn fragment(part: &Fragment, references: &References) -> String {
     let mut rewritten = String::new();
-    let mut cursor = part.start;
-    for (&(_, start, end, _), _) in references
+    let mut cursor = 0;
+    let last = part.position(part.text.len());
+    for (&(line, start, end, _), _) in references
         .range((part.line, part.start, 0, "")..)
-        .take_while(|((line, start, _, _), _)| *line == part.line && *start < part.end)
+        .take_while(|((line, start, _, _), _)| (*line, *start) < last)
     {
-        if start >= cursor && end <= part.end {
-            rewritten.push_str(&part.text[cursor - part.start..start - part.start]);
+        let at = part.offset(line, start);
+        if at >= cursor && (line, end) <= last {
+            rewritten.push_str(&part.text[cursor..at]);
             rewritten.push('\u{1f}');
-            cursor = end;
+            cursor = at + (end - start);
         }
     }
-    rewritten.push_str(&part.text[cursor - part.start..]);
+    rewritten.push_str(&part.text[cursor..]);
     rewritten
 }
 

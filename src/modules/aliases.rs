@@ -43,12 +43,7 @@ pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
         let mut path = vec![];
         loop {
             let span = tokens[i].span.clone();
-            path.push(Fragment {
-                text: word(i).into(),
-                line: part.line,
-                start: part.start + span.start,
-                end: part.start + span.end,
-            });
+            path.push(part.part(span));
             i += 1;
             if i + 1 >= tokens.len() || word(i) != "." || tokens[i + 1].kind != Kind::Name {
                 break;
@@ -140,8 +135,9 @@ impl Project {
                     reference.site.text
                 ));
             }
-            let start = reference.site.start - part.start;
-            let end = reference.site.end - part.start;
+            let site = &reference.site;
+            let start = part.offset(site.line, site.start);
+            let end = start + (site.end - site.start);
             expanded.push_str(&part.text[cursor..start]);
             if def.variant.is_some() {
                 expanded.push_str(
@@ -176,7 +172,7 @@ impl Project {
             }
         }
         expanded.push_str(&part.text[cursor..]);
-        Ok(expanded)
+        Ok(expanded.replace('\n', " "))
     }
 
     pub fn expanded_alias(&self, file: &Path, def: &Definition) -> Result<Option<String>, String> {

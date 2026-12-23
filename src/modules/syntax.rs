@@ -63,6 +63,46 @@ fn typed_parameters(text: &str, line: &[crate::source::Token]) -> bool {
     false
 }
 
+/// The type after `←`, which can continue on indented lines inside brackets or
+/// next to a `|`. The flag is whether it starts with a `|`, as in a list of
+/// cases with one on each line.
+fn type_body(head: Line<'_>, rows: &[Line<'_>]) -> Result<(Fragment, bool), String> {
+    let mut all = std::iter::once(&head)
+        .chain(rows)
+        .filter(|line| !line.rest.is_empty());
+    let mut first = *all
+        .next()
+        .ok_or_else(|| head.error("expected a type after '←'"))?;
+    let bar = first.token("|").is_some();
+    let mut last = first.number;
+    let mut body = first.finish();
+    let mut open = 0i32;
+    let mut scanned = 0;
+    for line in all {
+        for token in crate::source::scan(&body.text[scanned..]).tokens {
+            match &body.text[scanned..][token.span] {
+                "(" | "[" | "⟨" => open += 1,
+                ")" | "]" | "⟩" => open -= 1,
+                _ => {}
+            }
+        }
+        scanned = body.text.len();
+        if open <= 0 && !line.rest.starts_with('|') && !body.text.ends_with('|') {
+            return Err(
+                line.error("expected '|' before another case, or 'codec VERSION' as the last line")
+            );
+        }
+        body.text.push_str(&"\n".repeat(line.number - last));
+        body.text.push_str(&" ".repeat(line.column));
+        body.text.push_str(line.rest);
+        last = line.number;
+    }
+    if body.text.is_empty() {
+        return Err(head.error("expected a type after '|'"));
+    }
+    Ok((body, bar))
+}
+
 /// Split a top-level `name : Type` line that defines nothing.
 fn separate_signature(line: &str) -> Option<(&str, &str)> {
     let (name, rest) = line.split_at(crate::source::name_len(line));
@@ -71,12 +111,45 @@ fn separate_signature(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Zero-based line and half-open UTF-8 byte columns in the original file.
+/// Only the body of a type can cover several lines. Its text then keeps the
+/// line breaks and indentation, and `end` is the end of its first line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fragment {
     pub text: String,
     pub line: usize,
     pub start: usize,
     pub end: usize,
+}
+
+impl Fragment {
+    /// The line and column of a byte offset in the text.
+    pub(crate) fn position(&self, offset: usize) -> (usize, usize) {
+        let before = &self.text[..offset];
+        match before.rfind('\n') {
+            Some(at) => (self.line + before.matches('\n').count(), offset - at - 1),
+            None => (self.line, self.start + offset),
+        }
+    }
+
+    pub(super) fn part(&self, range: std::ops::Range<usize>) -> Self {
+        let (line, start) = self.position(range.start);
+        let text = &self.text[range];
+        Self {
+            line,
+            start,
+            end: start + text.find('\n').unwrap_or(text.len()),
+            text: text.into(),
+        }
+    }
+
+    /// The byte offset in the text of a position from `position`.
+    pub(super) fn offset(&self, line: usize, column: usize) -> usize {
+        if line == self.line {
+            return column - self.start;
+        }
+        let mut breaks = self.text.match_indices('\n');
+        breaks.nth(line - self.line - 1).expect("inside the part").0 + 1 + column
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -648,7 +721,8 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             return Err(head.error("orphan contract; indent spec beneath a definition"));
         }
         let start = i;
-        while i < lines.len() && lines[i].column > 0 {
+        // The bracket that closes a long type can stand at the margin.
+        while i < lines.len() && (lines[i].column > 0 || lines[i].rest.starts_with(['⟩', ')'])) {
             i += 1;
         }
         let original_head = head;
@@ -688,17 +762,18 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             let arrow = head
                 .token("←")
                 .ok_or_else(|| head.error("expected '←' after the structural alias name"))?;
-            let alias = head.finish();
-            if alias.text.is_empty() {
-                return Err(head.error("expected a single-line structural alias body"));
+            let mut rows = &lines[start..i];
+            let mut codec_line = &rows[..0];
+            if let Some((last, _)) = rows.split_last()
+                && last.rest.split_whitespace().next() == Some("codec")
+            {
+                (rows, codec_line) = rows.split_at(rows.len() - 1);
             }
-            let codec = match &lines[start..i] {
+            let (alias, bar) = type_body(head, rows)?;
+            let codec = match codec_line {
                 [] => None,
                 [line] => {
                     let mut line = *line;
-                    if line.rest.split_whitespace().next() != Some("codec") {
-                        return Err(line.error("expected 'codec VERSION'"));
-                    }
                     let site = line.take("codec".len());
                     let version = line
                         .rest
@@ -708,10 +783,10 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                         .ok_or_else(|| line.error("expected a positive 32-bit codec version"))?;
                     Some(super::codec::Request { site, version })
                 }
-                _ => return Err(head.error("expected at most one 'codec VERSION' line")),
+                _ => unreachable!("split one line off"),
             };
-            let variant =
-                super::variants::parse(&alias, opaque, parameters).map_err(|e| head.error(&e))?;
+            let variant = super::variants::parse(&alias, opaque || bar, opaque, parameters)
+                .map_err(|e| head.error(&e))?;
             if variant.is_none() {
                 crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
             }

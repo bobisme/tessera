@@ -667,6 +667,17 @@ entry products are unsupported.
 
 ### Option and Result
 
+A checked call can stand on a line of its own when only its failure matters.
+The function returns early if it is an `Err`; otherwise its value is dropped.
+
+```tessera
+positive(n: Int) → Result Unit String ← if n > 0 then Ok(()) else Err("too small")
+
+main(n: Int) → Result Int String ←
+  positive(n)?
+  Ok(n * 2)
+```
+
 In typed scalar programs, `Option T` has the values `Some(value)` and
 `None`. `Result T E` has the values `Ok(value)` and `Err(error)`. These
 values can be returned, passed to helpers, and stored in collections and
@@ -764,6 +775,23 @@ type Json ← Null | Number(Int) | ArrayNode(Seq Json)
 
 main() : () → ⟨id: UserId ∥ tree: Json⟩ ←
   ⟨id: UserId(42) ∥ tree: ArrayNode([Null(), Number(7), ArrayNode([])])⟩
+```
+
+A long type can continue on indented lines, inside brackets or next to a `|`:
+
+```tessera
+type Shape ←
+  | Circle(Int)
+  | Square(Int)
+  # A comment can stand between cases.
+  | Label(String)
+
+type Bounds ← ⟨
+  low: Int ∥
+  high: Int
+⟩
+
+main(n: Int) → Bounds ← ⟨low: n ∥ high: n + 1⟩
 ```
 
 Run a nullary example with `tessera run example.tes </dev/null`. `type`,

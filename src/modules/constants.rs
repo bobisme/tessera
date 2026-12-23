@@ -105,8 +105,8 @@ impl Project {
             let at = format!(
                 "{}:{}:{}",
                 file.display(),
-                part.line + 1,
-                part.start + start + 1
+                part.position(start).0 + 1,
+                part.position(start).1 + 1
             );
             let end = tokens
                 .get(i)

@@ -112,13 +112,8 @@ impl Type {
 }
 
 fn fragment(owner: &Fragment, text: &str) -> Fragment {
-    let start = owner.start + (text.as_ptr() as usize - owner.text.as_ptr() as usize);
-    Fragment {
-        text: text.into(),
-        line: owner.line,
-        start,
-        end: start + text.len(),
-    }
+    let start = text.as_ptr() as usize - owner.text.as_ptr() as usize;
+    owner.part(start..start + text.len())
 }
 
 fn site(file: &Path, span: Fragment) -> Site {

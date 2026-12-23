@@ -4095,13 +4095,20 @@ impl<'a> Parser<'a> {
             self.check_body_indent(indent)?;
             let start = self.pos;
             let value = self.pipeline()?;
-            // A standalone for can precede another statement at its indent.
-            if self.tokens[start].0 != "for"
-                || self.current().0.is_empty()
+            // Another statement can follow at the same indent.
+            if self.current().0.is_empty()
                 || self.token_columns[self.pos].start != self.token_columns[start].start
                 || self.tokens[self.pos - 1].1 >= self.current().1
             {
                 return Ok(value);
+            }
+            // It is worth running a loop for its effects, and a checked call
+            // for the failure it can return.
+            if self.tokens[start].0 != "for" && self.tokens[self.pos - 1].0 != "?" {
+                return Err(format!(
+                    "line {}: the value of this line is not used; bind it with '←', or end a call that returns a Result with '?'",
+                    self.tokens[start].1
+                ));
             }
         }
     }
