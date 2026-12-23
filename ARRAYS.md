@@ -86,8 +86,8 @@ supported call boundary.
 A helper receives its entire argument. An unannotated `square(x) ← x²`
 works on an array because `²` is elementwise. An annotated
 `square(x) : Int → Int` requires `map(square, xs)` for an integer vector.
-In the same way, `std.stats.mean` takes a vector; use `mapRows` for a
-separate mean of each matrix row:
+In the same way, `std.stats.mean` takes a vector and refuses a matrix; use
+`mapRows` for a separate mean of each matrix row:
 
 ```tessera
 use std.stats (mean)

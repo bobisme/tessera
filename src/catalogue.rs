@@ -136,6 +136,7 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("product", ["xs"], &["∏"], "Int[] → Int", "scalar", NA, "1", &["arithmetic"], "Checked left fold; no reassociation across overflow. Also accepts Seq Int and Seq Real on CPU.", CPU, Some(|| Op::Product)),
     entry!("sum", ["xs"], &[], "Array T → T", "scalar", NA, "0", &["arithmetic"], "Logical-order fold on CPU; integer prefixes must fit. Also accepts Seq on CPU.", MAP, Some(|| Op::Sum)),
     entry!("length", ["xs"], &[], "Int[] | Real[] | String | Bytes | Seq T | Map K V | Set K → Int; ranked Array T → T", "scalar", NA, "0", &[], "Counts sequence elements, Unicode scalars for String, bytes for Bytes, or entries for Map and Set.", CPU, Some(|| Op::Length)),
+    entry!("vectorOnly", ["xs"], &[], "Vec T n → Vec T n; Seq T → Seq T", "unchanged", ORDER, "[]", &[], "Private std.stats primitive: its argument. A matrix is refused when the program is checked.", CPU, None),
     entry!("encodeUtf8", ["text"], &[], "String → Bytes", "byte sequence", NA, "[]", &[], "Encode without normalization.", CPU, None),
     entry!("decodeUtf8", ["bytes"], &[], "Bytes → Result String Utf8Error", "one result", NA, "Ok(\"\")", &[], "Preserve decoded scalars or return the zero-based byte offset of the first invalid UTF-8 sequence.", CPU, None),
     entry!("decodeUtf8Lossy", ["bytes"], &[], "Bytes → String", "scalar sequence", NA, "\"\"", &[], "Replace malformed UTF-8 with U+FFFD.", CPU, None),

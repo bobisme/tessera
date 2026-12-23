@@ -589,6 +589,19 @@
   ]
  },
  {
+  "name": "vectorOnly",
+  "glyphs": [],
+  "signature": "Vec T n → Vec T n; Seq T → Seq T",
+  "laws": [
+   "Private std.stats primitive: its argument. A matrix is refused when the program is checked."
+  ],
+  "failures": [],
+  "effects": [],
+  "targets": [
+   "cpu"
+  ]
+ },
+ {
   "name": "encodeUtf8",
   "glyphs": [],
   "signature": "String → Bytes",

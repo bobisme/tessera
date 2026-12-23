@@ -785,6 +785,7 @@ impl Plan {
             calls,
             parameters,
             reshape_owners,
+            vector_uses,
             expansions,
         } = parser::lower_arrays(
             &padded,
@@ -873,6 +874,18 @@ impl Plan {
                 guard_count += facts.guards.len() - previous_guards;
             }
             let Some(node) = node else { break };
+            for site in vector_uses.iter().filter(|site| site.node == index) {
+                let shape = &slots[site.slot];
+                let axes = shape.join(" × ");
+                let actual = match shape.len() {
+                    1 => continue,
+                    0 => "a number".into(),
+                    2 => format!("a matrix with axes {axes}"),
+                    _ => format!("an array with axes {axes}"),
+                };
+                let error = super::needs_vector(actual);
+                return Err(format!("line {}: {error}", site.line).into());
+            }
             let mut op = match node.op {
                 Op::Stage(Stage::Array(i)) => ops[i].clone(),
                 Op::Sum => Sum,

@@ -2426,6 +2426,7 @@ impl Plan {
             calls,
             closures,
             measured,
+            vector_uses,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
@@ -2601,6 +2602,17 @@ impl Plan {
                     ref call_lines,
                     ..
                 } = current[0];
+                for site in vector_uses.iter().filter(|site| site.node == i) {
+                    let value = match &slots[site.slot] {
+                        Kind::Secret(value) => value.as_ref(),
+                        value => value,
+                    };
+                    if value.linear_element().is_none() {
+                        let error = crate::composite::needs_vector(value);
+                        let note = parser::call_note(&site.calls, site.line);
+                        return Err(format!("line {}: {error}{note}", site.line));
+                    }
+                }
                 if let Some(keys) = destructured.get(&i) {
                     slots[src]
                         .check_parts(keys)

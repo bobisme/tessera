@@ -139,7 +139,11 @@ fn map_rows_runs_imported_mean_and_does_not_call_it_on_zero_rows() {
     std::fs::write(&bad, text).unwrap();
     let error = cli(&["type", bad.to_str().unwrap()], "");
     assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("length requires a vector"));
+    let error = String::from_utf8_lossy(&error.stderr);
+    assert!(
+        error.contains("std.stats needs a Vec or Seq of numbers, got a matrix with axes m × n"),
+        "{error}"
+    );
 }
 
 #[test]

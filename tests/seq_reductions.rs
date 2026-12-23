@@ -159,3 +159,41 @@ fn square_roots_of_numbers() {
         "main.tes:line 1: sqrt needs a Real or F32, got Int; use toReal"
     );
 }
+
+/// `sum` adds every cell of a matrix and `length` counts its rows, so their
+/// quotient is no mean (bn-318up). Another input selects the scalar evaluator.
+#[test]
+fn statistics_refuse_a_matrix() {
+    for function in ["mean", "variance", "stddev"] {
+        for element in ["Int", "Real", "F32"] {
+            let result = if element == "F32" { "F32" } else { "Real" };
+            for (shape, input) in [
+                (format!("Matrix {element} m n"), "[[1, 2, 3], [4, 5, 6]]"),
+                (format!("Matrix {element} 2 3"), "[[1, 2, 3], [4, 5, 6]]"),
+                (format!("Array {element} [a,b,c]"), "[[[1, 2], [3, 4]]]"),
+            ] {
+                for (entry, input) in [
+                    (format!("main(x) : {shape}"), format!("[{input}]")),
+                    (
+                        format!("main(x, s) : {shape} × String"),
+                        format!("[{input}, \"s\"]"),
+                    ),
+                ] {
+                    let source = format!(
+                        "use std.stats ({function})\n\n{entry} → {result} ← {function}(x)\n"
+                    );
+                    let output = run(&source, &input);
+                    assert!(
+                        output.contains("std.stats needs a Vec or Seq of numbers, got "),
+                        "{source}{output}"
+                    );
+                }
+            }
+        }
+    }
+    // The primitive behind it is not a name programs can use.
+    let output = run("main(x) : Seq Int → Int ← vectorOnly(x)\n", "[[1]]");
+    assert!(output.contains("unknown name 'vectorOnly'"), "{output}");
+    let own = "vectorOnly(x) : Int → Int ← x + 1\n\nmain(x) : Int → Int ← vectorOnly(x)\n";
+    assert_eq!(run(own, "1"), "⟨result: 2⟩");
+}

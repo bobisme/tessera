@@ -47,6 +47,12 @@ pub struct Program {
     scalars: Option<scalars::Plan>,
 }
 
+/// Why `vectorOnly`, which only `std.stats` may call, refuses a value. It stands
+/// in for a signature that cannot be written yet (bn-14c8f).
+fn needs_vector(actual: impl std::fmt::Display) -> String {
+    format!("std.stats needs a Vec or Seq of numbers, got {actual}")
+}
+
 fn scalar_arguments(xs: &[i64]) -> String {
     xs.iter()
         .map(ToString::to_string)

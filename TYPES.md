@@ -201,7 +201,8 @@ formats are unchanged. Text is not available in generated kernels.
 `sum` and `product` accept a `Seq` of numbers, so a parsed column can be summed
 directly. So do `mean`, `variance` and `stddev` from `std.stats`. They follow the
 rules for a `Vec`: items are combined in order, `sum` of an empty sequence is 0,
-and overflow fails with the item's index.
+and overflow fails with the item's index. They refuse a matrix, whose `length`
+counts rows.
 
 ```text
 use std.stats (mean)

@@ -485,3 +485,47 @@ fn the_element_limit_of_int() {
 fn the_element_limit_of_bool() {
     check_limit("Bool", "true", None);
 }
+
+/// `sum(x) ÷ length(x)` of a matrix divides by its rows (bn-318up).
+#[test]
+fn statistics_take_vectors_and_refuse_matrices_on_every_backend() {
+    let packaged = Packaged::new();
+    let backends = || ["rust"].into_iter().chain(packaged::backends());
+    for (name, shape) in [
+        ("alone", "x) : Matrix Real m n"),
+        ("fixed", "x) : Matrix Int 2 3"),
+        ("mixed", "x, s) : Matrix Real m n × String"),
+    ] {
+        for function in ["mean", "variance"] {
+            let source =
+                format!("use std.stats ({function})\n\nmain({shape} → Real ← {function}(x)\n");
+            let program = packaged.program(name, &source);
+            for backend in backends() {
+                let (built, _) = packaged.build(&program, backend);
+                assert!(!built.status.success(), "{function} {name} {backend}");
+                let error = String::from_utf8_lossy(&built.stderr);
+                assert!(
+                    error.contains("std.stats needs a Vec or Seq of numbers, got "),
+                    "{function} {name} {backend}: {error}"
+                );
+            }
+        }
+    }
+    for (name, input, result, statistics) in [
+        ("vec-int", "Vec Int n", "Real", "⟨result: 2.5⟩"),
+        ("vec-real", "Vec Real n", "Real", "⟨result: 2.5⟩"),
+        ("vec-f32", "Vec F32 n", "F32", "⟨result: 2.5⟩"),
+        ("seq-int", "Seq Int", "Real", "⟨result: 2.5⟩"),
+        ("seq-real", "Seq Real", "Real", "⟨result: 2.5⟩"),
+    ] {
+        let source = format!("use std.stats (mean)\n\nmain(x) : {input} → {result} ← mean(x)\n");
+        let program = packaged.program(name, &source);
+        let outcomes = packaged.compare(&program, &[("", "[[1, 2, 3, 4]]"), ("", "[[]]")]);
+        assert_eq!(
+            String::from_utf8_lossy(&outcomes[0].stdout).trim(),
+            statistics,
+            "{name}"
+        );
+        assert!(!outcomes[1].status.success(), "{name}");
+    }
+}

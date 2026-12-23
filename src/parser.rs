@@ -197,6 +197,7 @@ struct Parser<'a> {
     array_int: bool,
     array_ops: Vec<ArrayOp>,
     reshape_owners: HashMap<usize, &'a str>,
+    vector_uses: Vec<VectorUse>,
     array_signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
     array_events: Vec<(usize, ArrayCallEvent<'a>)>,
     array_parameters: HashMap<&'a str, Vec<&'a str>>,
@@ -278,6 +279,7 @@ pub(crate) struct ScalarLowering {
     pub closures: BTreeMap<usize, ScalarClosure>,
     /// First operation of a benchmark's last line.
     pub measured: Option<usize>,
+    pub vector_uses: Vec<VectorUse>,
 }
 
 /// What the entry's lines may contain.
@@ -304,12 +306,23 @@ pub(crate) enum ArrayCallEvent<'a> {
     Return(Layout<usize>),
 }
 
+/// A value that `vectorOnly` returned: typing refuses all but a Vec or Seq,
+/// and the plan has no step for it.
+pub(crate) struct VectorUse {
+    pub slot: usize,
+    /// The next node, before which typing knows the slot.
+    pub node: usize,
+    pub line: usize,
+    pub calls: Vec<usize>,
+}
+
 pub(crate) struct ArrayLowering<'a> {
     pub graph: Graph,
     pub ops: Vec<ArrayOp>,
     pub calls: Vec<(usize, ArrayCallEvent<'a>)>,
     pub parameters: HashMap<&'a str, Vec<&'a str>>,
     pub reshape_owners: HashMap<usize, &'a str>,
+    pub vector_uses: Vec<VectorUse>,
     pub expansions: Vec<ArrayExpansion>,
 }
 
@@ -350,6 +363,7 @@ pub(crate) fn lower_arrays<'a>(
         calls: parser.array_events,
         parameters: parser.array_parameters,
         reshape_owners: parser.reshape_owners,
+        vector_uses: parser.vector_uses,
         expansions: parser.array_expansions,
     })
 }
@@ -389,6 +403,7 @@ pub(crate) fn lower_scalars<'a>(
         calls: parser.scalar_calls,
         closures: parser.scalar_closures,
         measured: parser.measured,
+        vector_uses: parser.vector_uses,
     })
 }
 
@@ -584,6 +599,7 @@ fn tokens(
         array_int: false,
         array_ops: vec![],
         reshape_owners: HashMap::new(),
+        vector_uses: vec![],
         array_signatures: BTreeMap::new(),
         array_events: vec![],
         array_parameters: HashMap::new(),
@@ -1117,6 +1133,9 @@ impl<'a> Parser<'a> {
         }
         if name == "take" {
             return Some(2);
+        }
+        if name == "vectorOnly" {
+            return Some(1);
         }
         if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
             return Some(2);
@@ -3535,6 +3554,16 @@ impl<'a> Parser<'a> {
                 unreachable!("take count is parsed before invocation");
             };
             return self.push_at(args[1].0, Op::Take(count), site);
+        }
+        if name == "vectorOnly" {
+            let input = args[0].0;
+            self.vector_uses.push(VectorUse {
+                slot: input.slot(site.line)?,
+                node: self.graph.nodes.len(),
+                line: site.line,
+                calls: self.call_lines(),
+            });
+            return Ok(input);
         }
         self.push_at(
             args[0].0,
