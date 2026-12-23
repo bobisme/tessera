@@ -272,13 +272,16 @@ appendDigit(total, digit) : Int × Int → Result Int NumberError ←
 ## even. The whole text must match. A value that rounds past the largest Real
 ## returns OutOfRange; one too small rounds to zero and keeps its sign.
 pub parseReal(text) : String → Result Real NumberError ←
-  last ← tryFold(realRune, ⟨at: 0 ∥ part: Start⟩, toRunes(text))?
-  if complete(last.part) then nearestReal(text) else Err(unexpected(last.at, false))
-
-nearestReal(text) : String → Result Real NumberError ←
   match realFromDecimal(text)
-    None → Err(outOfRange())
     Some(value) → Ok(value)
+    None → Err(realProblem(text))
+
+# Why a text is not a Real: the first rune that cannot continue a decimal, or
+# else its size.
+realProblem(text) : String → NumberError ←
+  match tryFold(realRune, ⟨at: 0 ∥ part: Start⟩, toRunes(text))
+    Err(problem) → problem
+    Ok(last) → if complete(last.part) then outOfRange() else unexpected(last.at, false)
 
 # How much of a decimal has been read.
 type RealPart ← Start | Sign | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits

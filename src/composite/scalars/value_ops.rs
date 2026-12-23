@@ -349,11 +349,38 @@ pub(super) fn slice_bytes(text: &str, start: &Scalar, end: &Scalar) -> Scalar {
     Scalar::Option(part.map(|s| Scalar::String(s.into()).into()))
 }
 
-/// The nearest binary64 to a decimal spelling, or `None` if it is not finite.
-/// `std.text.parseReal` checks the spelling first.
+/// The nearest binary64 to a decimal spelling, or `None` if the text is not one
+/// or the number is not finite.
 pub(super) fn real_from_decimal(text: &str) -> Scalar {
-    let value = text.parse::<f64>().ok().filter(|x| x.is_finite());
-    Scalar::Option(value.map(|x| Scalar::Real(x).into()))
+    let value = is_decimal(text.as_bytes()).then(|| text.parse::<f64>().ok());
+    let finite = value.flatten().filter(|x| x.is_finite());
+    Scalar::Option(finite.map(|x| Scalar::Real(x).into()))
+}
+
+/// Whether a text is `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`. Rust also reads
+/// `1.`, `.5` and names such as `inf`. The native `utf8_v1.rs` has a copy.
+fn is_decimal(text: &[u8]) -> bool {
+    fn digits(text: &[u8]) -> Option<&[u8]> {
+        let count = text.iter().take_while(|b| b.is_ascii_digit()).count();
+        (count > 0).then(|| &text[count..])
+    }
+    fn signed(text: &[u8]) -> Option<&[u8]> {
+        digits(match text {
+            [b'+' | b'-', rest @ ..] => rest,
+            _ => text,
+        })
+    }
+    fn end(text: &[u8]) -> Option<&[u8]> {
+        let mut rest = signed(text)?;
+        if let [b'.', fraction @ ..] = rest {
+            rest = digits(fraction)?;
+        }
+        if let [b'e' | b'E', exponent @ ..] = rest {
+            rest = signed(exponent)?;
+        }
+        Some(rest)
+    }
+    end(text).is_some_and(<[u8]>::is_empty)
 }
 
 pub(super) fn split_literal(text: &Arc<str>, separator: &str) -> Scalar {

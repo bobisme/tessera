@@ -16,14 +16,19 @@ const INVALID_UTF8: u64 = 2;
 const ALLOCATION: u64 = 3;
 
 pub(super) unsafe fn text<'a>(address: u64, bytes: u64) -> Option<&'a str> {
+    str::from_utf8(unsafe { span(address, bytes) }?).ok()
+}
+
+/// The bytes of a text, for operations that need not know that it is one.
+unsafe fn span<'a>(address: u64, bytes: u64) -> Option<&'a [u8]> {
     if bytes == 0 {
-        return Some("");
+        return Some(&[]);
     }
     if address == 0 || bytes > (isize::MAX as u64) - 2 || address.checked_add(bytes).is_none() {
         return None;
     }
     // The private caller owns the readable backing through this invocation.
-    str::from_utf8(unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) }).ok()
+    Some(unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) })
 }
 
 unsafe fn write<const N: usize>(out: *mut u64, words: [u64; N]) -> u32 {
@@ -66,7 +71,7 @@ pub unsafe extern "C" fn nc_utf8_split_count_v1(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_compare_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [left, left_bytes, right, right_bytes] = unsafe { args.cast::<[u64; 4]>().read() };
-    let result = unsafe { text(left, left_bytes).zip(text(right, right_bytes)) }.map_or(
+    let result = unsafe { span(left, left_bytes).zip(span(right, right_bytes)) }.map_or(
         [0, INVALID_UTF8],
         |(left, right)| {
             // Comparing no bytes reads an invalid address through a mask in
@@ -125,15 +130,46 @@ pub unsafe extern "C" fn nc_utf8_trim_v1(args: *const u64, out: *mut u64, _: *mu
     unsafe { write(out, result) }
 }
 
-/// The nearest binary64 to a decimal spelling. Status one is a spelling that
-/// Rust rejects or a value that is not finite, as in the interpreter.
+/// Whether a text is `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`, as in the
+/// interpreter's `value_ops.rs`.
+fn is_decimal(text: &[u8]) -> bool {
+    fn digits(text: &[u8]) -> Option<&[u8]> {
+        let count = text.iter().take_while(|b| b.is_ascii_digit()).count();
+        (count > 0).then(|| &text[count..])
+    }
+    fn signed(text: &[u8]) -> Option<&[u8]> {
+        digits(match text {
+            [b'+' | b'-', rest @ ..] => rest,
+            _ => text,
+        })
+    }
+    fn end(text: &[u8]) -> Option<&[u8]> {
+        let mut rest = signed(text)?;
+        if let [b'.', fraction @ ..] = rest {
+            rest = digits(fraction)?;
+        }
+        if let [b'e' | b'E', exponent @ ..] = rest {
+            rest = signed(exponent)?;
+        }
+        Some(rest)
+    }
+    end(text).is_some_and(<[u8]>::is_empty)
+}
+
+/// The nearest binary64 to a decimal spelling. Status one is any other text or
+/// a value that is not finite, as in the interpreter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_to_f64_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
-    let result = unsafe { text(address, bytes) }.map_or([0, INVALID_UTF8], |s| {
-        let value = s.parse::<f64>().ok().filter(|value| value.is_finite());
-        value.map_or([0, 1], |value| [value.to_bits(), VALID])
-    });
+    let spelling = unsafe { span(address, bytes) }.filter(|s| is_decimal(s));
+    let result = if let Some(s) = spelling {
+        // A decimal is ASCII.
+        let value = unsafe { str::from_utf8_unchecked(s) }.parse::<f64>().ok();
+        let finite = value.filter(|value| value.is_finite());
+        finite.map_or([0, 1], |value| [value.to_bits(), VALID])
+    } else {
+        unsafe { text(address, bytes) }.map_or([0, INVALID_UTF8], |_| [0, 1])
+    };
     unsafe { write(out, result) }
 }
 

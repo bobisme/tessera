@@ -985,7 +985,7 @@
   "glyphs": [],
   "signature": "String → Option Real",
   "laws": [
-   "Private std.text primitive: the binary64 nearest to a checked decimal spelling, or None if it is not finite. The inverse of f\"{x}\"."
+   "Private std.text primitive: the binary64 nearest to a decimal spelling, or None if the text is not one or the number is not finite. The inverse of f\"{x}\"."
   ],
   "failures": [],
   "effects": [],

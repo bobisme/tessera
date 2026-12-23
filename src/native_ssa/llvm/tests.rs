@@ -232,6 +232,7 @@ fn checked_internal_calls_transport_lane_and_results_in_both_emitters() {
 }
 
 #[test]
+#[cfg(feature = "native-cranelift")]
 fn a_frame_larger_than_the_guard_still_faults_in_the_guard() {
     const VALUES: usize = 2_500;
     let mut module = Module::default();

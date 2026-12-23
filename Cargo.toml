@@ -68,3 +68,8 @@ blake3 = "1.8.9"
 # that takes longer than compiling a small program (bn-gqxj8).
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Reuses stack slots, which the published version seldom does. See
+# third_party/README.md.
+[patch.crates-io]
+regalloc2 = { path = "third_party/regalloc2" }

@@ -78,6 +78,19 @@ rows. "Before" is the table above, from a separate run:
 | wide | 0.063 s | 0.154 s | 0.138 s | 2.2 |
 | groups | 0.178 s | 0.354 s | 0.362 s | 2.0 |
 
+Stack slots shared by values that are never live together (a patched
+`regalloc2`, see `third_party/README.md`), valid decimals read in one pass, and
+short texts copied without a library call (`bn-1gsm`), same day, 400,000 rows.
+Both builds took part in the same rounds, 15 of them, with other jobs on the
+machine:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 0.026 s | 0.117 s | 0.071 s | 2.8 |
+| quoted | 0.032 s | 0.168 s | 0.138 s | 4.4 |
+| wide | 0.063 s | 0.139 s | 0.110 s | 1.7 |
+| groups | 0.218 s | 0.472 s | 0.441 s | 2.0 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text

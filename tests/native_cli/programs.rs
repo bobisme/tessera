@@ -61,6 +61,9 @@ pub fn tstat(root: &Path, backend: &str, build: impl Fn(&Path, &Path) -> Command
             .output()
             .unwrap(),
     );
+    if backend == "cranelift" {
+        small_frame(&fs::read(&binary).unwrap());
+    }
     let files = root.join(format!("{backend}-tables"));
     fs::create_dir(&files).unwrap();
     for (name, text) in TABLES {
@@ -95,6 +98,22 @@ pub fn tstat(root: &Path, backend: &str, build: impl Fn(&Path, &Path) -> Command
     let words = [&["summary", "a.csv"], &COLUMNS[..]].concat();
     program.compare(&["--args"], &keys, &words);
     program.compare(&["--stdout"], &keys, &words);
+}
+
+/// The generated function reuses its stack slots, which needs the patch in
+/// `third_party/README.md`. Without it, this frame takes 15 KB, and one over
+/// 4 KB costs a quarter of the time of the program.
+fn small_frame(binary: &[u8]) {
+    // push %rbp; mov %rsp, %rbp; sub $imm32, %rsp
+    let prologue = [0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec];
+    let mut frames = binary
+        .windows(prologue.len() + 4)
+        .filter_map(|code| code.strip_prefix(&prologue))
+        .map(|size| u32::from_le_bytes(size.try_into().unwrap()))
+        .peekable();
+    assert!(frames.peek().is_some(), "no large frame");
+    let largest = frames.max().unwrap();
+    assert!(largest < 4096, "a frame of {largest} bytes");
 }
 
 pub fn csv_totals(root: &Path, backend: &str, build: impl Fn(&Path, &Path) -> Command) {

@@ -616,6 +616,33 @@ unsafe fn release_nested(kind: u64, handle: [u64; 2]) {
     unsafe { release(handle.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
 }
 
+/// Copy a text. Most are too short to be worth a call to the C library.
+#[inline]
+unsafe fn copy_bytes(from: *const u8, to: *mut u8, count: usize) {
+    /// The first and last `N` bytes, which may overlap, read before any write.
+    #[inline]
+    unsafe fn ends<const N: usize>(from: *const u8, to: *mut u8, count: usize) {
+        let last = count - N;
+        unsafe {
+            let head = from.cast::<[u8; N]>().read();
+            let tail = from.add(last).cast::<[u8; N]>().read();
+            to.cast::<[u8; N]>().write(head);
+            to.add(last).cast::<[u8; N]>().write(tail);
+        }
+    }
+    unsafe {
+        match count {
+            0 => {}
+            1 => to.write(from.read()),
+            2..4 => ends::<2>(from, to, count),
+            4..8 => ends::<4>(from, to, count),
+            8..=16 => ends::<8>(from, to, count),
+            17..=32 => ends::<16>(from, to, count),
+            _ => ptr::copy_nonoverlapping(from, to, count),
+        }
+    }
+}
+
 /// Reserved arena space under construction.
 struct Arena {
     base: *mut u8,
@@ -627,7 +654,7 @@ impl Arena {
     unsafe fn bytes(&mut self, source: *const u8, count: usize) -> u64 {
         let start = self.used;
         if count != 0 {
-            unsafe { ptr::copy_nonoverlapping(source, self.base.add(start), count) };
+            unsafe { copy_bytes(source, self.base.add(start), count) };
             self.used += count;
             #[cfg(test)]
             accounting::copied(count);
@@ -2235,8 +2262,11 @@ pub unsafe extern "C" fn nc_rows_make_v1(args: *const u64, out: *mut u64, _: *mu
 /// entry, which type an empty sequence, and the number of new rows.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_rows_grow_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    // The caller has just stored these words one by one. Volatile, because a
+    // wider load of two of them would wait until both have left the store
+    // buffer.
     let [address, count, descriptor, bytes, entry, added] =
-        unsafe { args.cast::<[u64; 6]>().read() };
+        [0, 1, 2, 3, 4, 5].map(|at| unsafe { args.add(at).read_volatile() });
     let mut block = ManuallyDrop::new(Block([address, count]));
     let grown = block.grow(schema(descriptor, bytes, entry), added as usize);
     let [address, count] = block.0;
