@@ -1473,8 +1473,11 @@ fn array_programs() {
                     ],
                     "fields" => &[
                         "fusion=selected regions=2",
-                        "fusion-region stages=0..2 kernel=fn4 operand-slots=[0] result=dense result-slot=2",
-                        "fusion-region stages=2..4 kernel=fn5 operand-slots=[2, 0] result=sum result-slot=4",
+                        "fusion-region stages=0..2 kernel=fn3 operand-slots=[0] result=dense result-slot=2",
+                        "fusion-region stages=2..4 kernel=fn4 operand-slots=[2, 0] result=sum result-slot=4",
+                        // Both additions use one kernel.
+                        "ordered: stage=0 result-slot=1 pointwise kernel=fn0 operand-slots=[0, 0]",
+                        "ordered: stage=2 result-slot=3 pointwise kernel=fn0 operand-slots=[2, 0]",
                         "ordered: publish fields after success in source order: x=slot2, s=slot4",
                     ],
                     "reuse" => &[

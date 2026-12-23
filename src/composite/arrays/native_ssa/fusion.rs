@@ -124,6 +124,7 @@ impl NativeArray<'_> {
         };
 
         let mut regions = Vec::new();
+        let mut fused = Vec::new();
         let mut start = 0;
         while start < self.steps.len() {
             let rank = match candidate(start).map(|s| s.kernel) {
@@ -209,25 +210,32 @@ impl NativeArray<'_> {
                         Operand::Input(input)
                     }
                 });
-                let site = stage.sites.arithmetic.expect("checked binary stage");
-                expressions.push(Expr { math, args, site });
+                let stage = (self.site(index).0, self.origin(index));
+                expressions.push(Expr { math, args, stage });
             }
-            let sum = reduce.then(|| candidate(end - 1).unwrap().sites.arithmetic.unwrap());
-            let function = kernel::fusion::compile(
+            let sum = reduce.then(|| (self.site(end - 1).0, self.origin(end - 1)));
+            let (function, sites) = kernel::fusion::compile(
                 &mut self.module,
                 start,
                 self.element,
                 &dense_inputs,
-                &expressions,
+                expressions,
                 sum,
             )
             .map_err(invalid_ssa)?;
+            fused.extend((start..end).zip(sites));
             regions.push(Region {
                 start,
                 end,
                 function,
             });
             start = end;
+        }
+        for (index, site) in fused {
+            let StepAction::Run(stage) = &mut self.steps[index] else {
+                unreachable!("selected pointwise stage")
+            };
+            stage.fused = Some(site);
         }
         Ok(regions)
     }

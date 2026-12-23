@@ -4,14 +4,13 @@
 //!
 //! Each kernel follows the algorithm stock Rust uses, so none is slower by
 //! more than a constant factor, and replays the reference order to fail.
-use super::layout::{Arg, Definition, Frame, define};
+use super::layout::{Arg, Frame};
 use super::nest::Cells;
 use super::order::Work;
 use super::*;
 use crate::indexed;
-use crate::native_ssa::storage::Contracts;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(in super::super) enum Vector<'a> {
     Abs,
     Sign,
@@ -46,28 +45,66 @@ pub(in super::super) enum Vector<'a> {
 /// Counts and row numbers share one ordering word, so each stays below this.
 const HALF: i64 = 1 << 32;
 
-/// Returns the function, its shared sites and one site per indexed operation
-/// (the last is the accumulation).
-pub(in super::super) fn compile(
-    module: &mut Module,
-    contracts: &mut Contracts,
-    definition: Definition<'_>,
-    source: usize,
-    kernel: Vector<'_>,
-) -> Result<(FunctionId, Sites, Vec<SiteId>), Error> {
-    let mut steps = Vec::new();
-    if let Vector::Indexed(program) = kernel {
-        let origin = module.add_origin(definition.origin.clone());
-        for _ in 0..=program.reduction().operations.len() {
-            steps.push(module.add_failure_site(FailureSite {
-                class: FailureClass::Arithmetic,
-                operation: definition.operation.into(),
-                message: None,
-                origin: Some(origin),
-            })?);
+impl Vector<'_> {
+    /// The same operation, with its slots numbered anew.
+    pub(super) fn renumber(self, number: impl Fn(usize) -> usize) -> Self {
+        match self {
+            Self::Real(math, operands) => Self::Real(math, operands.map(number)),
+            Self::Abs
+            | Self::Sign
+            | Self::Reverse
+            | Self::Product
+            | Self::RealSum
+            | Self::Lag(_)
+            | Self::Windows { width: _, step: _ }
+            | Self::Scan
+            | Self::Indexed(_)
+            | Self::Frequencies
+            | Self::Sort {
+                bounded: _,
+                last: _,
+            }
+            | Self::KeysByCount {
+                descending: _,
+                bounded: _,
+            } => self,
         }
     }
-    let (function, sites) = define(module, contracts, definition, |b, frame| {
+
+    /// The sites of an indexed reduction, which come before the shared ones.
+    pub(super) fn sites(
+        self,
+        module: &mut Module,
+        operation: &str,
+        origin: &Origin,
+    ) -> Result<Vec<SiteId>, Error> {
+        let Self::Indexed(program) = self else {
+            return Ok(vec![]);
+        };
+        let origin = module.add_origin(origin.clone());
+        (0..=program.reduction().operations.len())
+            .map(|_| {
+                module.add_failure_site(FailureSite {
+                    class: FailureClass::Arithmetic,
+                    operation: operation.into(),
+                    message: None,
+                    origin: Some(origin),
+                })
+            })
+            .collect()
+    }
+}
+
+impl LoopBuilder<'_, '_> {
+    /// `steps` are the sites of an indexed reduction.
+    pub(super) fn vector(
+        &mut self,
+        frame: &Frame<'_>,
+        source: usize,
+        kernel: Vector<'_>,
+        steps: &[SiteId],
+    ) -> Result<Vec<ValueId>, Error> {
+        let b = self;
         let output = frame.value(Arg::Output);
         let x = frame.value(Arg::Primal(source));
         let site = b.sites.arithmetic.unwrap();
@@ -142,7 +179,7 @@ pub(in super::super) fn compile(
                 })?;
             }
             Vector::Indexed(program) => {
-                let result = b.indexed(program, x, &steps)?;
+                let result = b.indexed(program, x, steps)?;
                 b.scalar(output, result)?;
             }
             Vector::Frequencies => {
@@ -204,8 +241,7 @@ pub(in super::super) fn compile(
             }
         }
         Ok(vec![])
-    })?;
-    Ok((function, sites, steps))
+    }
 }
 
 fn scratch(frame: &Frame<'_>, at: usize) -> ValueId {

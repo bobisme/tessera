@@ -5,9 +5,9 @@ use super::*;
 use crate::composite::stages::Stage as Pipeline;
 use crate::native_ssa::launcher::array_wire::{Cells, DETAIL};
 use crate::native_ssa::storage::Param;
-use kernel::layout::{Arg, Definition, Mixed, Roles, retained};
+use kernel::layout::{Arg, Compiled, Forward, Interface, Mixed, Roles, retained};
 use kernel::order::BUCKETS;
-use kernel::vector::{Vector, compile};
+use kernel::vector::Vector;
 
 /// How much of an ordered result its only consumer reads.
 #[derive(Clone, Copy)]
@@ -36,10 +36,10 @@ fn demand(graph: &Graph, uses: &[usize], slot: usize) -> Option<Demand> {
     }
 }
 
-impl NativeArray<'_> {
+impl<'a> NativeArray<'a> {
     pub(super) fn vector_layout(
         &mut self,
-        graph: &Graph,
+        graph: &'a Graph,
         index: usize,
     ) -> Result<(), ExecutionFailure> {
         let node = &graph.nodes[index];
@@ -217,28 +217,24 @@ impl NativeArray<'_> {
         roles.extend((1..buffers.len()).map(|i| (Arg::Scratch(i - 1), Param::Write)));
         let operation = self.site(index).0;
         let measured = node.op == Op::Frequencies;
-        let definition = Definition {
-            name: format!("slot{}_{operation}", index + 1),
+        let interface = Interface {
             operation,
-            origin: self.origin(index),
             element: self.element,
-            ranks: &ranks,
-            roles: &roles,
+            ranks,
+            roles,
             mixed: Some(Mixed {
-                slots: &scalars,
                 output: scalars[index + 1],
+                slots: scalars,
                 measured,
             }),
             tokens: false,
         };
-        let (function, sites, steps) = compile(
-            &mut self.module,
-            &mut self.storage,
-            definition,
-            source,
-            kernel,
-        )
-        .map_err(invalid_ssa)?;
+        let forward = Forward::Vector(source, kernel);
+        let Compiled {
+            function,
+            sites,
+            steps,
+        } = self.layout_kernel(index, &interface, &forward)?;
         let sites_in_order = if steps.is_empty() {
             [sites.arithmetic, sites.accumulation]
                 .into_iter()
@@ -276,6 +272,7 @@ impl NativeArray<'_> {
             },
             failures,
             bounds: sites.bounds.into_iter().collect(),
+            own: Some(interface.abi()),
         }));
         Ok(())
     }

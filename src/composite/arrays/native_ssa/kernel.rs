@@ -9,7 +9,7 @@ pub(super) mod order;
 pub(super) mod reverse;
 pub(super) mod vector;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Sites {
     pub(super) arithmetic: Option<SiteId>,
     pub(super) accumulation: Option<SiteId>,
@@ -18,15 +18,61 @@ pub(super) struct Sites {
     pub(super) token: Option<SiteId>,
 }
 
-pub(super) fn compile(
-    module: &mut Module,
-    kernel: Kernel,
-    element: Scalar,
-    scalar_sum: bool,
-    name: &str,
-    operation: &str,
-    origin: Origin,
-) -> Result<(FunctionId, Sites), Error> {
+/// Everything that the lowering of a kernel without a storage contract reads.
+/// Equal values give equal functions, except for names, origins and the
+/// numbers of failure sites.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Plain {
+    pub(super) kernel: Kernel,
+    pub(super) element: Scalar,
+    /// The operand of a sum is a scalar.
+    pub(super) scalar_sum: bool,
+    pub(super) operation: &'static str,
+}
+
+/// The arguments and results of a [`Plain`] kernel, and what it can do.
+struct Abi {
+    params: Vec<Type>,
+    results: Vec<Type>,
+    read: bool,
+    write: bool,
+    arithmetic: bool,
+    bounds: bool,
+}
+
+impl Plain {
+    pub(super) fn signature(&self) -> Signature {
+        let Abi {
+            params,
+            results,
+            read,
+            write,
+            arithmetic,
+            bounds,
+        } = self.abi();
+        Signature {
+            params,
+            results,
+            effects: [(read, Effect::ReadMemory), (write, Effect::WriteMemory)]
+                .into_iter()
+                .filter_map(|(enabled, effect)| enabled.then_some(effect))
+                .collect(),
+            can_fail: arithmetic || bounds,
+        }
+    }
+
+    fn abi(&self) -> Abi {
+        let Self {
+            kernel,
+            element,
+            scalar_sum,
+            operation: _,
+        } = *self;
+        abi(kernel, element, scalar_sum)
+    }
+}
+
+fn abi(kernel: Kernel, element: Scalar, scalar_sum: bool) -> Abi {
     let ty = Type::Scalar(element);
     let buffer = Type::Buffer(element);
     let (params, results, read, write, arithmetic) = match kernel {
@@ -41,7 +87,7 @@ pub(super) fn compile(
         Kernel::Length => (vec![buffer], vec![ty], false, false, false),
         Kernel::Sum if scalar_sum => (vec![ty], vec![ty], false, false, true),
         Kernel::Sum => (vec![buffer], vec![ty], true, false, true),
-        Kernel::SumAxis { .. } => (
+        Kernel::SumAxis { axis: _ } => (
             vec![buffer, buffer, Type::I64, Type::I64, Type::I64],
             vec![],
             true,
@@ -71,19 +117,27 @@ pub(super) fn compile(
             true,
             true,
         ),
-        Kernel::SwapAxes { rank, .. } => {
+        Kernel::SwapAxes { axes: _, rank } => {
             let mut params = vec![buffer, buffer, Type::I64];
             params.extend(std::iter::repeat_n(Type::I64, 2 * rank));
             (params, vec![], true, true, false)
         }
-        Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
+        Kernel::Binary {
+            math: _,
+            dense: _,
+            rank: 0,
+        } => (vec![ty, ty], vec![ty], false, false, true),
         Kernel::Exp { rank: 0 } | Kernel::Abs { rank: 0 } | Kernel::Sqrt { rank: 0 } => {
             (vec![ty], vec![ty], false, false, true)
         }
-        Kernel::Exp { .. } | Kernel::Abs { .. } | Kernel::Sqrt { .. } => {
+        Kernel::Exp { rank: _ } | Kernel::Abs { rank: _ } | Kernel::Sqrt { rank: _ } => {
             (vec![buffer, buffer, Type::I64], vec![], true, true, true)
         }
-        Kernel::Binary { dense, rank, .. } => {
+        Kernel::Binary {
+            math: _,
+            dense,
+            rank,
+        } => {
             let mut params: Vec<_> = dense
                 .map(|is_dense| if is_dense { buffer } else { ty })
                 .into();
@@ -92,6 +146,32 @@ pub(super) fn compile(
             (params, vec![], true, true, true)
         }
     };
+    let bounds = read || write || matches!(kernel, Kernel::Length) && element == Scalar::F32;
+    Abi {
+        params,
+        results,
+        read,
+        write,
+        arithmetic,
+        bounds,
+    }
+}
+
+pub(super) fn compile(
+    module: &mut Module,
+    plain: &Plain,
+    name: &str,
+    origin: Origin,
+) -> Result<(FunctionId, Sites), Error> {
+    let Plain {
+        kernel,
+        element,
+        scalar_sum,
+        operation,
+    } = *plain;
+    let Abi {
+        arithmetic, bounds, ..
+    } = plain.abi();
     let origin = module.add_origin(origin);
     let arithmetic = arithmetic
         .then(|| {
@@ -113,7 +193,7 @@ pub(super) fn compile(
             })
         })
         .transpose()?;
-    let bounds = (read || write || matches!(kernel, Kernel::Length) && element == Scalar::F32)
+    let bounds = bounds
         .then(|| {
             module.add_failure_site(FailureSite {
                 class: FailureClass::Diagnostic,
@@ -133,18 +213,7 @@ pub(super) fn compile(
             })
         })
         .transpose()?;
-    let function = module.declare(
-        name,
-        Signature {
-            params,
-            results,
-            effects: [(read, Effect::ReadMemory), (write, Effect::WriteMemory)]
-                .into_iter()
-                .filter_map(|(enabled, effect)| enabled.then_some(effect))
-                .collect(),
-            can_fail: arithmetic.is_some() || bounds.is_some(),
-        },
-    )?;
+    let function = module.declare(name, plain.signature())?;
     let sites = Sites {
         arithmetic,
         accumulation,
@@ -179,7 +248,7 @@ pub(super) fn compile(
                 }]
             }
             Kernel::Sum => vec![builder.sum(args[0], element, scalar_sum)?],
-            Kernel::SumAxis { .. } => {
+            Kernel::SumAxis { axis: _ } => {
                 builder.sum_axis(&args, element)?;
                 vec![]
             }
@@ -192,15 +261,23 @@ pub(super) fn compile(
                 builder.matmul(&args, element)?;
                 vec![]
             }
-            Kernel::SwapAxes { .. } => {
+            Kernel::SwapAxes { axes: _, rank: _ } => {
                 builder.permute(&args)?;
                 vec![]
             }
-            Kernel::Binary { math, rank: 0, .. } => {
+            Kernel::Binary {
+                math,
+                dense: _,
+                rank: 0,
+            } => {
                 let lane = builder.int(0)?;
                 vec![builder.checked(math, args[0], args[1], sites.arithmetic.unwrap(), lane)?]
             }
-            Kernel::Binary { math, dense, .. } => {
+            Kernel::Binary {
+                math,
+                dense,
+                rank: _,
+            } => {
                 builder.binary(&args, math, dense)?;
                 vec![]
             }
@@ -208,7 +285,7 @@ pub(super) fn compile(
                 let lane = builder.int(0)?;
                 vec![builder.exp(args[0], sites.arithmetic.unwrap(), lane)?]
             }
-            Kernel::Exp { .. } => {
+            Kernel::Exp { rank: _ } => {
                 builder.map_all(&args, LoopBuilder::exp)?;
                 vec![]
             }
@@ -216,7 +293,7 @@ pub(super) fn compile(
                 let lane = builder.int(0)?;
                 vec![builder.abs(args[0], element, sites.arithmetic.unwrap(), lane)?]
             }
-            Kernel::Abs { .. } => {
+            Kernel::Abs { rank: _ } => {
                 builder.map_all(&args, |b, value, site, lane| {
                     b.abs(value, element, site, lane)
                 })?;
@@ -226,7 +303,7 @@ pub(super) fn compile(
                 let lane = builder.int(0)?;
                 vec![builder.sqrt(args[0], sites.arithmetic.unwrap(), lane)?]
             }
-            Kernel::Sqrt { .. } => {
+            Kernel::Sqrt { rank: _ } => {
                 builder.map_all(&args, LoopBuilder::sqrt)?;
                 vec![]
             }

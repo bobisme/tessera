@@ -177,11 +177,14 @@ impl<'a> RankedAdapter<'a> {
                         Kernel::Sum | Kernel::Binary { rank: 0, .. } | Kernel::Exp { rank: 0 } => {
                             let (id, sites) = kernel::compile(
                                 module,
-                                operation,
-                                element,
-                                matches!(operation, Kernel::Sum) && source_shape.is_empty(),
+                                &kernel::Plain {
+                                    kernel: operation,
+                                    element,
+                                    scalar_sum: matches!(operation, Kernel::Sum)
+                                        && source_shape.is_empty(),
+                                    operation: step.operation(),
+                                },
                                 &format!("{prefix}_slot{}", index + 1),
-                                step.operation(),
                                 origin,
                             )
                             .map_err(invalid_ssa)?;

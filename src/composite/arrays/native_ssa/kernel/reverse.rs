@@ -8,7 +8,7 @@
 //! second entry carries the same message, so checking an intermediate as soon
 //! as it is computed reports what the reference reports at the addition: a
 //! non-finite intermediate cannot reach a finite contribution.
-use super::layout::{Arg, Contraction, Definition, Frame, Roles, axes, define, lanes};
+use super::layout::{Arg, Contraction, Definition, Frame, Interface, Roles, axes, define, lanes};
 use super::layout::{extents, retained};
 use super::nest::{Axis, Cells};
 use super::*;
@@ -140,10 +140,9 @@ pub(in super::super) fn compile(
     contracts: &mut Contracts,
     pulls: &[Pull<'_>],
     (loss, targets): (usize, &[usize]),
-    driver: Definition<'_>,
+    (driver, origin, element, ranks): (&str, Origin, Scalar, &[usize]),
     site: impl Fn(usize) -> (&'static str, Origin),
 ) -> Result<Result<Tape, usize>, Error> {
-    let Definition { element, ranks, .. } = driver;
     let mut needs = Vec::with_capacity(pulls.len());
     for (index, pull) in pulls.iter().enumerate() {
         match pull.needs(ranks) {
@@ -166,22 +165,25 @@ pub(in super::super) fn compile(
         scratch.extend(need.scratch.iter().cloned());
         roles.extend(extents(&need.shapes, ranks));
         let (operation, origin) = site(pull.slot);
+        let interface = Interface {
+            operation,
+            element,
+            ranks: ranks.to_vec(),
+            roles,
+            mixed: None,
+            tokens: false,
+        };
         let (function, leaf_sites) = define(
             module,
             contracts,
             Definition {
-                name: format!("{}_pull{}", driver.name, pull.slot),
-                operation,
+                name: format!("{driver}_pull{}", pull.slot),
                 origin,
-                element,
-                ranks,
-                roles: &roles,
-                mixed: None,
-                tokens: false,
+                interface: &interface,
             },
             |b, frame| b.pull(frame, pull, first).map(|()| vec![]),
         )?;
-        leaves.push((function, roles));
+        leaves.push((function, interface.roles));
         sites.push(leaf_sites);
     }
     let reached = pulls.iter().flat_map(|pull| pull.targets.iter().copied());
@@ -192,9 +194,18 @@ pub(in super::super) fn compile(
     roles.extend(adjoints.into_iter().map(write));
     roles.extend((0..scratch.len()).map(|i| (Arg::Scratch(i), Param::Write)));
     roles.extend(extents(&shapes, ranks));
+    let interface = Interface {
+        operation: "grad",
+        element,
+        ranks: ranks.to_vec(),
+        roles,
+        mixed: None,
+        tokens: false,
+    };
     let definition = Definition {
-        roles: &roles,
-        ..driver
+        name: driver.into(),
+        origin,
+        interface: &interface,
     };
     let (function, _) = define(module, contracts, definition, |b, frame| {
         let origin = b.int(0)?;
@@ -217,7 +228,7 @@ pub(in super::super) fn compile(
     })?;
     Ok(Ok(Tape {
         driver: function,
-        roles,
+        roles: interface.roles,
         scratch,
         sites,
     }))

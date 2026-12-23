@@ -8,7 +8,7 @@
 use super::*;
 use crate::native_ssa::launcher::array_wire::{Check, Extent, Layout};
 use crate::native_ssa::storage::{Contract, Contracts, Param, ResultMode};
-use kernel::layout::{Arg, Definition, Forward, Roles, extents, retained};
+use kernel::layout::{Arg, Forward, Interface, Roles, extents, retained};
 use kernel::reverse::{Pull, unique};
 
 pub(super) struct LayoutStage {
@@ -20,6 +20,9 @@ pub(super) struct LayoutStage {
     pub(super) failures: Vec<(ssa::SiteId, ExecutionFailure)>,
     /// Private-ABI violations, never a program failure.
     pub(super) bounds: Vec<ssa::SiteId>,
+    /// What this step's own roles imply about its kernel. A reverse pass has a
+    /// driver of its own.
+    pub(super) own: Option<(ssa::Signature, Contract)>,
 }
 
 fn axes(slot: usize, ranks: &[usize]) -> Vec<Extent> {
@@ -125,7 +128,7 @@ pub(super) fn verify_kernels(
     Ok(())
 }
 
-impl NativeArray<'_> {
+impl<'a> NativeArray<'a> {
     pub(super) fn origin(&self, index: usize) -> ssa::Origin {
         let (_, origin, call) = self.site(index);
         match self.linked {
@@ -146,7 +149,7 @@ impl NativeArray<'_> {
     /// Lower a contraction, normalization or attention step, if it is one.
     pub(super) fn forward_layout(
         &mut self,
-        plan: &Plan,
+        plan: &'a Plan,
         index: usize,
     ) -> Result<bool, ExecutionFailure> {
         let step = &plan.steps[index];
@@ -246,9 +249,9 @@ impl NativeArray<'_> {
             _ => return Ok(false),
         };
         let forward = forward.unwrap_or(Forward::Contract {
-            slots: &slots,
-            labels: &labels,
-            keys: &keys,
+            slots: slots.clone(),
+            labels,
+            keys,
             kept: buffers[0].len(),
         });
         let distinct = unique(slots.iter().copied());
@@ -257,19 +260,17 @@ impl NativeArray<'_> {
         roles.extend((1..buffers.len()).map(|i| (Arg::Scratch(i - 1), Param::Write)));
         roles.extend(extents(&distinct, &ranks));
         let operation = self.site(index).0;
-        let definition = Definition {
-            name: format!("slot{}_{operation}", index + 1),
+        let interface = Interface {
             operation,
-            origin: self.origin(index),
             element: self.element,
-            ranks: &ranks,
-            roles: &roles,
+            ranks,
+            roles,
             mixed: None,
             tokens: matches!(step.op, CrossEntropy(_)),
         };
-        let (function, sites) =
-            kernel::layout::compile(&mut self.module, &mut self.storage, definition, forward)
-                .map_err(invalid_ssa)?;
+        let kernel::layout::Compiled {
+            function, sites, ..
+        } = self.layout_kernel(index, &interface, &forward)?;
         let failures: Vec<_> = [sites.arithmetic, sites.accumulation]
             .into_iter()
             .flatten()
@@ -286,7 +287,7 @@ impl NativeArray<'_> {
             _ => 0,
         });
         let lanes = lanes.collect();
-        let (operands, extents) = split(&roles);
+        let (operands, extents) = split(&interface.roles);
         self.steps.push(StepAction::Layout(LayoutStage {
             function,
             operands,
@@ -300,6 +301,7 @@ impl NativeArray<'_> {
             },
             failures,
             bounds: sites.bounds.into_iter().collect(),
+            own: Some(interface.abi()),
         }));
         Ok(true)
     }
@@ -332,16 +334,13 @@ impl NativeArray<'_> {
         if pulls.len() > MAX_PULLS {
             return Err(self.refuse(index, "the reverse pass has too many steps"));
         }
-        let definition = Definition {
-            name: format!("slot{}_grad", index + 1),
-            operation: "grad",
-            origin: self.origin(index),
-            element: self.element,
-            ranks: &ranks,
-            roles: &vec![],
-            mixed: None,
-            tokens: false,
-        };
+        let name = format!("slot{}_grad", index + 1);
+        let driver = (
+            name.as_str(),
+            self.origin(index),
+            self.element,
+            ranks.as_slice(),
+        );
         let site = |slot: usize| (self.site(slot - 1).0, self.origin(slot - 1));
         // `site` borrows `self`, so build into a copy of the module.
         let mut module = self.module.clone();
@@ -351,7 +350,7 @@ impl NativeArray<'_> {
             &mut contracts,
             &pulls,
             (loss, &targets),
-            definition,
+            driver,
             site,
         )
         .map_err(invalid_ssa)?
@@ -410,6 +409,7 @@ impl NativeArray<'_> {
             },
             failures,
             bounds,
+            own: None,
         }));
         Ok(())
     }

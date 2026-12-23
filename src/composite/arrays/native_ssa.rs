@@ -18,6 +18,7 @@ mod launcher;
 mod map;
 mod reshape;
 pub(crate) mod retained;
+mod shared;
 #[cfg(test)]
 mod tests;
 mod vector;
@@ -31,7 +32,7 @@ enum Source<'a> {
     Vector(&'a Graph, types::Input),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kernel {
     Literal(ssa::Constant),
     Length,
@@ -72,6 +73,10 @@ struct Stage {
     operands: Vec<usize>,
     sites: kernel::Sites,
     function: ssa::FunctionId,
+    /// The site of this stage's failure in the fused kernel that includes it.
+    fused: Option<ssa::SiteId>,
+    /// What this stage's own kernel implies about its function.
+    signature: ssa::Signature,
 }
 
 enum StepAction {
@@ -127,6 +132,7 @@ pub(crate) struct NativeArray<'a> {
     contracts: Vec<crate::contract::ClauseTemplate>,
     /// Storage modes of every `Layout` kernel, from its argument roles.
     storage: Contracts,
+    kernels: shared::Kernels<'a>,
 }
 
 /// Stock output fields when every printed field is a whole slot. Nested
@@ -273,6 +279,7 @@ impl<'a> NativeArray<'a> {
             let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
             entry.add_stage(index, kernel, args, scalar_sum)?;
         }
+        entry.check_kernels()?;
         if !entry.storage.is_empty() {
             // Refuse before any artifact exists if a tape read or an adjoint
             // write could leave its buffer or reach a borrowed primal.
@@ -341,6 +348,7 @@ impl<'a> NativeArray<'a> {
             };
             entry.add_stage(index, kernel, args, false)?;
         }
+        entry.check_kernels()?;
         if !entry.storage.is_empty() {
             gradient::verify_kernels(&entry.module, &entry.storage)?;
         }
@@ -363,6 +371,7 @@ impl<'a> NativeArray<'a> {
             fields,
             contracts: Vec::new(),
             storage: Contracts::new(),
+            kernels: shared::Kernels::default(),
         }
     }
 
@@ -386,23 +395,20 @@ impl<'a> NativeArray<'a> {
         scalar_sum: bool,
         suffix: &str,
     ) -> Result<Stage, ExecutionFailure> {
-        let (name, ..) = self.site(index);
-        let origin = self.origin(index);
-        let (function, sites) = kernel::compile(
-            &mut self.module,
-            operation,
-            self.element,
+        let plain = kernel::Plain {
+            kernel: operation,
+            element: self.element,
             scalar_sum,
-            &format!("slot{}_{name}{suffix}", index + 1),
-            name,
-            origin,
-        )
-        .map_err(invalid_ssa)?;
+            operation: self.site(index).0,
+        };
+        let (function, sites) = self.plain_kernel(index, &plain, suffix)?;
         Ok(Stage {
             function,
             kernel: operation,
             operands,
             sites,
+            fused: None,
+            signature: plain.signature(),
         })
     }
 

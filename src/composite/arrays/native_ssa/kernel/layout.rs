@@ -5,6 +5,7 @@
 //! from its body, so the storage verifier can reject a body that writes to a
 //! loan or misses a bounds check.
 use super::nest::{Axis, Cells};
+use super::vector::Vector;
 use super::*;
 use crate::native_ssa::storage::{Contract, Contracts, Param, ResultMode};
 
@@ -43,9 +44,9 @@ pub(in super::super) fn extents(slots: &[usize], ranks: &[usize]) -> Roles {
 }
 
 /// Slot types of a program whose 64-bit cells mix integers and reals.
-#[derive(Clone, Copy)]
-pub(in super::super) struct Mixed<'a> {
-    pub(in super::super) slots: &'a [Scalar],
+#[derive(Clone, Debug, PartialEq)]
+pub(in super::super) struct Mixed {
+    pub(in super::super) slots: Vec<Scalar>,
     pub(in super::super) output: Scalar,
     /// The kernel returns how many rows of the output it filled.
     pub(in super::super) measured: bool,
@@ -55,7 +56,7 @@ pub(super) struct Frame<'a> {
     /// Ranks of every slot.
     ranks: &'a [usize],
     pub(super) element: Scalar,
-    mixed: Option<Mixed<'a>>,
+    mixed: Option<&'a Mixed>,
     args: Vec<(Arg, ValueId)>,
 }
 
@@ -102,16 +103,63 @@ impl Frame<'_> {
     }
 }
 
-pub(in super::super) struct Definition<'a> {
-    pub(in super::super) name: String,
-    pub(in super::super) operation: &'a str,
-    pub(in super::super) origin: Origin,
+/// What a kernel takes and returns. Its signature, storage contract and
+/// failure sites follow from this alone.
+#[derive(Clone, Debug, PartialEq)]
+pub(in super::super) struct Interface {
+    pub(in super::super) operation: &'static str,
     pub(in super::super) element: Scalar,
-    pub(in super::super) ranks: &'a [usize],
-    pub(in super::super) roles: &'a Roles,
-    pub(in super::super) mixed: Option<Mixed<'a>>,
+    /// The rank of every slot.
+    pub(in super::super) ranks: Vec<usize>,
+    pub(in super::super) roles: Roles,
+    pub(in super::super) mixed: Option<Mixed>,
     /// Whether the kernel reads token IDs that nothing has checked yet.
     pub(in super::super) tokens: bool,
+}
+
+impl Interface {
+    /// The signature and storage contract that the roles imply.
+    pub(in super::super) fn abi(&self) -> (Signature, Contract) {
+        let Self {
+            operation: _,
+            element,
+            ranks: _,
+            roles,
+            mixed,
+            tokens: _,
+        } = self;
+        let cell = |arg: &Arg| match (mixed, arg) {
+            (Some(mixed), Arg::Primal(slot)) => mixed.slots[*slot],
+            (Some(mixed), Arg::Output) => mixed.output,
+            _ => *element,
+        };
+        let params = roles
+            .iter()
+            .map(|(arg, mode)| match (arg, mode) {
+                (Arg::Extent(..), _) => Type::I64,
+                (_, Param::Scalar) => Type::Scalar(cell(arg)),
+                _ => Type::Buffer(cell(arg)),
+            })
+            .collect();
+        let results = usize::from(mixed.as_ref().is_some_and(|mixed| mixed.measured));
+        let signature = Signature {
+            params,
+            results: vec![Type::I64; results],
+            effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+            can_fail: true,
+        };
+        let contract = Contract {
+            params: roles.iter().map(|&(_, mode)| mode).collect(),
+            results: vec![ResultMode::Scalar; results],
+        };
+        (signature, contract)
+    }
+}
+
+pub(in super::super) struct Definition<'a> {
+    pub(in super::super) name: String,
+    pub(in super::super) origin: Origin,
+    pub(in super::super) interface: &'a Interface,
 }
 
 /// Define a function and record the storage contract its roles imply. The
@@ -124,14 +172,17 @@ pub(super) fn define(
 ) -> Result<(FunctionId, Sites), Error> {
     let Definition {
         name,
-        operation,
         origin,
-        element,
-        ranks,
-        roles,
-        mixed,
-        tokens,
+        interface,
     } = definition;
+    let &Interface {
+        operation,
+        element,
+        ref ranks,
+        ref roles,
+        ref mixed,
+        tokens,
+    } = interface;
     let origin = module.add_origin(origin);
     let mut site = |class, message: Option<&str>| {
         module.add_failure_site(FailureSite {
@@ -152,36 +203,9 @@ pub(super) fn define(
             .then(|| site(FailureClass::Bounds, None))
             .transpose()?,
     };
-    let cell = |arg: &Arg| match (mixed, arg) {
-        (Some(mixed), Arg::Primal(slot)) => mixed.slots[*slot],
-        (Some(mixed), Arg::Output) => mixed.output,
-        _ => element,
-    };
-    let params = roles
-        .iter()
-        .map(|(arg, mode)| match (arg, mode) {
-            (Arg::Extent(..), _) => Type::I64,
-            (_, Param::Scalar) => Type::Scalar(cell(arg)),
-            _ => Type::Buffer(cell(arg)),
-        })
-        .collect();
-    let results = usize::from(mixed.is_some_and(|mixed| mixed.measured));
-    let function = module.declare(
-        name,
-        Signature {
-            params,
-            results: vec![Type::I64; results],
-            effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
-            can_fail: true,
-        },
-    )?;
-    contracts.insert(
-        function,
-        Contract {
-            params: roles.iter().map(|&(_, mode)| mode).collect(),
-            results: vec![ResultMode::Scalar; results],
-        },
-    );
+    let (signature, contract) = interface.abi();
+    let function = module.declare(name, signature)?;
+    contracts.insert(function, contract);
     let metadata = Metadata {
         origin: Some(origin),
         reason: None,
@@ -202,7 +226,7 @@ pub(super) fn define(
         let frame = Frame {
             ranks,
             element,
-            mixed,
+            mixed: mixed.as_ref(),
             args,
         };
         let results = body(&mut builder, &frame)?;
@@ -212,13 +236,13 @@ pub(super) fn define(
 }
 
 /// A forward operation over dense operands, writing `Arg::Output`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in super::super) enum Forward<'a> {
     Contract {
-        slots: &'a [usize],
-        labels: &'a [&'a str],
+        slots: Vec<usize>,
+        labels: Vec<&'a str>,
         /// Output labels, then reduced labels in first-occurrence order.
-        keys: &'a [u8],
+        keys: Vec<u8>,
         kept: usize,
     },
     Normalize {
@@ -231,20 +255,144 @@ pub(in super::super) enum Forward<'a> {
     Causal(usize),
     /// Scores by row and class, and a label per row.
     CrossEntropy(usize, usize),
+    /// An operation of an integer-vector program on this slot.
+    Vector(usize, Vector<'a>),
+}
+
+/// Everything that the lowering of a forward kernel reads. Slots are numbered
+/// by their first use in the roles, so steps that differ only in their place
+/// in the program have equal keys. An extent is an argument, never part of it.
+#[derive(Clone, Debug, PartialEq)]
+pub(in super::super) struct Key<'a> {
+    interface: Interface,
+    forward: Forward<'a>,
+}
+
+impl<'a> Key<'a> {
+    /// Number the slots of a step. Every slot that the lowering names must be
+    /// an argument.
+    pub(in super::super) fn new(interface: &Interface, forward: &Forward<'a>) -> Self {
+        let Interface {
+            operation,
+            element,
+            ranks,
+            roles,
+            mixed,
+            tokens,
+        } = interface;
+        let mut slots = Vec::new();
+        let roles = roles
+            .iter()
+            .map(|&(arg, mode)| {
+                let mut number = |slot| match slots.iter().position(|&old| old == slot) {
+                    Some(at) => at,
+                    None => {
+                        slots.push(slot);
+                        slots.len() - 1
+                    }
+                };
+                let arg = match arg {
+                    Arg::Primal(slot) => Arg::Primal(number(slot)),
+                    Arg::Adjoint(slot) => Arg::Adjoint(number(slot)),
+                    Arg::Extent(slot, axis) => Arg::Extent(number(slot), axis),
+                    Arg::Output => Arg::Output,
+                    Arg::Scratch(at) => Arg::Scratch(at),
+                };
+                (arg, mode)
+            })
+            .collect();
+        let mixed = mixed.as_ref().map(|mixed| {
+            let Mixed {
+                slots: cells,
+                output,
+                measured,
+            } = mixed;
+            Mixed {
+                slots: slots.iter().map(|&slot| cells[slot]).collect(),
+                output: *output,
+                measured: *measured,
+            }
+        });
+        let number = |slot: usize| {
+            let at = slots.iter().position(|&old| old == slot);
+            at.expect("a kernel reads its arguments only")
+        };
+        let forward = match forward {
+            Forward::Contract {
+                slots,
+                labels,
+                keys,
+                kept,
+            } => Forward::Contract {
+                slots: slots.iter().copied().map(number).collect(),
+                labels: labels.clone(),
+                keys: keys.clone(),
+                kept: *kept,
+            },
+            &Forward::Normalize {
+                source,
+                axis,
+                layer,
+            } => Forward::Normalize {
+                source: number(source),
+                axis,
+                layer,
+            },
+            &Forward::Attention(slots) => Forward::Attention(slots.map(number)),
+            &Forward::Causal(source) => Forward::Causal(number(source)),
+            &Forward::CrossEntropy(source, labels) => {
+                Forward::CrossEntropy(number(source), number(labels))
+            }
+            &Forward::Vector(source, vector) => {
+                Forward::Vector(number(source), vector.renumber(number))
+            }
+        };
+        Self {
+            interface: Interface {
+                operation,
+                element: *element,
+                ranks: slots.iter().map(|&slot| ranks[slot]).collect(),
+                roles,
+                mixed,
+                tokens: *tokens,
+            },
+            forward,
+        }
+    }
+}
+
+/// A lowered forward kernel, as every step that uses it sees it.
+#[derive(Clone, Debug)]
+pub(in super::super) struct Compiled {
+    pub(in super::super) function: FunctionId,
+    pub(in super::super) sites: Sites,
+    /// One site per operation of an indexed reduction, then its accumulation.
+    pub(in super::super) steps: Vec<SiteId>,
 }
 
 pub(in super::super) fn compile(
     module: &mut Module,
     contracts: &mut Contracts,
-    definition: Definition<'_>,
-    forward: Forward<'_>,
-) -> Result<(FunctionId, Sites), Error> {
-    define(module, contracts, definition, |b, frame| {
-        match forward {
+    key: &Key<'_>,
+    name: String,
+    origin: Origin,
+) -> Result<Compiled, Error> {
+    let Key { interface, forward } = key;
+    let steps = match forward {
+        Forward::Vector(_, vector) => vector.sites(module, interface.operation, &origin)?,
+        _ => vec![],
+    };
+    let definition = Definition {
+        name,
+        origin,
+        interface,
+    };
+    let (function, sites) = define(module, contracts, definition, |b, frame| {
+        match *forward {
             Forward::Contract {
-                slots,
-                labels,
-                keys,
+                ref slots,
+                ref labels,
+                ref keys,
                 kept,
             } => b.contract(frame, slots, labels, (keys, kept)),
             Forward::Normalize {
@@ -255,8 +403,16 @@ pub(in super::super) fn compile(
             Forward::Attention(slots) => b.attention(frame, slots),
             Forward::Causal(source) => b.causal(frame, source),
             Forward::CrossEntropy(source, labels) => b.cross_entropy(frame, source, labels),
+            Forward::Vector(source, vector) => {
+                return b.vector(frame, source, vector, &steps);
+            }
         }
         .map(|()| vec![])
+    })?;
+    Ok(Compiled {
+        function,
+        sites,
+        steps,
     })
 }
 

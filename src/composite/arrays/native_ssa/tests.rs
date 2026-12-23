@@ -2,6 +2,7 @@ use super::*;
 use crate::native_ssa::{Constant, Verified, eval};
 
 mod reverse;
+mod shared;
 mod trial_replay;
 mod vector;
 

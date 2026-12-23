@@ -10,17 +10,53 @@ pub(in crate::composite::arrays::native_ssa) enum Operand {
 pub(in crate::composite::arrays::native_ssa) struct Expr {
     pub math: Math,
     pub args: [Operand; 2],
-    pub site: SiteId,
+    /// The operation and place of the stage.
+    pub stage: (&'static str, Origin),
 }
 
+/// An expression with the failure site it has in this kernel.
+struct Sited {
+    math: Math,
+    args: [Operand; 2],
+    site: SiteId,
+}
+
+/// Returns the function and the site of each stage. A stage's own kernel may
+/// also serve another stage of the region, so its site would not say which of
+/// them failed.
 pub(in crate::composite::arrays::native_ssa) fn compile(
     module: &mut Module,
     start: usize,
     element: Scalar,
     dense: &[bool],
-    expressions: &[Expr],
-    sum: Option<SiteId>,
-) -> Result<FunctionId, Error> {
+    expressions: Vec<Expr>,
+    sum: Option<(&'static str, Origin)>,
+) -> Result<(FunctionId, Vec<SiteId>), Error> {
+    let mut site = |(operation, origin): (&str, Origin)| {
+        let origin = module.add_origin(origin);
+        module.add_failure_site(FailureSite {
+            class: FailureClass::Arithmetic,
+            operation: operation.into(),
+            message: None,
+            origin: Some(origin),
+        })
+    };
+    let expressions = expressions
+        .into_iter()
+        .map(|Expr { math, args, stage }| {
+            Ok(Sited {
+                math,
+                args,
+                site: site(stage)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let sum = sum.map(site).transpose()?;
+    let stages = expressions
+        .iter()
+        .map(|expr| expr.site)
+        .chain(sum)
+        .collect();
     let scalar = Type::Scalar(element);
     let buffer = Type::Buffer(element);
     let mut params: Vec<_> = dense
@@ -83,7 +119,7 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
         let replay = b.block(&[Type::I64])?;
         let zero = b.zero(element)?;
         let result = b.fold(len, sum.map(|_| (scalar, zero)), |b, lane, acc| {
-            let value = evaluate_lane(b, lane, &args, dense, expressions, Some(replay))?;
+            let value = evaluate_lane(b, lane, &args, dense, &expressions, Some(replay))?;
             if sum.is_some() {
                 return speculate(b, Math::Add, acc.unwrap(), value, lane, replay).map(Some);
             }
@@ -111,7 +147,7 @@ pub(in crate::composite::arrays::native_ssa) fn compile(
             lane: Some(failed_lane),
         })
     })?;
-    Ok(function)
+    Ok((function, stages))
 }
 
 fn evaluate_lane(
@@ -119,7 +155,7 @@ fn evaluate_lane(
     lane: ValueId,
     args: &[ValueId],
     dense: &[bool],
-    expressions: &[Expr],
+    expressions: &[Sited],
     replay: Option<BlockId>,
 ) -> Result<ValueId, Error> {
     let mut values = args[..dense.len()].to_vec();

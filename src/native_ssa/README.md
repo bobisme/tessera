@@ -512,13 +512,25 @@ check that the keys are the same. These programs require `flat-moves`.
 ## Ordered array reference path
 
 `Program::native_array` lowers the ranked plan or integer vector graph
-into one verified whole-buffer kernel per operation. `NativeArray` binds
+into verified whole-buffer kernels, one call per operation. `NativeArray` binds
 input metadata from the production flat or shaped binder. Bindings can
 reuse the same verified module at different sizes. `BoundArray::run` checks
 each operation's shape after its predecessors succeed, then calls the
 kernel. This keeps later broadcast failures behind earlier arithmetic
 failures without evaluating or allocating the later stage. The buffer
 loader admits payloads in the plan's input order.
+
+Steps with equal kernels share one function, which has the name and origin of
+the first of them (`native_ssa/shared.rs`). Kernels are equal if everything
+their lowering reads is equal: the operation, element, argument roles, ranks
+and constants, with slots numbered by first use. Of the step, lowering gets
+only this key, a name and an origin, so a value it needs cannot be missing from
+the key. Extents are arguments.
+Each step keeps its own operands and diagnostics. It lists the function's
+failure sites, and the launcher looks a site up in the step that it ran.
+Every build checks that a step's own roles imply the signature and storage
+contract of its function, and that it lists the sites which that function
+returns and none that another one returns. Reverse passes do not share yet.
 
 For each invocation, flatten operand scalars/buffers, then the optional
 private staging buffer, then the bound scalar metadata, in the private
@@ -630,7 +642,9 @@ starting at positive zero. The success path traverses the arrays once. Upon
 an arithmetic failure it replays pointwise prefixes in source-stage order,
 scanning logical lanes from zero for each prefix. This recovers the original
 site and first lane. If all pointwise prefixes succeed, the saved reduction
-lane is the first failing accumulator update. Replay uses no intermediate
+lane is the first failing accumulator update. The stages of a region have
+failure sites of their own in the fused kernel, because two of them may share
+an ordered one. Replay uses no intermediate
 array buffers. A dense result has just its private output buffer; an eligible
 reduction needs no dense staging. Failure publishes no result.
 

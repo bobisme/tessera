@@ -239,8 +239,13 @@ impl NativeArray<'_> {
             // An embedding stage has no arithmetic; its one site is the
             // bad-ID failure, which the launcher classifies by action.
             let sites = match stage.sites.token {
-                Some(token) => [Some(token), None],
-                None => [stage.sites.arithmetic, stage.sites.accumulation],
+                Some(token) => [Some(token), None, None],
+                // A fused stage has no accumulation, so two sites at most.
+                None => [
+                    stage.sites.arithmetic,
+                    stage.sites.accumulation,
+                    stage.fused,
+                ],
             };
             bytes.push(sites.iter().flatten().count() as u8);
             for (i, site) in sites
