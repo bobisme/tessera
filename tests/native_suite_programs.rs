@@ -19,6 +19,40 @@ mod packaged;
 use packaged::{Packaged, Program, call, diagnostic, each};
 use std::{fmt::Write, fs, path::Path, process::Command};
 
+/// Two examples whose arrays need `sqrt`, one of them under `grad`.
+#[test]
+fn examples_with_roots_match() {
+    let packaged = Packaged::new();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let cells = |count: usize| {
+        let cells = (0..count).map(|i| ((i * 7 % 11) as f64 / 3. - 1.5).to_string());
+        cells.collect::<Vec<_>>().join(" ")
+    };
+    let [small, wide] = [cells(6 + 12 + 8 + 4), cells(48 + 96 + 64 + 16)];
+    let mlp = [
+        ("n=2,d=3,h=4,k=2", small.as_str()),
+        ("n=4,d=12,h=8,k=8", &wide),
+        ("n=1,d=1,h=1,k=1", "1e200 1 1 1"),
+    ];
+    let stats = [
+        ("n=4", "1 2 4 8.5"),
+        ("n=1", "3"),
+        ("n=0", ""),
+        ("n=2", "1e200 -1e200"),
+    ];
+    each(
+        &[("gpu-mlp", &mlp[..]), ("std-stats", &stats[..])],
+        |&(name, cases)| {
+            let program = Program {
+                source: examples.join(format!("{name}.tes")),
+                ..packaged.program(name, "")
+            };
+            let results = packaged.compare(&program, cases);
+            assert!(results[0].status.success(), "{:?}", results[0]);
+        },
+    );
+}
+
 /// The stock suite's programs, generator and seeds. `TESSERA_DIFF_SEED`
 /// replays another draw.
 #[test]

@@ -66,6 +66,8 @@ impl Pull<'_> {
             Rule::Slice(..) => (vec![], vec![x, y], vec![]),
             Rule::Unary("exp") | Rule::Normalize(_, false) => (vec![y], vec![x], vec![]),
             Rule::Unary("abs") => (vec![x], vec![x], vec![]),
+            // The root is zero exactly where its operand is.
+            Rule::Unary("sqrt") => (vec![y], vec![x], vec![]),
             Rule::Binary(op, b) => {
                 let primals = match op {
                     "+" | "-" => vec![],
@@ -109,6 +111,7 @@ impl Pull<'_> {
             match self.rule {
                 Rule::Product(_) => Some("non-finite matrix product"),
                 Rule::Unary("abs") => Some("abs derivative undefined at zero"),
+                Rule::Unary("sqrt") => Some("sqrt derivative undefined at zero"),
                 _ => None,
             },
         ]
@@ -260,6 +263,18 @@ impl LoopBuilder<'_, '_> {
                     let positive = b.one(Op::Compare(Compare::Gt, u, nothing))?;
                     let sign = b.one(Op::Select(positive, up, down))?;
                     b.calc(Math::Mul, v, sign, gradient)
+                })
+            }
+            Rule::Unary("sqrt") => {
+                let output = frame.primal(y);
+                let undefined = self.sites.accumulation.unwrap();
+                let nothing = self.zero(frame.element)?;
+                self.elementwise(frame, x, g, |b, v, i| {
+                    let root = b.read(output, i)?;
+                    let flat = b.one(Op::Compare(Compare::Eq, root, nothing))?;
+                    b.guard(flat, undefined, None)?;
+                    let twice = b.calc(Math::Add, root, root, gradient)?;
+                    b.calc(Math::Div, v, twice, gradient)
                 })
             }
             Rule::Reduce(axis) => {

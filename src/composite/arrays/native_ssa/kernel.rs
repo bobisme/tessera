@@ -77,10 +77,10 @@ pub(super) fn compile(
             (params, vec![], true, true, false)
         }
         Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
-        Kernel::Exp { rank: 0 } | Kernel::Abs { rank: 0 } => {
+        Kernel::Exp { rank: 0 } | Kernel::Abs { rank: 0 } | Kernel::Sqrt { rank: 0 } => {
             (vec![ty], vec![ty], false, false, true)
         }
-        Kernel::Exp { .. } | Kernel::Abs { .. } => {
+        Kernel::Exp { .. } | Kernel::Abs { .. } | Kernel::Sqrt { .. } => {
             (vec![buffer, buffer, Type::I64], vec![], true, true, true)
         }
         Kernel::Binary { dense, rank, .. } => {
@@ -222,6 +222,14 @@ pub(super) fn compile(
                 })?;
                 vec![]
             }
+            Kernel::Sqrt { rank: 0 } => {
+                let lane = builder.int(0)?;
+                vec![builder.sqrt(args[0], sites.arithmetic.unwrap(), lane)?]
+            }
+            Kernel::Sqrt { .. } => {
+                builder.map_all(&args, LoopBuilder::sqrt)?;
+                vec![]
+            }
         };
         builder.end(Terminator::Return(results))
     })?;
@@ -298,6 +306,14 @@ impl LoopBuilder<'_, '_> {
         let results = self
             .b
             .emit(self.current, Op::CheckedExp(value), self.metadata.clone())?;
+        self.guard(results[1], site, Some(lane))?;
+        Ok(results[0])
+    }
+
+    fn sqrt(&mut self, value: ValueId, site: SiteId, lane: ValueId) -> Result<ValueId, Error> {
+        let results = self
+            .b
+            .emit(self.current, Op::CheckedSqrt(value), self.metadata.clone())?;
         self.guard(results[1], site, Some(lane))?;
         Ok(results[0])
     }

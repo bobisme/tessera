@@ -64,6 +64,16 @@ const VECTORS: &[Case] = &[
         ],
     ),
     (
+        "roots",
+        "f(x) : Matrix F32 m n → Matrix F32 m n ← mapRows(r ↦ sqrt(r) / 2, x)\n",
+        &[
+            ("m=2,n=2", "1 2 -0.0 1e-45"),
+            // Row 1 fails after a full row, at its second element.
+            ("m=3,n=2", "1 2 3 -4 -5 6"),
+            ("m=0,n=2", ""),
+        ],
+    ),
+    (
         "singles",
         "main(xs) : Vec F32 n → Vec F32 n ← map(x ↦ x * 0.1 - 1, xs)\n",
         &[("", "1 2 3 1e38"), ("", "")],
@@ -434,7 +444,7 @@ fn lifted_bodies_finish_their_blocks() {
         (
             "scalar",
             "Vec Real m",
-            "map(a ↦ exp(abs(a) / 9) * 2 + 1, x → sumAxis 1)",
+            "map(a ↦ exp(sqrt(abs(a)) / 9) * 2 + 1, x → sumAxis 1)",
         ),
         (
             "captures",

@@ -192,6 +192,7 @@ impl Lift<'_> {
                     Unary(_) => match kernel? {
                         Kernel::Exp { .. } => Kernel::Exp { rank: depth + rank },
                         Kernel::Abs { .. } => Kernel::Abs { rank: depth + rank },
+                        Kernel::Sqrt { .. } => Kernel::Sqrt { rank: depth + rank },
                         _ => return None,
                     },
                     // The sum of a scalar turns -0 into +0.

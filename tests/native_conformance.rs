@@ -424,9 +424,9 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
         assert!(!inventory(&plain, "sum", backend).contains(&"libm.so.6".to_owned()));
     }
 
-    // Negative controls: sibling checked unary operations remain outside the
-    // packaged subset and refuse before publishing an executable or dump.
-    for op in ["sqrt", "sign"] {
+    // Negative control: a unary operation outside the packaged subset is
+    // refused before publishing an executable or dump.
+    for op in ["sign"] {
         let source = program(
             op,
             &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"),

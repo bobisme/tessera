@@ -42,7 +42,7 @@ later stages.
 These operations have a native reverse rule, for F32 and Real unless noted:
 
 - `+`, `-`, `*` and `/`, with broadcasting
-- `sum`, `sumAxis`, `abs`, `einsum`, and matrix product
+- `sum`, `sumAxis`, `abs`, `sqrt`, `einsum`, and matrix product
 - `flatten`, `reshape`, `compact`, `transpose`, `swapAxes` and `sliceAxis`
 - `exp`, `softmax`, `layerNorm` and `attention`, for Real
 
@@ -68,7 +68,7 @@ printed, so the tape needs no copies. Three checks protect it:
 - The reuse planner refuses the whole program.
 
 A build is refused, before anything is written, if the reverse pass reaches
-an `embedding`. Programs that use `sqrt`, `sign`, `causalSoftmax`,
+an `embedding`. Programs that use `sign`, `causalSoftmax`,
 `crossEntropy`, or F32 `exp`, `softmax`, `layerNorm` or `attention` are refused
 with or without `grad`, because the forward operation has no native lowering.
 

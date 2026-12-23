@@ -574,15 +574,55 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     let (got, lanes) = ranked(scalar, &[400.0, 400.0], "", encode);
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(0)]);
-    // Sibling checked unary operations stay outside the native subset.
-    for op in ["sqrt", "sign"] {
-        let source = format!("f : Vec Real n → Vec Real n\nf(x) ← {op} x\n");
-        let program = Program::parse(&source).unwrap();
-        let Err(refusal) = program.native_array(None) else {
-            panic!("{op} lowered")
-        };
-        assert_eq!(refusal.class, FailureClass::UnsupportedTarget, "{refusal}");
-        assert!(refusal.message.contains("outside the native array subset"));
+    // `sign` stays outside the native subset.
+    let program = Program::parse("f : Vec Real n → Vec Real n\nf(x) ← sign x\n").unwrap();
+    let Err(refusal) = program.native_array(None) else {
+        panic!("sign lowered")
+    };
+    assert_eq!(refusal.class, FailureClass::UnsupportedTarget, "{refusal}");
+    assert!(refusal.message.contains("outside the native array subset"));
+}
+
+#[test]
+fn sqrt_and_its_reverse_match_the_oracle_at_zero_and_below() {
+    let encode32 = |x: f32| Constant::F32(x.to_bits());
+    let encode64 = |x: f64| Constant::F64(x.to_bits());
+    let single = "f : Vec F32 n → Vec F32 n\nf(x) ← x → sqrt\n";
+    let inputs = [-0.0, 2.0, f32::from_bits(1), f32::MAX];
+    let (got, _) = ranked(single, &inputs, "", encode32);
+    let expected = inputs.map(|x| encode32(x.sqrt()));
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![4])));
+    let double = "f : Matrix Real m n → Matrix Real n m\nf(x) ← x → transpose → sqrt\n";
+    let (got, _) = ranked(
+        double,
+        &[-0.0, 2.0, f64::from_bits(1), 9.0],
+        "m=2,n=2",
+        encode64,
+    );
+    let expected = [-0.0, f64::from_bits(1).sqrt(), 2f64.sqrt(), 3.0].map(encode64);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2, 2])));
+    // Logical order after the transpose decides the reported lane.
+    let (got, lanes) = ranked(double, &[1.0, -1.0, 4.0, -1.0], "m=2,n=2", encode64);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("sqrt"));
+    assert_eq!(lanes, [Some(2)]);
+    let scalar = "f : Vec Real n → Real\nf(x) ← sqrt (sum x)\n";
+    let (got, lanes) = ranked(scalar, &[1.0, -3.0], "", encode64);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("sqrt"));
+    assert_eq!(lanes, [Some(0)]);
+
+    let reverse = "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → sqrt),x)\n";
+    let (got, _) = ranked(reverse, &[4.0, 0.25], "", encode64);
+    let expected = [0.25, 1.0].map(encode64);
+    assert_eq!(got, Ok((Value::Dense(expected.to_vec()), vec![2])));
+    for zero in [0.0, -0.0] {
+        let (got, lanes) = ranked(reverse, &[1.0, zero], "", encode64);
+        let failure = got.unwrap_err();
+        assert!(
+            failure
+                .message
+                .contains("sqrt derivative undefined at zero")
+        );
+        assert_eq!(lanes, [None]);
     }
 }
 

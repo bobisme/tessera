@@ -246,5 +246,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::Exp { .. } => "unary-exp",
         Kernel::Abs { .. } => "unary-abs",
+        Kernel::Sqrt { .. } => "unary-sqrt",
     }
 }

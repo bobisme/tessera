@@ -11,6 +11,9 @@ const REVERSE: &[(&str, char)] = &[
     ("(x @ y)²", 'y'),
     ("(x @ (x → transpose))²", 'x'),
     ("((x @ y) → exp) + 1", 'y'),
+    ("(x → sqrt) × z", 'x'),
+    ("((x → transpose)² + 1 → sqrt) / (z → transpose)", 'x'),
+    ("(x² → sqrt → sqrt) + (x² → sqrt) × 1e30", 'x'),
     ("x / z - z", 'z'),
     ("x / z / x", 'x'),
     ("(x + (z → sumAxis 0))²", 'z'),
@@ -221,4 +224,6 @@ fn reverse_kernels_retain_only_the_primals_their_rules_read() {
     assert_eq!(retained("x + z"), 0);
     assert_eq!(retained("x × z"), 1);
     assert_eq!(retained("x @ y"), 1);
+    // The root alone gives its derivative.
+    assert_eq!(retained("x → sqrt"), 1);
 }

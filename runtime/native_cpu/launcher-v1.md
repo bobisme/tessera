@@ -474,8 +474,8 @@ Limits of the pure launcher:
   before code generation. Arrays require unrefined homogeneous numeric
   inputs and rank at most eight. Real `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
-  `f64::exp` binds, so its executable links `libm`; F32 `exp`,
-  `sqrt` and `sign` refuse. `einsum` is admitted for every element type;
+  `f64::exp` binds, so its executable links `libm`; F32 `exp`
+  and `sign` refuse. `sqrt` is admitted for Real and F32. `einsum` is admitted for every element type;
   `softmax`, `layerNorm` and `attention` for Real only. `grad` is admitted
   through every operation in the [reverse profile](../../notes/language/native-cpu-views.md#reverse-passes).
   F32 `embedding` gathers weight rows for a vector

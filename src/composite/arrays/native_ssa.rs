@@ -61,6 +61,10 @@ enum Kernel {
     Abs {
         rank: usize,
     },
+    /// Checked square root of each element in logical order.
+    Sqrt {
+        rank: usize,
+    },
 }
 
 struct Stage {
@@ -691,7 +695,7 @@ impl<'a> NativeArray<'a> {
                 }
                 (shape, Some(count))
             }
-            Kernel::Exp { rank: 1.. } | Kernel::Abs { rank: 1.. } => {
+            Kernel::Exp { rank: 1.. } | Kernel::Abs { rank: 1.. } | Kernel::Sqrt { rank: 1.. } => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =
                     volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
@@ -977,6 +981,7 @@ impl Kernel {
             Self::Binary { .. } => "elementwise overflow or division by zero",
             Self::Exp { .. } => "exp overflow or invalid argument",
             Self::Abs { .. } => "abs overflow or invalid argument",
+            Self::Sqrt { .. } => "sqrt overflow or invalid argument",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
         }
     }
@@ -1042,7 +1047,9 @@ fn ranked_kernel(
         // The reference evaluates F32 `exp` in binary64, checks finiteness
         // there and then narrows; the SSA core has no narrowing conversion.
         Unary("exp") if element != ssa::Scalar::F64 => {
-            return Err("only Real exp is supported; F32 exp needs binary64 evaluation and narrowing");
+            return Err(
+                "only Real exp is supported; F32 exp needs binary64 evaluation and narrowing",
+            );
         }
         Unary("exp") => (
             Kernel::Exp {
@@ -1052,6 +1059,12 @@ fn ranked_kernel(
         ),
         Unary("abs") => (
             Kernel::Abs {
+                rank: plan.slots[index + 1].len(),
+            },
+            vec![step.src],
+        ),
+        Unary("sqrt") => (
+            Kernel::Sqrt {
                 rank: plan.slots[index + 1].len(),
             },
             vec![step.src],

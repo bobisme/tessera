@@ -544,7 +544,8 @@ canonical buffer; raw noncanonical views still refuse at ABI admission.
 Real `exp` over a dense operand writes a private output in row-major
 logical order and reports the first non-finite lane; the rank-zero form
 uses lane 0. As with arithmetic stages, a failure publishes nothing and
-stops any later stage. Fusion treats `exp` as a region barrier.
+stops any later stage. Fusion treats `exp` as a region barrier. `sqrt` works
+the same way at either width.
 
 `einsum`, Real `softmax`, `layerNorm` and `attention`, and reverse passes use
 one kernel form: read-only operands, private zeroed buffers, then `i64`
@@ -599,7 +600,7 @@ items nothing in the interval runs, and the result's axes come from the plan.
 Private buffers of a finished item are used again by the next one.
 
 `native_ssa/map.rs` also lifts a body over a leading axis of items when each
-of its operations has such a form: arithmetic, `abs`, `exp`, sums, slices,
+of its operations has such a form: arithmetic, `abs`, `exp`, `sqrt`, sums, slices,
 axis swaps, reshapes, equal-batch matrix products and nested maps. After the
 first item the launcher runs the lifted body on blocks of about 16,384 cells.
 It reruns a block with a failure one item at a time, so a lifted stage never
