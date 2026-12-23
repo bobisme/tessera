@@ -1,0 +1,54 @@
+use std.bytes as bytes
+use std.math (remainder)
+
+built(b) : Bytes → Result Bytes bytes.Error ←
+  empty ← bytes.builder(9)?
+  full ← bytes.append(empty, b)?
+  Ok(bytes.finish(full))
+
+fed(b) : Bytes → Result String bytes.Error ←
+  empty ← bytes.utf8Decoder(9)?
+  decoded ← bytes.utf8Feed(empty, b)?
+  _ ← bytes.utf8Finish(decoded.next)?
+  Ok(decoded.text)
+
+part(b) : Bytes → Result Bytes bytes.Error ←
+  inner ← bytes.subview(bytes.view(b), 1, 3)?
+  Ok(bytes.copy(inner))
+
+taken(b) : Bytes → Result (Bytes, Int, Int) bytes.Error ←
+  step ← bytes.readView(bytes.cursor(bytes.view(b)), 2)?
+  Ok((bytes.copy(step.view), bytes.position(step.next), bytes.remaining(step.next)))
+
+small(b) : Bytes → Result (Seq Int) bytes.Error ←
+  start ← bytes.cursor(bytes.view(b))
+  a ← bytes.readU8(start)?
+  c ← bytes.readI8(a.next)?
+  d ← bytes.readU16LE(start)?
+  e ← bytes.readU16BE(start)?
+  f ← bytes.readI16LE(start)?
+  g ← bytes.readI16BE(start)?
+  Ok([toInt(a.value), c.value, d.value, e.value, f.value, g.value, bytes.position(g.next)])
+
+large(b) : Bytes → Result (Seq Int) bytes.Error ←
+  start ← bytes.cursor(bytes.view(b))
+  a ← bytes.readU32LE(start)?
+  c ← bytes.readU32BE(start)?
+  d ← bytes.readI32LE(start)?
+  e ← bytes.readI32BE(start)?
+  f ← bytes.readI64LE(start)?
+  g ← bytes.readI64BE(start)?
+  Ok([a.value, c.value, d.value, e.value, f.value, g.value, bytes.position(g.next)])
+
+written(n) : Int → Seq Bytes ← [bytes.writeU16LE(n), bytes.writeU16BE(n), bytes.writeI16LE(n), bytes.writeI16BE(n), bytes.writeU32LE(n), bytes.writeU32BE(n), bytes.writeI32LE(n), bytes.writeI32BE(n), bytes.writeI64LE(n), bytes.writeI64BE(n)]
+
+decoded(b) : Bytes → (String, String, Bool, Option Int) ←
+  result ← bytes.decodeUtf8(b)
+  (bytes.decodeUtf8Lossy(b), bytes.utf8Or("?", result), bytes.isOk(result), if bytes.isOk(result) then None() else Some(bytes.utf8ErrorOffset(result)))
+
+coded(b, s) : Bytes × String → (Seq String, Seq (Option Bytes), Seq (Result String Bytes)) ←
+  long ← bytes.toBase64(b)
+  short ← bytes.toBase64Url(b)
+  ([long, short], [bytes.fromBase64(long), bytes.fromBase64(short), bytes.fromBase64(s), bytes.fromBase64Url(long), bytes.fromBase64Url(short), bytes.fromBase64Url(s)], bytes.decodeUtf8Parts(b))
+
+main(b, s, n) : Bytes × String × Int → ((String, String, Bool, Option Int), Seq (Result Bytes bytes.Error), Result String bytes.Error, Result (Bytes, Int, Int) bytes.Error, Seq (Result (Seq Int) bytes.Error), Seq Bytes, Bytes, (Byte, Seq Byte, Bytes), (String, Option Bytes), (bytes.Span, Int, Option Int), (Seq String, Seq (Option Bytes), Seq (Result String Bytes))) ← (decoded(b), [built(b), part(b)], fed(b), taken(b), [small(b), large(b)], written(n), bytes.encodeUtf8(s), (bytes.toByte(remainder(n, 256)), bytes.toSeq(b), bytes.fromSeq(reverse(bytes.toSeq(b)))), (bytes.toHex(b), bytes.fromHex(s)), (bytes.span(bytes.view(b)), bytes.size(bytes.view(b)), bytes.find(bytes.view(b), bytes.encodeUtf8(s))), coded(b, s))

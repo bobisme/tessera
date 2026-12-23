@@ -1042,6 +1042,10 @@ fn helpers_and_transports_agree_on_results() {
     unsafe extern "C" fn record(state: *mut c_void, transport: u64, _: *const u64, _: *mut u64) {
         unsafe { state.cast::<u64>().write(transport) };
     }
+    // The launcher's own helper needs its word counter.
+    unsafe extern "C" fn counts(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+        unsafe { shims::counts(args, out, 0) }
+    }
     let mut transports = Vec::new();
     for helper in Helper::ALL {
         let shim: Entry = match helper {
@@ -1054,7 +1058,7 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Arguments => shims::nc_effect_args_v1,
             Helper::OwnText => shims::nc_effect_own_text_v1,
             Helper::Chunks => shims::nc_effect_chunks_v1,
-            Helper::Counts => shims::nc_effect_counts_v1,
+            Helper::Counts => counts,
             Helper::Decode => shims::nc_effect_decode_v1,
             Helper::ErrorText => shims::nc_effect_error_text_v1,
             Helper::Give => shims::nc_task_give_v1,
@@ -1066,7 +1070,7 @@ fn helpers_and_transports_agree_on_results() {
             state: (&raw mut transport).cast(),
             dispatch: record,
         };
-        let args = [(&raw const context) as u64, 0];
+        let args = [(&raw const context) as u64, 0, 0, 0, 0, 0];
         unsafe { shim(args.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) };
         let (name, signature, _) = helper.spec();
         let value = shims::wire::returns_value(transport);

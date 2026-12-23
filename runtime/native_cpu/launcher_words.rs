@@ -79,18 +79,34 @@ pub(super) enum Counts {
     WordTooLong,
 }
 
-pub(super) struct Counter(words::WordCounter);
+/// A counter with limits on bytes, the length of a word and the number of keys.
+///
+/// The provider is in every program with host effects, so it must not name
+/// `start`: the counter and its case tables would be there too.
+pub(super) trait Counting {
+    fn push(&mut self, chunk: &[u8]) -> Result<(), IoError>;
+    fn finish(self: Box<Self>) -> Result<Counts, IoError>;
+}
 
-impl Counter {
-    pub(super) fn new([bytes, word, keys]: [usize; 3]) -> Self {
-        Self(words::WordCounter::new(bytes, word, keys))
-    }
+pub(super) type Start = fn([usize; 3]) -> Box<dyn Counting>;
 
-    pub(super) fn push(&mut self, chunk: &[u8]) -> Result<(), IoError> {
+fn start([bytes, word, keys]: [usize; 3]) -> Box<dyn Counting> {
+    Box::new(Counter(words::WordCounter::new(bytes, word, keys)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_counts_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { super::effects::counts(a, r, start as Start as usize as u64) }
+}
+
+struct Counter(words::WordCounter);
+
+impl Counting for Counter {
+    fn push(&mut self, chunk: &[u8]) -> Result<(), IoError> {
         self.0.push(chunk)
     }
 
-    pub(super) fn finish(self) -> Result<Counts, IoError> {
+    fn finish(self: Box<Self>) -> Result<Counts, IoError> {
         let table = match self.0.finish()? {
             Scalar::Result(Ok(counts)) => match *counts {
                 Scalar::Map(table) => table,

@@ -28,7 +28,8 @@ pub(crate) const RIGHTS: u64 = 11;
 pub(crate) const CHUNKS: u64 = 12;
 /// A text and a word in; two status words and an owner of a text out.
 pub(crate) const OWN_TEXT: u64 = 13;
-/// A stream and three limits in; two status words and an owner of rows out.
+/// A stream, three limits and the address of the counter in; two status words
+/// and an owner of rows out.
 /// The second word of a success says what the rows are: the counts, or
 /// nothing because of one of the limits.
 pub(crate) const COUNTS: u64 = 14;

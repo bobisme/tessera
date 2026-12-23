@@ -334,6 +334,10 @@ The `bytes-join` feature adds `nc_rows_join_bytes_v1`, which returns the Bytes
 of a sequence, one after the other, as an independent owner with one
 allocation.
 
+The `bytes-pack` feature adds `nc_rows_from_bytes_v1`, which returns the
+`Seq Byte` with one row for each byte of Bytes, and `nc_rows_to_bytes_v1`, the
+inverse. Each result is an independent owner with one allocation.
+
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
 signed nanoseconds since 1970, in arguments and results.
 
@@ -601,9 +605,9 @@ File authority follows `tessera run`, including its flag diagnostics:
   the names that file imports in `launcher_words.rs`), and copies the counts
   once into the rows of the `Map`. It keeps one chunk, one word and the counts,
   never the whole file. Malformed text or a file over the size limit is an
-  `IOError`, also after a word exceeded its own limit. The counter adds case
-  tables to every executable with host effects, also to one that counts no
-  words: about 55 KB with mold and 27 KB with the builtin linker (`bn-2khyj`).
+  `IOError`, also after a word exceeded its own limit.
+  A program that counts no words has no counter with the system linker or
+  mold. The builtin linker keeps it in every program with host effects.
 - `readText` and `tryReadText` check the grant, then the limit (8 MiB if none is
   given), then open. They decode while they read, so the first malformed byte
   or the limit fails, whichever comes first in the file. `InvalidUtf8` counts

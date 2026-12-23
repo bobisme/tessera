@@ -120,6 +120,15 @@ impl<'a> Lowering<'a> {
                 let call = Op::Call(callee, args);
                 self.build(builder, block, call, result, refused, metadata)
             }
+            Operation::FromBytes {
+                callee,
+                item,
+                refused,
+            } => {
+                let [descriptor, entry] = self.schema(builder, *block, item, metadata)?;
+                let call = Op::Call(callee, vec![source, descriptor, entry]);
+                self.build(builder, block, call, Type::ROWS, refused, metadata)
+            }
             Operation::DistinctInts {
                 table,
                 items,

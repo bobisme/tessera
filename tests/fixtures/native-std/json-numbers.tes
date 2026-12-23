@@ -1,0 +1,4 @@
+use std.json as json
+main(s) : String → Result (String, Result Int json.NumberError, Result Real json.NumberError) json.Error ←
+  token ← json.decimal(s)?
+  Ok((json.decimalSpelling(token), json.decimalInt(token), json.decimalReal(token)))

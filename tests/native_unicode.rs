@@ -10,6 +10,7 @@
 mod distribution;
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::Path,
@@ -239,6 +240,83 @@ fn packaged_contextual_lowercase_matches_interpreter_and_stock() {
                         serde_json::from_slice(&actual.stderr).unwrap();
                     assert_eq!(observed, expected, "{name} {backend} {text:?}");
                 }
+            }
+        }
+    }
+}
+
+/// The runtime is built from its own lock file. A crate that differed there
+/// could bring other Unicode data than `tessera run` uses.
+#[test]
+fn the_runtime_locks_the_same_crates_as_the_interpreter() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let locked = |path: &str| {
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        let lock: toml::Table = text.parse().unwrap();
+        let mut found = BTreeMap::<String, BTreeSet<(String, String)>>::new();
+        for package in lock["package"].as_array().unwrap() {
+            let field = |name| {
+                package
+                    .get(name)
+                    .map_or("", |value| value.as_str().unwrap())
+            };
+            let version = (field("version").to_owned(), field("checksum").to_owned());
+            found
+                .entry(field("name").into())
+                .or_default()
+                .insert(version);
+        }
+        found
+    };
+    let interpreter = locked("Cargo.lock");
+    let runtime = locked("runtime/native_cpu/Cargo.lock");
+    let shared: Vec<_> = runtime
+        .iter()
+        .filter_map(|(name, here)| Some((name.as_str(), here, interpreter.get(name)?)))
+        .collect();
+    for name in ["icu_casemap", "icu_casemap_data", "serde_json"] {
+        assert!(shared.iter().any(|(shared, ..)| *shared == name), "{name}");
+    }
+    for (name, runtime, interpreter) in shared {
+        assert!(
+            runtime.is_subset(interpreter),
+            "{name}: the runtime has {runtime:?}, the interpreter {interpreter:?}"
+        );
+    }
+}
+
+/// The word counter brings case tables of 48 KB. The provider launcher holds
+/// it, and the linker drops it unless the program counts words.
+#[test]
+fn only_programs_that_count_words_link_the_counter() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let runtime = root.join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = project.join("runtime/native_cpu/package_core_v1.c");
+    let requirement = root.join("requirement.json");
+    let required = distribution::build_shared(&runtime, &core, "cc").unwrap();
+    fs::write(&requirement, required).unwrap();
+    let print = root.join("print.tes");
+    let source = "use std.io (printOrFail)\nmain(s) : String → Unit ← printOrFail(s)\n";
+    fs::write(&print, source).unwrap();
+    let count = project.join("examples/std-word-count-stream.tes");
+    for backend in distribution::llvm_helper::backends() {
+        for (source, counts) in [(&print, false), (&count, true)] {
+            let exe = root.join(format!("{backend}-{counts}"));
+            let mut build = Command::new(env!("CARGO_BIN_EXE_tessera"));
+            build.arg("build").arg(source).arg("-o").arg(&exe);
+            build.args(["--native-effects", "--backend", backend]);
+            // An image for the builtin linker has the whole runtime.
+            build.args(["--linker", "auto", "--runtime-dir"]);
+            build.arg(&runtime).arg("--runtime-requirement");
+            ok(&run(build.arg(&requirement), ""));
+            let symbols = Command::new("nm").arg(&exe).output().unwrap();
+            ok(&symbols);
+            let symbols = String::from_utf8_lossy(&symbols.stdout);
+            for part in ["icu_casemap", "WordCounter"] {
+                assert_eq!(symbols.contains(part), counts, "{backend} {part}");
             }
         }
     }

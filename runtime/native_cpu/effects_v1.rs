@@ -57,9 +57,13 @@ pub unsafe extern "C" fn nc_effect_chunks_v1(a: *const u64, r: *mut u64, _: *mut
     unsafe { forward(CHUNKS, a, r) }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nc_effect_counts_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
-    unsafe { forward(COUNTS, a, r) }
+/// `launcher_words.rs` exports the helper, which adds the address of the
+/// counter: a program that counts no words then links no counter.
+pub(super) unsafe fn counts(a: *const u64, r: *mut u64, start: u64) -> u32 {
+    // The context, the site, the stream and three limits.
+    let [context, site, stream, bytes, word, keys] = unsafe { a.cast::<[u64; 6]>().read() };
+    let args = [context, site, stream, bytes, word, keys, start];
+    unsafe { forward(COUNTS, args.as_ptr(), r) }
 }
 
 #[unsafe(no_mangle)]

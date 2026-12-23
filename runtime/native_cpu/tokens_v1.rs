@@ -35,8 +35,25 @@ pub unsafe extern "C" fn nc_rows_join_bytes_v1(
 ) -> u32 {
     let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
     let joined = join(unsafe { Rows::read(address, count) }.chunks());
-    let [address, bytes] = joined.unwrap_or_default();
-    let refused = joined.is_none().into();
+    unsafe { publish_bytes(joined, out) }
+}
+
+/// `(address, bytes, refused)`: the Bytes that a `Seq Byte` holds. Its type
+/// proves that each word is a byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_to_bytes_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    let words = unsafe { Rows::read(address, count) }.single_words();
+    let packed = room(words.len()).and_then(|mut bytes| {
+        bytes.extend(words.iter().map(|&word| word as u8));
+        take(bytes)
+    });
+    unsafe { publish_bytes(packed, out) }
+}
+
+unsafe fn publish_bytes(owner: Option<[u64; 2]>, out: *mut u64) -> u32 {
+    let [address, bytes] = owner.unwrap_or_default();
+    let refused = owner.is_none().into();
     unsafe { out.cast::<[u64; 3]>().write([address, bytes, refused]) };
     0
 }

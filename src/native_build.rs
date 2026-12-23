@@ -45,6 +45,7 @@ pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDE
 pub const TOKENS_FEATURE: &str = crate::native_ssa::launcher::flat::TOKENS_FEATURE;
 pub const FROM_RUNES_FEATURE: &str = crate::native_ssa::launcher::flat::FROM_RUNES_FEATURE;
 pub const JOIN_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::JOIN_BYTES_FEATURE;
+pub const PACK_FEATURE: &str = crate::native_ssa::launcher::flat::PACK_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
@@ -280,6 +281,11 @@ fn build_entry(
                 crate::native_ssa::rows::uses_join_bytes(module),
                 JOIN_BYTES_FEATURE,
                 "joined Bytes",
+            ),
+            (
+                crate::native_ssa::rows::uses_pack(module),
+                PACK_FEATURE,
+                "conversions between Bytes and a sequence",
             ),
             (
                 crate::native_ssa::bytes::uses_lossy(module),

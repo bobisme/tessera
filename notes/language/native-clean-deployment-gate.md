@@ -121,7 +121,7 @@ The gate targets Linux x86-64 glibc only. Builds select `cpu-core-v1` and
 `native-launcher-v1`, or `native-provider-v1` when ordered stdio is requested.
 The distribution advertises `text`, `snapshot`, `array-maps`, `f32-math`, `entry-axes`, `array-bounds`, `flat-collections`,
 `flat-structured`, `flat-text`, `flat-values`, `flat-bytes`, `flat-nested`,
-`bytes-extend`, `text-extend`, `text-tokens`, `utf8-lossy`, `bytes-find`, `rows-grow`, `from-runes`, `bytes-join`, `timestamp-values`, `named-extents`, `flat-dense`, `flat-shapes`, `io-error-sets`, `bytes-rows` and `ordered-values-v6` for those profiles. Snapshots
+`bytes-extend`, `text-extend`, `text-tokens`, `utf8-lossy`, `bytes-find`, `rows-grow`, `from-runes`, `bytes-join`, `bytes-pack`, `timestamp-values`, `named-extents`, `flat-dense`, `flat-shapes`, `io-error-sets`, `bytes-rows` and `ordered-values-v6` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
 other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference

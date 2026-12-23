@@ -441,7 +441,8 @@ operations, for Bytes arguments, and for Bytes results without effects.
 and reading or writing `std.json` need `text-tokens`. `find` needs `bytes-find`. A collection can hold
 Bytes, and tasks can pass them, with `bytes-rows`: its rows store them as they
 store a String, but never read them as text. Joining those Bytes needs
-`bytes-join`.
+`bytes-join`. A `Seq Byte` holds one row for each byte, so converting it to
+Bytes or back copies, and needs `bytes-pack`.
 
 Table keys other than Int, Rune and String are refused, as is
 `serializeSorted` of values that own more than one String. The packaged

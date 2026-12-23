@@ -503,6 +503,16 @@ impl<'a> Rows<'a> {
         (0..self.len).map(move |row| self.bytes(row, 0))
     }
 
+    /// The word of every row that has one word and nothing else.
+    #[allow(dead_code)] // Test fixtures may leave out the only caller.
+    pub(super) fn single_words(self) -> &'a [u64] {
+        if self.len == 0 {
+            return &[];
+        }
+        assert_eq!(row_width(self.schema), 1);
+        unsafe { slice::from_raw_parts(self.cells, self.len) }
+    }
+
     /// The Rune field of every row as UTF-8. `None` when the allocator refuses.
     #[allow(dead_code)] // Test fixtures may leave out the only caller.
     pub(super) fn runes(self) -> Option<Vec<u8>> {
@@ -2746,6 +2756,29 @@ pub unsafe extern "C" fn nc_rows_make_v1(args: *const u64, out: *mut u64, _: *mu
     let block = usize::try_from(count as i64)
         .ok()
         .and_then(|count| Block::allocate(schema(descriptor, bytes, entry), count));
+    unsafe { publish(block, out) }
+}
+
+/// `(bytes, descriptor, entry)` to a sequence with one row for each byte. The
+/// schema is that of rows with one word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_from_bytes_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count, descriptor, length, entry] = unsafe { args.cast::<[u64; 5]>().read() };
+    let bytes = unsafe { raw(address, count) };
+    let schema = schema(descriptor, length, entry);
+    let block = Block::allocate(schema, bytes.len()).inspect(|block| {
+        if !bytes.is_empty() {
+            assert_eq!(row_width(schema), 1);
+            let words = unsafe { slice::from_raw_parts_mut(block.cells(), bytes.len()) };
+            for (word, &byte) in words.iter_mut().zip(bytes) {
+                *word = byte.into();
+            }
+        }
+    });
     unsafe { publish(block, out) }
 }
 

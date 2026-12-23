@@ -19,6 +19,47 @@ struct Traffic {
 
 /// Run an `Int → Int` entry on the Cranelift object for each size.
 fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
+    let main = r#"
+fn main() {
+    for n in std::env::args().skip(1) {
+        let n: i64 = n.parse().unwrap();
+        let before = (blocks::traffic(), texts::copied() + bytes::traffic());
+        let (mut out, mut failure) = ([0u64; 1], [0u64; 4]);
+        let start = std::time::Instant::now();
+        let status = invoke(n, &mut out, &mut failure);
+        let nanos = start.elapsed().as_nanos();
+        assert_eq!(status, 0, "{failure:?}");
+        let (after, text) = (blocks::traffic(), texts::copied() + bytes::traffic() - before.1);
+        println!("{} {} {} {nanos}", out[0] as i64, after.0 - before.0.0 + text, after.1 - before.0.1 + text);
+        let (made, freed, live) = blocks::counts();
+        assert_eq!((made, live, texts::bytes().0), (freed, 0, 0));
+        assert_eq!(texts::counts().0, texts::counts().1);
+    }
+}"#;
+    fixture(body, main, sizes, |_| ())
+        .0
+        .lines()
+        .map(|line| {
+            let mut words = line.split(' ');
+            let mut next = || words.next().unwrap();
+            Traffic {
+                result: next().parse().unwrap(),
+                copied: next().parse().unwrap(),
+                allocated: next().parse().unwrap(),
+                nanos: next().parse().unwrap(),
+            }
+        })
+        .collect()
+}
+
+/// The output of a program whose `main` calls an `Int → Int` entry with
+/// `invoke`, and what `inspect` reads from the module.
+fn fixture<T>(
+    body: &str,
+    main: &str,
+    sizes: &[i64],
+    inspect: impl Fn(native_ssa::Verified<'_>) -> T,
+) -> (String, T) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let entry = root.join("entry.tes");
@@ -35,9 +76,9 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
             clif::emit(module, &admitted).unwrap(),
         )
         .unwrap();
-        entry
+        (entry, inspect(module))
     };
-    let entry = linked
+    let (entry, found) = linked
         .with_native_values(consume)
         .unwrap_or_else(|failure| panic!("{body}\n{failure:?}"));
     let mut fixture = String::from("#![allow(dead_code)]\n");
@@ -59,22 +100,10 @@ fn traffic(body: &str, sizes: &[i64]) -> Vec<Traffic> {
 use sequence_i64_v1::accounting as blocks;
 use utf8_v1::accounting as texts;
 use bytes_v1::accounting as bytes;
-fn main() {{
-    for n in std::env::args().skip(1) {{
-        let n: i64 = n.parse().unwrap();
-        let before = (blocks::traffic(), texts::copied() + bytes::traffic());
-        let (mut out, mut failure) = ([0u64; 1], [0u64; 4]);
-        let start = std::time::Instant::now();
-        let status = unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }};
-        let nanos = start.elapsed().as_nanos();
-        assert_eq!(status, 0, "{{failure:?}}");
-        let (after, text) = (blocks::traffic(), texts::copied() + bytes::traffic() - before.1);
-        println!("{{}} {{}} {{}} {{nanos}}", out[0] as i64, after.0 - before.0.0 + text, after.1 - before.0.1 + text);
-        let (made, freed, live) = blocks::counts();
-        assert_eq!((made, live, texts::bytes().0), (freed, 0, 0));
-        assert_eq!(texts::counts().0, texts::counts().1);
-    }}
-}}"#,
+fn invoke(n: i64, out: &mut [u64; 1], failure: &mut [u64; 4]) -> u32 {{
+    unsafe {{ tessera_fn_{0}([n as u64].as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}
+}}
+{main}"#,
         entry.0
     )
     .unwrap();
@@ -94,19 +123,8 @@ fn main() {{
         "-Clink-arg=kernel.o",
         "fixture.rs",
     ]));
-    run(Command::new(root.join("fixture")).args(sizes.iter().map(i64::to_string)))
-        .lines()
-        .map(|line| {
-            let mut words = line.split(' ');
-            let mut next = || words.next().unwrap();
-            Traffic {
-                result: next().parse().unwrap(),
-                copied: next().parse().unwrap(),
-                allocated: next().parse().unwrap(),
-                nanos: next().parse().unwrap(),
-            }
-        })
-        .collect()
+    let printed = run(Command::new(root.join("fixture")).args(sizes.iter().map(i64::to_string)));
+    (printed, found)
 }
 
 const TEN_K: i64 = 10_000;
@@ -732,4 +750,75 @@ main(n) : Int → Int ← match bytes.builder(n)
         1,
         |n| 1000 * n + n - 1,
     );
+}
+
+/// Refuse each allocation of a run in turn. The entry reports the operation
+/// that needed it, and everything allocated before is released.
+#[test]
+fn refused_conversions_of_bytes_release_what_they_hold() {
+    let body = "main(n) : Int → Int ←
+  parts ← map(i ↦ bytes.fromSeq(map(x ↦ toByte(x), [i, n, 7])), [1, 2, 3])
+  length(bytes.toSeq(seq.concat(parts)))
+";
+    let main = r#"
+use std::{alloc::{GlobalAlloc, Layout, System}, sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed}};
+struct Refusing;
+static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+unsafe impl GlobalAlloc for Refusing {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // Zero stays refused, so only one place can be the first.
+        if LEFT.fetch_update(Relaxed, Relaxed, |left| match left {
+            usize::MAX => Some(left),
+            _ => left.checked_sub(1),
+        }).is_err() {
+            return std::ptr::null_mut();
+        }
+        LIVE.fetch_add(1, Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, address: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(1, Relaxed);
+        unsafe { System.dealloc(address, layout) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Refusing = Refusing;
+fn main() {
+    let (mut out, mut failure) = ([71], [0; 4]);
+    let mut run = |allowed| {
+        out = [71];
+        let before = LIVE.load(Relaxed);
+        LEFT.store(allowed, Relaxed);
+        let status = invoke(200, &mut out, &mut failure);
+        LEFT.store(usize::MAX, Relaxed);
+        assert_eq!(LIVE.load(Relaxed), before, "after {allowed}");
+        (status, out[0], failure[0])
+    };
+    assert_eq!(run(usize::MAX), (0, 9, 0));
+    for allowed in 0.. {
+        match run(allowed) {
+            (0, 9, _) => break,
+            (1, 71, site) => println!("{site}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}"#;
+    let (sites, operations) = fixture(body, main, &[], |module| {
+        let sites = module.failure_sites.iter();
+        sites
+            .map(|site| (site.class, site.operation.to_string()))
+            .collect::<Vec<_>>()
+    });
+    let refused: std::collections::BTreeSet<_> = sites
+        .lines()
+        .map(|site| {
+            let (class, operation) = &operations[site.parse::<usize>().unwrap()];
+            assert_eq!(*class, crate::FailureClass::HostAbort, "{operation}");
+            operation.as_str()
+        })
+        .collect();
+    for operation in ["bytePack", "byteUnpack", "concatSeq"] {
+        assert!(refused.contains(operation), "{refused:?}");
+    }
 }

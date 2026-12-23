@@ -1,5 +1,5 @@
-//! `concatSeq` of Bytes, and the functions of `std.text` that use it, in
-//! packaged Cranelift and LLVM builds (bn-2khyj).
+//! Bytes made from sequences, and the functions of `std.text`, `std.bytes` and
+//! `std.url` that make them, in packaged Cranelift and LLVM builds (bn-2khyj).
 #![cfg(all(
     feature = "native-cranelift",
     target_os = "linux",
@@ -139,4 +139,135 @@ main(n) : Int → (Int, String) ←
     );
     let runs = packaged.compare(&program, &[("", "[200000]")]);
     assert!(text(&runs[0].stdout).contains("part 199999"));
+}
+
+#[test]
+fn sequences_of_bytes_convert_both_ways() {
+    let import = "std.bytes as bytes\nuse std.seq as seq";
+    let every = format!("[{:?}]", (0..=255).collect::<Vec<u8>>());
+    let every: &'static str = every.leak();
+    let inputs: &'static [&'static str] = vec![every, "[[]]", "[[7]]"].leak();
+    compare(&[
+        (
+            "pack",
+            import,
+            "main(s) : Seq Byte → (Bytes, Seq Byte) ← (bytes.fromSeq(s), s)",
+            inputs,
+        ),
+        (
+            "unpack",
+            import,
+            "main(b) : Bytes → (Seq Byte, Bytes, Int) ← (bytes.toSeq(b), b, sum(map(x ↦ toInt(x), bytes.toSeq(b))))",
+            inputs,
+        ),
+        (
+            "both",
+            import,
+            "main(b) : Bytes → Bool ← bytes.fromSeq(bytes.toSeq(b)) = b",
+            inputs,
+        ),
+        (
+            "rows",
+            import,
+            "main(all) : Seq Bytes → (Seq (Seq Byte), Seq Bytes) ← (map(b ↦ bytes.toSeq(b), all), map(b ↦ bytes.fromSeq(reverse(bytes.toSeq(b))), all))",
+            &["[[[1,2,3],[],[255]]]", "[[]]"],
+        ),
+        (
+            "state",
+            import,
+            "main(b, k) : Bytes × Int → Bytes ← iterate(x ↦ bytes.fromSeq(seq.append(bytes.toSeq(x), bytes.toSeq(b))), k, b)",
+            &["[[1,2],3]", "[[],2]", "[[9],0]"],
+        ),
+        (
+            "arm",
+            import,
+            "main(b, k) : Bytes × Int → Option (Seq Byte) ← if k > 0 then Some(bytes.toSeq(b)) else None()",
+            &["[[1,2],3]", "[[1,2],0]"],
+        ),
+    ]);
+}
+
+/// Every function, at the ends of its range and one beyond.
+#[test]
+fn whole_numbers_are_written() {
+    let names = [
+        "U16LE", "U16BE", "I16LE", "I16BE", "U32LE", "U32BE", "I32LE", "I32BE", "I64LE", "I64BE",
+    ];
+    let mut source = String::from(
+        "use std.bytes as bytes\nmain(which, x) : Int × Int → Bytes ←\n  match which\n",
+    );
+    for (at, name) in names.iter().enumerate() {
+        source += &format!("    {at} → bytes.write{name}(x)\n");
+    }
+    source += "    _ → encodeUtf8(\"\")\n";
+    let mut inputs = Vec::new();
+    for at in 0..names.len() {
+        let bits = 16 << (at / 4).min(1) << (at / 8);
+        let mut values = vec![0, 1, -1, 258, i64::MIN, i64::MAX];
+        if bits < 64 {
+            let (half, full) = (1_i64 << (bits - 1), 1_i64 << bits);
+            values.extend([half - 1, half, -half, -half - 1, full - 1, full]);
+        }
+        inputs.extend(values.iter().map(|value| format!("[{at},{value}]")));
+    }
+    let inputs: Vec<_> = inputs.iter().map(|input| ("", input.as_str())).collect();
+    let packaged = Packaged::new();
+    let runs = packaged.compare(&packaged.program("write", &source), &inputs);
+    let failed = runs.iter().filter(|run| !run.status.success()).count();
+    // Of 12 values, 6 lie outside each range below 64 bits.
+    assert_eq!(failed, 8 * 6);
+}
+
+#[test]
+fn text_of_bytes_is_written_and_read() {
+    compare(&[
+        (
+            "hex",
+            "std.bytes (toHex)",
+            "main(b) : Bytes → String ← toHex(b)",
+            &["[[]]", "[[0,9,10,171,255]]"],
+        ),
+        (
+            "unhex",
+            "std.bytes (fromHex)",
+            "main(s) : String → Option Bytes ← fromHex(s)",
+            &[
+                r#"[""]"#,
+                r#"["00ffAb9F"]"#,
+                r#"["abc"]"#,
+                r#"["0g"]"#,
+                r#"["é0"]"#,
+            ],
+        ),
+        (
+            "encode",
+            "std.url (encode)",
+            "main(s) : String → String ← encode(s)",
+            &[r#"[""]"#, r#"["a-Z_0.~ /é日%"]"#],
+        ),
+        (
+            "decode",
+            "std.url (decode)",
+            "main(s) : String → Option String ← decode(s)",
+            &[
+                r#"["a%20b%C3%A9"]"#,
+                r#"["%"]"#,
+                r#"["%FF"]"#,
+                r#"[""]"#,
+                r#"["plain"]"#,
+            ],
+        ),
+        (
+            "query",
+            "std.url (parseQuery)",
+            "main(s) : String → Seq (String, String) ← parseQuery(s)",
+            &[r#"["a=1&b=%20x&c"]"#, r#"[""]"#, r#"["a=%"]"#],
+        ),
+        (
+            "build",
+            "std.url (buildQuery)",
+            "main(s) : Seq (String, String) → String ← buildQuery(s)",
+            &[r#"[[["a","1 &"],["é",""]]]"#, "[[]]"],
+        ),
+    ]);
 }

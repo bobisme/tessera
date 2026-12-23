@@ -249,6 +249,17 @@ main(s) : String → Result Bytes bytes.Error ←
         ("counted", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "bytes-join", &programs);
+
+    let missing = "does not advertise conversions between Bytes and a sequence";
+    let packed = "use std.bytes (fromSeq)\nmain(s) : Seq Byte → Bytes ← fromSeq(s)\n";
+    let unpacked = "use std.bytes (toSeq)\nmain(s) : Bytes → Seq Byte ← toSeq(s)\n";
+    let unused = "main(s) : Bytes → Int ← length(s)\n";
+    let programs = [
+        ("packed", packed, "", missing),
+        ("unpacked", unpacked, "", missing),
+        ("measured", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "bytes-pack", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

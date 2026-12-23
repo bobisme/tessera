@@ -1,0 +1,6 @@
+use std.json as json
+main(s) : String → Result (Seq String) json.Error ←
+  value ← json.decodeText(s, json.defaults())?
+  member ← getOr(json.field("a", value), json.Text("no field"))
+  item ← getOr(json.element(1, member), json.Text("no element"))
+  Ok([json.encode(member, json.defaults())?, json.encode(item, json.defaults())?])

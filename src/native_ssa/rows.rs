@@ -54,6 +54,10 @@ pub(crate) enum Helper {
     Join,
     /// The Bytes of a sequence, one after the other.
     JoinBytes,
+    /// The Bytes that a sequence of bytes holds.
+    ToBytes,
+    /// One row for each byte.
+    FromBytes,
     FormatInt,
     FormatBool,
     FormatRune,
@@ -94,7 +98,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 61] = [
+    const ALL: [Self; 63] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -123,6 +127,8 @@ impl Helper {
         Self::Concat,
         Self::Join,
         Self::JoinBytes,
+        Self::ToBytes,
+        Self::FromBytes,
         Self::FormatInt,
         Self::FormatBool,
         Self::FormatRune,
@@ -273,6 +279,18 @@ impl Helper {
                 "nc_rows_join_bytes_v1",
                 &[LOAN],
                 &[(Type::BYTES, super::bytes::OWNED), FLAG],
+                BUILD,
+            ),
+            Self::ToBytes => (
+                "nc_rows_to_bytes_v1",
+                &[LOAN],
+                &[(Type::BYTES, super::bytes::OWNED), FLAG],
+                BUILD,
+            ),
+            Self::FromBytes => (
+                "nc_rows_from_bytes_v1",
+                &[(Type::BYTES, Param::Read), TEXT, INT],
+                &[OWNER, FLAG],
                 BUILD,
             ),
             Self::FormatInt => (
@@ -561,6 +579,14 @@ pub(crate) fn uses_join(module: Verified<'_>) -> bool {
 /// Whether the program joins a sequence of Bytes.
 pub(crate) fn uses_join_bytes(module: Verified<'_>) -> bool {
     calls(module, &[Helper::JoinBytes.spec().0])
+}
+
+/// Whether the program converts between Bytes and a sequence.
+pub(crate) fn uses_pack(module: Verified<'_>) -> bool {
+    calls(
+        module,
+        &[Helper::ToBytes, Helper::FromBytes].map(|h| h.spec().0),
+    )
 }
 
 /// Whether the program makes text from runes.

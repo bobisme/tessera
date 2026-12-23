@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     FailureClass,
-    composite::scalars::{TextOp, tables::TableOp},
+    composite::scalars::{ByteOp, TextOp, tables::TableOp},
     native_ssa::text::Helper as TextHelper,
 };
 
@@ -272,6 +272,12 @@ pub(super) enum Operation<'a> {
         schema: i64,
         refused: SiteId,
     },
+    /// One row for each byte.
+    FromBytes {
+        callee: FunctionId,
+        item: usize,
+        refused: SiteId,
+    },
     /// The table from each key to the sequence of its values.
     Group {
         callee: FunctionId,
@@ -492,6 +498,18 @@ pub(super) fn operation<'a>(
                 separator,
                 refused: refused(module)?,
             }),
+            (TextOp::ByteStorage(ByteOp::Pack), _) if values => {
+                build(Helper::ToBytes, Type::BYTES, module, contracts)?
+            }
+            (TextOp::ByteStorage(ByteOp::Unpack), _)
+                if values && let Some(Cell::Row(item)) = layouts.cell(result) =>
+            {
+                Some(Operation::FromBytes {
+                    callee: declare(Helper::FromBytes, module, contracts)?,
+                    item,
+                    refused: refused(module)?,
+                })
+            }
             (TextOp::ScalarOffsets, _) if values && *input == Kind::String => {
                 build(Helper::Offsets, sequence::BUFFER, module, contracts)?
             }

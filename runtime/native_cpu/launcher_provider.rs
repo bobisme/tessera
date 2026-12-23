@@ -20,7 +20,7 @@ use super::{
     provider_wire::{self as wire, Diagnostic, EntryError, Keys, Op, Provider, Site},
     rows_v1::{self, Block, Cell},
     stdio::{self, WriteError},
-    words::{Counter, Counts},
+    words::{Counts, Start},
 };
 use std::{
     borrow::Cow,
@@ -975,7 +975,10 @@ impl Invocation {
                 Ok(Success::Value(ManuallyDrop::new(chunks).handle()))
             }
             (Op::CountWords, COUNTS) => {
-                let [id, limits @ ..] = unsafe { args.cast::<[u64; 4]>().read() };
+                let [id, bytes, word, keys, start] = unsafe { args.cast::<[u64; 5]>().read() };
+                let limits = [bytes, word, keys];
+                // SAFETY: only the helper sends this transport, with this address.
+                let start = unsafe { std::mem::transmute::<*const (), Start>(start as *const ()) };
                 let cell = stream(values, id)?;
                 let mut sizes = [0; 3];
                 for (size, limit) in sizes.iter_mut().zip(limits) {
@@ -986,7 +989,7 @@ impl Invocation {
                 let stream = cell.take().ok_or_else(|| check(current, 1))?;
                 let invalid = |error| IoFailure::at(index, 0, error);
                 let counts = consume(host, packages, sites, &stream, |pull| {
-                    let mut counter = Counter::new(sizes);
+                    let mut counter = start(sizes);
                     while let Some(chunk) = pull()? {
                         counter.push(&chunk).map_err(invalid)?;
                     }

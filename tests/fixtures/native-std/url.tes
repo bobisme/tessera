@@ -1,0 +1,2 @@
+use std.url as url
+main(s) : String → (url.Url, String, Option url.Url) ← (url.parse(s), url.build(url.parse(s)), url.parseValid(s))

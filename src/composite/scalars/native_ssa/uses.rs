@@ -9,7 +9,7 @@
 //! state slot is bound anew by each iteration.
 use super::{
     super::{
-        Block, Plan, ScalarOp, Step, Sum, TextOp, flow,
+        Block, ByteOp, Plan, ScalarOp, Step, Sum, TextOp, flow,
         patterns::{Projection, SumCase},
         tables::TableOp,
     },
@@ -348,6 +348,7 @@ fn views(plan: &Plan, index: usize, slot: usize) -> bool {
                 | TextOp::SortBy
                 | TextOp::Reverse
                 | TextOp::Distinct
+                | TextOp::ByteStorage(ByteOp::Pack | ByteOp::Unpack)
                 | TextOp::Reduce(_)
         ),
         ScalarOp::Unary(_) | ScalarOp::Binary(..) | ScalarOp::Map { .. } => true,
