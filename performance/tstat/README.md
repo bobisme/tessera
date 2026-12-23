@@ -134,7 +134,14 @@ and pipeline restarts per row, on a busy machine:
 | plain | 1,040 | 911 | 5 | 0 |
 | quoted | 2,282 | 2,180 | 6 | 2 |
 
-The rest are in copies of owned buffers, which this change leaves alone.
+The rest were in copies of owned buffers. An owner that one arm of a conditional
+takes is now released by the other arms instead of being passed on. The same ten
+versions, in a later and quieter run:
+
+| File | Cycles before, mean of 10 | After | Versions with over 1 restart before | After |
+|---|---|---|---|---|
+| plain | 792 | 795 | 0 | 0 |
+| quoted | 1,727 | 1,644 | 2 | 0 |
 
 ## Known differences
 

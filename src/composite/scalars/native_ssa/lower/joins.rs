@@ -8,7 +8,8 @@
 //! In the general value profile an update or a join also takes an older owner
 //! that nothing reads again. An update leaves its result in the owner's place;
 //! a join leaves an empty owner there. Slots that named the taken owner keep
-//! the dead name, so a read that `Uses` missed fails storage verification.
+//! the dead name, so a read that `Uses` missed fails storage verification. The
+//! other arms of the join release that owner, and it has no parameter.
 //!
 //! A conditional whose arms all view the same older owner, or a constant, lends
 //! that view onward instead of a copy, unless a later step might update the
@@ -462,6 +463,21 @@ impl<'a> Lowering<'a> {
             .filter(|&at| edges.iter().any(|edge| edge.owners[at] != owners[at]))
             .collect();
         let lent = self.settle_loans(builder, &join, &mut edges, &carried)?;
+        // An arm took these, so nothing reads them after the join. The other
+        // arms release theirs, rather than pass them on to be released later.
+        let (taken, carried): (Vec<_>, Vec<_>) = carried.into_iter().partition(|&at| {
+            edges.iter().any(|edge| {
+                let owner = edge.owners[at];
+                let empty = matches!(builder.definition(owner), Some((Op::EmptyOwner(_), _)));
+                empty && self.identity(owner) != join.before[at]
+            })
+        });
+        for edge in &edges {
+            let ended = taken.iter().map(|&at| edge.owners[at]);
+            if !taken.is_empty() {
+                self.scope_ends.entry(edge.end).or_default().extend(ended);
+            }
+        }
         let mut types: Vec<_> = carried
             .iter()
             .map(|&at| self.collection_owners[at].0)
@@ -472,6 +488,11 @@ impl<'a> Lowering<'a> {
         let (params, mut values) = (params.to_vec(), values.to_vec());
         for (&at, &param) in carried.iter().zip(&params) {
             owners[at] = param;
+        }
+        for at in taken {
+            // Later positions count from the owners before them.
+            let empty = Op::EmptyOwner(self.collection_owners[at].0);
+            owners[at] = builder.emit(join.block, empty, Metadata::default())?[0];
         }
         for (at, &owner) in owners.iter().enumerate() {
             // No slot names what an arm left in place of an owner it took.
