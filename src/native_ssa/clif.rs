@@ -25,7 +25,10 @@ use cranelift_module::{
     DataDescription, FuncId, Linkage, Module, ModuleReloc, ModuleResult, default_libcall_names,
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -154,6 +157,12 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
         context.func.signature = signature.clone();
         let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
         let mut lowering = Lowering::new(body, builder);
+        // Cranelift would keep the test of an owner that is always empty.
+        let instructions = body.blocks.iter().flat_map(|block| &block.instructions);
+        let empty: BTreeSet<_> = instructions
+            .filter(|instruction| matches!(instruction.op, Op::EmptyOwner(_)))
+            .map(|instruction| instruction.results[0])
+            .collect();
         let (mut args_bytes, mut results_bytes) = (0, 0);
         for block in &body.blocks {
             let mut reserve = |callee: FunctionId| {
@@ -200,6 +209,9 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                         continue;
                     }
                     let release = releases_buffer(name);
+                    if release && empty.contains(&args[0]) {
+                        continue;
+                    }
                     let after = release.then(|| lowering.unless_empty(args[0]));
                     lowering.call(
                         &mut object,

@@ -426,6 +426,125 @@ fn empty_word_arrays_and_unversioned_symbols() {
     ));
 }
 
+/// A release of an owner that is always empty has no code. This one would not
+/// even link.
+#[test]
+fn releases_of_empty_owners_leave_no_call() {
+    use crate::native_ssa::{
+        storage::{Contract, Contracts},
+        text,
+    };
+    let mut module = Module::default();
+    let mut contracts = Contracts::new();
+    let release = text::Helper::Release
+        .declare(&mut module, &mut contracts)
+        .unwrap();
+    let signature = Signature {
+        effects: module.functions[release.0].signature.effects.clone(),
+        ..Signature::default()
+    };
+    let id = module.declare("empty", signature).unwrap();
+    let contract = Contract {
+        params: vec![],
+        results: vec![],
+    };
+    contracts.insert(id, contract);
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let owner = one(b, entry, Op::EmptyOwner(Type::TEXT))?;
+            b.emit(entry, Op::Call(release, vec![owner]), plain())?;
+            end(b, entry, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    verified.verify_storage(&contracts).unwrap();
+    run_object(
+        &emit(verified, &text::admitted(verified)).unwrap(),
+        &[id],
+        "int main(void) { assert(tessera_fn_1(NULL,NULL,NULL)==0); }",
+    );
+}
+
+/// An owner that is empty on only one path to its release is still released on
+/// the other. Every path here releases the copy exactly once.
+#[test]
+fn owners_that_are_empty_on_some_paths_are_released() {
+    use crate::native_ssa::{
+        storage::{Contract, Contracts, Param},
+        text::{self, Helper},
+    };
+    let mut module = Module::default();
+    let mut contracts = Contracts::new();
+    let [release, copy] = [Helper::Release, Helper::Copy]
+        .map(|helper| helper.declare(&mut module, &mut contracts).unwrap());
+    let effects = [release, copy].map(|id| module.functions[id.0].signature.effects.clone());
+    let signature = Signature {
+        params: vec![Type::BOOL, Type::TEXT],
+        effects: effects.into_iter().flatten().collect(),
+        ..Signature::default()
+    };
+    let id = module.declare("some", signature).unwrap();
+    let contract = Contract {
+        params: vec![Param::Scalar, Param::Read],
+        results: vec![],
+    };
+    contracts.insert(id, contract);
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [keep, text] = b.params(entry)?[..] else {
+                unreachable!()
+            };
+            let owner = b.emit(entry, Op::Call(copy, vec![text]), plain())?[0];
+            let kept = b.block(&[], plain())?;
+            let dropped = b.block(&[], plain())?;
+            let join = b.block(&[Type::TEXT], plain())?;
+            let branch = Terminator::Branch(keep, Edge::new(kept, []), Edge::new(dropped, []));
+            end(b, entry, branch)?;
+            end(b, kept, Terminator::Jump(Edge::new(join, [owner])))?;
+            b.emit(dropped, Op::Call(release, vec![owner]), plain())?;
+            let empty = one(b, dropped, Op::EmptyOwner(Type::TEXT))?;
+            end(b, dropped, Terminator::Jump(Edge::new(join, [empty])))?;
+            let either = b.params(join)?[0];
+            b.emit(join, Op::Call(release, vec![either]), plain())?;
+            end(b, join, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    verified.verify_storage(&contracts).unwrap();
+    run_object(
+        &emit(verified, &text::admitted(verified)).unwrap(),
+        &[id],
+        r#"
+static int calls;
+static uint64_t seen[2];
+static const uint8_t data[3], copied[3];
+uint32_t nc_utf8_copy_v1(const uint64_t *args, uint64_t *out, uint64_t *fail) {
+    (void)fail;
+    assert(args[0]==(uintptr_t)data);
+    out[0]=(uintptr_t)copied; out[1]=args[1]; out[2]=0;
+    return 0;
+}
+uint32_t nc_utf8_release_v1(const uint64_t *args, uint64_t *out, uint64_t *fail) {
+    (void)out; (void)fail;
+    calls++; seen[0]=args[0]; seen[1]=args[1];
+    return 0;
+}
+int main(void) {
+    for (uint64_t keep=0; keep<2; keep++) {
+        uint64_t args[]={keep,(uintptr_t)data,3}, out[1], fail[3];
+        calls=0;
+        assert(tessera_fn_2(args,out,fail)==0);
+        assert(calls==1 && seen[0]==(uintptr_t)copied && seen[1]==3);
+        args[2]=0; calls=0;
+        assert(tessera_fn_2(args,out,fail)==0 && calls==0);
+    }
+}
+"#,
+    );
+}
+
 #[test]
 fn selected_buffers_use_element_width_and_zero_invalid_loads() {
     let mut module = Module::default();
