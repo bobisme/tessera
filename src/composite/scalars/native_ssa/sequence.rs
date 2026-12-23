@@ -1,6 +1,6 @@
 //! Admit only flat i64 spans and lexical callbacks. A span holds Int items,
 //! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
-use super::{extents::SHAPE, layouts::Layouts, *};
+use super::{extents::SHAPE, layouts::Layouts, readers::Readers, *};
 use crate::FailureClass;
 use crate::composite::scalars::{TextOp, flow, repetition::Repetition, value_ops};
 use crate::native_ssa::{BlockId, Op, ValueId, Verified, builder::Builder};
@@ -349,7 +349,7 @@ pub(super) fn operation<'a>(
             if is_nested(result)
                 && is_nested(&plan.slots[step.src])
                 && result.accepts(&plan.slots[step.src])
-                && flattened(plan, index) =>
+                && flattened(plan, &layouts.readers, index) =>
         {
             return Ok(Some(Operation::Alias));
         }
@@ -368,7 +368,7 @@ pub(super) fn operation<'a>(
             if is_nested(result) && (!layouts.values() || flattens(plan, index, layouts)) =>
         {
             let producer = producer(plan, step, layouts)
-                .filter(|_| flattened(plan, index))
+                .filter(|_| flattened(plan, &layouts.readers, index))
                 .ok_or_else(|| refuse(step, origin, NESTED))?;
             return Ok(Some(Operation::Flatten(Flatten {
                 producer,
@@ -518,29 +518,17 @@ pub(super) fn flattens(plan: &Plan, index: usize, layouts: &Layouts<'_>) -> bool
             .is_some_and(|at| is_nested(&plan.slots[step.src]) && flattens(plan, at, layouts)),
         _ => producer(plan, step, layouts).is_some(),
     };
-    source && flattened(plan, index)
+    source && flattened(plan, &layouts.readers, index)
 }
 
 /// Whether every reader of a nested value only concatenates it. Such a value
 /// can be stored as its concatenation, which loses the part boundaries.
-fn flattened(plan: &Plan, index: usize) -> bool {
-    let slot = index + 1;
-    !published(plan, slot)
-        && plan.steps.iter().enumerate().all(|(at, step)| {
-            !flow::operands(step)
-                .chain(step.op.nested().iter().map(|block| block.result))
-                .any(|used| used == slot)
-                || match step.op {
-                    ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
-                    ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]) && flattened(plan, at),
-                    _ => false,
-                }
-        })
-}
-
-/// Whether a slot is part of the program's result.
-pub(super) fn published(plan: &Plan, slot: usize) -> bool {
-    plan.outputs.iter().any(|&(_, output)| output == slot)
+fn flattened(plan: &Plan, readers: &Readers, index: usize) -> bool {
+    readers.all(index + 1, |at| match plan.steps[at].op {
+        ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
+        ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]) && flattened(plan, readers, at),
+        _ => false,
+    })
 }
 
 fn producer<'a>(plan: &'a Plan, step: &'a Step, layouts: &Layouts<'_>) -> Option<Producer<'a>> {

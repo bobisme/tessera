@@ -2,8 +2,9 @@
 //! program runs: a literal, or an ordered map over a literal whose callback
 //! chooses an existing value for each item. `seq.append` is the second form.
 use super::{
-    super::{Kind, Plan, Scalar, ScalarOp, Step, TextOp, flow},
+    super::{Kind, Plan, Scalar, ScalarOp, Step, TextOp},
     Binary, comparison,
+    readers::Readers,
 };
 use crate::native_ssa::Compare;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,14 +28,14 @@ pub(super) struct Joined<'a> {
 
 impl<'a> Joined<'a> {
     /// `rows` tells whether a kind of sequence is stored as rows.
-    pub(super) fn new(plan: &'a Plan, rows: impl Fn(&Kind) -> bool) -> Self {
+    pub(super) fn new(plan: &'a Plan, readers: &Readers, rows: impl Fn(&Kind) -> bool) -> Self {
         let mut joined = Self::default();
         for index in 0..plan.steps.len() {
-            let Some(mut parts) = Parts::of(plan, index) else {
+            let Some(mut parts) = Parts::of(plan, readers, index) else {
                 continue;
             };
             if rows(parts.kind) {
-                joined.unused.extend(parts.literals(plan, index));
+                joined.unused.extend(parts.literals(plan, readers, index));
             }
             joined.parts.insert(index, parts);
         }
@@ -57,13 +58,13 @@ impl<'a> Joined<'a> {
 impl<'a> Parts<'a> {
     /// The parts of the nested sequence that a step defines. An ascription of
     /// one is not followed: it may check a shape.
-    pub(super) fn of(plan: &'a Plan, index: usize) -> Option<Self> {
+    pub(super) fn of(plan: &'a Plan, readers: &Readers, index: usize) -> Option<Self> {
         let kind = match &plan.slots[index + 1] {
             Kind::Seq(item) => item,
             Kind::Dense(item, shape) if shape.len() == 1 => item,
             _ => return None,
         };
-        if !matches!(**kind, Kind::Seq(_)) || !concatenated(plan, index + 1) {
+        if !matches!(**kind, Kind::Seq(_)) || !concatenated(plan, readers, index + 1) {
             return None;
         }
         let step = &plan.steps[index];
@@ -108,14 +109,14 @@ impl<'a> Parts<'a> {
 
     /// Find the literals among the parts of the step at `index`, and return
     /// the steps that need no storage then.
-    fn literals(&mut self, plan: &'a Plan, index: usize) -> Vec<usize> {
+    fn literals(&mut self, plan: &'a Plan, all: &Readers, index: usize) -> Vec<usize> {
         let mut unused = Vec::new();
         // The list that a callback chooses from is known already.
         let body = match &plan.steps[index].op {
             ScalarOp::Map { body, .. } => {
                 let list = plan.steps[index].src;
                 let here = |reader| reader == index || body.steps.contains(&reader);
-                if only_readers(plan, list, here) {
+                if all.only(list, here) {
                     unused.push(list - 1);
                 }
                 body.steps.clone()
@@ -130,7 +131,7 @@ impl<'a> Parts<'a> {
             let mut chain = Vec::new();
             let (mut slot, mut readers) = (part, body.start..index + 1);
             while let Some(step) = slot.checked_sub(1)
-                && only_readers(plan, slot, |reader| readers.contains(&reader))
+                && all.only(slot, |reader| readers.contains(&reader))
             {
                 chain.push(step);
                 match &plan.steps[step].op {
@@ -150,9 +151,9 @@ impl<'a> Parts<'a> {
     }
 
     /// Whether `slot` holds the parts that a `concatSeq` step joins.
-    pub(super) fn feeds(plan: &Plan, slot: usize) -> bool {
+    pub(super) fn feeds(plan: &Plan, readers: &Readers, slot: usize) -> bool {
         slot.checked_sub(1)
-            .is_some_and(|index| Parts::of(plan, index).is_some())
+            .is_some_and(|index| Parts::of(plan, readers, index).is_some())
     }
 }
 
@@ -227,44 +228,28 @@ impl Choice<'_> {
 }
 
 /// Whether every reader of a slot is `concatSeq`.
-fn concatenated(plan: &Plan, slot: usize) -> bool {
+fn concatenated(plan: &Plan, readers: &Readers, slot: usize) -> bool {
     let is = |step: &Step| matches!(step.op, ScalarOp::Text(TextOp::ConcatSeq, _));
-    only_readers(plan, slot, |index| is(&plan.steps[index]))
+    readers.only(slot, |index| is(&plan.steps[index]))
 }
 
 /// Whether a slot holds the pieces of a split, perhaps ascribed a type, that
 /// are only counted, so that nothing needs the pieces themselves.
-pub(super) fn counted(plan: &Plan, slot: usize) -> bool {
+pub(super) fn counted(plan: &Plan, readers: &Readers, slot: usize) -> bool {
     let Some(step) = slot.checked_sub(1).map(|index| &plan.steps[index]) else {
         return false;
     };
     match step.op {
-        ScalarOp::Text(TextOp::SplitLiteral, _) => only_counted(plan, slot),
-        ScalarOp::Ascribe(_, None) => counted(plan, step.src),
+        ScalarOp::Text(TextOp::SplitLiteral, _) => only_counted(plan, readers, slot),
+        ScalarOp::Ascribe(_, None) => counted(plan, readers, step.src),
         _ => false,
     }
 }
 
-fn only_counted(plan: &Plan, slot: usize) -> bool {
-    only_readers(plan, slot, |index| match plan.steps[index].op {
+fn only_counted(plan: &Plan, readers: &Readers, slot: usize) -> bool {
+    readers.only(slot, |index| match plan.steps[index].op {
         ScalarOp::Text(TextOp::Length, _) => true,
-        ScalarOp::Ascribe(_, None) => only_counted(plan, index + 1),
+        ScalarOp::Ascribe(_, None) => only_counted(plan, readers, index + 1),
         _ => false,
     })
-}
-
-/// Whether a slot has readers, and all of them are such steps.
-fn only_readers(plan: &Plan, slot: usize, reader: impl Fn(usize) -> bool) -> bool {
-    let mut readers = plan
-        .steps
-        .iter()
-        .enumerate()
-        .filter(|(_, step)| {
-            flow::operands(step)
-                .chain(step.op.nested().iter().map(|block| block.result))
-                .any(|used| used == slot)
-        })
-        .map(|(index, _)| index)
-        .peekable();
-    !super::sequence::published(plan, slot) && readers.peek().is_some() && readers.all(reader)
 }

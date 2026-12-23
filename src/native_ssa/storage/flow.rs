@@ -1,5 +1,9 @@
 use super::*;
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    borrow::Cow,
+    cmp::Reverse,
+    collections::{BTreeSet, BinaryHeap},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Handle {
@@ -166,6 +170,12 @@ impl State {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Blocks visited by walks on this thread.
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct Flow<'a> {
     body: &'a Body,
     contracts: &'a [Option<&'a Contract>],
@@ -236,7 +246,7 @@ pub(super) fn walk(
     }
     let order = super::super::verify::reverse_postorder(body, function).expect("verified CFG");
     let mut rank = vec![0; order.len()];
-    for (position, block) in order.into_iter().enumerate() {
+    for (position, &block) in order.iter().enumerate() {
         rank[block] = position;
     }
     let mut predecessors = vec![0; body.blocks.len()];
@@ -247,9 +257,14 @@ pub(super) fn walk(
     }
     let mut states = vec![None; body.blocks.len()];
     states[0] = Some(entry);
-    let mut work = VecDeque::from([0]);
+    // Visit the earliest block in reverse postorder, so that every path into
+    // a block but the back edges of loops arrives before it is visited.
+    let mut work = BinaryHeap::from([Reverse(0)]);
     let mut queued = vec![false; body.blocks.len()];
-    while let Some(index) = work.pop_front() {
+    while let Some(Reverse(position)) = work.pop() {
+        let index = order[position];
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1);
         queued[index] = false;
         let block = &body.blocks[index];
         let id = BlockId(function, index);
@@ -279,18 +294,22 @@ pub(super) fn walk(
                 state.consume(root);
             }
         }
-        let mut enqueue = |target: BlockId, incoming: State| -> Result<(), StorageError> {
+        // A borrowed state passes on its owners alone.
+        let mut enqueue = |target: BlockId, incoming: Cow<'_, State>| {
             let changed = if let Some(current) = &mut states[target.1] {
                 current.join(&incoming, target, at)?
             } else {
-                states[target.1] = Some(incoming);
+                states[target.1] = Some(match incoming {
+                    Cow::Owned(state) => state,
+                    Cow::Borrowed(state) => state.owners_only(),
+                });
                 true
             };
             if changed && !queued[target.1] {
                 queued[target.1] = true;
-                work.push_back(target.1);
+                work.push(Reverse(rank[target.1]));
             }
-            Ok(())
+            Ok::<_, StorageError>(())
         };
         match terminator {
             Terminator::Return(_)
@@ -299,7 +318,7 @@ pub(super) fn walk(
             | Terminator::Resume => state.clean_exit(at)?,
             // Cleanup only releases owners, so nothing else has to agree
             // between the failures that share a block.
-            Terminator::Unwind { cleanup, .. } => enqueue(cleanup.target, state.owners_only())?,
+            Terminator::Unwind { cleanup, .. } => enqueue(cleanup.target, Cow::Borrowed(&state))?,
             Terminator::TryCall {
                 callee,
                 args,
@@ -323,15 +342,38 @@ pub(super) fn walk(
                     &body.blocks[success.1].params,
                     at,
                 )?;
-                enqueue(*success, state)?;
+                enqueue(*success, Cow::Owned(state))?;
             }
             Terminator::Jump(_) | Terminator::Branch(..) => {
                 let mut state = Some(state);
                 let last = terminator.edges().count() - 1;
                 for (arm, edge) in terminator.edges().enumerate() {
-                    let mut incoming = if flow.only_fails(edge.target) {
-                        state.as_ref().map(State::owners_only)
-                    } else if arm == last {
+                    let target = edge.target.1;
+                    let feedback = rank[target] <= rank[index];
+                    if flow.only_fails(edge.target) {
+                        let state = state.as_ref().expect("the last edge takes the state");
+                        flow.scratch(state, feedback, at)?;
+                        let term = &body.blocks[target].exit.as_ref().unwrap().term;
+                        // A failure that no other path enters is checked here,
+                        // and needs no copy of the state.
+                        let at = Location::block(edge.target);
+                        match (term, cleanup.as_deref_mut()) {
+                            _ if predecessors[target] > 1 => {
+                                enqueue(edge.target, Cow::Borrowed(state))?;
+                            }
+                            (Terminator::Unwind { cleanup, .. }, None) => {
+                                enqueue(cleanup.target, Cow::Borrowed(state))?;
+                            }
+                            (_, None) => state.clean_exit(at)?,
+                            (_, Some(schedule)) if cleanup::terminal(term) => {
+                                let order = state.order.as_deref().unwrap();
+                                schedule.end_block(at, &state.owners, order, term)?;
+                            }
+                            (_, Some(_)) => enqueue(edge.target, Cow::Borrowed(state))?,
+                        }
+                        continue;
+                    }
+                    let mut incoming = if arm == last {
                         state.take()
                     } else {
                         state.clone()
@@ -340,9 +382,8 @@ pub(super) fn walk(
                     if let Terminator::Branch(cond, ..) = *terminator {
                         flow.guard(&mut incoming, cond, arm == 0);
                     }
-                    let target = edge.target.1;
-                    flow.edge(&mut incoming, edge, rank[target] <= rank[index], at)?;
-                    enqueue(edge.target, incoming)?;
+                    flow.edge(&mut incoming, edge, feedback, at)?;
+                    enqueue(edge.target, Cow::Owned(incoming))?;
                 }
             }
         }
@@ -666,6 +707,18 @@ impl Flow<'_> {
         Ok(())
     }
 
+    /// Refuse an edge back to the head of a loop while scratch storage lives.
+    fn scratch(&self, state: &State, feedback: bool, at: Location) -> Result<(), StorageError> {
+        if feedback {
+            for (&root, &owner) in &state.owners {
+                if owner == Owner::Scratch {
+                    return Err(error(at, StorageProblem::ScratchBackedge(root)));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn edge(
         &self,
         state: &mut State,
@@ -695,13 +748,7 @@ impl Flow<'_> {
             }
             bindings.push((param, handle, owner));
         }
-        if feedback {
-            for (&root, &owner) in &state.owners {
-                if owner == Owner::Scratch {
-                    return Err(error(at, StorageProblem::ScratchBackedge(root)));
-                }
-            }
-        }
+        self.scratch(state, feedback, at)?;
         // Owners moved by one edge come last, in the order of its parameters,
         // so that paths which acquired them in different orders can meet. An
         // owner that no path moves was acquired before the paths parted. Order

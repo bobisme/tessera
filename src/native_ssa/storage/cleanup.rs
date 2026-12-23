@@ -1,7 +1,7 @@
 //! Insert infallible owner releases into typed SSA before code generation.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Owner scopes that end before a nonterminal block's terminator. Split an
 /// edge first when only one successor leaves the scope. All remaining owners
@@ -99,12 +99,13 @@ pub(crate) fn insert(
         calls: BTreeMap::new(),
         chains: BTreeMap::new(),
         live: 0,
-        unwinds: Vec::new(),
+        unwinds: BTreeMap::new(),
     };
     for (index, function) in module.functions.iter().enumerate() {
         if let Some(body) = &function.body {
             flow::walk(FunctionId(index), body, &resolved, Some(&mut schedule))
                 .map_err(LowerError::Storage)?;
+            schedule.number(FunctionId(index), body);
         }
     }
     let mut lowered = (*module).clone();
@@ -205,7 +206,7 @@ pub(super) struct Schedule<'a> {
     /// Owners live at the failures seen so far.
     live: usize,
     /// The link at which each failure block enters its function's chain.
-    unwinds: Vec<(BlockId, usize)>,
+    unwinds: BTreeMap<BlockId, usize>,
 }
 
 impl Schedule<'_> {
@@ -224,7 +225,9 @@ impl Schedule<'_> {
             }
         }
         if terminator.failure().is_some() && terminal(terminator) {
-            if order.is_empty() {
+            // Every path into a block has the same owners in the same order,
+            // so another visit would find the same link.
+            if order.is_empty() || self.unwinds.contains_key(&id) {
                 return Ok(());
             }
             self.live += order.len();
@@ -245,7 +248,7 @@ impl Schedule<'_> {
                 };
             }
             self.chains.insert(id.0, chain);
-            self.unwinds.push((id, link));
+            self.unwinds.insert(id, link);
             return Ok(());
         }
         let all = terminal(terminator);
@@ -257,6 +260,43 @@ impl Schedule<'_> {
             self.calls.insert(id, calls);
         }
         Ok(())
+    }
+
+    /// Number the links of a function by the first failure that needs them,
+    /// breadth first from the entry, so that the code does not depend on the
+    /// order in which blocks were visited.
+    fn number(&mut self, function: FunctionId, body: &Body) {
+        let Some(chain) = self.chains.get_mut(&function) else {
+            return;
+        };
+        let mut numbers = vec![0; chain.links.len() + 1];
+        let mut links = Vec::with_capacity(chain.links.len());
+        let mut seen = vec![false; body.blocks.len()];
+        seen[0] = true;
+        let mut blocks = VecDeque::from([0]);
+        while let Some(index) = blocks.pop_front() {
+            if let Some(entry) = self.unwinds.get_mut(&BlockId(function, index)) {
+                let mut fresh = Vec::new();
+                let mut link = *entry;
+                while link != 0 && numbers[link] == 0 {
+                    fresh.push(link);
+                    link = chain.links[link - 1].0;
+                }
+                for link in fresh.into_iter().rev() {
+                    let (older, value, helper) = chain.links[link - 1];
+                    links.push((numbers[older], value, helper));
+                    numbers[link] = links.len();
+                }
+                *entry = numbers[*entry];
+            }
+            let term = &body.blocks[index].exit.as_ref().unwrap().term;
+            for target in term.successors() {
+                if !std::mem::replace(&mut seen[target.1], true) {
+                    blocks.push_back(target.1);
+                }
+            }
+        }
+        chain.links = links;
     }
 
     /// The one admitted helper that releases this owner.

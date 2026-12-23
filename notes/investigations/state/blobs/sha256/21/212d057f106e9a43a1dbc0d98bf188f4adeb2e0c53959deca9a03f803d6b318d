@@ -1,0 +1,64 @@
+# tstat Cranelift build time, bn-2ppmm
+Release CLI, main at 64eeb997, one CPU, machine shared with other jobs (load 20 to 120).
+## First profile (baseline, 8689 samples of 1 ms CPU; inclusive, overlapping)
+storage::flow::walk 77%; lower_native 73.7%; cleanup::insert 59.3%; verify_storage 40.8%
+State::owners_only 17.3%; State::join 16.5%; Flow::edge 10.6%; parts::only_counted 9.3%
+## Block visits of one walk over tstat (13162 blocks when scheduling cleanup)
+before 252864 visits; earliest block first 19277 visits
+## Stage times of tstat, alternating CLIs, median (range) in ms, n=9
+main source 31 (29-196); lower_verify 5525 (4422-24633); object_emit 542 (463-1620); link_publish 39 (21-203); total 6228 (4999-26493) ms, n=9
+two source 45 (30-88); lower_verify 351 (300-969); object_emit 707 (470-1629); link_publish 26 (17-171); total 1152 (865-2726) ms, n=9
+three source 37 (29-45); lower_verify 313 (256-435); object_emit 641 (517-2027); link_publish 25 (18-235); total 1159 (854-2568) ms, n=9
+main = before; two = visiting order and reader index; three = also no state copies for failures
+## Growth before
+tstat          lower_verify   3917.4 ms  object_emit   442.0 ms  source   28.0 ms
+many-20        lower_verify      6.6 ms  object_emit    19.3 ms  source    1.3 ms
+many-40        lower_verify     19.5 ms  object_emit    49.5 ms  source    2.1 ms  x2.9 lower, x2.6 emit
+many-80        lower_verify     78.3 ms  object_emit   225.0 ms  source    3.7 ms  x4.0 lower, x4.5 emit
+many-160       lower_verify    334.4 ms  object_emit   906.1 ms  source    7.1 ms  x4.3 lower, x4.0 emit
+alive-20       lower_verify      4.0 ms  object_emit    11.7 ms  source    0.9 ms
+alive-40       lower_verify     13.5 ms  object_emit    42.9 ms  source    4.1 ms  x3.4 lower, x3.7 emit
+alive-80       lower_verify     47.7 ms  object_emit    71.9 ms  source    1.9 ms  x3.5 lower, x1.7 emit
+alive-160      lower_verify     87.3 ms  object_emit   278.9 ms  source    6.4 ms  x1.8 lower, x3.9 emit
+branch-20      lower_verify      4.6 ms  object_emit    23.9 ms  source    3.9 ms
+branch-40      lower_verify      9.9 ms  object_emit    32.6 ms  source    1.4 ms  x2.1 lower, x1.4 emit
+branch-80      lower_verify     28.6 ms  object_emit    68.3 ms  source    2.6 ms  x2.9 lower, x2.1 emit
+branch-160     lower_verify     93.6 ms  object_emit   177.3 ms  source    4.3 ms  x3.3 lower, x2.6 emit
+effects-20     lower_verify      3.1 ms  object_emit    10.4 ms  source   57.4 ms
+effects-40     lower_verify      7.4 ms  object_emit    37.7 ms  source   51.2 ms  x2.4 lower, x3.6 emit
+effects-80     lower_verify     21.4 ms  object_emit    59.6 ms  source   46.0 ms  x2.9 lower, x1.6 emit
+effects-160    lower_verify     72.8 ms  object_emit   189.4 ms  source   68.8 ms  x3.4 lower, x3.2 emit
+## Growth after (three)
+tstat          lower_verify    364.3 ms  object_emit   750.8 ms  source   46.3 ms
+many-20        lower_verify      5.0 ms  object_emit    19.7 ms  source    2.3 ms
+many-40        lower_verify     11.7 ms  object_emit    47.3 ms  source    1.9 ms  x2.4 lower, x2.4 emit
+many-80        lower_verify     46.6 ms  object_emit   149.6 ms  source    3.4 ms  x4.0 lower, x3.2 emit
+many-160       lower_verify    170.1 ms  object_emit   522.3 ms  source    6.5 ms  x3.6 lower, x3.5 emit
+alive-20       lower_verify      1.3 ms  object_emit     6.7 ms  source    0.5 ms
+alive-40       lower_verify      2.7 ms  object_emit    13.8 ms  source    0.7 ms  x2.0 lower, x2.1 emit
+alive-80       lower_verify      6.8 ms  object_emit    33.7 ms  source    1.0 ms  x2.5 lower, x2.4 emit
+alive-160      lower_verify     20.9 ms  object_emit    99.5 ms  source    1.7 ms  x3.1 lower, x3.0 emit
+branch-20      lower_verify      1.7 ms  object_emit     7.2 ms  source    0.6 ms
+branch-40      lower_verify      3.3 ms  object_emit    14.5 ms  source    0.8 ms  x2.0 lower, x2.0 emit
+branch-80      lower_verify      7.2 ms  object_emit    36.1 ms  source    1.3 ms  x2.2 lower, x2.5 emit
+branch-160     lower_verify     19.6 ms  object_emit   103.3 ms  source    2.3 ms  x2.7 lower, x2.9 emit
+effects-20     lower_verify      1.7 ms  object_emit     6.0 ms  source   23.7 ms
+effects-40     lower_verify      3.2 ms  object_emit    13.8 ms  source   25.5 ms  x1.9 lower, x2.3 emit
+effects-80     lower_verify      7.5 ms  object_emit    32.0 ms  source   24.2 ms  x2.4 lower, x2.3 emit
+effects-160    lower_verify     20.8 ms  object_emit    95.9 ms  source   25.4 ms  x2.8 lower, x3.0 emit
+plain-20       lower_verify      0.6 ms  object_emit     1.9 ms  source    0.4 ms
+plain-40       lower_verify      0.9 ms  object_emit     3.1 ms  source    0.7 ms  x1.5 lower, x1.7 emit
+plain-80       lower_verify      1.5 ms  object_emit     6.0 ms  source    0.9 ms  x1.7 lower, x1.9 emit
+plain-160      lower_verify      2.7 ms  object_emit    11.7 ms  source    1.4 ms  x1.8 lower, x1.9 emit
+## Emitted code, Cranelift: SSA dump, every loaded section, or refusal; main against three
+512 files
+  identical      (plain)              173
+  identical      --native-effects     28
+  identical      --native-fusion      173
+  identical      --native-snapshots   6
+  identical      --native-tasks       5
+  same refusal   (plain)              339
+  same refusal   --native-effects     484
+  same refusal   --native-fusion      339
+  same refusal   --native-snapshots   506
+  same refusal   --native-tasks       507

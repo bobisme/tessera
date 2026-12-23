@@ -355,7 +355,7 @@ pub(super) fn operation<'a>(
     };
     if let ScalarOp::Text(TextOp::Length, _) | ScalarOp::Ascribe(..) = step.op
         && values
-        && parts::counted(plan, step.src)
+        && parts::counted(plan, &layouts.readers, step.src)
     {
         // The split already gave the count.
         return Ok(Some(Operation::Alias));
@@ -365,7 +365,7 @@ pub(super) fn operation<'a>(
         && values
     {
         // Parts are already stored as their concatenation.
-        if parts::Parts::feeds(plan, step.src) {
+        if parts::Parts::feeds(plan, &layouts.readers, step.src) {
             return Ok(Some(Operation::Alias));
         }
         let Some(Cell::Row(_)) = layouts.cell(input) else {
@@ -449,7 +449,7 @@ pub(super) fn operation<'a>(
                 build(Helper::Words, Type::ROWS, module, contracts)?
             }
             (TextOp::SplitLiteral, [Some(separator), None])
-                if values && parts::counted(plan, index + 1) =>
+                if values && parts::counted(plan, &layouts.readers, index + 1) =>
             {
                 Some(Operation::CountPieces {
                     callee: TextHelper::SplitCount

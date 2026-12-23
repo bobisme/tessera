@@ -27,6 +27,7 @@ mod flat_launcher;
 mod layouts;
 mod lower;
 mod parts;
+mod readers;
 mod rows;
 mod sequence;
 mod sorting;
@@ -312,7 +313,7 @@ impl Plan {
         } else {
             aggregate::Leaves::Plain
         };
-        let layouts = layouts::Layouts::new(types, leaves);
+        let layouts = layouts::Layouts::new(self, types, leaves);
         let shape_of = |kind: &Kind| {
             if with_sequence && sequence::is_span(kind, with_tables) {
                 Ok(Shape::Leaf(sequence::BUFFER))
@@ -522,7 +523,7 @@ impl Plan {
             .collect();
         let joined = if with_values {
             let rows = |kind: &Kind| matches!(layouts.cell(kind), Some(sequence::Cell::Row(_)));
-            parts::Joined::new(self, rows)
+            parts::Joined::new(self, &layouts.readers, rows)
         } else {
             parts::Joined::default()
         };
@@ -578,7 +579,7 @@ impl Plan {
                     Shape::Leaf(sequence::BUFFER)
                 } else if let Some(parts) = &concat {
                     shape_of(parts.kind).map_err(refuse)?
-                } else if with_values && parts::counted(self, index + 1) {
+                } else if with_values && parts::counted(self, &layouts.readers, index + 1) {
                     Shape::Leaf(Type::I64)
                 } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?

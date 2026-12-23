@@ -4,9 +4,10 @@
 //! agrees, so a value never changes its collection type without the storage
 //! under it being the same.
 use super::{
-    super::LinkedTypes,
+    super::{LinkedTypes, Plan},
     Kind, Type,
     aggregate::{Lane, Leaves, Shape},
+    readers::Readers,
     rows,
     sequence::{self, Cell},
     tables,
@@ -36,14 +37,17 @@ pub(super) struct Layouts<'a> {
     types: &'a LinkedTypes,
     leaves: Leaves,
     items: RefCell<Vec<(Kind, Slot)>>,
+    /// The readers of each slot, which decide how a nested value is stored.
+    pub(super) readers: Readers,
 }
 
 impl<'a> Layouts<'a> {
-    pub(super) fn new(types: &'a LinkedTypes, leaves: Leaves) -> Self {
+    pub(super) fn new(plan: &Plan, types: &'a LinkedTypes, leaves: Leaves) -> Self {
         Self {
             types,
             leaves,
             items: RefCell::default(),
+            readers: Readers::new(plan),
         }
     }
 

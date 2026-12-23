@@ -274,7 +274,8 @@ fn branch_specific_cleanup_and_owned_join() {
     f.body(id).blocks[1].instructions.remove(0);
     let err = f.verify().unwrap_err();
     assert_eq!(err.kind, StorageProblem::JoinOwners(BlockId(id, 3)));
-    assert_eq!(err.location.block, Some(BlockId(id, 2)));
+    // The path that arrives second is named.
+    assert_eq!(err.location.block, Some(BlockId(id, 1)));
 }
 
 #[test]
@@ -1134,4 +1135,41 @@ fn an_older_owner_dominates_a_loop_that_leaves_it_alone() {
             }
         }
     }
+}
+
+/// Arms of different lengths that disagree about a value change the state at
+/// every join. A walk that reaches a join by its short arm first would repeat
+/// everything after it, for each join before it.
+#[test]
+fn a_walk_visits_each_block_once_without_loops() {
+    let mut f = Fixture::default();
+    let id = f.declare(
+        "joins",
+        vec![Type::BOOL],
+        vec![],
+        vec![Param::Scalar],
+        vec![],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let mut block = b.entry();
+            let condition = b.params(block)?[0];
+            for _ in 0..30 {
+                let empty = one(b, block, Op::EmptyText)?;
+                let text = one(b, block, Op::Text("a".into()))?;
+                let long = b.block(&[], plain())?;
+                let join = b.block(&[Type::TEXT], plain())?;
+                let [short, other] = [Edge::new(join, [empty]), Edge::new(long, [])];
+                end(b, block, Terminator::Branch(condition, short, other))?;
+                end(b, long, Terminator::Jump(Edge::new(join, [text])))?;
+                block = join;
+            }
+            end(b, block, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let before = flow::VISITS.get();
+    f.verify().unwrap();
+    let blocks = f.body(id).blocks.len();
+    assert_eq!(flow::VISITS.get() - before, blocks);
 }

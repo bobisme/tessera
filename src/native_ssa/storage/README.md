@@ -19,7 +19,8 @@ For a defined function the verifier checks
 owned results against all returns; it verifies loans by checking the body and
 each call. Alias checks include call arguments that refer to the same root.
 
-The worklist follows both branch arms. An edge moves each owned argument into
+The worklist follows both branch arms, and takes the earliest block in reverse
+postorder first, so that a block outside loops is visited once. An edge moves each owned argument into
 its corresponding parameter exactly once, with parameters assigned in
 parallel. Incoming paths must agree on the live obligations after rebinding;
 borrow and bounds facts have to hold on every incoming path. Every cycle
