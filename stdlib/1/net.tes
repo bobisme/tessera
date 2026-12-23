@@ -1,3 +1,6 @@
+use super.seq as seq
+use super.text as text
+
 ## Resolve an explicitly granted host and port using the bound transport.
 pub resolve(host, port) : String × Int → Result (Seq String) IOError ← ?
 
@@ -18,3 +21,39 @@ pub write(connection, bytes) : NetHandle × Bytes → Result Unit IOError ← ?
 
 ## Close a socket or abandon a pending HTTP response.
 pub close(handle) : NetHandle → Result Unit IOError ← ?
+
+## Whether text is an IPv4 address: four numbers from 0 to 255 without
+## leading zeros.
+pub isIPv4(address: String) → Bool ←
+  parts ← text.splitOn(address, ".")
+  length(parts) = 4 and seq.all(isOctet, parts)
+
+isOctet(part: String) → Bool ←
+  digits ← seq.all(text.isDigit, toRunes(part))
+  match length(part)
+    1 → digits
+    2 → digits and part[0] ≠ '0'
+    3 → digits and part[0] ≠ '0' and part ≤ "255"
+    _ → false
+
+## Whether text is an IPv6 address, which can be shortened with one "::" and
+## can end in an IPv4 address. A zone such as "%eth0" is not accepted.
+pub isIPv6(address: String) → Bool ←
+  match text.splitOn(address, "::")
+    [whole] → groupCount(whole, true) = 8
+    [left, right] → 0 ≤ groupCount(left, false) + groupCount(right, true) ≤ 7
+    _ → false
+
+# How many groups of 16 bits a part has. A wrong part makes the sum negative.
+groupCount(part: String, last: Bool) → Int ←
+  groups ← if part = "" then [] else text.splitOn(part, ":")
+  dotted ← last and length(groups) > 0 and isIPv4(groups[length(groups) - 1])
+  plain ← if dotted then seq.dropLast(1, groups) else groups
+  if seq.all(isGroup, plain) then length(plain) + (if dotted then 2 else 0) else -100
+
+isGroup(group: String) → Bool ← 1 ≤ length(group) ≤ 4 and seq.all(isHexDigit, toRunes(group))
+
+isHexDigit(rune: Rune) → Bool ← '0' ≤ rune ≤ '9' or 'a' ≤ rune ≤ 'f' or 'A' ≤ rune ≤ 'F'
+
+## Whether text is an IPv4 or IPv6 address.
+pub isAddress(address: String) → Bool ← isIPv4(address) or isIPv6(address)

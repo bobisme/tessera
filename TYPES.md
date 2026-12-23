@@ -356,10 +356,11 @@ operation that accepts it, such as `filter` for vectors.
 
 Numbers of the same kind, runes and strings are ordered; tuples of
 ordered components are lexicographic. `sort(xs)` orders a sequence of
-these elements. For records, supply a parallel sequence or vector of
-comparable keys: `sortBy(keys, xs)` (also `xs → sortBy(keys)`) preserves
-the original order of tied items and checks that there is one key per
-item. Tuples can serve as multi-part sort keys.
+these elements. For records, give a function that returns a comparable key:
+`sortBy(row ↦ row.name, rows)`, or `rows → sortBy(row ↦ row.name)`. Tied items
+keep their order. Tuples can serve as multi-part keys, as in
+`row ↦ (0 - row.score, row.name)`. The first argument can also be a parallel
+sequence or vector with one key per item.
 
 `distinct(xs)` keeps the first occurrence of each key in a sequence or
 vector. Hashable keys are integers (including integer refinements),

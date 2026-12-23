@@ -3472,8 +3472,10 @@ impl<'a> Parser<'a> {
                 );
             }
             if let Some(op) = TextOp::named(name) {
-                if matches!(op, TextOp::Filter) && matches!(args[0].0, Operand::Function(_)) {
-                    return self.filter_by(args, site, start);
+                if matches!(op, TextOp::Filter | TextOp::SortBy)
+                    && matches!(args[0].0, Operand::Function(_))
+                {
+                    return self.select_by(op, args, site, start);
                 }
                 let mut operands = args
                     .into_iter()
@@ -3500,15 +3502,17 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// `filter(keep, xs)` calls `keep` on each item to make the mask.
-    fn filter_by(
+    /// `filter(keep, xs)` calls `keep` on each item to make the mask, and
+    /// `sortBy(key, xs)` calls `key` on each item to make the keys.
+    fn select_by(
         &mut self,
+        op: TextOp,
         args: Vec<Actual>,
         site: SourceSpan,
         start: usize,
     ) -> Result<Operand, String> {
         let [(keep, at), (items, items_at)]: [Actual; 2] =
-            args.try_into().ok().expect("filter takes two arguments");
+            args.try_into().ok().expect("two arguments");
         let items = self.scalar_value(items, &items_at)?;
         let mut item = Operand::Slot(0);
         let body = self.lazy_block(|p| {
@@ -3520,9 +3524,8 @@ impl<'a> Parser<'a> {
             body,
             parallel: false,
         };
-        let mask = self.scalar(items, map, at)?.slot(site.line)?;
-        let filter = ScalarOp::Text(TextOp::Filter, [Some(mask), None]);
-        self.scalar(items, filter, site)
+        let made = self.scalar(items, map, at)?.slot(site.line)?;
+        self.scalar(items, ScalarOp::Text(op, [Some(made), None]), site)
     }
 
     fn task_call(

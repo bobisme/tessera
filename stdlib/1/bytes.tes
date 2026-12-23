@@ -117,6 +117,52 @@ readDigit(source, direction, state) : Bytes × Int × IntStep → IntStep ←
   at ← state.at + direction
   ⟨at: at ∥ value: state.value × 256 + toInt(source[at])⟩
 
+# The last byte must hold what is left of the number, or `toByte` fails.
+writeInt(value: Int, width: Int, little: Bool, signed: Bool) → Bytes ←
+  made ← map(at ↦ byteAt(value, at, at = width - 1, signed), upTo(width, [0, 0, 0, 0, 0, 0, 0, 0]))
+  bytePack(if little then made else reverse(made))
+
+byteAt(value: Int, at: Int, last: Bool, signed: Bool) → Byte ←
+  rest ← iterate(left ↦ floorQuotient(left, 256), at, value)
+  held ← match ()
+    _ if not(last) → rest - floorQuotient(rest, 256) × 256
+    _ if signed and rest < 0 → if rest < -128 then -1 else rest + 256
+    _ if signed and rest > 127 → -1
+    _ → rest
+  toByte(held)
+
+floorQuotient(value: Int, by: Int) → Int ←
+  near ← quotient(value, by)
+  if near × by > value then near - 1 else near
+
+## Write a whole number in 2, 4 or 8 bytes, the inverse of the functions that
+## read one. Fails if the number does not fit.
+pub writeU16LE(value: Int) → Bytes ← writeInt(value, 2, true, false)
+pub writeU16BE(value: Int) → Bytes ← writeInt(value, 2, false, false)
+pub writeI16LE(value: Int) → Bytes ← writeInt(value, 2, true, true)
+pub writeI16BE(value: Int) → Bytes ← writeInt(value, 2, false, true)
+pub writeU32LE(value: Int) → Bytes ← writeInt(value, 4, true, false)
+pub writeU32BE(value: Int) → Bytes ← writeInt(value, 4, false, false)
+pub writeI32LE(value: Int) → Bytes ← writeInt(value, 4, true, true)
+pub writeI32BE(value: Int) → Bytes ← writeInt(value, 4, false, true)
+pub writeI64LE(value: Int) → Bytes ← writeInt(value, 8, true, true)
+pub writeI64BE(value: Int) → Bytes ← writeInt(value, 8, false, true)
+
+## Two lowercase hexadecimal digits for each byte.
+pub toHex(input: Bytes) → String ←
+  fromRunes(concatSeq(map(byte ↦ ["0123456789abcdef"[quotient(toInt(byte), 16)], "0123456789abcdef"[toInt(byte) - quotient(toInt(byte), 16) × 16]], byteUnpack(input))))
+
+## The bytes that hexadecimal digits of either case stand for, or None if the
+## text has another character or an odd length.
+pub fromHex(text: String) → Option Bytes ←
+  match runeIds("0123456789abcdefABCDEF", text)
+    Ok(ids) if length(ids) = quotient(length(ids), 2) × 2 → Some(bytePack(map(at ↦ toByte(hexValue(ids[2 × at]) × 16 + hexValue(ids[2 × at + 1])), upTo(quotient(length(ids), 2), ids))))
+    _ → None()
+
+hexValue(id: Int) → Int ← if id > 15 then id - 6 else id
+
+upTo(count: Int, ids: Seq Int) → Seq Int ← scan((index, _) ↦ index + 1, -1, slice(0, count, ids))
+
 # The private kernels keep the bytes of every chunk so far in StoredFragments.
 type Fragments ← NoFragments | StoredFragments(Bytes)
 pub opaque type Builder ← ByteBuilder(BuilderData)

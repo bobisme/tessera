@@ -1138,6 +1138,9 @@ read failure from a write failure.
 | `orElse(option, other)` | The first option if it has a value, otherwise the second. Both are evaluated. |
 | `okOr(option, error)` | A `Result`, so that `okOr(row.name, MissingName)?` returns early for `None`. |
 | `toOption(result)` | `Some` for `Ok`, and `None` for any `Err`. |
+| `keepIf(test, option)` | The option if its value passes, otherwise `None`. |
+| `firstSome(options)` | The first `Some` in a sequence. |
+| `isSome(option)` | Whether there is a value. |
 
 Use `std.error.context` when the caller only needs to report the error. It
 turns any error into text that keeps the cause, so results with different
@@ -3110,6 +3113,14 @@ failure.
 | `findMap(mapper, xs)` | The first `Some` that `mapper` returns, or `None`. |
 | `chunkBy(key, xs)` | Neighboring items with the same key, as `(key, items)`. Splits text into runs: `seq.chunkBy(kindOf, toRunes(text))`. |
 | `takeWhile(test, xs)` / `dropWhile(test, xs)` | The items before, or from, the first that does not pass. `countWhile` returns how many there are. |
+| `distinctBy(key, xs)` | The items with a key that no earlier item has. |
+| `minBy(key, xs)` / `maxBy(key, xs)` | The first item with the smallest or largest key, or `None`. |
+| `count(test, xs)` | How many items pass. |
+| `indexOf(value, xs)` / `findIndex(test, xs)` | The offset of the first equal or passing item, or `None`. |
+| `dropLast(count, xs)` / `takeLast(count, xs)` | All but the last items, or only those. |
+| `update(index, mapper, xs)` / `removeAt(index, xs)` | A new sequence with one item changed or left out, or `None` for an invalid offset. |
+| `enumerate(xs)` / `unzip(pairs)` | Pairs of offset and item; a pair of sequences from pairs. |
+| `repeat(count, item)` | `count` copies of an item. |
 | `range(start, end)` | The Ints from `start` up to but not including `end`. |
 | `concat(parts)` | Joins `Seq (Seq T)` or `Seq Bytes` in outer then inner order, dropping empty parts. |
 | `append(left, right)` | Joins two sequences, left before right. |
@@ -3129,6 +3140,9 @@ Interleaving with an empty input returns the other input's items.
 | `mapUpdate(key, update, table)` | Calls `update` once with the current `Option`. `Some(value)` inserts or replaces; `None` removes. Replacement keeps its position; a new key appends. |
 | `mapValues(mapper, table)` | Applies `mapper` to every value and keeps the keys in order. |
 | `mapKeys(mapper, table)` | Applies `mapper` to every key. If two keys become equal, the later value wins. |
+| `keysOf(table)` / `valuesOf(table)` | The keys, or the values, in the order of the map. |
+| `mapFilter(test, table)` | The entries for which `test(key, value)` is true. |
+| `setUnion(left, right)` / `setIntersection(left, right)` / `setDifference(left, right)` | Combine two sets, in the order of the left. |
 | `mapMerge(left, right)` | A shared key takes the right value at the left position. New right keys append in right order. An empty map on either side preserves the other map's entries. |
 | `multimapFromEntries(entries)` | Returns `Map K (Seq V)`. Keys follow first appearance and each group keeps every value in input order, including duplicates. |
 | `groupBy(keyOf, xs)` | Computes one key per item in input order, then groups the items as a multimap. |
@@ -4170,10 +4184,15 @@ normalization data.
 | Operation | Semantics |
 |---|---|
 | `lower(text)` | Apply full default Unicode lowercase mapping in context, without locale tailoring or normalization. |
+| `upper(text)` | The same for uppercase. `"ß"` becomes `"SS"`. |
+| `trimStart(text)` / `trimEnd(text)` / `isBlank(text)` | Trim one side only; whether nothing but white space is left. |
 | `trim(text)` | Remove leading and trailing Unicode `White_Space`. Interior whitespace, the BOM and zero-width space are preserved. |
 | `find(text, needle)` | Return the first exact match as `Some` with a source-relative, half-open `ByteSpan`, or `None`. The empty needle matches at `0..0`. |
 | `startsWith(text, prefix)` / `endsWith(text, suffix)` / `contains(text, needle)` | Whether the text begins with, ends with or contains the other exactly. |
 | `removePrefix(text, prefix)` / `removeSuffix(text, suffix)` | The text without it, or unchanged if it is not there. |
+| `stripPrefix(text, prefix)` / `stripSuffix(text, suffix)` | `Some` of the text without it, or `None` if it is not there. |
+| `lines(text)` | The lines without `\n` or `\r\n`. |
+| `repeat(text, count)` | `count` copies of the text. |
 | `cut(text, separator)` / `cutLast(text, separator)` | `Some((before, after))` around the first or last match, or `None`. |
 | `span(test, text)` | The longest start whose runes all pass, and the rest. |
 | `splitOn(text, separator)` | The `Seq String` of pieces between exact matches, including empty ones. An empty separator matches at both ends and between runes. |
@@ -4183,7 +4202,10 @@ normalization data.
 | `replace(capacity, text, needle, replacement)` | As `replaceAll`, but returns an error if the result would exceed `capacity` UTF-8 bytes. Replace all matches using the same rules as `split`. Do not search inserted text. Empty replacement deletes matches. The empty needle is rejected before checking capacity. |
 | `normalize(text, form)` | `NFC`/`NFD` use canonical mappings; `NFKC`/`NFKD` also apply compatibility mappings. The `C` forms compose, and the `D` forms decompose. Import these constructors from `std.text` or qualify them. |
 | `formatFixed(value, places)` | Write a Real with 0 to 15 decimals, like Python's `{:.2f}`. Rounds the exact value, ties to even. |
-| `padStart(text, width, fill)` | Repeat a rune before the text until it has `width` scalars. |
+| `padStart(text, width, fill)` / `padEnd(text, width, fill)` | Repeat a rune before or after the text until it has `width` scalars. |
+| `isDigit(rune)` / `isLetter(rune)` / `isUpper(rune)` / `isLower(rune)` / `isSpace(rune)` | `isDigit` means 0 to 9. The others include all scripts. |
+| `toUtf16(text)` | The UTF-16 units, as in Java and JavaScript. |
+| `parseIntBase(text, base)` / `formatIntBase(value, base)` | Read and write a whole number in a base from 2 to 36. |
 | `codePoint(rune)`, `fromCodePoint(code)` | Convert between a rune and its Unicode number. `fromCodePoint` returns `None` for surrogates and numbers outside Unicode. |
 
 When exact text is not enough, `std.regex` searches with a regular expression.
@@ -4197,6 +4219,7 @@ The text comes first, then the pattern:
 | `replace(text, pattern, new)` | Puts `new` in place of every match, exactly as written: `$1` has no meaning in it. |
 | `replaceWith(text, pattern, function)` | Puts the result of `function` in place of every `Match`. |
 | `split(text, pattern)` | The pieces between the matches, including empty ones. |
+| `escape(text)` | A pattern that matches the text exactly, to put inside another one. |
 | `group(found, number)` | The text of a group in parentheses, counted from 1; empty if it did not take part. |
 
 A `Match` has its `text`, its `start` and `end` in bytes, and its `groups` as
@@ -4223,9 +4246,26 @@ Whole-number arithmetic on Reals is in `std.math`: `floor`, `ceiling`,
 `truncate` and `round` return an Int, and `round` sends ties to the even
 number. `remainder(a, b)` has the sign of `a`, like `%` in Rust, C and Java;
 `modulo(a, b)` has the sign of `b`, like `%` in Python. `abs`, `sign`, `min`,
-`max` and `clamp(x, low, high)` work on single numbers. `abs`, `sign` and
+`max` and `clamp(x, low, high)` work on single numbers. `gcd(a, b)` and
+`powerInt(base, exponent)` work on whole numbers. `abs`, `sign` and
 `seq.take` share a name with a built-in array operation, so write `math.abs(x)`
 after `use std.math as math`.
+
+`std.bits` has `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shiftLeft`, `shiftRight`
+and `countOnes` for whole numbers as 64 bits in two's complement. `shiftLeft`
+fails if the result does not fit; mask with `bitAnd` first to drop high bits.
+`shiftRight` keeps the sign. `std.bytes` writes whole numbers with
+`writeU16BE(n)` and the like, one for each function that reads them, and fails
+if the number does not fit. `bytes.toHex` and `bytes.fromHex` convert to and from
+hexadecimal text.
+
+`std.path` also handles paths that are plain text, the same on every system and
+without looking at files: `joinText(["/a/b", "../c"])` is `"/a/c"`. See also
+`normalizeText`, `baseName`, `directoryName` and `extension`. `net.isIPv4`,
+`net.isIPv6` and `net.isAddress` test the form of an address.
+
+Native builds refuse `upper`, the rune tests other than `isDigit`, and `bitAnd`,
+`bitOr`, `bitXor` and `countOnes` for now.
 
 Exact matches compare scalars without case folding or normalization, and
 can start or end inside an extended grapheme cluster. `length` and the
@@ -4262,9 +4302,9 @@ it first if it may have spaces.
 | Function | Accepts | Result |
 |---|---|---|
 | `parseInt` | `[+-]?[0-9]+` | `Int`. Values outside 64 bits return `OutOfRange`. |
-| `parseReal` | `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?` | The nearest `Real`, ties to even. Values that round past the largest `Real` return `OutOfRange`. Very small ones round to zero. |
+| `parseReal` | `[+-]?([0-9]+(.[0-9]*)?\|.[0-9]+)([eE][+-]?[0-9]+)?` | The nearest `Real`, ties to even. Values that round past the largest `Real` return `OutOfRange`. Very small ones round to zero. |
 
-`inf`, `nan`, `.5`, `5.`, digit separators and non-ASCII digits are errors.
+`.5` and `5.` are numbers. `inf`, `nan`, digit separators and non-ASCII digits are errors.
 `offset` counts UTF-8 bytes. `ExpectedDigit` and `ExpectedEnd` point at the
 first character that doesn't fit, and `OutOfRange` at the start of the number.
 `parseReal(f"{x}")` returns exactly `x`. For JSON numbers, use

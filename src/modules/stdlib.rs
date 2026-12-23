@@ -25,13 +25,14 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 43] = [
+const SOURCES: [(&str, &str, usize); 44] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
         include_str!("../../stdlib/1/array/reductions.tes"),
         0,
     ),
+    ("bits.tes", include_str!("../../stdlib/1/bits.tes"), 0),
     ("bytes.tes", include_str!("../../stdlib/1/bytes.tes"), 6),
     ("cli.tes", include_str!("../../stdlib/1/cli.tes"), 0),
     (
@@ -175,6 +176,8 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         Some("text.tes") => matches!(
             name,
             "unicodeLower"
+                | "unicodeUpper"
+                | "unicodeIs"
                 | "unicodeWords"
                 | "unicodeWordFrequencies"
                 | "unicodeTrim"
@@ -187,7 +190,10 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "unicodeJoinLiteral"
                 | "realFromDecimal"
         ),
-        Some("bytes.tes") => crate::composite::scalars::ByteOp::named(name).is_some(),
+        Some("bits.tes") => name == "intAnd",
+        Some("bytes.tes") => {
+            name == "concatSeq" || crate::composite::scalars::ByteOp::named(name).is_some()
+        }
         Some("json.tes") => {
             name == "unicodeJoinLiteral" || crate::composite::scalars::JsonOp::named(name).is_some()
         }

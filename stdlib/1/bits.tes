@@ -1,0 +1,33 @@
+use super.math (powerInt)
+
+## Whole numbers as 64 bits in two's complement: -1 has all bits set.
+## The bits that are set in both.
+pub bitAnd(a: Int, b: Int) → Int ← intAnd(a, b)
+
+## The bits that are set in at least one.
+pub bitOr(a: Int, b: Int) → Int ← a + (b - intAnd(a, b))
+
+## The bits that are set in exactly one.
+pub bitXor(a: Int, b: Int) → Int ← intAnd(a, bitNot(b)) + intAnd(bitNot(a), b)
+
+## Every bit reversed.
+pub bitNot(a: Int) → Int ← -1 - a
+
+## Move the bits up by 0 to 63 places. Fails if the result does not fit; use
+## `bitAnd` first to drop the high bits.
+pub shiftLeft(a: Int, places: Int) → Int ←
+  if places = 63 and a = -1 then -9223372036854775808 else a × powerInt(2, if a = 0 then 0 else places)
+
+## Move the bits down by 0 to 63 places, keeping the sign, as `>>` in Java and
+## Python: `shiftRight(-1, 1)` is -1.
+pub shiftRight(a: Int, places: Int) → Int ←
+  if places = 63 then (if a < 0 then -1 else 0) else halved(a, powerInt(2, places))
+
+halved(a: Int, by: Int) → Int ←
+  near ← quotient(a, by)
+  if near × by > a then near - 1 else near
+
+## How many bits are set.
+pub countOnes(a: Int) → Int ← length(filter(at ↦ intAnd(shiftRight(a, at), 1) = 1, places()))
+
+places() → Seq Int ← scan((at, _) ↦ at + 1, -1, toRunes("0123456789012345678901234567890123456789012345678901234567890123"))

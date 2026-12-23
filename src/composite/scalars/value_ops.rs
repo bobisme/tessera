@@ -401,30 +401,31 @@ pub(super) fn real_from_decimal(text: &str) -> Scalar {
     Scalar::Option(finite.map(|x| Scalar::Real(x).into()))
 }
 
-/// Whether a text is `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`. Rust also reads
-/// `1.`, `.5` and names such as `inf`. The native `utf8_v1.rs` has a copy.
+/// Whether a text is `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?`. Rust also reads
+/// names such as `inf`. The native `utf8_v1.rs` has a copy.
 fn is_decimal(text: &[u8]) -> bool {
-    fn digits(text: &[u8]) -> Option<&[u8]> {
+    /// How many digits the text starts with, and the rest.
+    fn digits(text: &[u8]) -> (usize, &[u8]) {
         let count = text.iter().take_while(|b| b.is_ascii_digit()).count();
-        (count > 0).then(|| &text[count..])
+        (count, &text[count..])
     }
-    fn signed(text: &[u8]) -> Option<&[u8]> {
-        digits(match text {
+    fn unsigned(text: &[u8]) -> &[u8] {
+        match text {
             [b'+' | b'-', rest @ ..] => rest,
             _ => text,
-        })
-    }
-    fn end(text: &[u8]) -> Option<&[u8]> {
-        let mut rest = signed(text)?;
-        if let [b'.', fraction @ ..] = rest {
-            rest = digits(fraction)?;
         }
-        if let [b'e' | b'E', exponent @ ..] = rest {
-            rest = signed(exponent)?;
-        }
-        Some(rest)
     }
-    end(text).is_some_and(<[u8]>::is_empty)
+    let (mut count, mut rest) = digits(unsigned(text));
+    if let [b'.', fraction @ ..] = rest {
+        let (more, after) = digits(fraction);
+        (count, rest) = (count + more, after);
+    }
+    let mut valid = count > 0;
+    if let [b'e' | b'E', exponent @ ..] = rest {
+        (count, rest) = digits(unsigned(exponent));
+        valid &= count > 0;
+    }
+    valid && rest.is_empty()
 }
 
 pub(super) fn split_literal(text: &Arc<str>, separator: &str) -> Scalar {

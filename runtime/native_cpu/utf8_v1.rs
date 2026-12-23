@@ -226,30 +226,31 @@ pub unsafe extern "C" fn nc_utf8_trim_v1(args: *const u64, out: *mut u64, _: *mu
     unsafe { write(out, result) }
 }
 
-/// Whether a text is `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`, as in the
+/// Whether a text is `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?`, as in the
 /// interpreter's `value_ops.rs`.
 fn is_decimal(text: &[u8]) -> bool {
-    fn digits(text: &[u8]) -> Option<&[u8]> {
+    /// How many digits the text starts with, and the rest.
+    fn digits(text: &[u8]) -> (usize, &[u8]) {
         let count = text.iter().take_while(|b| b.is_ascii_digit()).count();
-        (count > 0).then(|| &text[count..])
+        (count, &text[count..])
     }
-    fn signed(text: &[u8]) -> Option<&[u8]> {
-        digits(match text {
+    fn unsigned(text: &[u8]) -> &[u8] {
+        match text {
             [b'+' | b'-', rest @ ..] => rest,
             _ => text,
-        })
-    }
-    fn end(text: &[u8]) -> Option<&[u8]> {
-        let mut rest = signed(text)?;
-        if let [b'.', fraction @ ..] = rest {
-            rest = digits(fraction)?;
         }
-        if let [b'e' | b'E', exponent @ ..] = rest {
-            rest = signed(exponent)?;
-        }
-        Some(rest)
     }
-    end(text).is_some_and(<[u8]>::is_empty)
+    let (mut count, mut rest) = digits(unsigned(text));
+    if let [b'.', fraction @ ..] = rest {
+        let (more, after) = digits(fraction);
+        (count, rest) = (count + more, after);
+    }
+    let mut valid = count > 0;
+    if let [b'e' | b'E', exponent @ ..] = rest {
+        (count, rest) = digits(unsigned(exponent));
+        valid &= count > 0;
+    }
+    valid && rest.is_empty()
 }
 
 /// The nearest binary64 to a decimal spelling. Status one is any other text or

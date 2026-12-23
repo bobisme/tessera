@@ -1,3 +1,6 @@
+use super.seq as seq
+use super.text as text
+
 ## Convert text to a path using the platform's native representation.
 pub fromText(text) : String → Path ← ?
 
@@ -9,3 +12,51 @@ pub join(base, child) : Path × Path → Result Path IOError ← ?
 
 ## Render a path for display, replacing invalid text.
 pub display(path) : Path → String ← ?
+
+## Join parts of a path that is text, with "/" between them, and resolve "."
+## and "..": `joinText(["/a/b", "../c"])` is "/a/c". The same on every system.
+pub joinText(parts: Seq String) → String ← normalizeText(text.joinWith("/", filter(part ↦ part ≠ "", parts)))
+
+## Resolve ".", ".." and repeated "/" in a path that is text, without looking
+## at files. A "/" at the end stays. The empty path becomes ".".
+pub normalizeText(path: String) → String ←
+  rooted ← text.startsWith(path, "/")
+  kept ← fold((made, part) ↦ addPart(rooted, made, part), [], text.splitOn(path, "/"))
+  body ← text.joinWith("/", kept)
+  tail ← if text.endsWith(path, "/") and length(kept) > 0 then "/" else ""
+  match ()
+    _ if rooted → f"/{body}{tail}"
+    _ if body = "" → if tail = "" and text.endsWith(path, "/") then "./" else "."
+    _ → f"{body}{tail}"
+
+addPart(rooted: Bool, made: Seq String, part: String) → Seq String ←
+  match part
+    "" → made
+    "." → made
+    ".." if length(made) > 0 and made[length(made) - 1] ≠ ".." → slice(0, length(made) - 1, made)
+    ".." if rooted → made
+    _ → seq.append(made, [part])
+
+## The last part of a path that is text: "c.txt" for "/a/b/c.txt".
+pub baseName(path: String) → String ←
+  match text.cutLast(trimSlashes(path), "/")
+    Some((_, name)) → name
+    None → trimSlashes(path)
+
+## A path that is text without its last part: "/a/b" for "/a/b/c.txt", and "."
+## if there is only one part.
+pub directoryName(path: String) → String ←
+  match text.cutLast(trimSlashes(path), "/")
+    Some((before, _)) → if trimSlashes(before) = "" then "/" else trimSlashes(before)
+    None → if text.startsWith(path, "/") then "/" else "."
+
+trimSlashes(path: String) → String ←
+  runes ← toRunes(path)
+  slice(0, length(runes) - seq.countWhile(rune ↦ rune = '/', reverse(runes)), path)
+
+## The extension of the last part with its dot, or "": ".gz" for "a.tar.gz".
+## A dot at the start of the name does not count, so ".profile" has none.
+pub extension(path: String) → String ←
+  match text.cutLast(baseName(path), ".")
+    Some((name, rest)) if name ≠ "" → f".{rest}"
+    _ → ""

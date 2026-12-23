@@ -32,6 +32,21 @@ pub remainder(a, b) : Int × Int → Int ←
   # The quotient of the smallest Int and -1 does not fit.
   if b = -1 then 0 else a - quotient(a, b) × b
 
+## The largest whole number that divides both. `gcd(0, 0)` is 0.
+pub gcd(a: Int, b: Int) → Int ←
+  # Euclid's method needs at most 91 steps for numbers of 64 bits.
+  found ← iterate(((x, y)) ↦ if y = 0 then (x, y) else (y, remainder(x, y)), 92, (a, b)).0
+  if found < 0 then 0 - found else found
+
+## A whole number to a whole power: `powerInt(2, 10)` is 1024. Fails if the
+## exponent is negative or the result does not fit in 64 bits.
+pub powerInt(base: Int, exponent: Int) → Int ←
+  match ()
+    _ if exponent < 0 → quotient(1, 0)
+    _ if base = 0 or base = 1 → if exponent = 0 then 1 else base
+    _ if base = -1 → if remainder(exponent, 2) = 0 then 1 else -1
+    _ → iterate(made ↦ made × base, exponent, 1)
+
 ## The remainder with the sign of `b`, as in Python: `modulo(-7, 3)` is 2.
 ## Use it to wrap an index or a clock. Fails if `b` is zero.
 pub modulo(a, b) : Int × Int → Int ←

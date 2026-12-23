@@ -157,3 +157,52 @@ offsets(count: Int) → Seq Int ←
 doubled(known: Seq Int, count: Int) → Seq Int ←
   size ← length(known)
   if size ≥ count then known else append(known, map(offset ↦ offset + size, known))
+
+## The items with a key that no earlier item has.
+pub distinctBy(key, items) ←
+  entries ← mapIndexed((index, item) ↦ (key(item), index), items)
+  map(((_, index)) ↦ items[index], mapEntries(fold(keepEarlier, mapFromEntries(slice(0, 0, entries)), entries)))
+
+keepEarlier(seen, entry) ←
+  (key, index) ← entry
+  if containsKey(key, seen) then seen else mapInsert(key, index, seen)
+
+## All but the last `count` items. Empty if there are no more than that.
+pub dropLast(count, items) ← slice(0, length(items) - within(count, items), items)
+
+## The last `count` items, or all of them if there are no more than that.
+pub takeLast(count, items) ← slice(length(items) - within(count, items), length(items), items)
+
+## The zero-based offset of the first item that passes, or None.
+pub findIndex(predicate, items) ←
+  at ← countWhile(item ↦ not(predicate(item)), items)
+  if at = length(items) then None() else Some(at)
+
+## The zero-based offset of the first item equal to `value`, or None.
+pub indexOf(value, items) ← findIndex(item ↦ item = value, items)
+
+## How many items pass.
+pub count(predicate, items) ← fold((total, item) ↦ if predicate(item) then total + 1 else total, 0, items)
+
+## The item with the smallest key, or None if there are none. Of equal keys, the first.
+pub minBy(key, items) ← if length(items) = 0 then None() else Some(fold((low, item) ↦ if key(item) < key(low) then item else low, items[0], items))
+
+## The item with the largest key, or None if there are none. Of equal keys, the first.
+pub maxBy(key, items) ← if length(items) = 0 then None() else Some(fold((high, item) ↦ if key(item) > key(high) then item else high, items[0], items))
+
+## Pairs of a zero-based offset and the item there.
+pub enumerate(items) ← mapIndexed((index, item) ↦ (index, item), items)
+
+## Split a sequence of pairs into a pair of sequences.
+pub unzip(pairs) ← (map(((left, _)) ↦ left, pairs), map(((_, right)) ↦ right, pairs))
+
+## Apply the mapper to the item at a zero-based offset. An invalid offset returns None.
+pub update(index, mapper, items) ←
+  if index < 0 or index ≥ length(items) then None() else Some(mapIndexed((i, item) ↦ if i = index then mapper(item) else item, items))
+
+## All items but the one at a zero-based offset. An invalid offset returns None.
+pub removeAt(index, items) ←
+  if index < 0 or index ≥ length(items) then None() else Some(append(slice(0, index, items), slice(index + 1, length(items), items)))
+
+## `count` copies of an item. None for a count below one.
+pub repeat(count: Int, item: Type item) → Seq (Type item) ← map(_ ↦ item, range(0, count))

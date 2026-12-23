@@ -795,6 +795,29 @@ impl Space<'_> {
         Ok(None)
     }
 
+    /// Whether only a missing type keeps an arm from matching: a general
+    /// helper has an arm for `Some` even where its caller wrote `None()`.
+    fn reachable_if_known(
+        &self,
+        subject: &Kind,
+        rows: &[Vec<&Pattern>],
+        arm: &Pattern,
+        budget: &mut usize,
+    ) -> bool {
+        let known = match subject {
+            Kind::Option(item) if **item == Kind::Bottom => Kind::Option(Kind::Unit.into()),
+            Kind::Result(ok, err) if **ok == Kind::Bottom => {
+                Kind::Result(Kind::Unit.into(), err.clone())
+            }
+            Kind::Result(ok, err) if **err == Kind::Bottom => {
+                Kind::Result(ok.clone(), Kind::Unit.into())
+            }
+            _ => return false,
+        };
+        let known = std::slice::from_ref(&known);
+        matches!(self.witness(known, rows, &[arm], budget, 0), Ok(Some(_)))
+    }
+
     pub(super) fn check(&self, subject: &Kind, arms: &[Arm], line: usize) -> Result<(), String> {
         let mut rows = Vec::new();
         let mut budget = 100_000;
@@ -808,6 +831,7 @@ impl Space<'_> {
                 .witness(kinds, &rows, &[arm.written()], &mut budget, 0)
                 .map_err(at_arm)?
                 .is_none()
+                && !self.reachable_if_known(subject, &rows, arm.written(), &mut budget)
             {
                 return Err(at_arm("unreachable match arm".into()));
             }

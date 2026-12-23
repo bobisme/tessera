@@ -1,4 +1,5 @@
 pub use self.array
+pub use self.bits
 pub use self.bytes
 pub use self.cli
 pub use self.collections

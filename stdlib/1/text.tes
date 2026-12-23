@@ -9,6 +9,10 @@ pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, join
 ## The mapping may depend on surrounding scalars and does not normalize.
 pub lower(text) ← unicodeLower text
 
+## Uppercase the whole string using Unicode 18.0.0 default casing. The result
+## can be longer: "ß" becomes "SS".
+pub upper(text) ← unicodeUpper text
+
 ## Split on Unicode 18.0.0 White_Space, omitting empty tokens.
 ## Preserve punctuation, case and the exact spelling of each token.
 pub words(text) ← unicodeWords text
@@ -18,6 +22,20 @@ pub type Normalization ← NFC | NFD | NFKC | NFKD
 
 ## Trim Unicode White_Space from both ends. Preserve the interior verbatim.
 pub trim(text) : String → String ← unicodeTrim(text)
+
+## Trim Unicode White_Space from the start only.
+pub trimStart(text: String) → String ←
+  # The mark is not white space, so nothing is removed at the end.
+  marked ← trim(f"{text}|")
+  slice(0, length(marked) - 1, marked)
+
+## Trim Unicode White_Space from the end only.
+pub trimEnd(text: String) → String ←
+  marked ← trim(f"|{text}")
+  slice(1, length(marked), marked)
+
+## Whether the text is empty or only Unicode White_Space.
+pub isBlank(text: String) → Bool ← trim(text) = ""
 
 ## Normalization is explicit and processes the whole string.
 pub normalize(text, form) : String × Normalization → String ←
@@ -73,6 +91,14 @@ pub removePrefix(text: String, prefix: String) → String ←
 pub removeSuffix(text: String, suffix: String) → String ←
   if endsWith(text, suffix) then slice(0, length(text) - length(suffix), text) else text
 
+## The rest of `text` after `prefix`, or None if it does not begin with it.
+pub stripPrefix(text: String, prefix: String) → Option String ←
+  if startsWith(text, prefix) then Some(removePrefix(text, prefix)) else None()
+
+## The part of `text` before `suffix`, or None if it does not end with it.
+pub stripSuffix(text: String, suffix: String) → Option String ←
+  if endsWith(text, suffix) then Some(removeSuffix(text, suffix)) else None()
+
 ## The parts before and after the first `separator`, or None if there is none.
 pub cut(text: String, separator: String) → Option (String, String) ←
   match split(text, separator)
@@ -106,6 +132,17 @@ pub span(predicate: (Rune → Bool), text: String) → (String, String) ←
 ## The pieces between matches of `separator`, including empty ones.
 ## An empty separator matches at both ends and between runes; `split` refuses it.
 pub splitOn(text: String, separator: String) → Seq String ← unicodeSplitLiteral(separator, text)
+
+## The lines of a text, without their "\n" or "\r\n". A line break at the end
+## does not start another line.
+pub lines(text: String) → Seq String ←
+  pieces ← splitOn(text, "\n")
+  last ← length(pieces) - 1
+  kept ← if pieces[last] = "" then slice(0, last, pieces) else pieces
+  map(line ↦ removeSuffix(line, "\r"), kept)
+
+## `count` copies of a text, one after the other. Empty for a count below one.
+pub repeat(text: String, count: Int) → String ← unicodeJoinLiteral("", seq.repeat(count, text))
 
 ## All pieces in order, with `separator` between them.
 ## For untrusted sizes, `join` takes a limit.
@@ -213,6 +250,33 @@ pub padStart(text, width, fill) : String × Int × Rune → String ←
   missing ← width - length(text)
   iterate(padded ↦ f"{fill}{padded}", if missing > 0 then missing else 0, text)
 
+## Repeat `fill` after the text until it has `width` Unicode scalars.
+pub padEnd(text: String, width: Int, fill: Rune) → String ←
+  f"{text}{repeat(f"{fill}", width - length(text))}"
+
+## Whether a rune is one of the digits 0 to 9.
+pub isDigit(rune: Rune) → Bool ← '0' ≤ rune ≤ '9'
+
+## Whether a rune is a letter of any script (Unicode Alphabetic).
+pub isLetter(rune: Rune) → Bool ← unicodeIs("letter", rune)
+
+## Whether a rune is an uppercase letter of any script.
+pub isUpper(rune: Rune) → Bool ← unicodeIs("upper", rune)
+
+## Whether a rune is a lowercase letter of any script.
+pub isLower(rune: Rune) → Bool ← unicodeIs("lower", rune)
+
+## Whether a rune is Unicode White_Space.
+pub isSpace(rune: Rune) → Bool ← unicodeIs("space", rune)
+
+## The UTF-16 units of a text, as in Java and JavaScript. A scalar above 65535
+## has two.
+pub toUtf16(text: String) → Seq Int ← seq.flatMap(utf16Units, map(codePoint, toRunes(text)))
+
+utf16Units(code: Int) → Seq Int ←
+  above ← code - 65536
+  if above < 0 then [code] else [55296 + quotient(above, 1024), 56320 + remainder(above, 1024)]
+
 ## The Unicode number of a scalar: `codePoint('a')` is 97.
 pub codePoint(rune) : Rune → Int ←
   units ← encodeUtf8(fromRunes([rune]))
@@ -263,8 +327,47 @@ appendDigit(total, digit) : Int × Int → Result Int NumberError ←
   cutoff ← -922337203685477580
   if total < cutoff or (total = cutoff and digit > 8) then Err(outOfRange()) else Ok(total × 10 - digit)
 
-## Read `[+-]?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?` as the nearest Real, ties to
-## even. The whole text must match. A value that rounds past the largest Real
+## Read a whole number written in a base from 2 to 36, such as "-ff" in base 16.
+## Letters can be of either case. Other bases return ExpectedDigit.
+pub parseIntBase(text: String, base: Int) → Result Int NumberError ←
+  start ← if length(text) > 0 and isSign(text[0]) then 1 else 0
+  allowed ← if 2 ≤ base ≤ 36 then slice(0, base, digitRunes()) else ""
+  digits ← (runeIds(allowed, asciiLower(slice(start, length(text), text))) → mapErr(at ↦ unexpected(start + at, at > 0)))?
+  if length(digits) = 0 then Err(unexpected(start, false)) else readBase(digits, base, start = 1 and text[0] = '-')
+
+digitRunes() → String ← "0123456789abcdefghijklmnopqrstuvwxyz"
+
+# Unlike `lower`, this keeps every rune in its place.
+asciiLower(text: String) → String ←
+  fromRunes(map(rune ↦ if 'A' ≤ rune ≤ 'Z' then unicodeRune(codePoint(rune) + 32) else rune, toRunes(text)))
+
+readBase(digits: Seq Int, base: Int, negative: Bool) → Result Int NumberError ←
+  total ← tryFold((total, digit) ↦ appendBase(base, total, digit), 0, digits)?
+  match ()
+    _ if negative → Ok(total)
+    _ if total = -9223372036854775808 → Err(outOfRange())
+    _ → Ok(0 - total)
+
+appendBase(base: Int, total: Int, digit: Int) → Result Int NumberError ←
+  cutoff ← quotient(-9223372036854775808, base)
+  last ← 0 - remainder(-9223372036854775808, base)
+  if total < cutoff or (total = cutoff and digit > last) then Err(outOfRange()) else Ok(total × base - digit)
+
+## Write a whole number in a base from 2 to 36, with lowercase letters and "-"
+## for a negative number. Fails for any other base.
+pub formatIntBase(value: Int, base: Int) → String ←
+  symbols ← slice(0, base, slice(0, if base < 2 then 0 else 36, digitRunes()))
+  # Digits are taken from a negative number, which has the larger range.
+  from ← if value < 0 then value else 0 - value
+  made ← iterate(((rest, runes)) ↦ nextDigit(rest, runes, base, symbols), 64, (from, []))
+  body ← if value = 0 then "0" else fromRunes(reverse(made.1))
+  if value < 0 then f"-{body}" else body
+
+nextDigit(rest: Int, runes: Seq Rune, base: Int, symbols: String) → (Int, Seq Rune) ←
+  if rest = 0 then (rest, runes) else (quotient(rest, base), seq.append(runes, [symbols[0 - remainder(rest, base)]]))
+
+## Read `[+-]?([0-9]+(.[0-9]*)?|.[0-9]+)([eE][+-]?[0-9]+)?` as the nearest Real,
+## ties to even. The whole text must match. A value that rounds past the largest Real
 ## returns OutOfRange; one too small rounds to zero and keeps its sign.
 pub parseReal(text) : String → Result Real NumberError ←
   match realFromDecimal(text)
@@ -279,10 +382,10 @@ realProblem(text) : String → NumberError ←
     Ok(last) → if complete(last.part) then outOfRange() else unexpected(last.at, false)
 
 # How much of a decimal has been read.
-type RealPart ← Start | Sign | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
+type RealPart ← Start | Sign | Lead | Whole | Point | Fraction | Exponent | ExponentSign | ExponentDigits
 type RealState ← ⟨at: Int ∥ part: RealPart⟩
 
-complete(part) : RealPart → Bool ← part = Whole or part = Fraction or part = ExponentDigits
+complete(part) : RealPart → Bool ← part = Whole or part = Point or part = Fraction or part = ExponentDigits
 
 realRune(state, rune) : RealState × Rune → Result RealState NumberError ←
   match nextPart(state.part, rune)
@@ -294,8 +397,9 @@ nextPart(part, rune) : RealPart × Rune → Option RealPart ←
     _ if '0' ≤ rune ≤ '9' → Some(afterDigit(part))
     Start if isSign(rune) → Some(Sign)
     Whole if rune = '.' → Some(Point)
+    _ if rune = '.' and (part = Start or part = Sign) → Some(Lead)
     Exponent if isSign(rune) → Some(ExponentSign)
-    _ if (rune = 'e' or rune = 'E') and (part = Whole or part = Fraction) → Some(Exponent)
+    _ if (rune = 'e' or rune = 'E') and (part = Whole or part = Point or part = Fraction) → Some(Exponent)
     _ → None
 
 afterDigit(part) : RealPart → RealPart ←
@@ -303,6 +407,7 @@ afterDigit(part) : RealPart → RealPart ←
     Start → Whole
     Sign → Whole
     Whole → Whole
+    Lead → Fraction
     Point → Fraction
     Fraction → Fraction
     _ → ExponentDigits

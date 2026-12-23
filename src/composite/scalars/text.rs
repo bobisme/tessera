@@ -9,7 +9,10 @@ use super::tables::{self, TableOp};
 use super::value_ops;
 use icu_casemap::CaseMapper;
 use icu_locale_core::LanguageIdentifier;
-use icu_properties::{CodePointSetData, props::WhiteSpace};
+use icu_properties::{
+    CodePointSetData,
+    props::{Alphabetic, Lowercase, Uppercase, WhiteSpace},
+};
 use std::{borrow::Cow, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -25,6 +28,11 @@ pub(crate) enum TextOp {
     RuneIds,
     Graphemes,
     Lower,
+    Upper,
+    /// Whether a rune has a property, given by name.
+    Is,
+    /// The bits set in both of two whole numbers.
+    IntAnd,
     Words,
     Trim,
     Normalize,
@@ -73,6 +81,9 @@ impl TextOp {
             "runeIds" => Self::RuneIds,
             "graphemes" => Self::Graphemes,
             "unicodeLower" => Self::Lower,
+            "unicodeUpper" => Self::Upper,
+            "unicodeIs" => Self::Is,
+            "intAnd" => Self::IntAnd,
             "unicodeWords" => Self::Words,
             "unicodeTrim" => Self::Trim,
             "unicodeNormalize" => Self::Normalize,
@@ -124,6 +135,9 @@ impl TextOp {
             Self::RuneIds => "runeIds",
             Self::Graphemes => "graphemes",
             Self::Lower => "unicodeLower",
+            Self::Upper => "unicodeUpper",
+            Self::Is => "unicodeIs",
+            Self::IntAnd => "intAnd",
             Self::Words => "unicodeWords",
             Self::Trim => "unicodeTrim",
             Self::Normalize => "unicodeNormalize",
@@ -177,6 +191,8 @@ impl TextOp {
             | Self::Filter
             | Self::EqualEach
             | Self::SortBy
+            | Self::Is
+            | Self::IntAnd
             | Self::RuneIds => 2,
             _ => 1,
         }
@@ -243,10 +259,10 @@ impl TextOp {
             _ => {}
         }
         let valid = match self {
-            Self::Index | Self::Slice | Self::SliceBytes | Self::Normalize => {
+            Self::Index | Self::Slice | Self::SliceBytes | Self::Normalize | Self::IntAnd => {
                 extras.all(Kind::integer)
             }
-            Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral => {
+            Self::GetOr | Self::RuneIds | Self::SplitLiteral | Self::JoinLiteral | Self::Is => {
                 extras.eq([&String])
             }
             Self::RegexSpans => extras.eq([&Kind::INT, &String]),
@@ -287,7 +303,9 @@ impl TextOp {
             (Self::JoinLiteral, Seq(el)) if **el == String => String,
             (Self::RuneIds, String) => Kind::result(Kind::seq(Kind::INT), Kind::INT),
             (Self::Graphemes | Self::Words | Self::SplitLiteral, String) => Kind::seq(String),
-            (Self::Lower | Self::Trim | Self::Normalize, String) => String,
+            (Self::Lower | Self::Upper | Self::Trim | Self::Normalize, String) => String,
+            (Self::Is, Rune) => Bool,
+            (Self::IntAnd, value) if value.integer() => Kind::INT,
             (Self::ScalarOffsets | Self::GraphemeOffsets, String) => Kind::seq(Kind::INT),
             (Self::SliceBytes, String) => Option(String.into()),
             (Self::RegexSpans, String) => Kind::seq(Kind::seq(Option(
@@ -353,6 +371,31 @@ impl TextOp {
                     Cow::Borrowed(_) => Arc::clone(s),
                     Cow::Owned(lower) => lower.into(),
                 })
+            }
+            (Self::Upper, String(s)) => {
+                let upper = CaseMapper::new().uppercase_to_string(s, &LanguageIdentifier::UNKNOWN);
+                String(match upper {
+                    Cow::Borrowed(_) => Arc::clone(s),
+                    Cow::Owned(upper) => upper.into(),
+                })
+            }
+            (Self::Is, Rune(rune)) => {
+                let Some(String(property)) = extra.next() else {
+                    unreachable!("checked property name");
+                };
+                Bool(match &*property {
+                    "letter" => CodePointSetData::new::<Alphabetic>().contains(*rune),
+                    "upper" => CodePointSetData::new::<Uppercase>().contains(*rune),
+                    "lower" => CodePointSetData::new::<Lowercase>().contains(*rune),
+                    "space" => CodePointSetData::new::<WhiteSpace>().contains(*rune),
+                    _ => return Err("unknown Unicode property".into()),
+                })
+            }
+            (Self::IntAnd, Int(b)) => {
+                let Some(Int(a)) = extra.next() else {
+                    unreachable!("checked whole numbers");
+                };
+                Int(a & b)
             }
             (Self::Words, String(_)) => {
                 let whitespace = CodePointSetData::new::<WhiteSpace>();

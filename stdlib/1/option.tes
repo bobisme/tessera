@@ -22,3 +22,16 @@ pub okOr(option, error) ← match option
 pub toOption(result) ← match result
   Ok(value) → Some(value)
   Err(_) → None()
+
+## The option itself if its value passes the test, otherwise None.
+pub keepIf(predicate, option) ← match option
+  Some(value) if predicate(value) → Some(value)
+  _ → None()
+
+## The first Some in a sequence of options, or None.
+pub firstSome(options) ← fold(orElse, None(), options)
+
+## Whether there is a value.
+pub isSome(option) ← match option
+  Some(_) → true
+  None → false

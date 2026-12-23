@@ -1,0 +1,171 @@
+use std.bits as bits
+use std.bytes as bytes
+use std.collections as c
+use std.math as math
+use std.net as net
+use std.option as option
+use std.path as path
+use std.regex as regex
+use std.seq as seq
+use std.text as text
+
+test "option"
+  assert option.keepIf(x ↦ x > 2, Some(3)) = Some(3)
+  assert option.keepIf(x ↦ x > 2, Some(1)) = None()
+  assert option.firstSome([None(),Some(2),Some(3)]) = Some(2)
+  assert option.isSome(Some(1)) and not(option.isSome(None()))
+
+test "seq"
+  assert seq.distinctBy(((a, b)) ↦ a, [(1,"x"),(2,"y"),(1,"z")]) = [(1,"x"),(2,"y")]
+  assert seq.distinctBy(x ↦ x, seq.range(0, 0)) = []
+  assert seq.dropLast(1, ["a","b","c"]) = ["a","b"]
+  assert seq.dropLast(9, ["a"]) = []
+  assert seq.takeLast(2, ["a","b","c"]) = ["b","c"]
+  assert seq.takeLast(9, ["a"]) = ["a"]
+  assert seq.indexOf("b", ["a","b","b"]) = Some(1)
+  assert seq.indexOf("q", ["a","b"]) = None()
+  assert seq.findIndex(x ↦ x > 1, [1,2,3]) = Some(1)
+  assert seq.count(x ↦ x > 1, [1,2,3]) = 2
+  assert seq.minBy(((_, b)) ↦ b, [(1,5),(2,3),(3,3)]) = Some((2, 3))
+  assert seq.maxBy(((_, b)) ↦ b, [(1,5),(2,3),(3,5)]) = Some((1, 5))
+  assert seq.enumerate(["a","b"]) = [(0,"a"),(1,"b")]
+  assert seq.unzip([(1,"a"),(2,"b")]) = ([1,2], ["a","b"])
+  assert seq.update(1, x ↦ x + 1, [1,2]) = Some([1,3])
+  assert seq.removeAt(0, ["a","b"]) = Some(["b"])
+  assert seq.removeAt(2, ["a","b"]) = None()
+  assert seq.repeat(3, "x") = ["x","x","x"]
+  assert seq.repeat(-1, "x") = []
+  assert sortBy(x ↦ 0 - x, [1,3,2]) = [3,2,1]
+
+test "collections"
+  table ← mapFromEntries([("a",1),("b",2)])
+  assert c.keysOf(table) = ["a","b"]
+  assert c.valuesOf(table) = [1,2]
+  assert c.mapFilter((k, v) ↦ v > 1 and k ≠ "z", table) = mapFromEntries([("b",2)])
+  left ← setFromItems([1,2,3])
+  right ← setFromItems([3,4,2])
+  assert setItems(c.setUnion(left, right)) = [1,2,3,4]
+  assert setItems(c.setIntersection(left, right)) = [2,3]
+  assert setItems(c.setDifference(left, right)) = [1]
+
+test "text"
+  assert text.upper("straße é") = "STRASSE É"
+  assert text.trimStart("  a b ") = "a b "
+  assert text.trimEnd("  a b ") = "  a b"
+  assert text.trimStart("   ") = "" and text.trimEnd("   ") = ""
+  assert text.isBlank(" \n") and not(text.isBlank("a"))
+  assert text.stripPrefix("abc", "ab") = Some("c")
+  assert text.stripPrefix("abc", "b") = None()
+  assert text.stripSuffix("abc", "bc") = Some("a")
+  assert text.lines("a\r\nb\n\nc") = ["a","b","","c"]
+  assert text.lines("a\n") = ["a"]
+  assert text.lines("") = []
+  assert text.repeat("ab", 3) = "ababab"
+  assert text.repeat("ab", -3) = ""
+  assert text.padEnd("ab", 4, '.') = "ab.."
+  assert text.padEnd("abcde", 4, '.') = "abcde"
+  assert text.isDigit('7') and not(text.isDigit('٣'))
+  assert text.isLetter('é') and not(text.isLetter('1'))
+  assert text.isUpper('É') and text.isLower('é') and text.isSpace(' ')
+  assert text.toUtf16("a😀") = [97,0xd83d,0xde00]
+
+test "bases"
+  assert text.parseIntBase("-fF", 16) = Ok(-255)
+  assert text.parseIntBase("1000000000000000", 16) → isOk
+  assert text.parseIntBase("8000000000000000", 16) = Err(⟨offset: 0 ∥ code: text.OutOfRange⟩)
+  assert text.parseIntBase("-8000000000000000", 16) = Ok(-9223372036854775808)
+  assert text.parseIntBase("12", 2) = Err(⟨offset: 1 ∥ code: text.ExpectedEnd⟩)
+  assert text.parseIntBase("", 16) = Err(⟨offset: 0 ∥ code: text.ExpectedDigit⟩)
+  assert text.parseIntBase("1", 1) = Err(⟨offset: 0 ∥ code: text.ExpectedDigit⟩)
+  assert text.formatIntBase(255, 16) = "ff"
+  assert text.formatIntBase(-9223372036854775808, 2) = f"-1{text.repeat("0", 63)}"
+  assert text.formatIntBase(0, 7) = "0"
+  assert text.formatIntBase(35, 36) = "z"
+
+test "reals"
+  assert text.parseReal(".5") = Ok(0.5)
+  assert text.parseReal("5.") = Ok(5.0)
+  assert text.parseReal("-5.e1") = Ok(-50.0)
+  assert text.parseReal(".") = Err(⟨offset: 1 ∥ code: text.ExpectedDigit⟩)
+  assert text.parseReal("5..") = Err(⟨offset: 2 ∥ code: text.ExpectedEnd⟩)
+  assert text.parseReal("+.e1") = Err(⟨offset: 2 ∥ code: text.ExpectedDigit⟩)
+
+test "regex"
+  assert regex.matches("a.b/c", f"^{regex.escape("a.b/c")}$")
+  assert not(regex.matches("axb/c", f"^{regex.escape("a.b/c")}$"))
+  assert regex.matches("é[$^-~#] \\", f"^{regex.escape("é[$^-~#] \\")}$")
+
+test "bytes"
+  assert bytes.toHex(bytes.writeU16BE(258)) = "0102"
+  assert bytes.toHex(bytes.writeU16LE(258)) = "0201"
+  assert bytes.toHex(bytes.writeI16BE(-2)) = "fffe"
+  assert bytes.toHex(bytes.writeU32BE(0xffffffff)) = "ffffffff"
+  assert bytes.toHex(bytes.writeI64BE(-9223372036854775808)) = "8000000000000000"
+  assert bytes.toHex(bytes.writeI64LE(1)) = "0100000000000000"
+  assert bytes.fromHex("00fFa0") = Some(bytes.fromSeq(map(toByte, [0,255,160])))
+  assert bytes.fromHex("0") = None()
+  assert bytes.fromHex("0g") = None()
+  assert bytes.fromHex("") = Some(encodeUtf8(""))
+
+property "a number written as bytes reads back"
+  for n: Int
+    assert readBack(n) = n
+
+readBack(n: Int) → Int ←
+  match bytes.readI64LE(bytes.cursor(bytes.view(bytes.writeI64LE(n))))
+    Ok(taken) → taken.value
+    Err(_) → 0
+
+test "a number that does not fit"
+  expectFailure(Arithmetic, () ↦ bytes.writeU16BE(65536))
+  expectFailure(Arithmetic, () ↦ bytes.writeU16BE(-1))
+  expectFailure(Arithmetic, () ↦ bytes.writeI16BE(32768))
+  expectFailure(Arithmetic, () ↦ bytes.writeI16LE(-32769))
+
+test "bits"
+  assert bits.bitAnd(12, 10) = 8 and bits.bitOr(12, 10) = 14 and bits.bitXor(12, 10) = 6
+  assert bits.bitOr(-1, -9223372036854775808) = -1
+  assert bits.bitXor(-9223372036854775808, 9223372036854775807) = -1
+  assert bits.bitNot(0) = -1
+  assert bits.shiftLeft(1, 62) = 4611686018427387904
+  assert bits.shiftLeft(-1, 63) = -9223372036854775808
+  assert bits.shiftRight(-1, 1) = -1 and bits.shiftRight(-256, 8) = -1 and bits.shiftRight(257, 8) = 1
+  assert bits.shiftRight(-5, 63) = -1 and bits.shiftRight(5, 63) = 0
+  assert bits.countOnes(-1) = 64 and bits.countOnes(10) = 2
+
+property "bitwise laws"
+  for a: Int, b: Int
+    assert bits.bitOr(a, b) - bits.bitAnd(a, b) = bits.bitXor(a, b)
+    assert bits.bitNot(bits.bitAnd(a, b)) = bits.bitOr(bits.bitNot(a), bits.bitNot(b))
+
+test "math"
+  assert math.gcd(12, 18) = 6 and math.gcd(-12, 0) = 12 and math.gcd(0, 0) = 0
+  assert math.powerInt(2, 10) = 1024 and math.powerInt(-1, 999999999) = -1 and math.powerInt(0, 0) = 1
+  assert math.powerInt(-2, 63) = -9223372036854775808
+
+test "path"
+  assert path.joinText(["/a/b","../c"]) = "/a/c"
+  assert path.joinText(["a","","b"]) = "a/b"
+  assert path.joinText([]) = "."
+  assert path.joinText(["a","/b/"]) = "a/b/"
+  assert path.normalizeText("/../a//./b/..") = "/a"
+  assert path.normalizeText("../../a") = "../../a"
+  assert path.normalizeText("a/..") = "."
+  assert path.normalizeText("/") = "/"
+  assert path.normalizeText("./") = "./"
+  assert path.baseName("/a/b/c.txt") = "c.txt" and path.baseName("a/") = "a" and path.baseName("/") = ""
+  assert path.directoryName("/a/b/c.txt") = "/a/b" and path.directoryName("a") = "." and path.directoryName("/a") = "/"
+  assert path.directoryName("a/b/") = "a"
+  assert path.extension("a.tar.gz") = ".gz" and path.extension(".profile") = "" and path.extension("a.") = "."
+
+test "addresses"
+  assert net.isIPv4("127.0.0.1") and not(net.isIPv4("256.1.1.1")) and not(net.isIPv4("1.1.1")) and not(net.isIPv4("01.1.1.1"))
+  assert net.isIPv6("::1") and net.isIPv6("::") and net.isIPv6("1:2:3:4:5:6:7:8") and net.isIPv6("::ffff:1.2.3.4")
+  assert net.isIPv6("2001:db8::ff00:42:8329") and net.isIPv6("1:2:3:4:5:6:1.2.3.4") and net.isIPv6("1:2:3:4:5:6:7::")
+  assert not(net.isIPv6("1:2:3:4:5:6:7")) and not(net.isIPv6("1::2::3")) and not(net.isIPv6("12345::")) and not(net.isIPv6(":::"))
+  assert not(net.isIPv6("1:2:3:4:5:6:7:8::")) and not(net.isIPv6("-1::")) and not(net.isIPv6("")) and not(net.isIPv6(":1"))
+  assert net.isAddress("::1") and not(net.isAddress("localhost"))
+
+test "a helper can be given None() itself"
+  assert option.orElse(None(), Some(3)) = Some(3)
+  assert option.toOption(Ok(3)) = Some(3)

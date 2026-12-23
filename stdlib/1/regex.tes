@@ -39,6 +39,9 @@ pub replaceWith(text: String, pattern: String, replacement: (Match → String)) 
 pub split(text: String, pattern: String) → Seq String ←
   between(text, map(spans ↦ getOr(spans[0], (0, 0)), regexSpans(0, pattern, text)))
 
+## A pattern that matches `text` exactly as written, to put inside another one.
+pub escape(text: String) → String ← replaceWith(text, "[^\\w\\s]", found ↦ f"\\{found.text}")
+
 between(text: String, spans: Seq (Int, Int)) → Seq String ←
   count ← length(spans)
   map(index ↦ part(text, if index = 0 then 0 else spans[index - 1].1, if index = count then length(encodeUtf8(text)) else spans[index].0), range(0, count + 1))

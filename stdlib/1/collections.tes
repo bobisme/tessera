@@ -36,3 +36,21 @@ pub aggregateBy(keyOf: (Type item → Type key), step: (Type state × Type item 
 aggregateGroup(step, seed, entry) ←
   match entry
     (key, items) → (key, fold(step, seed, items))
+
+## The keys of a map, in order.
+pub keysOf(table) ← map(((key, _)) ↦ key, mapEntries(table))
+
+## The values of a map, in the order of the keys.
+pub valuesOf(table) ← map(((_, value)) ↦ value, mapEntries(table))
+
+## The entries whose key and value pass `test(key, value)`.
+pub mapFilter(test, table) ← mapFromEntries(filter(((key, value)) ↦ test(key, value), mapEntries(table)))
+
+## The items of either set: those of the left first.
+pub setUnion(left, right) ← setFromItems(append(setItems(left), setItems(right)))
+
+## The items that are in both sets, in the order of the left.
+pub setIntersection(left, right) ← setFromItems(filter(item ↦ containsKey(item, right), setItems(left)))
+
+## The items of the left set that are not in the right.
+pub setDifference(left, right) ← setFromItems(filter(item ↦ not(containsKey(item, right)), setItems(left)))

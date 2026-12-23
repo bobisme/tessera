@@ -251,18 +251,21 @@ fn expected_int(text: &str) -> String {
 
 fn expected_real(text: &str) -> String {
     let mut at = sign(text);
-    // Each part is a run of digits. The first is always there.
-    for part in ["whole", "fraction", "exponent"] {
-        let rest = &text[at..];
-        at += match part {
-            "whole" => 0,
-            "fraction" if rest.starts_with('.') => 1,
-            "exponent" if rest.starts_with(['e', 'E']) => 1 + sign(&rest[1..]),
-            _ => continue,
-        };
-        let run = digits(&text[at..]);
-        at += run;
-        if run == 0 {
+    let whole = digits(&text[at..]);
+    at += whole;
+    let mut fraction = 0;
+    if text[at..].starts_with('.') {
+        fraction = digits(&text[at + 1..]);
+        at += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return error(at, "ExpectedDigit");
+    }
+    if text[at..].starts_with(['e', 'E']) {
+        at += 1 + sign(&text[at + 1..]);
+        let exponent = digits(&text[at..]);
+        at += exponent;
+        if exponent == 0 {
             return error(at, "ExpectedDigit");
         }
     }
@@ -332,6 +335,10 @@ fn number_inputs() -> Vec<String> {
         "1e2.5",
         "e5",
         "-.5",
+        "-5.",
+        "5.e1",
+        ".e1",
+        "-.",
         "1.5é",
         "inf",
         "-inf",
