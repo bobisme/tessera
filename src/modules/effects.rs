@@ -1130,10 +1130,10 @@ impl Project {
     pub(super) fn infer_effects(
         &self,
         file: &Resolved,
-        source: &str,
+        tree: syntax_tree::Tree<'_>,
         order: Vec<&str>,
     ) -> Result<BTreeMap<String, EffectSummary>, String> {
-        let tree = syntax_tree::parse(source);
+        let source = tree.source;
         let starts = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(at, _)| at + 1))
             .collect::<Vec<_>>();

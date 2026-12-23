@@ -68,8 +68,12 @@ impl Warning {
 }
 
 pub fn prelude_warnings(text: &str) -> Vec<Warning> {
-    crate::names::symbols(text)
-        .into_iter()
+    shadowing(&crate::names::symbols(text))
+}
+
+fn shadowing(symbols: &[crate::names::Symbol]) -> Vec<Warning> {
+    symbols
+        .iter()
         .filter(|s| s.kind != crate::names::Kind::Import && PRELUDE.contains(&s.name.as_str()))
         .map(|s| Warning {
             message: format!(
@@ -78,7 +82,7 @@ pub fn prelude_warnings(text: &str) -> Vec<Warning> {
                 super::EDITION
             ),
             site: Fragment {
-                text: s.name,
+                text: s.name.clone(),
                 line: s.declaration.line,
                 start: s.declaration.start,
                 end: s.declaration.end,
@@ -111,6 +115,9 @@ pub struct Project {
     overlays: BTreeMap<PathBuf, String>,
     #[serde(skip)]
     pub(crate) loaded_sources: Option<BTreeMap<PathBuf, String>>,
+    /// Load all of the standard library instead of what is imported.
+    #[serde(skip)]
+    whole_std: bool,
     pub workspace: Workspace,
     pub files: BTreeMap<PathBuf, Resolved>,
 }
@@ -354,6 +361,7 @@ impl Project {
         let mut project = Self {
             overlays: self.overlays.clone(),
             loaded_sources: None,
+            whole_std: self.whole_std,
             workspace: self.workspace.clone(),
             files: BTreeMap::new(),
         };
@@ -425,6 +433,7 @@ impl Project {
         keep_sources: bool,
     ) -> Result<Self, String> {
         let mut project = Self {
+            whole_std: whole_std(&workspace, &overlays),
             overlays,
             loaded_sources: keep_sources.then(BTreeMap::new),
             workspace,
@@ -472,6 +481,7 @@ impl Project {
         let mut modules = BTreeMap::new();
         inventory(&root, src, src, &mut modules, None)?;
         let mut project = Self {
+            whole_std: whole_std(&workspace, &overlays),
             workspace,
             files: BTreeMap::new(),
             overlays,
@@ -568,6 +578,7 @@ impl Project {
             );
         }
         let mut project = Self {
+            whole_std: whole_std(&workspace, &overlays),
             workspace,
             files: BTreeMap::new(),
             overlays,
@@ -686,6 +697,27 @@ impl Project {
                 )
             })
             .collect::<Vec<_>>();
+        // A program that uses any of the standard library is identified by all
+        // of it, whichever modules were loaded.
+        let deferred: Vec<_> = self
+            .deferred_std()
+            .map(|file| {
+                let text = stdlib::source(&file).unwrap_or_default();
+                (file, blake3::hash(text.as_bytes()))
+            })
+            .collect();
+        let std = stdlib::root();
+        sources.extend(deferred.iter().map(|(path, snapshot)| {
+            let package = &self.workspace.packages[std];
+            (
+                roots.len(),
+                &package.name,
+                &package.version,
+                &package.edition,
+                path.strip_prefix(std).unwrap_or(path),
+                *snapshot,
+            )
+        }));
         sources.sort_unstable_by(|a, b| {
             (&a.0, a.1, a.2, a.3, a.4, a.5.as_bytes()).cmp(&(
                 &b.0,
@@ -865,11 +897,12 @@ impl Project {
         let production = super::production_source(&text);
         let module = super::syntax::parse_code(file, &production, edition)
             .map_err(|e| format!("{e} (edition {edition})"))?;
+        let (names, confusables) = crate::names::with_confusables(&production);
         let mut resolved = Resolved {
             snapshot: blake3::hash(text.as_bytes()),
             package_root: root.to_owned(),
             wildcards: vec![],
-            confusables: crate::names::confusables(&production),
+            confusables,
             contracts: BTreeMap::new(),
             module,
             bindings: BTreeMap::new(),
@@ -877,7 +910,7 @@ impl Project {
             effects: BTreeMap::new(),
             recursive: vec![],
             codecs: BTreeMap::new(),
-            warnings: prelude_warnings(&production),
+            warnings: shadowing(&names.symbols),
         };
         for index in 0..resolved.module.definitions.len() {
             let def = &resolved.module.definitions[index];
@@ -919,11 +952,6 @@ impl Project {
                 resolved.bind(&site, public, binding)?;
             }
         }
-        let lambdas = if production.contains('↦') {
-            crate::names::LambdaScopes::new(&crate::syntax_tree::parse(&production))
-        } else {
-            crate::names::LambdaScopes::default()
-        };
         for def in &resolved.module.definitions {
             let calls = self.predicate_calls(&resolved, def)?;
             let refs = def
@@ -971,7 +999,7 @@ impl Project {
                     }
                 }
             }
-            for path in crate::names::body_references(def, &lambdas) {
+            for path in crate::names::body_references(def, &names.lambdas) {
                 if let Some(mut reference) = self.value_reference(&resolved, &path)? {
                     let target = &reference.target;
                     if (if target.module == resolved.module.file {
@@ -1004,7 +1032,7 @@ impl Project {
             self.admit_recursion(&mut resolved, &production, &cycle)?;
         }
         resolved.effects =
-            self.infer_effects(&resolved, &production, resolved.dependency_order()?)?;
+            self.infer_effects(&resolved, names.tree, resolved.dependency_order()?)?;
         if let Some(sources) = &mut self.loaded_sources {
             sources.insert(file.to_owned(), text);
         }
@@ -1108,6 +1136,9 @@ impl Project {
                 src.display()
             )
         })?;
+        if self.defers_std(file, import) {
+            return Ok(namespace(import, current, vec![]));
+        }
         self.visit(root, &current, false, stack)?;
         self.select(import, current, vec![])
     }
@@ -1123,7 +1154,60 @@ impl Project {
             .clone()
             .ok_or("missing dependency library")?;
         self.visit(root, &current, false, stack)?;
+        if root == stdlib::root() && !self.whole_std {
+            self.load_std(&current, import, stack)?;
+        }
         self.select_from(&current, import)
+    }
+
+    /// `lib.tes` only names the modules of the standard library, so it can
+    /// bind them without loading them. `load_std` loads what an import selects.
+    fn defers_std(&self, file: &Path, import: &Import) -> bool {
+        !self.whole_std
+            && matches!(import.selection, Selection::Namespace(_))
+            && stdlib::is_library(file)
+    }
+
+    /// Load the modules of the standard library that `import` passes through or
+    /// brings into scope. Every binding outside `lib.tes` has a loaded target.
+    fn load_std(
+        &mut self,
+        library: &Path,
+        import: &Import,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let bindings = &self.files[library].bindings;
+        let selected: Vec<_> = match (import.path.get(1), &import.selection) {
+            // A name that is absent fails in `select_from`.
+            (Some(module), _) => bindings.get(&module.text).into_iter().collect(),
+            (None, Selection::Names(names)) => names
+                .iter()
+                .filter_map(|item| bindings.get(&item.name.text))
+                .collect(),
+            (None, Selection::Namespace(_) | Selection::All) => bindings.values().collect(),
+        };
+        let modules: Vec<_> = selected.iter().map(|b| b.target.module.clone()).collect();
+        for module in modules {
+            self.visit(stdlib::root(), &module, false, stack)?;
+        }
+        Ok(())
+    }
+
+    /// Load the rest of the standard library if any of it is in use, for a
+    /// report that lists every module.
+    pub fn load_whole_std(&mut self) -> Result<(), String> {
+        if self.files.keys().any(|file| stdlib::is_library(file)) {
+            for module in stdlib::modules() {
+                self.visit(stdlib::root(), &module, false, &mut vec![])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Modules of the standard library in use that are not loaded.
+    pub(super) fn deferred_std(&self) -> impl Iterator<Item = PathBuf> {
+        let used = self.files.keys().any(|file| stdlib::is_library(file));
+        stdlib::modules().filter(move |file| used && !self.files.contains_key(file))
     }
 
     fn select_from(&self, entry: &Path, import: &Import) -> Result<SelectionResult, String> {
@@ -1155,16 +1239,7 @@ impl Project {
         let last = import.path.last().unwrap();
         let source = &self.files[&file];
         let entries = match &import.selection {
-            Selection::Namespace(alias) => vec![(
-                alias.as_ref().unwrap_or(last).clone(),
-                ImportedBinding {
-                    target: Target {
-                        module: file.clone(),
-                        definition: None,
-                    },
-                    upstream,
-                },
-            )],
+            Selection::Namespace(_) => return Ok(namespace(import, file, upstream)),
             Selection::Names(names) => names
                 .iter()
                 .map(|item| {
@@ -1196,6 +1271,31 @@ impl Project {
             entries,
         })
     }
+}
+
+fn namespace(import: &Import, module: PathBuf, upstream: Vec<AliasHop>) -> SelectionResult {
+    let name = import.path.last().unwrap();
+    let alias = match &import.selection {
+        Selection::Namespace(alias) => alias.as_ref(),
+        _ => None,
+    };
+    let target = Target {
+        module: module.clone(),
+        definition: None,
+    };
+    SelectionResult {
+        module,
+        entries: vec![(
+            alias.unwrap_or(name).clone(),
+            ImportedBinding { target, upstream },
+        )],
+    }
+}
+
+/// Checking or editing the standard library itself loads all of it.
+fn whole_std(workspace: &Workspace, overlays: &BTreeMap<PathBuf, String>) -> bool {
+    let std = stdlib::root();
+    workspace.root == std || overlays.keys().any(|file| file.starts_with(std))
 }
 
 fn logical_name(relative: &Path) -> Result<PathBuf, String> {
@@ -1283,4 +1383,136 @@ fn local_file(root: &Path, src: &Path, relative: &Path) -> Result<Option<PathBuf
         ));
     }
     Ok(leaf.or(directory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(source: &str, whole_std: bool) -> Project {
+        let entry = PathBuf::from("restricted.tes");
+        let mut project = Project {
+            overlays: BTreeMap::from([(entry.clone(), source.to_owned())]),
+            loaded_sources: None,
+            whole_std,
+            workspace: Workspace::standalone(entry.clone(), PathBuf::new()),
+            files: BTreeMap::new(),
+        };
+        let root = project.workspace.root.clone();
+        project.visit(&root, &entry, false, &mut vec![]).unwrap();
+        project
+    }
+
+    fn std_modules(project: &Project) -> Vec<&str> {
+        let files = project.files.keys();
+        files
+            .filter_map(|file| file.strip_prefix(stdlib::root()).ok()?.to_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_module_table_matches_the_sources() {
+        let project = load("use std as s\nmain(x) : Int → Int ← x\n", true);
+        let mut on_disk = vec![];
+        let mut folders = vec![PathBuf::from("stdlib/1")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    on_disk.push(stdlib::root().join(path.strip_prefix("stdlib/1").unwrap()));
+                }
+            }
+        }
+        on_disk.sort();
+        let mut listed: Vec<_> = stdlib::modules().collect();
+        listed.sort();
+        assert_eq!(listed, on_disk);
+        // `lib.tes` reaches every module, so an identity covers all of them.
+        assert_eq!(std_modules(&project).len(), listed.len());
+        let types = |file: &PathBuf| {
+            let definitions = &project.files[file].module.definitions;
+            definitions.iter().filter(|d| d.variant.is_some()).count()
+        };
+        let counted: Vec<_> = listed.iter().map(|file| (file, types(file))).collect();
+        let table = listed
+            .iter()
+            .map(|file| (file, stdlib::nominal_types(file)));
+        assert_eq!(table.collect::<Vec<_>>(), counted);
+        // Each import of `lib.tes` can wait until a program selects it.
+        let library = &project.files[&stdlib::root().join("lib.tes")].module;
+        assert!(library.definitions.is_empty());
+        for import in &library.imports {
+            assert!(import.public && matches!(import.selection, Selection::Namespace(None)));
+        }
+    }
+
+    #[test]
+    fn a_program_loads_the_standard_modules_it_reaches() {
+        let main = "\nmain(x) : Int → Int ← x\n";
+        for (imports, expected) in [
+            ("", &[][..]),
+            ("use std.env", &["env.tes", "lib.tes"]),
+            (
+                "use std (env, path as p)",
+                &["env.tes", "lib.tes", "path.tes"],
+            ),
+            (
+                "use std.collections",
+                &[
+                    "collections.tes",
+                    "lib.tes",
+                    "seq.tes",
+                    "seq/prefix.tes",
+                    "valueOps.tes",
+                ],
+            ),
+        ] {
+            let project = load(&format!("{imports}{main}"), false);
+            let mut found = std_modules(&project);
+            found.sort_unstable();
+            assert_eq!(found, expected, "{imports}");
+        }
+        for imports in ["use std as s", "use std (*)", "pub use std as s"] {
+            let project = load(&format!("{imports}{main}"), false);
+            let all = stdlib::modules().count();
+            assert_eq!(std_modules(&project).len(), all, "{imports}");
+        }
+    }
+
+    #[test]
+    fn identities_do_not_depend_on_what_is_loaded() {
+        for imports in [
+            "",
+            "use std.math as m",
+            "use std.json as json\ntype Mine ← A | B",
+            "use std.csv\nuse std.workflow",
+            "use std.text (NumberCode)\ntype Mine ← A | B",
+        ] {
+            let source = format!("{imports}\nmain(x) : Int → Int ← x\n");
+            let (some, mut all) = (load(&source, false), load(&source, true));
+            assert_eq!(some.source_snapshot(), all.source_snapshot(), "{imports}");
+            let names = all.nominal_names();
+            for (target, name) in some.nominal_names() {
+                assert_eq!(names[&target], name, "{imports}");
+            }
+            all.files.retain(|file, _| some.files.contains_key(file));
+            let text = |project: &Project| serde_json::to_string(project).unwrap();
+            assert_eq!(text(&some), text(&all), "{imports}");
+        }
+    }
+
+    #[test]
+    fn a_report_can_load_the_rest_of_std() {
+        let mut project = load(
+            "use std.math as m\nmain(x) : Int → Int ← m.max(x, 1)\n",
+            false,
+        );
+        project.load_whole_std().unwrap();
+        assert_eq!(std_modules(&project).len(), stdlib::modules().count());
+        let mut project = load("main(x) : Int → Int ← x\n", false);
+        project.load_whole_std().unwrap();
+        assert!(std_modules(&project).is_empty());
+    }
 }

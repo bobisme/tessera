@@ -1411,7 +1411,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
             _ => return Err(format!("{MODULE_REPORT_USAGE} | {REFERENCE_USAGE}")),
         }
     }
-    let project = if interface && requested.is_none() {
+    let mut project = if interface && requested.is_none() {
         Project::interface(&args[1])?
     } else {
         Project::load_edition(&args[1], requested)?
@@ -1458,6 +1458,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
         };
     }
     if args[0] == "modules" {
+        project.load_whole_std()?;
         if json {
             return serde_json::to_string_pretty(&project).map_err(|e| e.to_string());
         }

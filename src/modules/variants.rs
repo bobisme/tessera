@@ -1,5 +1,7 @@
 use super::resolve::ReferenceError;
-use super::{Definition, Fragment, Project, Reference, Resolved, Target, resolve::location};
+use super::{
+    Definition, Fragment, Project, Reference, Resolved, Target, resolve::location, stdlib,
+};
 use crate::composite::scalars::{self, Kind, Nominal, NominalInfo};
 use crate::{products, source};
 use serde::Serialize;
@@ -295,20 +297,33 @@ impl Project {
         {
             prefix.push('_');
         }
-        self.files
-            .iter()
-            .flat_map(|(file, resolved)| {
-                resolved.module.definitions.iter().filter_map(|def| {
-                    def.variant.as_ref()?;
-                    Some(Target {
+        // Count the types of standard modules that are not loaded, so that a
+        // type keeps its name whichever modules a program imports.
+        let mut deferred: BTreeMap<_, _> = self
+            .deferred_std()
+            .map(|file| {
+                let types = stdlib::nominal_types(&file);
+                (file, types)
+            })
+            .collect();
+        let mut index = 0;
+        let mut names = BTreeMap::new();
+        for (file, resolved) in &self.files {
+            while let Some(first) = deferred.first_entry().filter(|e| e.key() < file) {
+                index += first.remove();
+            }
+            for def in &resolved.module.definitions {
+                if def.variant.is_some() {
+                    let target = Target {
                         module: file.clone(),
                         definition: Some(def.name.text.clone()),
-                    })
-                })
-            })
-            .enumerate()
-            .map(|(i, target)| (target, format!("{prefix}{i}")))
-            .collect()
+                    };
+                    names.insert(target, format!("{prefix}{index}"));
+                    index += 1;
+                }
+            }
+        }
+        names
     }
 
     pub(super) fn nominal(&self, target: &Target) -> Nominal {

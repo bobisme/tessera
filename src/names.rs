@@ -374,7 +374,7 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
 
 /// Every declared name in the file with its uses.
 pub fn symbols(source: &str) -> Vec<Symbol> {
-    analyze(source, None).0
+    analyze(source, None).symbols
 }
 
 /// Names a reader could write at a zero-based line and byte column: every
@@ -393,7 +393,9 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
         .unwrap_or(lines.len());
     let before = |s: &Span| s.line < line || (s.line == line && s.end <= col);
     let mut out: Vec<Symbol> = vec![];
-    let (symbols, _, lambdas) = analyze(source, None);
+    let Names {
+        symbols, lambdas, ..
+    } = analyze(source, None);
     for s in symbols {
         let d = s.declaration;
         let inside = (start..end).contains(&d.line);
@@ -438,10 +440,15 @@ pub fn keywords() -> impl Iterator<Item = &'static str> {
 
 /// Advisory diagnostics: confusable names keep distinct bindings.
 pub fn confusables(source: &str) -> Vec<(Span, String)> {
+    with_confusables(source).1
+}
+
+/// The names of a file with its confusable declarations, from one parse.
+pub(crate) fn with_confusables(source: &str) -> (Names<'_>, Vec<(Span, String)>) {
     let mut warnings = vec![];
-    analyze(source, Some(&mut warnings));
+    let names = analyze(source, Some(&mut warnings));
     warnings.sort_by_key(|(span, _)| *span);
-    warnings
+    (names, warnings)
 }
 
 fn warn_scope(
@@ -471,11 +478,15 @@ fn warn_scope(
     }
 }
 
-/// Symbols, and the names the file uses without declaring them.
-fn analyze(
-    source: &str,
-    mut warnings: Option<&mut Vec<(Span, String)>>,
-) -> (Vec<Symbol>, HashSet<String>, LambdaScopes) {
+pub(crate) struct Names<'a> {
+    pub symbols: Vec<Symbol>,
+    /// Names the file uses without declaring them.
+    free: HashSet<String>,
+    pub lambdas: LambdaScopes,
+    pub tree: Tree<'a>,
+}
+
+fn analyze<'a>(source: &'a str, mut warnings: Option<&mut Vec<(Span, String)>>) -> Names<'a> {
     let scanned = source::scan(source);
     let toks = lex_tokens(source, 0, 0, &scanned.tokens);
     let tree = syntax_tree::parse_scanned(source, scanned);
@@ -614,7 +625,12 @@ fn analyze(
             Block::Import | Block::Other => {}
         }
     }
-    (symbols, free, lambdas)
+    Names {
+        symbols,
+        free,
+        lambdas,
+        tree,
+    }
 }
 
 /// Resolve a `sim "title"` scenario. Its only references into the module
@@ -1358,7 +1374,9 @@ pub fn rename_with(
     options: Options,
 ) -> Result<(Symbol, String), String> {
     source::validate(new)?;
-    let (all, free, _) = analyze(source, None);
+    let Names {
+        symbols: all, free, ..
+    } = analyze(source, None);
     let symbol = all
         .iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))

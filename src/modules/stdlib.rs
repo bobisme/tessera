@@ -23,51 +23,109 @@ pub(super) fn package() -> Package {
     }
 }
 
+/// Every module with its source and the number of variant types it declares,
+/// private ones included. `the_module_table_matches_the_sources` checks it.
+const SOURCES: [(&str, &str, usize); 41] = [
+    ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
+    (
+        "array/reductions.tes",
+        include_str!("../../stdlib/1/array/reductions.tes"),
+        0,
+    ),
+    ("bytes.tes", include_str!("../../stdlib/1/bytes.tes"), 6),
+    ("cli.tes", include_str!("../../stdlib/1/cli.tes"), 0),
+    (
+        "collections.tes",
+        include_str!("../../stdlib/1/collections.tes"),
+        0,
+    ),
+    ("crypto.tes", include_str!("../../stdlib/1/crypto.tes"), 0),
+    ("csv.tes", include_str!("../../stdlib/1/csv.tes"), 2),
+    ("env.tes", include_str!("../../stdlib/1/env.tes"), 0),
+    ("error.tes", include_str!("../../stdlib/1/error.tes"), 0),
+    ("fs.tes", include_str!("../../stdlib/1/fs.tes"), 0),
+    ("http.tes", include_str!("../../stdlib/1/http.tes"), 0),
+    ("io.tes", include_str!("../../stdlib/1/io.tes"), 0),
+    ("json.tes", include_str!("../../stdlib/1/json.tes"), 4),
+    ("lib.tes", include_str!("../../stdlib/1/lib.tes"), 0),
+    ("linalg.tes", include_str!("../../stdlib/1/linalg.tes"), 0),
+    ("machine.tes", include_str!("../../stdlib/1/machine.tes"), 0),
+    ("math.tes", include_str!("../../stdlib/1/math.tes"), 0),
+    (
+        "math/numeric.tes",
+        include_str!("../../stdlib/1/math/numeric.tes"),
+        0,
+    ),
+    (
+        "math/order.tes",
+        include_str!("../../stdlib/1/math/order.tes"),
+        0,
+    ),
+    (
+        "math/whole.tes",
+        include_str!("../../stdlib/1/math/whole.tes"),
+        0,
+    ),
+    ("net.tes", include_str!("../../stdlib/1/net.tes"), 0),
+    ("nn.tes", include_str!("../../stdlib/1/nn.tes"), 0),
+    ("observe.tes", include_str!("../../stdlib/1/observe.tes"), 0),
+    ("origin.tes", include_str!("../../stdlib/1/origin.tes"), 0),
+    ("parse.tes", include_str!("../../stdlib/1/parse.tes"), 0),
+    ("path.tes", include_str!("../../stdlib/1/path.tes"), 0),
+    ("random.tes", include_str!("../../stdlib/1/random.tes"), 0),
+    ("refine.tes", include_str!("../../stdlib/1/refine.tes"), 1),
+    ("schema.tes", include_str!("../../stdlib/1/schema.tes"), 0),
+    (
+        "segmented.tes",
+        include_str!("../../stdlib/1/segmented.tes"),
+        2,
+    ),
+    ("seq.tes", include_str!("../../stdlib/1/seq.tes"), 0),
+    (
+        "seq/prefix.tes",
+        include_str!("../../stdlib/1/seq/prefix.tes"),
+        0,
+    ),
+    ("sim.tes", include_str!("../../stdlib/1/sim.tes"), 0),
+    ("stats.tes", include_str!("../../stdlib/1/stats.tes"), 0),
+    ("table.tes", include_str!("../../stdlib/1/table.tes"), 0),
+    ("task.tes", include_str!("../../stdlib/1/task.tes"), 0),
+    ("test.tes", include_str!("../../stdlib/1/test.tes"), 0),
+    ("text.tes", include_str!("../../stdlib/1/text.tes"), 6),
+    ("time.tes", include_str!("../../stdlib/1/time.tes"), 0),
+    (
+        "valueOps.tes",
+        include_str!("../../stdlib/1/valueOps.tes"),
+        0,
+    ),
+    (
+        "workflow.tes",
+        include_str!("../../stdlib/1/workflow.tes"),
+        3,
+    ),
+];
+
+fn module(path: &Path) -> Option<&'static (&'static str, &'static str, usize)> {
+    let relative = path.strip_prefix(root()).ok()?.to_str()?;
+    SOURCES.iter().find(|(name, ..)| *name == relative)
+}
+
 pub fn source(path: &Path) -> Option<&'static str> {
-    match path.strip_prefix(root()).ok()?.to_str()? {
-        "lib.tes" => Some(include_str!("../../stdlib/1/lib.tes")),
-        "fs.tes" => Some(include_str!("../../stdlib/1/fs.tes")),
-        "io.tes" => Some(include_str!("../../stdlib/1/io.tes")),
-        "net.tes" => Some(include_str!("../../stdlib/1/net.tes")),
-        "parse.tes" => Some(include_str!("../../stdlib/1/parse.tes")),
-        "http.tes" => Some(include_str!("../../stdlib/1/http.tes")),
-        "cli.tes" => Some(include_str!("../../stdlib/1/cli.tes")),
-        "env.tes" => Some(include_str!("../../stdlib/1/env.tes")),
-        "path.tes" => Some(include_str!("../../stdlib/1/path.tes")),
-        "json.tes" => Some(include_str!("../../stdlib/1/json.tes")),
-        "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
-        "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
-        "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
-        "collections.tes" => Some(include_str!("../../stdlib/1/collections.tes")),
-        "crypto.tes" => Some(include_str!("../../stdlib/1/crypto.tes")),
-        "csv.tes" => Some(include_str!("../../stdlib/1/csv.tes")),
-        "error.tes" => Some(include_str!("../../stdlib/1/error.tes")),
-        "linalg.tes" => Some(include_str!("../../stdlib/1/linalg.tes")),
-        "machine.tes" => Some(include_str!("../../stdlib/1/machine.tes")),
-        "seq/prefix.tes" => Some(include_str!("../../stdlib/1/seq/prefix.tes")),
-        "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
-        "math/whole.tes" => Some(include_str!("../../stdlib/1/math/whole.tes")),
-        "math/order.tes" => Some(include_str!("../../stdlib/1/math/order.tes")),
-        "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
-        "nn.tes" => Some(include_str!("../../stdlib/1/nn.tes")),
-        "observe.tes" => Some(include_str!("../../stdlib/1/observe.tes")),
-        "origin.tes" => Some(include_str!("../../stdlib/1/origin.tes")),
-        "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
-        "refine.tes" => Some(include_str!("../../stdlib/1/refine.tes")),
-        "schema.tes" => Some(include_str!("../../stdlib/1/schema.tes")),
-        "seq.tes" => Some(include_str!("../../stdlib/1/seq.tes")),
-        "segmented.tes" => Some(include_str!("../../stdlib/1/segmented.tes")),
-        "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
-        "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
-        "table.tes" => Some(include_str!("../../stdlib/1/table.tes")),
-        "task.tes" => Some(include_str!("../../stdlib/1/task.tes")),
-        "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
-        "text.tes" => Some(include_str!("../../stdlib/1/text.tes")),
-        "time.tes" => Some(include_str!("../../stdlib/1/time.tes")),
-        "valueOps.tes" => Some(include_str!("../../stdlib/1/valueOps.tes")),
-        "workflow.tes" => Some(include_str!("../../stdlib/1/workflow.tes")),
-        _ => None,
-    }
+    module(path).map(|(_, source, _)| *source)
+}
+
+pub(super) fn modules() -> impl Iterator<Item = PathBuf> {
+    SOURCES.iter().map(|(name, ..)| root().join(name))
+}
+
+pub(super) fn nominal_types(path: &Path) -> usize {
+    module(path).map_or(0, |(.., types)| *types)
+}
+
+/// Is this `lib.tes`, which exports the other modules?
+pub(super) fn is_library(path: &Path) -> bool {
+    path.strip_prefix(root())
+        .is_ok_and(|file| file == Path::new("lib.tes"))
 }
 
 /// The module of the standard library to suggest for an unknown name.
