@@ -208,6 +208,22 @@ fn accepts_input_exactly_at_the_limits_and_a_byte_order_mark() {
     );
 }
 
+/// These rows are split at `","`, which can also be inside a field.
+#[test]
+fn rows_of_quoted_fields_keep_the_quotes_and_commas_inside_them() {
+    let found = read(&[
+        case(b"x,y,z\n\"a\",\"\",\"b, c\"\n", &ROOMY, &[]),
+        case(b"x,y\n\"a\"\",\"\"b\",\"c\"\n", &ROOMY, &[]),
+        case(b"x,y\n\"x\"\",\",\"y\"\n", &ROOMY, &[]),
+        case(b"x,y\n\"\"\"\",\"\"\"\"\"\"\"\"\n", &ROOMY, &[]),
+        case(b"x,y,z\n\"a\",b,\"c\"\n", &ROOMY, &[]),
+    ]);
+    assert_eq!(
+        found,
+        r#"(Ok([["a", "", "b, c"]]), 0), (Ok([["a\",\"b", "c"]]), 0), (Ok([["x\",", "y"]]), 0), (Ok([["\"", "\"\"\""]]), 0), (Ok([["a", "b", "c"]]), 0)"#
+    );
+}
+
 #[test]
 fn example_totals_a_column_and_reports_bad_values() {
     let run = |table: &str| {

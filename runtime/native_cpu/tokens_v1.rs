@@ -22,7 +22,7 @@ unsafe fn text<'a>(loan: [u64; 2]) -> &'a str {
 pub unsafe extern "C" fn nc_rows_join_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, separator, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (pieces, separator) = unsafe { (Rows::read(address, count), text([separator, bytes])) };
-    unsafe { publish_text(pieces.join(separator), out) }
+    unsafe { publish_text(pieces.join(separator, room), out) }
 }
 
 /// `(address, bytes, refused)`: the Bytes of a sequence, one after the other,

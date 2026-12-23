@@ -32,6 +32,12 @@ fn cases() -> Vec<Case> {
             "Ok(",
         ),
         (b"a\n\n\n", ROOMY, "", "Ok("),
+        (
+            b"a,b\n\"a\"\",\"\"b\",\"c\"\n\"x\"\",\",\"y\"\n\"\"\"\",\"\"\"\"\"\"\"\"\n",
+            ROOMY,
+            "",
+            "Ok(",
+        ),
         (b"", ROOMY, "", "MissingHeader"),
         (b"a\n\"x\ny", ROOMY, "", "UnfinishedQuote"),
         (b"a\nx\xc3", ROOMY, "", "UnfinishedCharacter"),

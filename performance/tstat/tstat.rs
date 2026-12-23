@@ -308,8 +308,10 @@ fn number(field: &str) -> Option<f64> {
         None => (mantissa, None),
     };
     let exponent = exponent.map(|text| text.strip_prefix(['+', '-']).unwrap_or(text));
-    let valid = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    if !valid(whole) || !fraction.is_none_or(valid) || !exponent.is_none_or(valid) {
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let fraction = fraction.unwrap_or("");
+    let mantissa = digits(whole) && digits(fraction) && whole.len() + fraction.len() > 0;
+    if !mantissa || !exponent.is_none_or(|part| !part.is_empty() && digits(part)) {
         return None;
     }
     field.parse::<f64>().ok().filter(|value| value.is_finite())

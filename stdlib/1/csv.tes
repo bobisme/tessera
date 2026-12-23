@@ -216,7 +216,25 @@ endsInReturn(row: Bytes) → Bool ← length(row) > 0 and toInt(row[length(row) 
 
 # The fields of a row without errors.
 quickFields(row: String, marks: Int) → Option (Seq String) ←
-  if marks = 0 then Some(pieces(row, ",")) else joinParts(row, pieces(row, ","))
+  match ()
+    _ if marks = 0 → Some(pieces(row, ","))
+    _ if isQuote(encodeUtf8(row)[0]) and isQuote(encodeUtf8(row)[size(row) - 1]) → allQuoted(row, marks)
+    _ → joinParts(row, pieces(row, ","))
+
+# Try the row as fields that are all in quotes, split at the text `","`.
+allQuoted(row: String, marks: Int) → Option (Seq String) ←
+  match unicodeSliceBytes(1, size(row) - 1, row)
+    Some(body) → openFields(row, marks, pieces(body, "\",\""))
+    None → None()  # A row of one quote.
+
+# That split is right if the quotes inside each field are all doubled. A field
+# with other quotes has more of them than two for each doubled one.
+openFields(row: String, marks: Int, fields: Seq String) → Option (Seq String) ←
+  inside ← marks - 2 × length(fields)
+  match ()
+    _ if inside = 0 → Some(fields)
+    _ if inside = 2 × fold((count, field) ↦ count + length(pieces(field, "\"\"")) - 1, 0, fields) → Some(map(field ↦ joinQuotes(pieces(field, "\"\"")), fields))
+    _ → joinParts(row, pieces(row, ","))
 
 # The current field starts at byte `from` of the row, has been read as far as
 # byte `to`, and has `marks` quotes so far.

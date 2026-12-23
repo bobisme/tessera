@@ -467,22 +467,33 @@ impl<'a> Rows<'a> {
         unsafe { str::from_utf8_unchecked(self.bytes(row, at)) }
     }
 
-    /// The String field of every row, with a separator between two. `None`
-    /// when the allocator refuses.
+    /// The String field of every row, with a separator between two. `room`
+    /// makes an empty vector for that many bytes, or `None` if it cannot.
     #[allow(dead_code)] // Test fixtures may leave out the only caller.
-    pub(super) fn join(self, separator: &str) -> Option<Vec<u8>> {
+    pub(super) fn join(
+        self,
+        separator: &str,
+        room: impl FnOnce(usize) -> Option<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
         let size = (0..self.len).try_fold(0_usize, |size, row| {
             size.checked_add(self.text(row, 0).len())
         })?;
         let between = separator.len().checked_mul(self.len.saturating_sub(1))?;
-        let mut joined = Vec::new();
-        joined.try_reserve_exact(size.checked_add(between)?).ok()?;
+        let size = size.checked_add(between)?;
+        let mut joined = room(size)?;
+        let mut arena = Arena {
+            base: joined.as_mut_ptr(),
+            used: 0,
+        };
         for row in 0..self.len {
-            if row != 0 {
-                joined.extend_from_slice(separator.as_bytes());
+            let before = if row == 0 { "" } else { separator };
+            for piece in [before, self.text(row, 0)] {
+                // SAFETY: `size` is the sum of what is copied.
+                unsafe { arena.bytes(piece.as_ptr(), piece.len()) };
             }
-            joined.extend_from_slice(self.text(row, 0).as_bytes());
         }
+        debug_assert_eq!(arena.used, size);
+        unsafe { joined.set_len(size) };
         Some(joined)
     }
 
@@ -1666,6 +1677,21 @@ impl Block {
         true
     }
 
+    /// Add zeroed rows to a sequence that has room for them.
+    #[inline]
+    fn extended(&mut self, added: u64) -> bool {
+        if self.0[1] == 0 {
+            return false;
+        }
+        let [schema, _, _, _, capacity, _] = *self.header();
+        let count = self.0[1].saturating_add(added);
+        let fits = schema & TABLE == 0 && count <= capacity;
+        if fits {
+            self.0[1] = count;
+        }
+        fits
+    }
+
     /// Add zeroed rows. A refusal changes nothing.
     fn grow(&mut self, schema: u64, added: usize) -> bool {
         let len = self.0[1] as usize;
@@ -2734,7 +2760,8 @@ pub unsafe extern "C" fn nc_rows_grow_v1(args: *const u64, out: *mut u64, _: *mu
     let [address, count, descriptor, bytes, entry, added] =
         [0, 1, 2, 3, 4, 5].map(|at| unsafe { args.add(at).read_volatile() });
     let mut block = ManuallyDrop::new(Block([address, count]));
-    let grown = block.grow(schema(descriptor, bytes, entry), added as usize);
+    let grown =
+        block.extended(added) || block.grow(schema(descriptor, bytes, entry), added as usize);
     let [address, count] = block.0;
     unsafe {
         out.cast::<[u64; 3]>()

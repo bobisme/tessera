@@ -164,6 +164,17 @@ row, the least of 15 interleaved runs on a busy machine:
 
 Instructions per row fell from 3,860 to 3,336, 7,913 to 7,354 and 9,317 to 8,470.
 
+Rows whose fields are all in quotes split once instead of appending each field to
+a list, and appending to a list with room does less (`bn-1gsm`). User cycles per
+row, the least of 15 interleaved runs on a busy machine:
+
+| File | Rust | Cranelift before | Cranelift after | Times Rust |
+|---|---|---|---|---|
+| plain | 331 | 691 | 635 | 1.9 |
+| quoted | 383 | 1,544 | 1,391 | 3.6 |
+| simple | 362 | 1,152 | 689 | 1.9 |
+| comma | 362 | 1,119 | 1,036 | 2.9 |
+
 ## Known differences
 
 Two messages differ on purpose: the Rust version has the operating system's text
