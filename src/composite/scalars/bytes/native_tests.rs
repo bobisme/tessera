@@ -122,3 +122,48 @@ fn chunks_decode_like_the_interpreter_for_every_short_input() {
         "{decoded} of {compared}"
     );
 }
+
+#[path = "../../../../runtime/native_cpu/byte_search.rs"]
+mod byte_search;
+
+/// Texts of few different bytes, so that many needles nearly match.
+#[test]
+fn the_packaged_search_finds_what_the_interpreter_finds() {
+    let mut state = 1u64;
+    let mut below = move |limit: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % limit as u64) as usize
+    };
+    let mut found = [0; 2];
+    let mut check = |text: &[u8], needle: &[u8]| {
+        let expected = memchr::memmem::find(text, needle);
+        assert_eq!(
+            byte_search::find(text, needle),
+            expected,
+            "{text:?} {needle:?}"
+        );
+        found[usize::from(expected.is_some())] += 1;
+    };
+    for _ in 0..100_000 {
+        let kinds = 1 + below(3);
+        let mut make = |most| -> Vec<u8> {
+            let len = below(most);
+            (0..len).map(|_| (below(kinds) * 127) as u8).collect()
+        };
+        let (text, needle) = (make(60), make(9));
+        check(&text, &needle);
+    }
+    // Long repetitions with one change reach the search that keeps borders.
+    for _ in 0..2_000 {
+        let period: Vec<u8> = (0..1 + below(40)).map(|_| below(2) as u8).collect();
+        let mut text: Vec<u8> = period.iter().cycle().take(2000).copied().collect();
+        let mut needle = text[..200 + below(300)].to_vec();
+        let last = needle.len() - 1 - below(5);
+        needle[last] ^= below(2) as u8;
+        text[below(2000)] ^= 1;
+        check(&text, &needle);
+    }
+    assert!(found.iter().all(|&count| count > 10_000), "{found:?}");
+}

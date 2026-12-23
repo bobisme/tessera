@@ -27,8 +27,8 @@ pub(super) enum Operation {
     },
     /// The bytes of every chunk, which the result borrows.
     JoinChunks,
-    /// A helper that reads the source and every lane of its other operands. It
-    /// may make a text, which the allocator can refuse if there is a site.
+    /// A helper that reads every lane of its operands. It may make a text,
+    /// which the allocator can refuse if there is a site.
     Read {
         callee: FunctionId,
         args: [Option<usize>; 2],
@@ -89,6 +89,11 @@ pub(super) fn operation(
             }
         }
         (TextOp::ByteStorage(ByteOp::JoinChunks), ..) => Operation::JoinChunks,
+        (TextOp::ByteStorage(ByteOp::Find), _, args) => Operation::Read {
+            callee: declare(Helper::Find, module)?,
+            args,
+            refused: None,
+        },
         (TextOp::DecodeLossy, Kind::Bytes, args) => Operation::Read {
             callee: declare(Helper::DecodeLossy, module)?,
             args,

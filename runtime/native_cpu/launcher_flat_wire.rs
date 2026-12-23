@@ -28,6 +28,8 @@ pub const BUILDER_FEATURE: &str = "bytes-extend";
 pub const TOKENS_FEATURE: &str = "text-tokens";
 /// The helper that replaces malformed UTF-8.
 pub const LOSSY_FEATURE: &str = "utf8-lossy";
+/// The helper that searches bytes.
+pub const FIND_FEATURE: &str = "bytes-find";
 /// The helpers that move a nested collection out of its block and back.
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.

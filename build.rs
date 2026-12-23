@@ -42,6 +42,7 @@ fn main() {
         "runtime/native_cpu/launcher_files.rs",
         "runtime/native_cpu/provider_wire.rs",
         "runtime/native_cpu/bytes_layout.rs",
+        "runtime/native_cpu/byte_search.rs",
         "runtime/native_cpu/bytes_v1.rs",
         "runtime/native_cpu/tokens_v1.rs",
         "runtime/native_cpu/effects_v1.rs",

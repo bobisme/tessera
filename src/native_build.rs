@@ -45,6 +45,7 @@ pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDE
 pub const TOKENS_FEATURE: &str = crate::native_ssa::launcher::flat::TOKENS_FEATURE;
 pub const FROM_RUNES_FEATURE: &str = crate::native_ssa::launcher::flat::FROM_RUNES_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
+pub const FIND_FEATURE: &str = crate::native_ssa::launcher::flat::FIND_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
@@ -257,6 +258,11 @@ fn build_entry(
                 crate::native_ssa::bytes::uses_lossy(module),
                 LOSSY_FEATURE,
                 "replacement of malformed UTF-8",
+            ),
+            (
+                crate::native_ssa::bytes::uses_find(module),
+                FIND_FEATURE,
+                "a search in Bytes or String",
             ),
             (
                 crate::native_ssa::text::uses_extend(module),

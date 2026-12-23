@@ -309,6 +309,10 @@ lexer and quoting that the interpreter uses for `std.json`. The `utf8-lossy`
 feature adds `nc_bytes_decode_lossy_v1`. Each text they return is an
 independent owner.
 
+The `bytes-find` feature adds `nc_bytes_find_v1`, which searches a range of
+bytes in linear time. Programs that are built with Rust compile the same
+`byte_search.rs`.
+
 The `flat-moves` feature adds `nc_rows_swap_v1` and `nc_rows_swap_span_v1`,
 which exchange an owned collection with the one in a lane of a block. They
 take both owners and return both, also when they refuse. A lane may afterwards

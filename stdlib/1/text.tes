@@ -77,11 +77,13 @@ pub endsWith(text: String, suffix: String) → Bool ←
   if start < 0 then false else slice(start, length(source), source) = encodeUtf8(suffix)
 
 ## Whether `needle` occurs in `text`. An empty needle always does.
-pub contains(text: String, needle: String) → Bool ←
-  # `find` stops sooner, but standalone native builds do not have it (bn-1k07y).
-  match split(text, needle)
-    Ok([_]) → false
-    _ → true
+pub contains(text: String, needle: String) → Bool ← offset(text, needle) ≠ None()
+
+# The byte offset of the first match. `find` also makes a view and a span,
+# which cost more than the search in a short text.
+offset(text: String, needle: String) → Option Int ←
+  source ← encodeUtf8(text)
+  byteFind(encodeUtf8(needle), ⟨source: source ∥ at: 0 ∥ end: length(source)⟩)
 
 ## `text` without `prefix`, or unchanged if it does not begin with it.
 pub removePrefix(text: String, prefix: String) → String ←
@@ -101,12 +103,9 @@ pub stripSuffix(text: String, suffix: String) → Option String ←
 
 ## The parts before and after the first `separator`, or None if there is none.
 pub cut(text: String, separator: String) → Option (String, String) ←
-  match split(text, separator)
-    Err(_) → Some(("", text))
-    Ok([_]) → None()
-    Ok(pieces) →
-      start ← length(encodeUtf8(pieces[0]))
-      Some(around(text, start, start + length(encodeUtf8(separator))))
+  match offset(text, separator)
+    None → None()
+    Some(start) → Some(around(text, start, start + length(encodeUtf8(separator))))
 
 ## The parts before and after the last `separator`, or None if there is none.
 pub cutLast(text: String, separator: String) → Option (String, String) ←

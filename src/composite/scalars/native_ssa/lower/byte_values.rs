@@ -80,7 +80,7 @@ impl Lowering<'_> {
                 args,
                 refused,
             } => {
-                let mut operands = vec![source];
+                let mut operands = self.values(slot).to_vec();
                 for arg in args.into_iter().flatten() {
                     operands.extend(self.values(arg));
                 }

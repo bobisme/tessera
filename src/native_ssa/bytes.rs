@@ -52,10 +52,12 @@ pub(crate) enum Helper {
     JsonQuote,
     /// The owner of a text with malformed parts replaced.
     DecodeLossy,
+    /// An Option tag and the offset of a needle in a range, from its start.
+    Find,
 }
 
 impl Helper {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Copy,
         Self::Release,
         Self::Same,
@@ -70,6 +72,7 @@ impl Helper {
         Self::JsonToken,
         Self::JsonQuote,
         Self::DecodeLossy,
+        Self::Find,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -164,6 +167,12 @@ impl Helper {
                 &[MADE, FLAG],
                 &[Effect::ReadMemory, Effect::Host],
             ),
+            Self::Find => (
+                "nc_bytes_find_v1",
+                &[LOAN, INT, INT, LOAN],
+                &[WORD, WORD],
+                &[Effect::ReadMemory],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -207,6 +216,10 @@ pub(crate) fn uses_tokens(module: Verified<'_>) -> bool {
 
 pub(crate) fn uses_lossy(module: Verified<'_>) -> bool {
     uses(module, &[Helper::DecodeLossy])
+}
+
+pub(crate) fn uses_find(module: Verified<'_>) -> bool {
+    uses(module, &[Helper::Find])
 }
 
 fn uses(module: Verified<'_>, helpers: &[Helper]) -> bool {

@@ -15,7 +15,7 @@ pub(super) fn supports_text(op: TextOp) -> bool {
         | BadSegmentOffset | Sha256Hex => true,
         Random(RandomOp::Derive | RandomOp::Int) => true,
         Table(op) => op != TableOp::SerializeSorted,
-        ByteStorage(op) => !matches!(op, ByteOp::Find),
+        ByteStorage(_) => true,
         _ => false,
     }
 }
@@ -113,7 +113,9 @@ pub(super) fn include_json(
             &[
                 "\nmod bytes {\nuse crate::shared::Arc;\n",
                 include_str!("bytes/runtime.rs"),
-                "\n}\n",
+                "\npub(super) fn find(view: &Scalar, needle: &Scalar) -> Scalar { found(view, needle, search::find) }\nmod search {\n",
+                include_str!("../../../runtime/native_cpu/byte_search.rs"),
+                "\n}\n}\n",
             ],
         );
     }
@@ -251,13 +253,14 @@ pub(super) fn emit_text(
         )),
         ByteStorage(ByteOp::Pack) => format!("super::bytes::pack(&v{src})"),
         ByteStorage(ByteOp::Unpack) => format!("super::bytes::unpack(&v{src})"),
+        ByteStorage(ByteOp::Find) => format!("super::bytes::find(&v{src}, &v{})", arg()),
         ByteStorage(op) => {
             let kernel = match op {
                 ByteOp::PushChunk => "push",
                 ByteOp::JoinChunks => "join",
                 ByteOp::DecodeChunk => "decode",
                 ByteOp::Find | ByteOp::Pack | ByteOp::Unpack => {
-                    unreachable!("handled or unsupported byte primitive")
+                    unreachable!("handled byte primitive")
                 }
             };
             format!("super::bytes::{kernel}(&v{src}, &v{})", arg())

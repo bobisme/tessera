@@ -264,6 +264,15 @@ main(parts) : Seq String → Result String Error ← join(100, \", \", parts)
         ("plain", plain, "", ""),
     ];
     bytes::older_package(root, backend, tools, "utf8-lossy", &programs);
+    let searched = "use std.text (contains)
+main(a, b) : String × String → Bool ← contains(a, b)
+";
+    let missing = "does not advertise a search in Bytes or String";
+    let programs = [
+        ("searched", searched, "", missing),
+        ("plain", plain, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "bytes-find", &programs);
     let missing = "does not advertise Bytes in collections";
     let programs = [
         (

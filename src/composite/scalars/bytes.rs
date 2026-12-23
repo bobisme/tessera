@@ -73,19 +73,10 @@ impl ByteOp {
     }
 
     pub(super) fn apply(self, input: &Scalar, mut args: impl Iterator<Item = Scalar>) -> Scalar {
-        use Scalar::*;
         match (self, input, args.next()) {
-            (Self::Find, Record(fields), Some(Bytes(needle))) => {
-                let [(_, Bytes(source)), (_, Int(start)), (_, Int(end))] = fields.as_ref() else {
-                    unreachable!("checked byte view fields")
-                };
-                let found = usize::try_from(*start)
-                    .ok()
-                    .zip(usize::try_from(*end).ok())
-                    .and_then(|(start, end)| source.get(start..end))
-                    .and_then(|view| memchr::memmem::find(view, &needle));
-                Option(found.map(|offset| Arc::new(Int(offset as i64))))
-            }
+            (Self::Find, view, Some(needle)) => found(view, &needle, |text, needle| {
+                memchr::memmem::find(text, needle)
+            }),
             (Self::PushChunk, fragments, Some(chunk)) => push(fragments, &chunk),
             (Self::JoinChunks, fragments, Some(used)) => join(fragments, &used),
             (Self::DecodeChunk, chunk, Some(carry)) => decode(chunk, &carry),

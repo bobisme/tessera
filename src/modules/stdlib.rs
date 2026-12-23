@@ -195,6 +195,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
                 | "unicodeSplitLiteral"
                 | "unicodeJoinLiteral"
                 | "realFromDecimal"
+                | "byteFind"
         ),
         Some("bits.tes") => name == "intAnd",
         Some("stats.tes") => name == "vectorOnly",

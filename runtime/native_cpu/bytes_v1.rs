@@ -5,6 +5,8 @@ use std::{alloc, borrow::Cow, ptr, slice, str};
 #[path = "bytes_layout.rs"]
 mod bytes_layout;
 use bytes_layout::layout;
+#[path = "byte_search.rs"]
+mod byte_search;
 
 /// Copy bytes into an independent owner. `None` when the allocator refuses.
 fn own(bytes: &[u8]) -> Option<[u64; 2]> {
@@ -314,6 +316,20 @@ pub unsafe extern "C" fn nc_bytes_slice_v1(args: *const u64, out: *mut u64, _: *
     let [address, count] = part.map_or([0, 0], handle);
     let result = [address, count, part.is_some().into()];
     unsafe { out.cast::<[u64; 3]>().write(result) };
+    0
+}
+
+/// An Option tag and the offset of the first match in `start..end`, counted
+/// from `start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_bytes_find_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, count, start, end, needle, needle_count] =
+        unsafe { args.cast::<[u64; 6]>().read() };
+    let part = unsafe { view([address, count]) }.get(start as usize..end as usize);
+    let needle = unsafe { view([needle, needle_count]) };
+    let found = part.and_then(|part| byte_search::find(part, needle));
+    let result = found.map_or([0, 0], |at| [1, at as u64]);
+    unsafe { out.cast::<[u64; 2]>().write(result) };
     0
 }
 

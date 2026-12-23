@@ -432,7 +432,7 @@ are, however the bytes were appended. A package must
 advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 `decodeUtf8Lossy` returns an owned copy and needs `utf8-lossy`. Joining strings
-and reading or writing `std.json` need `text-tokens`. A collection can hold
+and reading or writing `std.json` need `text-tokens`. `find` needs `bytes-find`. A collection can hold
 Bytes, and tasks can pass them, with `bytes-rows`: its rows store them as they
 store a String, but never read them as text.
 

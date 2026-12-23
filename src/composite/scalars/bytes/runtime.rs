@@ -106,6 +106,31 @@ fn decode_chunk(carry: &[u8], chunk: &[u8]) -> Result<(Arc<str>, Arc<[u8]>), usi
     Ok((text, pending.into()))
 }
 
+/// The offset of a needle in a view, from the start of the view.
+pub(super) fn found(
+    view: &Scalar,
+    needle: &Scalar,
+    search: fn(&[u8], &[u8]) -> Option<usize>,
+) -> Scalar {
+    let (Scalar::Record(fields), Scalar::Bytes(needle)) = (view, needle) else {
+        unreachable!("checked byte search")
+    };
+    let [
+        (_, Scalar::Bytes(source)),
+        (_, Scalar::Int(start)),
+        (_, Scalar::Int(end)),
+    ] = fields.as_ref()
+    else {
+        unreachable!("checked byte view fields")
+    };
+    let found = usize::try_from(*start)
+        .ok()
+        .zip(usize::try_from(*end).ok())
+        .and_then(|(start, end)| source.get(start..end))
+        .and_then(|view| search(view, needle));
+    Scalar::Option(found.map(|offset| Scalar::Int(offset as i64).into()))
+}
+
 /// `Bytes` with the values of a `Seq Byte`.
 pub(super) fn pack(values: &Scalar) -> Scalar {
     let Scalar::Seq(values) = values else {
