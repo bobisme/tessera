@@ -1,0 +1,22 @@
+use std.seq as seq
+
+pub type CsvParser ← ⟨headerMap: Option (Map String Int)⟩
+
+## The column names and their 0-based positions, in column order. None if the
+## format has no header.
+pub getHeaderMap(parser: CsvParser) → Option (Map String Int) ← parser.headerMap
+
+# A parser whose format has these column names.
+withHeader(names: Seq String) → CsvParser ←
+  ⟨headerMap: Some(mapFromEntries(seq.mapIndexed((index, name) ↦ (name, index), names)))⟩
+
+columnNames(parser: CsvParser) → Seq String ←
+  match getHeaderMap(parser)
+    Some(columns) → map(entry ↦ entry.0, mapEntries(columns))
+    None → []
+
+test "testGetHeaderMap"
+  assert columnNames(withHeader(["A","B","C"])) = ["A","B","C"]
+
+test "testNoHeaderMap"
+  assert getHeaderMap(⟨headerMap: None()⟩) = None()

@@ -1,0 +1,2 @@
+use std.seq (flatMap)
+main(n: Int) → Int ← n

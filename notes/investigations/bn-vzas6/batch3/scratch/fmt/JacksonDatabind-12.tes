@@ -1,0 +1,18 @@
+## The parts of a deserializer for maps that decide whether it can be cached.
+## A deserializer is given by name; None means that none was set.
+pub type MapDeserializer ← ⟨keyDeserializer: Option String ∥ valueDeserializer: Option String ∥ valueTypeDeserializer: Option String ∥ ignorableProperties: Option (Set String)⟩
+
+## Whether the deserializer can be shared. Key and value deserializers are set
+## only by annotations that ask for unusual ones, so they prevent it too.
+pub isCachable(d: MapDeserializer) → Bool ←
+  match d
+    ⟨keyDeserializer: None ∥ valueDeserializer: None ∥ valueTypeDeserializer: None ∥ ignorableProperties: None⟩ → true
+    _ → false
+
+plain() → MapDeserializer ←
+  ⟨keyDeserializer: None() ∥ valueDeserializer: None() ∥ valueTypeDeserializer: None() ∥ ignorableProperties: None()⟩
+
+test isCachable
+  "nothing special": plain() ⇒ true
+  "custom value": ⟨plain() ∥ valueDeserializer: Some("CustomValueDeserializer")⟩ ⇒ false
+  "custom key": ⟨plain() ∥ keyDeserializer: Some("CustomKeyDeserializer")⟩ ⇒ false

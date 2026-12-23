@@ -1,0 +1,2 @@
+use std.collections (orElse)
+main(n: Int) → Int ← n

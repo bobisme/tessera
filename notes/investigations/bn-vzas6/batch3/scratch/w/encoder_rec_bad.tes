@@ -1,0 +1,8 @@
+type Py ← Null | Text(String) | List(Seq Py) | Dict(Map String Py) | Model(Seq (String, Py))
+encode(v: Py) → Py ← match v
+  Model(fields) → encode(Dict(mapFromEntries(fields)))
+  List(items) → List(map(encode, items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x)), mapEntries(entries))))
+  _ → v
+test "encoder"
+  assert encode(Null) = Null

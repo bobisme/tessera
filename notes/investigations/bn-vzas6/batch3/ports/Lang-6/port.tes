@@ -1,0 +1,64 @@
+use std.seq as seq
+use std.text as text
+
+## How many characters a translator read, and the text to write for them.
+## A translator that reads nothing leaves the character unchanged.
+pub type Translation ← ⟨consumed: Int ∥ text: String⟩
+
+## Translates the input from an index on.
+pub type Translator ← String × Int → Translation
+
+# `covered` counts the characters that a translator has already read.
+type Progress ← ⟨covered: Int ∥ out: String⟩
+
+## Apply `translator` from left to right, skipping what it reads.
+pub translate(translator: Translator, input: String) → String ←
+  start ← ⟨covered: 0 ∥ out: ""⟩
+  fold((state, pos) ↦ advance(translator, input, state, pos), start, seq.range(0, length(input))).out
+
+advance(translator: Translator, input: String, state: Progress, pos: Int) → Progress ←
+  match state.covered
+    0 →
+      next ← translator(input, pos)
+      match next.consumed
+        0 → ⟨state ∥ out: f"{state.out}{next.text}{input[pos]}"⟩
+        consumed → ⟨covered: consumed - 1 ∥ out: f"{state.out}{next.text}"⟩
+    covered → ⟨state ∥ covered: covered - 1⟩
+
+## Quotes a whole CSV field if it needs quotes.
+csvEscaper(input: String, index: Int) → Translation
+  spec
+    requires index = 0
+  ←
+    special ← seq.any(rune ↦ seq.contains(rune, [',','"','\r','\n']), toRunes(input))
+    doubled ← text.replaceAll(input, "\"", "\"\"")
+    ⟨consumed: length(input) ∥ text: if special then f"\"{doubled}\"" else input⟩
+
+## Writes characters as numeric entities: those from `low` to `high`, or, if not
+## `between`, all others.
+numericEntityEscaper(low: Int, high: Int, between: Bool, input: String, index: Int) → Translation ←
+  code ← text.codePoint(input[index])
+  # A match, because an inline `if` cannot return a record.
+  match (low ≤ code ≤ high) = between
+    true → ⟨consumed: 1 ∥ text: f"&#{code};"⟩
+    false → ⟨consumed: 0 ∥ text: ""⟩
+
+escapeCsv(input: String) → String ← translate(csvEscaper, input)
+
+test escapeCsv
+  "testEscapeSurrogatePairs 1": "\u{1F630}" ⇒ "\u{1F630}"
+  "testEscapeSurrogatePairs 2": "\u{10000}" ⇒ "\u{10000}"
+  "testEscapeSurrogatePairs 3": "\u{1D11E}" ⇒ "\u{1D11E}"
+  "testEscapeSurrogatePairs 4": "\u{10FFFD}" ⇒ "\u{10FFFD}"
+  "testEscapeCsvString 1": "foo.bar" ⇒ "foo.bar"
+  "testEscapeCsvString 2": "foo,bar" ⇒ "\"foo,bar\""
+  "testEscapeCsvString 3": "foo\nbar" ⇒ "\"foo\nbar\""
+  "testEscapeCsvString 4": "foo\rbar" ⇒ "\"foo\rbar\""
+  "testEscapeCsvString 5": "foo\"bar" ⇒ "\"foo\"\"bar\""
+  "testEscapeCsvString 6": "" ⇒ ""
+
+test "NumericEntityEscaperTest"
+  assert translate(numericEntityEscaper(70, 2147483647, false), "ADFGZ") = "&#65;&#68;FGZ"
+  assert translate(numericEntityEscaper(70, 76, true), "ADFGZ") = "AD&#70;&#71;Z"
+  assert translate(numericEntityEscaper(0, 70, false), "ADFGZ") = "ADF&#71;&#90;"
+  assert translate(numericEntityEscaper(0, 2147483647, true), "\u{10C22}") = "&#68642;"

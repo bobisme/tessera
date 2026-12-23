@@ -1,0 +1,28 @@
+use std.math as math
+
+## The time in seconds of the next call. `callbackTime` is the period in
+## milliseconds. A call that ran too long skips periods, to stay on a multiple
+## of the original schedule. If the clock moved backwards, advance one period
+## instead of computing the same time again.
+pub updateNext(callbackTime: Real, nextTimeout: Real, currentTime: Real) → Real
+  spec
+    requires callbackTime > 0
+  ←
+    period ← callbackTime ÷ 1000
+    late ← currentTime - nextTimeout
+    skipped ← if late ≥ 0 then math.floor(late ÷ period) else 0
+    nextTimeout + (skipped + 1) × period
+
+# The time of each call, given how long each took. Negative durations simulate
+# clock adjustments.
+simulateCalls(callbackTime: Real, durations: Seq Real) → Seq Real ←
+  step ← (state, duration) ↦
+    called ← updateNext(callbackTime, state.called, state.now)
+    ⟨called: called ∥ now: called + duration⟩
+  map(state ↦ state.called, scan(step, ⟨called: 1000.0 ∥ now: 1000.0⟩, durations))
+
+test simulateCalls
+  "basic": 10000, [0,0,0,0,0] ⇒ [1010,1020,1030,1040,1050]
+  "overrun": 10000, [9,9,10,11,20,20,35,35,0,0,0] ⇒ [1010,1020,1030,1050,1070,1100,1130,1170,1210,1220,1230]
+  "clock backwards": 10000, [-2,-1,-3,-2,0] ⇒ [1010,1020,1030,1040,1050]
+  "big jump backwards": 10000, [-100,0,0] ⇒ [1010,1020,1030]

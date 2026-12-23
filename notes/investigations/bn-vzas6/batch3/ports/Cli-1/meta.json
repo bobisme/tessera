@@ -1,0 +1,31 @@
+{
+  "id": "Cli-1",
+  "project": "Cli",
+  "url": "https://issues.apache.org/jira/browse/CLI-13",
+  "function": "CommandLine.resolveOption, hasOption, getOptionValue, getOptionValues, addOption",
+  "summary": "Look up a parsed command-line option by its short or long name and return its values.",
+  "cases": 3,
+  "differences": [
+    "The class is a record: addOption returns a new CommandLine.",
+    "A missing option or value is None instead of null. A null name cannot be passed; upstream throws NullPointerException.",
+    "If several options match a name, the first one added wins. Upstream takes the first in HashSet order, which is unspecified.",
+    "The overloads taking a char or a default value, and getOptionObject (reflection, dates, files), are left out.",
+    "The class Option is called CliOption.",
+    "The upstream tests parse a command line first. Here the parsed options are written out in the test."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type Option ← ⟨opt: Option String ∥ longOpt: Option String ∥ values: Seq String⟩",
+      "wrote": "type CliOption ← ⟨...⟩",
+      "why": "unguarded type alias cycle: Option. A type named Option hides the built-in one, which its own fields need.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "unguarded type alias cycle: Option at port.tes:5:29 → Option",
+      "cause": "I used the upstream class name, which hides the built-in Option inside its own definition",
+      "helped": true
+    }
+  ]
+}

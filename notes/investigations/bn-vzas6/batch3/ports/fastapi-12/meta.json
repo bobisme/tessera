@@ -1,0 +1,15 @@
+{
+  "id": "fastapi-12",
+  "project": "fastapi",
+  "url": "https://github.com/tiangolo/fastapi/commit/d262f6e9296993e528e2327f0a73f7bf5514e7c6",
+  "function": "HTTPBearer.__call__",
+  "summary": "Reads a bearer token from an Authorization header, or refuses with a 403 error or None.",
+  "cases": 6,
+  "differences": [
+    "The header value is an argument, not read from a request.",
+    "HTTPException is an Err value, not an exception.",
+    "The first three cases are from test_security_http_bearer_optional.py, the test of the fix; the others are from test_security_http_bearer.py. They compare the function result, not the HTTP response."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

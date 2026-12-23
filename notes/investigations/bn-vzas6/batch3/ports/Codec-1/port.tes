@@ -1,0 +1,67 @@
+use std.seq as seq
+use std.text as text
+
+## One rewriting step. `Run` replaces each unbroken run of a rune by one text.
+type Rule ← Each(String, String) | Start(String, String) | End(String, String) | Run(Rune, String)
+
+## The Caverphone 2.0 code of a word: ten characters, padded with 1s.
+pub caverphone(txt: String) → String ←
+  letters ← fromRunes(filter(rune ↦ 'a' ≤ rune ≤ 'z', toRunes(text.lower(txt))))
+  code ← fold(rewrite, letters, rules())
+  slice(0, 10, f"{code}1111111111")
+
+rewrite(word: String, rule: Rule) → String ←
+  match rule
+    Each(from, to) → text.replaceAll(word, from, to)
+    Start(from, to) if text.startsWith(word, from) → f"{to}{text.removePrefix(word, from)}"
+    End(from, to) if text.endsWith(word, from) → f"{text.removeSuffix(word, from)}{to}"
+    Run(rune, to) → squeeze(word, rune, to)
+    _ → word
+
+squeeze(word: String, rune: Rune, to: String) → String ←
+  runs ← seq.chunkBy(each ↦ each = rune, toRunes(word))
+  text.joinWith("", map(((found, runes)) ↦ if found then to else fromRunes(runes), runs))
+
+# The order matters. 2 marks a silent letter and 3 a vowel until the end.
+rules() → Seq Rule ← [
+  End("e", ""),
+  # Starts
+  Start("cough", "cou2f"), Start("rough", "rou2f"), Start("tough", "tou2f"),
+  Start("enough", "enou2f"), Start("trough", "trou2f"),
+  Start("gn", "2n"), Start("mb", "m2"),
+  # Replacements
+  Each("cq", "2q"), Each("ci", "si"), Each("ce", "se"), Each("cy", "sy"), Each("tch", "2ch"),
+  Each("c", "k"), Each("q", "k"), Each("x", "k"), Each("v", "f"),
+  Each("dg", "2g"), Each("tio", "sio"), Each("tia", "sia"),
+  Each("d", "t"), Each("ph", "fh"), Each("b", "p"), Each("sh", "s2"), Each("z", "s"),
+  Start("a", "A"), Start("e", "A"), Start("i", "A"), Start("o", "A"), Start("u", "A"),
+  Each("a", "3"), Each("e", "3"), Each("i", "3"), Each("o", "3"), Each("u", "3"),
+  Each("j", "y"), Start("y3", "Y3"), Start("y", "A"), Each("y", "3"),
+  Each("3gh3", "3kh3"), Each("gh", "22"), Each("g", "k"),
+  Run('s', "S"), Run('t', "T"), Run('p', "P"), Run('k', "K"), Run('f', "F"), Run('m', "M"), Run('n', "N"),
+  Each("w3", "W3"), Each("wh3", "Wh3"), End("w", "3"), Each("w", "2"),
+  Start("h", "A"), Each("h", "2"),
+  Each("r3", "R3"), End("r", "3"), Each("r", "2"),
+  Each("l3", "L3"), End("l", "3"), Each("l", "2"),
+  # Removals
+  Each("2", ""), End("3", "A"), Each("3", "")
+  ]
+
+test caverphone
+  "Stevenson": "Stevenson" ⇒ "STFNSN1111"
+  "Peter": "Peter" ⇒ "PTA1111111"
+  "ready": "ready" ⇒ "RTA1111111"
+  "social": "social" ⇒ "SSA1111111"
+  "able": "able" ⇒ "APA1111111"
+  "Tedder": "Tedder" ⇒ "TTA1111111"
+  "Karleen": "Karleen" ⇒ "KLN1111111"
+  "Dyun": "Dyun" ⇒ "TN11111111"
+
+# Upstream only requires that these three do not fail.
+test "encode empty"
+  assert length(caverphone("")) = 10
+  assert length(caverphone(" ")) = 10
+  assert length(caverphone("\t")) = 10
+
+test "locale independence"
+  assert caverphone("I") = caverphone("i")

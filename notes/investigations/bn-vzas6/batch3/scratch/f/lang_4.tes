@@ -1,0 +1,206 @@
+use std.math as math
+use std.seq as seq
+
+## A table of replacements, with the lengths of its shortest and longest keys.
+pub type LookupTranslator ← ⟨lookupMap: Map String String ∥ shortest: Int ∥ longest: Int⟩
+
+## How many characters were read, and the text to write for them.
+pub type Translation ← ⟨consumed: Int ∥ text: String⟩
+
+## Build a translator from (key, replacement) pairs. The last of equal keys wins.
+pub lookupTranslator(lookup: Seq (String, String)) → LookupTranslator ←
+  sizes ← map(((key, _)) ↦ length(key), lookup)
+  ⟨lookupMap: mapFromEntries(lookup) ∥ shortest: getOr(seq.min(sizes), 0) ∥ longest: getOr(seq.max(sizes), 0)⟩
+
+## Replace the longest key found at `index`. Reads nothing if there is none.
+pub translate(translator: LookupTranslator, input: String, index: Int) → Translation ←
+  longest ← math.min(translator.longest, length(input) - index)
+  sizes ← reverse(seq.range(translator.shortest, longest + 1))
+  parts ← map(size ↦ slice(index, index + size, input), sizes)
+  match seq.find(part ↦ containsKey(part, translator.lookupMap), parts)
+    Some(key) → ⟨consumed: length(key) ∥ text: mapGet(key, translator.lookupMap)⟩
+    None → ⟨consumed: 0 ∥ text: ""⟩
+
+test translate
+  "testBasicLookup": lookupTranslator([("one","two")]), "one", 0 ⇒ ⟨consumed: 3 ∥ text: "two"⟩
+  "testLang882": lookupTranslator([("one","two")]), "one", 0 ⇒ ⟨consumed: 3 ∥ text: "two"⟩
+
+test "rev0"
+  assert translate(lookupTranslator([("aaa", "X")]), "babc", 4) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev1"
+  assert translate(lookupTranslator([("ba", "YY"), ("b", "YY")]), "a", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev2"
+  assert translate(lookupTranslator([("baa", "Z")]), "bcacb", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev3"
+  assert translate(lookupTranslator([("ab", ""), ("", "")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev4"
+  assert translate(lookupTranslator([("", ""), ("bb", ""), ("aa", "Z"), ("", "ZZ")]), "", 0) = ⟨consumed: 0 ∥ text: "ZZ"⟩
+
+test "rev5"
+  assert translate(lookupTranslator([("b", ""), ("b", ""), ("a", "")]), "ca", 1) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev6"
+  assert translate(lookupTranslator([("bb", "XX")]), "bb", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev7"
+  assert translate(lookupTranslator([("", "")]), "aa", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev8"
+  assert translate(lookupTranslator([]), "bbacca", 5) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev9"
+  assert translate(lookupTranslator([("a", "YY"), ("ab", "X"), ("a", "Y"), ("b", "Z")]), "c", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev10"
+  assert translate(lookupTranslator([("aab", "Y")]), "bacc", 3) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev11"
+  assert translate(lookupTranslator([("aaa", "Y"), ("aba", "ZZ")]), "a", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev12"
+  assert translate(lookupTranslator([("", "XX"), ("aa", "X")]), "bcc", 1) = ⟨consumed: 0 ∥ text: "XX"⟩
+
+test "rev13"
+  assert translate(lookupTranslator([("aba", "XX"), ("bab", "Z")]), "abc", 3) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev14"
+  assert translate(lookupTranslator([("a", "X"), ("aab", "YY"), ("baa", "YY")]), "a", 0) = ⟨consumed: 1 ∥ text: "X"⟩
+
+test "rev15"
+  assert translate(lookupTranslator([]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev16"
+  assert translate(lookupTranslator([("", "Z"), ("a", "X"), ("bbb", "XX")]), "acc", 2) = ⟨consumed: 0 ∥ text: "Z"⟩
+
+test "rev17"
+  assert translate(lookupTranslator([]), "a", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev18"
+  assert translate(lookupTranslator([("ab", "Y"), ("b", "Y"), ("b", "Z"), ("ba", "XX")]), "abba", 1) = ⟨consumed: 1 ∥ text: "Z"⟩
+
+test "rev19"
+  assert translate(lookupTranslator([("", ""), ("a", "Y")]), "cccacb", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev20"
+  assert translate(lookupTranslator([]), "acba", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev21"
+  assert translate(lookupTranslator([("a", "ZZ")]), "cacba", 3) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev22"
+  assert translate(lookupTranslator([("aba", "YY")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev23"
+  assert translate(lookupTranslator([("bb", "X"), ("", "")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev24"
+  assert translate(lookupTranslator([]), "bbaca", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev25"
+  assert translate(lookupTranslator([("ab", "ZZ"), ("", "XX"), ("a", "")]), "aabb", 4) = ⟨consumed: 0 ∥ text: "XX"⟩
+
+test "rev26"
+  assert translate(lookupTranslator([("ba", "Y")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev27"
+  assert translate(lookupTranslator([("b", "XX"), ("ba", "YY"), ("aaa", "ZZ"), ("ba", "Z")]), "ab", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev28"
+  assert translate(lookupTranslator([]), "bca", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev29"
+  assert translate(lookupTranslator([("a", ""), ("a", "ZZ")]), "bcab", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev30"
+  assert translate(lookupTranslator([("", "Y"), ("aaa", "")]), "ca", 2) = ⟨consumed: 0 ∥ text: "Y"⟩
+
+test "rev31"
+  assert translate(lookupTranslator([("bb", ""), ("", ""), ("aab", "XX"), ("b", "")]), "b", 0) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev32"
+  assert translate(lookupTranslator([("aa", "Z"), ("a", "Z")]), "b", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev33"
+  assert translate(lookupTranslator([("b", ""), ("aba", "XX"), ("bab", "ZZ")]), "abbb", 3) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev34"
+  assert translate(lookupTranslator([("", "Y"), ("a", ""), ("bb", "ZZ")]), "aa", 2) = ⟨consumed: 0 ∥ text: "Y"⟩
+
+test "rev35"
+  assert translate(lookupTranslator([("", "ZZ")]), "bccbca", 4) = ⟨consumed: 0 ∥ text: "ZZ"⟩
+
+test "rev36"
+  assert translate(lookupTranslator([("aa", "XX"), ("b", "")]), "aabac", 2) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev37"
+  assert translate(lookupTranslator([]), "cbb", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev38"
+  assert translate(lookupTranslator([("ab", "ZZ"), ("aba", ""), ("b", "Y"), ("bbb", "Y")]), "bcba", 4) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev39"
+  assert translate(lookupTranslator([("ab", ""), ("", "ZZ"), ("b", "YY"), ("", "Z")]), "", 0) = ⟨consumed: 0 ∥ text: "Z"⟩
+
+test "rev40"
+  assert translate(lookupTranslator([]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev41"
+  assert translate(lookupTranslator([("a", "")]), "ca", 1) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev42"
+  assert translate(lookupTranslator([("a", "YY"), ("a", "")]), "bcb", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev43"
+  assert translate(lookupTranslator([("b", ""), ("aa", "")]), "ba", 0) = ⟨consumed: 1 ∥ text: ""⟩
+
+test "rev44"
+  assert translate(lookupTranslator([("", ""), ("a", "X"), ("", "XX"), ("bbb", "")]), "abccbc", 0) = ⟨consumed: 1 ∥ text: "X"⟩
+
+test "rev45"
+  assert translate(lookupTranslator([("bab", "Z"), ("bb", "Y")]), "cc", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev46"
+  assert translate(lookupTranslator([("aba", "X"), ("aaa", "Y")]), "cba", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev47"
+  assert translate(lookupTranslator([("ab", "YY")]), "caabb", 3) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev48"
+  assert translate(lookupTranslator([("", "X")]), "b", 1) = ⟨consumed: 0 ∥ text: "X"⟩
+
+test "rev49"
+  assert translate(lookupTranslator([("bab", "YY")]), "cbc", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev50"
+  assert translate(lookupTranslator([("", "Z"), ("", "")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev51"
+  assert translate(lookupTranslator([("a", "")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev52"
+  assert translate(lookupTranslator([("ba", "X")]), "", 0) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev53"
+  assert translate(lookupTranslator([("b", "ZZ"), ("ba", "")]), "ab", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev54"
+  assert translate(lookupTranslator([("bb", "YY")]), "abbaa", 5) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev55"
+  assert translate(lookupTranslator([]), "aac", 3) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev56"
+  assert translate(lookupTranslator([]), "bcccaa", 1) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev57"
+  assert translate(lookupTranslator([]), "bba", 2) = ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev58"
+  assert translate(lookupTranslator([("aa", ""), ("b", "YY"), ("", "Z")]), "ab", 2) = ⟨consumed: 0 ∥ text: "Z"⟩
+
+test "rev59"
+  assert translate(lookupTranslator([("ab", "Z")]), "cba", 1) = ⟨consumed: 0 ∥ text: ""⟩

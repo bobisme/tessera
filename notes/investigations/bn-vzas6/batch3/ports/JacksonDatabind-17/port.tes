@@ -1,0 +1,34 @@
+## What default typing asks about a class.
+pub type Class ← ⟨name: String ∥ isConcrete: Bool ∥ isFinal: Bool ∥ isTreeNode: Bool⟩
+
+## A class, or an array of any depth of it.
+pub type JavaType ← ⟨element: Class ∥ arrayDepth: Int⟩
+
+pub type DefaultTyping ← JavaLangObject | ObjectAndNonConcrete | NonConcreteAndArrays | NonFinal
+
+## Whether values declared with type `t` get type information. Those declared as
+## JSON tree models (`TreeNode`) never do.
+pub useForType(appliesFor: DefaultTyping, t: JavaType) → Bool ←
+  class ← t.element
+  isArray ← t.arrayDepth > 0
+  isObject ← class.name = "java.lang.Object"
+  isAbstract ← not(class.isConcrete) and not(class.isTreeNode)
+  match appliesFor
+    JavaLangObject → isObject and not(isArray)
+    ObjectAndNonConcrete → (isObject or isAbstract) and not(isArray)
+    NonConcreteAndArrays → isObject or isAbstract
+    NonFinal → not(class.isFinal) and not(class.isTreeNode)
+
+object() → Class ← ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩
+
+string() → Class ← ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩
+
+number() → Class ← ⟨name: "java.lang.Number" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩
+
+jsonNode() → Class ← ⟨name: "com.fasterxml.jackson.databind.JsonNode" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩
+
+test useForType
+  "an abstract type": (ObjectAndNonConcrete, ⟨element: number() ∥ arrayDepth: 0⟩) ⇒ true
+  "an array of Object": (NonConcreteAndArrays, ⟨element: object() ∥ arrayDepth: 1⟩) ⇒ true
+  "natural types are final": (NonFinal, ⟨element: string() ∥ arrayDepth: 0⟩) ⇒ false
+  "a JSON tree model": (ObjectAndNonConcrete, ⟨element: jsonNode() ∥ arrayDepth: 0⟩) ⇒ false

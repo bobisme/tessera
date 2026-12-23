@@ -1,0 +1,139 @@
+### l6_onefold | ["aXbXX"]
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+use std.seq as seq
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← (state, at) ↦
+    read ← translator(input, max2(at, state.next))
+    match (at < state.next, read.consumed)
+      (true, _) → state
+      (false, 0) → ⟨next: at + 1 ∥ out: f"{state.out}{read.text}{input[at]}"⟩
+      (false, n) → ⟨next: at + n ∥ out: f"{state.out}{read.text}"⟩
+  fold(step, ⟨next: 0 ∥ out: ""⟩, seq.range(0, length(input))).out
+max2(a: Int, b: Int) → Int ← if a > b then a else b
+x(input: String, at: Int) → Translation ← match input[min2(at, length(input) - 1)]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+min2(a: Int, b: Int) → Int ← if a < b then a else b
+main(s: String) → String ← translate(x, s)
+### l6_nested | ["aXbXX"]
+use std.seq as seq
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← (state, at) ↦ match state.covered
+    0 →
+      next ← translator(input, at)
+      match next.consumed
+        0 → ⟨state ∥ out: f"{state.out}{next.text}{input[at]}"⟩
+        consumed → ⟨covered: consumed - 1 ∥ out: f"{state.out}{next.text}"⟩
+    covered → ⟨state ∥ covered: covered - 1⟩
+  fold(step, ⟨covered: 0 ∥ out: ""⟩, seq.range(0, length(input))).out
+x(input: String, at: Int) → Translation ← match input[at]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+main(s: String) → String ← translate(x, s)
+### l6_fuel | ["aXbXX"]
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← state ↦
+    if state.pos ≥ length(input) then Stop(state) else Continue(advance(translator, input, state))
+  match loopFuel(step, length(input) + 1, ⟨pos: 0 ∥ out: ""⟩)
+    Ok(done) → done.out
+    Err(last) → last.out
+advance(translator: (String × Int → Translation), input: String, state: ⟨pos: Int ∥ out: String⟩) → ⟨pos: Int ∥ out: String⟩ ←
+  read ← translator(input, state.pos)
+  match read.consumed
+    0 → ⟨pos: state.pos + 1 ∥ out: f"{state.out}{read.text}{input[state.pos]}"⟩
+    n → ⟨pos: state.pos + n ∥ out: f"{state.out}{read.text}"⟩
+x(input: String, at: Int) → Translation ← match input[at]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+main(s: String) → String ← translate(x, s)
+### l6_reclist | ["abcd"]
+use std.seq as seq
+go(rest: Seq Rune) → String ← match rest
+  [] → ""
+  [first, ..more] → f"{first}{go(seq.drop(1, more))}"
+main(s: String) → String ← go(toRunes(s))
+### f3_alt
+type Content ← Null | Number(Real) | Text(String) | List(Seq Content) | Model(Seq ModelField)
+type ModelField ← ⟨name: String ∥ value: Content ∥ isSet: Bool⟩
+item(name: String, price: Option Content, ownerIds: Option Content) → Content ←
+  Model([given("name", Some(Text(name))), given("price", price), given("owner_ids", ownerIds)])
+given(name: String, value: Option Content) → ModelField ← ⟨name: name ∥ value: getOr(value, Null) ∥ isSet: value ≠ None()⟩
+test "items"
+  assert item("bar", Some(Number(1.0)), None()) = Model([⟨name: "name" ∥ value: Text("bar") ∥ isSet: true⟩, ⟨name: "price" ∥ value: Number(1.0) ∥ isSet: true⟩, ⟨name: "owner_ids" ∥ value: Null ∥ isSet: false⟩])
+  assert item("baz", Some(Number(2.0)), Some(List(map(Number, [1,2,3])))) = Model([⟨name: "name" ∥ value: Text("baz") ∥ isSet: true⟩, ⟨name: "price" ∥ value: Number(2) ∥ isSet: true⟩, ⟨name: "owner_ids" ∥ value: List([Number(1),Number(2),Number(3)]) ∥ isSet: true⟩])
+### b64_defaults | 64
+use std.bytes as bytes
+use std.seq as seq
+pub type Settings ← ⟨lineLength: Int ∥ lineSeparator: Option Bytes ∥ urlSafe: Bool⟩
+pub defaults() → Settings ← ⟨lineLength: 0 ∥ lineSeparator: Some(encodeUtf8("\r\n")) ∥ urlSafe: false⟩
+f(s: Settings) → Int ← s.lineLength
+main(n: Int) → Int ← f(⟨defaults() ∥ lineLength: n⟩) + f(defaults())
+### putvalue_inline | [[1,2]]
+main(values: Seq Int) → Seq (String, Int) ←
+  mapEntries(fold((all, (name, col)) ↦ if col < length(values) then mapInsert(name, values[col], all) else all, mapFromEntries([]), [("a",0),("b",1),("c",2)]))
+### from_drop | ["en__POSIX"]
+use std.seq as seq
+main(str: String) → String ← match toRunes(str)
+  ['a'..'z','a'..'z','_','_',_,..] → seq.drop(4, str)
+  _ → "?"
+### tailrec_match | ["abc"]
+go(rest: Seq Rune, out: String) → String ← match rest
+  [] → out
+  [first, ..more] → go(more, f"{out}{first}")
+main(s: String) → String ← go(toRunes(s), "")
+### encoder_rec
+type Py ← Null | Text(String) | List(Seq Py) | Dict(Map String Py) | Model(Seq (String, Py))
+encode(v: Py, excludeNone: Bool) → Py ← match v
+  Model(fields) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), filter(((_, x)) ↦ not(excludeNone) or x ≠ Null, fields))))
+  List(items) → List(map(x ↦ encode(x, excludeNone), items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), mapEntries(entries))))
+  _ → v
+test "encoder"
+  assert encode(List([Model([("a",Null),("b",Text("x"))])]), true) = List([Dict(mapFromEntries([("b",Text("x"))]))])
+### encoder_rec_bad
+type Py ← Null | Text(String) | List(Seq Py) | Dict(Map String Py) | Model(Seq (String, Py))
+encode(v: Py) → Py ← match v
+  Model(fields) → encode(Dict(mapFromEntries(fields)))
+  List(items) → List(map(encode, items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x)), mapEntries(entries))))
+  _ → v
+test "encoder"
+  assert encode(Null) = Null
+### curried_nosig
+errs(errors) ← code ↦ containsKey(code, errors)
+test "x"
+  f ← errs(mapFromEntries([("a",1)]))
+  assert f("a")
+### curried_text
+use std.text as text
+addCodes(errors) ← code ↦ if text.startsWith(code, "__") then false else containsKey(code, errors)
+test "x"
+  f ← addCodes(mapFromEntries([("a",1)]))
+  assert f("a")
+### precondition_import
+use std.test (expectFailure, Precondition)
+test "x"
+  assert true
+### spec_body
+f(n: Int) → Int
+  spec
+    requires n > 0
+  ←
+  m ← n
+  m
+main(n: Int) → Int ← f(n)
+### chunkmap | [[1,2,3,4]]
+use std.bytes as bytes
+use std.seq as seq
+grp(i: Int, g: Seq Byte) → Int ← i + length(g)
+main(b: Bytes) → Seq Int ← seq.mapIndexed(grp, getOr(seq.chunks(3, bytes.toSeq(b)), []))
+### mapopt_generic | [{"some": 3}]
+mapOption(f: (Type a → Type b), value: Option (Type a)) → Option (Type b) ← match value
+  Some(x) → Some(f(x))
+  None → None()
+main(x: Option Int) → Option Real ← mapOption(toReal, x)
+### range_neg | 1
+use std.seq as seq
+main(n: Int) → Seq Int ← seq.range(n, 0 - n)

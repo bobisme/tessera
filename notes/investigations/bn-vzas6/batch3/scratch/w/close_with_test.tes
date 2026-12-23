@@ -1,0 +1,7 @@
+f(n: Int) → Seq Int ← [
+  n,
+  2
+]
+
+test "x"
+  assert f(1) = [1, 2]

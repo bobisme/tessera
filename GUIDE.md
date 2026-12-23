@@ -1129,6 +1129,16 @@ must admit every returned or propagated error. Use `mapErr` when you need
 to convert an error, such as wrapping a shared `IOError` to distinguish a
 read failure from a write failure.
 
+`std.option` has the usual steps for a value that may be missing:
+
+| Helper | Result |
+|---|---|
+| `mapSome(mapper, option)` | Applies `mapper` to the value in `Some`. |
+| `andThen(mapper, option)` | The same for a `mapper` that returns an `Option` itself. |
+| `orElse(option, other)` | The first option if it has a value, otherwise the second. Both are evaluated. |
+| `okOr(option, error)` | A `Result`, so that `okOr(row.name, MissingName)?` returns early for `None`. |
+| `toOption(result)` | `Some` for `Ok`, and `None` for any `Err`. |
+
 Use `std.error.context` when the caller only needs to report the error. It
 turns any error into text that keeps the cause, so results with different
 error types can share one function:
@@ -3096,6 +3106,8 @@ failure.
 | `min(xs)` / `max(xs)` | `Some` of the smallest or largest item, or `None` for empty input. For two numbers, use `std.math`. |
 | `first(xs)` / `last(xs)` | `Some(item)`, or `None` for empty input. |
 | `take(count, xs)` / `drop(count, xs)` | The first `count` items, or the others. A count beyond either end is moved to that end. |
+| `flatMap(mapper, xs)` | Maps each item to a sequence and joins the results. |
+| `findMap(mapper, xs)` | The first `Some` that `mapper` returns, or `None`. |
 | `chunkBy(key, xs)` | Neighboring items with the same key, as `(key, items)`. Splits text into runs: `seq.chunkBy(kindOf, toRunes(text))`. |
 | `takeWhile(test, xs)` / `dropWhile(test, xs)` | The items before, or from, the first that does not pass. `countWhile` returns how many there are. |
 | `range(start, end)` | The Ints from `start` up to but not including `end`. |
@@ -3115,6 +3127,8 @@ Interleaving with an empty input returns the other input's items.
 |---|---|
 | `mapLookup(key, table)` | Returns `Some(value)` or `None` for an absent key. |
 | `mapUpdate(key, update, table)` | Calls `update` once with the current `Option`. `Some(value)` inserts or replaces; `None` removes. Replacement keeps its position; a new key appends. |
+| `mapValues(mapper, table)` | Applies `mapper` to every value and keeps the keys in order. |
+| `mapKeys(mapper, table)` | Applies `mapper` to every key. If two keys become equal, the later value wins. |
 | `mapMerge(left, right)` | A shared key takes the right value at the left position. New right keys append in right order. An empty map on either side preserves the other map's entries. |
 | `multimapFromEntries(entries)` | Returns `Map K (Seq V)`. Keys follow first appearance and each group keeps every value in input order, including duplicates. |
 | `groupBy(keyOf, xs)` | Computes one key per item in input order, then groups the items as a multimap. |

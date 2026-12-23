@@ -1,0 +1,23 @@
+{
+  "id": "fastapi-11",
+  "project": "fastapi",
+  "url": "https://github.com/tiangolo/fastapi/commit/06eb4219345a77d23484528c9d164eb8d2097fec",
+  "function": "is_scalar_field",
+  "summary": "Decides whether a parameter, including every member of a union, holds a single plain value.",
+  "cases": 2,
+  "differences": [
+    "The class in field.type_ is a variant of the kinds that matter; upstream calls issubclass on a real class.",
+    "field.schema is Param or Body.",
+    "No sub-fields is an empty list; upstream also allows None, with the same result.",
+    "Upstream tests check the OpenAPI schema and responses of an endpoint. The cases here are the two unions they declare, which must not be scalar. Both reduce to the same input, because inheritance is not visible to the function."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type Shape ← ... | Sequence and type FieldType ← ... | Sequence | ...",
+      "wrote": "type Shape ← ... | Sequence and type FieldType ← ... | SequenceType | ...",
+      "why": "duplicate binding 'Sequence'. Two variants in one module cannot share a case name. I expected this and first wrote suffixed names; a separate probe confirmed the refusal.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

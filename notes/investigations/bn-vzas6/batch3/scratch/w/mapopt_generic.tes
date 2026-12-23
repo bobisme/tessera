@@ -1,0 +1,4 @@
+mapOption(f: (Type a → Type b), value: Option (Type a)) → Option (Type b) ← match value
+  Some(x) → Some(f(x))
+  None → None()
+main(x: Option Int) → Option Real ← mapOption(toReal, x)

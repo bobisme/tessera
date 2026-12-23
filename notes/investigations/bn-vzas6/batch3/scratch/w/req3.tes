@@ -1,0 +1,6 @@
+pub type R ← ⟨size: Int⟩
+f(record: R) → Int
+  spec
+    requires record.size > 0
+  ← record.size
+main(n: Int) → Int ← f(⟨size: n⟩)

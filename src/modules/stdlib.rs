@@ -25,7 +25,7 @@ pub(super) fn package() -> Package {
 
 /// Every module with its source and the number of variant types it declares,
 /// private ones included. `the_module_table_matches_the_sources` checks it.
-const SOURCES: [(&str, &str, usize); 41] = [
+const SOURCES: [(&str, &str, usize); 42] = [
     ("array.tes", include_str!("../../stdlib/1/array.tes"), 0),
     (
         "array/reductions.tes",
@@ -43,6 +43,7 @@ const SOURCES: [(&str, &str, usize); 41] = [
     ("csv.tes", include_str!("../../stdlib/1/csv.tes"), 2),
     ("env.tes", include_str!("../../stdlib/1/env.tes"), 0),
     ("error.tes", include_str!("../../stdlib/1/error.tes"), 0),
+    ("option.tes", include_str!("../../stdlib/1/option.tes"), 0),
     ("fs.tes", include_str!("../../stdlib/1/fs.tes"), 0),
     ("http.tes", include_str!("../../stdlib/1/http.tes"), 0),
     ("io.tes", include_str!("../../stdlib/1/io.tes"), 0),
@@ -130,11 +131,16 @@ pub(super) fn is_library(path: &Path) -> bool {
 
 /// The module of the standard library to suggest for an unknown name.
 pub(super) fn exporter(name: &str) -> Option<&'static str> {
-    const MODULES: [(&str, &str); 4] = [
+    const MODULES: [(&str, &str); 6] = [
         ("std.math", include_str!("../../stdlib/1/math.tes")),
         ("std.seq", include_str!("../../stdlib/1/seq.tes")),
         ("std.text", include_str!("../../stdlib/1/text.tes")),
         ("std.stats", include_str!("../../stdlib/1/stats.tes")),
+        ("std.option", include_str!("../../stdlib/1/option.tes")),
+        (
+            "std.collections",
+            include_str!("../../stdlib/1/collections.tes"),
+        ),
     ];
     let exports = |line: &str| match line.strip_prefix("pub ") {
         Some(names) if names.starts_with("use ") => names

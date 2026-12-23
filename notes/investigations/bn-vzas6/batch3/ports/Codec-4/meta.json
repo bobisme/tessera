@@ -1,0 +1,24 @@
+{
+  "id": "Codec-4",
+  "project": "Codec",
+  "url": "https://issues.apache.org/jira/browse/CODEC-89",
+  "function": "Base64.Base64()",
+  "summary": "Builds the settings of a Base64 codec; the default constructor now means no line breaks.",
+  "cases": 12,
+  "differences": [
+    "The five constructors have four names: base64(), base64Chunked(urlSafe), base64Lines(lineLength) and base64With(…). Base64(int, byte[]) is base64With with urlSafe false.",
+    "A bad separator gives Err with the same text instead of IllegalArgumentException.",
+    "A missing separator is None instead of null.",
+    "The encoding table is stored as the flag urlSafe.",
+    "Upstream checks the default by encoding long input; the port checks lineLength and urlSafe."
+  ],
+  "workarounds": [
+    {
+      "wanted": "base64(lineLength: Int = 0, lineSeparator: Bytes = \"\\r\\n\", urlSafe: Bool = false)",
+      "wrote": "base64, base64Chunked, base64Lines and base64With, over a private build",
+      "why": "Parameters have no defaults (`expected Vec ELEMENT LENGTH`) and functions cannot share a name (`duplicate binding`).",
+      "cost": "large"
+    }
+  ],
+  "attempts": []
+}

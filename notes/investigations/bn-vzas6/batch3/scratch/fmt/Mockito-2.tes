@@ -1,0 +1,43 @@
+use std.text as text
+
+## How long to count down, in milliseconds. Never negative.
+pub opaque type Timer ← Timer(Int)
+
+## A timer that was started. Times are milliseconds on the caller's clock.
+pub type Countdown ← ⟨timer: Timer ∥ startTime: Int⟩
+
+pub type FriendlyReminder ← FriendlyReminder(String)
+
+## A timer, unless the duration is negative.
+pub newTimer(durationMillis: Int) → Result Timer FriendlyReminder ←
+  if durationMillis < 0 then Err(cannotCreateTimerWithNegativeDurationTime(durationMillis)) else Ok(Timer(durationMillis))
+
+## Start the countdown at time `now`.
+pub start(timer: Timer, now: Int) → Countdown ← ⟨timer: timer ∥ startTime: now⟩
+
+## Whether the countdown is still running at time `now`.
+pub isCounting(countdown: Countdown, now: Int) → Bool ←
+  match countdown.timer
+    Timer(durationMillis) → now - countdown.startTime ≤ durationMillis
+
+cannotCreateTimerWithNegativeDurationTime(durationMillis: Int) → FriendlyReminder ←
+  FriendlyReminder(text.joinWith("\n", [
+        "",
+        "",
+        "Don't panic! I'm just a friendly reminder!",
+        "It is impossible for time to go backward, therefore...",
+        f"You cannot put negative value of duration: ({durationMillis})",
+        "as argument of timer methods (after(), timeout())",
+        ""
+  ]))
+
+countsAfter(durationMillis: Int, elapsed: Int) → Result Bool FriendlyReminder ←
+  timer ← newTimer(durationMillis)?
+  Ok(isCounting(start(timer, 1000), 1000 + elapsed))
+
+test countsAfter
+  "should_return_true_if_task_is_in_acceptable_time_bounds": 10000, 0 ⇒ Ok(true)
+  "should_return_false_when_time_run_out": 0, 1 ⇒ Ok(false)
+
+test "should_throw_friendly_reminder_exception_when_duration_is_negative"
+  assert not(isOk(newTimer(-1)))

@@ -1,0 +1,2 @@
+use std.seq (findMap)
+main(n: Int) → Int ← n

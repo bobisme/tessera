@@ -1,0 +1,15 @@
+use std.seq as seq
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← (state, at) ↦ match state.covered
+    0 →
+      next ← translator(input, at)
+      match next.consumed
+        0 → ⟨state ∥ out: f"{state.out}{next.text}{input[at]}"⟩
+        consumed → ⟨covered: consumed - 1 ∥ out: f"{state.out}{next.text}"⟩
+    covered → ⟨state ∥ covered: covered - 1⟩
+  fold(step, ⟨covered: 0 ∥ out: ""⟩, seq.range(0, length(input))).out
+x(input: String, at: Int) → Translation ← match input[at]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+main(s: String) → String ← translate(x, s)

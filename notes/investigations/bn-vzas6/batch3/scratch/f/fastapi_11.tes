@@ -1,0 +1,43 @@
+use std.seq as seq
+
+pub type Shape ← Singleton | List | Set | Mapping | Tuple | TupleEllipsis | Sequence
+
+## What `field.type_` is a subclass of. `Other` includes types that are not
+## classes, such as unions.
+pub type FieldType ← BaseModel | SequenceType | Dict | Other
+
+pub type Schema ← Param | Body
+
+pub type Field ← Field(⟨shape: Shape ∥ type: FieldType ∥ schema: Schema ∥ subFields: Seq Field⟩)
+
+## Whether a parameter holds a single plain value, so that it can be read from
+## the path or the query. A union does only if all of its members do.
+pub isScalarField(field: Field) → Bool ← match field
+  Field(⟨shape: Singleton ∥ type: Other ∥ schema: Param ∥ subFields: subFields⟩) → seq.all(isScalarField, subFields)
+  _ → false
+
+plain(kind: FieldType, subFields: Seq Field) → Field ←
+  Field(⟨shape: Singleton ∥ type: kind ∥ schema: Param ∥ subFields: subFields⟩)
+
+# A parameter that is not scalar is read from the request body.
+test isScalarField
+  "union of models": plain(Other, [plain(BaseModel,[]),plain(BaseModel,[])]) ⇒ false
+  "union of a model and its parent": plain(Other, [plain(BaseModel,[]),plain(BaseModel,[])]) ⇒ false
+
+test "rev0"
+  assert isScalarField(plain(Other, []))
+
+test "rev1"
+  assert isScalarField(plain(Other, [plain(Other, [plain(Other, [])])]))
+
+test "rev2"
+  assert not isScalarField(plain(Other, [plain(Other, [plain(Dict, [])])]))
+
+test "rev3"
+  assert not isScalarField(plain(SequenceType, []))
+
+test "rev4"
+  assert not isScalarField(Field(⟨shape: Mapping ∥ type: Other ∥ schema: Param ∥ subFields: []⟩))
+
+test "rev5"
+  assert not isScalarField(Field(⟨shape: Singleton ∥ type: Other ∥ schema: Body ∥ subFields: []⟩))

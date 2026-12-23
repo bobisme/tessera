@@ -1,0 +1,82 @@
+pub type Content ←
+  | Null
+  | Number(Real)
+  | Text(String)
+  | List(Seq Content)
+  | Dict(Map String Content)
+  | Model(Seq ModelField)
+
+## A field of a model. `isSet` tells whether its value was given, not a default.
+pub type ModelField ← ⟨name: String ∥ alias: String ∥ value: Content ∥ isSet: Bool⟩
+
+## Replace the models in a response by dictionaries. As upstream, `byAlias` is
+## not passed on, so a model inside a list or dictionary always uses aliases.
+pub prepareResponseContent(res: Content, byAlias: Bool, excludeUnset: Bool) → Content ← match res
+  Model(_) → modelDict(res, byAlias, excludeUnset)
+  List(items) → List(map(item ↦ prepareResponseContent(item, true, excludeUnset), items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, v)) ↦ (k, prepareResponseContent(v, true, excludeUnset)), mapEntries(entries))))
+  _ → res
+
+## `BaseModel.dict` of pydantic, for a model or any value inside one.
+modelDict(value: Content, byAlias: Bool, excludeUnset: Bool) → Content ← match value
+  Model(fields) →
+    kept ← filter(field ↦ field.isSet or not(excludeUnset), fields)
+    Dict(mapFromEntries(map(field ↦ (if byAlias then field.alias else field.name, modelDict(field.value, byAlias, excludeUnset)), kept)))
+  List(items) → List(map(item ↦ modelDict(item, byAlias, excludeUnset), items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, v)) ↦ (k, modelDict(v, byAlias, excludeUnset)), mapEntries(entries))))
+  _ → value
+
+# The model of the upstream tests. A field that is None() was not given.
+item(name: String, price: Option Real, ownerIds: Option (Seq Real)) → Content ←
+  priceContent ← match price
+    Some(p) → Some(Number(p))
+    None → None()
+  ownersContent ← match ownerIds
+    Some(ids) → Some(List(map(Number, ids)))
+    None → None()
+  Model([
+      ⟨name: "name" ∥ alias: "aliased_name" ∥ value: Text(name) ∥ isSet: true⟩,
+      given("price", priceContent),
+      given("owner_ids", ownersContent)
+  ])
+
+given(name: String, value: Option Content) → ModelField ← ⟨name: name ∥ alias: name ∥ value: getOr(value, Null) ∥ isSet: value ≠ None()⟩
+
+dict(entries: Seq (String, Content)) → Content ← Dict(mapFromEntries(entries))
+
+validItems() → Seq Content ← [item("foo",None(),None()),item("bar",Some(1.0),None()),item("baz",Some(2.0),Some([1,2,3]))]
+
+allFields() → Seq Content ←
+  [
+    dict([("aliased_name",Text("foo")),("price",Null),("owner_ids",Null)]),
+    dict([("aliased_name",Text("bar")),("price",Number(1)),("owner_ids",Null)]),
+    dict([("aliased_name",Text("baz")),("price",Number(2)),("owner_ids",List([Number(1),Number(2),Number(3)]))])
+  ]
+
+setFields() → Seq Content ←
+  [
+    dict([("aliased_name",Text("foo"))]),
+    dict([("aliased_name",Text("bar")),("price",Number(1))]),
+    dict([("aliased_name",Text("baz")),("price",Number(2)),("owner_ids",List([Number(1),Number(2),Number(3)]))])
+  ]
+
+keyed(items: Seq Content) → Content ← dict([("k1",items[0]),("k2",items[1]),("k3",items[2])])
+
+test prepareResponseContent
+  "valid": item("valid", Some(1.0), None()), true, false ⇒ dict([("aliased_name",Text("valid")),("price",Number(1)),("owner_ids",Null)])
+  "coerce": item("coerce", Some(1.0), None()), true, false ⇒ dict([("aliased_name",Text("coerce")),("price",Number(1)),("owner_ids",Null)])
+  "valid list": List(validItems()), true, false ⇒ List(allFields())
+  "valid dict": keyed(validItems()), true, false ⇒ keyed(allFields())
+  "valid, exclude unset": item("valid", Some(1.0), None()), true, true ⇒ dict([("aliased_name",Text("valid")),("price",Number(1))])
+  "coerce, exclude unset": item("coerce", Some(1.0), None()), true, true ⇒ dict([("aliased_name",Text("coerce")),("price",Number(1))])
+  "valid list, exclude unset": List(validItems()), true, true ⇒ List(setFields())
+  "valid dict, exclude unset": keyed(validItems()), true, true ⇒ keyed(setFields())
+
+test "rev0"
+  assert prepareResponseContent(Model([⟨name: "a" ∥ alias: "A" ∥ value: Number(1) ∥ isSet: true⟩, ⟨name: "b" ∥ alias: "B" ∥ value: List([Model([⟨name: "c" ∥ alias: "C" ∥ value: Null ∥ isSet: false⟩])]) ∥ isSet: true⟩]), false, false) = dict([("a", Number(1)), ("b", List([dict([("c", Null)])]))])
+
+test "rev1"
+  assert prepareResponseContent(List([Model([⟨name: "a" ∥ alias: "A" ∥ value: Number(1) ∥ isSet: true⟩, ⟨name: "b" ∥ alias: "B" ∥ value: List([Model([⟨name: "c" ∥ alias: "C" ∥ value: Null ∥ isSet: false⟩])]) ∥ isSet: true⟩])]), false, true) = List([dict([("A", Number(1)), ("B", List([dict([])]))])])
+
+test "rev2"
+  assert prepareResponseContent(dict([("k", dict([("j", Model([⟨name: "a" ∥ alias: "A" ∥ value: Number(1) ∥ isSet: true⟩, ⟨name: "b" ∥ alias: "B" ∥ value: List([Model([⟨name: "c" ∥ alias: "C" ∥ value: Null ∥ isSet: false⟩])]) ∥ isSet: true⟩]))]))]), false, false) = dict([("k", dict([("j", dict([("A", Number(1)), ("B", List([dict([("C", Null)])]))]))]))])

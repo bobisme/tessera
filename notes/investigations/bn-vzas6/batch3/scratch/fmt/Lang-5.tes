@@ -1,0 +1,48 @@
+## A language, country and variant. A missing part is empty.
+pub type Locale ← ⟨language: String ∥ country: String ∥ variant: String⟩
+
+## Read `en`, `en_GB`, `en_GB_xxx`, `en__xxx`, `_GB` or `_GB_xxx`. The language
+## must be lowercase and the country uppercase.
+pub toLocale(str: String) → Result Locale String ←
+  match toRunes(str)
+    ['a'..'z','a'..'z'] → Ok(locale(str, "", ""))
+    ['a'..'z','a'..'z','_','_',_,..] → Ok(locale(slice(0, 2, str), "", from(4, str)))
+    ['a'..'z','a'..'z','_','A'..'Z','A'..'Z'] → Ok(locale(slice(0, 2, str), from(3, str), ""))
+    ['a'..'z','a'..'z','_','A'..'Z','A'..'Z','_',_,..] → Ok(locale(slice(0, 2, str), slice(3, 5, str), from(6, str)))
+    ['_','A'..'Z','A'..'Z'] → Ok(locale("", from(1, str), ""))
+    ['_','A'..'Z','A'..'Z','_',_,..] → Ok(locale("", slice(1, 3, str), from(4, str)))
+    _ → invalid(str)
+
+locale(language: String, country: String, variant: String) → Locale ←
+  ⟨language: language ∥ country: country ∥ variant: variant⟩
+
+from(start: Int, str: String) → String ← slice(start, length(str), str)
+
+invalid(str: String) → Result Locale String ← Err(f"Invalid locale format: {str}")
+
+test toLocale
+  "us": "us" ⇒ Ok(locale("us", "", ""))
+  "fr": "fr" ⇒ Ok(locale("fr", "", ""))
+  "de": "de" ⇒ Ok(locale("de", "", ""))
+  "zh": "zh" ⇒ Ok(locale("zh", "", ""))
+  "qq": "qq" ⇒ Ok(locale("qq", "", ""))
+  "Us": "Us" ⇒ invalid("Us")
+  "US": "US" ⇒ invalid("US")
+  "uS": "uS" ⇒ invalid("uS")
+  "u#": "u#" ⇒ invalid("u#")
+  "u": "u" ⇒ invalid("u")
+  "uuu": "uuu" ⇒ invalid("uuu")
+  "uu_U": "uu_U" ⇒ invalid("uu_U")
+  "us_EN": "us_EN" ⇒ Ok(locale("us", "EN", ""))
+  "us_ZH": "us_ZH" ⇒ Ok(locale("us", "ZH", ""))
+  "us-EN": "us-EN" ⇒ invalid("us-EN")
+  "us_En": "us_En" ⇒ invalid("us_En")
+  "us_en": "us_en" ⇒ invalid("us_en")
+  "us_eN": "us_eN" ⇒ invalid("us_eN")
+  "uS_EN": "uS_EN" ⇒ invalid("uS_EN")
+  "us_E3": "us_E3" ⇒ invalid("us_E3")
+  "us_EN_A": "us_EN_A" ⇒ Ok(locale("us", "EN", "A"))
+  "us_EN_a": "us_EN_a" ⇒ Ok(locale("us", "EN", "a"))
+  "us_EN_SFsafdFDsdfF": "us_EN_SFsafdFDsdfF" ⇒ Ok(locale("us", "EN", "SFsafdFDsdfF"))
+  "us_EN-a": "us_EN-a" ⇒ invalid("us_EN-a")
+  "uu_UU_": "uu_UU_" ⇒ invalid("uu_UU_")

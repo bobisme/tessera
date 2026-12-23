@@ -72,6 +72,17 @@ allChunks(width, count, items) ←
 
 oneChunk(start, width, count, items) ← slice(start, start + minimum(width, count - start), items)
 
+## Map each item to a sequence and join the results.
+pub flatMap(mapper, items) ← concat(map(mapper, items))
+
+## The first Some that the mapper returns, or None. The mapper is not called
+## for the items after it.
+pub findMap(mapper, items) ← fold((found, item) ↦ firstFound(mapper, found, item), None(), items)
+
+firstFound(mapper, found, item) ← match found
+  Some(value) → Some(value)
+  None → mapper(item)
+
 ## Group neighboring items that have the same key, as (key, items). An item with
 ## a different key starts a new group, even if its key occurred before.
 pub chunkBy(key, items) ←

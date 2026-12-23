@@ -1,0 +1,3 @@
+use std.bytes as bytes
+use std.seq as seq
+main(b: Bytes) → Seq (Seq Byte) ← getOr(seq.chunks(3, bytes.toSeq(b)), [])

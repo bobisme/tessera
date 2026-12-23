@@ -1,0 +1,44 @@
+use std.seq as seq
+
+## An argument of a mocked call. The array of a varargs call is one argument.
+pub type Argument ← Null | Number(Int) | Text(String) | ArrayOf(Seq Argument)
+
+## `rawArguments` ends with an array if the method takes varargs.
+pub type Invocation ← ⟨isVarArgs: Bool ∥ rawArguments: Seq Argument⟩
+
+## A captor has a name, so that it can stand in several places.
+pub type ActualMatcher ← Equals(Argument) | AnyVararg | Capturing(String)
+
+## A matcher in an argument list. `Localized` ones know where they were written.
+# Two types, because a case cannot hold its own type directly.
+pub type Matcher ← Plain(ActualMatcher) | Localized(ActualMatcher)
+
+## A value that a captor received.
+pub type Capture ← ⟨captor: String ∥ value: Argument⟩
+
+## What each captor among the matchers receives from an invocation, in order.
+pub captureArgumentsFrom(matchers: Seq Matcher, invocation: Invocation) → Seq Capture ←
+  raw ← invocation.rawArguments
+  indexOfVararg ← if invocation.isVarArgs then length(raw) - 1 else length(matchers)
+  fixed ← map(at ↦ captureFrom(matchers[at], raw, at), seq.range(0, indexOfVararg))
+  variable ← map(at ↦ captureFrom(matchers[at], raw, at - indexOfVararg), seq.range(indexOfVararg, length(matchers)))
+  seq.concat(seq.append(fixed, variable))
+
+# A localized matcher reads its argument even if it does not capture it.
+captureFrom(matcher: Matcher, raw: Seq Argument, at: Int) → Seq Capture ←
+  match matcher
+    Localized(actual) → received(actual, raw[at])
+    Plain(Capturing(captor)) → [⟨captor:captor∥value:raw[at]⟩]
+    Plain(_) → []
+
+received(matcher: ActualMatcher, value: Argument) → Seq Capture ←
+  match matcher
+    Capturing(captor) → [⟨captor:captor∥value:value⟩]
+    _ → []
+
+test captureArgumentsFrom
+  "should_capture_arguments_from_invocation": [Plain(Equals(Text("1"))),Plain(Capturing("m"))], ⟨isVarArgs: false ∥ rawArguments: [Text("1"),Number(100)]⟩ ⇒ [⟨captor:"m"∥value:Number(100)⟩]
+  "should_capture_arguments_when_args_count_does_NOT_match": [Localized(AnyVararg)], ⟨isVarArgs: true ∥ rawArguments: [ArrayOf([])]⟩ ⇒ []
+  "should_allow_assertions_on_captured_argument": [Localized(Capturing("m"))], ⟨isVarArgs: false ∥ rawArguments: [Number(12)]⟩ ⇒ [⟨captor:"m"∥value:Number(12)⟩]
+  "should_allow_assertions_on_captured_null": [Localized(Capturing("m"))], ⟨isVarArgs: false ∥ rawArguments: [Null]⟩ ⇒ [⟨captor:"m"∥value:Null⟩]
+  "should_capture_when_full_arg_list_matches": [Localized(Capturing("m")),Localized(Equals(Number(1)))], ⟨isVarArgs: false ∥ rawArguments: [Text("foo"),Number(1)]⟩ ⇒ [⟨captor:"m"∥value:Text("foo")⟩]

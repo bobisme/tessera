@@ -1,0 +1,2 @@
+use std.seq as seq
+main(n: Int) → Seq Int ← seq.range(n, 0 - n)

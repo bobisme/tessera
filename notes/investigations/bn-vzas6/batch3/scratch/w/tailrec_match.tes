@@ -1,0 +1,4 @@
+go(rest: Seq Rune, out: String) → String ← match rest
+  [] → out
+  [first, ..more] → go(more, f"{out}{first}")
+main(s: String) → String ← go(toRunes(s), "")

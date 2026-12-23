@@ -1,0 +1,23 @@
+{
+  "id": "Lang-4",
+  "project": "Lang",
+  "url": "https://issues.apache.org/jira/browse/LANG-882",
+  "function": "LookupTranslator constructor and translate(CharSequence, int, Writer)",
+  "summary": "Replace the longest table key found at an index of a text.",
+  "cases": 2,
+  "differences": [
+    "Text is returned with the count instead of being written to a Writer.",
+    "Lengths and indexes count Unicode scalars, not UTF-16 units.",
+    "A null lookup table cannot be passed; an empty one behaves the same.",
+    "testLang882 passes StringBuffers in Java. Tessera has one text type, so its case equals testBasicLookup and cannot show the original bug."
+  ],
+  "workarounds": [
+    {
+      "wanted": "seq.findMap(part ↦ mapLookup(part, table), parts)",
+      "wrote": "match seq.find(part ↦ containsKey(part, table), parts) / Some(key) → ... mapGet(key, table)",
+      "why": "std.seq has no function that finds the first Some result (confirmed after the port: no export 'findMap'), so the key is looked up twice",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

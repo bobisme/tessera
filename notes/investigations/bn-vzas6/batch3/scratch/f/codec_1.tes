@@ -1,0 +1,1015 @@
+use std.seq as seq
+use std.text as text
+
+## One rewriting step. `Run` replaces each unbroken run of a rune by one text.
+type Rule ← Each(String, String) | Start(String, String) | End(String, String) | Run(Rune, String)
+
+## The Caverphone 2.0 code of a word: ten characters, padded with 1s.
+pub caverphone(txt: String) → String ←
+  letters ← fromRunes(filter(rune ↦ 'a' ≤ rune ≤ 'z', toRunes(text.lower(txt))))
+  code ← fold(rewrite, letters, rules())
+  slice(0, 10, f"{code}1111111111")
+
+rewrite(word: String, rule: Rule) → String ←
+  match rule
+    Each(from, to) → text.replaceAll(word, from, to)
+    Start(from, to) if text.startsWith(word, from) → f"{to}{text.removePrefix(word, from)}"
+    End(from, to) if text.endsWith(word, from) → f"{text.removeSuffix(word, from)}{to}"
+    Run(rune, to) → squeeze(word, rune, to)
+    _ → word
+
+squeeze(word: String, rune: Rune, to: String) → String ←
+  runs ← seq.chunkBy(each ↦ each = rune, toRunes(word))
+  text.joinWith("", map(((found, runes)) ↦ if found then to else fromRunes(runes), runs))
+
+# The order matters. 2 marks a silent letter and 3 a vowel until the end.
+rules() → Seq Rule ← [
+  End("e", ""),
+  # Starts
+  Start("cough", "cou2f"), Start("rough", "rou2f"), Start("tough", "tou2f"),
+  Start("enough", "enou2f"), Start("trough", "trou2f"),
+  Start("gn", "2n"), Start("mb", "m2"),
+  # Replacements
+  Each("cq", "2q"), Each("ci", "si"), Each("ce", "se"), Each("cy", "sy"), Each("tch", "2ch"),
+  Each("c", "k"), Each("q", "k"), Each("x", "k"), Each("v", "f"),
+  Each("dg", "2g"), Each("tio", "sio"), Each("tia", "sia"),
+  Each("d", "t"), Each("ph", "fh"), Each("b", "p"), Each("sh", "s2"), Each("z", "s"),
+  Start("a", "A"), Start("e", "A"), Start("i", "A"), Start("o", "A"), Start("u", "A"),
+  Each("a", "3"), Each("e", "3"), Each("i", "3"), Each("o", "3"), Each("u", "3"),
+  Each("j", "y"), Start("y3", "Y3"), Start("y", "A"), Each("y", "3"),
+  Each("3gh3", "3kh3"), Each("gh", "22"), Each("g", "k"),
+  Run('s', "S"), Run('t', "T"), Run('p', "P"), Run('k', "K"), Run('f', "F"), Run('m', "M"), Run('n', "N"),
+  Each("w3", "W3"), Each("wh3", "Wh3"), End("w", "3"), Each("w", "2"),
+  Start("h", "A"), Each("h", "2"),
+  Each("r3", "R3"), End("r", "3"), Each("r", "2"),
+  Each("l3", "L3"), End("l", "3"), Each("l", "2"),
+  # Removals
+  Each("2", ""), End("3", "A"), Each("3", "")
+  ]
+
+test caverphone
+  "Stevenson": "Stevenson" ⇒ "STFNSN1111"
+  "Peter": "Peter" ⇒ "PTA1111111"
+  "ready": "ready" ⇒ "RTA1111111"
+  "social": "social" ⇒ "SSA1111111"
+  "able": "able" ⇒ "APA1111111"
+  "Tedder": "Tedder" ⇒ "TTA1111111"
+  "Karleen": "Karleen" ⇒ "KLN1111111"
+  "Dyun": "Dyun" ⇒ "TN11111111"
+
+# Upstream only requires that these three do not fail.
+test "encode empty"
+  assert length(caverphone("")) = 10
+  assert length(caverphone(" ")) = 10
+  assert length(caverphone("\t")) = 10
+
+test "locale independence"
+  assert caverphone("I") = caverphone("i")
+
+test "rev0"
+  assert caverphone("") = "1111111111"
+
+test "rev1"
+  assert caverphone("mbmb") = "MMP1111111"
+
+test "rev2"
+  assert caverphone("gnat") = "NT11111111"
+
+test "rev3"
+  assert caverphone("enough") = "ANF1111111"
+
+test "rev4"
+  assert caverphone("ssttppkkffmmnn") = "STPKFMN111"
+
+test "rev5"
+  assert caverphone("whittle") = "WTA1111111"
+
+test "rev6"
+  assert caverphone("Thumb") = "TMP1111111"
+
+test "rev7"
+  assert caverphone("yy") = "AA11111111"
+
+test "rev8"
+  assert caverphone("y") = "A111111111"
+
+test "rev9"
+  assert caverphone("e") = "1111111111"
+
+test "rev10"
+  assert caverphone("ee") = "A111111111"
+
+test "rev11"
+  assert caverphone("aigh3") = "AA11111111"
+
+test "rev12"
+  assert caverphone("R-o'l l") = "RA11111111"
+
+test "rev13"
+  assert caverphone("wwhh") = "1111111111"
+
+test "rev14"
+  assert caverphone("ÉéSs") = "S111111111"
+
+test "rev15"
+  assert caverphone("cough e") = "KF11111111"
+
+test "rev16"
+  assert caverphone("ikghgewdjpwrt") = "AKKTPT1111"
+
+test "rev17"
+  assert caverphone("eruv") = "ARF1111111"
+
+test "rev18"
+  assert caverphone("agiaewpfz") = "AKPFS11111"
+
+test "rev19"
+  assert caverphone("gqemfkkdcryirp") = "KMFKTKRP11"
+
+test "rev20"
+  assert caverphone("hgcc") = "AK11111111"
+
+test "rev21"
+  assert caverphone("gwrhotwrcdezwx") = "KTKTSK1111"
+
+test "rev22"
+  assert caverphone("xkgc") = "K111111111"
+
+test "rev23"
+  assert caverphone("so") = "SA11111111"
+
+test "rev24"
+  assert caverphone("ctzzrdiouytrdl") = "KTSTTTA111"
+
+test "rev25"
+  assert caverphone("beeymyswt") = "PMST111111"
+
+test "rev26"
+  assert caverphone("hhspmxeyz") = "ASPMKS1111"
+
+test "rev27"
+  assert caverphone("awbbpub") = "APP1111111"
+
+test "rev28"
+  assert caverphone("lyndiqhswpbu") = "LNTKSPA111"
+
+test "rev29"
+  assert caverphone("ewudejqc") = "AWTK111111"
+
+test "rev30"
+  assert caverphone("e") = "1111111111"
+
+test "rev31"
+  assert caverphone("tlteynsa") = "TTNSA11111"
+
+test "rev32"
+  assert caverphone("z") = "S111111111"
+
+test "rev33"
+  assert caverphone("eyeyhawa") = "AWA1111111"
+
+test "rev34"
+  assert caverphone("cvto") = "KFTA111111"
+
+test "rev35"
+  assert caverphone("gm") = "KM11111111"
+
+test "rev36"
+  assert caverphone("dhgehigy") = "TKKA111111"
+
+test "rev37"
+  assert caverphone("cffeabwghvqymw") = "KFPFKMA111"
+
+test "rev38"
+  assert caverphone("wxtnpqiteh") = "KTNPKTA111"
+
+test "rev39"
+  assert caverphone("pt") = "PT11111111"
+
+test "rev40"
+  assert caverphone("jrijogg") = "ARK1111111"
+
+test "rev41"
+  assert caverphone("s") = "S111111111"
+
+test "rev42"
+  assert caverphone("cbaxeacv") = "KPKKF11111"
+
+test "rev43"
+  assert caverphone("qg") = "K111111111"
+
+test "rev44"
+  assert caverphone("cynfdwvmjoh") = "SNFTFMA111"
+
+test "rev45"
+  assert caverphone("rweymghe") = "WM11111111"
+
+test "rev46"
+  assert caverphone("ngijghgcgqk") = "NKK1111111"
+
+test "rev47"
+  assert caverphone("tgyily") = "TKLA111111"
+
+test "rev48"
+  assert caverphone("vpxyyuqmqrmg") = "FPKKMKMK11"
+
+test "rev49"
+  assert caverphone("mxhre") = "MKA1111111"
+
+test "rev50"
+  assert caverphone("vjtcivdeeltz") = "FTSFTTS111"
+
+test "rev51"
+  assert caverphone("bgtestrtvsbq") = "PKTSTTFSPK"
+
+test "rev52"
+  assert caverphone("g") = "K111111111"
+
+test "rev53"
+  assert caverphone("wsduweeizfuk") = "STWSFK1111"
+
+test "rev54"
+  assert caverphone("v") = "F111111111"
+
+test "rev55"
+  assert caverphone("xtswmchwj") = "KTSMKWA111"
+
+test "rev56"
+  assert caverphone("lo") = "LA11111111"
+
+test "rev57"
+  assert caverphone("txgaboxeepm") = "TKPKPM1111"
+
+test "rev58"
+  assert caverphone("rgecnadbmyebt") = "KKNTPMPT11"
+
+test "rev59"
+  assert caverphone("uziettiutefrh") = "ASTTF11111"
+
+test "rev60"
+  assert caverphone("ccbrxmqwcfx") = "KPKMKKFK11"
+
+test "rev61"
+  assert caverphone("grsyxkkp") = "KSKP111111"
+
+test "rev62"
+  assert caverphone("gpsn") = "KPSN111111"
+
+test "rev63"
+  assert caverphone("mxvgrzgmwd") = "MKFKSKMT11"
+
+test "rev64"
+  assert caverphone("ztuu") = "STA1111111"
+
+test "rev65"
+  assert caverphone("uvkkw") = "AFKA111111"
+
+test "rev66"
+  assert caverphone("ngqqlzugilz") = "NKSKS11111"
+
+test "rev67"
+  assert caverphone("wflv") = "FF11111111"
+
+test "rev68"
+  assert caverphone("eiq") = "AK11111111"
+
+test "rev69"
+  assert caverphone("jjphwwdp") = "AFTP111111"
+
+test "rev70"
+  assert caverphone("vcijfwatjs") = "FSFWTS1111"
+
+test "rev71"
+  assert caverphone("nqqtnwm") = "NKTNM11111"
+
+test "rev72"
+  assert caverphone("zdvozgrlpptmhf") = "STFSKPTMF1"
+
+test "rev73"
+  assert caverphone("mgrntyi") = "MKNTA11111"
+
+test "rev74"
+  assert caverphone("w") = "A111111111"
+
+test "rev75"
+  assert caverphone("jwjoqgovsa") = "AWKFSA1111"
+
+test "rev76"
+  assert caverphone("cmktlvitgd") = "KMKTFTKT11"
+
+test "rev77"
+  assert caverphone("ledowt") = "LTT1111111"
+
+test "rev78"
+  assert caverphone("fbp") = "FP11111111"
+
+test "rev79"
+  assert caverphone("jklwchtviy") = "AKKTFA1111"
+
+test "rev80"
+  assert caverphone("efknwapsdqunh") = "AFKNWPSTKN"
+
+test "rev81"
+  assert caverphone("xusb") = "KSP1111111"
+
+test "rev82"
+  assert caverphone("dtntacab") = "TNTKP11111"
+
+test "rev83"
+  assert caverphone("lpoimrcggqlq") = "PMKK111111"
+
+test "rev84"
+  assert caverphone("shgw") = "SKA1111111"
+
+test "rev85"
+  assert caverphone("v") = "F111111111"
+
+test "rev86"
+  assert caverphone("zswwxfferzg") = "SKFSK11111"
+
+test "rev87"
+  assert caverphone("lwjbx") = "WPK1111111"
+
+test "rev88"
+  assert caverphone("rcqgluowv") = "KLF1111111"
+
+test "rev89"
+  assert caverphone("whdrpoxm") = "TPKM111111"
+
+test "rev90"
+  assert caverphone("nsodlfduphjz") = "NSTFTFS111"
+
+test "rev91"
+  assert caverphone("qwkxikwplxkhh") = "KKKPK11111"
+
+test "rev92"
+  assert caverphone("abawwrhywtega") = "APTKA11111"
+
+test "rev93"
+  assert caverphone("gcwgxxv") = "KKF1111111"
+
+test "rev94"
+  assert caverphone("htpwyhj") = "ATPWA11111"
+
+test "rev95"
+  assert caverphone("htyduk") = "ATTK111111"
+
+test "rev96"
+  assert caverphone("tspfwmpw") = "TSPFMPA111"
+
+test "rev97"
+  assert caverphone("efaebbf") = "AFPF111111"
+
+test "rev98"
+  assert caverphone("l") = "A111111111"
+
+test "rev99"
+  assert caverphone("piroqceinwhgr") = "PRKSNKA111"
+
+test "rev100"
+  assert caverphone("tw") = "TA11111111"
+
+test "rev101"
+  assert caverphone("betlowgf") = "PTLKF11111"
+
+test "rev102"
+  assert caverphone("yf") = "AF11111111"
+
+test "rev103"
+  assert caverphone("tiyjttdwl") = "TTA1111111"
+
+test "rev104"
+  assert caverphone("qiafjiohnixkfu") = "KFNKFA1111"
+
+test "rev105"
+  assert caverphone("r") = "A111111111"
+
+test "rev106"
+  assert caverphone("hypgvfwzvbz") = "APKFSFPS11"
+
+test "rev107"
+  assert caverphone("azwwnumgzmed") = "ASNMKSMT11"
+
+test "rev108"
+  assert caverphone("zdekt") = "STKT111111"
+
+test "rev109"
+  assert caverphone("gusoh") = "KSA1111111"
+
+test "rev110"
+  assert caverphone("rivm") = "RFM1111111"
+
+test "rev111"
+  assert caverphone("ev") = "AF11111111"
+
+test "rev112"
+  assert caverphone("adqsaejndoite") = "ATKSNTT111"
+
+test "rev113"
+  assert caverphone("veqe") = "FK11111111"
+
+test "rev114"
+  assert caverphone("pzcwktxqhywnm") = "PSKKTKNM11"
+
+test "rev115"
+  assert caverphone("wmaggbt") = "MKPT111111"
+
+test "rev116"
+  assert caverphone("mhnd") = "MNT1111111"
+
+test "rev117"
+  assert caverphone("re") = "A111111111"
+
+test "rev118"
+  assert caverphone("gsztlttqs") = "KSTTKS1111"
+
+test "rev119"
+  assert caverphone("xefwjoweh") = "KFWWA11111"
+
+test "rev120"
+  assert caverphone("rc") = "K111111111"
+
+test "rev121"
+  assert caverphone("an") = "AN11111111"
+
+test "rev122"
+  assert caverphone("zztimjetqhxho") = "STMTKKA111"
+
+test "rev123"
+  assert caverphone("angonmilgwhvbe") = "ANKNMKFP11"
+
+test "rev124"
+  assert caverphone("hj") = "AA11111111"
+
+test "rev125"
+  assert caverphone("q") = "K111111111"
+
+test "rev126"
+  assert caverphone("zdjejdoyng") = "STTNK11111"
+
+test "rev127"
+  assert caverphone("nkctajnkhvjjaj") = "NKTNKFA111"
+
+test "rev128"
+  assert caverphone("uilcgthuhapq") = "AKTPK11111"
+
+test "rev129"
+  assert caverphone("dwgkgmty") = "TKMTA11111"
+
+test "rev130"
+  assert caverphone("bhxsyemejhv") = "PKSMF11111"
+
+test "rev131"
+  assert caverphone("grwfshamhwp") = "KFSMP11111"
+
+test "rev132"
+  assert caverphone("n") = "N111111111"
+
+test "rev133"
+  assert caverphone("wwmltyjcbar") = "MTKPA11111"
+
+test "rev134"
+  assert caverphone("ghmqgjtahmlo") = "MKTMLA1111"
+
+test "rev135"
+  assert caverphone("weqkxmyeyqs") = "WKMKS11111"
+
+test "rev136"
+  assert caverphone("n") = "N111111111"
+
+test "rev137"
+  assert caverphone("vgsnngatgeb") = "FKSNKTKP11"
+
+test "rev138"
+  assert caverphone("cy") = "SA11111111"
+
+test "rev139"
+  assert caverphone("jgkkihor") = "AKA1111111"
+
+test "rev140"
+  assert caverphone("fkeyrllthhbfn") = "FKTPFN1111"
+
+test "rev141"
+  assert caverphone("nmz") = "NMS1111111"
+
+test "rev142"
+  assert caverphone("fbzsrde") = "FPST111111"
+
+test "rev143"
+  assert caverphone("ztqsxnezywgsr") = "STKSKNSKSA"
+
+test "rev144"
+  assert caverphone("fewmdueqawlguy") = "FMTKKA1111"
+
+test "rev145"
+  assert caverphone("maub") = "MP11111111"
+
+test "rev146"
+  assert caverphone("vtywpgpqtppdbs") = "FTPKPKTPTP"
+
+test "rev147"
+  assert caverphone("fpiab") = "FPP1111111"
+
+test "rev148"
+  assert caverphone("xs") = "KS11111111"
+
+test "rev149"
+  assert caverphone("fpwwdljwcwmtaq") = "FPTLKMTK11"
+
+test "rev150"
+  assert caverphone("hecdplsdii") = "AKTPSTA111"
+
+test "rev151"
+  assert caverphone("wpkjwdv") = "PKTF111111"
+
+test "rev152"
+  assert caverphone("vgoowudeebjd") = "FKWTPT1111"
+
+test "rev153"
+  assert caverphone("a") = "A111111111"
+
+test "rev154"
+  assert caverphone("oncroh") = "ANKRA11111"
+
+test "rev155"
+  assert caverphone("hjvoqnkdqt") = "AFKNKTKT11"
+
+test "rev156"
+  assert caverphone("x") = "K111111111"
+
+test "rev157"
+  assert caverphone("effwerpqv") = "AFWPKF1111"
+
+test "rev158"
+  assert caverphone("scwf") = "SKF1111111"
+
+test "rev159"
+  assert caverphone("lgfkhtjbnbmllw") = "KFKTPNPMLA"
+
+test "rev160"
+  assert caverphone("dvt") = "TFT1111111"
+
+test "rev161"
+  assert caverphone("ssrhyyubtwlnzg") = "SPTNSK1111"
+
+test "rev162"
+  assert caverphone("kclktvbbtygab") = "KKTFPTKP11"
+
+test "rev163"
+  assert caverphone("rhl") = "A111111111"
+
+test "rev164"
+  assert caverphone("b") = "P111111111"
+
+test "rev165"
+  assert caverphone("pfmujwuuhfdixp") = "PFMWFTKP11"
+
+test "rev166"
+  assert caverphone("ti") = "TA11111111"
+
+test "rev167"
+  assert caverphone("urzevbgo") = "ASFPKA1111"
+
+test "rev168"
+  assert caverphone("qxvdtgp") = "KFTKP11111"
+
+test "rev169"
+  assert caverphone("tg") = "TK11111111"
+
+test "rev170"
+  assert caverphone("fhptkril") = "FPTKRA1111"
+
+test "rev171"
+  assert caverphone("tom") = "TM11111111"
+
+test "rev172"
+  assert caverphone("qovvhhrq") = "KFK1111111"
+
+test "rev173"
+  assert caverphone("hfnmtjhwu") = "AFNMTWA111"
+
+test "rev174"
+  assert caverphone("spk") = "SPK1111111"
+
+test "rev175"
+  assert caverphone("ihof") = "AF11111111"
+
+test "rev176"
+  assert caverphone("sqkttxad") = "SKTKT11111"
+
+test "rev177"
+  assert caverphone("ujqmhthtnsuqt") = "AKMTTNSKT1"
+
+test "rev178"
+  assert caverphone("pf") = "PF11111111"
+
+test "rev179"
+  assert caverphone("f") = "F111111111"
+
+test "rev180"
+  assert caverphone("geaezwkhygow") = "KSKKA11111"
+
+test "rev181"
+  assert caverphone("mkftlht") = "MKFTT11111"
+
+test "rev182"
+  assert caverphone("eouoemauskasu") = "AMSKSA1111"
+
+test "rev183"
+  assert caverphone("upwrxhhjyiqlh") = "APKK111111"
+
+test "rev184"
+  assert caverphone("unecbgzw") = "ANKPKSA111"
+
+test "rev185"
+  assert caverphone("zgwdzyq") = "SKTSK11111"
+
+test "rev186"
+  assert caverphone("gbhhebi") = "KPPA111111"
+
+test "rev187"
+  assert caverphone("fcnrcnaf") = "FKNKNF1111"
+
+test "rev188"
+  assert caverphone("twixldkwleg") = "TWKTKLK111"
+
+test "rev189"
+  assert caverphone("wqetwkw") = "KTKA111111"
+
+test "rev190"
+  assert caverphone("ktansvypcihn") = "KTNSFPSN11"
+
+test "rev191"
+  assert caverphone("gw") = "KA11111111"
+
+test "rev192"
+  assert caverphone("zjqjrqvdwwkwd") = "SKKFTKT111"
+
+test "rev193"
+  assert caverphone("aqdg") = "AKK1111111"
+
+test "rev194"
+  assert caverphone("t") = "T111111111"
+
+test "rev195"
+  assert caverphone("xvypnrurhjo") = "KFPNRA1111"
+
+test "rev196"
+  assert caverphone("mdjhoksy") = "MTKSA11111"
+
+test "rev197"
+  assert caverphone("jejh") = "YA11111111"
+
+test "rev198"
+  assert caverphone("deetndylmvw") = "TTNTMFA111"
+
+test "rev199"
+  assert caverphone("hrntweru") = "ANTWRA1111"
+
+test "rev200"
+  assert caverphone("jtkctktavjbtbf") = "ATKTKTFPTP"
+
+test "rev201"
+  assert caverphone("oghxecwfhc") = "AKKFK11111"
+
+test "rev202"
+  assert caverphone("awujkgnkihh") = "AWKNKA1111"
+
+test "rev203"
+  assert caverphone("afhedmkghu") = "AFTMKA1111"
+
+test "rev204"
+  assert caverphone("ufwhatfhe") = "AFWTF11111"
+
+test "rev205"
+  assert caverphone("bifvmzutu") = "PFMSTA1111"
+
+test "rev206"
+  assert caverphone("hgrigtluvdzv") = "AKRKTLFTSF"
+
+test "rev207"
+  assert caverphone("jwyscyed") = "AWST111111"
+
+test "rev208"
+  assert caverphone("ohwai") = "AWA1111111"
+
+test "rev209"
+  assert caverphone("elme") = "AM11111111"
+
+test "rev210"
+  assert caverphone("nuvet") = "NFT1111111"
+
+test "rev211"
+  assert caverphone("bwqawvw") = "PKFA111111"
+
+test "rev212"
+  assert caverphone("trtaxpgaoyab") = "TTKPKP1111"
+
+test "rev213"
+  assert caverphone("dgepquhbftgpa") = "KPKPFTKPA1"
+
+test "rev214"
+  assert caverphone("bjg") = "PK11111111"
+
+test "rev215"
+  assert caverphone("wmoot") = "MT11111111"
+
+test "rev216"
+  assert caverphone("bedcgseyckuk") = "PTKSKK1111"
+
+test "rev217"
+  assert caverphone("chqtetuwacw") = "KKTTWKA111"
+
+test "rev218"
+  assert caverphone("uafo") = "AFA1111111"
+
+test "rev219"
+  assert caverphone("wiiolebeg") = "WLPK111111"
+
+test "rev220"
+  assert caverphone("zwusdbtwce") = "SWSTPTK111"
+
+test "rev221"
+  assert caverphone("yt") = "AT11111111"
+
+test "rev222"
+  assert caverphone("wgxhmxvhw") = "KMKFA11111"
+
+test "rev223"
+  assert caverphone("tjkgr") = "TKA1111111"
+
+test "rev224"
+  assert caverphone("nmismxwa") = "NMSMKWA111"
+
+test "rev225"
+  assert caverphone("ohacs") = "AKS1111111"
+
+test "rev226"
+  assert caverphone("nilt") = "NT11111111"
+
+test "rev227"
+  assert caverphone("wclutkswhi") = "KLTKSWA111"
+
+test "rev228"
+  assert caverphone("knfeotdlteott") = "KNFTTT1111"
+
+test "rev229"
+  assert caverphone("lztamsi") = "STMSA11111"
+
+test "rev230"
+  assert caverphone("b") = "P111111111"
+
+test "rev231"
+  assert caverphone("rmemzbajw") = "MMSPA11111"
+
+test "rev232"
+  assert caverphone("ji") = "YA11111111"
+
+test "rev233"
+  assert caverphone("ywiegj") = "AWKA111111"
+
+test "rev234"
+  assert caverphone("fadrrd") = "FTT1111111"
+
+test "rev235"
+  assert caverphone("gw") = "KA11111111"
+
+test "rev236"
+  assert caverphone("falwhl") = "FA11111111"
+
+test "rev237"
+  assert caverphone("emrde") = "AMT1111111"
+
+test "rev238"
+  assert caverphone("trjlmuttkhwt") = "TRMTKT1111"
+
+test "rev239"
+  assert caverphone("urupdzayesrc") = "ARPTSSK111"
+
+test "rev240"
+  assert caverphone("svilhiwtjbowvz") = "SFTPFS1111"
+
+test "rev241"
+  assert caverphone("fted") = "FTT1111111"
+
+test "rev242"
+  assert caverphone("sowetvowyo") = "SWTFWA1111"
+
+test "rev243"
+  assert caverphone("qr") = "KA11111111"
+
+test "rev244"
+  assert caverphone("dieuxz") = "TKS1111111"
+
+test "rev245"
+  assert caverphone("pgarexwxat") = "PKRKKT1111"
+
+test "rev246"
+  assert caverphone("qtzjpn") = "KTSPN11111"
+
+test "rev247"
+  assert caverphone("e") = "1111111111"
+
+test "rev248"
+  assert caverphone("yjiehgnfwxcf") = "AKNFKF1111"
+
+test "rev249"
+  assert caverphone("nyhg") = "NK11111111"
+
+test "rev250"
+  assert caverphone("dkm") = "TKM1111111"
+
+test "rev251"
+  assert caverphone("zkwtwkqvpkj") = "SKTKFPKA11"
+
+test "rev252"
+  assert caverphone("niimsntgv") = "NMSNTKF111"
+
+test "rev253"
+  assert caverphone("hrqbljhwitq") = "AKPLWTK111"
+
+test "rev254"
+  assert caverphone("faaehekp") = "FKP1111111"
+
+test "rev255"
+  assert caverphone("ghadp") = "TP11111111"
+
+test "rev256"
+  assert caverphone("mbn") = "MN11111111"
+
+test "rev257"
+  assert caverphone("mirgaetohu") = "MKTA111111"
+
+test "rev258"
+  assert caverphone("fcwhyenvvhk") = "FKWNFK1111"
+
+test "rev259"
+  assert caverphone("qi") = "KA11111111"
+
+test "rev260"
+  assert caverphone("fquelnymse") = "FKNMS11111"
+
+test "rev261"
+  assert caverphone("zeerdmttmx") = "STMTMK1111"
+
+test "rev262"
+  assert caverphone("elucincvsdka") = "ALSNKFSTKA"
+
+test "rev263"
+  assert caverphone("cdfwhogmkf") = "KTFWKMKF11"
+
+test "rev264"
+  assert caverphone("qxrbbccilnjht") = "KPKSNT1111"
+
+test "rev265"
+  assert caverphone("btevhwqi") = "PTFKA11111"
+
+test "rev266"
+  assert caverphone("fnfxeyjjihfvm") = "FNFKFM1111"
+
+test "rev267"
+  assert caverphone("lcuo") = "KA11111111"
+
+test "rev268"
+  assert caverphone("u") = "A111111111"
+
+test "rev269"
+  assert caverphone("eh") = "A111111111"
+
+test "rev270"
+  assert caverphone("gg") = "K111111111"
+
+test "rev271"
+  assert caverphone("bsez") = "PSS1111111"
+
+test "rev272"
+  assert caverphone("wlkstchd") = "KSKT111111"
+
+test "rev273"
+  assert caverphone("zksrhjevgbncx") = "SKSFKPNK11"
+
+test "rev274"
+  assert caverphone("bqwuf") = "PKWF111111"
+
+test "rev275"
+  assert caverphone("hgojmeigfqo") = "AKMKFKA111"
+
+test "rev276"
+  assert caverphone("xuqfwgjdlepyjh") = "KKFKTLPA11"
+
+test "rev277"
+  assert caverphone("tykjqmtesmwd") = "TKKMTSMT11"
+
+test "rev278"
+  assert caverphone("jfdkke") = "AFTK111111"
+
+test "rev279"
+  assert caverphone("bldv") = "PTF1111111"
+
+test "rev280"
+  assert caverphone("dakbh") = "TKP1111111"
+
+test "rev281"
+  assert caverphone("rq") = "K111111111"
+
+test "rev282"
+  assert caverphone("mxpwjtrd") = "MKPWTT1111"
+
+test "rev283"
+  assert caverphone("gdqotdep") = "KTKTP11111"
+
+test "rev284"
+  assert caverphone("xybdmxjasdgdu") = "KPTMKSKTA1"
+
+test "rev285"
+  assert caverphone("fwb") = "FP11111111"
+
+test "rev286"
+  assert caverphone("ftmsfndgi") = "FTMSFNKA11"
+
+test "rev287"
+  assert caverphone("fvxzvug") = "FKSFK11111"
+
+test "rev288"
+  assert caverphone("kag") = "KK11111111"
+
+test "rev289"
+  assert caverphone("pa") = "PA11111111"
+
+test "rev290"
+  assert caverphone("gwzwhtwskle") = "KSTSKA1111"
+
+test "rev291"
+  assert caverphone("jnpubvgb") = "ANPPFKP111"
+
+test "rev292"
+  assert caverphone("egufrhtco") = "AKFTKA1111"
+
+test "rev293"
+  assert caverphone("jwgdjjsbrblvsq") = "AKTSPPFSK1"
+
+test "rev294"
+  assert caverphone("xheaipgniwpmc") = "KPKNPMK111"
+
+test "rev295"
+  assert caverphone("ve") = "F111111111"
+
+test "rev296"
+  assert caverphone("hxzgsercbst") = "AKSKSKPST1"
+
+test "rev297"
+  assert caverphone("uiglemrxq") = "AKLMK11111"
+
+test "rev298"
+  assert caverphone("bjigtbit") = "PKTPT11111"
+
+test "rev299"
+  assert caverphone("ncfv") = "NKF1111111"
+
+test "rev300"
+  assert caverphone("ptosepagbl") = "PTSPKPA111"
+
+test "rev301"
+  assert caverphone("vtub") = "FTP1111111"
+
+test "rev302"
+  assert caverphone("mzkoeeits") = "MSKTS11111"
+
+test "rev303"
+  assert caverphone("hxyn") = "AKN1111111"
+
+test "rev304"
+  assert caverphone("hbfjhsvhwgie") = "APFSFKA111"
+
+test "rev305"
+  assert caverphone("eglh") = "AK11111111"
+
+test "rev306"
+  assert caverphone("m") = "M111111111"
+
+test "rev307"
+  assert caverphone("wdwkwytb") = "TKWTP11111"
+
+test "rev308"
+  assert caverphone("qwewxelgtbd") = "KWKKTPT111"
+
+test "rev309"
+  assert caverphone("hqxptetffoie") = "AKPTTFA111"
+
+test "rev310"
+  assert caverphone("tjrtgyyh") = "TTKA111111"
+
+test "rev311"
+  assert caverphone("wbljh") = "PLA1111111"
+
+test "rev312"
+  assert caverphone("iytmuxwhlhggf") = "ATMKKF1111"
+
+test "rev313"
+  assert caverphone("rsbxasyjtvpx") = "SPKSTFPK11"
+
+test "rev314"
+  assert caverphone("fuotqv") = "FTKF111111"
+
+test "rev315"
+  assert caverphone("qliqbacweftd") = "KLKPKWFT11"

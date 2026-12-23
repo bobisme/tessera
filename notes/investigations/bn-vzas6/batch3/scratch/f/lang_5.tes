@@ -1,0 +1,408 @@
+## A language, country and variant. A missing part is empty.
+pub type Locale ← ⟨language: String ∥ country: String ∥ variant: String⟩
+
+## Read `en`, `en_GB`, `en_GB_xxx`, `en__xxx`, `_GB` or `_GB_xxx`. The language
+## must be lowercase and the country uppercase.
+pub toLocale(str: String) → Result Locale String ←
+  match toRunes(str)
+    ['a'..'z','a'..'z'] → Ok(locale(str, "", ""))
+    ['a'..'z','a'..'z','_','_',_,..] → Ok(locale(slice(0, 2, str), "", from(4, str)))
+    ['a'..'z','a'..'z','_','A'..'Z','A'..'Z'] → Ok(locale(slice(0, 2, str), from(3, str), ""))
+    ['a'..'z','a'..'z','_','A'..'Z','A'..'Z','_',_,..] → Ok(locale(slice(0, 2, str), slice(3, 5, str), from(6, str)))
+    ['_','A'..'Z','A'..'Z'] → Ok(locale("", from(1, str), ""))
+    ['_','A'..'Z','A'..'Z','_',_,..] → Ok(locale("", slice(1, 3, str), from(4, str)))
+    _ → invalid(str)
+
+locale(language: String, country: String, variant: String) → Locale ←
+  ⟨language: language ∥ country: country ∥ variant: variant⟩
+
+from(start: Int, str: String) → String ← slice(start, length(str), str)
+
+invalid(str: String) → Result Locale String ← Err(f"Invalid locale format: {str}")
+
+test toLocale
+  "us": "us" ⇒ Ok(locale("us", "", ""))
+  "fr": "fr" ⇒ Ok(locale("fr", "", ""))
+  "de": "de" ⇒ Ok(locale("de", "", ""))
+  "zh": "zh" ⇒ Ok(locale("zh", "", ""))
+  "qq": "qq" ⇒ Ok(locale("qq", "", ""))
+  "Us": "Us" ⇒ invalid("Us")
+  "US": "US" ⇒ invalid("US")
+  "uS": "uS" ⇒ invalid("uS")
+  "u#": "u#" ⇒ invalid("u#")
+  "u": "u" ⇒ invalid("u")
+  "uuu": "uuu" ⇒ invalid("uuu")
+  "uu_U": "uu_U" ⇒ invalid("uu_U")
+  "us_EN": "us_EN" ⇒ Ok(locale("us", "EN", ""))
+  "us_ZH": "us_ZH" ⇒ Ok(locale("us", "ZH", ""))
+  "us-EN": "us-EN" ⇒ invalid("us-EN")
+  "us_En": "us_En" ⇒ invalid("us_En")
+  "us_en": "us_en" ⇒ invalid("us_en")
+  "us_eN": "us_eN" ⇒ invalid("us_eN")
+  "uS_EN": "uS_EN" ⇒ invalid("uS_EN")
+  "us_E3": "us_E3" ⇒ invalid("us_E3")
+  "us_EN_A": "us_EN_A" ⇒ Ok(locale("us", "EN", "A"))
+  "us_EN_a": "us_EN_a" ⇒ Ok(locale("us", "EN", "a"))
+  "us_EN_SFsafdFDsdfF": "us_EN_SFsafdFDsdfF" ⇒ Ok(locale("us", "EN", "SFsafdFDsdfF"))
+  "us_EN-a": "us_EN-a" ⇒ invalid("us_EN-a")
+  "uu_UU_": "uu_UU_" ⇒ invalid("uu_UU_")
+
+test "rev0"
+  assert toLocale("") = invalid("")
+
+test "rev1"
+  assert toLocale("C") = invalid("C")
+
+test "rev2"
+  assert toLocale("CC_____") = invalid("CC_____")
+
+test "rev3"
+  assert toLocale("CD_a_a_") = invalid("CD_a_a_")
+
+test "rev4"
+  assert toLocale("CD_bCC") = invalid("CD_bCC")
+
+test "rev5"
+  assert toLocale("C_CC_a") = invalid("C_CC_a")
+
+test "rev6"
+  assert toLocale("C__DaD_D") = invalid("C__DaD_D")
+
+test "rev7"
+  assert toLocale("C___CaDa") = invalid("C___CaDa")
+
+test "rev8"
+  assert toLocale("C___D") = invalid("C___D")
+
+test "rev9"
+  assert toLocale("C___ab") = invalid("C___ab")
+
+test "rev10"
+  assert toLocale("C_bC") = invalid("C_bC")
+
+test "rev11"
+  assert toLocale("C_bCabab") = invalid("C_bCabab")
+
+test "rev12"
+  assert toLocale("C_b_") = invalid("C_b_")
+
+test "rev13"
+  assert toLocale("CaD_") = invalid("CaD_")
+
+test "rev14"
+  assert toLocale("CaD__bC") = invalid("CaD__bC")
+
+test "rev15"
+  assert toLocale("Cb") = invalid("Cb")
+
+test "rev16"
+  assert toLocale("Cb_") = invalid("Cb_")
+
+test "rev17"
+  assert toLocale("Cba_C") = invalid("Cba_C")
+
+test "rev18"
+  assert toLocale("Cbaba") = invalid("Cbaba")
+
+test "rev19"
+  assert toLocale("DC__") = invalid("DC__")
+
+test "rev20"
+  assert toLocale("DC_a") = invalid("DC_a")
+
+test "rev21"
+  assert toLocale("DDD_bab") = invalid("DDD_bab")
+
+test "rev22"
+  assert toLocale("DD_baC") = invalid("DD_baC")
+
+test "rev23"
+  assert toLocale("D_") = invalid("D_")
+
+test "rev24"
+  assert toLocale("D_C_a_D") = invalid("D_C_a_D")
+
+test "rev25"
+  assert toLocale("D_D") = invalid("D_D")
+
+test "rev26"
+  assert toLocale("D_D_") = invalid("D_D_")
+
+test "rev27"
+  assert toLocale("D_D_b") = invalid("D_D_b")
+
+test "rev28"
+  assert toLocale("D__C_Da") = invalid("D__C_Da")
+
+test "rev29"
+  assert toLocale("D__Db_ba") = invalid("D__Db_ba")
+
+test "rev30"
+  assert toLocale("D_a__C") = invalid("D_a__C")
+
+test "rev31"
+  assert toLocale("Da") = invalid("Da")
+
+test "rev32"
+  assert toLocale("DaD__Db") = invalid("DaD__Db")
+
+test "rev33"
+  assert toLocale("DbD_") = invalid("DbD_")
+
+test "rev34"
+  assert toLocale("DbbbbD_") = invalid("DbbbbD_")
+
+test "rev35"
+  assert toLocale("_") = invalid("_")
+
+test "rev36"
+  assert toLocale("_C") = invalid("_C")
+
+test "rev37"
+  assert toLocale("_CD") = Ok(locale("", "CD", ""))
+
+test "rev38"
+  assert toLocale("_C_____") = invalid("_C_____")
+
+test "rev39"
+  assert toLocale("_C_b__") = invalid("_C_b__")
+
+test "rev40"
+  assert toLocale("_Ca") = invalid("_Ca")
+
+test "rev41"
+  assert toLocale("_CaDCDCb") = invalid("_CaDCDCb")
+
+test "rev42"
+  assert toLocale("_CbC_aD_") = invalid("_CbC_aD_")
+
+test "rev43"
+  assert toLocale("_Cb__") = invalid("_Cb__")
+
+test "rev44"
+  assert toLocale("_DC") = Ok(locale("", "DC", ""))
+
+test "rev45"
+  assert toLocale("_DC_D_a") = Ok(locale("", "DC", "D_a"))
+
+test "rev46"
+  assert toLocale("_DbCC__b") = invalid("_DbCC__b")
+
+test "rev47"
+  assert toLocale("_G") = invalid("_G")
+
+test "rev48"
+  assert toLocale("_GB") = Ok(locale("", "GB", ""))
+
+test "rev49"
+  assert toLocale("_GBAP") = invalid("_GBAP")
+
+test "rev50"
+  assert toLocale("_GB_") = invalid("_GB_")
+
+test "rev51"
+  assert toLocale("_GB_P") = Ok(locale("", "GB", "P"))
+
+test "rev52"
+  assert toLocale("__") = invalid("__")
+
+test "rev53"
+  assert toLocale("__C") = invalid("__C")
+
+test "rev54"
+  assert toLocale("__CCa") = invalid("__CCa")
+
+test "rev55"
+  assert toLocale("__C_") = invalid("__C_")
+
+test "rev56"
+  assert toLocale("__DaaDD") = invalid("__DaaDD")
+
+test "rev57"
+  assert toLocale("__DbD") = invalid("__DbD")
+
+test "rev58"
+  assert toLocale("___C") = invalid("___C")
+
+test "rev59"
+  assert toLocale("___CCDaa") = invalid("___CCDaa")
+
+test "rev60"
+  assert toLocale("___CDbb") = invalid("___CDbb")
+
+test "rev61"
+  assert toLocale("___Ca_") = invalid("___Ca_")
+
+test "rev62"
+  assert toLocale("_______") = invalid("_______")
+
+test "rev63"
+  assert toLocale("____a_") = invalid("____a_")
+
+test "rev64"
+  assert toLocale("___a_baD") = invalid("___a_baD")
+
+test "rev65"
+  assert toLocale("__b") = invalid("__b")
+
+test "rev66"
+  assert toLocale("__bC_Dab") = invalid("__bC_Dab")
+
+test "rev67"
+  assert toLocale("__bCbaC") = invalid("__bCbaC")
+
+test "rev68"
+  assert toLocale("_aC") = invalid("_aC")
+
+test "rev69"
+  assert toLocale("_aCD___") = invalid("_aCD___")
+
+test "rev70"
+  assert toLocale("_aCa_") = invalid("_aCa_")
+
+test "rev71"
+  assert toLocale("_aD__C_") = invalid("_aD__C_")
+
+test "rev72"
+  assert toLocale("_a_C") = invalid("_a_C")
+
+test "rev73"
+  assert toLocale("_a_a") = invalid("_a_a")
+
+test "rev74"
+  assert toLocale("_abb_b_") = invalid("_abb_b_")
+
+test "rev75"
+  assert toLocale("_b") = invalid("_b")
+
+test "rev76"
+  assert toLocale("_bCDC_") = invalid("_bCDC_")
+
+test "rev77"
+  assert toLocale("_bC__aCC") = invalid("_bC__aCC")
+
+test "rev78"
+  assert toLocale("_bCa_D") = invalid("_bCa_D")
+
+test "rev79"
+  assert toLocale("_bCabDD_") = invalid("_bCabDD_")
+
+test "rev80"
+  assert toLocale("_bCba__") = invalid("_bCba__")
+
+test "rev81"
+  assert toLocale("_bD") = invalid("_bD")
+
+test "rev82"
+  assert toLocale("_b__aa") = invalid("_b__aa")
+
+test "rev83"
+  assert toLocale("_b_a__b") = invalid("_b_a__b")
+
+test "rev84"
+  assert toLocale("_ba_bC") = invalid("_ba_bC")
+
+test "rev85"
+  assert toLocale("a") = invalid("a")
+
+test "rev86"
+  assert toLocale("aC") = invalid("aC")
+
+test "rev87"
+  assert toLocale("aC_b_b") = invalid("aC_b_b")
+
+test "rev88"
+  assert toLocale("aCa_b") = invalid("aCa_b")
+
+test "rev89"
+  assert toLocale("aD") = invalid("aD")
+
+test "rev90"
+  assert toLocale("aD_Dab__") = invalid("aD_Dab__")
+
+test "rev91"
+  assert toLocale("aDaaCba_") = invalid("aDaaCba_")
+
+test "rev92"
+  assert toLocale("a_Db__b_") = invalid("a_Db__b_")
+
+test "rev93"
+  assert toLocale("a__") = invalid("a__")
+
+test "rev94"
+  assert toLocale("a___") = invalid("a___")
+
+test "rev95"
+  assert toLocale("a_a_a_DC") = invalid("a_a_a_DC")
+
+test "rev96"
+  assert toLocale("aa") = Ok(locale("aa", "", ""))
+
+test "rev97"
+  assert toLocale("aaDC") = invalid("aaDC")
+
+test "rev98"
+  assert toLocale("ab_C") = invalid("ab_C")
+
+test "rev99"
+  assert toLocale("ab_CD_") = invalid("ab_CD_")
+
+test "rev100"
+  assert toLocale("b") = invalid("b")
+
+test "rev101"
+  assert toLocale("bC") = invalid("bC")
+
+test "rev102"
+  assert toLocale("bCD_DD") = invalid("bCD_DD")
+
+test "rev103"
+  assert toLocale("bD") = invalid("bD")
+
+test "rev104"
+  assert toLocale("bD_") = invalid("bD_")
+
+test "rev105"
+  assert toLocale("bD_D") = invalid("bD_D")
+
+test "rev106"
+  assert toLocale("bDbC_") = invalid("bDbC_")
+
+test "rev107"
+  assert toLocale("b_") = invalid("b_")
+
+test "rev108"
+  assert toLocale("b_D") = invalid("b_D")
+
+test "rev109"
+  assert toLocale("b__") = invalid("b__")
+
+test "rev110"
+  assert toLocale("b_____b_") = invalid("b_____b_")
+
+test "rev111"
+  assert toLocale("b_b_a") = invalid("b_b_a")
+
+test "rev112"
+  assert toLocale("ba") = Ok(locale("ba", "", ""))
+
+test "rev113"
+  assert toLocale("baCb_D__") = invalid("baCb_D__")
+
+test "rev114"
+  assert toLocale("ba_D") = invalid("ba_D")
+
+test "rev115"
+  assert toLocale("fr__") = invalid("fr__")
+
+test "rev116"
+  assert toLocale("fr__P") = Ok(locale("fr", "", "P"))
+
+test "rev117"
+  assert toLocale("fr__POSIX") = Ok(locale("fr", "", "POSIX"))
+
+test "rev118"
+  assert toLocale("fr___") = Ok(locale("fr", "", "_"))
+
+test "rev119"
+  assert toLocale("us_EN_a_b") = Ok(locale("us", "EN", "a_b"))

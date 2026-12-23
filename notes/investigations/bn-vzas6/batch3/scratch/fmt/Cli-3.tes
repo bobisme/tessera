@@ -1,0 +1,44 @@
+use std.seq as seq
+use std.text as text
+
+pub type Number ← Long(Int) | Double(Real)
+
+## Read a number: a Double if the text has a point, otherwise a Long.
+## None if there is no text or it is not a number.
+pub createNumber(str: Option String) → Option Number ←
+  match str
+    None → None()
+    Some(number) if text.contains(number, ".") → readDouble(number)
+    Some(number) → match text.parseInt(number)
+      Ok(value) → Some(Long(value))
+      Err(_) → None()
+
+# As Double.valueOf, which also allows spaces around the number, a type suffix
+# such as `d`, and digits on only one side of the point.
+readDouble(number: String) → Option Number ←
+  match text.cut(withoutSuffix(text.trim(number)), ".")
+    Some((whole, fraction)) if endsInDigit(whole) or startsWithDigit(fraction) →
+      before ← if endsInDigit(whole) then whole else f"{whole}0"
+      after ← if startsWithDigit(fraction) then fraction else f"0{fraction}"
+      match text.parseReal(f"{before}.{after}")
+        Ok(value) → Some(Double(value))
+        Err(_) → None()
+    _ → None()
+
+withoutSuffix(number: String) → String ←
+  match seq.last(text.toRunes(number))
+    Some('d' | 'D' | 'f' | 'F') → slice(0, length(number) - 1, number)
+    _ → number
+
+startsWithDigit(digits: String) → Bool ← match seq.first(text.toRunes(digits))
+  Some('0' .. '9') → true
+  _ → false
+
+endsInDigit(digits: String) → Bool ← match seq.last(text.toRunes(digits))
+  Some('0' .. '9') → true
+  _ → false
+
+# PatternOptionBuilderTest: `-n 4.5` read through the option `n`, twice.
+test createNumber
+  "number flag n": Some("4.5") ⇒ Some(Double(4.5))
+  "number flag 'n'": Some("4.5") ⇒ Some(Double(4.5))

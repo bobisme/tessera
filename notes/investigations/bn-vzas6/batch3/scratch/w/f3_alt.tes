@@ -1,0 +1,7 @@
+type Content ← Null | Number(Real) | Text(String) | List(Seq Content) | Model(Seq ModelField)
+type ModelField ← ⟨name: String ∥ value: Content ∥ isSet: Bool⟩
+item(name: String, price: Option Content, ownerIds: Option Content) → Content ←
+  Model([given("name", Some(Text(name))), given("price", price), given("owner_ids", ownerIds)])
+given(name: String, value: Option Content) → ModelField ← ⟨name: name ∥ value: getOr(value, Null) ∥ isSet: value ≠ None()⟩
+test "items"
+  assert item("baz", Some(Number(2.0)), Some(List([Number(1), Number(2)]))) = Model([⟨name: "name" ∥ value: Text("baz") ∥ isSet: true⟩, ⟨name: "price" ∥ value: Number(2) ∥ isSet: true⟩, ⟨name: "owner_ids" ∥ value: List([Number(1),Number(2)]) ∥ isSet: true⟩])

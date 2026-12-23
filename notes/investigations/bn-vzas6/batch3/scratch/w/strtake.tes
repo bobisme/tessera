@@ -1,0 +1,2 @@
+use std.seq as seq
+main(s: String) → String ← seq.take(4, s)

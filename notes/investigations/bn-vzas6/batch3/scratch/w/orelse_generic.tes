@@ -1,0 +1,4 @@
+orElse(first: Option (Type a), second: Option (Type a)) → Option (Type a) ← match first
+  Some(_) → first
+  None → second
+main(a: Option Int, b: Option Int) → Option Int ← orElse(a, b)

@@ -1,0 +1,35 @@
+{
+  "id": "Mockito-1",
+  "project": "Mockito",
+  "url": "https://github.com/mockito/mockito/issues/188",
+  "function": "InvocationMatcher.captureArgumentsFrom(Invocation)",
+  "summary": "List which argument of a call each capturing matcher receives.",
+  "cases": 5,
+  "differences": [
+    "The captures are returned in order, with the name of their captor. Java appends them to lists inside the captor objects.",
+    "Arguments are a small variant type instead of any object.",
+    "An index outside the matchers or arguments is a checked failure instead of an IndexOutOfBoundsException.",
+    "The fixed Java code reads varargs from the wrong index (Mockito 3 fixes this). The port keeps that. Upstream vararg capture tests that fail at this revision are left out, and the order of upstream tests is otherwise kept."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type Matcher ← Equals(Argument) | AnyVararg | Capturing(String) | Localized(Matcher)",
+      "wrote": "type ActualMatcher ← Equals(Argument) | AnyVararg | Capturing(String); type Matcher ← Plain(ActualMatcher) | Localized(ActualMatcher)",
+      "why": "unguarded recursive type 'Matcher'; put a recursive payload behind Seq or in a Map value",
+      "cost": "large"
+    },
+    {
+      "wanted": "seq.flatMap(f, xs)",
+      "wrote": "seq.concat(map(f, xs))",
+      "why": "std.seq has no flatMap (confirmed after the port: no export 'flatMap')",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes: unguarded recursive type 'Matcher'; put a recursive payload behind Seq or in a Map value",
+      "cause": "A case held its own type directly. The message gives no line number, but names the type and the rule.",
+      "helped": true
+    }
+  ]
+}

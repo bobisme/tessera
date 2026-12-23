@@ -1,0 +1,28 @@
+{
+  "id": "JacksonDatabind-17",
+  "project": "JacksonDatabind",
+  "url": "https://github.com/FasterXML/jackson-databind/issues/793",
+  "function": "ObjectMapper.DefaultTypeResolverBuilder.useForType",
+  "summary": "Decides whether values declared with a type get type information under a default typing mode.",
+  "cases": 4,
+  "differences": [
+    "A type is its innermost class and an array depth, instead of a chain of content types. A negative depth can be written and counts as 0.",
+    "The answers of Java reflection (concrete, final, TreeNode) are fields of the class record.",
+    "Upstream tests it only through a whole ObjectMapper, so the four cases follow the documentation of DefaultTyping."
+  ],
+  "workarounds": [
+    {
+      "wanted": "type JavaType ← Plain(Class) | Array(JavaType)",
+      "wrote": "type JavaType ← ⟨element: Class ∥ arrayDepth: Int⟩",
+      "why": "unguarded recursive type 'JavaType'; put a recursive payload behind Seq or in a Map value. With Seq, a match must also handle an array with no content type.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "unguarded recursive type 'JavaType'; put a recursive payload behind Seq or in a Map value",
+      "cause": "A case cannot hold its own type directly.",
+      "helped": false
+    }
+  ]
+}

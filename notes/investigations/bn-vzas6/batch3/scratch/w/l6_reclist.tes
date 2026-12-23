@@ -1,0 +1,5 @@
+use std.seq as seq
+go(rest: Seq Rune) → String ← match rest
+  [] → ""
+  [first, ..more] → f"{first}{go(seq.drop(1, more))}"
+main(s: String) → String ← go(toRunes(s))

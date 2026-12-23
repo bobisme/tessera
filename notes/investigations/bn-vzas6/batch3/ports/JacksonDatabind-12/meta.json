@@ -1,0 +1,14 @@
+{
+  "id": "JacksonDatabind-12",
+  "project": "JacksonDatabind",
+  "url": "https://github.com/FasterXML/jackson-databind/issues/735",
+  "function": "MapDeserializer.isCachable",
+  "summary": "Tells whether a map deserializer can be cached: only if it has no custom parts.",
+  "cases": 3,
+  "differences": [
+    "Only the four fields that the method reads are modelled. Deserializers are given by name, because the method only asks whether they are set.",
+    "Upstream tests it only through a whole ObjectMapper, so the three cases are my own."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

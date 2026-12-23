@@ -1,0 +1,2 @@
+pub type Option ← ⟨opt: Option String ∥ hasArg: Bool⟩
+main(n: Int) → Int ← n

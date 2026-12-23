@@ -1,0 +1,95 @@
+use std.seq as seq
+use std.text as text
+
+## An option found on the command line, with the values given for it.
+pub type CliOption ← ⟨opt: Option String ∥ longOpt: Option String ∥ values: Seq String⟩
+
+pub type CommandLine ← ⟨args: Seq String ∥ options: Seq CliOption⟩
+
+## Add an option, unless one with the same short and long name is there.
+pub addOption(line: CommandLine, option: CliOption) → CommandLine ←
+  same ← other ↦ other.opt = option.opt and other.longOpt = option.longOpt
+  if seq.any(same, line.options) then line else ⟨line ∥ options: seq.append(line.options, [option])⟩
+
+## Whether an option was given, by its short or long name.
+pub hasOption(line: CommandLine, opt: String) → Bool ← resolveOption(line, opt) ≠ None()
+
+## The first value of an option. None if it was not given or has no value.
+pub getOptionValue(line: CommandLine, opt: String) → Option String ←
+  match resolveOption(line, opt)
+    Some(option) → seq.first(option.values)
+    None → None()
+
+## All values of an option. None if it was not given or has no value.
+pub getOptionValues(line: CommandLine, opt: String) → Option (Seq String) ←
+  match resolveOption(line, opt)
+    Some(option) if length(option.values) > 0 → Some(option.values)
+    _ → None()
+
+# The option with this short or long name.
+resolveOption(line: CommandLine, opt: String) → Option CliOption ←
+  name ← stripLeadingHyphens(opt)
+  seq.find(option ↦ option.opt = Some(name) or option.longOpt = Some(name), line.options)
+
+# Remove up to two hyphens from the start of a name.
+stripLeadingHyphens(name: String) → String ← text.removePrefix(text.removePrefix(name, "-"), "-")
+
+# BugCLI13Test: `-d true`, where `d` is also called `debug`.
+cli13() → CommandLine ← given([⟨opt:Some("d")∥longOpt:Some("debug")∥values:["true"]⟩])
+
+test "BugCLI13Test"
+  assert getOptionValue(cli13(), "debug") = Some("true")
+  assert getOptionValue(cli13(), "d") = Some("true")
+  assert hasOption(cli13(), "d")
+  assert hasOption(cli13(), "debug")
+
+# ApplicationTest, testLs and testAnt, as they are after parsing.
+test "ApplicationTest"
+  ls ← given([⟨opt:None()∥longOpt:Some("block-size")∥values:["10"]⟩])
+  assert hasOption(ls, "block-size")
+  assert getOptionValue(ls, "block-size") = Some("10")
+  ant ← given([short("buildfile",["mybuild.xml"]),short("D",["property","value","property1","value1"]),short("projecthelp",[])])
+  assert getOptionValues(ant, "D") = Some(["property","value","property1","value1"])
+  assert getOptionValue(ant, "buildfile") = Some("mybuild.xml")
+  assert hasOption(ant, "projecthelp")
+
+test "ArgumentIsOptionTest"
+  both ← given([short("p",[]),short("attr",["p"])])
+  assert hasOption(both, "p")
+  assert hasOption(both, "attr")
+  assert getOptionValue(both, "attr") = Some("p")
+  assert length(both.args) = 0
+  attr ← given([short("attr",["p"])])
+  assert not hasOption(attr, "p")
+  assert hasOption(attr, "attr")
+  assert getOptionValue(attr, "attr") = Some("p")
+  assert length(attr.args) = 0
+  p ← given([short("p",[])])
+  assert hasOption(p, "p")
+  assert not hasOption(p, "attr")
+  assert length(p.args) = 0
+
+given(options: Seq CliOption) → CommandLine ← fold(addOption, ⟨args: [] ∥ options: []⟩, options)
+
+short(opt: String, values: Seq String) → CliOption ← ⟨opt: Some(opt) ∥ longOpt: None() ∥ values: values⟩
+
+test "rev0"
+  assert getOptionValue(given([⟨opt: Some("-d") ∥ longOpt: None() ∥ values: ["1"]⟩]), "---d") = Some("1")
+
+test "rev1"
+  assert getOptionValue(cli13(), "--debug") = Some("true")
+
+test "rev2"
+  assert not hasOption(cli13(), "---d")
+
+test "rev3"
+  assert getOptionValues(given([short("x", [])]), "x") = None()
+
+test "rev4"
+  assert getOptionValue(given([short("x", [])]), "x") = None()
+
+test "rev5"
+  assert getOptionValue(given([short("x", ["1"]), short("x", ["2"])]), "x") = Some("1")
+
+test "rev6"
+  assert hasOption(given([short("", [])]), "-")

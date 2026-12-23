@@ -1,0 +1,79 @@
+use std.collections (mapLookup)
+use std.seq as seq
+use std.text as text
+
+pub type CliOption ← ⟨opt: String ∥ longOpt: Option String ∥ hasArg: Bool⟩
+
+## The options a program accepts, by short and by long name.
+pub type Options ← ⟨shortOpts: Map String CliOption ∥ longOpts: Map String CliOption⟩
+
+## The tokens so far, the option that may take the next one as its value, and
+## whether to copy the other arguments unread.
+pub type Flattened ← ⟨tokens: Seq String ∥ currentOption: Option CliOption ∥ eatTheRest: Bool⟩
+
+## Break a token such as `-abfile` into its options and a value: `-a`, `-b`
+## and `file` if `b` takes one. At the first unknown letter, add the whole
+## token and stop. With `stopAtNonOption`, treat the rest as plain arguments.
+pub burstToken(options: Options, state: Flattened, token: String, stopAtNonOption: Bool) → Flattened ←
+  foldWhile((now, at) ↦ burstAt(options, token, stopAtNonOption, now, at), state, seq.range(1, length(token)))
+
+burstAt(options: Options, token: String, stopAtNonOption: Bool, state: Flattened, at: Int) → Transition Flattened ←
+  letter ← slice(at, at + 1, token)
+  rest ← slice(at + 1, length(token), token)
+  match getOption(options, letter)
+    Some(option) if option.hasArg and rest ≠ "" → Stop(⟨add(state, [f"-{letter}",rest]) ∥ currentOption: Some(option)⟩)
+    Some(option) → Continue(⟨add(state, [f"-{letter}"]) ∥ currentOption: Some(option)⟩)
+    # As upstream, this goes on with the next letter.
+    None if stopAtNonOption → Continue(process(state, f"{letter}{rest}"))
+    None → Stop(add(state, [token]))
+
+add(state: Flattened, tokens: Seq String) → Flattened ← ⟨state ∥ tokens: seq.append(state.tokens, tokens)⟩
+
+# Add a value for the current option, or else end the options here.
+process(state: Flattened, value: String) → Flattened ←
+  match state.currentOption
+    Some(option) if option.hasArg → ⟨add(state, [value]) ∥ currentOption: None()⟩
+    _ → ⟨add(state, ["--",value]) ∥ eatTheRest: true⟩
+
+getOption(options: Options, opt: String) → Option CliOption ←
+  name ← text.removePrefix(text.removePrefix(opt, "-"), "-")
+  match mapLookup(name, options.shortOpts)
+    Some(option) → Some(option)
+    None → mapLookup(name, options.longOpts)
+
+# The options of an upstream test, as Options.addOption stores them.
+optionsOf(options: Seq CliOption) → Options ←
+  long ← seq.concat(map(option ↦ longEntry(option), options))
+  ⟨shortOpts: mapFromEntries(map(option ↦ (option.opt, option), options)) ∥ longOpts: mapFromEntries(long)⟩
+
+longEntry(option: CliOption) → Seq (String, CliOption) ←
+  match option.longOpt
+    Some(name) → [(name,option)]
+    None → []
+
+short(opt: String, hasArg: Bool) → CliOption ← ⟨opt: opt ∥ longOpt: None() ∥ hasArg: hasArg⟩
+
+# What one token becomes, before any option was read and with stopAtNonOption off.
+burst(options: Seq CliOption, token: String) → Seq String ←
+  burstToken(optionsOf(options), ⟨tokens: [] ∥ currentOption: None() ∥ eatTheRest: false⟩, token, false).tokens
+
+parseTestOptions() → Seq CliOption ← [
+  ⟨opt: "a" ∥ longOpt: Some("enable-a") ∥ hasArg: false⟩,
+  ⟨opt: "b" ∥ longOpt: Some("bfile") ∥ hasArg: true⟩,
+  ⟨opt: "c" ∥ longOpt: Some("copt") ∥ hasArg: false⟩]
+
+# The upstream tests parse whole command lines. These are the tokens in them
+# that reach burstToken, with the pieces their assertions depend on.
+test burst
+  "BugsTest 11458 D": [short("D",true),short("p",true)], "-DJAVA_HOME=/opt/java" ⇒ ["-D","JAVA_HOME=/opt/java"]
+  "BugsTest 11458 p": [short("D",true),short("p",true)], "-pfile1:file2:file3" ⇒ ["-p","file1:file2:file3"]
+  "BugsTest 11456": [short("a",true),short("b",true)], "-bvalue" ⇒ ["-b","value"]
+  "ParseTest testComplexShort": parseTestOptions(), "-acbtoast" ⇒ ["-a","-c","-b","toast"]
+  "ParseTest testExtraOption": parseTestOptions(), "-adbtoast" ⇒ ["-a","-adbtoast"]
+  "ParseTest testMissingArg": parseTestOptions(), "-acb" ⇒ ["-a","-c","-b"]
+  "ParseTest testMultiple": parseTestOptions(), "-btoast" ⇒ ["-b","toast"]
+  "ValuesTest -j": [short("j",true)], "-jkey=value" ⇒ ["-j","key=value"]
+  "ValuesTest -k first": [short("k",true)], "-kkey1=value1" ⇒ ["-k","key1=value1"]
+  "ValuesTest -k second": [short("k",true)], "-kkey2=value2" ⇒ ["-k","key2=value2"]
+  "ValuesTest -m": [short("m",true)], "-mkey=value" ⇒ ["-m","key=value"]
+  "BugCLI51Test": [short("t",true)], "-something" ⇒ ["-something"]

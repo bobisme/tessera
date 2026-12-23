@@ -1,0 +1,72 @@
+use std.seq as seq
+
+## An argument of a mocked call.
+pub type Argument ← Null | Number(Int) | Text(String) | ArrayOf(Seq Argument)
+
+## `varargs` is None if the method does not take varargs.
+pub type Invocation ← ⟨arguments: Seq Argument ∥ varargs: Option (Seq Argument)⟩
+
+## A captor has a name, so that it can stand in several places.
+pub type ActualMatcher ← Equals(Argument) | AnyVararg | Capturing(String)
+
+## A matcher in an argument list. `Localized` ones know where they were written.
+# Two types, because a case cannot hold its own type directly.
+pub type Matcher ← Plain(ActualMatcher) | Localized(ActualMatcher)
+
+## A value that a captor received.
+pub type Capture ← ⟨captor: String ∥ value: Argument⟩
+
+## What each captor among the matchers receives from an invocation. A captor in
+## the place of the varargs receives all of them once, however often it stands there.
+pub captureArgumentsFrom(matchers: Seq Matcher, invocation: Invocation) → Seq Capture ←
+  match invocation.varargs
+    None → captureEach(matchers, invocation.arguments)
+    Some(varargs) →
+      indexOfVararg ← length(invocation.arguments)
+      fixed ← captureEach(slice(0, indexOfVararg, matchers), invocation.arguments)
+      captors ← distinct(map(actualMatcher, slice(indexOfVararg, length(matchers), matchers)))
+      seq.append(fixed, seq.concat(map(captor ↦ captureAll(captor, varargs), captors)))
+
+captureEach(matchers: Seq Matcher, arguments: Seq Argument) → Seq Capture ←
+  seq.concat(seq.mapIndexed((at, matcher) ↦ captureFrom(matcher, arguments, at), matchers))
+
+# A localized matcher reads its argument even if it does not capture it.
+captureFrom(matcher: Matcher, arguments: Seq Argument, at: Int) → Seq Capture ←
+  match matcher
+    Localized(actual) → received(actual, arguments[at])
+    Plain(Capturing(captor)) → [⟨captor:captor∥value:arguments[at]⟩]
+    Plain(_) → []
+
+received(matcher: ActualMatcher, value: Argument) → Seq Capture ←
+  match matcher
+    Capturing(captor) → [⟨captor:captor∥value:value⟩]
+    _ → []
+
+captureAll(matcher: ActualMatcher, varargs: Seq Argument) → Seq Capture ←
+  seq.concat(map(value ↦ received(matcher, value), varargs))
+
+actualMatcher(matcher: Matcher) → ActualMatcher ←
+  match matcher
+    Localized(actual) → actual
+    Plain(actual) → actual
+
+test captureArgumentsFrom
+  "should_capture_arguments_from_invocation": [Plain(Equals(Text("1"))),Plain(Capturing("m"))], ⟨arguments: [Text("1"),Number(100)] ∥ varargs: None()⟩ ⇒ capturesOf([Number(100)])
+  "should_capture_varargs_as_vararg": [Plain(Equals(Number(1))),Localized(Capturing("m"))], ⟨arguments: [Number(1)] ∥ varargs: Some([Text("a"),Text("b")])⟩ ⇒ capturesOf([Text("a"),Text("b")])
+  "should_capture_arguments_when_args_count_does_NOT_match": [Localized(AnyVararg)], ⟨arguments: [] ∥ varargs: Some([])⟩ ⇒ []
+  "should_allow_assertions_on_captured_argument": [Localized(Capturing("m"))], ⟨arguments: [Number(12)] ∥ varargs: None()⟩ ⇒ capturesOf([Number(12)])
+  "should_allow_assertions_on_captured_null": [Localized(Capturing("m"))], ⟨arguments: [Null] ∥ varargs: None()⟩ ⇒ capturesOf([Null])
+  "should_capture_when_full_arg_list_matches": [Localized(Capturing("m")),Localized(Equals(Number(1)))], ⟨arguments: [Text("foo"),Number(1)] ∥ varargs: None()⟩ ⇒ capturesOf([Text("foo")])
+  "should_capture_byte_vararg_by_creating_captor_with_primitive": [Localized(Capturing("m"))], ⟨arguments: [] ∥ varargs: Some([Number(1),Number(2)])⟩ ⇒ capturesOf([Number(1),Number(2)])
+  "should_capture_vararg": [Localized(AnyVararg),Localized(Capturing("m"))], ⟨arguments: [Number(42)] ∥ varargs: Some([Text("a"),Text("b"),Text("c")])⟩ ⇒ capturesOf([Text("a"),Text("b"),Text("c")])
+  "should_capture_one_arg_even_when_using_vararg_captor_on_nonvararg_method": [Localized(Capturing("m")),Localized(Equals(Number(2)))], ⟨arguments: [Text("a"),Number(2)] ∥ varargs: None()⟩ ⇒ capturesOf([Text("a")])
+  "captures_correctly_when_captor_used_multiple_times": [Localized(AnyVararg),Localized(Capturing("m")),Localized(Capturing("m")),Localized(Capturing("m"))], ⟨arguments: [Number(42)] ∥ varargs: Some([Text("a"),Text("b"),Text("c")])⟩ ⇒ capturesOf([Text("a"),Text("b"),Text("c")])
+  "captures_correctly_when_captor_used_on_pure_vararg_method": [Localized(Equals(Number(42))),Localized(Capturing("m"))], ⟨arguments: [] ∥ varargs: Some([Number(42),Text("capturedValue")])⟩ ⇒ capturesOf([Number(42),Text("capturedValue")])
+
+test "should_capture_all_vararg"
+  matchers ← [Localized(AnyVararg),Localized(Capturing("m"))]
+  first ← captureArgumentsFrom(matchers, ⟨arguments: [Number(42)] ∥ varargs: Some([Text("a"),Text("b"),Text("c")])⟩)
+  second ← captureArgumentsFrom(matchers, ⟨arguments: [Number(42)] ∥ varargs: Some([Text("again ?!")])⟩)
+  assert seq.append(first, second) = capturesOf([Text("a"),Text("b"),Text("c"),Text("again ?!")])
+
+capturesOf(values: Seq Argument) → Seq Capture ← map(value ↦ ⟨captor: "m" ∥ value: value⟩, values)

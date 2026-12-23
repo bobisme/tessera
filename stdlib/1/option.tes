@@ -1,0 +1,24 @@
+## Apply the mapper to the value in Some. None stays None.
+pub mapSome(mapper, option) ← match option
+  Some(value) → Some(mapper(value))
+  None → None()
+
+## Apply a mapper that returns an Option itself. None stays None.
+pub andThen(mapper, option) ← match option
+  Some(value) → mapper(value)
+  None → None()
+
+## The first option if it has a value, otherwise the second.
+pub orElse(option, other) ← match option
+  Some(value) → Some(value)
+  None → other
+
+## Ok with the value in Some, or Err with the error for None.
+pub okOr(option, error) ← match option
+  Some(value) → Ok(value)
+  None → Err(error)
+
+## Some with the value in Ok, or None for any Err.
+pub toOption(result) ← match result
+  Ok(value) → Some(value)
+  Err(_) → None()

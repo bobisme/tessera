@@ -1,0 +1,2 @@
+use std.seq as seq
+main(b: Bytes) → Result (Seq Bytes) Int ← seq.chunks(3, b)

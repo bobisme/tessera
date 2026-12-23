@@ -1,0 +1,38 @@
+{
+  "id": "Codec-1",
+  "project": "Codec",
+  "url": "https://issues.apache.org/jira/browse/CODEC-65",
+  "function": "Caverphone.caverphone",
+  "summary": "Computes the ten-character Caverphone 2.0 code of a word by an ordered list of text rewrites.",
+  "cases": 12,
+  "differences": [
+    "The input cannot be null. The original returns \"1111111111\" for null, as the port does for empty text.",
+    "The upstream locale test changes the default locale of the JVM. Tessera has none, so the test only compares \"I\" with \"i\"."
+  ],
+  "workarounds": [
+    {
+      "wanted": "Rule(\"^[aeiou]\", \"A\"), Rule(\"[aeiou]\", \"3\"), Rule(\"s+\", \"S\")",
+      "wrote": "type Rule ← Each(…) | Start(…) | End(…) | Run(…), with rewrite and squeeze, and five rules for each class of vowels",
+      "why": "std.text has no regular expressions or other patterns, only exact text.",
+      "cost": "large"
+    },
+    {
+      "wanted": "rules() → Seq Rule ← [\n  …\n]",
+      "wrote": "rules() → Seq Rule ← [\n  …\n  ]",
+      "why": "expected an identifier (edition 1), at a closing bracket in column one. A type alias may close there. `tessera fmt` moves the bracket to column one, which makes a working file fail, so the port cannot be formatted.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "48:1: expected an identifier (edition 1)",
+      "cause": "The bracket that closes a list was in column one.",
+      "helped": false
+    },
+    {
+      "error": "48:1: expected an identifier (edition 1)",
+      "cause": "The same, after `tessera fmt` moved the bracket back to column one.",
+      "helped": false
+    }
+  ]
+}

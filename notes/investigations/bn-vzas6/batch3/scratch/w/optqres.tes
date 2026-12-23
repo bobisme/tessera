@@ -1,0 +1,4 @@
+f(x: Option Int) → Result Int String ←
+  y ← x?
+  Ok(y + 1)
+main(n: Int) → Result Int String ← f(Some(n))

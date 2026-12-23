@@ -1,0 +1,48 @@
+use std.collections (mapLookup)
+use std.test (expectFailure)
+
+## A value is None where the file has the null text of its format.
+pub type CsvRecord ← ⟨values: Seq (Option String) ∥ mapping: Option (Map String Int)⟩
+
+## Add the values of a record to a map, by column name. Leaves out columns for
+## which the record is too short. The record must have a header.
+pub putIn(record: CsvRecord, target: Map String (Option String)) → Map String (Option String)
+  spec
+    requires hasHeader(record)
+  ← match record.mapping
+    Some(mapping) → fold((all, (name, col)) ↦ if col < length(record.values) then mapInsert(name, record.values[col], all) else all, target, mapEntries(mapping))
+    None → target
+
+hasHeader(record: CsvRecord) → Bool ← record.mapping ≠ None()
+
+
+## The values of a record by column name.
+pub toMap(record: CsvRecord) → Map String (Option String) ← putIn(record, mapFromEntries([]))
+
+header() → Seq (String, Int) ← [("first",0),("second",1),("third",2)]
+
+recordWithHeader() → CsvRecord ←
+  ⟨values: [Some("A"),Some("B"),Some("C")] ∥ mapping: Some(mapFromEntries(header()))⟩
+
+# As validateMap upstream.
+valid(columns: Map String (Option String)) → Bool ←
+  found ← map(name ↦ mapLookup(name, columns), ["first","second","third","fourth"])
+  found = [Some(Some("A")),Some(Some("B")),Some(Some("C")),None()]
+
+test "testPutInMap"
+  assert valid(putIn(recordWithHeader(), mapFromEntries([])))
+
+test "testRemoveAndAddColumns"
+  columns ← toMap(recordWithHeader()) → mapRemove("OldColumn") → mapInsert("ZColumn", Some("NewValue"))
+  assert map(entry ↦ getOr(entry.1, ""), mapEntries(columns)) = ["A","B","C","NewValue"]
+
+test "testToMap"
+  assert valid(toMap(recordWithHeader()))
+
+test "testToMapWithShortRecord"
+  short ← ⟨values: [Some("a"),Some("b")] ∥ mapping: Some(mapFromEntries([("A",0),("B",1),("C",2)]))⟩
+  assert mapEntries(toMap(short)) = [("A",Some("a")),("B",Some("b"))]
+
+test "a record without a header"
+  bare ← ⟨values: [Some("A")] ∥ mapping: None()⟩
+  expectFailure(Precondition, putIn, () ↦ toMap(bare))

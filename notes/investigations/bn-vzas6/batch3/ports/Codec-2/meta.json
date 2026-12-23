@@ -1,0 +1,57 @@
+{
+  "id": "Codec-2",
+  "project": "Codec",
+  "url": "https://issues.apache.org/jira/browse/CODEC-77",
+  "function": "Base64.encode(byte[], int, int)",
+  "summary": "Encodes one piece of a byte stream as Base64, keeping unfinished groups and the line position between pieces.",
+  "cases": 10,
+  "differences": [
+    "The state is a value that is returned, not a changed object. `finish` replaces a call with a negative length, and the caller slices the input instead of giving a position and a length.",
+    "The caller reads `output` and empties it. The original also allows reading part of the buffer (readResults) and writing directly into the caller's array (setInitialBuffer) at a nonzero position, which would add a separator to empty output.",
+    "`base64` does not reject separators with Base64 characters. That check is in the constructor, ported in Codec-4.",
+    "Only the encoding halves of the upstream stream tests are ported."
+  ],
+  "workarounds": [
+    {
+      "wanted": "(bits >> 12) & 63",
+      "wrote": "remainder(quotient(bits, 4096), 64)",
+      "why": "There are no shifts or bitwise operations: `expected a name, found '>'`.",
+      "cost": "small"
+    },
+    {
+      "wanted": "bytes.fromSeq([244, 131, 205])",
+      "wrote": "bytes.fromSeq(map(toByte, [244, 131, 205]))",
+      "why": "expected sequence element Byte, got Int, although every literal is within 0..255",
+      "cost": "small"
+    },
+    {
+      "wanted": "seq.chunks(3, waiting)",
+      "wrote": "map(i ↦ … slice(3 × i, 3 × i + 3, waiting) …, seq.range(0, groups))",
+      "why": "std.seq does not divide Bytes: `ordered traversal needs a Seq or dense array, got Bytes`. It also returns a Result for a constant width.",
+      "cost": "small"
+    },
+    {
+      "wanted": "rules() → Seq Rule ← [\n  …\n]",
+      "wrote": "rules() → Seq Rule ← [\n  …\n  ]",
+      "why": "expected an identifier (edition 1), at a closing bracket in column one. A type alias may close there. `tessera fmt` moves the bracket to column one, which makes a working file fail, so the port cannot be formatted.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "line 79: expected sequence element Byte, got Int",
+      "cause": "A list of integer literals is not accepted as Seq Byte.",
+      "helped": true
+    },
+    {
+      "error": "112:1: expected an identifier (edition 1)",
+      "cause": "`tessera fmt` moved the closing brackets to column one.",
+      "helped": false
+    },
+    {
+      "error": "158:3: expected an indented body below '←' (edition 1)",
+      "cause": "After fmt, the closing bracket was indented less than the items of the list.",
+      "helped": false
+    }
+  ]
+}

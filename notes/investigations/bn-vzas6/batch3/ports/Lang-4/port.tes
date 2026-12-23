@@ -1,0 +1,26 @@
+use std.math as math
+use std.seq as seq
+
+## A table of replacements, with the lengths of its shortest and longest keys.
+pub type LookupTranslator ← ⟨lookupMap: Map String String ∥ shortest: Int ∥ longest: Int⟩
+
+## How many characters were read, and the text to write for them.
+pub type Translation ← ⟨consumed: Int ∥ text: String⟩
+
+## Build a translator from (key, replacement) pairs. The last of equal keys wins.
+pub lookupTranslator(lookup: Seq (String, String)) → LookupTranslator ←
+  sizes ← map(((key, _)) ↦ length(key), lookup)
+  ⟨lookupMap: mapFromEntries(lookup) ∥ shortest: getOr(seq.min(sizes), 0) ∥ longest: getOr(seq.max(sizes), 0)⟩
+
+## Replace the longest key found at `index`. Reads nothing if there is none.
+pub translate(translator: LookupTranslator, input: String, index: Int) → Translation ←
+  longest ← math.min(translator.longest, length(input) - index)
+  sizes ← reverse(seq.range(translator.shortest, longest + 1))
+  parts ← map(size ↦ slice(index, index + size, input), sizes)
+  match seq.find(part ↦ containsKey(part, translator.lookupMap), parts)
+    Some(key) → ⟨consumed: length(key) ∥ text: mapGet(key, translator.lookupMap)⟩
+    None → ⟨consumed: 0 ∥ text: ""⟩
+
+test translate
+  "testBasicLookup": lookupTranslator([("one","two")]), "one", 0 ⇒ ⟨consumed: 3 ∥ text: "two"⟩
+  "testLang882": lookupTranslator([("one","two")]), "one", 0 ⇒ ⟨consumed: 3 ∥ text: "two"⟩

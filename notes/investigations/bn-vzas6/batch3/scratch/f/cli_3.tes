@@ -1,0 +1,140 @@
+use std.seq as seq
+use std.text as text
+
+pub type Number ← Long(Int) | Double(Real)
+
+## Read a number: a Double if the text has a point, otherwise a Long.
+## None if there is no text or it is not a number.
+pub createNumber(str: Option String) → Option Number ←
+  match str
+    None → None()
+    Some(number) if text.contains(number, ".") → readDouble(number)
+    Some(number) → match text.parseInt(number)
+      Ok(value) → Some(Long(value))
+      Err(_) → None()
+
+# As Double.valueOf, which also allows spaces around the number, a type suffix
+# such as `d`, and digits on only one side of the point.
+readDouble(number: String) → Option Number ←
+  match text.cut(withoutSuffix(text.trim(number)), ".")
+    Some((whole, fraction)) if endsInDigit(whole) or startsWithDigit(fraction) →
+      before ← if endsInDigit(whole) then whole else f"{whole}0"
+      after ← if startsWithDigit(fraction) then fraction else f"0{fraction}"
+      match text.parseReal(f"{before}.{after}")
+        Ok(value) → Some(Double(value))
+        Err(_) → None()
+    _ → None()
+
+withoutSuffix(number: String) → String ←
+  match seq.last(text.toRunes(number))
+    Some('d' | 'D' | 'f' | 'F') → slice(0, length(number) - 1, number)
+    _ → number
+
+startsWithDigit(digits: String) → Bool ← match seq.first(text.toRunes(digits))
+  Some('0' .. '9') → true
+  _ → false
+
+endsInDigit(digits: String) → Bool ← match seq.last(text.toRunes(digits))
+  Some('0' .. '9') → true
+  _ → false
+
+# PatternOptionBuilderTest: `-n 4.5` read through the option `n`, twice.
+test createNumber
+  "number flag n": Some("4.5") ⇒ Some(Double(4.5))
+  "number flag 'n'": Some("4.5") ⇒ Some(Double(4.5))
+
+test "rev0"
+  assert createNumber(Some("4.5")) = Some(Double(4.5))
+
+test "rev1"
+  assert createNumber(Some(".5")) = Some(Double(0.5))
+
+test "rev2"
+  assert createNumber(Some("5.")) = Some(Double(5.0))
+
+test "rev3"
+  assert createNumber(Some("-.5")) = Some(Double(-0.5))
+
+test "rev4"
+  assert createNumber(Some("+5.e3")) = Some(Double(5000.0))
+
+test "rev5"
+  assert createNumber(Some(".5e1")) = Some(Double(5.0))
+
+test "rev6"
+  assert createNumber(Some(".")) = None()
+
+test "rev7"
+  assert createNumber(Some(" 1.5 ")) = Some(Double(1.5))
+
+test "rev8"
+  assert createNumber(Some("1.5f")) = Some(Double(1.5))
+
+test "rev9"
+  assert createNumber(Some("1.5dd")) = None()
+
+test "rev10"
+  assert createNumber(Some("1.d")) = Some(Double(1.0))
+
+test "rev11"
+  assert createNumber(Some("1.5.2")) = None()
+
+test "rev12"
+  assert createNumber(Some("e.5")) = None()
+
+test "rev13"
+  assert createNumber(Some("1.e")) = None()
+
+test "rev14"
+  assert createNumber(Some(".e3")) = None()
+
+test "rev15"
+  assert createNumber(Some("-.")) = None()
+
+test "rev16"
+  assert createNumber(Some("1.5 d")) = None()
+
+test "rev17"
+  assert createNumber(Some("1e5.5")) = None()
+
+test "rev18"
+  assert createNumber(Some("1.5E-3D")) = Some(Double(0.0015))
+
+test "rev19"
+  assert createNumber(Some("")) = None()
+
+test "rev20"
+  assert createNumber(Some("-.d")) = None()
+
+test "rev21"
+  assert createNumber(Some("0.0")) = Some(Double(0.0))
+
+test "rev22"
+  assert createNumber(Some("1,5.0")) = None()
+
+test "rev23"
+  assert createNumber(Some("12")) = Some(Long(12))
+
+test "rev24"
+  assert createNumber(Some("-9223372036854775808")) = Some(Long(-9223372036854775808))
+
+test "rev25"
+  assert createNumber(Some("9223372036854775808")) = None()
+
+test "rev26"
+  assert createNumber(Some(" 12")) = None()
+
+test "rev27"
+  assert createNumber(Some("12L")) = None()
+
+test "rev28"
+  assert createNumber(Some("")) = None()
+
+test "rev29"
+  assert createNumber(Some("NaN")) = None()
+
+test "rev30"
+  assert createNumber(Some("1e3")) = None()
+
+test "rev31"
+  assert createNumber(None()) = None()

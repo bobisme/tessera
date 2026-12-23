@@ -1,0 +1,7 @@
+f(n: Int) → Int
+  spec
+    requires n > 0
+  ←
+  m ← n
+  m
+main(n: Int) → Int ← f(n)

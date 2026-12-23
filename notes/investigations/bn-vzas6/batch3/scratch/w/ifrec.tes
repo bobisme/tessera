@@ -1,0 +1,2 @@
+type T ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → T ← if n > 0 then ⟨a: 1 ∥ b: "x"⟩ else ⟨a: 0 ∥ b: ""⟩

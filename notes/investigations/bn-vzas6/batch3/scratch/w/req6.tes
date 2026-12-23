@@ -1,0 +1,7 @@
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires hasM(record)
+  ← getOr(record.mapping, 0)
+hasM(r: R) → Bool ← r.mapping ≠ None()
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)

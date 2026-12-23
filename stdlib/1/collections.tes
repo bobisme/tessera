@@ -12,6 +12,12 @@ pub mapLookup(key, table) ←
 pub mapUpdate(key, update, table) ←
   storeOptionalEntry(key, update(mapLookup(key, table)), table)
 
+## Apply the mapper to every value. The keys keep their order.
+pub mapValues(mapper, table) ← mapFromEntries(map(((key, value)) ↦ (key, mapper(value)), mapEntries(table)))
+
+## Apply the mapper to every key. If two keys become equal, the later value wins.
+pub mapKeys(mapper, table) ← mapFromEntries(map(((key, value)) ↦ (mapper(key), value), mapEntries(table)))
+
 ## Keep left keys in their original order; append new right keys in right order.
 ## For keys in both maps, take the value from the right.
 pub mapMerge(left, right) ← mapFromEntries(append(mapEntries(left), mapEntries(right)))

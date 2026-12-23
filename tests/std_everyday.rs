@@ -113,7 +113,10 @@ fn sequences() {
             ("getOr(seq.min(xs), 0) * 10 + getOr(seq.max(xs), 0)", "29"),
             ("getOr(seq.max(slice(0, 0, xs)), 7)", "7"),
             ("getOr(seq.min([\"b\", \"a\"]), \"\")", "a"),
-            ("getOr(seq.max(map(x ↦ (x, 1.5), xs)), (0, 0.0))", "(9, 1.5)"),
+            (
+                "getOr(seq.max(map(x ↦ (x, 1.5), xs)), (0, 0.0))",
+                "(9, 1.5)",
+            ),
             ("seq.take(2, xs)", "[4, 9]"),
             ("seq.take(5, xs)", "[4, 9, 2]"),
             ("seq.take(-1, xs)", "[]"),
@@ -121,9 +124,29 @@ fn sequences() {
             ("seq.drop(5, xs)", "[]"),
             ("seq.drop(-1, xs)", "[4, 9, 2]"),
             ("seq.takeWhile(x ↦ x > 2, xs)", "[4, 9]"),
-            ("seq.chunkBy(x ↦ x > 3, xs)", "[(true, [4, 9]), (false, [2])]"),
+            ("seq.flatMap(x ↦ [x, x + 1], xs)", "[4, 5, 9, 10, 2, 3]"),
+            ("seq.flatMap(x ↦ filter(y ↦ y > 4, [x]), xs)", "[9]"),
+            (
+                "getOr(seq.findMap(x ↦ if x > 4 then Some(f\"{x}\") else None(), xs), \"none\")",
+                "9",
+            ),
+            (
+                "getOr(seq.findMap(x ↦ if x > 9 then Some(x) else None(), xs), 0)",
+                "0",
+            ),
+            (
+                "getOr(seq.findMap(x ↦ if 1 ÷ toReal(x - 9) < 1.0 then Some(x) else None(), xs), 0)",
+                "4",
+            ),
+            (
+                "seq.chunkBy(x ↦ x > 3, xs)",
+                "[(true, [4, 9]), (false, [2])]",
+            ),
             ("seq.chunkBy(x ↦ x, filter(x ↦ x > 9, xs))", "[]"),
-            ("map(((digit, run)) ↦ (digit, fromRunes(run)), seq.chunkBy(r ↦ r ≥ '0' and r ≤ '9', toRunes(\"1.20rc3\")))", "[(true, \"1\"), (false, \".\"), (true, \"20\"), (false, \"rc\"), (true, \"3\")]"),
+            (
+                "map(((digit, run)) ↦ (digit, fromRunes(run)), seq.chunkBy(r ↦ r ≥ '0' and r ≤ '9', toRunes(\"1.20rc3\")))",
+                "[(true, \"1\"), (false, \".\"), (true, \"20\"), (false, \"rc\"), (true, \"3\")]",
+            ),
             ("seq.dropWhile(x ↦ x > 2, xs)", "[2]"),
             ("seq.countWhile(x ↦ x > 0, xs)", "3"),
             ("seq.range(2, 5)", "[2, 3, 4]"),
@@ -187,4 +210,70 @@ fn a_long_range_takes_linear_time() {
     assert_eq!(found, "⟨result: 300000⟩");
     // Copying the list at each step would move 45 billion items.
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+#[test]
+fn options_and_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r##"use std.option (mapSome, andThen, orElse, okOr, toOption)
+use std.collections as c
+use std.text as text
+use std.seq as seq
+
+type Bad ← Missing | Other(Int)
+
+nothing() → Option Int ← None()
+
+twice(n: Option Int) → Option Int ← mapSome(x ↦ x * 2, n)
+
+need(n: Option Int) → Result Int Bad ←
+  x ← okOr(n, Missing)?
+  Ok(x + 1)
+
+mark(key: String) → String ← f"{key}!"
+
+main(n: Int) → Seq String ←
+  half ← x ↦ if x > 2 then Some(quotient(x, 2)) else None()
+  table ← c.mapFromEntries([("a", n), ("b", 2)])
+  [
+    f"{twice(Some(n)) = Some(10)}{twice(None()) = None()}",
+    f"{andThen(half, Some(n)) = Some(2)}{andThen(half, nothing()) = None()}{(Some(n) → andThen(half)) = Some(2)}",
+    f"{orElse(nothing(), Some(n)) = Some(n)}{orElse(Some(1), Some(n)) = Some(1)}",
+    f"{need(None()) = Err(Missing)}{need(Some(n)) = Ok(6)}",
+    f"{toOption(text.parseInt("7")) = Some(7)}{toOption(text.parseInt("x")) = None()}",
+    f"{c.mapEntries(c.mapValues(v ↦ v * 10, table)) = [("a", 50), ("b", 20)]}",
+    f"{c.mapEntries(c.mapKeys(mark, table)) = [("a!", 5), ("b!", 2)]}",
+    f"{c.mapEntries(c.mapKeys(_ ↦ 1, table)) = [(1, 2)]}"
+  ]
+"##;
+    fs::write(dir.join("main.tes"), source).unwrap();
+    fs::write(dir.join("input"), "5").unwrap();
+    let tessera = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        run(command.current_dir(dir).args(args))
+    };
+    let found = tessera(&["run", "main.tes", "input"]);
+    assert!(
+        found.contains("true") && !found.contains("false"),
+        "{found}"
+    );
+    tessera(&["build", "main.tes", "-o", "program"]);
+    let input = fs::File::open(dir.join("input")).unwrap();
+    let native = run(Command::new(dir.join("program")).stdin(input));
+    assert_eq!(native, found);
+
+    // An unknown name says which module has it.
+    fs::write(
+        dir.join("main.tes"),
+        "main(n: Int) → Int ← getOr(orElse(Some(n), None()), 0)\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(dir)
+        .args(["run", "main.tes", "input"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("use std.option (orElse)"), "{text}");
 }

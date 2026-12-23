@@ -1,0 +1,35 @@
+{
+  "id": "Cli-2",
+  "project": "Cli",
+  "url": "https://issues.apache.org/jira/browse/CLI-51",
+  "function": "PosixParser.burstToken (with process, Options.getOption, Util.stripLeadingHyphens)",
+  "summary": "Break a token of joined short options, such as `-abfile`, into separate tokens.",
+  "cases": 12,
+  "differences": [
+    "The parser's private fields tokens, currentOption and eatTheRest are a record that is passed in and returned.",
+    "Characters are Unicode scalars, not UTF-16 units, so a letter outside the BMP is one option.",
+    "The upstream tests parse whole command lines. Here each token that reaches burstToken is tested alone; the expected tokens were worked out by reading the upstream code.",
+    "The class Option is called CliOption and has hasArg as a Bool instead of a count."
+  ],
+  "workarounds": [
+    {
+      "wanted": "orElse(mapLookup(name, options.shortOpts), mapLookup(name, options.longOpts))",
+      "wrote": "match mapLookup(name, options.shortOpts)\n  Some(option) → Some(option)\n  None → mapLookup(name, options.longOpts)",
+      "why": "The library has no function that returns the first Option or else a second one; getOr unwraps.",
+      "cost": "small"
+    },
+    {
+      "wanted": "type Option ← ⟨...⟩",
+      "wrote": "type CliOption ← ⟨...⟩",
+      "why": "The name hides the built-in Option, which the record uses (found in Cli-1).",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "1:22: import 'mapFromEntries' from tessera-std:/0.1.0/1/valueOps.tes conflicts with an edition 1 prelude name; remove the import to use the built-in one, or rename this one with 'as'",
+      "cause": "mapFromEntries is already in the prelude, but mapLookup from the same module is not",
+      "helped": true
+    }
+  ]
+}

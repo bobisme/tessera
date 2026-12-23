@@ -1,0 +1,16 @@
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← state ↦
+    if state.pos ≥ length(input) then Stop(state) else Continue(advance(translator, input, state))
+  match loopFuel(step, length(input) + 1, ⟨pos: 0 ∥ out: ""⟩)
+    Ok(done) → done.out
+    Err(last) → last.out
+advance(translator: (String × Int → Translation), input: String, state: ⟨pos: Int ∥ out: String⟩) → ⟨pos: Int ∥ out: String⟩ ←
+  read ← translator(input, state.pos)
+  match read.consumed
+    0 → ⟨pos: state.pos + 1 ∥ out: f"{state.out}{read.text}{input[state.pos]}"⟩
+    n → ⟨pos: state.pos + n ∥ out: f"{state.out}{read.text}"⟩
+x(input: String, at: Int) → Translation ← match input[at]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+main(s: String) → String ← translate(x, s)

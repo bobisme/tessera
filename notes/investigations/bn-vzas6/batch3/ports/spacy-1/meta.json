@@ -1,0 +1,33 @@
+{
+  "id": "spacy-1",
+  "project": "spacy",
+  "url": "https://github.com/explosion/spaCy/commit/a987e9e45d4084f30964a4cec9914ae6ed25a73c",
+  "function": "add_codes",
+  "summary": "Turns a table of error messages into a lookup that puts the code before the message.",
+  "cases": 1,
+  "differences": [
+    "Upstream decorates a class and intercepts attribute access; here the table is a map and the result is the function addCodes(errors).",
+    "An unknown code gives None(), not AttributeError.",
+    "A name that starts with two underscores gives None(). Upstream finds the attributes of the object itself, such as __class__. The second upstream assertion, isclass(Errors.__class__), therefore has no counterpart."
+  ],
+  "workarounds": [
+    {
+      "wanted": "addCodes(errors: Map String String) → (String → Option String) ← code ↦ ...",
+      "wrote": "addCodes(errors: Map String String, code: String) → Option String ← ..., used as addCodes(errors)",
+      "why": "unsupported or unknown scalar type 'String → Option String'. A signature cannot return a function.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "test: helper 'addCodes': unsupported or unknown scalar type 'String → Option String'; check: lambda expects 1 arguments, got 0; missing arguments",
+      "cause": "the signature returned a function. `test` points at the signature, but `check` blames the lambda, which is correct.",
+      "helped": false
+    },
+    {
+      "error": "tessera-std:/0.1.0/1/text.tes:50: startsWith: execution of module signatures and contracts is not supported yet",
+      "cause": "the signature was left out, as GUIDE.md advises for a function that returns a function. `test` passed, but `check` failed and blamed the standard library.",
+      "helped": false
+    }
+  ]
+}

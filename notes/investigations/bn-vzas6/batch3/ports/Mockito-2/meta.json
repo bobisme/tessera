@@ -1,0 +1,22 @@
+{
+  "id": "Mockito-2",
+  "project": "Mockito",
+  "url": "https://github.com/mockito/mockito/issues/197",
+  "function": "Timer(long) and validateInput(long)",
+  "summary": "Create a timer, refusing a negative duration with a friendly message.",
+  "cases": 3,
+  "differences": [
+    "A negative duration returns Err(FriendlyReminder(message)) instead of throwing FriendlyReminderException; the text is the same.",
+    "start and isCounting take the time as an argument instead of reading the clock.",
+    "A timer that was not started has another type, so isCounting cannot be asked too early. Java has an assert for that.",
+    "A time difference outside 64 bits fails instead of wrapping."
+  ],
+  "workarounds": [],
+  "attempts": [
+    {
+      "error": "argument 1: expected Int, got '[5,'",
+      "cause": "My mistake: run takes numbers separated by spaces, not a JSON array, when every argument is a number.",
+      "helped": true
+    }
+  ]
+}

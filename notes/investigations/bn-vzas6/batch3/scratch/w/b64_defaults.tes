@@ -1,0 +1,6 @@
+use std.bytes as bytes
+use std.seq as seq
+pub type Settings ← ⟨lineLength: Int ∥ lineSeparator: Option Bytes ∥ urlSafe: Bool⟩
+pub defaults() → Settings ← ⟨lineLength: 0 ∥ lineSeparator: Some(encodeUtf8("\r\n")) ∥ urlSafe: false⟩
+f(s: Settings) → Int ← s.lineLength
+main(n: Int) → Int ← f(⟨defaults() ∥ lineLength: n⟩) + f(defaults())

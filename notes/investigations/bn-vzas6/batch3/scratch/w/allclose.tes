@@ -1,0 +1,6 @@
+type R ← ⟨
+  a: Int
+⟩
+main(n: Int) → R ← ⟨
+  a: n
+⟩

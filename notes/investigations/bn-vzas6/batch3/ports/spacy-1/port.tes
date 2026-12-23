@@ -1,0 +1,13 @@
+use std.collections as collections
+use std.text as text
+
+## The message for a code, with the code before it. `addCodes(errors)` is the
+## lookup. Names that start with two underscores are never codes.
+pub addCodes(errors: Map String String, code: String) → Option String ←
+  match collections.mapLookup(code, errors)
+    Some(msg) if not(text.startsWith(code, "__")) → Some(f"[{code}] {msg}")
+    _ → None()
+
+test "add codes"
+  errors ← addCodes(mapFromEntries([("E001","error description")]))
+  assert errors("E001") = Some("[E001] error description")

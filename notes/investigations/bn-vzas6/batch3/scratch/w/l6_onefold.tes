@@ -1,0 +1,16 @@
+type Translation ← ⟨consumed: Int ∥ text: String⟩
+use std.seq as seq
+translate(translator: (String × Int → Translation), input: String) → String ←
+  step ← (state, at) ↦
+    read ← translator(input, max2(at, state.next))
+    match (at < state.next, read.consumed)
+      (true, _) → state
+      (false, 0) → ⟨next: at + 1 ∥ out: f"{state.out}{read.text}{input[at]}"⟩
+      (false, n) → ⟨next: at + n ∥ out: f"{state.out}{read.text}"⟩
+  fold(step, ⟨next: 0 ∥ out: ""⟩, seq.range(0, length(input))).out
+max2(a: Int, b: Int) → Int ← if a > b then a else b
+x(input: String, at: Int) → Translation ← match input[min2(at, length(input) - 1)]
+  'X' → ⟨consumed: 1 ∥ text: "yy"⟩
+  _ → ⟨consumed: 0 ∥ text: ""⟩
+min2(a: Int, b: Int) → Int ← if a < b then a else b
+main(s: String) → String ← translate(x, s)

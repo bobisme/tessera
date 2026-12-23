@@ -1,0 +1,2 @@
+use std.bytes as bytes
+main(n: Int) → Bytes ← bytes.fromSeq([244, 131, 205])

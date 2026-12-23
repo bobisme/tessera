@@ -1,0 +1,82 @@
+use std.bytes as bytes
+use std.seq as seq
+
+## The settings of a Base64 codec. `encodeSize` and `decodeSize` are the most
+## bytes that one step of encoding or decoding can add to the output.
+pub type Base64 ← ⟨lineLength: Int ∥ lineSeparator: Bytes ∥ encodeSize: Int ∥ decodeSize: Int ∥ urlSafe: Bool⟩
+
+## No line breaks, standard alphabet.
+pub base64() → Base64 ← build(0, chunkSeparator(), false)
+
+## Lines of 76 characters that end in CRLF.
+pub base64Chunked(urlSafe: Bool) → Base64 ← build(76, chunkSeparator(), urlSafe)
+
+## Lines that end in CRLF, standard alphabet.
+pub base64Lines(lineLength: Int) → Base64 ← build(lineLength, chunkSeparator(), false)
+
+## Every setting. The length of a line is rounded down to a multiple of 4; 0 or
+## less means no line breaks, and so does a missing separator. Fails if the
+## separator contains a Base64 character.
+pub base64With(lineLength: Int, lineSeparator: Option Bytes, urlSafe: Bool) → Result Base64 String ←
+  match lineSeparator
+    None → Ok(build(0, chunkSeparator(), urlSafe))
+    Some(separator) if seq.any(isBase64, bytes.toSeq(separator)) →
+      Err(f"lineSeperator must not contain base64 characters: [{decodeUtf8Lossy(separator)}]")
+    Some(separator) → Ok(build(lineLength, separator, urlSafe))
+
+build(lineLength: Int, separator: Bytes, urlSafe: Bool) → Base64 ←
+  encodeSize ← if lineLength > 0 then 4 + length(separator) else 4
+  rounded ← if lineLength > 0 then quotient(lineLength, 4) × 4 else 0
+  ⟨lineLength: rounded ∥ lineSeparator: separator ∥ encodeSize: encodeSize ∥ decodeSize: encodeSize - 1 ∥ urlSafe: urlSafe⟩
+
+chunkSeparator() → Bytes ← encodeUtf8("\r\n")
+
+## Whether a byte is in either Base64 alphabet or is the padding `=`.
+pub isBase64(octet: Byte) → Bool ← seq.contains(octet, bytes.toSeq(encodeUtf8(alphabet())))
+
+alphabet() → String ← "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_="
+
+separated(lineLength: Int, separator: String) → Result Base64 String ←
+  base64With(lineLength, Some(encodeUtf8(separator)), false)
+
+rejected(separator: String) → Result Base64 String ←
+  Err(f"lineSeperator must not contain base64 characters: [{separator}]")
+
+# Upstream only requires that the accepted ones do not fail.
+test "constructors"
+  assert base64().lineSeparator = encodeUtf8("\r\n")
+  assert base64Lines(-1).lineLength = 0
+  assert isOk(separated(-1, ""))
+  assert isOk(separated(64, ""))
+  assert separated(-1, "A") = rejected("A")
+  assert separated(64, "A") = rejected("A")
+  assert separated(64, "=") = rejected("=")
+  assert isOk(separated(64, "$"))
+  assert separated(64, "A$") = rejected("A$")
+  assert isOk(separated(64, " $\n\r\t"))
+
+# The tests that failed before the fix encode long input without line breaks.
+test "no line breaks by default"
+  assert base64().lineLength = 0
+  assert base64().urlSafe = false
+
+test "rev0"
+  assert base64Lines(3) = ⟨lineLength: 0 ∥ lineSeparator: encodeUtf8("\r\n") ∥ encodeSize: 6 ∥ decodeSize: 5 ∥ urlSafe: false⟩
+
+test "rev1"
+  assert base64Lines(79).lineLength = 76
+
+test "rev2"
+  assert base64Chunked(true) = ⟨lineLength: 76 ∥ lineSeparator: encodeUtf8("\r\n") ∥ encodeSize: 6 ∥ decodeSize: 5 ∥ urlSafe: true⟩
+
+test "rev3"
+  assert base64With(64, None(), true) = Ok(⟨lineLength: 0 ∥ lineSeparator: encodeUtf8("\r\n") ∥ encodeSize: 4 ∥ decodeSize: 3 ∥ urlSafe: true⟩)
+
+test "rev4"
+  assert separated(64, "_") = rejected("_")
+
+test "rev5"
+  assert separated(64, "-") = rejected("-")
+
+test "rev6"
+  assert isOk(separated(64, "~@[`{,"))

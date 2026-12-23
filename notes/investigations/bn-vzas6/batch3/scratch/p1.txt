@@ -1,0 +1,177 @@
+### alias | 1
+pub type Option ← ⟨opt: Option String ∥ hasArg: Bool⟩
+main(n: Int) → Int ← n
+### orelse | 1
+use std.collections (orElse)
+main(n: Int) → Int ← n
+### optmap | [1]
+main(n: Int) → Option Int ← map(x ↦ x + 1, Some(n))
+### optq | [1]
+f(x: Option Int) → Option Int ←
+  y ← x?
+  Some(y + 1)
+main(n: Int) → Option Int ← f(Some(n))
+### optqres | [1]
+f(x: Option Int) → Result Int String ←
+  y ← x?
+  Ok(y + 1)
+main(n: Int) → Result Int String ← f(Some(n))
+### toopt | ["1"]
+use std.text as text
+main(s: String) → Option Int ← toOption(text.parseInt(s))
+### real_a | [".5"]
+use std.text as text
+main(s: String) → Result Real text.NumberError ← text.parseReal(s)
+### real_b | ["5."]
+use std.text as text
+main(s: String) → Result Real text.NumberError ← text.parseReal(s)
+### req | [1]
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires record.mapping ≠ None()
+  ← getOr(record.mapping, 0)
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)
+### req2 | [1]
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires (record.mapping) ≠ None()
+  ← getOr(record.mapping, 0)
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)
+### req3 | [1]
+pub type R ← ⟨size: Int⟩
+f(record: R) → Int
+  spec
+    requires record.size > 0
+  ← record.size
+main(n: Int) → Int ← f(⟨size: n⟩)
+### req4 | [1]
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires (r ↦ r.mapping ≠ None())(record)
+  ← getOr(record.mapping, 0)
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)
+### req5 | [1]
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires record → (r ↦ r.mapping ≠ None())
+  ← getOr(record.mapping, 0)
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)
+### req6 | [1]
+pub type R ← ⟨mapping: Option Int⟩
+f(record: R) → Int
+  spec
+    requires hasM(record)
+  ← getOr(record.mapping, 0)
+hasM(r: R) → Bool ← r.mapping ≠ None()
+main(n: Int) → Int ← f(⟨mapping: Some(n)⟩)
+### brk | 1
+main(n: Int) → Seq Int ← [
+  n,
+  2
+]
+### brk2 | 1
+main(n: Int) → Seq Int ← [
+  n,
+  2
+  ]
+### shift | 1
+main(n: Int) → Int ← (n >> 12) & 63
+### bytel | 1
+use std.bytes as bytes
+main(n: Int) → Bytes ← bytes.fromSeq([244, 131, 205])
+### bytel2 | 1
+use std.bytes as bytes
+raw() → Seq Byte ← [244, 131, 205]
+main(n: Int) → Bytes ← bytes.fromSeq(raw())
+### bytel3 | 1
+use std.bytes as bytes
+main(n: Int) → Bytes ← bytes.fromSeq(map(toByte, [244, 131, 205]))
+### chunkb | [[1,2,3,4]]
+use std.seq as seq
+main(b: Bytes) → Result (Seq Bytes) Int ← seq.chunks(3, b)
+### chunkb2 | [[1,2,3,4]]
+use std.bytes as bytes
+use std.seq as seq
+main(b: Bytes) → Seq (Seq Byte) ← getOr(seq.chunks(3, bytes.toSeq(b)), [])
+### deflt | 1
+f(a: Int = 0) → Int ← a
+main(n: Int) → Int ← f()
+### overl | 1
+f(a: Int) → Int ← a
+f(a: Int, b: Int) → Int ← a + b
+main(n: Int) → Int ← f(n)
+### recty | 1
+type J ← Plain(Int) | Arr(J)
+main(n: Int) → J ← Arr(Plain(n))
+### recsq | 1
+type J ← Plain(Int) | Arr(Seq J)
+main(n: Int) → J ← Arr([Plain(n)])
+### recrec | 1
+type Field ← ⟨n: Int ∥ sub: Seq Field⟩
+main(n: Int) → Int ← n
+### findmap | 1
+use std.seq (findMap)
+main(n: Int) → Int ← n
+### flatmap | 1
+use std.seq (flatMap)
+main(n: Int) → Int ← n
+### mapvalues | 1
+use std.collections (mapValues)
+main(n: Int) → Int ← n
+### mapkeys | 1
+use std.collections (mapKeys)
+main(n: Int) → Int ← n
+### upper | 1
+use std.text (isUpper)
+main(n: Int) → Int ← n
+### strdrop | ["abcdef"]
+use std.seq as seq
+main(s: String) → String ← seq.drop(4, s)
+### strtake | ["abcdef"]
+use std.seq as seq
+main(s: String) → String ← seq.take(4, s)
+### recint | ["abc"]
+go(input: String, pos: Int, out: String) → String ←
+  if pos ≥ length(input) then out else go(input, pos + 1, f"{out}{input[pos]}")
+main(s: String) → String ← go(s, 0, "")
+### ifrec | 1
+type T ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → T ← if n > 0 then ⟨a: 1 ∥ b: "x"⟩ else ⟨a: 0 ∥ b: ""⟩
+### ifrec2 | 1
+type T ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → T ←
+  yes ← ⟨a: 1 ∥ b: "x"⟩
+  no ← ⟨a: 0 ∥ b: ""⟩
+  if n > 0 then yes else no
+### ifrec3 | 1
+type T ← ⟨a: Int ∥ b: String⟩
+t(a: Int, b: String) → T ← ⟨a: a ∥ b: b⟩
+main(n: Int) → T ← if n > 0 then t(1, "x") else t(0, "")
+### retfn | 1
+addN(n: Int) → (Int → Int) ← x ↦ x + n
+main(n: Int) → Int ← addN(n)(2)
+### retfn2 | 1
+addN(n) ← x ↦ x + n
+main(n: Int) → Int ← addN(n)(2)
+### dupcase | 1
+type A ← One | Seqq
+type B ← Two | Seqq
+main(n: Int) → Int ← n
+### recpat | ["x"]
+type R ← R(⟨m: String ∥ v: String⟩)
+main(s: String) → Bool ← match R(⟨m: s ∥ v: s⟩)
+  R(⟨v: "x"⟩) → true
+  _ → false
+### mapmatch | [[{"some":1},null]]
+main(xs: Seq (Option Int)) → Seq Int ← map(x ↦ match x
+  Some(n) → n
+  None → 0, xs)
+### callmatch | [{"some":1}]
+f(x: Int) → Int ← x
+main(x: Option Int) → Int ← f(match x
+  Some(n) → n
+  None → 0)

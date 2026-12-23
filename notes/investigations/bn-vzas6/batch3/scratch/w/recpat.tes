@@ -1,0 +1,4 @@
+type R ← R(⟨m: String ∥ v: String⟩)
+main(s: String) → Bool ← match R(⟨m: s ∥ v: s⟩)
+  R(⟨v: "x"⟩) → true
+  _ → false

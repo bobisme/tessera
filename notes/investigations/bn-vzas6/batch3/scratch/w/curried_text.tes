@@ -1,0 +1,5 @@
+use std.text as text
+addCodes(errors) ← code ↦ if text.startsWith(code, "__") then false else containsKey(code, errors)
+test "x"
+  f ← addCodes(mapFromEntries([("a",1)]))
+  assert f("a")

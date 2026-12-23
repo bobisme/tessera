@@ -1,0 +1,4 @@
+use std.bytes as bytes
+use std.seq as seq
+grp(i: Int, g: Seq Byte) → Int ← i + length(g)
+main(b: Bytes) → Seq Int ← seq.mapIndexed(grp, getOr(seq.chunks(3, bytes.toSeq(b)), []))

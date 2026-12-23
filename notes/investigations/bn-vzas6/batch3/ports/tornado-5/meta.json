@@ -1,0 +1,16 @@
+{
+  "id": "tornado-5",
+  "project": "tornado",
+  "url": "https://github.com/tornadoweb/tornado/commit/886643965b5cb782503d8d7b374b7a794ec2077b",
+  "function": "PeriodicCallback._update_next",
+  "summary": "Computes the time of the next periodic call, skipping missed periods and advancing one period if the clock went back.",
+  "cases": 4,
+  "differences": [
+    "The next time is a result, not a change to the object.",
+    "A callbackTime of zero or less fails here as a precondition; upstream the constructor raises ValueError.",
+    "More than about 9.2e18 missed periods fails because the count is a 64-bit Int; Python integers have no limit.",
+    "Infinite and NaN times cannot be given."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

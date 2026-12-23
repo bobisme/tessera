@@ -1,0 +1,50 @@
+{
+  "id": "fastapi-3",
+  "project": "fastapi",
+  "url": "https://github.com/tiangolo/fastapi/commit/aea04ee32ee1942e6e1a904527bb8da6ba76abd9",
+  "function": "_prepare_response_content",
+  "summary": "Replaces the models nested in a response by dictionaries, optionally without the fields that were not set.",
+  "cases": 8,
+  "differences": [
+    "Values are a closed variant instead of any Python object; tuples, sets and other objects, which upstream returns unchanged, have no case.",
+    "pydantic BaseModel.dict is written as modelDict, over a list of fields; it covers byAlias and excludeUnset only.",
+    "Dictionary keys are text only.",
+    "Upstream tests go through an HTTP endpoint, which also validates and encodes. The cases here compare the output of this function alone. In \"coerce\" the price is already 1.0, because the model coerces it before the call."
+  ],
+  "workarounds": [
+    {
+      "wanted": "allFields() → Seq Content ← [\n  ...\n]",
+      "wrote": "allFields() → Seq Content ←\n  [\n    ...\n  ]",
+      "why": "51:1: expected an identifier (edition 1). A value cannot close its bracket in column one, although a type can. `tessera fmt` moves an indented `]` there and so breaks a file that worked.",
+      "cost": "small"
+    },
+    {
+      "wanted": "given(\"price\", map(Number, price))",
+      "wrote": "priceContent ← match price\n  Some(p) → Some(Number(p))\n  None → None()\n... given(\"price\", priceContent), and the same for ownerIds",
+      "why": "There is no map for Option (map expects a sequence or vector, got Option Int), and a match of several lines cannot stand inside a call (unexpected ')'). In the test helper only.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "51:1: expected an identifier (edition 1)",
+      "cause": "closing `]` of a list value in column one",
+      "helped": false
+    },
+    {
+      "error": "expected a callback accepting 1 arguments; to take one tuple apart, write `((a, b)) ↦ …`",
+      "cause": "(k, v) ↦ over map entries, twice; fixed from the same message in tornado-13, before check reached it here",
+      "helped": true
+    },
+    {
+      "error": "line 35: unexpected ')'",
+      "cause": "a match of several lines as an argument inside brackets",
+      "helped": false
+    },
+    {
+      "error": "53:1: expected an identifier (edition 1)",
+      "cause": "`tessera fmt` had moved the indented `]` to column one, after which the file no longer parsed",
+      "helped": false
+    }
+  ]
+}

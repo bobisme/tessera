@@ -1,0 +1,4 @@
+go(rest: Seq Rune) → Int ← match rest
+  [] → 0
+  _ → 1 + go(slice(1, length(rest), rest))
+main(s: String) → Int ← go(toRunes(s))

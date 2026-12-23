@@ -1,0 +1,15 @@
+{
+  "id": "Csv-4",
+  "project": "Csv",
+  "url": "https://issues.apache.org/jira/browse/CSV-100",
+  "function": "CSVParser.getHeaderMap",
+  "summary": "Return the column names of a parser with their positions, or None if it has no header.",
+  "cases": 2,
+  "differences": [
+    "No copy is made, because maps cannot be changed.",
+    "No header is None instead of null.",
+    "The parser is a record with only the header map. The part of the upstream test that then reads the records is left out."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

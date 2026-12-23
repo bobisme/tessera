@@ -1,0 +1,4 @@
+use std.seq as seq
+main(str: String) → String ← match toRunes(str)
+  ['a'..'z','a'..'z','_','_',_,..] → seq.drop(4, str)
+  _ → "?"

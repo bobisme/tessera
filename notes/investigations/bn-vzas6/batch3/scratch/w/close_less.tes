@@ -1,0 +1,4 @@
+main(n: Int) → Seq Int ← [
+    n,
+    2
+  ]

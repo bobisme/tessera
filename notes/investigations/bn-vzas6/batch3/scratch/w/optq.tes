@@ -1,0 +1,4 @@
+f(x: Option Int) → Option Int ←
+  y ← x?
+  Some(y + 1)
+main(n: Int) → Option Int ← f(Some(n))

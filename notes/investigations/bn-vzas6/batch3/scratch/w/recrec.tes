@@ -1,0 +1,2 @@
+type Field ← ⟨n: Int ∥ sub: Seq Field⟩
+main(n: Int) → Int ← n

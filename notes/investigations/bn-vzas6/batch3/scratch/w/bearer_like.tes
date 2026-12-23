@@ -1,0 +1,2 @@
+type P ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → Option P ← if n > 0 then Some(⟨a: 1 ∥ b: "x"⟩) else None()

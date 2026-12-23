@@ -1,0 +1,3 @@
+type T ← ⟨a: Int ∥ b: String⟩
+t(a: Int, b: String) → T ← ⟨a: a ∥ b: b⟩
+main(n: Int) → T ← if n > 0 then t(1, "x") else t(0, "")

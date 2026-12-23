@@ -1,0 +1,206 @@
+use std.seq as seq
+use std.text as text
+
+## How many characters a translator read, and the text to write for them.
+## A translator that reads nothing leaves the character unchanged.
+pub type Translation ← ⟨consumed: Int ∥ text: String⟩
+
+## Translates the input from an index on.
+pub type Translator ← String × Int → Translation
+
+# `covered` counts the characters that a translator has already read.
+type Progress ← ⟨covered: Int ∥ out: String⟩
+
+## Apply `translator` from left to right, skipping what it reads.
+pub translate(translator: Translator, input: String) → String ←
+  start ← ⟨covered: 0 ∥ out: ""⟩
+  fold((state, pos) ↦ advance(translator, input, state, pos), start, seq.range(0, length(input))).out
+
+advance(translator: Translator, input: String, state: Progress, pos: Int) → Progress ←
+  match state.covered
+    0 →
+      next ← translator(input, pos)
+      match next.consumed
+        0 → ⟨state ∥ out: f"{state.out}{next.text}{input[pos]}"⟩
+        consumed → ⟨covered: consumed - 1 ∥ out: f"{state.out}{next.text}"⟩
+    covered → ⟨state ∥ covered: covered - 1⟩
+
+## Quotes a whole CSV field if it needs quotes.
+csvEscaper(input: String, index: Int) → Translation
+  spec
+    requires index = 0
+  ←
+    special ← seq.any(rune ↦ seq.contains(rune, [',','"','\r','\n']), toRunes(input))
+    doubled ← text.replaceAll(input, "\"", "\"\"")
+    ⟨consumed: length(input) ∥ text: if special then f"\"{doubled}\"" else input⟩
+
+## Writes characters as numeric entities: those from `low` to `high`, or, if not
+## `between`, all others.
+numericEntityEscaper(low: Int, high: Int, between: Bool, input: String, index: Int) → Translation ←
+  code ← text.codePoint(input[index])
+  # A match, because an inline `if` cannot return a record.
+  match (low ≤ code ≤ high) = between
+    true → ⟨consumed: 1 ∥ text: f"&#{code};"⟩
+    false → ⟨consumed: 0 ∥ text: ""⟩
+
+escapeCsv(input: String) → String ← translate(csvEscaper, input)
+
+test escapeCsv
+  "testEscapeSurrogatePairs 1": "\u{1F630}" ⇒ "\u{1F630}"
+  "testEscapeSurrogatePairs 2": "\u{10000}" ⇒ "\u{10000}"
+  "testEscapeSurrogatePairs 3": "\u{1D11E}" ⇒ "\u{1D11E}"
+  "testEscapeSurrogatePairs 4": "\u{10FFFD}" ⇒ "\u{10FFFD}"
+  "testEscapeCsvString 1": "foo.bar" ⇒ "foo.bar"
+  "testEscapeCsvString 2": "foo,bar" ⇒ "\"foo,bar\""
+  "testEscapeCsvString 3": "foo\nbar" ⇒ "\"foo\nbar\""
+  "testEscapeCsvString 4": "foo\rbar" ⇒ "\"foo\rbar\""
+  "testEscapeCsvString 5": "foo\"bar" ⇒ "\"foo\"\"bar\""
+  "testEscapeCsvString 6": "" ⇒ ""
+
+test "NumericEntityEscaperTest"
+  assert translate(numericEntityEscaper(70, 2147483647, false), "ADFGZ") = "&#65;&#68;FGZ"
+  assert translate(numericEntityEscaper(70, 76, true), "ADFGZ") = "AD&#70;&#71;Z"
+  assert translate(numericEntityEscaper(0, 70, false), "ADFGZ") = "ADF&#71;&#90;"
+  assert translate(numericEntityEscaper(0, 2147483647, true), "\u{10C22}") = "&#68642;"
+
+revT(input: String, at: Int) → Translation ←
+  match input[at]
+    'X' → ⟨consumed: 2 ∥ text: "<x>"⟩
+    'Y' → ⟨consumed: 0 ∥ text: "y"⟩
+    'Z' → ⟨consumed: 3 ∥ text: ""⟩
+    _ → ⟨consumed: 0 ∥ text: ""⟩
+
+test "rev0"
+  assert translate(revT, "") = ""
+
+test "rev1"
+  assert translate(revT, "abXYcdZabX1") = "ab<x>cd<x>"
+
+test "rev2"
+  assert translate(revT, "XX") = "<x>"
+
+test "rev3"
+  assert translate(revT, "ZZZa") = "a"
+
+test "rev4"
+  assert translate(revT, "YXYa") = "yY<x>a"
+
+test "rev5"
+  assert translate(revT, "baZZaZXXY") = "bayY"
+
+test "rev6"
+  assert translate(revT, "bbaXXZYXZ") = "bba<x>"
+
+test "rev7"
+  assert translate(revT, "XaZYbabZZ") = "<x>ab"
+
+test "rev8"
+  assert translate(revT, "YbZYYZbbb") = "yYbb"
+
+test "rev9"
+  assert translate(revT, "baZYZXYZX") = "ba<x>"
+
+test "rev10"
+  assert translate(revT, "XbZaXbaYZ") = "<x>bayY"
+
+test "rev11"
+  assert translate(revT, "bXZZZbXYa") = "b<x><x>a"
+
+test "rev12"
+  assert translate(revT, "aYbaXXYZX") = "ayYba<x>yY"
+
+test "rev13"
+  assert translate(revT, "XXZXZXZaa") = "<x><x>aa"
+
+test "rev14"
+  assert translate(revT, "abYZbaaYZ") = "abyYayY"
+
+test "rev15"
+  assert translate(revT, "aaZaZabaa") = "aaabaa"
+
+test "rev16"
+  assert translate(revT, "ZYbXYYZaX") = "<x>yY"
+
+test "rev17"
+  assert translate(revT, "XaaaYZXbZ") = "<x>aayY"
+
+test "rev18"
+  assert translate(revT, "YXYbbYXaX") = "yY<x>bbyY<x><x>"
+
+test "rev19"
+  assert translate(revT, "aZZZZZaYb") = "ayYb"
+
+test "rev20"
+  assert translate(revT, "ZZXZZbXaZ") = "<x>"
+
+test "rev21"
+  assert translate(revT, "bbXZXbaYY") = "bb<x><x>ayYyY"
+
+test "rev22"
+  assert translate(revT, "bYbbbXZXY") = "byYbbb<x><x>"
+
+test "rev23"
+  assert translate(revT, "XaYXbaaXb") = "<x>yY<x>aa<x>"
+
+test "rev24"
+  assert translate(revT, "aaYbaabaZ") = "aayYbaaba"
+
+test "rev25"
+  assert translate(revT, "aYbYbaabZ") = "ayYbyYbaab"
+
+test "rev26"
+  assert translate(revT, "XZaZYXXYa") = "<x>a<x>a"
+
+test "rev27"
+  assert translate(revT, "XaXYXaaaZ") = "<x><x><x>aa"
+
+test "rev28"
+  assert translate(revT, "XXYbbbYaa") = "<x>yYbbbyYaa"
+
+test "rev29"
+  assert translate(revT, "XbZaXXXXX") = "<x><x><x>"
+
+test "rev30"
+  assert translate(revT, "YbbaYabYY") = "yYbbayYabyYyY"
+
+test "rev31"
+  assert translate(revT, "bbXXbXZba") = "bb<x>b<x>ba"
+
+test "rev32"
+  assert translate(revT, "XYXYXbXYX") = "<x><x><x><x><x>"
+
+test "rev33"
+  assert translate(revT, "YYaYZXbYX") = "yYyYayYyY<x>"
+
+test "rev34"
+  assert translate(revT, "aXXZaXbXa") = "a<x>b<x>"
+
+test "rev35"
+  assert translate(revT, "ZabYabYaZ") = "yYabyYa"
+
+test "rev36"
+  assert translate(revT, "YZbYbYaaa") = "yYbyYaaa"
+
+test "rev37"
+  assert translate(revT, "ZbbabaXbb") = "aba<x>b"
+
+test "rev38"
+  assert translate(revT, "XbYYYXYZb") = "<x>yYyYyY<x>"
+
+test "rev39"
+  assert translate(revT, "aZaaXaYZX") = "a<x>yY"
+
+test "rev40"
+  assert translate(revT, "ZaZYbZZaX") = "yYb<x>"
+
+test "rev41"
+  assert translate(revT, "XYaZaXaXY") = "<x>aa<x>"
+
+test "rev42"
+  assert translate(revT, "YbYZZXabZ") = "yYbyYab"
+
+test "rev43"
+  assert translate(revT, "YXXbaXaaa") = "yY<x>ba<x>aa"
+
+test "rev44"
+  assert translate(revT, "aXbZYZbXX") = "a<x>b<x>"

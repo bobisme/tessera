@@ -1,0 +1,42 @@
+{
+  "id": "Cli-3",
+  "project": "Cli",
+  "url": "https://issues.apache.org/jira/browse/CLI-1",
+  "function": "TypeHandler.createNumber",
+  "summary": "Read text as a Double if it has a decimal point and as a Long otherwise.",
+  "cases": 2,
+  "differences": [
+    "Upstream prints the parser's message to System.err when the text is not a number. The port only returns None.",
+    "A Double too large to represent is None; Java returns Infinity.",
+    "Hexadecimal floating-point text such as 0x1.8p1 is None; Double.valueOf reads it.",
+    "Spaces around a Double are Unicode White_Space; Java removes characters up to U+0020.",
+    "Digits outside ASCII are refused; Long.valueOf accepts them.",
+    "The upstream test goes through PatternOptionBuilder and a parser. Here createNumber is called directly with the same text."
+  ],
+  "workarounds": [
+    {
+      "wanted": "text.parseInt(number) → toOption → map(Long)",
+      "wrote": "match text.parseInt(number)\n  Ok(value) → Some(Long(value))\n  Err(_) → None()   # and the same for Double",
+      "why": "unknown name 'toOption'; and: map expects a sequence or vector, got Option Real. No function turns a Result into an Option or maps an Option.",
+      "cost": "small"
+    },
+    {
+      "wanted": "text.parseReal(\".5\"), text.parseReal(\"5.\")",
+      "wrote": "startsWithDigit and endsInDigit, and code in readDouble that puts a 0 on the empty side of the point",
+      "why": "parseReal returns ExpectedDigit for .5 and 5., and the library has no other reader. withoutSuffix is not counted: the suffix is particular to Java.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "10:52: unknown name 'toOption'",
+      "cause": "There is no function from Result to Option",
+      "helped": false
+    },
+    {
+      "error": "line 10: map expects a sequence or vector, got Option Real",
+      "cause": "map does not work on an Option",
+      "helped": true
+    }
+  ]
+}

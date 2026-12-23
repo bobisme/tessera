@@ -1,0 +1,41 @@
+{
+  "id": "Csv-6",
+  "project": "Csv",
+  "url": "https://issues.apache.org/jira/browse/CSV-111",
+  "function": "CSVRecord.putIn (with toMap)",
+  "summary": "Add the values of a CSV record to a map by column name, leaving out columns the record is too short for.",
+  "cases": 5,
+  "differences": [
+    "It returns a new map; upstream changes the map it was given.",
+    "Order is insertion order; upstream order depends on the map class.",
+    "A null value is stored as None. Upstream stores null, or throws if the map refuses nulls.",
+    "A record without a header breaks `requires`; upstream throws NullPointerException (fixed later, in Csv 9).",
+    "A negative position is left out; upstream throws. The parser never makes one.",
+    "testRemoveAndAddColumns compares the values without sorting and printing them as CSV. testToMapWithShortRecord also checks the result. The last case is not from upstream."
+  ],
+  "workarounds": [
+    {
+      "wanted": "requires record.mapping ≠ None()",
+      "wrote": "requires hasHeader(record)\n\nhasHeader(record: CsvRecord) → Bool ← record.mapping ≠ None()",
+      "why": "unknown result field 'mapping'. A contract clause cannot read a field of a parameter; a helper function can.",
+      "cost": "large"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "14:3: expected an indented body below '←' (edition 1)",
+      "cause": "After `spec` I put ← alone on a line and the body at the same indentation",
+      "helped": true
+    },
+    {
+      "error": "3:5: no export 'Precondition' in tessera-std:/0.1.0/1/test.tes",
+      "cause": "The failure classes for expectFailure are built in, not exported by std.test",
+      "helped": false
+    },
+    {
+      "error": "line 12: unknown result field 'mapping'",
+      "cause": "`requires record.mapping ≠ None()` reads a field of a parameter. The message speaks of a result and does not suggest a helper.",
+      "helped": false
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+use std.collections (mapValues)
+main(n: Int) → Int ← n

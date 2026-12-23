@@ -1,0 +1,26 @@
+use std.collections as collections
+
+## An annotation: its type and the values of its members.
+pub type Annotation ← ⟨annotationType: String ∥ members: Map String String⟩
+
+## At most one annotation of each type.
+pub type AnnotationMap ← Map String Annotation
+
+## Add an annotation, replacing one of the same type. Also returns whether that
+## changed the map: false if it already had an equal annotation.
+pub add(annotations: AnnotationMap, ann: Annotation) → (AnnotationMap, Bool) ←
+  previous ← collections.mapLookup(ann.annotationType, annotations)
+  (mapInsert(ann.annotationType, ann, annotations), previous ≠ Some(ann))
+
+named(name: String) → Annotation ← ⟨annotationType: "JsonProperty" ∥ members: mapFromEntries([("value",name)])⟩
+
+only(ann: Annotation) → AnnotationMap ← mapFromEntries([(ann.annotationType,ann)])
+
+test "a new annotation changes the map"
+  assert add(mapFromEntries([]), named("a")) = (only(named("a")), true)
+
+test "an equal annotation does not"
+  assert add(only(named("a")), named("a")) = (only(named("a")), false)
+
+test "a different one of the same type replaces it"
+  assert add(only(named("a")), named("b")) = (only(named("b")), true)

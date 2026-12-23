@@ -1,0 +1,4 @@
+errs(errors) ← code ↦ containsKey(code, errors)
+test "x"
+  f ← errs(mapFromEntries([("a",1)]))
+  assert f("a")

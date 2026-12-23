@@ -1,0 +1,66 @@
+### rec_fnparam | ["abcd"]
+use std.seq as seq
+go(f: (Rune → Int), rest: Seq Rune) → String ← match rest
+  [] → ""
+  [first, ..more] → f"{first}{go(f, seq.drop(f(first), more))}"
+one(r: Rune) → Int ← 1
+main(s: String) → String ← go(one, toRunes(s))
+### rec_negdrop | ["abcd"]
+use std.seq as seq
+go(rest: Seq Rune) → String ← match rest
+  [] → ""
+  [first, ..more] → f"{first}{go(seq.drop(0 - 1, more))}"
+main(s: String) → String ← go(toRunes(s))
+### rec_slicetail | ["abcd"]
+go(rest: Seq Rune) → Int ← match rest
+  [] → 0
+  _ → 1 + go(slice(1, length(rest), rest))
+main(s: String) → Int ← go(toRunes(s))
+### f3_alt
+type Content ← Null | Number(Real) | Text(String) | List(Seq Content) | Model(Seq ModelField)
+type ModelField ← ⟨name: String ∥ value: Content ∥ isSet: Bool⟩
+item(name: String, price: Option Content, ownerIds: Option Content) → Content ←
+  Model([given("name", Some(Text(name))), given("price", price), given("owner_ids", ownerIds)])
+given(name: String, value: Option Content) → ModelField ← ⟨name: name ∥ value: getOr(value, Null) ∥ isSet: value ≠ None()⟩
+test "items"
+  assert item("baz", Some(Number(2.0)), Some(List([Number(1), Number(2)]))) = Model([⟨name: "name" ∥ value: Text("baz") ∥ isSet: true⟩, ⟨name: "price" ∥ value: Number(2) ∥ isSet: true⟩, ⟨name: "owner_ids" ∥ value: List([Number(1),Number(2)]) ∥ isSet: true⟩])
+### csv4_keys | [[["a",1],["b",2]]]
+main(m: Map String Int) → Seq String ← map(entry ↦ entry.0, mapEntries(m))
+### l6_ifstate | 1
+type P ← ⟨a: Int ∥ b: String⟩
+f(s: P, n: Int) → P ← if n > 0 then ⟨s ∥ a: n⟩ else ⟨s ∥ b: "z"⟩
+main(n: Int) → P ← f(⟨a: 0 ∥ b: "x"⟩, n)
+### l6_ifone | 1
+type P ← ⟨a: Int ∥ b: String⟩
+f(s: P, n: Int) → P ← if n > 0 then ⟨a: n ∥ b: "q"⟩ else s
+main(n: Int) → P ← f(⟨a: 0 ∥ b: "x"⟩, n)
+### jd17_seq | [2]
+type JT ← Plain(String) | Arr(Seq JT)
+element(t: JT) → String ← match t
+  Plain(c) → c
+  Arr([content, ..]) → element(content)
+  Arr([]) → "?"
+main(n: Int) → String ← element(Arr([Arr([Plain("x")])]))
+### allclose | 1
+type R ← ⟨
+  a: Int
+⟩
+main(n: Int) → R ← ⟨
+  a: n
+⟩
+### callclose | 1
+f(a: Int, b: Int) → Int ← a + b
+main(n: Int) → Int ← f(
+  n,
+  2
+)
+### orelse_generic | [null, {"some":2}]
+orElse(first: Option (Type a), second: Option (Type a)) → Option (Type a) ← match first
+  Some(_) → first
+  None → second
+main(a: Option Int, b: Option Int) → Option Int ← orElse(a, b)
+### bearer_like | [1]
+type P ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → Option P ← if n > 0 then Some(⟨a: 1 ∥ b: "x"⟩) else None()
+### tuple_if | 1
+main(n: Int) → (Int, Int) ← if n > 0 then (1, 2) else (3, 4)

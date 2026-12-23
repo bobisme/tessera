@@ -1,0 +1,38 @@
+use std.collections as collections
+use std.text as text
+
+pub type StartLine ←
+  | RequestStartLine(⟨method: String ∥ path: String ∥ version: String⟩)
+  | ResponseStartLine(⟨version: String ∥ code: Int ∥ reason: String⟩)
+
+## Header values by lowercase name. Several values of one header are joined by commas.
+pub type HTTPHeaders ← Map String String
+
+pub httpHeaders(lines: Seq (String, String)) → HTTPHeaders ←
+  named ← map(((name, value)) ↦ (text.lower(name), value), lines)
+  mapFromEntries(map(((name, values)) ↦ (name, text.joinWith(",", values)), mapEntries(collections.multimapFromEntries(named))))
+
+## Whether the connection stays open after this message. HTTP/1.1 keeps it
+## unless asked to close. Older versions close it unless asked to keep it, and
+## only if the end of the message can be known.
+pub canKeepAlive(noKeepAlive: Bool, startLine: StartLine, headers: HTTPHeaders) → Bool ←
+  connection ← lowered("connection", headers)
+  match startLine
+    _ if noKeepAlive → false
+    RequestStartLine(⟨method: _ ∥ path: _ ∥ version: "HTTP/1.1"⟩) | ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: _ ∥ reason: _⟩) → connection ≠ "close"
+    RequestStartLine(⟨method: "HEAD" | "GET" ∥ path: _ ∥ version: _⟩) → connection = "keep-alive"
+    _ → connection = "keep-alive" and (containsKey("content-length", headers) or lowered("transfer-encoding", headers) = "chunked")
+
+lowered(name: String, headers: HTTPHeaders) → String ← text.lower(getOr(collections.mapLookup(name, headers), ""))
+
+request(method: String, version: String) → StartLine ← RequestStartLine(⟨method: method ∥ path: "/" ∥ version: version⟩)
+
+# The first case is the test of the fix. The others are the requests of
+# KeepAliveTest in httpserver_test.py, which depend on this function.
+test canKeepAlive
+  "http10 no content length": false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "Not Modified"⟩), httpHeaders([]) ⇒ false
+  "two requests": false, request("GET", "HTTP/1.1"), httpHeaders([]) ⇒ true
+  "request close": false, request("GET", "HTTP/1.1"), httpHeaders([("Connection","close")]) ⇒ false
+  "http10": false, request("GET", "HTTP/1.0"), httpHeaders([]) ⇒ false
+  "http10 keepalive": false, request("GET", "HTTP/1.0"), httpHeaders([("Connection","keep-alive")]) ⇒ true
+  "keepalive chunked": false, request("POST", "HTTP/1.0"), httpHeaders([("Connection","keep-alive"),("Transfer-Encoding","chunked")]) ⇒ true

@@ -1,0 +1,2 @@
+use std.text (isUpper)
+main(n: Int) → Int ← n

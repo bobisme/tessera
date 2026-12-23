@@ -1,0 +1,3 @@
+go(input: String, pos: Int, out: String) → String ←
+  if pos ≥ length(input) then out else go(input, pos + 1, f"{out}{input[pos]}")
+main(s: String) → String ← go(s, 0, "")

@@ -1,0 +1,723 @@
+{
+ "skips": [
+  {
+   "id": "tornado-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read the fix: set_nodelay sets an option on a live socket."
+  },
+  {
+   "id": "tornado-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "write_headers writes to a stream. The changed condition is pure, but it is not a function of its own."
+  },
+  {
+   "id": "tornado-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "close changes a cache shared between clients."
+  },
+  {
+   "id": "tornado-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Read get after the fix (83 lines): it serves a file. The range arithmetic is pure but inline."
+  },
+  {
+   "id": "tornado-6",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Registers and closes event loops."
+  },
+  {
+   "id": "tornado-7",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Submits work to threads."
+  },
+  {
+   "id": "tornado-8",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Accepts a network connection and answers it."
+  },
+  {
+   "id": "tornado-9",
+   "authorReason": "size",
+   "reason": "library",
+   "why": "Measured: url_concat is 38 lines, 15 of them docstring, so it is not too long itself. What is missing is URL parsing and encoding; the functions of Python's urllib.parse behind it are about 410 lines. That is a library that Tessera lacks (stdlib/1/http.tes has only get). Under `size` one would have to count the standard library as helpers."
+  },
+  {
+   "id": "tornado-10",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Object lifetime of a connection handler."
+  },
+  {
+   "id": "tornado-11",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Reads the body from a stream."
+  },
+  {
+   "id": "tornado-12",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Network requests and futures."
+  },
+  {
+   "id": "tornado-14",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The current event loop of a thread."
+  },
+  {
+   "id": "tornado-15",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "validate_absolute_path calls isdir, exists and isfile. The changed prefix test is pure but inline."
+  },
+  {
+   "id": "tornado-16",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Futures and garbage collection."
+  },
+  {
+   "id": "fastapi-1",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured: jsonable_encoder is 137 lines, plus pydantic. It is recursive. A probe of its shape (encoder_rec) is accepted when each call takes a field or item; `encode(Dict(... fields))`, as upstream calls itself on obj.dict(), is refused, but a direct form exists. So not `language`."
+  },
+  {
+   "id": "fastapi-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Appends to the routes of a router."
+  },
+  {
+   "id": "fastapi-4",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured: get_openapi_path is 115 lines before its helpers."
+  },
+  {
+   "id": "fastapi-5",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "create_cloned_field (68 lines) creates pydantic classes at run time. It recurses into sub-fields; that kind of recursion is accepted (fastapi-11 has it)."
+  },
+  {
+   "id": "fastapi-6",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Awaits the contents of uploaded files."
+  },
+  {
+   "id": "fastapi-7",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Wraps pydantic errors in a Starlette response. The only new helper it calls is jsonable_encoder, which is itself too long."
+  },
+  {
+   "id": "fastapi-8",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Changes the routes of a router."
+  },
+  {
+   "id": "fastapi-9",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "create_model builds a pydantic class at run time. The added media-type choice is pure but inline."
+  },
+  {
+   "id": "fastapi-10",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "field.validate is pydantic validation. It also needs jsonable_encoder."
+  },
+  {
+   "id": "Lang-1",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured: createNumber is 174 lines after this fix; the log says about 140."
+  },
+  {
+   "id": "Lang-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "The same function, 165 lines after this fix."
+  },
+  {
+   "id": "Csv-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "ExtendedBufferedReader.read reads and counts on a shared reader."
+  },
+  {
+   "id": "Csv-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "readEscape reads the next character from the lexer's reader. Its mapping of one character is pure, but it is not a function of its own."
+  },
+  {
+   "id": "Csv-5",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "println appends to the caller's output."
+  },
+  {
+   "id": "Codec-3",
+   "authorReason": "size",
+   "reason": "size",
+   "why": "Measured: handleG is 52 lines, handleGH 30, and they need isVowel, charAt, contains and the result class. This is over 80, but it is the closest size decision."
+  },
+  {
+   "id": "JacksonDatabind-1",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Writes to a JSON generator."
+  },
+  {
+   "id": "JacksonDatabind-2",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Appends to a shared token buffer."
+  },
+  {
+   "id": "JacksonDatabind-3",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Moves a parser that the caller also uses."
+  },
+  {
+   "id": "JacksonDatabind-4",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The same function as JacksonDatabind-3."
+  },
+  {
+   "id": "JacksonDatabind-5",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "getDeclaredMethods and findSuperTypes: Java reflection."
+  },
+  {
+   "id": "JacksonDatabind-6",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Every path ends in SimpleDateFormat.parse, and std.time has no date parser. parseAsISO8601 is also 99 lines, so `size` would hold too."
+  },
+  {
+   "id": "JacksonDatabind-7",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Moves a parser and fills a buffer."
+  },
+  {
+   "id": "JacksonDatabind-8",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Needs isAssignableFrom, and _fixAccess changes the access of a Java member. The rest is pure on the collector's state; with the modelling accepted in JacksonDatabind-17 (answers of reflection as fields) this could have been accepted. Not `language`."
+  },
+  {
+   "id": "JacksonDatabind-9",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Writes a key to a generator."
+  },
+  {
+   "id": "JacksonDatabind-10",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Calls a getter and writes to a generator."
+  },
+  {
+   "id": "JacksonDatabind-11",
+   "authorReason": "library",
+   "reason": "library",
+   "why": "Resolves Java type variables. It recurses through _constructType, which is much longer."
+  },
+  {
+   "id": "JacksonDatabind-13",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Fills the table of object IDs of the context; the other hunk binds an object."
+  },
+  {
+   "id": "JacksonDatabind-14",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "Fills a cache shared between threads."
+  },
+  {
+   "id": "JacksonDatabind-15",
+   "authorReason": "effects",
+   "reason": "effects",
+   "why": "The StdDelegatingSerializer methods write to a generator or ask a provider. The first hunk adds the one-line isJavaLangObject."
+  }
+ ],
+ "ports": [
+  {
+   "id": "tornado-5",
+   "faithful": true,
+   "notes": "80 random calls agree with a Python model of _update_next, bit for bit.",
+   "workarounds": []
+  },
+  {
+   "id": "tornado-13",
+   "faithful": true,
+   "notes": "150 random messages agree with a Python model of _can_keep_alive and HTTPHeaders.add.",
+   "workarounds": [
+    {
+     "wanted": "RequestStartLine(⟨version: \"HTTP/1.1\"⟩) | ResponseStartLine(⟨version: \"HTTP/1.1\"⟩) → ...",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe recpat: `pattern does not match subject type`. A record pattern must name every field, and `..` works only in lists."
+    },
+    {
+     "wanted": "mapValues(text.joinWith(\",\"), multimap)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Wrote mapFromEntries(map(((name, values)) ↦ (name, ...), mapEntries(...))). Probe mapvalues: no export 'mapValues' in std.collections; only std.segmented has one."
+    }
+   ]
+  },
+  {
+   "id": "fastapi-3",
+   "faithful": true,
+   "notes": "Three nested inputs of mine agree with the source, including by_alias, which is not passed on. BaseModel.dict is a small model of pydantic, as meta.json says.",
+   "workarounds": [
+    {
+     "wanted": "allFields() → Seq Content ← [\n  ...\n]",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes brk and brk2: a list whose `]` stands in column one is refused with `expected an identifier`; two spaces before it are accepted. The same tokens are written, so this is layout, not a workaround. That `tessera fmt` puts the bracket back in column one and breaks the file is a tool defect; I reproduced it on Codec-1 and Codec-2; this port's final layout survives fmt."
+    },
+    {
+     "wanted": "given(\"price\", map(Number, price))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "Probes optmap and callmatch: map refuses an Option, and a match cannot stand inside a call. As written it is two matches, six added lines. ONLY IN A TEST HELPER of the author's own. A shorter helper exists: if item takes Option Content, the caller writes Some(Number(1)) and no mapping is needed (probe f3_alt passes). I left it genuine because the missing operation is real; it is the first entry to drop under a stricter reading."
+    },
+    {
+     "wanted": "mapValues(v ↦ prepareResponseContent(v, true, excludeUnset), entries)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Twice in the ported code: Dict(mapFromEntries(map(((k, v)) ↦ (k, ...), mapEntries(entries)))). Probe mapvalues: not in std.collections."
+    }
+   ]
+  },
+  {
+   "id": "fastapi-11",
+   "faithful": true,
+   "notes": "Six inputs of mine agree, including nested unions, which no test covers. The two test cases are the same input and both expect false, so the port's own tests would pass for a function that always returns false.",
+   "workarounds": [
+    {
+     "wanted": "type Shape ← ... | Sequence and type FieldType ← ... | Sequence | ...",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe dupcase: `duplicate binding`. Two variants in a module cannot share a case name."
+    },
+    {
+     "wanted": "type Field ← ⟨shape: Shape ∥ type: FieldType ∥ schema: Schema ∥ subFields: Seq Field⟩",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Wrote Field ← Field(⟨...⟩). Probe recrec: `unguarded type alias cycle: Field`, although the recursion goes through Seq. A record needs a wrapping case to be recursive. It adds no line, but every pattern and value has the wrapper."
+    }
+   ]
+  },
+  {
+   "id": "fastapi-12",
+   "faithful": true,
+   "notes": "20 inputs agree, including an empty header, no space, two spaces and a tab.",
+   "workarounds": []
+  },
+  {
+   "id": "spacy-1",
+   "faithful": true,
+   "notes": "Three inputs of mine agree. The fix (names that start with two underscores) is covered by no upstream test that the port could keep, and meta.json says so.",
+   "workarounds": [
+    {
+     "wanted": "addCodes(errors: Map String String) → (String → Option String) ← code ↦ ...",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes retfn and curried_text: a signature cannot return a function. Without a signature `test` passes but `check` fails."
+    }
+   ]
+  },
+  {
+   "id": "Lang-4",
+   "faithful": true,
+   "notes": "60 random tables and texts agree with a model of the Java, including empty keys and an index at the end.",
+   "workarounds": [
+    {
+     "wanted": "seq.findMap(part ↦ mapLookup(part, table), parts)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe findmap: no export 'findMap'. The key is looked up twice."
+    }
+   ]
+  },
+  {
+   "id": "Lang-5",
+   "faithful": true,
+   "notes": "120 random and hand-picked names agree with a model of the Java for ASCII. For other letters the port refuses what Java accepts; meta.json says so.",
+   "workarounds": [
+    {
+     "wanted": "text.isLower(c) and text.isUpper(c)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe upper: no export 'isUpper', and std.text has no upper either. It changes the behavior for letters outside ASCII."
+    },
+    {
+     "wanted": "text.drop(4, str)",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "large",
+     "why": "The port adds the function `from` for the rest of a text. seq.drop(4, str) works on a String; with it, and without `from`, all 25 cases pass (f/alt_lang5.tes). GUIDE.md lists seq.drop only for sequences, so this is hard to find."
+    }
+   ]
+  },
+  {
+   "id": "Lang-6",
+   "faithful": true,
+   "notes": "45 texts with a translator that reads 0, 2 or 3 characters agree with a model of the loop. The difference after characters outside the BMP is a remaining Java bug and is in meta.json.",
+   "workarounds": [
+    {
+     "wanted": "from(pos + consumed, ...) or a while loop over a position",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Probe recint: recursion on a position is refused. I also tried recursion on the rest of the list with seq.drop: it is accepted (l6_reclist), but not for a function that takes the translator as a parameter (rec_fnparam). loopFuel needs a fuel count and a branch that cannot happen (l6_fuel). As written it adds a type and a function. The same fold fits in one function without them (l6_nested), so part of the cost is the author's choice; skipping positions by a count remains."
+    },
+    {
+     "wanted": "if low ≤ code ≤ high then ⟨consumed: 1 ∥ text: ...⟩ else ⟨consumed: 0 ∥ text: \"\"⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes ifrec, ifrec2, l6_ifone and tuple_if: an `if` with a new record or tuple in an arm fails with `operation does not accept a product`. ONLY IN A TEST HELPER."
+    },
+    {
+     "wanted": "numericEntityEscaper(low: Int, high: Int, between: Bool) → Translator ← (input, index) ↦ ...",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe retfn: a signature cannot return a function. ONLY IN A TEST HELPER."
+    }
+   ]
+  },
+  {
+   "id": "Mockito-1",
+   "faithful": true,
+   "notes": "Two inputs of mine agree, including the wrong vararg index that the Java still has after this fix. The port keeps that bug on purpose and says so.",
+   "workarounds": [
+    {
+     "wanted": "type Matcher ← Equals(Argument) | AnyVararg | Capturing(String) | Localized(Matcher)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Probe recty: `unguarded recursive type`. A case cannot hold its own type directly, and Arr(Seq J) would allow no or many matchers. Large by the definition because it adds a type. Mockito-3 has the same workaround: it ports the next fix of the same method."
+    },
+    {
+     "wanted": "seq.flatMap(f, xs)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe flatmap: no export 'flatMap' in std.seq."
+    }
+   ]
+  },
+  {
+   "id": "Mockito-2",
+   "faithful": true,
+   "notes": "The full message, a duration of 0 and both sides of the time limit agree with the source.",
+   "workarounds": []
+  },
+  {
+   "id": "Mockito-3",
+   "faithful": true,
+   "notes": "An input with two captors, one of them twice, agrees with the source, apart from the order between captors, which Java does not define.",
+   "workarounds": [
+    {
+     "wanted": "type Matcher ← Equals(Argument) | AnyVararg | Capturing(String) | Localized(Matcher)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Probe recty: `unguarded recursive type`. A case cannot hold its own type directly, and Arr(Seq J) would allow no or many matchers. Large by the definition because it adds a type. It also needs actualMatcher to unwrap both cases, which the Java has as getActualMatcher. The same workaround as Mockito-1, for a later fix of the same method: count them as one finding."
+    },
+    {
+     "wanted": "seq.flatMap(f, xs)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe flatmap: no export 'flatMap' in std.seq."
+    }
+   ]
+  },
+  {
+   "id": "Cli-1",
+   "faithful": true,
+   "notes": "Seven inputs of mine agree, including three hyphens and an option without values.",
+   "workarounds": [
+    {
+     "wanted": "type Option ← ⟨opt: Option String ∥ longOpt: Option String ∥ values: Seq String⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe alias: `unguarded type alias cycle: Option`. A record named Option hides the built-in type in its own fields."
+    },
+    {
+     "wanted": "option ← resolveOption(line, opt)?   # or andThen",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "getOptionValue matches on Some and None only to pass None on. Probe optq: `postfix ? requires Result; handle Option explicitly`, and no andThen exists. Two more lines."
+    }
+   ]
+  },
+  {
+   "id": "Cli-2",
+   "faithful": true,
+   "notes": "80 random tokens with and without stopAtNonOption agree with a model of the Java, for tokens, currentOption and eatTheRest. The port's own tests never set stopAtNonOption.",
+   "workarounds": [
+    {
+     "wanted": "orElse(mapLookup(name, options.shortOpts), mapLookup(name, options.longOpts))",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe orelse: no such export, and getOr unwraps."
+    },
+    {
+     "wanted": "type Option ← ⟨...⟩",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe alias: `unguarded type alias cycle: Option`. A record named Option hides the built-in type in its own fields. The same as in Cli-1."
+    },
+    {
+     "wanted": "seq.filterMap(option ↦ ..., options)",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "large",
+     "why": "The test helper optionsOf adds a function, longEntry, that returns a list of zero or one entries, and joins the lists. A map over a filter does it in one line; with that, all 12 cases pass (f/alt_cli2.tes). Only in a test helper."
+    }
+   ]
+  },
+  {
+   "id": "Cli-3",
+   "faithful": true,
+   "notes": "32 texts agree with what Double.valueOf and Long.valueOf do by their documentation, including -.5, 5.e3, 1.5dd and the limits of Long.",
+   "workarounds": [
+    {
+     "wanted": "text.parseInt(number) → toOption → map(Long)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probes toopt and optmap. Two matches of three lines where one expression was wanted."
+    },
+    {
+     "wanted": "text.parseReal(\".5\"), text.parseReal(\"5.\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "Probes real_a and real_b: parseReal returns ExpectedDigit for .5 and 5. as GUIDE.md says. Adds startsWithDigit, endsInDigit and three lines. withoutSuffix is rightly not counted."
+    }
+   ]
+  },
+  {
+   "id": "Csv-2",
+   "faithful": true,
+   "notes": "Three inputs of mine agree, including the message for a record without values.",
+   "workarounds": [
+    {
+     "wanted": "mapping ← okOr(record.mapping, IllegalState(\"...\"))?",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe optqres: ? refuses an Option, and no okOr exists. Three nested matches, still short and readable."
+    }
+   ]
+  },
+  {
+   "id": "Csv-4",
+   "faithful": true,
+   "notes": "One input of mine agrees. The function is one line, so the port says little about the language.",
+   "workarounds": [
+    {
+     "wanted": "mapKeys(columns)",
+     "recorded": false,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "small",
+     "why": "Wrote map(entry ↦ entry.0, mapEntries(columns)). Probe mapkeys: no such export. ONLY IN A TEST HELPER."
+    }
+   ]
+  },
+  {
+   "id": "Csv-6",
+   "faithful": true,
+   "notes": "Two inputs of mine agree: a map that already has some keys, and a null value.",
+   "workarounds": [
+    {
+     "wanted": "requires record.mapping ≠ None()",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Probes req to req5: a field of a parameter, in parentheses or in a lambda, is refused in `requires`; a call to a predicate is accepted (req6). Large ONLY because it adds one small function, hasHeader, of one line."
+    },
+    {
+     "wanted": "if col < length(record.values) then mapInsert(name, record.values[col], all) else all",
+     "recorded": false,
+     "verdict": "avoidable",
+     "kind": "language",
+     "cost": "large",
+     "why": "The port adds the function putValue, because a match cannot stand in a lambda inside brackets. The `if` above fits in the fold and follows the Java; with it, all five cases pass (f/alt_csv6.tes)."
+    }
+   ]
+  },
+  {
+   "id": "Codec-1",
+   "faithful": true,
+   "notes": "316 words agree with a Python version that takes its 57 rules from the Java source.",
+   "workarounds": [
+    {
+     "wanted": "Rule(\"^[aeiou]\", \"A\"), Rule(\"[aeiou]\", \"3\"), Rule(\"s+\", \"S\")",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "library",
+     "cost": "large",
+     "why": "std.text has only exact text, and no regular expressions exist in std. Adds the four-case Rule, rewrite, squeeze and eight more rules; with patterns a list of pairs and one fold would do."
+    },
+    {
+     "wanted": "rules() → Seq Rule ← [\n  …\n]",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes brk and brk2: a list whose `]` stands in column one is refused with `expected an identifier`; two spaces before it are accepted. The same tokens are written, so this is layout, not a workaround. That `tessera fmt` puts the bracket back in column one and breaks the file is a tool defect; I reproduced it on this port."
+    }
+   ]
+  },
+  {
+   "id": "Codec-2",
+   "faithful": true,
+   "notes": "60 random runs (nine line lengths, four separators, both alphabets, with and without reading between pieces) agree with a byte-by-byte model of the Java. The buffer handling is replaced by appending, as meta.json says; the fix (no separator for empty output) is in the port.",
+   "workarounds": [
+    {
+     "wanted": "(bits >> 12) & 63",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe shift: `expected a name, found '>'`. No shift or bit operation in the language or std."
+    },
+    {
+     "wanted": "bytes.fromSeq([244, 131, 205])",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes bytel and bytel2: integer literals are not accepted as Seq Byte, also not under a declared type. Only in test data here."
+    },
+    {
+     "wanted": "seq.chunks(3, waiting)",
+     "recorded": true,
+     "verdict": "avoidable",
+     "kind": "library",
+     "cost": "small",
+     "why": "Probe chunkb: refused on Bytes. But seq.chunks(3, bytes.toSeq(waiting)) works; the port rewritten with it and seq.mapIndexed passes its tests (f/alt_codec2.tes)."
+    },
+    {
+     "wanted": "rules() → Seq Rule ← [\n  …\n]",
+     "recorded": true,
+     "verdict": "not a workaround",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probes brk and brk2: a list whose `]` stands in column one is refused with `expected an identifier`; two spaces before it are accepted. The same tokens are written, so this is layout, not a workaround. That `tessera fmt` puts the bracket back in column one and breaks the file is a tool defect; I reproduced it on this port. The text of this entry is copied from Codec-1: this port has no rules()."
+    }
+   ]
+  },
+  {
+   "id": "Codec-4",
+   "faithful": true,
+   "notes": "Seven inputs of mine agree, including a line length of 3 (rounded to 0, but encodeSize 6). The fix itself is one line, the default of Base64().",
+   "workarounds": [
+    {
+     "wanted": "base64(lineLength: Int = 0, lineSeparator: Bytes = \"\\r\\n\", urlSafe: Bool = false)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "large",
+     "why": "Probes deflt and overl: no default parameters, and two functions cannot share a name. THE WEAKEST LARGE ENTRY: upstream also has five constructors, so the port is no longer than the original, only the names differ. A settings record with defaults(), as in std.csv, also works (probe b64_defaults), but adds a type and a function itself."
+    }
+   ]
+  },
+  {
+   "id": "JacksonDatabind-12",
+   "faithful": true,
+   "notes": "Two inputs of mine agree, for the two fields that no test covers.",
+   "workarounds": []
+  },
+  {
+   "id": "JacksonDatabind-16",
+   "faithful": true,
+   "notes": "One input of mine agrees: equal members in another order do not change the map.",
+   "workarounds": []
+  },
+  {
+   "id": "JacksonDatabind-17",
+   "faithful": true,
+   "notes": "All 60 combinations of mode, five classes and depth 0 to 2 agree with a model of useForType and ArrayType.",
+   "workarounds": [
+    {
+     "wanted": "type JavaType ← Plain(Class) | Array(JavaType)",
+     "recorded": true,
+     "verdict": "genuine",
+     "kind": "language",
+     "cost": "small",
+     "why": "Probe recty: `unguarded recursive type`. No type or function was added; class and depth are arguably the better model. With Seq, recursion through the content works (probe jd17_seq)."
+    }
+   ]
+  }
+ ]
+}

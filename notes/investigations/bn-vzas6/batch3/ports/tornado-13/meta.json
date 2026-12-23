@@ -1,0 +1,34 @@
+{
+  "id": "tornado-13",
+  "project": "tornado",
+  "url": "https://github.com/tornadoweb/tornado/commit/34903f9e1a99441b2729bbe6f1d65d46cf352ea7",
+  "function": "HTTP1Connection._can_keep_alive",
+  "summary": "Decides from the start line and headers whether an HTTP/1 connection stays open.",
+  "cases": 6,
+  "differences": [
+    "noKeepAlive is an argument, not a field of the connection.",
+    "Headers are a map with lowercase names, built by httpHeaders; upstream normalizes names to Http-Header-Case in a dictionary class. Lookups give the same answer for ASCII names.",
+    "A missing Connection header is treated as empty text; the result is the same.",
+    "Only the first case is the test of the fix; the other five are requests from KeepAliveTest. All use sockets upstream; here they call the function with the same message."
+  ],
+  "workarounds": [
+    {
+      "wanted": "RequestStartLine(⟨version: \"HTTP/1.1\"⟩) | ResponseStartLine(⟨version: \"HTTP/1.1\"⟩) → ...",
+      "wrote": "RequestStartLine(⟨method: _ ∥ path: _ ∥ version: \"HTTP/1.1\"⟩) | ResponseStartLine(⟨version: \"HTTP/1.1\" ∥ code: _ ∥ reason: _⟩) → ...",
+      "why": "pattern does not match subject type ⟨method: String ∥ path: String ∥ version: String⟩. A record pattern must name every field; there is no `..` for the rest.",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "expected a callback accepting 1 arguments; to take one tuple apart, write `((a, b)) ↦ …`",
+      "cause": "map over pairs with (name, value) ↦ instead of ((name, value)) ↦, twice",
+      "helped": true
+    },
+    {
+      "error": "pattern does not match subject type ⟨method: String ∥ path: String ∥ version: String⟩",
+      "cause": "record patterns that name only the field of interest; the message does not say that every field must be named (TYPES.md does)",
+      "helped": false
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+## What default typing asks about a class.
+pub type Class ← ⟨name: String ∥ isConcrete: Bool ∥ isFinal: Bool ∥ isTreeNode: Bool⟩
+
+## A class, or an array of any depth of it.
+pub type JavaType ← ⟨element: Class ∥ arrayDepth: Int⟩
+
+pub type DefaultTyping ← JavaLangObject | ObjectAndNonConcrete | NonConcreteAndArrays | NonFinal
+
+## Whether values declared with type `t` get type information. Those declared as
+## JSON tree models (`TreeNode`) never do.
+pub useForType(appliesFor: DefaultTyping, t: JavaType) → Bool ←
+  class ← t.element
+  isArray ← t.arrayDepth > 0
+  isObject ← class.name = "java.lang.Object"
+  isAbstract ← not(class.isConcrete) and not(class.isTreeNode)
+  match appliesFor
+    JavaLangObject → isObject and not(isArray)
+    ObjectAndNonConcrete → (isObject or isAbstract) and not(isArray)
+    NonConcreteAndArrays → isObject or isAbstract
+    NonFinal → not(class.isFinal) and not(class.isTreeNode)
+
+object() → Class ← ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩
+
+string() → Class ← ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩
+
+number() → Class ← ⟨name: "java.lang.Number" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩
+
+jsonNode() → Class ← ⟨name: "com.fasterxml.jackson.databind.JsonNode" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩
+
+test useForType
+  "an abstract type": (ObjectAndNonConcrete, ⟨element: number() ∥ arrayDepth: 0⟩) ⇒ true
+  "an array of Object": (NonConcreteAndArrays, ⟨element: object() ∥ arrayDepth: 1⟩) ⇒ true
+  "natural types are final": (NonFinal, ⟨element: string() ∥ arrayDepth: 0⟩) ⇒ false
+  "a JSON tree model": (ObjectAndNonConcrete, ⟨element: jsonNode() ∥ arrayDepth: 0⟩) ⇒ false
+
+test "rev0"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev1"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev2"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev3"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev4"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev5"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev6"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev7"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev8"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev9"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev10"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev11"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev12"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev13"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev14"
+  assert useForType(JavaLangObject, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev15"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev16"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev17"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev18"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev19"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev20"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev21"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev22"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev23"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev24"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev25"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev26"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev27"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev28"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev29"
+  assert useForType(ObjectAndNonConcrete, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev30"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev31"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = true
+
+test "rev32"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = true
+
+test "rev33"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev34"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev35"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev36"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev37"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = true
+
+test "rev38"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = true
+
+test "rev39"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev40"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev41"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev42"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev43"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev44"
+  assert useForType(NonConcreteAndArrays, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev45"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev46"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = true
+
+test "rev47"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.Object" ∥ isConcrete: true ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = true
+
+test "rev48"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev49"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev50"
+  assert useForType(NonFinal, ⟨element: ⟨name: "java.lang.String" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev51"
+  assert useForType(NonFinal, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 0⟩) = true
+
+test "rev52"
+  assert useForType(NonFinal, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 1⟩) = true
+
+test "rev53"
+  assert useForType(NonFinal, ⟨element: ⟨name: "N" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: false⟩ ∥ arrayDepth: 2⟩) = true
+
+test "rev54"
+  assert useForType(NonFinal, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev55"
+  assert useForType(NonFinal, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev56"
+  assert useForType(NonFinal, ⟨element: ⟨name: "J" ∥ isConcrete: false ∥ isFinal: false ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false
+
+test "rev57"
+  assert useForType(NonFinal, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 0⟩) = false
+
+test "rev58"
+  assert useForType(NonFinal, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 1⟩) = false
+
+test "rev59"
+  assert useForType(NonFinal, ⟨element: ⟨name: "T" ∥ isConcrete: true ∥ isFinal: true ∥ isTreeNode: true⟩ ∥ arrayDepth: 2⟩) = false

@@ -1,0 +1,8 @@
+type Py ← Null | Text(String) | List(Seq Py) | Dict(Map String Py) | Model(Seq (String, Py))
+encode(v: Py, excludeNone: Bool) → Py ← match v
+  Model(fields) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), filter(((_, x)) ↦ not(excludeNone) or x ≠ Null, fields))))
+  List(items) → List(map(x ↦ encode(x, excludeNone), items))
+  Dict(entries) → Dict(mapFromEntries(map(((k, x)) ↦ (k, encode(x, excludeNone)), mapEntries(entries))))
+  _ → v
+test "encoder"
+  assert encode(List([Model([("a",Null),("b",Text("x"))])]), true) = List([Dict(mapFromEntries([("b",Text("x"))]))])

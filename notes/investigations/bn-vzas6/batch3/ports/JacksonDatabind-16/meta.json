@@ -1,0 +1,16 @@
+{
+  "id": "JacksonDatabind-16",
+  "project": "JacksonDatabind",
+  "url": "https://github.com/FasterXML/jackson-databind/issues/771",
+  "function": "AnnotationMap._add",
+  "summary": "Adds an annotation to a map keyed by its type and tells whether that changed the map.",
+  "cases": 3,
+  "differences": [
+    "Returns the new map with the flag instead of changing the object.",
+    "Annotations are records of a type name and text members instead of Java annotation objects.",
+    "A map that was never created and an empty one are the same value.",
+    "Upstream tests it only through class introspection, so the three cases are my own."
+  ],
+  "workarounds": [],
+  "attempts": []
+}

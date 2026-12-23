@@ -1,0 +1,6 @@
+type JT ← Plain(String) | Arr(Seq JT)
+element(t: JT) → String ← match t
+  Plain(c) → c
+  Arr([content, ..]) → element(content)
+  Arr([]) → "?"
+main(n: Int) → String ← element(Arr([Arr([Plain("x")])]))

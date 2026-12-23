@@ -1,0 +1,47 @@
+{
+  "id": "Lang-6",
+  "project": "Lang",
+  "url": "https://issues.apache.org/jira/browse/LANG-857",
+  "function": "CharSequenceTranslator.translate(CharSequence, Writer)",
+  "summary": "Run a translator over a text from left to right, copying the characters that it does not read.",
+  "cases": 14,
+  "differences": [
+    "Text is returned instead of being written to a Writer, and null input cannot be passed.",
+    "Positions count Unicode scalars. The fixed Java code still measures the characters it skips from the start of the input (codePointAt(input, pt)), so after a character outside the BMP it can stop inside a surrogate pair: escaping \"a😀b\" from 127 up gives a&#128512;&#56832;b in Java and a&#128512;b here.",
+    "If a translator reports more characters than the input has, Java throws StringIndexOutOfBoundsException; the port stops at the end.",
+    "If a translator reports a negative count, Java never ends; the port moves on by one character.",
+    "CsvEscaper and NumericEntityEscaper are ported only as helpers for the tests. The cases are testEscapeSurrogatePairs, testEscapeCsvString without its null case, and NumericEntityEscaperTest. Tests of other translators are left out."
+  ],
+  "workarounds": [
+    {
+      "wanted": "from(pos + consumed, ...) or a while loop over a position",
+      "wrote": "fold over seq.range(0, length(input)) with a record ⟨covered, out⟩ that counts down the characters to skip, and a helper `advance`",
+      "why": "There is no loop that ends when a position reaches the end. Recursion on an Int is refused (each recursive call needs a smaller part of an argument; from the guide, confirmed with a small program after the port), and loopFuel needs a fuel count and a branch for running out.",
+      "cost": "large"
+    },
+    {
+      "wanted": "if low ≤ code ≤ high then ⟨consumed: 1 ∥ text: ...⟩ else ⟨consumed: 0 ∥ text: \"\"⟩",
+      "wrote": "match ... / true → ⟨...⟩ / false → ⟨...⟩",
+      "why": "operation does not accept a product",
+      "cost": "small"
+    },
+    {
+      "wanted": "numericEntityEscaper(low: Int, high: Int, between: Bool) → Translator ← (input, index) ↦ ...",
+      "wrote": "input and index as two more parameters, and partial application at the call",
+      "why": "A function type cannot return another function yet (from the guide, confirmed with a small program after the port), and every function needs a signature here",
+      "cost": "small"
+    }
+  ],
+  "attempts": [
+    {
+      "error": "port.tes:33:3: expected an indented body below '←' (edition 1)",
+      "cause": "My mistake: after a spec, a body of several lines must be indented further than its ←.",
+      "helped": true
+    },
+    {
+      "error": "port.tes:line 40: operation does not accept a product",
+      "cause": "An inline if returned record literals. The message does not mention the if, or that a match works.",
+      "helped": false
+    }
+  ]
+}

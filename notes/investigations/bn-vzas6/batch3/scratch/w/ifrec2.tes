@@ -1,0 +1,5 @@
+type T ← ⟨a: Int ∥ b: String⟩
+main(n: Int) → T ←
+  yes ← ⟨a: 1 ∥ b: "x"⟩
+  no ← ⟨a: 0 ∥ b: ""⟩
+  if n > 0 then yes else no

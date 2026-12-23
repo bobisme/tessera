@@ -1,0 +1,2 @@
+use std.text as text
+main(s: String) → Result Real text.NumberError ← text.parseReal(s)

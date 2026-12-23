@@ -1,0 +1,2 @@
+main(values: Seq Int) → Seq (String, Int) ←
+  mapEntries(fold((all, (name, col)) ↦ if col < length(values) then mapInsert(name, values[col], all) else all, mapFromEntries([]), [("a",0),("b",1),("c",2)]))

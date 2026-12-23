@@ -1,0 +1,24 @@
+{
+  "id": "Lang-5",
+  "project": "Lang",
+  "url": "https://issues.apache.org/jira/browse/LANG-865",
+  "function": "LocaleUtils.toLocale(String)",
+  "summary": "Split a locale name such as en_GB_xxx or _GB into language, country and variant, or refuse it.",
+  "cases": 25,
+  "differences": [
+    "Only ASCII letters count as lowercase and uppercase. Character.isLowerCase and isUpperCase accept other letters, so Java accepts \"éé\" and this port returns Err.",
+    "A bad format is Err(message) instead of IllegalArgumentException; the message is the same.",
+    "A null name cannot be passed; Java returns null for it.",
+    "Locale is a plain record. Some JDKs rewrite the language codes he, yi and id inside Locale; the port does not.",
+    "The first 25 upstream cases fill the limit, so testLang328 and testLang865, which cover the fix, are not in the file. Checked with run: _GB, _GB_P, _GB_, _GBAP, fr__POSIX, fr__ and us_EN_a_b agree with the Java code."
+  ],
+  "workarounds": [
+    {
+      "wanted": "text.isLower(c) and text.isUpper(c)",
+      "wrote": "'a'..'z' and 'A'..'Z' in list patterns",
+      "why": "std.text has no test of a rune's case, and only lower, not upper, for mapping (no export 'isUpper'). Behavior differs for non-ASCII letters.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

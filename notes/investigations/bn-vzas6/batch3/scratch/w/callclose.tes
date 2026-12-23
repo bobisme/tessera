@@ -1,0 +1,5 @@
+f(a: Int, b: Int) → Int ← a + b
+main(n: Int) → Int ← f(
+  n,
+  2
+)

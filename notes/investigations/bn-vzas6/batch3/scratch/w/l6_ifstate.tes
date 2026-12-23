@@ -1,0 +1,3 @@
+type P ← ⟨a: Int ∥ b: String⟩
+f(s: P, n: Int) → P ← if n > 0 then ⟨s ∥ a: n⟩ else ⟨s ∥ b: "z"⟩
+main(n: Int) → P ← f(⟨a: 0 ∥ b: "x"⟩, n)

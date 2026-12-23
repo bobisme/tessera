@@ -1,0 +1,488 @@
+use std.collections as collections
+use std.text as text
+
+pub type StartLine ←
+  | RequestStartLine(⟨method: String ∥ path: String ∥ version: String⟩)
+  | ResponseStartLine(⟨version: String ∥ code: Int ∥ reason: String⟩)
+
+## Header values by lowercase name. Several values of one header are joined by commas.
+pub type HTTPHeaders ← Map String String
+
+pub httpHeaders(lines: Seq (String, String)) → HTTPHeaders ←
+  named ← map(((name, value)) ↦ (text.lower(name), value), lines)
+  mapFromEntries(map(((name, values)) ↦ (name, text.joinWith(",", values)), mapEntries(collections.multimapFromEntries(named))))
+
+## Whether the connection stays open after this message. HTTP/1.1 keeps it
+## unless asked to close. Older versions close it unless asked to keep it, and
+## only if the end of the message can be known.
+pub canKeepAlive(noKeepAlive: Bool, startLine: StartLine, headers: HTTPHeaders) → Bool ←
+  connection ← lowered("connection", headers)
+  match startLine
+    _ if noKeepAlive → false
+    RequestStartLine(⟨method: _ ∥ path: _ ∥ version: "HTTP/1.1"⟩) | ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: _ ∥ reason: _⟩) → connection ≠ "close"
+    RequestStartLine(⟨method: "HEAD" | "GET" ∥ path: _ ∥ version: _⟩) → connection = "keep-alive"
+    _ → connection = "keep-alive" and (containsKey("content-length", headers) or lowered("transfer-encoding", headers) = "chunked")
+
+lowered(name: String, headers: HTTPHeaders) → String ← text.lower(getOr(collections.mapLookup(name, headers), ""))
+
+request(method: String, version: String) → StartLine ← RequestStartLine(⟨method: method ∥ path: "/" ∥ version: version⟩)
+
+# The first case is the test of the fix. The others are the requests of
+# KeepAliveTest in httpserver_test.py, which depend on this function.
+test canKeepAlive
+  "http10 no content length": false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "Not Modified"⟩), httpHeaders([]) ⇒ false
+  "two requests": false, request("GET", "HTTP/1.1"), httpHeaders([]) ⇒ true
+  "request close": false, request("GET", "HTTP/1.1"), httpHeaders([("Connection","close")]) ⇒ false
+  "http10": false, request("GET", "HTTP/1.0"), httpHeaders([]) ⇒ false
+  "http10 keepalive": false, request("GET", "HTTP/1.0"), httpHeaders([("Connection","keep-alive")]) ⇒ true
+  "keepalive chunked": false, request("POST", "HTTP/1.0"), httpHeaders([("Connection","keep-alive"),("Transfer-Encoding","chunked")]) ⇒ true
+
+test "rev0"
+  assert canKeepAlive(true, request("get", "HTTP/1.0"), httpHeaders([("X", "close"), ("X", "0")])) = false
+
+test "rev1"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "close"), ("Transfer-Encoding", "close")])) = false
+
+test "rev2"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("Connection", ""), ("Transfer-Encoding", "close")])) = true
+
+test "rev3"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("Connection", ""), ("X", "Chunked"), ("X", "Keep-Alive")])) = true
+
+test "rev4"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "Chunked"), ("Connection", "Chunked"), ("X", "0"), ("connection", "Chunked")])) = true
+
+test "rev5"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "Chunked"), ("Content-Length", "Chunked")])) = false
+
+test "rev6"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "Keep-Alive"), ("connection", "Chunked"), ("Content-Length", "Chunked")])) = true
+
+test "rev7"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([("connection", "Keep-Alive"), ("X", "0"), ("connection", "close"), ("X", "0")])) = true
+
+test "rev8"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "0"), ("Content-Length", "keep-alive"), ("Transfer-Encoding", "")])) = false
+
+test "rev9"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.1"), httpHeaders([("Content-Length", "keep-alive")])) = true
+
+test "rev10"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev11"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Connection", "Chunked")])) = false
+
+test "rev12"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Connection", "Chunked"), ("X", "")])) = false
+
+test "rev13"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev14"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev15"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev16"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("Connection", ""), ("Connection", ""), ("Transfer-Encoding", "close")])) = false
+
+test "rev17"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("connection", "Chunked"), ("Transfer-Encoding", "0"), ("connection", "0")])) = true
+
+test "rev18"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Content-Length", "close"), ("Connection", "keep-alive"), ("connection", "keep-alive")])) = false
+
+test "rev19"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "close"), ("connection", "close")])) = false
+
+test "rev20"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "Chunked")])) = false
+
+test "rev21"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "Keep-Alive"), ("Transfer-Encoding", "keep-alive"), ("X", "keep-alive"), ("connection", "")])) = false
+
+test "rev22"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "keep-alive"), ("Transfer-Encoding", "Chunked")])) = true
+
+test "rev23"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "0"), ("X", ""), ("Content-Length", "Keep-Alive"), ("Transfer-Encoding", "Keep-Alive")])) = false
+
+test "rev24"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "Keep-Alive"), ("Content-Length", "0")])) = true
+
+test "rev25"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("connection", "0"), ("Connection", "close"), ("connection", "Keep-Alive")])) = false
+
+test "rev26"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([("Content-Length", "0"), ("Connection", ""), ("Connection", "close")])) = true
+
+test "rev27"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "")])) = false
+
+test "rev28"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("X", "close"), ("Transfer-Encoding", "0"), ("X", "Chunked")])) = true
+
+test "rev29"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev30"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "0"), ("Content-Length", "Chunked"), ("X", "")])) = false
+
+test "rev31"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Content-Length", "Chunked"), ("Transfer-Encoding", "keep-alive"), ("Connection", "0"), ("Connection", "keep-alive")])) = false
+
+test "rev32"
+  assert canKeepAlive(true, request("get", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "Keep-Alive"), ("Transfer-Encoding", "Chunked"), ("connection", "0")])) = false
+
+test "rev33"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev34"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", ""), ("connection", "Chunked"), ("Transfer-Encoding", "Keep-Alive")])) = true
+
+test "rev35"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("Connection", "keep-alive"), ("Transfer-Encoding", "close"), ("X", "0")])) = false
+
+test "rev36"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("Connection", "")])) = true
+
+test "rev37"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "keep-alive"), ("connection", "close"), ("X", "Keep-Alive"), ("connection", "0")])) = false
+
+test "rev38"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "0"), ("Connection", "Chunked"), ("Transfer-Encoding", "0")])) = false
+
+test "rev39"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", ""), ("Connection", "close")])) = false
+
+test "rev40"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("connection", "")])) = false
+
+test "rev41"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("connection", ""), ("connection", "Chunked"), ("Transfer-Encoding", "close")])) = false
+
+test "rev42"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "close")])) = false
+
+test "rev43"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev44"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "")])) = false
+
+test "rev45"
+  assert canKeepAlive(true, request("get", "HTTP/1.0"), httpHeaders([("Connection", "Chunked")])) = false
+
+test "rev46"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "close")])) = false
+
+test "rev47"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev48"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Content-Length", "Keep-Alive"), ("X", "0"), ("Connection", "keep-alive")])) = true
+
+test "rev49"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("Connection", "close")])) = false
+
+test "rev50"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([("Transfer-Encoding", "Keep-Alive")])) = true
+
+test "rev51"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev52"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev53"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "Keep-Alive"), ("Transfer-Encoding", "0"), ("X", "Keep-Alive")])) = false
+
+test "rev54"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "close")])) = true
+
+test "rev55"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev56"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", ""), ("Connection", "0"), ("connection", "0"), ("Content-Length", "Keep-Alive")])) = false
+
+test "rev57"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev58"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Connection", "Chunked")])) = false
+
+test "rev59"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev60"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev61"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "Keep-Alive"), ("Content-Length", "Chunked"), ("Transfer-Encoding", "keep-alive")])) = false
+
+test "rev62"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "keep-alive"), ("Connection", "close"), ("Content-Length", "close")])) = false
+
+test "rev63"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("connection", ""), ("Content-Length", "Keep-Alive"), ("Transfer-Encoding", "")])) = true
+
+test "rev64"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "Chunked")])) = false
+
+test "rev65"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev66"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev67"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Connection", "Chunked")])) = false
+
+test "rev68"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev69"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("X", "0"), ("Connection", "Chunked"), ("connection", "0")])) = false
+
+test "rev70"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("X", "Keep-Alive"), ("Transfer-Encoding", "close"), ("Transfer-Encoding", "Chunked")])) = false
+
+test "rev71"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev72"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "Keep-Alive"), ("Content-Length", "Keep-Alive")])) = false
+
+test "rev73"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("Transfer-Encoding", "Chunked"), ("connection", "close"), ("connection", "0")])) = true
+
+test "rev74"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "keep-alive")])) = false
+
+test "rev75"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev76"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("X", "keep-alive"), ("Connection", "close"), ("connection", "Keep-Alive"), ("Transfer-Encoding", "")])) = false
+
+test "rev77"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "Chunked")])) = false
+
+test "rev78"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "close"), ("Content-Length", "0")])) = true
+
+test "rev79"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("X", "Chunked"), ("connection", "0"), ("Connection", "close")])) = false
+
+test "rev80"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("Transfer-Encoding", "0"), ("X", "Keep-Alive"), ("Content-Length", "Chunked")])) = true
+
+test "rev81"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev82"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "keep-alive")])) = false
+
+test "rev83"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "close"), ("Connection", "0"), ("Connection", "0"), ("connection", "")])) = false
+
+test "rev84"
+  assert canKeepAlive(true, request("get", "HTTP/1.0"), httpHeaders([("X", "close"), ("connection", "0"), ("connection", ""), ("connection", "")])) = false
+
+test "rev85"
+  assert canKeepAlive(false, request("POST", "HTTP/1.1"), httpHeaders([("Transfer-Encoding", "Keep-Alive")])) = true
+
+test "rev86"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", ""), ("connection", "close")])) = false
+
+test "rev87"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "0"), ("X", "keep-alive"), ("connection", "close")])) = false
+
+test "rev88"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Connection", "0"), ("X", "0"), ("Transfer-Encoding", "0"), ("connection", "keep-alive")])) = false
+
+test "rev89"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "Chunked"), ("Transfer-Encoding", "keep-alive")])) = true
+
+test "rev90"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "0"), ("Content-Length", "Chunked"), ("Transfer-Encoding", "")])) = false
+
+test "rev91"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "Chunked")])) = false
+
+test "rev92"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "Chunked"), ("connection", "")])) = false
+
+test "rev93"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "Keep-Alive"), ("connection", "close"), ("Connection", "0"), ("Content-Length", "keep-alive")])) = false
+
+test "rev94"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "close"), ("Transfer-Encoding", "close")])) = false
+
+test "rev95"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev96"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("connection", "Chunked"), ("X", "keep-alive"), ("Connection", "close")])) = true
+
+test "rev97"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.1"), httpHeaders([("connection", "keep-alive")])) = true
+
+test "rev98"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev99"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "close"), ("Connection", "Chunked"), ("connection", "close")])) = true
+
+test "rev100"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "Chunked"), ("Content-Length", "Chunked")])) = false
+
+test "rev101"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "")])) = true
+
+test "rev102"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "")])) = false
+
+test "rev103"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("Connection", ""), ("Content-Length", "")])) = true
+
+test "rev104"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Connection", "close"), ("X", "Chunked"), ("X", "")])) = false
+
+test "rev105"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "Chunked"), ("Transfer-Encoding", "keep-alive"), ("X", "Keep-Alive")])) = false
+
+test "rev106"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev107"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "Keep-Alive"), ("Connection", "Chunked")])) = false
+
+test "rev108"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", ""), ("Connection", "keep-alive"), ("Content-Length", "Chunked"), ("Content-Length", "close")])) = false
+
+test "rev109"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "close")])) = false
+
+test "rev110"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev111"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev112"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.1"), httpHeaders([("Content-Length", ""), ("X", "keep-alive")])) = true
+
+test "rev113"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "close"), ("Content-Length", "Chunked"), ("Connection", "keep-alive")])) = false
+
+test "rev114"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Connection", "")])) = false
+
+test "rev115"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Content-Length", "keep-alive"), ("Content-Length", "0"), ("Connection", "keep-alive")])) = true
+
+test "rev116"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Content-Length", "close"), ("Transfer-Encoding", "close"), ("Connection", "close")])) = false
+
+test "rev117"
+  assert canKeepAlive(true, request("POST", "HTTP/1.0"), httpHeaders([("Content-Length", "close")])) = false
+
+test "rev118"
+  assert canKeepAlive(true, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = false
+
+test "rev119"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([])) = true
+
+test "rev120"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("connection", "Chunked")])) = false
+
+test "rev121"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("Transfer-Encoding", "keep-alive")])) = false
+
+test "rev122"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("connection", "0"), ("connection", "Chunked"), ("X", "Chunked")])) = false
+
+test "rev123"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Content-Length", ""), ("connection", "close")])) = false
+
+test "rev124"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Connection", "keep-alive"), ("connection", "Keep-Alive"), ("connection", "Chunked")])) = false
+
+test "rev125"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("X", "Chunked"), ("Transfer-Encoding", "0"), ("connection", "close")])) = false
+
+test "rev126"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "Keep-Alive"), ("X", "Keep-Alive"), ("Content-Length", "keep-alive")])) = false
+
+test "rev127"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([("X", "close"), ("Connection", "Keep-Alive"), ("connection", "0"), ("Transfer-Encoding", "Keep-Alive")])) = false
+
+test "rev128"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", ""), ("Content-Length", "0")])) = true
+
+test "rev129"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("connection", "Keep-Alive")])) = true
+
+test "rev130"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("X", "Chunked"), ("Connection", "Keep-Alive"), ("X", "0"), ("X", "Keep-Alive")])) = true
+
+test "rev131"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([("connection", "0")])) = true
+
+test "rev132"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("connection", "0"), ("Content-Length", "keep-alive"), ("Transfer-Encoding", "keep-alive"), ("Content-Length", "close")])) = false
+
+test "rev133"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "close")])) = true
+
+test "rev134"
+  assert canKeepAlive(false, request("GET", "HTTP/1.1"), httpHeaders([("connection", "0"), ("connection", "close"), ("Connection", "close")])) = true
+
+test "rev135"
+  assert canKeepAlive(false, request("GET", "HTTP/1.0"), httpHeaders([("Content-Length", "0"), ("X", "Keep-Alive"), ("connection", "keep-alive")])) = true
+
+test "rev136"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev137"
+  assert canKeepAlive(true, request("POST", "HTTP/1.1"), httpHeaders([("X", "keep-alive"), ("connection", "Chunked")])) = false
+
+test "rev138"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Connection", "0")])) = false
+
+test "rev139"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("connection", "close"), ("X", "Keep-Alive")])) = false
+
+test "rev140"
+  assert canKeepAlive(false, request("POST", "HTTP/1.0"), httpHeaders([])) = false
+
+test "rev141"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("connection", "close")])) = false
+
+test "rev142"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "Chunked")])) = true
+
+test "rev143"
+  assert canKeepAlive(true, request("GET", "HTTP/1.1"), httpHeaders([("connection", "")])) = false
+
+test "rev144"
+  assert canKeepAlive(false, request("get", "HTTP/1.0"), httpHeaders([("Transfer-Encoding", "Chunked"), ("connection", ""), ("Content-Length", "close"), ("Connection", "close")])) = false
+
+test "rev145"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("X", "")])) = false
+
+test "rev146"
+  assert canKeepAlive(false, request("get", "HTTP/1.1"), httpHeaders([("Transfer-Encoding", ""), ("Content-Length", "Chunked")])) = true
+
+test "rev147"
+  assert canKeepAlive(false, request("HEAD", "HTTP/1.0"), httpHeaders([("Connection", "Keep-Alive"), ("Transfer-Encoding", ""), ("Connection", "")])) = false
+
+test "rev148"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.1" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([])) = true
+
+test "rev149"
+  assert canKeepAlive(false, ResponseStartLine(⟨version: "HTTP/1.0" ∥ code: 200 ∥ reason: "GET"⟩), httpHeaders([("connection", "Chunked"), ("Content-Length", ""), ("X", "close"), ("Transfer-Encoding", "Chunked")])) = false

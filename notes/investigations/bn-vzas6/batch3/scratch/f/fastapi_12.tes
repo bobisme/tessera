@@ -1,0 +1,83 @@
+use std.text as text
+
+pub type HTTPAuthorizationCredentials ← ⟨scheme: String ∥ credentials: String⟩
+pub type HTTPException ← ⟨statusCode: Int ∥ detail: String⟩
+
+## Read a bearer token from the value of an `Authorization` header. Without
+## `autoError`, a missing or unsuitable header gives `Ok(None())`.
+pub httpBearer(autoError: Bool, authorization: Option String) → Result (Option HTTPAuthorizationCredentials) HTTPException ←
+  match text.cut(getOr(authorization, ""), " ")
+    Some((scheme, credentials)) if scheme ≠ "" and credentials ≠ "" →
+      if text.lower(scheme) = "bearer" then Ok(Some(⟨scheme: scheme ∥ credentials: credentials⟩)) else refuse(autoError, "Invalid authentication credentials")
+    _ → refuse(autoError, "Not authenticated")
+
+refuse(autoError: Bool, detail: String) → Result (Option HTTPAuthorizationCredentials) HTTPException ←
+  if autoError then Err(⟨statusCode: 403 ∥ detail: detail⟩) else Ok(None())
+
+test httpBearer
+  "optional": false, Some("Bearer foobar") ⇒ Ok(Some(⟨scheme: "Bearer" ∥ credentials: "foobar"⟩))
+  "optional, no credentials": false, None() ⇒ Ok(None())
+  "optional, incorrect scheme": false, Some("Basic notreally") ⇒ Ok(None())
+  "bearer": true, Some("Bearer foobar") ⇒ Ok(Some(⟨scheme: "Bearer" ∥ credentials: "foobar"⟩))
+  "no credentials": true, None() ⇒ Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+  "incorrect scheme": true, Some("Basic notreally") ⇒ Err(⟨statusCode: 403 ∥ detail: "Invalid authentication credentials"⟩)
+
+test "rev0"
+  assert httpBearer(true, None()) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev1"
+  assert httpBearer(true, Some("")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev2"
+  assert httpBearer(true, Some(" ")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev3"
+  assert httpBearer(true, Some("Bearer")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev4"
+  assert httpBearer(true, Some("Bearer ")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev5"
+  assert httpBearer(true, Some(" x")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev6"
+  assert httpBearer(true, Some("bEARER a b")) = Ok(Some(⟨scheme: "bEARER" ∥ credentials: "a b"⟩))
+
+test "rev7"
+  assert httpBearer(true, Some("Bearer  x")) = Ok(Some(⟨scheme: "Bearer" ∥ credentials: " x"⟩))
+
+test "rev8"
+  assert httpBearer(true, Some("Basic x")) = Err(⟨statusCode: 403 ∥ detail: "Invalid authentication credentials"⟩)
+
+test "rev9"
+  assert httpBearer(true, Some("Bearer\tx")) = Err(⟨statusCode: 403 ∥ detail: "Not authenticated"⟩)
+
+test "rev10"
+  assert httpBearer(false, None()) = Ok(None())
+
+test "rev11"
+  assert httpBearer(false, Some("")) = Ok(None())
+
+test "rev12"
+  assert httpBearer(false, Some(" ")) = Ok(None())
+
+test "rev13"
+  assert httpBearer(false, Some("Bearer")) = Ok(None())
+
+test "rev14"
+  assert httpBearer(false, Some("Bearer ")) = Ok(None())
+
+test "rev15"
+  assert httpBearer(false, Some(" x")) = Ok(None())
+
+test "rev16"
+  assert httpBearer(false, Some("bEARER a b")) = Ok(Some(⟨scheme: "bEARER" ∥ credentials: "a b"⟩))
+
+test "rev17"
+  assert httpBearer(false, Some("Bearer  x")) = Ok(Some(⟨scheme: "Bearer" ∥ credentials: " x"⟩))
+
+test "rev18"
+  assert httpBearer(false, Some("Basic x")) = Ok(None())
+
+test "rev19"
+  assert httpBearer(false, Some("Bearer\tx")) = Ok(None())

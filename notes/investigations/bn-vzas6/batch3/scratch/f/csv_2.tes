@@ -1,0 +1,39 @@
+use std.collections (mapLookup)
+use std.seq as seq
+
+pub type CsvRecord ← ⟨values: Seq String ∥ mapping: Option (Map String Int)⟩
+
+## Why a value cannot be read by name, with a message.
+pub type GetError ← IllegalState(String) | IllegalArgument(String)
+
+## The value in a named column. None if no column has this name. An error if
+## the record has no header, or too few values for the column.
+pub get(record: CsvRecord, name: String) → Result (Option String) GetError ←
+  match record.mapping
+    None → Err(IllegalState("No header mapping was specified, the record values can't be accessed by name"))
+    Some(mapping) → match mapLookup(name, mapping)
+      None → Ok(None())
+      Some(index) → match seq.get(index, record.values)
+        Some(value) → Ok(Some(value))
+        None → Err(IllegalArgument(f"Index for header '{name}' is {index} but CSVRecord only has {length(record.values)} values!"))
+
+header() → Seq (String, Int) ← [("first",0),("second",1),("third",2)]
+
+recordWith(columns: Seq (String, Int)) → CsvRecord ←
+  ⟨values: ["first","second","third"] ∥ mapping: Some(mapFromEntries(columns))⟩
+
+test get
+  "testGetString first": recordWith(header()), "first" ⇒ Ok(Some("first"))
+  "testGetString second": recordWith(header()), "second" ⇒ Ok(Some("second"))
+  "testGetString third": recordWith(header()), "third" ⇒ Ok(Some("third"))
+  "testGetStringNoHeader": ⟨values: ["first","second","third"] ∥ mapping: None()⟩, "first" ⇒ Err(IllegalState("No header mapping was specified, the record values can't be accessed by name"))
+  "testGetStringInconsistentRecord": recordWith(seq.append(header(), [("fourth",4)])), "fourth" ⇒ Err(IllegalArgument("Index for header 'fourth' is 4 but CSVRecord only has 3 values!"))
+
+test "rev0"
+  assert get(recordWith(header()), "nope") = Ok(None())
+
+test "rev1"
+  assert get(⟨values: [] ∥ mapping: Some(mapFromEntries([("a", 0)]))⟩, "a") = Err(IllegalArgument("Index for header 'a' is 0 but CSVRecord only has 0 values!"))
+
+test "rev2"
+  assert get(recordWith([("a", 0), ("b", 0)]), "b") = Ok(Some("first"))

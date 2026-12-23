@@ -1,0 +1,158 @@
+use std.bytes as bytes
+use std.math (min, remainder)
+use std.seq as seq
+
+## A Base64 encoder between two pieces of its input. `output` is what it has
+## written and nobody has read yet; `pending` is 0 to 2 bytes that do not fill a
+## group of three. Lines are not divided if `lineLength` is 0 or less.
+pub type Base64 ← ⟨lineLength: Int ∥ lineSeparator: Bytes ∥ urlSafe: Bool ∥ pending: Bytes ∥ currentLinePos: Int ∥ output: Bytes ∥ eof: Bool⟩
+
+## An encoder that has read nothing.
+pub base64(lineLength: Int, lineSeparator: Bytes, urlSafe: Bool) → Base64 ←
+  ⟨lineLength: lineLength ∥ lineSeparator: lineSeparator ∥ urlSafe: urlSafe ∥ pending: empty() ∥ currentLinePos: 0 ∥ output: empty() ∥ eof: false⟩
+
+## Encode the next piece of the input. Does nothing after `finish`.
+pub encode(state: Base64, input: Bytes) → Base64 ←
+  waiting ← seq.append(state.pending, input)
+  groups ← quotient(length(waiting), 3)
+  first ← quotient(state.currentLinePos, 4) + 1
+  written ← map(i ↦ groupAt(state, waiting, i, first + i), seq.range(0, groups))
+  if state.eof then state else ⟨state ∥ pending: slice(3 × groups, length(waiting), waiting) ∥ currentLinePos: linePos(state, groups) ∥ output: seq.append(state.output, seq.concat(written))⟩
+
+## End the input: write the last one or two bytes, then a separator unless
+## there is no unread output at all.
+pub finish(state: Base64) → Base64 ←
+  output ← seq.append(state.output, lastGroup(state))
+  ending ← if state.lineLength > 0 and length(output) > 0 then state.lineSeparator else empty()
+  if state.eof then state else ⟨state ∥ pending: empty() ∥ output: seq.append(output, ending) ∥ eof: true⟩
+
+# Group `i` of `waiting`, and a separator if it is the last on its line.
+groupAt(state: Base64, waiting: Bytes, i: Int, place: Int) → Bytes ←
+  digits ← encodeGroup(slice(3 × i, 3 × i + 3, waiting), state.urlSafe)
+  endsLine ← state.lineLength > 0 and remainder(place, groupsPerLine(state)) = 0
+  if endsLine then seq.append(digits, state.lineSeparator) else digits
+
+linePos(state: Base64, groups: Int) → Int ←
+  position ← state.currentLinePos + 4 × groups
+  if state.lineLength > 0 then remainder(position, 4 × groupsPerLine(state)) else position
+
+# A line may end up to three characters late, because groups are not divided.
+groupsPerLine(state: Base64) → Int ← quotient(state.lineLength + 3, 4)
+
+lastGroup(state: Base64) → Bytes ←
+  digits ← encodeGroup(state.pending, state.urlSafe)
+  match length(state.pending)
+    0 → empty()
+    _ if state.urlSafe → digits
+    1 → seq.append(digits, encodeUtf8("=="))
+    _ → seq.append(digits, encodeUtf8("="))
+
+# Each digit holds six bits, so 1, 2 or 3 bytes need 2, 3 or 4 digits.
+encodeGroup(group: Bytes, urlSafe: Bool) → Bytes ←
+  alphabet ← encodeUtf8(if urlSafe then f"{alphanumeric()}-_" else f"{alphanumeric()}+/")
+  bits ← fold((x, i) ↦ x × 256 + (if i < length(group) then toInt(group[i]) else 0), 0, [0,1,2])
+  digits ← map(unit ↦ alphabet[remainder(quotient(bits,unit),64)], [262144,4096,64,1])
+  bytes.fromSeq(slice(0, length(group) + 1, digits))
+
+alphanumeric() → String ← "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+empty() → Bytes ← encodeUtf8("")
+
+# What the upstream streams do: hand over `size` bytes at a time and read all
+# output after each.
+streamed(data: Bytes, size: Int, lineLength: Int, separator: String) → Bytes ←
+  step ← (s, i) ↦
+    next ← encode(⟨s.state ∥ output: empty()⟩, slice(i × size, min(i × size + size, length(data)), data))
+    ⟨state: next ∥ read: seq.append(s.read, next.output)⟩
+  start ← ⟨state: base64(lineLength, encodeUtf8(separator), false) ∥ read: empty()⟩
+  end ← fold(step, start, seq.range(0, quotient(length(data) + size - 1, size)))
+  seq.append(end.read, finish(⟨end.state ∥ output: empty()⟩).output)
+
+# The upstream input stream hands over 4096 bytes at a time.
+test "Base64InputStreamTest"
+  assert streamed(empty(), 4096, 76, "\r\n") = empty()
+  assert streamed(encodeUtf8("Hello World"), 4096, 76, "\r\n") = encodeUtf8("SGVsbG8gV29ybGQ=\r\n")
+  assert streamed(bytes.fromSeq(map(toByte, [0])), 4096, 76, "\r\n") = encodeUtf8("AA==\r\n")
+  assert streamed(decoded(), 4096, 64, "\n") = encodeUtf8(joined("\n"))
+  assert streamed(decoded(), 4096, 0, "\n") = encodeUtf8(joined(""))
+
+test "Base64OutputStreamTest, byte by byte"
+  assert streamed(empty(), 1, 76, "\r\n") = empty()
+  assert streamed(encodeUtf8("Hello World"), 1, 76, "\r\n") = encodeUtf8("SGVsbG8gV29ybGQ=\r\n")
+  assert streamed(bytes.fromSeq(map(toByte, [0])), 1, 76, "\r\n") = encodeUtf8("AA==\r\n")
+  assert streamed(decoded(), 1, 64, "\n") = encodeUtf8(joined("\n"))
+  assert streamed(decoded(), 1, 0, "\n") = encodeUtf8(joined(""))
+
+# Base64TestData.ENCODED ends each line with `ending`; DECODED is the same data.
+joined(ending: String) → String ← fold((all, line) ↦ f"{all}{line}{ending}", "", encodedLines())
+
+encodedLines() → Seq String ← [
+  "9IPNKwUvdLiIAp6ctz12SiQmOGstWyYvSPeevufDhrzaws65voykKjbIj33YWTa9",
+  "xA7c/FHypWclrZhQ7onfc3JE93BJ5fT4R9zAEdjbjy1hv4ZYNnET4WJeXMLJ/5p+",
+  "qBpTsPpepW8DNVYy1c02/1wyC+kgA6CvRUd9cSr/lt88AEdsTV4GMCn1+EwuAiYd",
+  "ivxuzn+cLM8q2jewqlI52tP9J7Cs8vqG71s6+WAELKvm/UovvyaOi+OdMUfjQ0JL",
+  "iLkHu6p9OwUgvQqiDKzEv/Augo0dTPZzYGEyCP5GVrle3QQdgciIHnpdd4VUTPGR",
+  "UbXeKbh++U3fbJIng/sQXM3IYByMZ7xt9HWS1LUcRdQ7Prwn/IlQWxOMeq+KZJSo",
+  "AviWtdserXyHbIEa//hmr4p/j80k0g9q35hq1ayGM9984ALTSaZ8WeyFbZx1CxC/",
+  "Qoqf92UH/ylBRnSJNn4sS0oa3uUbNvOnpkB4D9V7Ut9atinCJrw+wiJcMl+9kp25",
+  "1IUxBGA4cUxh0eaxk3ODWnwI95EktmWOKwCSP0xjWwIMxDjygwAG5R8fk9H9bVi1",
+  "thMavm4nDc4vaNoSE1RnZNYwbiUVlVPM9EclvJWTWd6igWeA0MxHAA8iOM5Vnmqp",
+  "/WGM7UDq59rBIdNQCoeTJaAkEtAuLL5zogOa5e+MzVjvB5MYQlOlaaTtQrRApXa5",
+  "Z4VfEanu9UK2fi1T8jJPFC2PmXebxp0bnO+VW+bgyEdIIkIQCaZq1MKWC3KuiOS9",
+  "BJ1t7O0A2JKJKvoE4UNulzV2TGCC+KAnmjRqQBqXlJmgjHQAoHNZKOma/uIQOsvf",
+  "DnqicYdDmfyCYuV89HjA1H8tiDJ85VfsrFHdcbPAoNCpi65awJSHfdPO1NDONOK+",
+  "+S7Y0VXUgoYYrBV4Y7YbC8wg/nqcimr3lm3tRyp+QsgKzdREbfNRk0F5PLyLfsUE",
+  "lepjs1QdV3fEV1LJtiywA3ubVNQJRxhbYxa/C/Xy2qxpm6vvdL92l3q1ccev35Ic",
+  "aOiSx7Im+/GxV2lVKdaOvYVGDD1zBRe6Y2CwQb9p088l3/93qGR5593NCiuPPWcs",
+  "DWwUShM1EyW0FNX1F8bnzHnYijoyE/jf4s/l9bBd7yJdRWRCyih2WcypAiOIEkBs",
+  "H+dCTgalu8sRDoMh4ZIBBdgHfoZUycLqReQFLZZ4Sl4zSmzt5vQxQFhEKb9+ff/4",
+  "rb1KAo6wifengxVfIsa2b5ljXzAqXs7JkPvmC6fa7X4ZZndRokaxYlu3cg8OV+uG",
+  "/6YAHZilo8at0OpkkNdNFuhwuGlkBqrZKNUj/gSiYYc06gF/r/z6iWAjpXJRW1qq",
+  "3CLZXdZFZ/VrqXeVjtOAu2A="
+  ]
+
+decoded() → Bytes ← bytes.fromSeq(map(toByte, [
+  244, 131, 205, 43, 5, 47, 116, 184, 136, 2, 158, 156, 183, 61, 118, 74, 36, 38, 56, 107, 45, 91, 38, 47,
+  72, 247, 158, 190, 231, 195, 134, 188, 218, 194, 206, 185, 190, 140, 164, 42, 54, 200, 143, 125, 216, 89, 54, 189,
+  196, 14, 220, 252, 81, 242, 165, 103, 37, 173, 152, 80, 238, 137, 223, 115, 114, 68, 247, 112, 73, 229, 244, 248,
+  71, 220, 192, 17, 216, 219, 143, 45, 97, 191, 134, 88, 54, 113, 19, 225, 98, 94, 92, 194, 201, 255, 154, 126,
+  168, 26, 83, 176, 250, 94, 165, 111, 3, 53, 86, 50, 213, 205, 54, 255, 92, 50, 11, 233, 32, 3, 160, 175,
+  69, 71, 125, 113, 42, 255, 150, 223, 60, 0, 71, 108, 77, 94, 6, 48, 41, 245, 248, 76, 46, 2, 38, 29,
+  138, 252, 110, 206, 127, 156, 44, 207, 42, 218, 55, 176, 170, 82, 57, 218, 211, 253, 39, 176, 172, 242, 250, 134,
+  239, 91, 58, 249, 96, 4, 44, 171, 230, 253, 74, 47, 191, 38, 142, 139, 227, 157, 49, 71, 227, 67, 66, 75,
+  136, 185, 7, 187, 170, 125, 59, 5, 32, 189, 10, 162, 12, 172, 196, 191, 240, 46, 130, 141, 29, 76, 246, 115,
+  96, 97, 50, 8, 254, 70, 86, 185, 94, 221, 4, 29, 129, 200, 136, 30, 122, 93, 119, 133, 84, 76, 241, 145,
+  81, 181, 222, 41, 184, 126, 249, 77, 223, 108, 146, 39, 131, 251, 16, 92, 205, 200, 96, 28, 140, 103, 188, 109,
+  244, 117, 146, 212, 181, 28, 69, 212, 59, 62, 188, 39, 252, 137, 80, 91, 19, 140, 122, 175, 138, 100, 148, 168,
+  2, 248, 150, 181, 219, 30, 173, 124, 135, 108, 129, 26, 255, 248, 102, 175, 138, 127, 143, 205, 36, 210, 15, 106,
+  223, 152, 106, 213, 172, 134, 51, 223, 124, 224, 2, 211, 73, 166, 124, 89, 236, 133, 109, 156, 117, 11, 16, 191,
+  66, 138, 159, 247, 101, 7, 255, 41, 65, 70, 116, 137, 54, 126, 44, 75, 74, 26, 222, 229, 27, 54, 243, 167,
+  166, 64, 120, 15, 213, 123, 82, 223, 90, 182, 41, 194, 38, 188, 62, 194, 34, 92, 50, 95, 189, 146, 157, 185,
+  212, 133, 49, 4, 96, 56, 113, 76, 97, 209, 230, 177, 147, 115, 131, 90, 124, 8, 247, 145, 36, 182, 101, 142,
+  43, 0, 146, 63, 76, 99, 91, 2, 12, 196, 56, 242, 131, 0, 6, 229, 31, 31, 147, 209, 253, 109, 88, 181,
+  182, 19, 26, 190, 110, 39, 13, 206, 47, 104, 218, 18, 19, 84, 103, 100, 214, 48, 110, 37, 21, 149, 83, 204,
+  244, 71, 37, 188, 149, 147, 89, 222, 162, 129, 103, 128, 208, 204, 71, 0, 15, 34, 56, 206, 85, 158, 106, 169,
+  253, 97, 140, 237, 64, 234, 231, 218, 193, 33, 211, 80, 10, 135, 147, 37, 160, 36, 18, 208, 46, 44, 190, 115,
+  162, 3, 154, 229, 239, 140, 205, 88, 239, 7, 147, 24, 66, 83, 165, 105, 164, 237, 66, 180, 64, 165, 118, 185,
+  103, 133, 95, 17, 169, 238, 245, 66, 182, 126, 45, 83, 242, 50, 79, 20, 45, 143, 153, 119, 155, 198, 157, 27,
+  156, 239, 149, 91, 230, 224, 200, 71, 72, 34, 66, 16, 9, 166, 106, 212, 194, 150, 11, 114, 174, 136, 228, 189,
+  4, 157, 109, 236, 237, 0, 216, 146, 137, 42, 250, 4, 225, 67, 110, 151, 53, 118, 76, 96, 130, 248, 160, 39,
+  154, 52, 106, 64, 26, 151, 148, 153, 160, 140, 116, 0, 160, 115, 89, 40, 233, 154, 254, 226, 16, 58, 203, 223,
+  14, 122, 162, 113, 135, 67, 153, 252, 130, 98, 229, 124, 244, 120, 192, 212, 127, 45, 136, 50, 124, 229, 87, 236,
+  172, 81, 221, 113, 179, 192, 160, 208, 169, 139, 174, 90, 192, 148, 135, 125, 211, 206, 212, 208, 206, 52, 226, 190,
+  249, 46, 216, 209, 85, 212, 130, 134, 24, 172, 21, 120, 99, 182, 27, 11, 204, 32, 254, 122, 156, 138, 106, 247,
+  150, 109, 237, 71, 42, 126, 66, 200, 10, 205, 212, 68, 109, 243, 81, 147, 65, 121, 60, 188, 139, 126, 197, 4,
+  149, 234, 99, 179, 84, 29, 87, 119, 196, 87, 82, 201, 182, 44, 176, 3, 123, 155, 84, 212, 9, 71, 24, 91,
+  99, 22, 191, 11, 245, 242, 218, 172, 105, 155, 171, 239, 116, 191, 118, 151, 122, 181, 113, 199, 175, 223, 146, 28,
+  104, 232, 146, 199, 178, 38, 251, 241, 177, 87, 105, 85, 41, 214, 142, 189, 133, 70, 12, 61, 115, 5, 23, 186,
+  99, 96, 176, 65, 191, 105, 211, 207, 37, 223, 255, 119, 168, 100, 121, 231, 221, 205, 10, 43, 143, 61, 103, 44,
+  13, 108, 20, 74, 19, 53, 19, 37, 180, 20, 213, 245, 23, 198, 231, 204, 121, 216, 138, 58, 50, 19, 248, 223,
+  226, 207, 229, 245, 176, 93, 239, 34, 93, 69, 100, 66, 202, 40, 118, 89, 204, 169, 2, 35, 136, 18, 64, 108,
+  31, 231, 66, 78, 6, 165, 187, 203, 17, 14, 131, 33, 225, 146, 1, 5, 216, 7, 126, 134, 84, 201, 194, 234,
+  69, 228, 5, 45, 150, 120, 74, 94, 51, 74, 108, 237, 230, 244, 49, 64, 88, 68, 41, 191, 126, 125, 255, 248,
+  173, 189, 74, 2, 142, 176, 137, 247, 167, 131, 21, 95, 34, 198, 182, 111, 153, 99, 95, 48, 42, 94, 206, 201,
+  144, 251, 230, 11, 167, 218, 237, 126, 25, 102, 119, 81, 162, 70, 177, 98, 91, 183, 114, 15, 14, 87, 235, 134,
+  255, 166, 0, 29, 152, 165, 163, 198, 173, 208, 234, 100, 144, 215, 77, 22, 232, 112, 184, 105, 100, 6, 170, 217,
+  40, 213, 35, 254, 4, 162, 97, 135, 52, 234, 1, 127, 175, 252, 250, 137, 96, 35, 165, 114, 81, 91, 90, 170,
+  220, 34, 217, 93, 214, 69, 103, 245, 107, 169, 119, 149, 142, 211, 128, 187, 96
+  ]))

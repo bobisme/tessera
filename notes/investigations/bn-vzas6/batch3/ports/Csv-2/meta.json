@@ -1,0 +1,22 @@
+{
+  "id": "Csv-2",
+  "project": "Csv",
+  "url": "https://issues.apache.org/jira/browse/CSV-96",
+  "function": "CSVRecord.get(String)",
+  "summary": "Return the value in a named column of a CSV record, or say why it cannot be read.",
+  "cases": 5,
+  "differences": [
+    "The two exceptions are Err(IllegalState(message)) and Err(IllegalArgument(message)).",
+    "An unknown name is Ok(None) instead of null.",
+    "The upstream tests check only the exception class. The port also compares the message."
+  ],
+  "workarounds": [
+    {
+      "wanted": "mapping ← okOr(record.mapping, IllegalState(\"...\"))?",
+      "wrote": "match record.mapping\n  None → Err(IllegalState(\"...\"))\n  Some(mapping) → match mapLookup(name, mapping) ...",
+      "why": "No function turns an Option into a Result, and ? on an Option is refused: postfix ? requires Result; handle Option explicitly. The body becomes three nested matches.",
+      "cost": "small"
+    }
+  ],
+  "attempts": []
+}

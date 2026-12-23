@@ -1,0 +1,37 @@
+### close_less | 1
+main(n: Int) → Seq Int ← [
+    n,
+    2
+  ]
+### close_call | 1
+main(n: Int) → Int ← sum(map(toInt, [
+    n,
+    2
+  ]))
+### close_call_col1 | 1
+main(n: Int) → Int ← sum(map(toInt, [
+    n,
+    2
+]))
+### close_last | 1
+main(n: Int) → Seq Int ← [
+  n,
+  2]
+### close_call_same | 1
+main(n: Int) → Int ← sum(map(toInt, [
+  n,
+  2
+  ]))
+### close_with_test | 1
+f(n: Int) → Seq Int ← [
+  n,
+  2
+]
+
+test "x"
+  assert f(1) = [1, 2]
+### lam_match_paren | [[{"some":1}]]
+one(v: Option Int) → Int ← match v
+  Some(n) → n
+  None → 0
+main(xs: Seq (Option Int)) → Seq Int ← map(one, xs)
