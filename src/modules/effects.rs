@@ -1179,31 +1179,65 @@ impl Project {
             starts,
         });
         let starts = &syntax.starts;
-        let mut summaries = BTreeMap::new();
-        for name in order {
-            let definition = definitions[name];
-            let mut analysis = Analysis {
-                file,
-                project: self,
-                local: &summaries,
-                syntax: syntax.clone(),
-                behavior: Behavior::default(),
-                active_lambdas: BTreeSet::new(),
-                specialization_depth: 0,
-                lambda_cause: None,
-            };
-            if let Some(op) = stdlib::host_op(&file.module.file, name) {
-                analysis.primitive(op.catalogue_name(), &definition.name, None);
-                for effect in op.effects() {
-                    let cause = analysis.cause(&definition.name, None);
-                    analysis.behavior.effects.insert(effect, cause);
-                }
-                if let Some(reason) = host_suspension(op) {
-                    let cause = analysis.cause(&definition.name, None);
-                    analysis.behavior.suspension.insert(reason, cause);
-                }
-                if let HostOp::Task(task) = op {
-                    for &callback in task.callbacks() {
+        // Members of a recursive group read each other's summaries. Start with
+        // none of the failures and repeat until no summary grows.
+        let mut summaries: BTreeMap<String, EffectSummary> = file
+            .recursive
+            .iter()
+            .flatten()
+            .map(|name| {
+                let mut summary = EffectSummary {
+                    arity: definitions[name.as_str()].parameters.as_ref().map(Vec::len),
+                    ..Default::default()
+                };
+                summary
+                    .behavior
+                    .failures
+                    .insert(crate::FailureClass::ResourceLimit.as_str());
+                (name.clone(), summary)
+            })
+            .collect();
+        let mut failures = 0;
+        let mut again = true;
+        while std::mem::take(&mut again) {
+            for &name in &order {
+                let definition = definitions[name];
+                let mut analysis = Analysis {
+                    file,
+                    project: self,
+                    local: &summaries,
+                    syntax: syntax.clone(),
+                    behavior: Behavior::default(),
+                    active_lambdas: BTreeSet::new(),
+                    specialization_depth: 0,
+                    lambda_cause: None,
+                };
+                if let Some(op) = stdlib::host_op(&file.module.file, name) {
+                    analysis.primitive(op.catalogue_name(), &definition.name, None);
+                    for effect in op.effects() {
+                        let cause = analysis.cause(&definition.name, None);
+                        analysis.behavior.effects.insert(effect, cause);
+                    }
+                    if let Some(reason) = host_suspension(op) {
+                        let cause = analysis.cause(&definition.name, None);
+                        analysis.behavior.suspension.insert(reason, cause);
+                    }
+                    if let HostOp::Task(task) = op {
+                        for &callback in task.callbacks() {
+                            let cause = analysis.cause(&definition.name, None);
+                            analysis.defer(Deferred::Invoke {
+                                callee: Value::Parameter(callback),
+                                args: vec![Value::Data],
+                                cause,
+                            });
+                        }
+                    }
+                    let callback = match op {
+                        super::HostOp::WithFile => Some(2),
+                        super::HostOp::Origin(op) => op.callback(),
+                        _ => None,
+                    };
+                    if let Some(callback) = callback {
                         let cause = analysis.cause(&definition.name, None);
                         analysis.defer(Deferred::Invoke {
                             callee: Value::Parameter(callback),
@@ -1211,153 +1245,166 @@ impl Project {
                             cause,
                         });
                     }
+                } else if definition.is_hole() {
+                    analysis.behavior.suspension_unknown =
+                        Some(analysis.cause(&definition.body[0], None));
                 }
-                let callback = match op {
-                    super::HostOp::WithFile => Some(2),
-                    super::HostOp::Origin(op) => op.callback(),
-                    _ => None,
+                let mut locals = definition
+                    .parameters
+                    .iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(index, p)| (p.text.clone(), Value::Parameter(index)))
+                    .collect();
+                let result = if matches!(
+                    stdlib::host_op(&file.module.file, name),
+                    Some(super::HostOp::StreamFile)
+                ) {
+                    Value::FileStream(analysis.cause(&definition.name, None))
+                } else if let Some(&suite) = suites.get(name) {
+                    analysis.expression(suite, &mut locals, None)
+                } else {
+                    if let (Some(first), Some(last)) =
+                        (definition.body.first(), definition.body.last())
+                    {
+                        analysis.conservative(
+                            starts[first.line] + first.start..starts[last.line] + last.end,
+                            &locals,
+                        );
+                    }
+                    Value::Data
                 };
-                if let Some(callback) = callback {
-                    let cause = analysis.cause(&definition.name, None);
-                    analysis.defer(Deferred::Invoke {
-                        callee: Value::Parameter(callback),
-                        args: vec![Value::Data],
-                        cause,
-                    });
+                let behavior = std::mem::take(&mut analysis.behavior);
+                let latent_start = if result.may_be_stream() {
+                    // A returned producer may refer to the result of an immediate
+                    // symbolic invocation. Preserve its slots during inspection.
+                    analysis.behavior.deferred = behavior.deferred.clone();
+                    analysis.pull(result.clone(), &definition.name, None);
+                    behavior.deferred.len()
+                } else {
+                    0
+                };
+                let latent = analysis.behavior;
+                let suspension = SuspensionSummary::from_behavior(&behavior, 0);
+                let latent_stream_suspension =
+                    SuspensionSummary::from_behavior(&latent, latent_start);
+                if let Some(constraint) = &definition.no_suspend {
+                    let at = location(&file.module.file, constraint);
+                    if let Some((reason, cause)) = suspension.witnesses.first_key_value() {
+                        return Err(format!(
+                            "{at}: noSuspend for '{name}' rejects possible suspension ({reason}): {cause}"
+                        ));
+                    }
+                    if let Some(cause) = suspension
+                        .unresolved
+                        .as_ref()
+                        .or(suspension.parameter.as_ref())
+                    {
+                        return Err(format!(
+                            "{at}: cannot verify noSuspend for '{name}' with unresolved suspension: {cause}"
+                        ));
+                    }
                 }
-            } else if definition.is_hole() {
-                analysis.behavior.suspension_unknown =
-                    Some(analysis.cause(&definition.body[0], None));
+                let latent_stream_parameters = effect_parameters(
+                    &latent.deferred[latent_start..],
+                    latent.unknown.is_some(),
+                    definition,
+                );
+                let effect_parameters =
+                    effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
+                let declared = definition.effects.as_ref().map(|names| {
+                    names
+                        .iter()
+                        .map(|name| name.text.clone())
+                        .collect::<BTreeSet<_>>()
+                });
+                if let Some(bound) = &declared {
+                    let at = location(&file.module.file, &definition.name);
+                    if let Some((effect, cause)) = behavior
+                        .effects
+                        .iter()
+                        .find(|(effect, _)| !bound.contains(**effect))
+                    {
+                        return Err(format!(
+                            "{at}: effects bound for '{name}' does not include '{effect}': {cause}"
+                        ));
+                    }
+                    if let Some(cause) = behavior
+                        .unknown
+                        .as_ref()
+                        .or_else(|| behavior.deferred.first().map(Deferred::cause))
+                    {
+                        return Err(format!(
+                            "{at}: cannot verify effects bound for '{name}' with unresolved callback effects: {cause}"
+                        ));
+                    }
+                }
+                summaries.insert(
+                    name.into(),
+                    EffectSummary {
+                        inferred: behavior.effects.keys().copied().collect(),
+                        declared,
+                        checked_failures: behavior.failures.clone(),
+                        latent_stream_effects: latent.effects.keys().copied().collect(),
+                        latent_stream_checked_failures: latent.failures,
+                        callback_variables: effect_parameters
+                            .invoke
+                            .keys()
+                            .chain(&effect_parameters.pull)
+                            .cloned()
+                            .collect(),
+                        effect_parameters,
+                        latent_stream_parameters,
+                        unresolved_callback: behavior.unknown.is_some(),
+                        no_suspend: definition.no_suspend.is_some(),
+                        suspension,
+                        latent_stream_suspension,
+                        behavior,
+                        result,
+                        arity: self
+                            .constructor(
+                                file,
+                                &Target {
+                                    module: file.module.file.clone(),
+                                    definition: Some(name.into()),
+                                },
+                            )
+                            .map(|(_, case)| case.payload.len())
+                            .or_else(|| definition.parameters.as_ref().map(Vec::len))
+                            .or_else(|| {
+                                definition
+                                    .signature
+                                    .iter()
+                                    .any(|part| part.text.contains('→'))
+                                    .then_some(1)
+                            }),
+                    },
+                );
             }
-            let mut locals = definition
-                .parameters
-                .iter()
-                .flatten()
-                .enumerate()
-                .map(|(index, p)| (p.text.clone(), Value::Parameter(index)))
-                .collect();
-            let result = if matches!(
-                stdlib::host_op(&file.module.file, name),
-                Some(super::HostOp::StreamFile)
-            ) {
-                Value::FileStream(analysis.cause(&definition.name, None))
-            } else if let Some(&suite) = suites.get(name) {
-                analysis.expression(suite, &mut locals, None)
-            } else {
-                if let (Some(first), Some(last)) = (definition.body.first(), definition.body.last())
-                {
-                    analysis.conservative(
-                        starts[first.line] + first.start..starts[last.line] + last.end,
-                        &locals,
-                    );
-                }
-                Value::Data
-            };
-            let behavior = std::mem::take(&mut analysis.behavior);
-            let latent_start = if result.may_be_stream() {
-                // A returned producer may refer to the result of an immediate
-                // symbolic invocation. Preserve its slots during inspection.
-                analysis.behavior.deferred = behavior.deferred.clone();
-                analysis.pull(result.clone(), &definition.name, None);
-                behavior.deferred.len()
-            } else {
-                0
-            };
-            let latent = analysis.behavior;
-            let suspension = SuspensionSummary::from_behavior(&behavior, 0);
-            let latent_stream_suspension = SuspensionSummary::from_behavior(&latent, latent_start);
-            if let Some(constraint) = &definition.no_suspend {
-                let at = location(&file.module.file, constraint);
-                if let Some((reason, cause)) = suspension.witnesses.first_key_value() {
-                    return Err(format!(
-                        "{at}: noSuspend for '{name}' rejects possible suspension ({reason}): {cause}"
-                    ));
-                }
-                if let Some(cause) = suspension
-                    .unresolved
-                    .as_ref()
-                    .or(suspension.parameter.as_ref())
-                {
-                    return Err(format!(
-                        "{at}: cannot verify noSuspend for '{name}' with unresolved suspension: {cause}"
-                    ));
-                }
+            let recursive = file.recursive.iter().flatten();
+            let found = recursive.map(|name| summaries[name].checked_failures.len());
+            let found = found.sum();
+            if found != failures {
+                failures = found;
+                again = true;
             }
-            let latent_stream_parameters = effect_parameters(
-                &latent.deferred[latent_start..],
-                latent.unknown.is_some(),
-                definition,
-            );
-            let effect_parameters =
-                effect_parameters(&behavior.deferred, behavior.unknown.is_some(), definition);
-            let declared = definition.effects.as_ref().map(|names| {
-                names
-                    .iter()
-                    .map(|name| name.text.clone())
-                    .collect::<BTreeSet<_>>()
-            });
-            if let Some(bound) = &declared {
-                let at = location(&file.module.file, &definition.name);
-                if let Some((effect, cause)) = behavior
-                    .effects
-                    .iter()
-                    .find(|(effect, _)| !bound.contains(**effect))
-                {
-                    return Err(format!(
-                        "{at}: effects bound for '{name}' does not include '{effect}': {cause}"
-                    ));
-                }
-                if let Some(cause) = behavior
-                    .unknown
-                    .as_ref()
-                    .or_else(|| behavior.deferred.first().map(Deferred::cause))
-                {
-                    return Err(format!(
-                        "{at}: cannot verify effects bound for '{name}' with unresolved callback effects: {cause}"
-                    ));
-                }
+        }
+        for name in file.recursive.iter().flatten() {
+            let summary = &summaries[name];
+            let at = location(&file.module.file, &definitions[name.as_str()].name);
+            if let Some((effect, cause)) = summary.behavior.effects.first_key_value() {
+                return Err(format!(
+                    "{at}: '{name}' calls itself, so it cannot have effects; it has '{effect}': {cause}"
+                ));
             }
-            summaries.insert(
-                name.into(),
-                EffectSummary {
-                    inferred: behavior.effects.keys().copied().collect(),
-                    declared,
-                    checked_failures: behavior.failures.clone(),
-                    latent_stream_effects: latent.effects.keys().copied().collect(),
-                    latent_stream_checked_failures: latent.failures,
-                    callback_variables: effect_parameters
-                        .invoke
-                        .keys()
-                        .chain(&effect_parameters.pull)
-                        .cloned()
-                        .collect(),
-                    effect_parameters,
-                    latent_stream_parameters,
-                    unresolved_callback: behavior.unknown.is_some(),
-                    no_suspend: definition.no_suspend.is_some(),
-                    suspension,
-                    latent_stream_suspension,
-                    behavior,
-                    result,
-                    arity: self
-                        .constructor(
-                            file,
-                            &Target {
-                                module: file.module.file.clone(),
-                                definition: Some(name.into()),
-                            },
-                        )
-                        .map(|(_, case)| case.payload.len())
-                        .or_else(|| definition.parameters.as_ref().map(Vec::len))
-                        .or_else(|| {
-                            definition
-                                .signature
-                                .iter()
-                                .any(|part| part.text.contains('→'))
-                                .then_some(1)
-                        }),
-                },
-            );
+            if summary.behavior.unknown.is_some()
+                || !summary.behavior.deferred.is_empty()
+                || !summary.suspension.is_empty()
+            {
+                return Err(format!(
+                    "{at}: '{name}' calls itself, so it cannot have effects; Tessera cannot tell that it has none"
+                ));
+            }
         }
         for definition in &file.module.definitions {
             for reference in file

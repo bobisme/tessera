@@ -175,6 +175,7 @@ pub(super) fn demands(plan: &Plan, index: usize) -> Vec<Demand<'_>> {
         | ScalarOp::WithFile { .. }
         | ScalarOp::ReadUpTo { .. }
         | ScalarOp::ArrayCall(..)
+        | ScalarOp::Recurse(..)
         | ScalarOp::Sum(_)
         | ScalarOp::Stream(_)
         | ScalarOp::Boundary(_)

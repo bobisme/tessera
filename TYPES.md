@@ -514,8 +514,7 @@ type. For example, the same helper can compare two `Int` values and then
 two `String` values. `same(None, None)` is ambiguous without a concrete
 payload type; comparing `None` to an `Option Int` supplies that type.
 `tessera type` checks these constraints through the reached calls, and
-`inspect` shows their concrete operation types. Recursive calls are
-rejected even if an argument changes type at the recursive call.
+`inspect` shows their concrete operation types.
 
 This polymorphism is rank one: each call to `apply(g, x) ← g(x)` may
 instantiate a pure `g` independently, but within one call a function
@@ -523,6 +522,32 @@ parameter has one type. An effectful definition and a function obtained
 by evaluating an effectful expression each retain one type across their
 uses. Aliasing or partially applying a restricted function keeps that
 restriction. Checked arithmetic can still fail in a pure helper.
+
+### Functions that call themselves
+
+A function may call itself, directly or through others, if every such call
+goes to a smaller part of the value it was given. Tessera checks this before
+the program runs, so a recursive function always finishes.
+
+```text
+type Tree ← Leaf(Int) | Node(Seq Tree)
+
+total(tree: Tree) → Int ← match tree
+  Leaf(n) → n
+  Node(items) → sum(map(total, items))
+```
+
+A smaller part is a payload, field or item taken from a parameter, or the
+rest of a list after `[_, ..rest]`. The arguments may change places, and one
+may grow while another shrinks. `f(n - 1)` is refused, because an `Int` has no
+parts; use `iterate`, `loopFuel` or a fold over a range. So is following names
+through a table, because the entry found is not a part of the name.
+
+A recursive function needs a signature with concrete types. It cannot take a
+function (bn-zxb3j) or have effects. Data more than 10,000 calls deep fails
+with a resource limit. Each call copies the rest of a list and keeps it until
+it returns: 9,999 items take about 2.5 GB. Use a fold for long lists. Native builds refuse recursive functions, and
+`tessera test --mutate` lists those it leaves unchanged.
 
 ### Symbolic helper signatures
 

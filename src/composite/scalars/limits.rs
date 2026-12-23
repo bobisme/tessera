@@ -139,6 +139,11 @@ impl Meter {
         Ok(())
     }
 
+    pub(super) fn enter_call(&mut self, step: &Step, slots: usize) -> Result<(), ExecutionFailure> {
+        self.work(step)?;
+        self.allocate(step, buffer(slots))
+    }
+
     fn work(&mut self, step: &Step) -> Result<(), ExecutionFailure> {
         if let Some(work) = &mut self.work {
             work.charge(1, "work_steps")
@@ -302,6 +307,7 @@ impl Plan {
                 | ScalarOp::Logical { .. }
                 | ScalarOp::Chain(_)
                 | ScalarOp::Repeat(_)
+                | ScalarOp::Recurse(..)
                 | ScalarOp::LoopInput { .. }
                 | ScalarOp::Transition { .. } => true,
                 ScalarOp::Text(TextOp::Index, _) => matches!(self.slots[step.src], Kind::Seq(_)),
@@ -325,6 +331,9 @@ impl Plan {
             if !supported || !supported_kind(&self.slots[i + 1]) {
                 return Err(at(unsupported(step.op.name()), step));
             }
+        }
+        for function in &self.recursive {
+            function.check_execution_limits(limits)?;
         }
         if limits.require_termination {
             let unresolved = self

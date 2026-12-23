@@ -132,6 +132,10 @@ pub(crate) struct LinkedTypes {
     pub constructors: BTreeMap<String, Constructor>,
     pub helpers: BTreeMap<String, scalars::symbolic::Helper>,
     pub arrays: BTreeMap<String, std::sync::Arc<crate::composite::arrays::ArrayCall>>,
+    /// Functions of recursive groups, by linked name.
+    pub recursive: BTreeMap<String, std::sync::Arc<scalars::recursion::Function>>,
+    /// The recursive functions that a plan compiled from these types keeps.
+    pub owned: Vec<std::sync::Arc<scalars::recursion::Function>>,
     pub cases: BTreeMap<Nominal, Vec<Constructor>>,
     pub owners: BTreeMap<String, std::path::PathBuf>,
     pub scalar_contracts: std::collections::BTreeSet<String>,

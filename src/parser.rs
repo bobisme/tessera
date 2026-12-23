@@ -1037,6 +1037,11 @@ impl<'a> Parser<'a> {
         if let Some(call) = self.linked_types.and_then(|linked| linked.arrays.get(name)) {
             return Some(call.arity());
         }
+        if let Some(linked) = self.linked_types
+            && linked.recursive.contains_key(name)
+        {
+            return Some(linked.helpers[name].arguments.len());
+        }
         if self.scalars.is_some() {
             if let Some(kind) = Repetition::named(name) {
                 return Some(kind.arity());
@@ -3106,6 +3111,30 @@ impl<'a> Parser<'a> {
             return self.invoke_array_helper(name, args, site);
         }
         let site = self.observed_span(start, self.token_span(start));
+        if let Some(function) = self
+            .linked_types
+            .and_then(|linked| linked.recursive.get(name))
+        {
+            let helper = &self.linked_types.unwrap().helpers[name];
+            let operands = args
+                .into_iter()
+                .zip(&helper.arguments)
+                .map(|((arg, span), ty)| {
+                    let value = self.scalar_value(arg, &span)?;
+                    self.scalar(
+                        value,
+                        ScalarOp::Ascribe(ty.text.clone(), None),
+                        span.clone(),
+                    )?
+                    .slot(span.line)
+                })
+                .collect::<Result<_, String>>()?;
+            return self.scalar(
+                Operand::Slot(0),
+                ScalarOp::Recurse(function.callee(), operands),
+                site,
+            );
+        }
         if self.defs.contains_key(name) {
             return self.expand(name, args, site);
         }

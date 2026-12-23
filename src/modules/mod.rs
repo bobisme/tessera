@@ -9,7 +9,6 @@ pub mod codec;
 mod completions;
 pub use completions::{CompletionAnalysis, CompletionStatus, CompletionWitness, HoleChoice};
 pub mod constants;
-#[cfg(test)]
 mod descent;
 mod contracts;
 pub use contracts::{ContractBinding, ContractReference};

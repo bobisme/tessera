@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, time::Instant};
+use std::fs;
 
 /// The recursive groups of a module and why each is refused, if it is.
 fn verdicts(source: &str) -> Vec<Verdict> {
@@ -7,9 +7,13 @@ fn verdicts(source: &str) -> Vec<Verdict> {
     let file = dir.path().join("main.tes");
     fs::write(&file, source).unwrap();
     LAST.take();
-    let error = Project::load(&file).unwrap_err();
-    assert!(error.contains("recursive call cycle"), "{error}");
-    LAST.take()
+    let loaded = Project::load(&file);
+    let verdicts = LAST.take();
+    if verdicts.iter().any(|v| v.refused.is_some()) {
+        let error = loaded.unwrap_err();
+        assert!(error.contains("recursive call cycle"), "{error}");
+    }
+    verdicts
 }
 
 fn accepted(source: &str) {
@@ -26,6 +30,18 @@ fn refused(source: &str, why: &str) {
             .any(|v| v.refused.as_ref().is_some_and(|r| r.contains(why))),
         "{all:?}\n{source}"
     );
+}
+
+/// Patterns that the reader must take apart exactly.
+#[test]
+fn patterns_with_ranges_rests_and_records_are_read() {
+    for body in [
+        "f(ts: Seq Int, n: Int) → Int ← match (n, ts)\n  (-3..-1, [_, ..]) → 0\n  (0..9 | 20, [_, ..rest]) → f(rest, n)\n  _ → 1",
+        "f(ts: Seq Int, n: Int) → Int ← match ⟨a: n ∥ b: ts⟩\n  ⟨a: 0..9 ∥ b: [_, _, ..rest]⟩ → f(rest, n)\n  _ → 1",
+        "f(t: Tree) → Result Int String ← match t\n  Node([x, ..]) →\n    n ← f(x)?\n    Ok(n + 1)\n  _ → Ok(1)",
+    ] {
+        accepted(&tree(body));
+    }
 }
 
 /// The mark of bn-v1klh: the first four must be accepted.
@@ -53,15 +69,11 @@ fn cases_from_the_readiness_batches() {
         ("Gson-16", "bn-v1klh/gson-16.tes", false),
     ] {
         let source = fs::read_to_string(root.join(file)).unwrap();
-        let started = Instant::now();
-        LAST.take();
-        Project::load(&root.join(file)).unwrap_err();
-        let whole = started.elapsed();
-        for v in LAST.take() {
-            println!("{name}: {v:?} load {whole:?}");
+        let verdicts = verdicts(&source);
+        assert!(!verdicts.is_empty(), "{name}");
+        for v in verdicts {
             assert_eq!(v.refused.is_none(), expected, "{name}: {v:?}");
         }
-        assert!(!verdicts(&source).is_empty());
     }
 }
 
@@ -141,4 +153,189 @@ fn calls_that_may_not_shrink_are_refused() {
     ] {
         refused(&tree(body), why);
     }
+}
+
+// From an independent review of bn-v1klh. Every program in these tests can call
+// itself forever, and the first version of the check accepted most of them.
+fn must_refuse(source: &str) {
+    let all = verdicts(source);
+    assert!(
+        all.iter().any(|v| v.refused.is_some()),
+        "wrongly accepted\n{source}"
+    );
+}
+
+#[test]
+fn endless_rest_without_a_name() {
+    // y is b, but is read as an item of a. loop([1], [1]) repeats itself.
+    must_refuse(
+        "loop(a: Seq Int, b: Seq Int) → Int ← match (a, b)\n  ([_, ..], y) → loop(y, b)\n  _ → 0\n",
+    );
+}
+
+#[test]
+fn control_rest_with_a_name() {
+    must_refuse(
+        "loop(a: Seq Int, b: Seq Int) → Int ← match (a, b)\n  ([_, .._rest], y) → loop(y, b)\n  _ → 0\n",
+    );
+}
+
+#[test]
+fn endless_range_in_a_tuple() {
+    // x is t, but is read as the fourth item, s.
+    must_refuse(&tree(
+        "loop(n: Int, t: Tree) → Int ← match t\n  Node([s, ..]) →\n    match (n, t, 0, s)\n      (0..9, x, _, _) → loop(n, x)\n      _ → 0\n  _ → 0",
+    ));
+}
+
+#[test]
+fn endless_range_in_a_constructor() {
+    // x is t, but is read as a payload that does not exist.
+    must_refuse(&tree(
+        "type Two ← Two(Int, Tree)\n\nloop(n: Int, t: Tree) → Int ← match t\n  Node([s, ..]) →\n    match Two(n, t)\n      Two(0..9, x) → loop(n, if n = 0 then s else x)\n      _ → 0\n  _ → 0",
+    ));
+}
+
+#[test]
+fn endless_early_return() {
+    // helper(Err(t), s) returns Err(t), but only Ok(s) is read.
+    must_refuse(&tree(
+        "helper(r: Result Int Tree, s: Tree) → Result Tree Tree ←\n  n ← r?\n  Ok(if n = 0 then s else s)\n\nloop(t: Tree) → Int ← match t\n  Node([s, ..]) →\n    match helper(Err(t), s)\n      Ok(x) → loop(x)\n      Err(e) → loop(e)\n  _ → 0",
+    ));
+}
+
+#[test]
+fn endless_early_return_from_a_lambda() {
+    must_refuse(&tree(
+        "loop(t: Tree) → Int ← match t\n  Node([s, ..]) →\n    helper ← r ↦ Ok((n ↦ s)(r?))\n    match helper(Err(t))\n      Ok(x) → loop(x)\n      Err(e) → loop(e)\n  _ → 0",
+    ));
+}
+
+#[test]
+fn endless_contract_calls_itself() {
+    must_refuse(&tree(
+        "loop(t: Tree) → Bool\n  spec\n    requires loop(t)\n  ← t = t",
+    ));
+}
+
+#[test]
+fn endless_contract_calls_back() {
+    must_refuse(&tree(
+        "ok(t: Tree) → Bool ← loop(t) = 1\n\nloop(t: Tree) → Int\n  spec\n    requires ok(t)\n  ← 1",
+    ));
+}
+
+#[test]
+fn endless_implicit_input() {
+    // `if again` calls again with the unnamed input of loop.
+    must_refuse(&tree(
+        "again(t: Tree) → Bool ← loop(t) = 1\n\nloop : Tree → Int ← if again then 1 else 0",
+    ));
+}
+
+#[test]
+fn size_change_agrees_with_full_closure() {
+    let mut seed = 7u64;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let (mut yes, mut no) = (0, 0);
+    for _ in 0..20_000 {
+        let mut calls = BTreeSet::new();
+        for _ in 0..1 + next(4) {
+            let mut arcs = BTreeMap::new();
+            for a in 0..3 {
+                for b in 0..3 {
+                    match next(6) {
+                        0 => drop(arcs.insert((a, b), true)),
+                        1 => drop(arcs.insert((a, b), false)),
+                        _ => {}
+                    }
+                }
+            }
+            calls.insert(Call {
+                from: ["f", "g"][next(2) as usize].into(),
+                to: ["f", "g"][next(2) as usize].into(),
+                arcs,
+            });
+        }
+        // Close under composition of every pair, then test each idempotent.
+        let mut all = calls.clone();
+        loop {
+            let more: Vec<_> = all
+                .iter()
+                .flat_map(|a| {
+                    all.iter().filter(|b| a.to == b.from).map(|b| {
+                        let mut arcs = BTreeMap::new();
+                        for x in 0..3 {
+                            for z in 0..3 {
+                                let paths: Vec<_> = (0..3)
+                                    .filter_map(|y| {
+                                        Some(*a.arcs.get(&(x, y))? | *b.arcs.get(&(y, z))?)
+                                    })
+                                    .collect();
+                                if !paths.is_empty() {
+                                    arcs.insert((x, z), paths.contains(&true));
+                                }
+                            }
+                        }
+                        Call {
+                            from: a.from.clone(),
+                            to: b.to.clone(),
+                            arcs,
+                        }
+                    })
+                })
+                .collect();
+            let before = all.len();
+            all.extend(more);
+            if all.len() == before {
+                break;
+            }
+        }
+        let expected = all.iter().filter(|c| c.from == c.to).all(|c| {
+            compose(c, c).arcs != c.arcs || (0..3).any(|x| c.arcs.get(&(x, x)) == Some(&true))
+        });
+        match shrinks(&calls) {
+            Ok(()) => {
+                assert!(expected, "{calls:?}");
+                yes += 1;
+            }
+            Err(why) if why.contains("too many") => {}
+            Err(_) => {
+                assert!(!expected, "{calls:?}");
+                no += 1;
+            }
+        }
+    }
+    assert!(yes > 1000 && no > 1000, "{yes} accepted, {no} refused");
+}
+
+#[test]
+fn a_user_function_named_like_a_built_in() {
+    for name in ["reverse", "setItems", "concatSeq"] {
+        must_refuse(&tree(&format!(
+            "{name}(xs: Seq Tree) → Seq Tree ← seq.append(xs, xs)\n\nloop(ts: Seq Tree) → Int ← match ts\n  [_, ..rest] → loop({name}(rest))\n  _ → 0"
+        )));
+    }
+}
+
+#[test]
+fn endless_implicit_input_to_match() {
+    must_refuse(&tree(
+        "again(t: Tree) → Option Int ← Some(loop(t))\n\nloop : Tree → Int ←\n  match again\n    Some(x) → x\n    None → 0",
+    ));
+}
+
+#[test]
+fn endless_through_a_captured_function_in_an_f_string() {
+    must_refuse(&tree(
+        "loop(t: Tree) → Int ←\n  g ← loop\n  loopDecreasing(n ↦ Stop(length(f\"{g(t)}\")), 1)",
+    ));
+    must_refuse(&tree(
+        "loop(t: Tree) → String ←\n  g ← loop\n  h ← x ↦ f\"{g(x)}\"\n  loopDecreasing(n ↦ Stop(h(t)), 1)",
+    ));
 }

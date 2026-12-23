@@ -1,4 +1,5 @@
-//! Experiment (bn-v1klh): does every recursive call go to a smaller part?
+//! Does every recursive call go to a smaller part (bn-v1klh)? Only then may a
+//! function call itself.
 //!
 //! Each parameter has a size: the number of values in it, counting a map as
 //! its entries. For every call inside a recursive group, record which arguments
@@ -12,19 +13,20 @@
 //! function is refused.
 use super::{Project, Resolved, Target, stdlib};
 use crate::{
+    composite::scalars::symbolic,
     source,
     syntax_tree::{self, Node, NodeId, NodeKind},
 };
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     rc::Rc,
 };
 
+#[cfg(test)]
 thread_local! {
     /// The verdicts of the last module with a recursive call cycle.
-    pub(super) static LAST: RefCell<Vec<Verdict>> = const { RefCell::new(vec![]) };
+    pub(super) static LAST: std::cell::RefCell<Vec<Verdict>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 /// Tests print the whole verdict.
@@ -35,7 +37,6 @@ pub(super) struct Verdict {
     pub refused: Option<String>,
     pub calls: usize,
     pub steps: usize,
-    pub time: std::time::Duration,
 }
 
 /// Expressions visited and composed calls, so that the check stays quick.
@@ -65,9 +66,12 @@ struct Source {
     file: PathBuf,
     text: String,
     nodes: Vec<Node>,
+    /// Where each line starts.
+    starts: Vec<usize>,
     /// Start offset to end offset and target.
     sites: BTreeMap<usize, (usize, Target)>,
-    /// Parameters and body of each function.
+    /// Parameters and body of each function that names its parameters. In the
+    /// others, a bare function name can be a call with the unnamed input.
     functions: BTreeMap<String, (Vec<String>, NodeId)>,
 }
 
@@ -86,9 +90,9 @@ impl Source {
             .definitions
             .iter()
             .filter(|d| !d.is_type_declaration() && d.constructor_of.is_none())
-            .map(|d| {
-                let names = d.parameters.iter().flatten().map(|p| p.text.clone());
-                (d.name.text.as_str(), names.collect::<Vec<_>>())
+            .filter_map(|d| {
+                let names = d.parameters.as_ref()?.iter().map(|p| p.text.clone());
+                Some((d.name.text.as_str(), names.collect::<Vec<_>>()))
             })
             .collect();
         let functions = nodes
@@ -104,6 +108,7 @@ impl Source {
         Self {
             file: file.module.file.clone(),
             sites: sites.collect(),
+            starts,
             functions,
             nodes,
             text,
@@ -112,6 +117,13 @@ impl Source {
 
     fn text(&self, id: NodeId) -> &str {
         &self.text[self.nodes[id].span.clone()]
+    }
+
+    /// Whether `name` occurs anywhere in a node, also inside an f-string.
+    fn names(&self, id: NodeId, name: &str) -> bool {
+        let node = &self.nodes[id];
+        node.kind == NodeKind::Name && self.text(id) == name
+            || node.children.iter().any(|&child| self.names(child, name))
     }
 
     fn expressions(&self, id: NodeId) -> Vec<NodeId> {
@@ -143,6 +155,8 @@ struct Check<'a> {
     seen: BTreeSet<usize>,
     steps: usize,
     depth: usize,
+    /// What `?` can return early from the function being followed.
+    early: V,
 }
 
 type Eval = Result<V, String>;
@@ -226,13 +240,9 @@ impl Check<'_> {
                         .range(span.clone())
                         .any(|(_, (_, target))| self.recursive(target))
                     || captured.iter().any(|v| self.reaches(v))
-                    || env.iter().any(|(name, v)| {
-                        self.reaches(v)
-                            && source::scan(&source.text[span.clone()])
-                                .tokens
-                                .iter()
-                                .any(|t| source.text[span.clone()][t.span.clone()] == **name)
-                    })
+                    || env
+                        .iter()
+                        .any(|(name, v)| self.reaches(v) && source.names(*id, name))
             }
             V::Primitive(_, items) | V::Tuple(items) => items.iter().any(|v| self.reaches(v)),
             V::Record(fields) => fields.iter().any(|(_, v)| self.reaches(v)),
@@ -266,6 +276,9 @@ impl Check<'_> {
                 if captured.len() < parameters.len() {
                     return Ok(V::Lambda(source, id, env, captured));
                 }
+                if captured.len() > parameters.len() {
+                    return Err("a lambda is given too many arguments".into());
+                }
                 let mut env = (*env).clone();
                 for (&p, v) in parameters.iter().zip(&captured) {
                     bind(&source, p, v, &mut env);
@@ -285,9 +298,11 @@ impl Check<'_> {
             return Err("calls are nested too deeply to follow".into());
         }
         self.depth += 1;
+        let outer = std::mem::replace(&mut self.early, V::Never);
         let result = run(self);
+        let early = std::mem::replace(&mut self.early, outer);
         self.depth -= 1;
-        result
+        self.join(result?, early)
     }
 
     fn definition(&mut self, target: Target, args: Vec<V>) -> Eval {
@@ -309,6 +324,18 @@ impl Check<'_> {
         };
         if args.len() < parameters.len() {
             return Ok(V::Definition(target, args));
+        }
+        if args.len() > parameters.len() {
+            return Err(format!("{name} is given too many arguments"));
+        }
+        // A contract could call a function it is given.
+        if args.iter().any(|v| self.reaches(v))
+            && self.files(&target).is_some_and(|file| {
+                let mut all = file.module.definitions.iter();
+                all.any(|d| d.name.text == name && !d.clauses.is_empty())
+            })
+        {
+            return self.forget(&args, &format!("{name}, which has a contract"));
         }
         if recursive {
             self.forget(&args, &format!("{name} itself"))?;
@@ -480,16 +507,22 @@ impl Check<'_> {
             }
             NodeKind::Propagate => {
                 let value = self.expression(source, children[0], env)?;
+                let early = std::mem::replace(&mut self.early, V::Never);
+                self.early = self.join(early, value.clone())?;
                 payload(&value, 0)
             }
             NodeKind::If => {
-                self.expression(source, children[1], env)?;
+                let condition = self.expression(source, children[1], env)?;
+                self.forget(&[condition], "a condition")?;
                 let yes = self.expression(source, children[3], env)?;
                 let no = self.expression(source, children[5], env)?;
                 self.join(yes, no)?
             }
             NodeKind::Match => {
                 let value = self.expression(source, children[1], env)?;
+                if !matches!(value, V::Tuple(_) | V::Record(_)) {
+                    self.forget(std::slice::from_ref(&value), "a match")?;
+                }
                 let mut result = V::Never;
                 for &arm in &children[2..] {
                     let arm = &source.nodes[arm];
@@ -499,17 +532,15 @@ impl Check<'_> {
                     let mut scope = env.clone();
                     let tokens = &source.nodes[arm.children[0]].children;
                     let words: Vec<_> = tokens.iter().map(|&t| source.text(t)).collect();
-                    let mut pattern = Pattern {
+                    let pattern = Pattern {
                         words: &words,
                         at: 0,
                         env: &mut scope,
                     };
-                    pattern.any(&value);
-                    if pattern.at != words.len() {
-                        return Err(format!("the pattern {} could not be read", words.join(" ")));
-                    }
+                    pattern.read(&value)?;
                     if arm.children.len() == 5 {
-                        self.expression(source, arm.children[2], &mut scope)?;
+                        let guard = self.expression(source, arm.children[2], &mut scope)?;
+                        self.forget(&[guard], "a guard")?;
                     }
                     let body =
                         self.expression(source, *arm.children.last().unwrap(), &mut scope)?;
@@ -521,12 +552,13 @@ impl Check<'_> {
                 let items = self.expression(source, children[3], env)?;
                 let mut scope = env.clone();
                 scope.insert(source.text(children[1]).into(), inside(&items));
-                self.expression(source, children[4], &mut scope)?;
-                V::Unknown
+                let body = self.expression(source, children[4], &mut scope)?;
+                self.forget(&[body], "a loop")?
             }
             NodeKind::Suite => {
                 let mut result = V::Unknown;
                 for &child in children {
+                    self.forget(&[result], "a statement")?;
                     result = self.expression(source, child, env)?;
                 }
                 result
@@ -630,74 +662,128 @@ impl Pattern<'_> {
         found
     }
 
-    fn any(&mut self, v: &V) {
-        self.one(v);
-        while self.eat("|") {
-            self.one(v);
-        }
+    fn word(&mut self) -> Option<&str> {
+        let word = self.words.get(self.at).copied();
+        self.at += 1;
+        word
     }
 
-    fn one(&mut self, v: &V) {
-        let Some(&word) = self.words.get(self.at) else {
-            return;
-        };
-        self.at += 1;
+    /// Bind the names of the whole pattern. Anything unexpected is an error,
+    /// since a token read wrongly would shift the parts after it.
+    fn read(mut self, v: &V) -> Result<(), String> {
+        if self.any(v).is_none() || self.at != self.words.len() {
+            return Err(format!(
+                "the pattern {} could not be read",
+                self.words.join(" ")
+            ));
+        }
+        Ok(())
+    }
+
+    fn any(&mut self, v: &V) -> Option<()> {
+        self.one(v)?;
+        while self.eat("|") {
+            self.one(v)?;
+        }
+        Some(())
+    }
+
+    fn literal(&mut self) -> Option<()> {
+        self.eat("-");
+        self.word()?
+            .starts_with(|c: char| c.is_ascii_digit() || matches!(c, '"' | '\''))
+            .then_some(())
+    }
+
+    fn one(&mut self, v: &V) -> Option<()> {
+        let word = *self.words.get(self.at)?;
         match word {
-            "(" => self.items(")", |i| field(v, &i.to_string())),
+            "(" => {
+                self.at += 1;
+                self.items(")", |i| field(v, &i.to_string()))
+            }
             "[" => {
-                while !self.eat("]") && self.at < self.words.len() {
-                    if self.eat("..") {
-                        // The rest is no larger than a list with an item.
-                        let first = self.words[..self.at - 1].last() == Some(&"[");
-                        let rest = match v {
-                            V::Part(parts) if !first => {
-                                V::Part(parts.keys().map(|&i| (i, true)).collect())
-                            }
-                            v => v.clone(),
-                        };
-                        self.one(&rest);
-                    } else {
-                        self.any(&inside(v));
-                    }
-                    self.eat(",");
-                }
+                self.at += 1;
+                self.list(v)
             }
             "⟨" => {
-                while !self.eat("⟩") && self.at < self.words.len() {
-                    let label = self.words[self.at];
+                self.at += 1;
+                while !self.eat("⟩") {
+                    let label = *self.words.get(self.at)?;
                     self.at += 1;
-                    if self.eat(":") {
-                        self.any(&field(v, label));
+                    if !self.eat(":") {
+                        return None;
                     }
-                    self.eat("∥");
+                    self.any(&field(v, label))?;
+                    if !self.eat("∥") && self.words.get(self.at) != Some(&"⟩") {
+                        return None;
+                    }
                 }
+                Some(())
             }
-            "-" => self.at += 1,
+            "_" => {
+                self.at += 1;
+                Some(())
+            }
             _ if source::identifier(word) => {
+                self.at += 1;
                 let mut name = word;
                 while self.eat(".") {
-                    name = self.words.get(self.at).copied().unwrap_or("");
+                    name = *self.words.get(self.at)?;
                     self.at += 1;
                 }
                 if name.starts_with(char::is_uppercase) {
                     if self.eat("(") {
-                        self.items(")", |i| payload(v, i));
+                        self.items(")", |i| payload(v, i))?;
                     }
                 } else if !matches!(name, "true" | "false") {
                     self.env.insert(name.into(), v.clone());
                 }
+                Some(())
             }
-            _ => {}
+            _ => {
+                self.literal()?;
+                if self.eat("..") || self.eat("..=") {
+                    self.literal()?;
+                }
+                Some(())
+            }
         }
     }
 
-    fn items(&mut self, close: &str, part: impl Fn(usize) -> V) {
-        let mut index = 0;
-        while !self.eat(close) && self.at < self.words.len() {
-            self.any(&part(index));
-            index += 1;
-            self.eat(",");
+    fn list(&mut self, v: &V) -> Option<()> {
+        let mut first = true;
+        while !self.eat("]") {
+            if self.eat("..") {
+                // The rest is no larger than a list with an item before it.
+                let rest = match v {
+                    V::Part(parts) if !first => V::Part(parts.keys().map(|&i| (i, true)).collect()),
+                    v => v.clone(),
+                };
+                if !matches!(self.words.get(self.at), Some(&("," | "]"))) {
+                    self.one(&rest)?;
+                }
+            } else {
+                self.any(&inside(v))?;
+            }
+            first = false;
+            self.comma("]")?;
         }
+        Some(())
+    }
+
+    fn items(&mut self, close: &str, part: impl Fn(usize) -> V) -> Option<()> {
+        let mut index = 0;
+        while !self.eat(close) {
+            self.any(&part(index))?;
+            index += 1;
+            self.comma(close)?;
+        }
+        Some(())
+    }
+
+    fn comma(&mut self, close: &str) -> Option<()> {
+        (self.eat(",") || self.words.get(self.at) == Some(&close)).then_some(())
     }
 }
 
@@ -804,15 +890,14 @@ pub(super) fn judge(project: &Project, file: &Resolved, text: &str) -> Vec<Verdi
                 seen: BTreeSet::new(),
                 steps: 0,
                 depth: 0,
+                early: V::Never,
             };
-            let started = std::time::Instant::now();
             let result = check.run(&source);
             Verdict {
                 group: group.into_iter().collect(),
                 refused: result.err(),
                 calls: check.calls.len(),
                 steps: check.steps,
-                time: started.elapsed(),
             }
         })
         .collect()
@@ -821,18 +906,30 @@ pub(super) fn judge(project: &Project, file: &Resolved, text: &str) -> Vec<Verdi
 impl Check<'_> {
     fn run(&mut self, source: &Rc<Source>) -> Result<(), String> {
         for name in self.group.clone() {
-            let (parameters, body) = source.functions.get(&name).ok_or("missing body")?;
+            let known = source.functions.get(&name);
+            let (parameters, body) =
+                known.ok_or_else(|| format!("{name} does not name its parameters"))?;
             let mut env = parameters
                 .iter()
                 .enumerate()
                 .map(|(i, p)| (p.clone(), V::Part([(i, false)].into())))
                 .collect();
             self.caller = name.clone();
+            self.early = V::Never;
             let result = self.expression(source, *body, &mut env)?;
-            self.forget(&[result], "its caller as a result")?;
-            let span = source.nodes[*body].span.clone();
-            for (at, (_, target)) in source.sites.range(span) {
-                if self.recursive(target) && !self.seen.contains(at) {
+            let early = std::mem::replace(&mut self.early, V::Never);
+            self.forget(&[result, early], "its caller as a result")?;
+            // References include those in contracts, which are not followed.
+            let body = source.nodes[*body].span.clone();
+            for reference in &self.file.references[&name] {
+                let at = source.starts[reference.site.line] + reference.site.start;
+                if !self.recursive(&reference.target) {
+                    continue;
+                }
+                if !body.contains(&at) {
+                    return Err(format!("the contract of {name} calls back to it"));
+                }
+                if !self.seen.contains(&at) {
                     return Err(format!("a recursive call in {name} was not reached"));
                 }
             }
@@ -841,4 +938,57 @@ impl Check<'_> {
     }
 }
 
+#[cfg(test)]
 mod tests;
+
+impl Project {
+    /// Allow the module's recursive groups if every one is known to finish.
+    pub(super) fn admit_recursion(
+        &self,
+        file: &mut Resolved,
+        text: &str,
+        cycle: &str,
+    ) -> Result<(), String> {
+        let verdicts = judge(self, file, text);
+        #[cfg(test)]
+        LAST.set(verdicts.clone());
+        // A cycle of type aliases has no recursive functions.
+        if verdicts.is_empty() {
+            return Err(cycle.into());
+        }
+        for verdict in &verdicts {
+            if let Some(why) = &verdict.refused {
+                return Err(format!(
+                    "{why}; each recursive call needs a smaller part of an argument, such as a pattern gives; {cycle}"
+                ));
+            }
+            for name in &verdict.group {
+                let def = file
+                    .module
+                    .definitions
+                    .iter()
+                    .find(|d| d.name.text == *name);
+                let def = def.ok_or("missing recursive function")?;
+                let need = if def.signature_parts().is_none() {
+                    "a signature"
+                } else if def.takes_function()
+                    || def.signature.iter().any(|p| symbolic::explicit(&p.text))
+                {
+                    "parameters with concrete types that are not functions"
+                } else {
+                    continue;
+                };
+                return Err(format!(
+                    "{}: '{name}' calls itself, so it needs {need}",
+                    super::resolve::location(&file.module.file, &def.name)
+                ));
+            }
+        }
+        file.recursive = verdicts
+            .into_iter()
+            .map(|verdict| verdict.group.into_iter().collect())
+            .collect();
+        // Any cycle left is one of type aliases.
+        file.dependency_order().map(|_| ())
+    }
+}

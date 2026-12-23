@@ -13,7 +13,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -86,6 +86,9 @@ pub struct MutationReport {
     pub excluded_properties: usize,
     pub operator_fuel_per_execution: usize,
     pub counts: MutationCounts,
+    /// Reached functions that call themselves, which are never changed.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub unchanged: BTreeSet<String>,
     pub mutants: Vec<MutationResult>,
 }
 
@@ -138,6 +141,7 @@ impl NativeSuite {
         let root = &self.project.workspace.root;
         let mut sites = BTreeMap::new();
         let mut baseline_cases = 0;
+        let mut unchanged = BTreeSet::new();
         let mut value_tests = BTreeMap::new();
         for (case_index, case) in self.cases.iter().enumerate() {
             let property = matches!(case.id.declaration, TestDeclarationId::Property(_));
@@ -201,6 +205,7 @@ impl NativeSuite {
                 Err(detail) => return baseline(detail),
             };
             baseline_cases += 1;
+            unchanged.extend(test.plan.recursive_functions().map(str::to_owned));
             for (step, original, span) in test.plan.operators(false) {
                 if original.arithmetic() && native.is_some() {
                     continue;
@@ -254,6 +259,7 @@ impl NativeSuite {
             excluded_properties: self.cases.len() - baseline_cases,
             operator_fuel_per_execution: super::CASE_FUEL,
             counts,
+            unchanged,
             mutants,
         })
     }

@@ -266,6 +266,7 @@ impl Plan {
         let captures: std::collections::BTreeSet<_> =
             super::streams::captures(body, &self.steps[body.steps.clone()]).collect();
         let values = &run.values;
+        let depth = run.depth;
         let chunks = crate::parallel::Workers::available().map_chunks(items, |_, chunk| {
             let mut worker = Evaluation {
                 inputs,
@@ -278,6 +279,7 @@ impl Plan {
                 worker: true,
                 meter: Default::default(),
                 fold_indexes: Default::default(),
+                depth,
                 tasks: Default::default(),
                 task_checkpoint: None,
             };

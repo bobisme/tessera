@@ -408,6 +408,7 @@ impl Plan {
             worker: false,
             meter: Default::default(),
             fold_indexes: Default::default(),
+            depth: 0,
         }
     }
 }

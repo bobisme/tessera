@@ -47,6 +47,9 @@ pub struct Resolved {
     pub bindings: BTreeMap<String, Binding>,
     pub references: BTreeMap<String, Vec<Reference>>,
     pub effects: BTreeMap<String, super::EffectSummary>,
+    /// Groups of functions that call each other, all known to finish.
+    #[serde(skip)]
+    pub(super) recursive: Vec<std::collections::BTreeSet<String>>,
     #[serde(skip)]
     pub(super) codecs: BTreeMap<String, super::codec::Schema>,
     pub warnings: Vec<Warning>,
@@ -133,7 +136,11 @@ pub(super) fn location(file: &Path, at: &Fragment) -> String {
 impl Resolved {
     // Module imports already form a DAG, so every remaining cycle is local.
     // Traverse even unused definitions, with an explicit stack for long chains.
-    fn dependency_order(&self) -> Result<Vec<&str>, String> {
+    pub(super) fn is_recursive(&self, name: &str) -> bool {
+        self.recursive.iter().any(|group| group.contains(name))
+    }
+
+    pub(super) fn dependency_order(&self) -> Result<Vec<&str>, String> {
         let mut done = std::collections::BTreeSet::new();
         let mut order = Vec::new();
         let file = &self.module.file;
@@ -161,6 +168,9 @@ impl Resolved {
                     continue;
                 }
                 if let Some(&start) = active.get(callee) {
+                    if self.is_recursive(callee) {
+                        continue;
+                    }
                     let mut cycle = stack[start..]
                         .iter()
                         .map(|(name, index)| {
@@ -796,6 +806,7 @@ impl Project {
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
             effects: BTreeMap::new(),
+            recursive: vec![],
             codecs: BTreeMap::new(),
             warnings: vec![],
         };
@@ -864,6 +875,7 @@ impl Project {
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
             effects: BTreeMap::new(),
+            recursive: vec![],
             codecs: BTreeMap::new(),
             warnings: prelude_warnings(&production),
         };
@@ -988,9 +1000,8 @@ impl Project {
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
-        #[cfg(test)]
-        if resolved.dependency_order().is_err() {
-            super::descent::LAST.set(super::descent::judge(self, &resolved, &production));
+        if let Err(cycle) = resolved.dependency_order() {
+            self.admit_recursion(&mut resolved, &production, &cycle)?;
         }
         resolved.effects =
             self.infer_effects(&resolved, &production, resolved.dependency_order()?)?;

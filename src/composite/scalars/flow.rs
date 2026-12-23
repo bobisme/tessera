@@ -294,6 +294,7 @@ pub(super) fn operands(step: &Step) -> impl Iterator<Item = usize> + '_ {
         | ScalarOp::Product(..)
         | ScalarOp::Construct(..)
         | ScalarOp::ArrayCall(..)
+        | ScalarOp::Recurse(..)
         | ScalarOp::Interpolate(_)
         | ScalarOp::Sum(Sum::None) => None,
         ScalarOp::Host(op, _) if op.arity() == 0 => None,

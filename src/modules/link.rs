@@ -4,13 +4,14 @@ use super::variants::LinkedTypes;
 use super::{
     Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
 };
-use crate::composite::scalars;
+use crate::composite::scalars::{self, recursion::Function};
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 struct LinkedOrigin {
@@ -1194,11 +1195,72 @@ impl Project {
     pub(super) fn lower_mode(
         &self,
         start: Target,
+        reachable: BTreeSet<Target>,
+        check_helpers: bool,
+        completions: bool,
+        ranked_entry: bool,
+        test: Option<&super::test_link::TestEntry<'_>>,
+    ) -> Result<Linked, String> {
+        let mut recursive = BTreeMap::new();
+        let mut linked = self.lower_group(
+            start,
+            reachable,
+            check_helpers,
+            completions,
+            ranked_entry,
+            test,
+            &mut recursive,
+        )?;
+        if let Some(types) = &mut linked.linked_types {
+            types.owned = recursive.into_values().collect();
+        }
+        Ok(linked)
+    }
+
+    pub(super) fn is_recursive(&self, target: &Target) -> bool {
+        self.files
+            .get(&target.module)
+            .zip(target.definition.as_ref())
+            .is_some_and(|(file, name)| file.is_recursive(name))
+    }
+
+    /// Compile a recursive function once, as an entry of its own.
+    fn recursive_function(
+        &self,
+        target: &Target,
+        result: &str,
+        recursive: &mut BTreeMap<Target, Arc<Function>>,
+    ) -> Result<Arc<Function>, String> {
+        if let Some(function) = recursive.get(target) {
+            return Ok(function.clone());
+        }
+        let name = target.definition.as_deref().unwrap_or_default();
+        let function = Arc::new(Function::new(name, result.into()));
+        recursive.insert(target.clone(), function.clone());
+        let reachable = self.reachable(target);
+        let linked = self.lower_group(
+            target.clone(),
+            reachable,
+            false,
+            false,
+            false,
+            None,
+            recursive,
+        )?;
+        function.compile(linked)?;
+        Ok(function)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_group(
+        &self,
+        start: Target,
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
         completions: bool,
         ranked_entry: bool,
         test: Option<&super::test_link::TestEntry<'_>>,
+        recursive: &mut BTreeMap<Target, Arc<Function>>,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
         let names = self.nominal_names();
@@ -1257,6 +1319,17 @@ impl Project {
                 || has_scalar_signature(main, repetition || record_update));
         let linked_scalar = classified || scalar_signature && repetition;
         let scalar_record_update = scalar_signature && record_update;
+        if (!scalar_signature || completions)
+            && let Some(target) = reachable.iter().find(|target| self.is_recursive(target))
+        {
+            let name = &signatures[target].name;
+            return Err(format!(
+                "{}:{}: '{}' calls itself, which is not supported for this entry",
+                target.module.display(),
+                name.line + 1,
+                name.text
+            ));
+        }
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = ranked_entry
             || !scalar_signature
@@ -1436,7 +1509,25 @@ impl Project {
                 .filter(|(target, _)| signatures[*target].has_scalar_contract())
                 .map(|(_, id)| id.clone())
                 .collect();
+            for target in order.iter().filter(|target| self.is_recursive(target)) {
+                let (input, result) = signatures[target]
+                    .signature_parts()
+                    .ok_or("missing recursive signature")?;
+                let helper = scalar_helper(
+                    &target.module,
+                    &signatures[target],
+                    &input,
+                    result,
+                    &types.names,
+                )?;
+                let function = self.recursive_function(target, &helper.result.text, recursive)?;
+                types.recursive.insert(ids[target].clone(), function);
+                types.helpers.insert(ids[target].clone(), helper);
+            }
             for target in order.iter().filter(|target| Some(*target) != order.last()) {
+                if self.is_recursive(target) {
+                    continue;
+                }
                 if host_op(target).is_some() {
                     continue;
                 }
@@ -1606,6 +1697,7 @@ impl Project {
                     .linked_types
                     .as_ref()
                     .is_some_and(|types| types.arrays.contains_key(&ids[target]))
+                || Some(target) != order.last() && self.is_recursive(target)
             {
                 continue;
             }

@@ -25,10 +25,33 @@ Times are from one run on a busy machine.
 - `slice(1, length(xs), xs)`, which may be the whole list. The pattern `[_, ..rest]` works.
 - A recursive function that is stored, returned or passed to an unknown function.
 
+## Step two: real calls
+
+Each recursive function is compiled once, as an entry of its own, and called with checked arguments (`src/composite/scalars/recursion.rs`). JxPath-4, JxPath-10 and luigi-6 now pass their tests as the porting agents wrote them. JxPath-8 is accepted by the check but still refused, because it passes a function through its own calls (bn-zxb3j).
+
+Chains 9,999 calls deep run. The 10,001st call fails with a resource limit.
+
+## Independent review
+
+A reviewer who did not write the check attacked the first version (`cb95aeaa`) and found nine programs that it accepted but that can call themselves forever. Recursion was still refused everywhere at that point. There were five faults:
+
+1. `[_, ..]` without a name swallowed the closing bracket, so later parts were read as items of the list.
+2. A range such as `0..9` in a pattern shifted the parts after it.
+3. The early return of `?` was ignored, so an `Err` could carry the whole value back.
+4. Calls in `requires` and `ensures` were not examined.
+5. In a function without named parameters, a bare function name can be a call with the unnamed input.
+
+The pattern reader now refuses anything it cannot account for exactly. Early returns are joined to the result. Calls back from a contract, and recursive functions without named parameters, are refused. All nine programs are tests. The reviewer also compared the size-change step with a full closure on 20,000 random call sets and found no disagreement; that is a test too.
+
+A second round, on the fixed check with real calls, found one more: a function captured by a lambda and used only inside an f-string was missed. It also crashed the process in two ways, with `parMap` workers that started deep and with very large function bodies. All three are fixed and tested. Each thread now measures the stack it has used. Values matched separate Python versions in 3,720 random cases, and no effect got in. The fixes from this second round have been tested but not reviewed again.
+
+If a fault remains, a function that never finishes stops at the depth limit.
+
 ## Limits
 
-- The module is compiled only for tests. Recursion is still refused everywhere.
+- Recursion over a list keeps every copied tail: 9,999 items took 2.5 GB in the review.
+- Step one compiled the module only for tests. Step two uses it to admit recursive functions.
 - The first four sources were written by the porting agents and the reviewer. The two Gson files are reduced ports, written for this check by its author and not run.
 - Functions from other user modules count as unknown for now. Only the standard library is followed.
-- The argument that accepted functions finish is informal, and nobody else has reviewed it. Tests cover 9 accepted and 11 refused shapes besides these cases.
+- The argument that accepted functions finish is informal. The review below tests it, and does not prove it.
 - Finishing is not the same as fitting on the stack. Deep values need a depth limit with a clear error.

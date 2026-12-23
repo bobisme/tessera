@@ -64,6 +64,7 @@ pub(crate) mod patterns;
 pub(crate) mod polymorphism;
 mod process;
 mod random;
+pub(crate) mod recursion;
 pub(crate) use random::RandomOp;
 mod refinements;
 mod repetition;
@@ -925,6 +926,7 @@ pub(crate) enum ScalarOp {
         scope: usize,
     },
     ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
+    Recurse(recursion::Callee, Vec<usize>),
     Sum(Sum),
     Stream(StreamOp),
     Boundary(Block),
@@ -1152,6 +1154,7 @@ impl ScalarOp {
             Self::Collection(elements)
             | Self::Product(_, elements)
             | Self::ArrayCall(_, elements)
+            | Self::Recurse(_, elements)
             | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
             Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
@@ -1247,6 +1250,8 @@ impl ScalarOp {
                     .expect("collection operand")
             }
             Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
+            Self::Recurse(ref callee, _) => Kind::parse_at(&callee.result, 0, names)
+                .ok_or_else(|| format!("unsupported scalar type '{}'", callee.result))?,
             Self::Ascribe(ref ty, _) => {
                 let expected = Kind::parse_at(ty, 0, names)
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
@@ -1562,6 +1567,7 @@ impl ScalarOp {
             Self::ReadUpTo { .. } => "readUpTo",
             Self::Elementwise(op, _) => op.name(),
             Self::ArrayCall(..) => "array_call",
+            Self::Recurse(..) => "recursive call",
             Self::Sum(op) => op.name(),
             Self::Stream(op) => op.name(),
             Self::Boundary(_) => "result boundary",
@@ -1671,6 +1677,8 @@ pub(crate) struct Plan {
     lints: Vec<String>,
     /// First step of a benchmark's measured expression.
     measured: Option<usize>,
+    /// Every recursive function reached, unless this plan is one itself.
+    recursive: Vec<std::sync::Arc<recursion::Function>>,
 }
 
 struct ScalarRust<'a, 'b> {
@@ -1722,6 +1730,8 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     worker: bool,
     meter: limits::Meter,
     fold_indexes: data_plan::sorted_folds::Indexes,
+    /// Open calls to recursive functions.
+    depth: usize,
 }
 
 impl Evaluation<'_, '_, '_> {
@@ -2302,6 +2312,7 @@ impl Plan {
                     | ScalarOp::Product(..)
                     | ScalarOp::Construct(..)
                     | ScalarOp::ArrayCall(..)
+                    | ScalarOp::Recurse(..)
                     | ScalarOp::Sum(Sum::None)
             ) {
                 consumed[src] = true;
@@ -2781,6 +2792,7 @@ impl Plan {
             folds,
             lints,
             measured,
+            recursive: linked.owned.clone(),
         };
         affine::check(&plan, linked)?;
         if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
@@ -3059,6 +3071,12 @@ impl Plan {
                     }
                     ScalarOp::ArrayCall(call, args) => {
                         write!(text, " = array call {}", call.name()).unwrap();
+                        for arg in args {
+                            write!(text, " %{arg}").unwrap();
+                        }
+                    }
+                    ScalarOp::Recurse(callee, args) => {
+                        write!(text, " = recursive call {}", callee.name).unwrap();
                         for arg in args {
                             write!(text, " %{arg}").unwrap();
                         }
@@ -3368,6 +3386,10 @@ impl Plan {
                         )
                         .into()
                     });
+            }
+            ScalarOp::Recurse(callee, args) => {
+                let args: Vec<_> = args.iter().map(|&id| values[id].clone()).collect();
+                return callee.call(&args, run, step);
             }
             ScalarOp::Collection(elements) => collections::literal(
                 elements.iter().map(|&id| values[id].clone()).collect(),
@@ -4379,6 +4401,7 @@ impl Plan {
             worker: false,
             meter,
             fold_indexes: Default::default(),
+            depth: 0,
         };
         if RECORD {
             record(ScalarEvent::Entry(Progress::Enter(None)));
@@ -4902,6 +4925,7 @@ impl Plan {
                 ScalarOp::Task(..) | ScalarOp::TaskGroup(_) | ScalarOp::Channel(..)
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
+                | ScalarOp::Recurse(..)
                 | ScalarOp::LoopInput { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -5042,6 +5066,17 @@ Ok(started.elapsed().as_nanos() as u64)
         let ordered = packages.is_some();
         let host_types = ordered || durable.is_some();
         let structured = ordered && self.native_tasks();
+        if let Some(ScalarOp::Recurse(callee, _)) = self
+            .steps
+            .iter()
+            .map(|step| &step.op)
+            .find(|op| matches!(op, ScalarOp::Recurse(..)))
+        {
+            return Err(format!(
+                "'{}' calls itself, and native builds do not support that yet; use tessera run",
+                callee.name
+            ));
+        }
         if let Some(step) = self.steps.iter().find(|step| {
             matches!(
                 step.op,

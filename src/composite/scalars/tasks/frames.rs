@@ -641,6 +641,7 @@ pub(in crate::composite::scalars) fn step_reads(step: &Step) -> impl Iterator<It
             | ScalarOp::Product(..)
             | ScalarOp::Construct(..)
             | ScalarOp::ArrayCall(..)
+            | ScalarOp::Recurse(..)
             | ScalarOp::Interpolate(_)
             | ScalarOp::Sum(super::super::Sum::None)
             | ScalarOp::Task(TaskOp::Yield | TaskOp::Scope, _)

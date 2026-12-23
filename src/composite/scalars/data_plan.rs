@@ -209,7 +209,10 @@ impl Plan {
             || !matches!(self.ordering.as_ref()?.after(derive), super::order::After::Success(slot) if slot == map + 1)
             || self.steps[body.steps.clone()].iter().any(|step| {
                 step.op.effect().is_some()
-                    || matches!(step.op, ScalarOp::Stream(_) | ScalarOp::ArrayCall(..))
+                    || matches!(
+                        step.op,
+                        ScalarOp::Stream(_) | ScalarOp::ArrayCall(..) | ScalarOp::Recurse(..)
+                    )
             })
         {
             return None;

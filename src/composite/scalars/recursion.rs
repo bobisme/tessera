@@ -1,0 +1,266 @@
+//! Calls to recursive functions (bn-v1klh).
+//!
+//! Other calls are expanded in place. A recursive function is compiled once,
+//! as an entry of its own, and called with checked arguments. Only groups that
+//! `modules::descent` accepts get here, so every call finishes unless it
+//! reaches the depth limit.
+use super::{Evaluation, Exit, Plan, Scalar, Step, product_value};
+use crate::{ExecutionFailure, ExecutionLimits, FailureClass, modules::Linked};
+use std::{
+    cell::Cell,
+    sync::{Arc, OnceLock, Weak},
+};
+
+/// Calls that may be open at once.
+pub(crate) const MAX_DEPTH: usize = 10_000;
+/// Stack that recursion may use on an ordinary thread before it moves to one
+/// with a larger stack. Such threads have at least 2 MB.
+const SMALL: usize = 128 << 10;
+/// Address space only. The system supplies pages as they are used.
+const STACK: usize = 1 << 30;
+/// Left for the work between two checks.
+const RESERVE: usize = 64 << 20;
+
+thread_local! {
+    /// The highest stack address seen, and whether the stack is a large one.
+    static THREAD: Cell<(usize, bool)> = const { Cell::new((0, false)) };
+}
+
+enum Room {
+    Here,
+    Move,
+    None,
+}
+
+/// Where the next call can run. Stacks grow down on every supported target.
+fn room() -> Room {
+    let marker = 0u8;
+    let here = std::hint::black_box(&raw const marker).addr();
+    let (top, large) = THREAD.get();
+    let top = top.max(here);
+    THREAD.set((top, large));
+    match (top - here, large) {
+        (used, false) if used > SMALL => Room::Move,
+        (used, true) if used > STACK - RESERVE => Room::None,
+        _ => Room::Here,
+    }
+}
+
+pub(crate) struct Function {
+    pub name: String,
+    /// The declared result type.
+    pub result: String,
+    body: OnceLock<Body>,
+}
+
+struct Body {
+    linked: Linked,
+    plan: Plan,
+    optimize: bool,
+}
+
+/// One function of a recursive group. The outermost plan owns the group, and
+/// calls inside it must not keep it alive.
+#[derive(Clone)]
+pub(crate) struct Callee {
+    pub name: String,
+    pub result: String,
+    function: Weak<Function>,
+}
+
+impl std::fmt::Debug for Callee {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Callee").field(&self.name).finish()
+    }
+}
+
+impl std::fmt::Debug for Function {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Function").field(&self.name).finish()
+    }
+}
+
+impl Function {
+    pub fn new(name: &str, result: String) -> Self {
+        Self {
+            name: name.into(),
+            result,
+            body: OnceLock::new(),
+        }
+    }
+
+    pub fn callee(self: &Arc<Self>) -> Callee {
+        Callee {
+            name: self.name.clone(),
+            result: self.result.clone(),
+            function: Arc::downgrade(self),
+        }
+    }
+
+    pub fn compile(&self, linked: Linked) -> Result<(), String> {
+        let plan = linked.function_plan().map_err(|e| linked.diagnostic(e))?;
+        let optimize = plan
+            .optimization_refusal(None, ExecutionLimits::default(), false)
+            .is_none();
+        let body = Body {
+            linked,
+            plan,
+            optimize,
+        };
+        if self.body.set(body).is_err() {
+            unreachable!("a recursive function is compiled once");
+        }
+        Ok(())
+    }
+
+    fn body(&self) -> &Body {
+        self.body.get().expect("compiled before any call")
+    }
+
+    pub(super) fn plan(&self) -> &Plan {
+        &self.body().plan
+    }
+
+    pub(super) fn check_execution_limits(
+        &self,
+        limits: ExecutionLimits,
+    ) -> Result<(), ExecutionFailure> {
+        let Body { linked, plan, .. } = self.body();
+        plan.check_execution_limits(limits)
+            .map_err(|failure| linked.remap_execution_failure(failure))
+    }
+
+    fn run(
+        &self,
+        args: &[Scalar],
+        meter: super::limits::Meter,
+        caller: Caller,
+    ) -> (super::limits::Meter, Result<Scalar, ExecutionFailure>) {
+        let Body {
+            linked,
+            plan,
+            optimize,
+        } = self.body();
+        let mut values = Vec::with_capacity(plan.slots.len());
+        values.resize_with(plan.slots.len(), || Scalar::Unit);
+        values[0] = args.first().cloned().unwrap_or(Scalar::Unit);
+        let mut run = Evaluation {
+            inputs: args,
+            values,
+            warnings: vec![],
+            output: None,
+            provider: None,
+            reference: caller.reference,
+            optimize: caller.optimize && *optimize,
+            tasks: Default::default(),
+            task_checkpoint: None,
+            worker: caller.worker,
+            meter,
+            fold_indexes: Default::default(),
+            depth: caller.depth + 1,
+        };
+        let result = match plan.evaluate_steps::<false>(0..plan.steps.len(), &mut run, &mut |_| {})
+        {
+            Ok(()) => Ok(product_value(
+                &plan.result_layout,
+                &|&id| Some(run.values[id].clone()),
+                |items| Scalar::Tuple(items.into()),
+                |fields| Scalar::record(fields),
+            )
+            .unwrap()),
+            Err(Exit::Return(value)) => Ok(value),
+            Err(Exit::Failure(failure)) => Err(linked.remap_execution_failure(failure)),
+            Err(_) => unreachable!("recursive functions have no effects"),
+        };
+        (run.meter, result)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Caller {
+    reference: bool,
+    optimize: bool,
+    worker: bool,
+    depth: usize,
+}
+
+impl Callee {
+    pub(super) fn call(
+        &self,
+        args: &[Scalar],
+        run: &mut Evaluation<'_, '_, '_>,
+        step: &Step,
+    ) -> Result<Scalar, Exit> {
+        let function = self.function.upgrade().expect("the outer plan owns it");
+        let fail = |message: String| {
+            let mut failure =
+                ExecutionFailure::new(FailureClass::ResourceLimit, "call_depth", message);
+            failure.declaration = step.origin.clone().map(Box::new);
+            failure.call = step.call.clone().map(Box::new);
+            failure
+        };
+        if run.depth >= MAX_DEPTH {
+            let message = format!("{} calls itself more than {MAX_DEPTH} deep", self.name);
+            return Err(fail(message)
+                .with_counts("call_depth", run.depth + 1, MAX_DEPTH)
+                .into());
+        }
+        let place = room();
+        if matches!(place, Room::None) {
+            let message = format!(
+                "{} needs too much stack, {} calls deep",
+                self.name, run.depth
+            );
+            return Err(fail(message).into());
+        }
+        run.meter.enter_call(step, function.plan().slots.len())?;
+        let meter = std::mem::take(&mut run.meter);
+        let caller = Caller {
+            reference: run.reference,
+            optimize: run.optimize,
+            worker: run.worker,
+            depth: run.depth,
+        };
+        let (meter, result) = if matches!(place, Room::Move) {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .name("recursion".into())
+                    .stack_size(STACK)
+                    .spawn_scoped(scope, || {
+                        THREAD.set((0, true));
+                        // Start measuring at the top of this stack.
+                        room();
+                        function.run(args, meter, caller)
+                    })
+                    .map(|thread| {
+                        thread
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
+                    .map_err(|e| fail(format!("no stack for deeper calls: {e}")))
+            })?
+        } else {
+            function.run(args, meter, caller)
+        };
+        run.meter = meter;
+        // Only the outermost call is named. A chain of thousands helps nobody.
+        result.map_err(|failure| {
+            if caller.depth > 0 {
+                return failure.into();
+            }
+            crate::composite::arrays::ArrayCall::at_scalar_call(
+                failure,
+                step.origin.clone(),
+                step.call.clone(),
+            )
+            .into()
+        })
+    }
+}
+
+impl Plan {
+    /// Recursive functions reached from this plan. Their steps are not in it.
+    pub(crate) fn recursive_functions(&self) -> impl Iterator<Item = &str> {
+        self.recursive.iter().map(|function| function.name.as_str())
+    }
+}
