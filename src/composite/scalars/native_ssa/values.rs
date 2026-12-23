@@ -85,6 +85,7 @@ pub(super) enum Operation<'a> {
     Bytes(byte_values::Operation),
     Sort(sorting::Sort),
     Elementwise(elementwise::Elementwise),
+    RuneIds(rune_ids::RuneIds),
     Matrix(matrices::Operation<'a>),
 }
 
@@ -548,6 +549,9 @@ pub(super) fn operation<'a>(
             .map_err(|why| refuse(&why))?;
             if let Some(each) = each {
                 return Ok(Some(Operation::Elementwise(each)));
+            }
+            if let Some(ids) = rune_ids::operation(plan, step, origin, module, contracts)? {
+                return Ok(Some(Operation::RuneIds(ids)));
             }
             let op = byte_values::operation(plan, step, origin, module, contracts)?;
             return Ok(op.map(Operation::Bytes));

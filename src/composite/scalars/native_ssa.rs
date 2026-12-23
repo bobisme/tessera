@@ -30,6 +30,7 @@ mod matrices;
 pub(super) mod parts;
 pub(super) mod readers;
 mod rows;
+mod rune_ids;
 mod sequence;
 mod sorting;
 mod tables;

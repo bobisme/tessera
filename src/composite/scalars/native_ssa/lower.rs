@@ -27,6 +27,7 @@ pub(super) use joins::MISS_HOLDS;
 mod matrices;
 mod moves;
 mod rows;
+mod rune_ids;
 mod sequences;
 mod sorting;
 mod table;

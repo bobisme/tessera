@@ -1,0 +1,6 @@
+use std.text (NumberError, parseInt, parseIntBase)
+
+type Read ← ⟨decimal: Result Int NumberError ∥ hexadecimal: Result Int NumberError⟩
+
+main(texts) : Seq String → Seq Read ←
+  map(x ↦ ⟨decimal: parseInt(x) ∥ hexadecimal: parseIntBase(x, 16)⟩, texts)

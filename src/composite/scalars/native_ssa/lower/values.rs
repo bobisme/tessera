@@ -272,6 +272,7 @@ impl<'a> Lowering<'a> {
             Operation::Repeat(spec) => self.repeat(builder, block, index, spec, metadata),
             &Operation::Bytes(op) => self.byte_value(builder, block, index, op),
             &Operation::Elementwise(spec) => self.elementwise(builder, block, spec, metadata),
+            &Operation::RuneIds(spec) => self.rune_ids(builder, block, index, spec, metadata),
             &Operation::Sort(spec) => self.sort(builder, block, index, spec),
             Operation::Matrix(op) => self.matrix(builder, block, source, op, metadata),
         }
