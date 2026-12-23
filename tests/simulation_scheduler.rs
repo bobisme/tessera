@@ -325,3 +325,75 @@ fn quantum_and_budget_exhaustion_stop_at_repeatable_boundaries() {
     );
     assert_eq!(scheduler.world().now(), 0);
 }
+
+/// Two children that yield twice each beside their owner.
+fn yielding(mut scheduler: Scheduler) -> Result<Vec<Choice>, Stop> {
+    let mut turns = [0; 3];
+    loop {
+        let turn = scheduler.turn(|task, _| {
+            let turn = &mut turns[task.id.0 as usize];
+            *turn += 1;
+            Ok(match (task.id, *turn) {
+                (TaskId::ROOT, 1 | 2) => Instruction::Spawn,
+                (_, 3) => Instruction::Complete,
+                _ => Instruction::Yield,
+            })
+        })?;
+        if turn == Turn::Complete {
+            return Ok(scheduler.choices().to_vec());
+        }
+    }
+}
+
+#[test]
+fn a_prefix_continues_with_the_first_runnable_path() {
+    let config = || Config::new(11, BUDGETS);
+    let seeded = yielding(Scheduler::new(config(), quantum())).unwrap();
+    assert_eq!(seeded.len(), 9);
+    for length in 0..=seeded.len() {
+        let prefix = seeded[..length].to_vec();
+        let run = yielding(Scheduler::replay_prefix(
+            config(),
+            quantum(),
+            prefix.clone(),
+        ))
+        .unwrap();
+        assert_eq!(run[..length], prefix);
+        assert!(run[length..].iter().all(|c| c.chosen == c.runnable[0]));
+        let replay = Scheduler::replay(Config::new(99, BUDGETS), quantum(), run.clone());
+        assert_eq!(yielding(replay), Ok(run));
+    }
+}
+
+#[test]
+fn a_prefix_rejects_choices_that_the_run_does_not_offer() {
+    let run = |prefix| {
+        let scheduler = Scheduler::replay_prefix(Config::new(11, BUDGETS), quantum(), prefix);
+        let Err(Stop::Failed(error)) = yielding(scheduler) else {
+            panic!("expected a divergence");
+        };
+        error.message
+    };
+    let full = yielding(Scheduler::replay_prefix(
+        Config::new(11, BUDGETS),
+        quantum(),
+        Vec::new(),
+    ))
+    .unwrap();
+    let mut absent = full[..2].to_vec();
+    // The second child, which the owner has not spawned yet.
+    absent[1].chosen = full[2].runnable[2].clone();
+    assert_eq!(
+        run(absent),
+        "scheduler replay diverged at choice 1: recorded choice is not runnable"
+    );
+    let mut different = full[..2].to_vec();
+    different[1].runnable.pop();
+    assert!(run(different).starts_with("scheduler replay diverged at choice 1: expected runnable"));
+    let mut long = full.clone();
+    long.push(full[0].clone());
+    assert_eq!(
+        run(long),
+        "scheduler replay diverged at choice 9: quiescence with unused choices"
+    );
+}

@@ -407,6 +407,17 @@ impl World {
         }
     }
 
+    /// Follow recorded dispatch decisions, then always run the first runnable
+    /// path. To try another schedule, cut a recording after some choice and
+    /// change `chosen` in it. `task_choices` returns the whole run, which
+    /// `new_replay` accepts.
+    pub fn new_prefix(config: Config, choices: Vec<Choice>) -> Self {
+        Self {
+            task_choices: ChoiceLog::prefix(choices),
+            ..Self::new(config)
+        }
+    }
+
     /// Attach an independently authorized recorder for this world's lifetime.
     pub fn new_observed(config: Config, trace: EffectTrace) -> Self {
         Self::build(config, Some(trace))

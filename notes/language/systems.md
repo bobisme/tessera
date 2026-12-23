@@ -612,6 +612,15 @@ cleanup releases cursors without charging an event. `World::task_id(path)`
 maps a dispatched path to its run-local effect identity; IDs are assigned
 on first dispatch.
 
+`World::new_prefix` follows the choices it is given in the same strict way,
+then always runs the first runnable path. An empty prefix is allowed. The
+run records every choice, so `World::new_replay` can repeat it. To try
+another schedule, keep a recording up to some choice and change its
+`chosen` to another path in `runnable`. The rule after the prefix is not
+fair: a task that yields in a loop while it waits for a later path runs
+until the budget stops it, and the run is inconclusive.
+`Scheduler::replay_prefix` does the same for Rust drivers.
+
 Select `ProviderVersion::VirtualMonotonicV1` (`virtual-monotonic/1`) and
 grant monotonic reads and timers separately to use `std.time` with
 `std.task`. A child sleep in a resumable region parks that child. The scope admits due

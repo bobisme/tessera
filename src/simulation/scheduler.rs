@@ -96,17 +96,35 @@ pub struct Choice {
     pub chosen: SpawnPath,
 }
 
+/// How to choose among the runnable tasks.
+#[derive(Default)]
+enum Policy {
+    #[default]
+    Seeded,
+    /// Follow these choices. A run that needs more of them fails.
+    Replay(Vec<Choice>),
+    /// Follow these choices, then always take the first runnable path.
+    Prefix(Vec<Choice>),
+}
+
 #[derive(Default)]
 pub(super) struct ChoiceLog {
     records: Vec<Choice>,
-    replay: Option<Vec<Choice>>,
+    policy: Policy,
 }
 
 impl ChoiceLog {
     pub(super) fn replay(choices: Vec<Choice>) -> Self {
         Self {
             records: Vec::new(),
-            replay: Some(choices),
+            policy: Policy::Replay(choices),
+        }
+    }
+
+    pub(super) fn prefix(choices: Vec<Choice>) -> Self {
+        Self {
+            records: Vec::new(),
+            policy: Policy::Prefix(choices),
         }
     }
 
@@ -115,60 +133,77 @@ impl ChoiceLog {
     }
 
     pub(super) fn finish(&self) -> Outcome<()> {
-        if self
-            .replay
-            .as_ref()
-            .is_some_and(|expected| expected.len() > self.records.len())
-        {
-            return Err(replay_error(
-                self.records.len(),
-                "quiescence with unused choices",
-            ));
+        match &self.policy {
+            Policy::Replay(expected) | Policy::Prefix(expected)
+                if expected.len() > self.records.len() =>
+            {
+                Err(replay_error(
+                    self.records.len(),
+                    "quiescence with unused choices",
+                ))
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
+    /// Choose one of the sorted, nonempty `runnable` paths and record it.
     pub(super) fn select(&mut self, world: &mut World, runnable: Vec<SpawnPath>) -> Outcome<usize> {
         debug_assert!(runnable.windows(2).all(|pair| pair[0] < pair[1]));
-        let alternatives = u32::try_from(runnable.len())
-            .ok()
-            .and_then(NonZeroU32::new)
-            .ok_or_else(|| failure("invalid runnable task count"))?;
-        let position = self.records.len();
-        let index = u64::try_from(position).map_err(|_| failure("choice index overflow"))?;
-        let tick = world.now();
-        let selected = if let Some(replay) = &self.replay {
-            let record = replay
-                .get(position)
-                .ok_or_else(|| replay_error(position, "missing choice"))?;
-            if (record.index, record.tick) != (index, tick) {
-                return Err(replay_error(position, "different index or tick"));
-            }
-            if record.runnable != runnable {
-                return Err(replay_error(
-                    position,
-                    format!(
-                        "expected runnable {:?}, found {runnable:?}",
-                        record.runnable
-                    ),
-                ));
-            }
-            let selected = runnable
-                .binary_search(&record.chosen)
-                .map_err(|_| replay_error(position, "recorded choice is not runnable"))?;
-            world.charge_events(1)?;
-            selected
-        } else {
-            world.choose(ChoiceStream::Scheduler, index, alternatives)? as usize
-        };
+        let index =
+            u64::try_from(self.records.len()).map_err(|_| failure("choice index overflow"))?;
+        let selected = self.choose(world, index, &runnable)?;
         self.records.push(Choice {
             index,
-            tick,
+            tick: world.now(),
             chosen: runnable[selected].clone(),
             runnable,
         });
         Ok(selected)
     }
+
+    /// Apply the policy and charge one event, without recording the choice.
+    fn choose(&self, world: &mut World, index: u64, runnable: &[SpawnPath]) -> Outcome<usize> {
+        let alternatives = u32::try_from(runnable.len())
+            .ok()
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| failure("invalid runnable task count"))?;
+        let position = self.records.len();
+        let selected = match &self.policy {
+            Policy::Seeded => {
+                let choice = world.choose(ChoiceStream::Scheduler, index, alternatives)?;
+                return Ok(choice as usize);
+            }
+            Policy::Replay(choices) | Policy::Prefix(choices) if position < choices.len() => {
+                recorded(&choices[position], index, world.now(), runnable)
+                    .map_err(|detail| replay_error(position, detail))?
+            }
+            Policy::Replay(_) => return Err(replay_error(position, "missing choice")),
+            Policy::Prefix(_) => 0,
+        };
+        world.charge_events(1)?;
+        Ok(selected)
+    }
+}
+
+/// The position of a recorded choice among the paths that are runnable now.
+fn recorded(
+    record: &Choice,
+    index: u64,
+    tick: u64,
+    runnable: &[SpawnPath],
+) -> Result<usize, String> {
+    if (record.index, record.tick) != (index, tick) {
+        return Err("different index or tick".into());
+    }
+    if record.runnable != runnable {
+        return Err(format!(
+            "expected runnable {:?}, found {runnable:?}",
+            record.runnable
+        ));
+    }
+    runnable
+        .binary_search(&record.chosen)
+        .map_err(|_| "recorded choice is not runnable".into())
 }
 
 /// One ordered boundary of the Rust scheduler's replay transcript. Payload
@@ -354,6 +389,15 @@ impl Scheduler {
     pub fn replay(config: Config, quantum: NonZeroUsize, choices: Vec<Choice>) -> Self {
         Self {
             choices: ChoiceLog::replay(choices),
+            ..Self::new(config, quantum)
+        }
+    }
+
+    /// Follow recorded choices, then always run the first runnable path.
+    /// `choices` returns the whole run, which `replay` accepts.
+    pub fn replay_prefix(config: Config, quantum: NonZeroUsize, choices: Vec<Choice>) -> Self {
+        Self {
+            choices: ChoiceLog::prefix(choices),
             ..Self::new(config, quantum)
         }
     }

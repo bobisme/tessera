@@ -7,7 +7,7 @@ use tessera::{
         self, Budgets, Config, Limit, Operation, OperationOutcome, ProviderVersion,
         ReplacementFault, Stop, TaskId, World,
         files_v2::{AtomicRename, Crash, CrashInjection, CrashPoint},
-        scheduler::SpawnPath,
+        scheduler::{Choice, SpawnPath},
     },
 };
 
@@ -342,4 +342,78 @@ fn files_v2_replacement_and_recovery_keep_child_and_process_effect_ids_distinct(
         world.durable_file_bytes("checkpoint"),
         Some(b"C".as_slice())
     );
+}
+
+#[test]
+fn every_prefix_of_a_program_run_continues_and_replays() {
+    let linked = Project::load("tests/fixtures/tasks/fifo.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let config = |seed| {
+        let mut config = Config::new(seed, BUDGETS);
+        config.providers.insert(ProviderVersion::StdoutV1);
+        config
+    };
+    let grant = EffectGrants::default().stdout();
+    let run = |world: &mut World| world.run(&plan, "", false, &grant, &grant, &grant);
+    let mut seeded = World::new(config(19));
+    run(&mut seeded).unwrap();
+    let recorded = seeded.task_choices();
+
+    // Every prefix, and each one with its last choice changed.
+    let mut prefixes = vec![Vec::new()];
+    let mut changed = 0;
+    for (position, choice) in recorded.iter().enumerate() {
+        for path in &choice.runnable {
+            let mut prefix = recorded[..=position].to_vec();
+            prefix[position].chosen = path.clone();
+            changed += usize::from(*path != choice.chosen);
+            prefixes.push(prefix);
+        }
+    }
+    assert!(changed > 0);
+    for prefix in prefixes {
+        let mut world = World::new_prefix(config(3), prefix.clone());
+        let output = run(&mut world).unwrap();
+        let choices = world.task_choices();
+        assert_eq!(choices[..prefix.len()], prefix);
+        assert!(
+            choices[prefix.len()..]
+                .iter()
+                .all(|choice| choice.chosen == choice.runnable[0])
+        );
+        let mut replay = World::new_replay(config(99), choices.to_vec());
+        assert_eq!(run(&mut replay).unwrap(), output);
+        assert_eq!(replay.task_choices(), choices);
+        assert_eq!(replay.transitions(), world.transitions());
+    }
+}
+
+#[test]
+fn a_program_without_tasks_accepts_only_an_empty_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(&path, "main() : () → Int ← 1\n").unwrap();
+    let linked = Project::load(&path).unwrap().link().unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grant = EffectGrants::default();
+    let run = |prefix| {
+        let mut world = World::new_prefix(Config::new(1, BUDGETS), prefix);
+        let result = world.run(&plan, "", false, &grant, &grant, &grant);
+        assert!(world.task_choices().is_empty());
+        result
+    };
+    assert_eq!(run(Vec::new()).unwrap().0, "⟨result: 1⟩");
+    let unused = Choice {
+        index: 0,
+        tick: 0,
+        runnable: vec![SpawnPath::default()],
+        chosen: SpawnPath::default(),
+    };
+    let Err(Stop::Failed(error)) = run(vec![unused]) else {
+        panic!("expected an unused choice");
+    };
+    assert!(error.message.ends_with("quiescence with unused choices"));
 }
