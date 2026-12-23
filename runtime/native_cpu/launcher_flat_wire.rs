@@ -35,6 +35,8 @@ pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
 /// The helper that adds rows to an owner in place, and a helper that sets a
 /// text by the place of its lane.
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
+/// Text made of a sequence of runes.
+pub const FROM_RUNES_FEATURE: &str = "from-runes";
 /// Timestamp on either side of an entry.
 pub const TIMESTAMP_FEATURE: &str = "timestamp-values";
 /// Named extents of arguments, which the launcher compares and reports.

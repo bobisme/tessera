@@ -526,6 +526,9 @@ pub(super) fn operation<'a>(
                             invalid: invalid(module)?,
                         })
                     }
+                    (TextOp::FromRunes, _) if is_sequence(input) => {
+                        build(Helper::FromRunes, Type::TEXT, module, contracts)?
+                    }
                     // A set keeps the first of each item, in order.
                     (TextOp::Distinct, _)
                         if is_sequence(input) && small.is_some_and(|row| row.value.is_none()) =>

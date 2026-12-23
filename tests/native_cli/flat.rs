@@ -414,6 +414,17 @@ pub(super) fn verify(root: &Path, backend: &str, tools: &Path, build: &Build<'_>
             "main(m) : Map String (Seq Int) → String ← serializeSorted(m)\n",
             "'serializeSorted': operation is outside the native scalar subset",
         ),
+        // Unlike `[]`, these arms hold an element, which has to change.
+        (
+            "nested-empty-arm",
+            "main(k, s) : Int × String → Int ← length(if k > 2 then [[]] else [[s]])\n",
+            "every element converted to a wider element type",
+        ),
+        (
+            "none-arm",
+            "main(k, s) : Int × String → Int ← length(if k > 2 then [None()] else [Some(s)])\n",
+            "every element converted to a wider element type",
+        ),
     ] {
         let source_path = root.join(format!("{name}.tes"));
         let binary = root.join(format!("{backend}-{name}"));

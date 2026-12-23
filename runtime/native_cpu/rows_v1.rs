@@ -473,6 +473,23 @@ impl<'a> Rows<'a> {
         Some(joined)
     }
 
+    /// The Rune field of every row as UTF-8. `None` when the allocator refuses.
+    #[allow(dead_code)] // Test fixtures may leave out the only caller.
+    pub(super) fn runes(self) -> Option<Vec<u8>> {
+        let runes = (0..self.len).map(|row| {
+            char::from_u32(self.word(row, 0) as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
+        });
+        let size = runes
+            .clone()
+            .try_fold(0_usize, |size, rune| size.checked_add(rune.len_utf8()));
+        let mut text = Vec::new();
+        text.try_reserve_exact(size?).ok()?;
+        for rune in runes {
+            text.extend_from_slice(rune.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        Some(text)
+    }
+
     /// The String or word lane, or `None` outside the rows or the schema.
     pub(super) fn cell(self, row: usize, index: usize) -> Option<Cell<'a>> {
         let lane = self.lane(row, index)?;

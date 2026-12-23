@@ -332,6 +332,7 @@ fn views(step: &Step, slot: usize) -> bool {
             op,
             TextOp::Encode
                 | TextOp::ToRunes
+                | TextOp::FromRunes
                 | TextOp::RuneIds
                 | TextOp::Words
                 | TextOp::ScalarOffsets

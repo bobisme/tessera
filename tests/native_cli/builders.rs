@@ -233,6 +233,14 @@ main(s) : String → Result Bytes bytes.Error ←
         ("measured", unused, "", ""),
     ];
     bytes::older_package(root, backend, tools, "rows-grow", &programs);
+
+    let made = "main(s) : Seq Rune → String ← fromRunes(s)\n";
+    let unused = "main(s) : Seq Rune → Int ← length(s)\n";
+    let programs = [
+        ("made", made, "", "does not advertise text made of runes"),
+        ("counted", unused, "", ""),
+    ];
+    bytes::older_package(root, backend, tools, "from-runes", &programs);
 }
 
 /// Appends extend their owner in place: a million of them fit in a time that

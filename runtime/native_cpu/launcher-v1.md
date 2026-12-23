@@ -319,6 +319,9 @@ The `rows-grow` feature adds `nc_rows_grow_v1`, which adds zeroed rows to a
 sequence that it takes. `nc_rows_set_text_v1` then reads the place of its lane,
 in words, from its last two arguments.
 
+The `from-runes` feature adds `nc_rows_from_runes_v1`, which returns the text
+made of a sequence of runes as an independent owner.
+
 The `timestamp-values` feature adds tag 19 for `Timestamp`, one word that holds
 signed nanoseconds since 1970, in arguments and results.
 

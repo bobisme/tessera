@@ -38,6 +38,8 @@ pub(crate) enum Helper {
     Frequencies,
     RuneFrequencies,
     Runes,
+    /// The text made of a sequence of runes.
+    FromRunes,
     Words,
     Slice,
     Filter,
@@ -88,7 +90,7 @@ pub(crate) enum Helper {
 }
 
 impl Helper {
-    const ALL: [Self; 57] = [
+    const ALL: [Self; 58] = [
         Self::Allocate,
         Self::Copy,
         Self::Release,
@@ -104,6 +106,7 @@ impl Helper {
         Self::Frequencies,
         Self::RuneFrequencies,
         Self::Runes,
+        Self::FromRunes,
         Self::Words,
         Self::Slice,
         Self::Filter,
@@ -223,6 +226,12 @@ impl Helper {
                 BUILD,
             ),
             Self::Runes => ("nc_rows_runes_v1", &[TEXT], &[OWNER, FLAG], BUILD),
+            Self::FromRunes => (
+                "nc_rows_from_runes_v1",
+                &[LOAN],
+                &[(Type::TEXT, OWNED_TEXT), FLAG],
+                BUILD,
+            ),
             Self::Words => ("nc_rows_words_v1", &[TEXT], &[OWNER, FLAG], BUILD),
             Self::Slice => ("nc_rows_slice_v1", &[LOAN, INT, INT], &[OWNER, FLAG], BUILD),
             Self::Filter => ("nc_rows_filter_v1", &[LOAN, SPAN], &[OWNER, FLAG], BUILD),
@@ -522,6 +531,11 @@ pub(crate) fn uses_join(module: Verified<'_>) -> bool {
         .functions
         .iter()
         .any(|f| f.body.is_none() && f.name == name)
+}
+
+/// Whether the program makes text from runes.
+pub(crate) fn uses_from_runes(module: Verified<'_>) -> bool {
+    calls(module, &[Helper::FromRunes.spec().0])
 }
 
 /// Whether the module calls a helper that packages without `flat-nested` lack:

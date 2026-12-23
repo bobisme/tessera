@@ -1,4 +1,4 @@
-//! Private word ABI that joins strings, and that reads and quotes the tokens of
+//! Private word ABI that joins strings and runes, and that reads and quotes the tokens of
 //! `std.json` with the sources that the interpreter compiles.
 use super::{
     bytes_v1::{own_text, take_text, view},
@@ -22,9 +22,23 @@ unsafe fn text<'a>(loan: [u64; 2]) -> &'a str {
 pub unsafe extern "C" fn nc_rows_join_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, count, separator, bytes] = unsafe { args.cast::<[u64; 4]>().read() };
     let (pieces, separator) = unsafe { (Rows::read(address, count), text([separator, bytes])) };
-    let joined = pieces.join(separator);
-    let refused = joined.is_none().into();
-    let [address, bytes] = joined.map(take_text).unwrap_or_default();
+    unsafe { publish_text(pieces.join(separator), out) }
+}
+
+/// `(address, bytes, refused)`: the text made of a sequence of runes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_rows_from_runes_v1(
+    args: *const u64,
+    out: *mut u64,
+    _: *mut u64,
+) -> u32 {
+    let [address, count] = unsafe { args.cast::<[u64; 2]>().read() };
+    unsafe { publish_text(Rows::read(address, count).runes(), out) }
+}
+
+unsafe fn publish_text(text: Option<Vec<u8>>, out: *mut u64) -> u32 {
+    let refused = text.is_none().into();
+    let [address, bytes] = text.map(take_text).unwrap_or_default();
     unsafe { out.cast::<[u64; 3]>().write([address, bytes, refused]) };
     0
 }

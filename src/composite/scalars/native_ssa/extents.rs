@@ -290,7 +290,7 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
         // These make numbers and text. A key of a map entry fixes no extent,
         // because no dense value is hashable, and `demands` lists the value.
         ScalarOp::Text(TextOp::Json(JsonOp::Look | JsonOp::Token | JsonOp::Quote), _)
-        | ScalarOp::Text(TextOp::JoinLiteral | TextOp::DecodeLossy, _) => true,
+        | ScalarOp::Text(TextOp::JoinLiteral | TextOp::DecodeLossy | TextOp::FromRunes, _) => true,
         // The type is the one that the function declares, which proves nothing
         // here about the value that comes back.
         ScalarOp::Recurse(..) => !fixes(result),

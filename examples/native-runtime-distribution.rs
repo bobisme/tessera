@@ -240,6 +240,7 @@ fn build_in(
             tessera::native_build::FLAT_BYTES_FEATURE.into(),
             tessera::native_build::BYTES_EXTEND_FEATURE.into(),
             tessera::native_build::TOKENS_FEATURE.into(),
+            tessera::native_build::FROM_RUNES_FEATURE.into(),
             tessera::native_build::LOSSY_FEATURE.into(),
             tessera::native_build::TEXT_EXTEND_FEATURE.into(),
             tessera::native_build::ROWS_GROW_FEATURE.into(),

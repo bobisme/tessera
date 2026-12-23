@@ -43,6 +43,7 @@ pub const FLAT_MOVES_FEATURE: &str = crate::native_ssa::launcher::flat::MOVES_FE
 pub const FLAT_BYTES_FEATURE: &str = crate::native_ssa::launcher::flat::BYTES_FEATURE;
 pub const BYTES_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::BUILDER_FEATURE;
 pub const TOKENS_FEATURE: &str = crate::native_ssa::launcher::flat::TOKENS_FEATURE;
+pub const FROM_RUNES_FEATURE: &str = crate::native_ssa::launcher::flat::FROM_RUNES_FEATURE;
 pub const LOSSY_FEATURE: &str = crate::native_ssa::launcher::flat::LOSSY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
@@ -244,6 +245,11 @@ fn build_entry(
                     || crate::native_ssa::rows::uses_join(module),
                 TOKENS_FEATURE,
                 "joined text and JSON tokens",
+            ),
+            (
+                crate::native_ssa::rows::uses_from_runes(module),
+                FROM_RUNES_FEATURE,
+                "text made of runes",
             ),
             (
                 crate::native_ssa::bytes::uses_lossy(module),

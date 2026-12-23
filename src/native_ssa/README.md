@@ -342,7 +342,7 @@ fold state is an owner that each iteration replaces. String literals are
 static data and are copied when published or stored.
 
 Admitted operations are literals, length, indexing, ordered `map`, `fold` and
-`scan` (Int, Rune or String state), slices, filters, `words`, `toRunes`,
+`scan` (Int, Rune or String state), slices, filters, `words`, `toRunes`, `fromRunes`,
 `frequencies` (also of a String), the table operations above, String
 comparison, and `serializeSorted`. Keys compare by exact scalar values, with
 no Unicode normalization; tables keep first positions and last values, and

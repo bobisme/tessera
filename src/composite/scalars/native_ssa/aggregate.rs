@@ -69,6 +69,8 @@ pub(super) enum Shape {
     Rows {
         table: bool,
         item: usize,
+        /// Its element type has no values, as in the type of `[]`.
+        empty: bool,
     },
     /// An interned I/O failure. Equality compares its error, not its site.
     Error,
@@ -177,6 +179,7 @@ impl Shape {
             Kind::Seq(_) | Kind::Dense(..) | Kind::Map(..) | Kind::Set(_) if rows => Self::Rows {
                 table: matches!(kind, Kind::Map(..) | Kind::Set(_)),
                 item: layouts.ok_or(super::COLLECTIONS)?.rows(kind)?,
+                empty: matches!(kind, Kind::Seq(item) if uninhabited(item)),
             },
             Kind::Rune if rows => Self::Leaf(Type::I64),
             Kind::String => Self::Leaf(Type::TEXT),
@@ -293,7 +296,7 @@ impl Shape {
         match self {
             Self::Empty => (),
             Self::Leaf(ty) => lane(*ty, Lane::Value),
-            Self::Rows { table, item } => {
+            Self::Rows { table, item, .. } => {
                 let (table, item) = (*table, *item);
                 lane(Type::ROWS, Lane::Rows { table, item });
             }
@@ -342,6 +345,16 @@ pub(super) struct Emit<'a, 'b> {
     pub(super) builder: &'a mut Builder<'b>,
     pub(super) block: BlockId,
     pub(super) metadata: &'a Metadata,
+}
+
+/// Whether a type has no values, so that a sequence of it is empty.
+fn uninhabited(kind: &Kind) -> bool {
+    match kind {
+        Kind::Bottom => true,
+        Kind::Tuple(fields) => fields.iter().any(uninhabited),
+        Kind::Record(fields) => fields.iter().any(|(_, kind)| uninhabited(kind)),
+        _ => false,
+    }
 }
 
 /// Whether widening gives some case another number.
@@ -487,6 +500,11 @@ impl Emit<'_, '_> {
                 }
                 Ok(result)
             }
+            // No element has to change, and every empty collection has one form.
+            (
+                Shape::Rows { empty: true, .. },
+                Shape::Rows { .. } | Shape::Leaf(super::sequence::BUFFER),
+            ) => self.padding(&dest.padded()),
             // The kinds agree, but the rows under them do not.
             _ => Err(Location::block(self.block).error(Problem::Unsupported(CONVERT))),
         }

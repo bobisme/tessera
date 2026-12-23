@@ -295,6 +295,15 @@ project(w,x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
 /// Programs from `collections.rs` and `record_rows.rs`.
 const COLLECTIONS: &[Case] = &[
     (
+        "retained-runes",
+        include_str!("fixtures/retained-runes.tes"),
+        &[
+            ("", r#"["aλ文",[2,1,1]]"#),
+            ("", r#"["",[]]"#),
+            ("", r#"["aλ",[0,2]]"#),
+        ],
+    ),
+    (
         "record-extent",
         "main(row, cells) : ⟨cells: Vec Int 2 ∥ label: String⟩ × Vec Int _ → ⟨cells: Vec Int 2 ∥ label: String⟩ ←
   ⟨row ∥ cells: cells⟩
@@ -449,7 +458,7 @@ const ENTRIES: &[(&str, &[Input])] = &[
     ),
 ];
 
-/// Dense values inside a program are bn-lsy2, and `fromRunes` is bn-2mgn.
+/// Dense values inside a program are bn-lsy2.
 const REFUSED: &[Refusal] = &[
     (
         "collection-values",
@@ -518,12 +527,6 @@ bump(r) ← ⟨r ∥ price: r.price + 1⟩
             r#"[{"matrix":[[1,2]],"price":7,"mask":[true,false],"counts":[4,8],"label":"old"}]"#,
         ),
         ("entry", DENSE),
-    ),
-    (
-        "from-runes",
-        "main(xs) : Seq Rune → String ← fromRunes(xs)\n",
-        ("", r#"[["é","a"]]"#),
-        ("fromRunes", OUTSIDE),
     ),
 ];
 const DENSE: &str = "native collections require admitted flat Int, Rune or String layouts";
