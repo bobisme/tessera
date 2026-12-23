@@ -102,6 +102,35 @@ fn adopt(id: usize, kind: &Kind, readers: &[usize], steps: &[Step], slots: &mut 
     slots[id] = kind.proved_by(&slots[id]);
 }
 
+/// A number written where a Byte is needed is one if it fits, and a list of
+/// such numbers is Bytes where Bytes are needed.
+pub(super) fn byte_literal(
+    op: &mut ScalarOp,
+    index: usize,
+    uses: &[usize],
+    steps: &[Step],
+    hint: Option<&Kind>,
+) -> Option<Kind> {
+    let byte = |op: &ScalarOp| match op {
+        ScalarOp::Constant(Scalar::Int(value), _) => u8::try_from(*value).ok(),
+        _ => None,
+    };
+    match (&*op, hint?) {
+        (ScalarOp::Constant(..), &Kind::BYTE) if uses[index + 1] == 1 => {
+            byte(op).map(|_| Kind::BYTE)
+        }
+        (ScalarOp::Collection(items), Kind::Bytes) => {
+            let bytes = items
+                .iter()
+                .map(|&id| byte(&steps.get(id.checked_sub(1)?)?.op))
+                .collect::<Option<Vec<u8>>>()?;
+            *op = ScalarOp::Constant(Scalar::Bytes(bytes.into()), None);
+            Some(Kind::Bytes)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn branch_results(op: &ScalarOp) -> Vec<usize> {
     match op {
         ScalarOp::Select { arms, .. } => arms.iter().map(|arm| arm.result).collect(),

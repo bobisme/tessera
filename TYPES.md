@@ -135,7 +135,9 @@ inc(x) : Byte → Int ← x + 1
 ```
 
 Input `255` produces `256`: arithmetic widens integer refinements to `Int`.
-Use `toByte(x)` or `toInt[lo..hi](x)` to narrow with a range check.
+Use `toByte(x)` or `toInt[lo..hi](x)` to narrow with a range check. A number
+from 0 to 255 written where a `Byte` is needed is one, and a list of them, such
+as `[0xe0, 1]` or `[]`, is `Bytes` where `Bytes` are needed.
 `toInt(x)` also accepts a floating-point value when it is integral and fits
 in `Int`. `toReal(x)` and `toF32(x)` explicitly convert numeric values to
 floating point, rounding to the target precision and rejecting overflow.
@@ -414,7 +416,7 @@ by insertion appends. Updates return new values.
 
 | Operation | Result |
 |---|---|
-| `mapFromEntries(entries)` | Build a map from a sequence of `(key, value)` pairs. Duplicates keep the first position and last value. |
+| `mapFromEntries(entries)` | Build a map from a sequence of `(key, value)` pairs. Duplicates keep the first position and last value. `mapFromEntries([])` takes its types from its place. |
 | `m → mapInsert(key, value)` / `m → mapRemove(key)` | Insert, replace or remove a map entry. Removing an absent key has no effect. |
 | `m → mapGet(key)` / `mapEntries(m)` | Look up a value (checked failure if absent) or return a sequence of entries in insertion order. |
 | `setFromItems(items)` | Build a set from a sequence or vector. Duplicate keys keep their first position. |

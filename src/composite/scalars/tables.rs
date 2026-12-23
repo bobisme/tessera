@@ -102,6 +102,11 @@ impl TableOp {
             }
         };
         Ok(match (self, value) {
+            // The place of an empty table says what it holds.
+            (Self::MapFromEntries | Self::GroupEntries, Seq(pair)) if **pair == Bottom => {
+                Map(Bottom.into(), Bottom.into())
+            }
+            (Self::SetFromItems, Seq(item)) if **item == Bottom => Set(Bottom.into()),
             (Self::MapFromEntries | Self::GroupEntries, Seq(pair)) => {
                 let Tuple(items) = pair.as_ref() else {
                     return Err(fail());

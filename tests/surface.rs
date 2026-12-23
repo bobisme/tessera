@@ -660,3 +660,77 @@ test "holes"
         assert!(!ok && text.contains(why), "{text}");
     }
 }
+
+#[test]
+fn a_literal_takes_its_type_from_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = r#"use std.collections as c
+use std.option as option
+use std.seq as seq
+
+type S ← ⟨id: String ∥ style: Map String Int⟩
+type Part ← Raw(Bytes) | One(Byte) | Table(Map String Int)
+type State ← ⟨done: Bytes ∥ units: Int ∥ last: Seq Int⟩
+
+mk(n: Int) → S ← ⟨id: "a" ∥ style: mapFromEntries([])⟩
+orEmpty(o: Option (Map String Int)) → Map String Int ← getOr(o, mapFromEntries([]))
+tagged(code: Byte, rest: Bytes) → Int ← toInt(code) + length(rest)
+start(n: Int) → State ← ⟨done: [] ∥ units: n ∥ last: []⟩
+encoded(n: Int) → Result Bytes String ← if n > 0 then Ok(encodeUtf8("a")) else Err("no")
+pick(n: Int) → Map String Int ← if n > 0 then mapFromEntries([("a", n)]) else mapFromEntries([])
+tally(words: Seq String) → Map String Int ← fold((seen, word) ↦ mapInsert(word, 1, seen), mapFromEntries([]), words)
+seen(xs: Seq Int) → Set Int ← fold((all, x) ↦ setInsert(x, all), setFromItems([]), xs)
+
+test "empty maps"
+  assert mk(1) = ⟨id: "a" ∥ style: mapFromEntries([])⟩
+  assert orEmpty(None()) = mapFromEntries([])
+  assert length(mapEntries(orEmpty(None()))) = 0
+  assert pick(0) = mapFromEntries([])
+  assert pick(1) = mapFromEntries([("a", 1)])
+  assert setFromItems([1]) ≠ setFromItems([])
+  assert length(mapFromEntries([])) = 0
+  assert c.mapMerge(mapFromEntries([]), pick(1)) = pick(1)
+  assert Table(mapFromEntries([])) ≠ Raw([])
+
+test "a table that a loop fills"
+  assert tally(["b", "a", "b"]) = mapFromEntries([("b", 1), ("a", 1)])
+  assert setItems(seen([2, 2, 1])) = [2, 1]
+
+test "bytes"
+  assert tagged(0x49, [1, 2]) = 75
+  assert tagged(0, []) = 0
+  assert encoded(1) = Ok([97])
+  assert encoded(0) = Err("no")
+  assert start(1).done = []
+  assert encodeUtf8("ab") = [97, 98]
+  assert One(3) ≠ Raw([3, 255])
+"#;
+    fs::write(dir.join("main.tes"), source).unwrap();
+    let (ok, text) = tessera(dir, &["test", "main.tes"]);
+    assert!(ok, "{text}");
+    let source = r#"orEmpty(o: Option (Map String Int)) → Map String Int ← getOr(o, mapFromEntries([]))
+tagged(code: Byte, rest: Bytes) → Int ← toInt(code) + length(rest)
+
+main(n: Int) → (Int, Int) ← (tagged(0x49, [1, 2]) + tagged(0, []), length(mapEntries(orEmpty(None()))))
+"#;
+    let expected = (true, "⟨result: (75, 0)⟩".to_string());
+    assert_eq!(run(dir, source, "5"), expected);
+    let (ok, text) = tessera(dir, &["build", "main.tes", "-o", "program"]);
+    assert!(ok, "{text}");
+    let input = fs::File::open(dir.join("input")).unwrap();
+    let native = Command::new(dir.join("program")).stdin(input).output();
+    let native = String::from_utf8(native.unwrap().stdout).unwrap();
+    assert_eq!(native.trim(), expected.1);
+    for (body, why) in [
+        ("f(256)", "expected Byte, got Int"),
+        ("f(n)", "expected Byte, got Int"),
+        ("length(g([1, 256]))", "expected Bytes, got"),
+    ] {
+        let source = format!(
+            "f(b: Byte) → Int ← toInt(b)\n\ng(b: Bytes) → Bytes ← b\n\nmain(n: Int) → Int ← {body}\n"
+        );
+        let (ok, text) = run(dir, &source, "5");
+        assert!(!ok && text.contains(why), "{text}");
+    }
+}

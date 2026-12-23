@@ -482,7 +482,7 @@ impl Kind {
 
     fn mentions_sequence(&self) -> bool {
         match self {
-            Self::Seq(_) => true,
+            Self::Seq(_) | Self::Bytes => true,
             Self::Option(item) | Self::Transition(item) => item.mentions_sequence(),
             Self::Result(ok, error) => ok.mentions_sequence() || error.mentions_sequence(),
             Self::Tuple(items) => items.iter().any(Self::mentions_sequence),
@@ -2128,6 +2128,11 @@ fn collection_contexts(
                     propagate(layout, &hint, &mut set);
                 }
             }
+            ScalarOp::Collection(elements) if hint == Some(Kind::Bytes) => {
+                for &id in elements {
+                    set(id, Some(Kind::BYTE));
+                }
+            }
             ScalarOp::Collection(elements) => {
                 if let Some(el) = hint.as_ref().and_then(Kind::element)
                     && el != Kind::Bottom
@@ -2752,7 +2757,10 @@ impl Plan {
                             &linked.names,
                         )
                     }
-                    _ => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
+                    _ => match context::byte_literal(op, i, &uses, previous, hints[i + 1].as_ref()) {
+                        Some(kind) => Ok(kind),
+                        None => op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names),
+                    },
                 }
                 .map_err(contextual)?;
                 if !matches!(kind, Kind::Stream(..)) && kind.has_stream()
@@ -4951,6 +4959,9 @@ impl Plan {
                     if !borrowed {
                         code.push_str(".clone()");
                     }
+                }
+                ScalarOp::Constant(Scalar::Bytes(x), _) => {
+                    write!(code, "Scalar::Bytes({:?}.as_slice().into())", &x[..]).unwrap()
                 }
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
